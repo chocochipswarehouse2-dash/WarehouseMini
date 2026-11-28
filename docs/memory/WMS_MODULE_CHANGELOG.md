@@ -4,6 +4,16 @@
 
 ---
 
+## v2.41.3 — 28 November 2026
+**Modul**: Fulfilment Pesanan Online — Dual-Client Akun Supabase Khusus (`src/services/onlineFulfilmentService.ts`, `tools/sql/fulfilment_online_jalur_c.sql`, `src/components/PesananSaya/OnlineFulfilment/OnlineFulfilmentSetupModal.tsx`)
+- **Arsitektur Dual-Client (Supabase B Terpisah dalam 1 WMS)**:
+  - Menghubungkan modul Fulfilment Online (`online_orders`, `online_import_jobs`, `online_fulfilment_setup`) ke akun Supabase B khusus (`https://vxongwtxmhjixhzeoidp.supabase.co`, dengan dukungan env `VITE_FULFILMENT_SUPABASE_URL` / `VITE_FULFILMENT_SUPABASE_ANON_KEY`), lengkap dengan `fulfilmentSupabaseFetch` + `fetchFulfilmentWatermark` (~150B).
+  - Menjaga koneksi `stok_real_fisik`, `master_produk`, dan `picking_list` tetap pada Supabase A utama sehingga picker, WA scan, dan stok gudang tetap 1 jalur terintegrasi.
+  - Fallback otomatis ke `wms_system_docs` Supabase A tetap aktif bila tabel Supabase B belum dijalankan di SQL Editor, serta reset cache `forceRefresh` pada tombol Refresh untuk aktivasi instan.
+  - Memperbarui DDL `tools/sql/fulfilment_online_jalur_c.sql` dengan tabel `online_fulfilment_setup` serta policy RLS idempoten, dan mereset data simulasi lama di Supabase A (`wms_online_orders_v1` & `wms_online_import_jobs_v1`) menjadi `0`.
+
+---
+
 ## v2.41.2 — 28 November 2026
 **Modul**: Fulfilment Pesanan Online Shopee — Auto-Sync Pesanan Ber-Resi Existing ke `Menunggu Pickup/Drop` (`src/services/onlineFulfilmentService.ts`)
 - **Auto-Promote Existing Ber-Resi saat Re-Impor**: Memperbaiki celah di `buildOnlineImportPreview` ketika pesanan existing di status `new` / `processing` / `packed` sudah memiliki `tracking_no` sejak impor sebelumnya (mis. data bawaan pra-`v2.41.1`) agar otomatis dipromosikan ke `ready_pickup` (`Menunggu Pickup/Drop`) saat impor ulang, sementara pesanan tanpa resi tetap di-*bypass* (`skipped`).

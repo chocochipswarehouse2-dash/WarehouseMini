@@ -1,9 +1,9 @@
 {
-  "version": "v2.41.2",
-  "versionCode": 612,
+  "version": "v2.41.3",
+  "versionCode": 613,
   "buildDate": "28 November 2026",
-  "buildHash": "wms-261128-v612-2300",
-  "releaseTitle": "WMS v2.41.2 — Auto-Sync Pesanan Ber-Resi Existing ke Menunggu Pickup/Drop",
+  "buildHash": "wms-261128-v613-2325",
+  "releaseTitle": "WMS v2.41.3 — Database Supabase Khusus Fulfilment Online",
   "releaseNotes": [
     "Tag Scan WA pada SJ Picking A4 kini berupa QR Code siap scan + urutan kolom No",
     "SKU",

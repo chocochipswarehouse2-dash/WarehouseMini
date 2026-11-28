@@ -1,8 +1,11 @@
 -- ============================================================
--- DDL SCRIPT: MODUL FULFILMENT PESANAN ONLINE (JALUR C - FASE 1)
--- Tabel: public.online_orders & public.online_import_jobs
+-- DDL SCRIPT: MODUL FULFILMENT PESANAN ONLINE (JALUR C)
+-- Untuk Akun Supabase Khusus Fulfilment Online:
+--   https://vxongwtxmhjixhzeoidp.supabase.co
+-- Tabel: public.online_orders, public.online_import_jobs,
+--        public.online_fulfilment_setup
 -- Catatan: Frontend memiliki fallback otomatis ke wms_system_docs
--- apabila tabel ini belum dieksekusi di Supabase SQL Editor.
+-- (Supabase Utama) apabila tabel ini belum dieksekusi di SQL Editor.
 -- ============================================================
 
 CREATE TABLE IF NOT EXISTS public.online_orders (
@@ -68,16 +71,9 @@ CREATE INDEX IF NOT EXISTS idx_online_orders_updated_at
 
 ALTER TABLE public.online_orders ENABLE ROW LEVEL SECURITY;
 
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies
-    WHERE tablename = 'online_orders' AND policyname = 'Allow public all access online_orders'
-  ) THEN
-    CREATE POLICY "Allow public all access online_orders"
-      ON public.online_orders FOR ALL USING (true);
-  END IF;
-END $$;
+DROP POLICY IF EXISTS "Allow public all access online_orders" ON public.online_orders;
+CREATE POLICY "Allow public all access online_orders"
+  ON public.online_orders FOR ALL USING (true) WITH CHECK (true);
 
 ALTER TABLE public.online_orders ADD COLUMN IF NOT EXISTS pending_reason TEXT DEFAULT '';
 ALTER TABLE public.online_orders ADD COLUMN IF NOT EXISTS pending_at TEXT DEFAULT '';
@@ -100,13 +96,19 @@ CREATE INDEX IF NOT EXISTS idx_online_import_jobs_created_at
 
 ALTER TABLE public.online_import_jobs ENABLE ROW LEVEL SECURITY;
 
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies
-    WHERE tablename = 'online_import_jobs' AND policyname = 'Allow public all access online_import_jobs'
-  ) THEN
-    CREATE POLICY "Allow public all access online_import_jobs"
-      ON public.online_import_jobs FOR ALL USING (true);
-  END IF;
-END $$;
+DROP POLICY IF EXISTS "Allow public all access online_import_jobs" ON public.online_import_jobs;
+CREATE POLICY "Allow public all access online_import_jobs"
+  ON public.online_import_jobs FOR ALL USING (true) WITH CHECK (true);
+
+CREATE TABLE IF NOT EXISTS public.online_fulfilment_setup (
+  id TEXT PRIMARY KEY DEFAULT 'default',
+  config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_by TEXT DEFAULT '',
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+
+ALTER TABLE public.online_fulfilment_setup ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow public all access online_fulfilment_setup" ON public.online_fulfilment_setup;
+CREATE POLICY "Allow public all access online_fulfilment_setup"
+  ON public.online_fulfilment_setup FOR ALL USING (true) WITH CHECK (true);

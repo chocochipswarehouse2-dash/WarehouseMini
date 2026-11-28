@@ -317,9 +317,107 @@ const DOCS_SECTION_ORDERS = 'wms_online_orders_v1';
 const DOCS_SECTION_IMPORT_JOBS = 'wms_online_import_jobs_v1';
 const DOCS_SECTION_SETUP = 'wms_online_fulfilment_setup_v1';
 
-const IDB_ORDERS_KEY = 'wms_online_orders_idb_v1';
-const IDB_JOBS_KEY = 'wms_online_import_jobs_idb_v1';
-const IDB_SETUP_KEY = 'wms_online_fulfilment_setup_idb_v1';
+const IDB_ORDERS_KEY = 'wms_online_orders_b_idb_v2';
+const IDB_JOBS_KEY = 'wms_online_import_jobs_b_idb_v2';
+const IDB_SETUP_KEY = 'wms_online_fulfilment_setup_b_idb_v2';
+
+// =========================================================================
+// DUAL-CLIENT SUPABASE B (KHUSUS FULFILMENT PESANAN ONLINE)
+// =========================================================================
+const DEFAULT_FULFILMENT_SUPABASE_URL = 'https://vxongwtxmhjixhzeoidp.supabase.co';
+const DEFAULT_FULFILMENT_SUPABASE_KEY = 'sb_publishable_XFvjJipUzyi0EuM_tDTTsg_ll7TJ7rA';
+
+export function getFulfilmentSupabaseConfig(): { url: string; key: string } {
+  const envUrl = String((import.meta as any)?.env?.VITE_FULFILMENT_SUPABASE_URL || '').trim();
+  const envKey = String((import.meta as any)?.env?.VITE_FULFILMENT_SUPABASE_ANON_KEY || '').trim();
+  return {
+    url: (envUrl || DEFAULT_FULFILMENT_SUPABASE_URL).replace(/\/+$/, ''),
+    key: envKey || DEFAULT_FULFILMENT_SUPABASE_KEY,
+  };
+}
+
+async function fulfilmentSupabaseFetch<T = unknown>(
+  table: string,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  payload?: unknown,
+  queryParams = '',
+  preferRepresentation = false
+): Promise<T> {
+  const { url, key } = getFulfilmentSupabaseConfig();
+  const endpoint = `${url}/rest/v1/${table}${queryParams ? '?' + queryParams : ''}`;
+  const headers: Record<string, string> = {
+    apikey: key,
+    Authorization: `Bearer ${key}`,
+    'Content-Type': 'application/json',
+  };
+
+  if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
+    if (queryParams && queryParams.includes('on_conflict')) {
+      headers['Prefer'] = preferRepresentation
+        ? 'return=representation,resolution=merge-duplicates'
+        : 'return=minimal,resolution=merge-duplicates';
+    } else {
+      headers['Prefer'] = preferRepresentation ? 'return=representation' : 'return=minimal';
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(endpoint, {
+      method,
+      headers,
+      body: payload !== undefined && payload !== null ? JSON.stringify(payload) : undefined,
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      throw new Error(`Fulfilment Supabase (${res.status}) ${table}: ${txt || res.statusText}`);
+    }
+    if (res.status === 204) return [] as unknown as T;
+    const text = await res.text();
+    if (!text) return [] as unknown as T;
+    return JSON.parse(text) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchFulfilmentWatermark(
+  table: string,
+  orderCol = 'updated_at',
+  extraFilter = ''
+): Promise<{ latestMarker: string; totalCount: number } | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const { url, key } = getFulfilmentSupabaseConfig();
+    const filterPart = extraFilter ? `${extraFilter}&` : '';
+    const endpoint = `${url}/rest/v1/${table}?select=${encodeURIComponent(orderCol)}&${filterPart}order=${encodeURIComponent(orderCol)}.desc&limit=1`;
+    const res = await fetch(endpoint, {
+      method: 'GET',
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        Prefer: 'count=exact',
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const contentRange = res.headers.get('content-range') || '';
+    const totalPart = contentRange.split('/')[1];
+    const parsedTotal = Number(totalPart);
+    const totalCount = Number.isFinite(parsedTotal) ? parsedTotal : -1;
+    const rows = (await res.json().catch(() => [])) as Array<Record<string, unknown>>;
+    const rawMarker = Array.isArray(rows) && rows[0] ? rows[0][orderCol] : '';
+    const latestMarker = rawMarker !== undefined && rawMarker !== null ? String(rawMarker) : '';
+    return { latestMarker, totalCount };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const SWR_TTL_MS = 60 * 1000;
 
@@ -339,6 +437,7 @@ let jobsMemoryCache: { jobs: OnlineImportJob[]; ts: number } | null = null;
 let inflightJobsPromise: Promise<OnlineImportJob[]> | null = null;
 
 let tableModeKnown: 'table' | 'system_docs' | null = null;
+let setupTableModeKnown: 'table' | 'system_docs' | null = null;
 
 function isMissingTableError(err: unknown): boolean {
   const msg = String((err as any)?.message || err || '').toLowerCase();
@@ -347,7 +446,10 @@ function isMissingTableError(err: unknown): boolean {
     msg.includes('pgrst205') ||
     msg.includes('could not find the table') ||
     msg.includes('does not exist') ||
-    (msg.includes('(404)') && (msg.includes('online_orders') || msg.includes('online_import_jobs')))
+    (msg.includes('(404)') &&
+      (msg.includes('online_orders') ||
+        msg.includes('online_import_jobs') ||
+        msg.includes('online_fulfilment_setup')))
   );
 }
 
@@ -1157,8 +1259,59 @@ export async function fetchOnlineFulfilmentSetup(forceRefresh = false): Promise<
   }
 
   const run = async (): Promise<OnlineFulfilmentSetup> => {
+    if (forceRefresh) {
+      setupTableModeKnown = null;
+    }
+
+    const idbSnap = await getLocalDbMeta<{ setup: OnlineFulfilmentSetup; watermark: string }>(IDB_SETUP_KEY);
+
+    // 1. Prioritaskan tabel dedicated online_fulfilment_setup di Supabase B
+    if (setupTableModeKnown !== 'system_docs') {
+      try {
+        if (!forceRefresh && idbSnap?.setup) {
+          const wm = await fetchFulfilmentWatermark(
+            'online_fulfilment_setup',
+            'updated_at',
+            'id=eq.default'
+          );
+          if (wm && wm.latestMarker && wm.latestMarker === idbSnap.watermark) {
+            setupTableModeKnown = 'table';
+            setupMemoryCache = { setup: idbSnap.setup, watermark: wm.latestMarker, ts: Date.now() };
+            return idbSnap.setup;
+          }
+        }
+
+        const rows = await fulfilmentSupabaseFetch<
+          Array<{ id: string; config: Partial<OnlineFulfilmentSetup>; updated_at?: string }>
+        >('online_fulfilment_setup', 'GET', null, 'id=eq.default&select=id,config,updated_at&limit=1');
+        setupTableModeKnown = 'table';
+        if (Array.isArray(rows) && rows.length > 0 && rows[0]?.config) {
+          const parsed = rows[0].config;
+          const merged: OnlineFulfilmentSetup = {
+            ...DEFAULT_ONLINE_FULFILMENT_SETUP,
+            ...parsed,
+            importStaleness: {
+              ...DEFAULT_ONLINE_FULFILMENT_SETUP.importStaleness,
+              ...(parsed.importStaleness || {}),
+            },
+            updated_at: rows[0].updated_at || parsed.updated_at,
+          };
+          const wm = rows[0].updated_at || '';
+          setupMemoryCache = { setup: merged, watermark: wm, ts: Date.now() };
+          await setLocalDbMeta(IDB_SETUP_KEY, { setup: merged, watermark: wm });
+          return merged;
+        }
+      } catch (err) {
+        if (!isMissingTableError(err)) {
+          console.warn('[OnlineFulfilment] Gagal memuat setup dari Supabase B:', err);
+        } else {
+          setupTableModeKnown = 'system_docs';
+        }
+      }
+    }
+
+    // 2. Fallback aman ke wms_system_docs di Supabase Utama
     try {
-      const idbSnap = await getLocalDbMeta<{ setup: OnlineFulfilmentSetup; watermark: string }>(IDB_SETUP_KEY);
       if (!forceRefresh && idbSnap?.setup) {
         const wm = await fetchSupabaseWatermark(
           'wms_system_docs',
@@ -1192,8 +1345,7 @@ export async function fetchOnlineFulfilmentSetup(forceRefresh = false): Promise<
       console.warn('[OnlineFulfilment] Gagal memuat setup dari cloud, memakai default:', err);
     }
 
-    const fallback = await getLocalDbMeta<{ setup: OnlineFulfilmentSetup; watermark: string }>(IDB_SETUP_KEY);
-    if (fallback?.setup) return fallback.setup;
+    if (idbSnap?.setup) return idbSnap.setup;
     setupMemoryCache = { setup: DEFAULT_ONLINE_FULFILMENT_SETUP, watermark: '', ts: Date.now() };
     return DEFAULT_ONLINE_FULFILMENT_SETUP;
   };
@@ -1213,6 +1365,33 @@ export async function saveOnlineFulfilmentSetup(
     ...setup,
     updated_at: updatedAt,
   };
+
+  if (setupTableModeKnown !== 'system_docs') {
+    try {
+      await fulfilmentSupabaseFetch(
+        'online_fulfilment_setup',
+        'POST',
+        [
+          {
+            id: 'default',
+            config: payload,
+            updated_by: actor || 'Admin',
+            updated_at: updatedAt,
+          },
+        ],
+        'on_conflict=id',
+        false
+      );
+      setupTableModeKnown = 'table';
+      setupMemoryCache = { setup: payload, watermark: updatedAt, ts: Date.now() };
+      await setLocalDbMeta(IDB_SETUP_KEY, { setup: payload, watermark: updatedAt });
+      return payload;
+    } catch (err) {
+      if (!isMissingTableError(err)) throw err;
+      setupTableModeKnown = 'system_docs';
+    }
+  }
+
   await saveSystemDoc({
     section_id: DOCS_SECTION_SETUP,
     content: JSON.stringify(payload),
@@ -1235,13 +1414,16 @@ export async function fetchOnlineOrders(
   }
 
   const run = async (): Promise<{ orders: OnlineOrder[]; storageMode: 'table' | 'system_docs' }> => {
+    if (forceRefresh) {
+      tableModeKnown = null;
+    }
     const idbSnap = await readIdbOrdersSnapshot();
 
-    // 1. Coba tabel dedicated public.online_orders jika belum diketahui fallback
+    // 1. Coba tabel dedicated public.online_orders di Supabase B
     if (tableModeKnown !== 'system_docs') {
       try {
         if (!forceRefresh && idbSnap) {
-          const wm = await fetchSupabaseWatermark('online_orders', 'updated_at');
+          const wm = await fetchFulfilmentWatermark('online_orders', 'updated_at');
           if (wm && wm.totalCount === idbSnap.count && wm.latestMarker === idbSnap.watermark) {
             tableModeKnown = 'table';
             ordersMemoryCache = {
@@ -1255,7 +1437,7 @@ export async function fetchOnlineOrders(
           }
         }
 
-        const rows = await supabaseFetch<OnlineOrder[]>(
+        const rows = await fulfilmentSupabaseFetch<OnlineOrder[]>(
           'online_orders',
           'GET',
           null,
@@ -1345,9 +1527,12 @@ export async function fetchOnlineImportJobs(forceRefresh = false): Promise<Onlin
   }
 
   const run = async (): Promise<OnlineImportJob[]> => {
+    if (forceRefresh) {
+      tableModeKnown = null;
+    }
     if (tableModeKnown !== 'system_docs') {
       try {
-        const rows = await supabaseFetch<OnlineImportJob[]>(
+        const rows = await fulfilmentSupabaseFetch<OnlineImportJob[]>(
           'online_import_jobs',
           'GET',
           null,
@@ -1402,7 +1587,7 @@ async function persistOrdersBatch(
         const chunkSize = 100;
         for (let i = 0; i < upsertList.length; i += chunkSize) {
           const chunk = upsertList.slice(i, i + chunkSize);
-          await supabaseFetch('online_orders', 'POST', chunk, 'on_conflict=id', false);
+          await fulfilmentSupabaseFetch('online_orders', 'POST', chunk, 'on_conflict=id', false);
         }
       }
       tableModeKnown = 'table';
@@ -1441,7 +1626,7 @@ async function persistOrdersBatch(
 async function persistImportJob(job: OnlineImportJob): Promise<void> {
   if (tableModeKnown !== 'system_docs') {
     try {
-      await supabaseFetch('online_import_jobs', 'POST', [job], 'on_conflict=id', false);
+      await fulfilmentSupabaseFetch('online_import_jobs', 'POST', [job], 'on_conflict=id', false);
       jobsMemoryCache = null;
       return;
     } catch (err) {
@@ -1505,7 +1690,7 @@ export async function patchOnlineOrderFields(
 
   if (tableModeKnown !== 'system_docs') {
     try {
-      await supabaseFetch('online_orders', 'PATCH', nextPatch, `id=eq.${encodeURIComponent(orderId)}`, false);
+      await fulfilmentSupabaseFetch('online_orders', 'PATCH', nextPatch, `id=eq.${encodeURIComponent(orderId)}`, false);
       ordersMemoryCache = {
         orders: nextAll,
         storageMode: 'table',

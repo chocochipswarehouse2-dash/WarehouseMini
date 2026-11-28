@@ -598,12 +598,15 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
                     <div className="text-[11px] text-slate-600 dark:text-slate-300">
                       <div className="font-bold text-slate-800 dark:text-slate-100">
                         Status Penyimpanan Cloud:{' '}
-                        {storageMode === 'table' ? 'Tabel Khusus (online_orders)' : 'Mode Kompatibel Cloud'}
+                        {storageMode === 'table'
+                          ? 'Database Khusus Fulfilment Online (Aktif)'
+                          : 'Mode Cadangan Cloud (Menunggu Aktivasi Tabel Khusus)'}
                       </div>
                       {storageMode !== 'table' && isAdmin && (
                         <div className="mt-0.5">
-                          Data sudah tersinkron antar-perangkat. Untuk performa query terpisah di SQL Editor Supabase, jalankan skrip{' '}
-                          <span className="font-mono font-semibold">tools/sql/fulfilment_online_jalur_c.sql</span>.
+                          Data masih tersimpan di mode cadangan. Jalankan skrip{' '}
+                          <span className="font-mono font-semibold">tools/sql/fulfilment_online_jalur_c.sql</span>{' '}
+                          di SQL Editor Supabase Fulfilment, lalu klik Refresh di halaman ini.
                         </div>
                       )}
                     </div>
