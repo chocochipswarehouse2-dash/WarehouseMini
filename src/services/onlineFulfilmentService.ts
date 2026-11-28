@@ -22,6 +22,7 @@ export type OnlineWmsStatus =
   | 'processing'
   | 'packed'
   | 'ready_pickup'
+  | 'pending'
   | 'handed_over'
   | 'hold'
   | 'check'
@@ -88,6 +89,9 @@ export interface OnlineOrder {
   hold_detected_stage: string;
   check_reason: string;
   cancel_reason: string;
+  pending_reason?: string;
+  pending_at?: string;
+  pending_by?: string;
   daily_seq_date: string;
   daily_seq_no: number | null;
   batch_id: string;
@@ -305,7 +309,7 @@ export const DEFAULT_ONLINE_FULFILMENT_SETUP: OnlineFulfilmentSetup = {
 // CACHE & EGRESS CONSTANTS
 // =========================================================================
 const ORDERS_SELECT_COLS =
-  'id,marketplace,order_source,order_no,tracking_no,courier_raw,courier_name,courier_group,service_tier,marketplace_status,wms_status,order_created_at,paid_at,ship_by_deadline,shipping_arranged_at,is_preorder,preorder_reason,has_resi_on_first_import,urgent_resi_alert,is_manual_edited,manual_edit_logs,hold_reason,hold_detected_stage,check_reason,cancel_reason,daily_seq_date,daily_seq_no,batch_id,basket_code,buyer_username,recipient_name,recipient_phone,shipping_address,city,province,buyer_note,seller_note,items,last_import_mode,last_imported_at,imported_by,created_at,updated_at';
+  'id,marketplace,order_source,order_no,tracking_no,courier_raw,courier_name,courier_group,service_tier,marketplace_status,wms_status,order_created_at,paid_at,ship_by_deadline,shipping_arranged_at,is_preorder,preorder_reason,has_resi_on_first_import,urgent_resi_alert,is_manual_edited,manual_edit_logs,hold_reason,hold_detected_stage,check_reason,cancel_reason,pending_reason,pending_at,pending_by,daily_seq_date,daily_seq_no,batch_id,basket_code,buyer_username,recipient_name,recipient_phone,shipping_address,city,province,buyer_note,seller_note,items,last_import_mode,last_imported_at,imported_by,created_at,updated_at';
 const JOBS_SELECT_COLS =
   'id,marketplace,import_mode,file_name,total_rows,total_orders,summary,imported_by,created_at';
 
@@ -719,8 +723,8 @@ export function parseShopeeArrayBuffer(
 // RE-IMPORT DIFF ENGINE (DUAL-MODE + TAHAN + SMART MISSING CHECK)
 // =========================================================================
 
-const ACTIVE_PRE_HANDOVER_STATUSES: OnlineWmsStatus[] = ['new', 'processing', 'packed', 'ready_pickup'];
-const IN_PROGRESS_WAREHOUSE_STATUSES: OnlineWmsStatus[] = ['processing', 'packed', 'ready_pickup', 'handed_over'];
+const ACTIVE_PRE_HANDOVER_STATUSES: OnlineWmsStatus[] = ['new', 'processing', 'packed', 'ready_pickup', 'pending'];
+const IN_PROGRESS_WAREHOUSE_STATUSES: OnlineWmsStatus[] = ['processing', 'packed', 'ready_pickup', 'pending', 'handed_over'];
 
 export function buildOnlineImportPreview(
   parsed: ParsedShopeeWorkbookResult,
@@ -773,7 +777,11 @@ export function buildOnlineImportPreview(
         }
       }
 
-      const initialStatus: OnlineWmsStatus = p.is_preorder ? 'preorder' : 'new';
+      const initialStatus: OnlineWmsStatus = p.is_preorder
+        ? 'preorder'
+        : hasResiFirst
+          ? 'ready_pickup'
+          : 'new';
       const created: OnlineOrder = {
         id: `shopee_${p.order_no}`,
         marketplace: 'shopee',
@@ -831,9 +839,9 @@ export function buildOnlineImportPreview(
         detail: p.is_preorder
           ? `Pre-order (${p.preorder_reason})`
           : urgentResiAlert
-            ? 'Mendesak: Resi sudah terbit saat impor pertama'
+            ? 'Sudah ada resi (Mendesak) · Langsung ke Menunggu Pickup/Drop'
             : hasResiFirst
-              ? 'Resi sudah ada'
+              ? 'Sudah ada resi · Langsung ke Menunggu Pickup/Drop'
               : 'Siap diproses',
         order: created,
       };
@@ -916,7 +924,8 @@ export function buildOnlineImportPreview(
         existing.wms_status === 'new' ||
         existing.wms_status === 'processing' ||
         existing.wms_status === 'packed' ||
-        existing.wms_status === 'ready_pickup';
+        existing.wms_status === 'ready_pickup' ||
+        existing.wms_status === 'pending';
 
       if (
         existing.marketplace_status === p.marketplace_status &&
@@ -941,6 +950,7 @@ export function buildOnlineImportPreview(
         shipping_arranged_at: p.shipping_arranged_at || existing.shipping_arranged_at,
         wms_status: nextStatus,
         check_reason: nextStatus === 'handed_over' ? '' : existing.check_reason,
+        pending_reason: nextStatus === 'handed_over' ? '' : existing.pending_reason,
         last_import_mode: parsed.detectedMode,
         last_imported_at: nowIso,
         imported_by: actor,
@@ -965,11 +975,16 @@ export function buildOnlineImportPreview(
       const prevResi = existing.tracking_no;
 
       if (!prevResi && incomingResi) {
+        const shouldAutoReadyPickup =
+          existing.wms_status === 'new' ||
+          existing.wms_status === 'processing' ||
+          existing.wms_status === 'packed';
         const updated: OnlineOrder = {
           ...existing,
           tracking_no: incomingResi,
           shipping_arranged_at: p.shipping_arranged_at || existing.shipping_arranged_at,
           marketplace_status: p.marketplace_status,
+          wms_status: shouldAutoReadyPickup ? 'ready_pickup' : existing.wms_status,
           last_import_mode: parsed.detectedMode,
           last_imported_at: nowIso,
           imported_by: actor,
@@ -982,7 +997,9 @@ export function buildOnlineImportPreview(
           courier_name: updated.courier_name,
           courier_group: updated.courier_group,
           tracking_no: incomingResi,
-          detail: `Resi dilengkapi: ${incomingResi}`,
+          detail: shouldAutoReadyPickup
+            ? `Resi dilengkapi (${incomingResi}) · Otomatis pindah ke Menunggu Pickup/Drop`
+            : `Resi dilengkapi: ${incomingResi}`,
           order: updated,
         });
       } else if (prevResi && incomingResi && prevResi !== incomingResi) {
@@ -1869,6 +1886,29 @@ export async function fetchLiveWarehouseAndStoreAvailability(
   return result;
 }
 
+export function getLocationPriorityRank(lokasi: string): number {
+  const clean = String(lokasi || '').trim().toUpperCase();
+  if (!clean || clean === '-' || clean === '--' || clean === 'KOSONG') return 99;
+  const area = getAreaFromLokasi(clean);
+  if (area === 'Perbaikan' || area === 'Anomali') return 90;
+  return getPickingPriority(clean, area);
+}
+
+export function sortPickingItemsByLocationPriority<T extends { sku: string }>(
+  items: T[],
+  getLokasi: (item: T) => string
+): T[] {
+  return [...items].sort((a, b) => {
+    const la = String(getLokasi(a) || '').trim().toUpperCase() || '-';
+    const lb = String(getLokasi(b) || '').trim().toUpperCase() || '-';
+    const pa = getLocationPriorityRank(la);
+    const pb = getLocationPriorityRank(lb);
+    if (pa !== pb) return pa - pb;
+    if (la !== lb) return la.localeCompare(lb);
+    return String(a.sku || '').localeCompare(String(b.sku || ''));
+  });
+}
+
 export function generateOnlinePickingWaMessage(
   block: PlannedCourierBlock,
   stockMap: Map<string, SkuAvailabilityInfo>,
@@ -1883,8 +1923,8 @@ export function generateOnlinePickingWaMessage(
   }
   lines.push('');
 
-  const itemsWithLoc = block.pickingItems
-    .map((it) => {
+  const itemsWithLoc = sortPickingItemsByLocationPriority(
+    block.pickingItems.map((it) => {
       const avail = stockMap.get(it.sku);
       return {
         ...it,
@@ -1892,13 +1932,9 @@ export function generateOnlinePickingWaMessage(
         whQty: avail?.warehouseTotalQty ?? 0,
         storeStocks: avail?.storeStocks || [],
       };
-    })
-    .sort((a, b) => {
-      const la = a.lokasi === '-' ? 'ZZZ' : a.lokasi;
-      const lb = b.lokasi === '-' ? 'ZZZ' : b.lokasi;
-      if (la !== lb) return la.localeCompare(lb);
-      return a.sku.localeCompare(b.sku);
-    });
+    }),
+    (it) => it.lokasi
+  );
 
   const byLoc = new Map<string, typeof itemsWithLoc>();
   for (const it of itemsWithLoc) {
@@ -1961,8 +1997,8 @@ export async function commitOnlineBatchPicking(params: {
     let invoicePicking: string | undefined;
 
     if (sendToApp && block.pickingItems.length > 0) {
-      const pickingPayload = block.pickingItems
-        .map((it) => {
+      const pickingPayload = sortPickingItemsByLocationPriority(
+        block.pickingItems.map((it) => {
           const avail = stockMap.get(it.sku);
           return {
             sku: it.sku,
@@ -1971,8 +2007,9 @@ export async function commitOnlineBatchPicking(params: {
             lokasi: avail?.primaryLokasi || '-',
             qty_req: it.qty_req,
           };
-        })
-        .sort((a, b) => String(a.lokasi || '').localeCompare(String(b.lokasi || '')));
+        }),
+        (it) => it.lokasi
+      );
 
       const appRes = await createPickingSuratJalanSupabase(
         block.batchNoSj,
@@ -2032,11 +2069,12 @@ export async function commitOnlineBatchPicking(params: {
           ? { ...it, lokasi: avail.primaryLokasi }
           : it;
       });
+      const hasTrackingNo = Boolean(String(order.tracking_no || '').trim());
       return {
         daily_seq_date: assign.seqDate,
         daily_seq_no: assign.seqNo,
         batch_id: assign.batchNoSj,
-        wms_status: 'processing',
+        wms_status: hasTrackingNo ? 'ready_pickup' : 'processing',
         items: enrichedItems,
       };
     },
@@ -2225,4 +2263,58 @@ export function computeOrderPickingProgress(
   }
 
   return { itemStatusMap, batchMetaMap, shortPickAlerts };
+}
+
+export async function moveOrdersToPending(
+  orderIds: string[],
+  reason: string,
+  allOrders: OnlineOrder[],
+  actor: string
+): Promise<OnlineOrder[]> {
+  const cleanReason = String(reason || '').trim();
+  if (!cleanReason) {
+    throw new Error('Keterangan kendala wajib diisi sebelum memindahkan ke Pending.');
+  }
+  const nowIso = new Date().toISOString();
+  return updateOnlineOrdersBatchFields(
+    orderIds,
+    () => ({
+      wms_status: 'pending',
+      pending_reason: cleanReason,
+      pending_at: nowIso,
+      pending_by: actor || 'Admin',
+    }),
+    allOrders,
+    actor
+  );
+}
+
+export async function restoreOrderFromPending(
+  orderId: string,
+  allOrders: OnlineOrder[],
+  actor: string
+): Promise<OnlineOrder[]> {
+  const target = allOrders.find((o) => o.id === orderId);
+  if (!target) return allOrders;
+
+  const hasBatch = Boolean(target.batch_id || target.daily_seq_no);
+  const hasTrackingNo = Boolean(String(target.tracking_no || '').trim());
+
+  const nextStatus: OnlineWmsStatus = hasTrackingNo
+    ? 'ready_pickup'
+    : !hasBatch
+      ? 'new'
+      : 'processing';
+
+  return patchOnlineOrderFields(
+    orderId,
+    {
+      wms_status: nextStatus,
+      pending_reason: '',
+      pending_at: '',
+      pending_by: '',
+    },
+    allOrders,
+    actor
+  );
 }

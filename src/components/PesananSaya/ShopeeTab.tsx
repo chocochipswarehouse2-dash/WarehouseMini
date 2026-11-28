@@ -26,6 +26,7 @@ import {
   ChevronDown,
   ChevronUp,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { UserSession, ProductItem } from '../../types';
 import { isSuperadmin } from '../../services/permissions';
 import { playSuccessBeep, playErrorBeep } from '../../services/audio';
@@ -51,7 +52,10 @@ import {
   releasePreorderToNew,
   resolveCheckOrder,
   confirmHoldPackagePulled,
+  moveOrdersToPending,
+  restoreOrderFromPending,
   sortOnlineOrdersForProcessing,
+  sortPickingItemsByLocationPriority,
   getDefaultSeqDate,
   getNextDailySeqStart,
   fetchLiveWarehouseAndStoreAvailability,
@@ -75,6 +79,8 @@ type StatusTabKey =
   | 'siap_diproses'
   | 'preorder'
   | 'sedang_diproses'
+  | 'menunggu_pickup'
+  | 'pending'
   | 'tahan'
   | 'perlu_dicek'
   | 'selesai'
@@ -138,8 +144,12 @@ const STATUS_BADGE_MAP: Record<string, { label: string; cls: string }> = {
     cls: 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700',
   },
   ready_pickup: {
-    label: 'Siap Request Pickup',
+    label: 'Menunggu Pickup/Drop',
     cls: 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700',
+  },
+  pending: {
+    label: 'Pending',
+    cls: 'bg-orange-50 text-orange-800 border-orange-300 dark:bg-orange-950/60 dark:text-orange-300 dark:border-orange-700',
   },
   handed_over: {
     label: 'Selesai / Diserahkan',
@@ -299,6 +309,9 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   const [actionOrder, setActionOrder] = useState<OnlineOrder | null>(null);
   const [processingAction, setProcessingAction] = useState(false);
   const [printPayload, setPrintPayload] = useState<PrintPayload>(null);
+  const [printQrMap, setPrintQrMap] = useState<Record<string, string>>({});
+  const [pendingModalOrders, setPendingModalOrders] = useState<OnlineOrder[] | null>(null);
+  const [pendingReasonInput, setPendingReasonInput] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -384,6 +397,8 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
       siap_diproses: 0,
       preorder: 0,
       sedang_diproses: 0,
+      menunggu_pickup: 0,
+      pending: 0,
       tahan: 0,
       perlu_dicek: 0,
       selesai: 0,
@@ -394,13 +409,11 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
     for (const o of orders) {
       if (o.wms_status === 'new') counts.siap_diproses++;
       else if (o.wms_status === 'preorder') counts.preorder++;
-      else if (
-        o.wms_status === 'processing' ||
-        o.wms_status === 'packed' ||
-        o.wms_status === 'ready_pickup'
-      ) {
+      else if (o.wms_status === 'processing' || o.wms_status === 'packed') {
         counts.sedang_diproses++;
-      } else if (o.wms_status === 'hold') counts.tahan++;
+      } else if (o.wms_status === 'ready_pickup') counts.menunggu_pickup++;
+      else if (o.wms_status === 'pending') counts.pending++;
+      else if (o.wms_status === 'hold') counts.tahan++;
       else if (o.wms_status === 'check') counts.perlu_dicek++;
       else if (o.wms_status === 'handed_over') counts.selesai++;
       else counts.batal++;
@@ -439,11 +452,12 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
       if (
         activeTab === 'sedang_diproses' &&
         o.wms_status !== 'processing' &&
-        o.wms_status !== 'packed' &&
-        o.wms_status !== 'ready_pickup'
+        o.wms_status !== 'packed'
       ) {
         return false;
       }
+      if (activeTab === 'menunggu_pickup' && o.wms_status !== 'ready_pickup') return false;
+      if (activeTab === 'pending' && o.wms_status !== 'pending') return false;
       if (activeTab === 'tahan' && o.wms_status !== 'hold') return false;
       if (activeTab === 'perlu_dicek' && o.wms_status !== 'check') return false;
       if (activeTab === 'selesai' && o.wms_status !== 'handed_over') return false;
@@ -565,11 +579,79 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
     }
   };
 
-  const triggerPrint = (payload: PrintPayload) => {
+  const triggerPrint = async (payload: PrintPayload) => {
+    if (payload?.type === 'picking_sj') {
+      const nextQrMap: Record<string, string> = {};
+      await Promise.all(
+        payload.blocks.map(async (b) => {
+          const invoiceCode = payload.invoiceMap?.get(b.batchNoSj) || b.batchNoSj;
+          try {
+            nextQrMap[b.batchNoSj] = await QRCode.toDataURL(`#OUT ${invoiceCode}`, {
+              margin: 1,
+              width: 96,
+              errorCorrectionLevel: 'M',
+            });
+          } catch {}
+        })
+      );
+      setPrintQrMap(nextQrMap);
+    } else {
+      setPrintQrMap({});
+    }
     setPrintPayload(payload);
     setTimeout(() => {
       window.print();
     }, 250);
+  };
+
+  const handleOpenPendingModal = (targetOrders: OnlineOrder[]) => {
+    if (!targetOrders.length) return;
+    setPendingReasonInput('');
+    setPendingModalOrders(targetOrders);
+  };
+
+  const handleConfirmMoveToPending = async () => {
+    if (!pendingModalOrders || !pendingModalOrders.length) return;
+    if (!pendingReasonInput.trim()) {
+      onShowToast('Isi keterangan kendala terlebih dahulu', 'warning');
+      return;
+    }
+    setProcessingAction(true);
+    try {
+      const next = await moveOrdersToPending(
+        pendingModalOrders.map((o) => o.id),
+        pendingReasonInput.trim(),
+        orders,
+        actorName
+      );
+      setOrders(next.filter((o) => o.marketplace === 'shopee'));
+      setSelectedIds(new Set());
+      setPendingModalOrders(null);
+      setActionOrder(null);
+      setDetailOrder(null);
+      playSuccessBeep();
+      onShowToast(`${pendingModalOrders.length} pesanan dipindahkan ke tab Pending`, 'info');
+    } catch (err: any) {
+      onShowToast(err?.message || 'Gagal memindahkan ke tab Pending', 'error');
+    } finally {
+      setProcessingAction(false);
+    }
+  };
+
+  const handleRestoreFromPending = async (order: OnlineOrder) => {
+    setProcessingAction(true);
+    try {
+      const next = await restoreOrderFromPending(order.id, orders, actorName);
+      setOrders(next.filter((o) => o.marketplace === 'shopee'));
+      setActionOrder(null);
+      setDetailOrder(null);
+      playSuccessBeep();
+      onShowToast(`Pesanan ${order.order_no} dikembalikan ke antrean aktif`, 'success');
+    } catch (err: any) {
+      onShowToast(err?.message || 'Gagal mengembalikan pesanan dari Pending', 'error');
+    } finally {
+      setProcessingAction(false);
+    }
   };
 
   const handleOpenProcessModal = () => {
@@ -911,6 +993,21 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
         </button>
       );
     }
+    if (order.wms_status === 'pending') {
+      return (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleRestoreFromPending(order);
+          }}
+          disabled={processingAction}
+          className={`${cls} bg-indigo-600 hover:bg-indigo-700 text-white`}
+        >
+          Aktifkan Kembali
+        </button>
+      );
+    }
     return (
       <button
         type="button"
@@ -929,6 +1026,8 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
     { key: 'siap_diproses', label: 'Siap Diproses', count: tabCounts.counts.siap_diproses },
     { key: 'preorder', label: 'Pre-order', count: tabCounts.counts.preorder },
     { key: 'sedang_diproses', label: 'Sedang Diproses', count: tabCounts.counts.sedang_diproses },
+    { key: 'menunggu_pickup', label: 'Menunggu Pickup/Drop', count: tabCounts.counts.menunggu_pickup },
+    { key: 'pending', label: 'Pending', count: tabCounts.counts.pending },
     { key: 'tahan', label: 'TAHAN', count: tabCounts.counts.tahan, urgent: tabCounts.counts.tahan > 0 },
     { key: 'perlu_dicek', label: 'Perlu Dicek', count: tabCounts.counts.perlu_dicek },
     { key: 'selesai', label: 'Selesai', count: tabCounts.counts.selesai },
@@ -1047,7 +1146,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                     >
                       <Settings className="w-3.5 h-3.5" /> Pengaturan Fulfilment
                     </button>
-                    {activeTab === 'sedang_diproses' && filteredOrders.length > 0 && (
+                    {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && filteredOrders.length > 0 && (
                       <>
                         <button
                           type="button"
@@ -1174,8 +1273,8 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
           </div>
         )}
 
-        {/* Short Pick Alert di tab Sedang Diproses */}
-        {activeTab === 'sedang_diproses' && pickingProgress.shortPickAlerts.length > 0 && (
+        {/* Short Pick Alert di tab Sedang Diproses & Menunggu Pickup */}
+        {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && pickingProgress.shortPickAlerts.length > 0 && (
           <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200 space-y-1.5 text-xs">
             <div className="flex items-center gap-2 font-bold">
               <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
@@ -1362,6 +1461,35 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             </button>
           </div>
         )}
+
+        {/* Bar Seleksi & Pindah ke Pending di tab Sedang Diproses / Menunggu Pickup */}
+        {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && filteredOrders.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleSelectAllVisible}
+                className="py-1 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold text-slate-700 dark:text-slate-200"
+              >
+                {selectedIds.size === filteredOrders.length ? 'Batal Pilih Semua' : 'Pilih Semua'}
+              </button>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {selectedIds.size > 0
+                  ? `${selectedIds.size} pesanan dipilih`
+                  : 'Centang pesanan yang terkendala untuk dipindah ke tab Pending.'}
+              </span>
+            </div>
+            {selectedIds.size > 0 && (
+              <button
+                type="button"
+                onClick={() => handleOpenPendingModal(filteredOrders.filter((o) => selectedIds.has(o.id)))}
+                className="py-1.5 px-3 rounded-lg border border-orange-300 bg-orange-50 hover:bg-orange-100 text-orange-800 dark:border-orange-800 dark:bg-orange-950/60 dark:text-orange-200 text-xs font-bold"
+              >
+                Pindahkan ke Pending ({selectedIds.size})
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Main Content */}
@@ -1416,7 +1544,9 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                         >
                           <td className="py-2.5 px-3 align-top">
                             <div className="flex items-start gap-2">
-                              {activeTab === 'siap_diproses' && (
+                              {(activeTab === 'siap_diproses' ||
+                                activeTab === 'sedang_diproses' ||
+                                activeTab === 'menunggu_pickup') && (
                                 <input
                                   type="checkbox"
                                   checked={selectedIds.has(order.id)}
@@ -1495,12 +1625,12 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                             <div className="font-mono text-[10px] text-slate-600 dark:text-slate-300 truncate mt-1" title={order.tracking_no}>
                               {order.tracking_no || 'Belum ada resi'}
                             </div>
-                            {(order.hold_reason || order.check_reason || order.cancel_reason) && (
+                            {(order.hold_reason || order.check_reason || order.cancel_reason || order.pending_reason) && (
                               <div
                                 className="text-[10px] text-rose-600 dark:text-rose-400 line-clamp-2 mt-0.5"
-                                title={order.hold_reason || order.check_reason || order.cancel_reason}
+                                title={order.hold_reason || order.check_reason || order.cancel_reason || order.pending_reason}
                               >
-                                {order.hold_reason || order.check_reason || order.cancel_reason}
+                                {order.hold_reason || order.check_reason || order.cancel_reason || order.pending_reason}
                               </div>
                             )}
                           </td>
@@ -1574,6 +1704,12 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                         )}
                       </div>
 
+                      {(order.hold_reason || order.check_reason || order.pending_reason) && (
+                        <div className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                          {order.hold_reason || order.check_reason || order.pending_reason}
+                        </div>
+                      )}
+
                       {renderItemRows(order)}
                     </div>
                     <button
@@ -1612,7 +1748,9 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                   {/* 1. Header */}
                   <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      {activeTab === 'siap_diproses' && (
+                      {(activeTab === 'siap_diproses' ||
+                        activeTab === 'sedang_diproses' ||
+                        activeTab === 'menunggu_pickup') && (
                         <input
                           type="checkbox"
                           checked={selectedIds.has(order.id)}
@@ -1659,10 +1797,11 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                       {[order.courier_name, order.city].filter(Boolean).join(' · ')}
                     </div>
-                    {(order.hold_reason || order.check_reason || order.urgent_resi_alert) && (
+                    {(order.hold_reason || order.check_reason || order.pending_reason || order.urgent_resi_alert) && (
                       <div className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
                         {order.hold_reason ||
                           order.check_reason ||
+                          order.pending_reason ||
                           'Mendesak: Resi sudah terbit saat impor pertama'}
                       </div>
                     )}
@@ -1736,19 +1875,21 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             setOrders(shopeeOrders);
             setSelectedIds(new Set());
             setProcessModalOrders(null);
-            setActiveTab('sedang_diproses');
+            const hasProcessing = shopeeOrders.some((o) => o.wms_status === 'processing');
+            const hasReadyPickup = shopeeOrders.some((o) => o.wms_status === 'ready_pickup');
+            setActiveTab(hasProcessing ? 'sedang_diproses' : hasReadyPickup ? 'menunggu_pickup' : 'sedang_diproses');
             playSuccessBeep();
             refreshLiveAvailabilityAndPicking(shopeeOrders, setup);
 
             const waWarnings = res.createdBatches.filter((b) => b.waError).map((b) => b.waError);
             if (waWarnings.length > 0 && res.channel === 'wa') {
               onShowToast(
-                `${res.createdBatches.length} batch diproses ke Sedang Diproses. Info WA: ${waWarnings[0]}`,
+                `${res.createdBatches.length} batch diproses. Info WA: ${waWarnings[0]}`,
                 'warning'
               );
             } else {
               onShowToast(
-                `${res.createdBatches.length} blok tugas picking diproses — pesanan otomatis masuk Sedang Diproses`,
+                `${res.createdBatches.length} blok tugas picking diproses — pesanan ber-resi otomatis masuk Menunggu Pickup/Drop`,
                 'success'
               );
             }
@@ -1879,10 +2020,15 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                   )}
                 </div>
 
-                {(detailOrder.hold_reason || detailOrder.check_reason || detailOrder.cancel_reason) && (
+                {(detailOrder.hold_reason || detailOrder.check_reason || detailOrder.cancel_reason || detailOrder.pending_reason) && (
                   <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 space-y-1">
                     <div className="font-bold">Catatan Status Khusus</div>
-                    <div>{detailOrder.hold_reason || detailOrder.check_reason || detailOrder.cancel_reason}</div>
+                    <div>
+                      {detailOrder.hold_reason ||
+                        detailOrder.check_reason ||
+                        detailOrder.cancel_reason ||
+                        detailOrder.pending_reason}
+                    </div>
                   </div>
                 )}
               </div>
@@ -2047,6 +2193,39 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                 </>
               )}
 
+              {(actionOrder.wms_status === 'new' ||
+                actionOrder.wms_status === 'processing' ||
+                actionOrder.wms_status === 'packed' ||
+                actionOrder.wms_status === 'ready_pickup') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = actionOrder;
+                    setActionOrder(null);
+                    handleOpenPendingModal([target]);
+                  }}
+                  className="w-full text-left p-3 rounded-xl border border-orange-200 bg-orange-50/70 dark:border-orange-800 dark:bg-orange-950/30 min-h-[48px]"
+                >
+                  <div className="font-bold text-orange-800 dark:text-orange-300">Pindahkan ke Tab Pending</div>
+                  <div className="text-[11px] text-orange-700/90 dark:text-orange-300/80">
+                    Untuk barang reject/kosong, tunggu konfirmasi pembeli, atau tunggu barang store.
+                  </div>
+                </button>
+              )}
+
+              {actionOrder.wms_status === 'pending' && (
+                <button
+                  type="button"
+                  onClick={() => handleRestoreFromPending(actionOrder)}
+                  className="w-full text-left p-3 rounded-xl border border-indigo-200 bg-indigo-50/70 dark:border-indigo-800 dark:bg-indigo-950/40 min-h-[48px]"
+                >
+                  <div className="font-bold text-indigo-700 dark:text-indigo-300">Selesai Pending / Aktifkan Kembali</div>
+                  <div className="text-[11px] text-indigo-600/90 dark:text-indigo-300/80">
+                    Kembalikan pesanan ke antrean aktif sesuai tahapnya.
+                  </div>
+                </button>
+              )}
+
               {actionOrder.wms_status === 'preorder' && (
                 <button
                   type="button"
@@ -2131,110 +2310,144 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
       {/* ================================================================= */}
       {/* PRINT TEMPLATES A4: (1) LEMBAR CEKLIS ADMIN & (2) SJ PICKING RAK  */}
       {/* ================================================================= */}
-      {printPayload?.type === 'checklist' && (
-        <div className="hidden print:block p-4 bg-white text-black">
-          <div className="flex justify-between items-start border-b-2 border-black pb-2 mb-3">
-            <div>
-              <h1 className="text-base font-black uppercase">LEMBAR CEKLIS ADMIN SHOPEE (PER NOMOR URUT)</h1>
-              <div className="text-[10px]">
-                Tanggal Urutan: <b>{printPayload.seqDate}</b> · Total: <b>{printPayload.orders.length} pesanan</b> · Dicetak: {new Date().toLocaleString('id-ID')}
-              </div>
-            </div>
-            <div className="text-right text-[10px] font-mono">
-              Admin Ceklis: _______________
-            </div>
-          </div>
-          <table className="w-full border-collapse text-[9.5px]">
-            <thead>
-              <tr className="bg-gray-200">
-                <th className="border border-black p-1 w-[6%]">No</th>
-                <th className="border border-black p-1 w-[17%]">No. Pesanan & Resi</th>
-                <th className="border border-black p-1 w-[14%]">Ekspedisi</th>
-                <th className="border border-black p-1 w-[14%]">Penerima</th>
-                <th className="border border-black p-1 w-[37%]">Produk / Hadiah / Kemasan & Rak</th>
-                <th className="border border-black p-1 w-[6%]">Qty</th>
-                <th className="border border-black p-1 w-[6%]">✓</th>
-              </tr>
-            </thead>
-            <tbody>
-              {printPayload.orders.map(({ order, seqNo }) =>
-                order.items.map((it, itemIdx) => {
-                  const avail = stockMap.get(String(it.sku || '').trim().toUpperCase());
-                  const lok = avail?.primaryLokasi && avail.primaryLokasi !== '-' ? avail.primaryLokasi : it.lokasi || '-';
-                  return (
-                    <tr key={`${order.id}-${itemIdx}`}>
-                      {itemIdx === 0 && (
-                        <>
-                          <td rowSpan={order.items.length} className="border border-black p-1 text-center font-black text-xs">
-                            #{seqNo}
-                          </td>
-                          <td rowSpan={order.items.length} className="border border-black p-1 font-mono">
-                            <div className="font-bold">{order.order_no}</div>
-                            {order.tracking_no && <div className="text-[8.5px]">{order.tracking_no}</div>}
-                          </td>
-                          <td rowSpan={order.items.length} className="border border-black p-1">
-                            <div className="font-bold">{COURIER_GROUP_LABELS[order.courier_group]}</div>
-                            <div className="text-[8.5px]">{order.courier_name}</div>
-                          </td>
-                          <td rowSpan={order.items.length} className="border border-black p-1">
-                            {order.recipient_name}
-                          </td>
-                        </>
-                      )}
-                      <td className="border border-black p-1">
-                        <span className="font-mono font-bold">{it.sku}</span>
-                        {it.item_type !== 'packaging' && <span className="font-mono"> [{lok}]</span>}
-                        {' — '}
-                        {it.nama_produk}
-                        {it.size && it.size !== '-' ? ` (${it.size})` : ''}
-                        {it.item_type === 'gift' ? ' [HADIAH]' : it.item_type === 'packaging' ? ' [KEMASAN]' : ''}
-                      </td>
-                      <td className="border border-black p-1 text-center font-bold">{it.qty}</td>
-                      <td className="border border-black p-1 text-center">☐</td>
+      {printPayload?.type === 'checklist' && (() => {
+        const groupedByCourier = new Map<CourierGroup, PlannedOrderWithSeq[]>();
+        for (const entry of printPayload.orders) {
+          const g = entry.order.courier_group;
+          if (!groupedByCourier.has(g)) groupedByCourier.set(g, []);
+          groupedByCourier.get(g)!.push(entry);
+        }
+        const orderedGroups = (setup.courierGroupOrder || DEFAULT_ONLINE_FULFILMENT_SETUP.courierGroupOrder)
+          .filter((g) => groupedByCourier.has(g));
+        const blocksToPrint = orderedGroups.map((g) => ({
+          group: g,
+          label: COURIER_GROUP_LABELS[g],
+          list: [...(groupedByCourier.get(g) || [])].sort((a, b) => a.seqNo - b.seqNo),
+        }));
+
+        return (
+          <div className="hidden print:block bg-white text-black">
+            {blocksToPrint.map((blk, bIdx) => (
+              <div key={blk.group} className={`p-4 ${bIdx > 0 ? 'break-before-page' : ''}`}>
+                <div className="flex justify-between items-start border-b-2 border-black pb-2 mb-3">
+                  <div>
+                    <h1 className="text-base font-black uppercase">
+                      LEMBAR CEKLIS ADMIN SHOPEE — {blk.label.toUpperCase()}
+                    </h1>
+                    <div className="text-[10px]">
+                      Tanggal Urutan: <b>{printPayload.seqDate}</b> · No:{' '}
+                      <b>
+                        #{blk.list[0]?.seqNo} – #{blk.list[blk.list.length - 1]?.seqNo}
+                      </b>{' '}
+                      ({blk.list.length} pesanan) · Dicetak: {new Date().toLocaleString('id-ID')}
+                    </div>
+                  </div>
+                  <div className="text-right text-[10px] font-mono">
+                    Admin Ceklis: _______________
+                  </div>
+                </div>
+                <table className="w-full border-collapse text-[9.5px]">
+                  <thead>
+                    <tr className="bg-gray-200">
+                      <th className="border border-black p-1 w-[5%]">No</th>
+                      <th className="border border-black p-1 w-[15%]">No. Pesanan & Resi</th>
+                      <th className="border border-black p-1 w-[12%]">Penerima</th>
+                      <th className="border border-black p-1 w-[15%]">SKU</th>
+                      <th className="border border-black p-1 w-[8%]">Lokasi</th>
+                      <th className="border border-black p-1 w-[33%]">Nama Produk</th>
+                      <th className="border border-black p-1 w-[6%]">Qty</th>
+                      <th className="border border-black p-1 w-[6%]">Ceklis</th>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
+                  </thead>
+                  <tbody>
+                    {blk.list.map(({ order, seqNo }) =>
+                      order.items.map((it, itemIdx) => {
+                        const avail = stockMap.get(String(it.sku || '').trim().toUpperCase());
+                        const lok =
+                          it.item_type === 'packaging'
+                            ? '-'
+                            : avail?.primaryLokasi && avail.primaryLokasi !== '-'
+                              ? avail.primaryLokasi
+                              : it.lokasi || '-';
+                        return (
+                          <tr key={`${order.id}-${itemIdx}`}>
+                            {itemIdx === 0 && (
+                              <>
+                                <td rowSpan={order.items.length} className="border border-black p-1 text-center font-black text-xs">
+                                  #{seqNo}
+                                </td>
+                                <td rowSpan={order.items.length} className="border border-black p-1 font-mono">
+                                  <div className="font-bold">{order.order_no}</div>
+                                  {order.tracking_no && <div className="text-[8.5px]">{order.tracking_no}</div>}
+                                  <div className="text-[8px] text-gray-700 font-sans">{order.courier_name}</div>
+                                </td>
+                                <td rowSpan={order.items.length} className="border border-black p-1">
+                                  {order.recipient_name}
+                                </td>
+                              </>
+                            )}
+                            <td className="border border-black p-1 font-mono font-bold">{it.sku}</td>
+                            <td className="border border-black p-1 text-center font-mono font-bold bg-gray-50">
+                              {lok}
+                            </td>
+                            <td className="border border-black p-1">
+                              {it.nama_produk}
+                              {it.size && it.size !== '-' ? ` (${it.size})` : ''}
+                              {it.item_type === 'gift' ? ' [HADIAH]' : it.item_type === 'packaging' ? ' [KEMASAN]' : ''}
+                            </td>
+                            <td className="border border-black p-1 text-center font-bold">{it.qty}</td>
+                            <td className="border border-black p-1 text-center">☐</td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
 
       {printPayload?.type === 'picking_sj' && (
         <div className="hidden print:block bg-white text-black">
           {printPayload.blocks.map((block, bIdx) => {
             const invoiceCode = printPayload.invoiceMap?.get(block.batchNoSj) || block.batchNoSj;
-            const sortedItems = [...block.pickingItems].sort((a, b) => {
-              const la = stockMap.get(a.sku)?.primaryLokasi || 'ZZZ';
-              const lb = stockMap.get(b.sku)?.primaryLokasi || 'ZZZ';
-              if (la !== lb) return la.localeCompare(lb);
-              return a.sku.localeCompare(b.sku);
-            });
+            const qrSrc = printQrMap[block.batchNoSj];
+            const sortedItems = sortPickingItemsByLocationPriority(
+              block.pickingItems,
+              (it) => stockMap.get(it.sku)?.primaryLokasi || '-'
+            );
             return (
               <div key={block.batchNoSj} className={`p-4 ${bIdx > 0 ? 'break-before-page' : ''}`}>
-                <div className="flex justify-between items-start border-b-2 border-black pb-2 mb-3">
+                <div className="flex justify-between items-center border-b-2 border-black pb-2 mb-3 gap-3">
                   <div>
                     <h1 className="text-base font-black uppercase">
                       SURAT JALAN PICKING SHOPEE — {block.label.toUpperCase()}
                     </h1>
-                    <div className="text-[10px]">
-                      Batch: <b>{block.batchNoSj}</b> · No. Urut: <b>#{block.seqStart} – #{block.seqEnd}</b> ({block.totalOrders} pesanan · {block.totalPickQty} pcs)
+                    <div className="text-[10px] mt-0.5">
+                      Batch: <b>{block.batchNoSj}</b> · No: <b>#{block.seqStart} – #{block.seqEnd}</b> ({block.totalOrders} pesanan · {block.totalPickQty} pcs)
                     </div>
                   </div>
-                  <div className="text-right font-mono text-[10px] border border-black px-2 py-1">
-                    <div className="font-bold">Tag Scan WA:</div>
-                    <div className="font-black">#OUT {invoiceCode}</div>
+                  <div className="flex items-center gap-2 border border-black px-2 py-1 shrink-0">
+                    {qrSrc && (
+                      <img src={qrSrc} alt={`QR #OUT ${invoiceCode}`} className="w-14 h-14 block" />
+                    )}
+                    <div className="text-right font-mono text-[9.5px]">
+                      <div className="font-bold">Scan WA:</div>
+                      <div className="font-black">#OUT {invoiceCode}</div>
+                    </div>
                   </div>
                 </div>
                 <table className="w-full border-collapse text-[10px]">
                   <thead>
                     <tr className="bg-gray-200">
-                      <th className="border border-black p-1.5 w-[12%]">Lokasi Rak</th>
+                      <th className="border border-black p-1.5 w-[14%]">No</th>
                       <th className="border border-black p-1.5 w-[20%]">SKU</th>
-                      <th className="border border-black p-1.5 w-[34%]">Nama Produk & Size</th>
-                      <th className="border border-black p-1.5 w-[18%]">Untuk No. Urut</th>
+                      <th className="border border-black p-1.5 w-[12%]">Lokasi</th>
+                      <th className="border border-black p-1.5 w-[38%]">Nama Produk</th>
                       <th className="border border-black p-1.5 w-[8%]">Qty</th>
-                      <th className="border border-black p-1.5 w-[8%]">Pick</th>
+                      <th className="border border-black p-1.5 w-[8%]">Ceklis</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2243,15 +2456,15 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                       const lok = avail?.primaryLokasi || '-';
                       return (
                         <tr key={it.sku}>
+                          <td className="border border-black p-1.5 font-mono font-bold text-[9.5px]">
+                            {it.orderSeqNos.map((n) => `#${n}`).join(', ')}
+                          </td>
+                          <td className="border border-black p-1.5 font-mono font-bold">{it.sku}</td>
                           <td className="border border-black p-1.5 text-center font-mono font-black text-xs bg-gray-100">
                             {lok}
                           </td>
-                          <td className="border border-black p-1.5 font-mono font-bold">{it.sku}</td>
                           <td className="border border-black p-1.5">
                             {it.nama_produk} {it.size && it.size !== '-' ? `(${it.size})` : ''}
-                          </td>
-                          <td className="border border-black p-1.5 font-mono text-[9px]">
-                            {it.orderSeqNos.map((n) => `#${n}`).join(', ')}
                           </td>
                           <td className="border border-black p-1.5 text-center font-black text-xs">{it.qty_req}</td>
                           <td className="border border-black p-1.5 text-center">☐</td>
@@ -2263,6 +2476,89 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Modal Pindahkan ke Tab Pending */}
+      {pendingModalOrders && (
+        <div className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4 print:hidden">
+          <div className="w-full sm:max-w-md bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+            <div className="sm:hidden flex justify-center pt-2 pb-1">
+              <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
+            </div>
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                  Pindahkan ke Tab Pending ({pendingModalOrders.length})
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Pesanan tetap dipantau jika ada update terkirim atau batal dari Shopee.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingModalOrders(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-3 text-xs">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Stok rak kosong / short pick',
+                  'Produk reject / defect',
+                  'Menunggu barang dari store',
+                  'Menunggu konfirmasi customer',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setPendingReasonInput(preset)}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
+                      pendingReasonInput === preset
+                        ? 'bg-orange-600 text-white border-orange-600'
+                        : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-800 dark:text-slate-100 mb-1">
+                  Keterangan Kendala (Wajib)
+                </label>
+                <textarea
+                  rows={3}
+                  value={pendingReasonInput}
+                  onChange={(e) => setPendingReasonInput(e.target.value)}
+                  placeholder="Contoh: Menunggu stok dari Store BTS, atau menunggu konfirmasi ganti warna..."
+                  className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3">
+              <button
+                type="button"
+                onClick={() => setPendingModalOrders(null)}
+                className="py-2 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmMoveToPending}
+                disabled={processingAction || !pendingReasonInput.trim()}
+                className="py-2 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold disabled:opacity-50"
+              >
+                Simpan ke Pending
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

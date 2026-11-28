@@ -4,6 +4,20 @@
 
 ---
 
+## v2.41.1 — 28 November 2026
+**Modul**: Fulfilment Pesanan Online Shopee — Penyempurnaan Cetak QR, Tab Menunggu Pickup & Tab Pending (`tools/sql/fulfilment_online_jalur_c.sql`, `src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineProcessBatchModal.tsx`, `src/components/PesananSaya/ShopeeTab.tsx`)
+- **Print SJ Picking A4 dengan QR Code & Sortir Prioritas Lokasi**:
+  - Tag Scan WA (`#OUT [kode]`) pada pojok kanan atas **Surat Jalan Picking Shopee** kini dirender sebagai **QR Code** (`qrcode`) siap scan oleh picker tanpa ketik manual.
+  - Urutan kolom tabel SJ Picking disesuaikan menjadi **`No | SKU | Lokasi | Nama Produk | Qty | Ceklis`**, dengan sortir ketat berbasis prioritas lokasi (`sortPickingItemsByLocationPriority`: Warehouse Priority 1 -> Kolian Priority 2 -> Blok F Priority 3 -> lokasi kosong `'-'` selalu di paling bawah).
+- **Lembar Ceklis Admin A4 Terpisah Per Ekspedisi**:
+  - **Lembar Ceklis Admin** kini otomatis dipecah menjadi tabel terpisah per blok ekspedisi (`Instan`, `Same Day`, `JNE`, `SPX Standard`, `Lainnya`), tetap terurut per nomor urut pesanan (`#1, #2...`), serta memisahkan kolom **`SKU`**, **`Lokasi`**, dan **`Nama Produk`**.
+- **Tab `Menunggu Pickup/Drop` Otomatis, Aturan Bypass Impor & Tab `Pending` Manual**:
+  - Pesanan baru **yang sudah memiliki `No. Resi`** (semua ekspedisi) atau pesanan yang baru dilengkapi resinya saat impor ulang otomatis masuk ke tab **`Menunggu Pickup/Drop`** (`ready_pickup`).
+  - Hanya pesanan yang **belum memiliki resi** dan **belum pernah diimpor** yang masuk mengantre ke tab **`Siap Diproses`** (`new`); pesanan lama yang sudah berada di WMS (mis. sudah di `Sedang Diproses` meski belum ada resi) otomatis di-*bypass* saat impor ulang tanpa digandakan atau dikembalikan ke `Siap Diproses`.
+  - Menambahkan tab **`Pending`** (`pending`) untuk memindahkan pesanan terkendala (stok kosong, barang reject, tunggu barang store, tunggu konfirmasi customer) secara single/massal beserta **keterangan kendala** (`pending_reason`). Saat impor terbaru mendeteksi pesanan Pending sudah dipickup/sedang dikirim kurir otomatis pindah ke **`Selesai`**, dan bila dibatalkan otomatis memicu peringatan **`TAHAN`**.
+
+---
+
 ## v2.41.0 — 28 November 2026
 **Modul**: Fulfilment Pesanan Online Shopee — Fase 2 (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineProcessBatchModal.tsx`, `src/components/PesananSaya/ShopeeTab.tsx`)
 - **Sortir 3 Tingkat & Nomor Urut Harian Berkelanjutan**:

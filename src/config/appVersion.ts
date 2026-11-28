@@ -15,21 +15,40 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.41.0",
-  "versionCode": 610,
+  "version": "v2.41.1",
+  "versionCode": 611,
   "buildDate": "28 November 2026",
-  "buildHash": "wms-261128-v610-2210",
-  "releaseTitle": "WMS v2.41.0 — Fulfilment Shopee Fase 2 (Nomor Urut, Ceklis & Live Picking)",
+  "buildHash": "wms-261128-v611-2243",
+  "releaseTitle": "WMS v2.41.1 — QR Code Picking, Ceklis Per Ekspedisi, Menunggu Pickup & Pending",
   "releaseNotes": [
-    "Sortir 3 tingkat & Nomor Urut Harian per blok ekspedisi",
-    "Modal terpadu Cetak Lembar Ceklis A4 + Kirim Tugas Picking (App/WA/Print SJ A4) dengan auto-pindah ke Sedang Diproses",
-    "Koneksi live badge Picked & Ringkasan Short Pick + info stok store maks 3",
-    "Countdown batas kirim, lokasi rak live inline, aksen warna ekspedisi, pisah tab Selesai & Batal, & fix auto-update impor"
+    "Tag Scan WA pada SJ Picking A4 kini berupa QR Code siap scan + urutan kolom No",
+    "SKU",
+    "Lokasi",
+    "Nama Produk",
+    "Qty",
+    "Ceklis & sortir prioritas lokasi",
+    "Lembar Ceklis Admin A4 dipisah per blok ekspedisi dengan kolom SKU, Lokasi, dan Nama Produk terpisah",
+    "Pesanan Instan/Same Day ber-resi otomatis masuk tab Menunggu Pickup",
+    "Tab Pending manual dengan keterangan kendala + auto-pindah Selesai / notif TAHAN saat update impor"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.41.0",
+    "versionCode": 610,
+    "buildDate": "28 November 2026",
+    "buildHash": "wms-261128-v610-2210",
+    "releaseTitle": "WMS v2.41.0 — Fulfilment Shopee Fase 2 (Nomor Urut, Ceklis & Live Picking)",
+    "releaseNotes": [
+      "Sortir 3 tingkat & Nomor Urut Harian per blok ekspedisi",
+      "Modal terpadu Cetak Lembar Ceklis A4 + Kirim Tugas Picking (App/WA/Print SJ A4) dengan auto-pindah ke Sedang Diproses",
+      "Koneksi live badge Picked & Ringkasan Short Pick + info stok store maks 3",
+      "Countdown batas kirim, lokasi rak live inline, aksen warna ekspedisi, pisah tab Selesai & Batal, & fix auto-update impor"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.40.0",
     "versionCode": 600,
@@ -118,18 +137,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Menambahkan Lokasi E (E001–E050, kapasitas default 75 pcs, kategori Umum, dapat diubah di Setup Kapasitas) ke Area Warehouse Priority 1",
       "Sinkronisasi pengenalan kode rak E di Scanner, Picking, Putaway, Kapasitas Rak, Kosongkan Rak, Cetak Label, Anomali/SO, & Bot WA GAS",
       "Auto-migrasi konfigurasi kapasitas rak tersimpan tanpa menimpa pengaturan kustom"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.37.0",
-    "versionCode": 570,
-    "buildDate": "27 November 2026",
-    "buildHash": "wms-261127-v570-1252",
-    "releaseTitle": "WMS v2.37.0 — Pemisahan Roster 2 Mode: Jadwal Shift & Hasil Absensi",
-    "releaseNotes": [
-      "Tabel Roster kini memiliki 2 opsi tampilan terpisah: Jadwal Shift (murni S1/S2/S3/OFF) dan Hasil Absensi (Tepat Waktu, Terlambat, Tak Pulang, Cuti/Izin/Sakit, Bolos, Pra-Join)",
-      "Edit Hasil Absensi langsung dari matriks/kalender/mingguan/harian hanya mengubah tabel presensi tanpa mengganggu Jadwal Shift, dan sebaliknya"
     ],
     "minSupportedVersion": "v2.0.0"
   }

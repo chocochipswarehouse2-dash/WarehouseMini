@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS public.online_orders (
   hold_detected_stage TEXT DEFAULT '',
   check_reason TEXT DEFAULT '',
   cancel_reason TEXT DEFAULT '',
+  pending_reason TEXT DEFAULT '',
+  pending_at TEXT DEFAULT '',
+  pending_by TEXT DEFAULT '',
   daily_seq_date TEXT DEFAULT '',
   daily_seq_no INTEGER,
   batch_id TEXT DEFAULT '',
@@ -75,6 +78,10 @@ BEGIN
       ON public.online_orders FOR ALL USING (true);
   END IF;
 END $$;
+
+ALTER TABLE public.online_orders ADD COLUMN IF NOT EXISTS pending_reason TEXT DEFAULT '';
+ALTER TABLE public.online_orders ADD COLUMN IF NOT EXISTS pending_at TEXT DEFAULT '';
+ALTER TABLE public.online_orders ADD COLUMN IF NOT EXISTS pending_by TEXT DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS public.online_import_jobs (
   id TEXT PRIMARY KEY,

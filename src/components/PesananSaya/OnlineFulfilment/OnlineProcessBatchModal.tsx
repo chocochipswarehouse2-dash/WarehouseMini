@@ -26,6 +26,7 @@ import {
   buildPlannedCourierBlocks,
   generateOnlinePickingWaMessage,
   commitOnlineBatchPicking,
+  sortPickingItemsByLocationPriority,
 } from '../../../services/onlineFulfilmentService';
 import { getFonnteConfig } from '../../../services/whatsapp';
 
@@ -385,11 +386,10 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
             <div className="space-y-2">
               {planned.blocks.map((block) => {
                 const isExp = expandedBlock === block.batchNoSj;
-                const sortedPickItems = [...block.pickingItems].sort((a, b) => {
-                  const la = stockMap.get(a.sku)?.primaryLokasi || 'ZZZ';
-                  const lb = stockMap.get(b.sku)?.primaryLokasi || 'ZZZ';
-                  return la.localeCompare(lb);
-                });
+                const sortedPickItems = sortPickingItemsByLocationPriority(
+                  block.pickingItems,
+                  (it) => stockMap.get(it.sku)?.primaryLokasi || '-'
+                );
 
                 return (
                   <div
@@ -474,7 +474,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
         {/* Footer */}
         <div className="px-4 sm:px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:pb-3.5">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-            Setelah dikirim, pesanan otomatis masuk tab <b>Sedang Diproses</b>.
+            Setelah dikirim, pesanan otomatis masuk <b>Sedang Diproses</b> (atau <b>Menunggu Pickup/Drop</b> jika sudah memiliki resi).
           </div>
           <div className="flex items-center gap-2">
             <button
