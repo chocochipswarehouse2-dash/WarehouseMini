@@ -4,6 +4,13 @@
 
 ---
 
+## v2.41.2 — 28 November 2026
+**Modul**: Fulfilment Pesanan Online Shopee — Auto-Sync Pesanan Ber-Resi Existing ke `Menunggu Pickup/Drop` (`src/services/onlineFulfilmentService.ts`)
+- **Auto-Promote Existing Ber-Resi saat Re-Impor**: Memperbaiki celah di `buildOnlineImportPreview` ketika pesanan existing di status `new` / `processing` / `packed` sudah memiliki `tracking_no` sejak impor sebelumnya (mis. data bawaan pra-`v2.41.1`) agar otomatis dipromosikan ke `ready_pickup` (`Menunggu Pickup/Drop`) saat impor ulang, sementara pesanan tanpa resi tetap di-*bypass* (`skipped`).
+- **Konsistensi Status Ber-Resi**: Menyelaraskan `releasePreorderToNew` dan `resolveCheckOrder` (`return_active`) agar langsung mengarahkan pesanan yang sudah memiliki `tracking_no` ke `ready_pickup`.
+
+---
+
 ## v2.41.1 — 28 November 2026
 **Modul**: Fulfilment Pesanan Online Shopee — Penyempurnaan Cetak QR, Tab Menunggu Pickup & Tab Pending (`tools/sql/fulfilment_online_jalur_c.sql`, `src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineProcessBatchModal.tsx`, `src/components/PesananSaya/ShopeeTab.tsx`)
 - **Print SJ Picking A4 dengan QR Code & Sortir Prioritas Lokasi**:

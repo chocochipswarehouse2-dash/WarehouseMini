@@ -1024,6 +1024,34 @@ export function buildOnlineImportPreview(
           detail: reason,
           order: updated,
         });
+      } else if (
+        (prevResi || incomingResi) &&
+        (existing.wms_status === 'new' ||
+          existing.wms_status === 'processing' ||
+          existing.wms_status === 'packed')
+      ) {
+        const effectiveResi = incomingResi || prevResi;
+        const updated: OnlineOrder = {
+          ...existing,
+          tracking_no: effectiveResi,
+          shipping_arranged_at: p.shipping_arranged_at || existing.shipping_arranged_at,
+          marketplace_status: p.marketplace_status,
+          wms_status: 'ready_pickup',
+          last_import_mode: parsed.detectedMode,
+          last_imported_at: nowIso,
+          imported_by: actor,
+          updated_at: nowIso,
+        };
+        ordersToUpsert.push(updated);
+        resiUpdated.push({
+          order_no: updated.order_no,
+          recipient_name: updated.recipient_name,
+          courier_name: updated.courier_name,
+          courier_group: updated.courier_group,
+          tracking_no: effectiveResi,
+          detail: `Sudah ber-resi (${effectiveResi}) · Otomatis pindah ke Menunggu Pickup/Drop`,
+          order: updated,
+        });
       } else {
         skipped++;
       }
@@ -1524,9 +1552,11 @@ export async function releasePreorderToNew(
   allOrders: OnlineOrder[],
   actor: string
 ): Promise<OnlineOrder[]> {
+  const target = allOrders.find((o) => o.id === orderId);
+  const hasTrackingNo = Boolean(String(target?.tracking_no || '').trim());
   return patchOnlineOrderFields(
     orderId,
-    { wms_status: 'new', is_preorder: false },
+    { wms_status: hasTrackingNo ? 'ready_pickup' : 'new', is_preorder: false },
     allOrders,
     actor
   );
@@ -1543,8 +1573,13 @@ export async function resolveCheckOrder(
 
   let patch: Partial<OnlineOrder> = { check_reason: '' };
   if (resolution === 'return_active') {
+    const hasTrackingNo = Boolean(String(target.tracking_no || '').trim());
     patch = {
-      wms_status: target.batch_id || target.daily_seq_no ? 'processing' : 'new',
+      wms_status: hasTrackingNo
+        ? 'ready_pickup'
+        : target.batch_id || target.daily_seq_no
+          ? 'processing'
+          : 'new',
       check_reason: '',
     };
   } else if (resolution === 'mark_handed_over') {

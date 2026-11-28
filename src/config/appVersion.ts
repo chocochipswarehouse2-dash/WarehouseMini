@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.41.1",
-  "versionCode": 611,
+  "version": "v2.41.2",
+  "versionCode": 612,
   "buildDate": "28 November 2026",
-  "buildHash": "wms-261128-v611-2243",
-  "releaseTitle": "WMS v2.41.1 — QR Code Picking, Ceklis Per Ekspedisi, Menunggu Pickup & Pending",
+  "buildHash": "wms-261128-v612-2300",
+  "releaseTitle": "WMS v2.41.2 — Auto-Sync Pesanan Ber-Resi Existing ke Menunggu Pickup/Drop",
   "releaseNotes": [
     "Tag Scan WA pada SJ Picking A4 kini berupa QR Code siap scan + urutan kolom No",
     "SKU",
@@ -35,6 +35,25 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.41.1",
+    "versionCode": 611,
+    "buildDate": "28 November 2026",
+    "buildHash": "wms-261128-v611-2243",
+    "releaseTitle": "WMS v2.41.1 — QR Code Picking, Ceklis Per Ekspedisi, Menunggu Pickup & Pending",
+    "releaseNotes": [
+      "Tag Scan WA pada SJ Picking A4 kini berupa QR Code siap scan + urutan kolom No",
+      "SKU",
+      "Lokasi",
+      "Nama Produk",
+      "Qty",
+      "Ceklis & sortir prioritas lokasi",
+      "Lembar Ceklis Admin A4 dipisah per blok ekspedisi dengan kolom SKU, Lokasi, dan Nama Produk terpisah",
+      "Pesanan Instan/Same Day ber-resi otomatis masuk tab Menunggu Pickup",
+      "Tab Pending manual dengan keterangan kendala + auto-pindah Selesai / notif TAHAN saat update impor"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.41.0",
     "versionCode": 610,
@@ -124,19 +143,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Perbaikan bug localStorage penuh (QuotaExceededError) yang membuat scan >5 item gagal tersimpan diam-diam meski muncul notif berhasil",
       "Perlindungan 3 lapis Outbox (In-Memory + Auto-Eviction localStorage + IndexedDB) & perbaikan race condition antrean simpan beruntun",
       "Notifikasi Data Scan Tersimpan kini wajib terverifikasi masuk ke Supabase terlebih dahulu (anti false-positive) & dukungan ganti lokasi tag #IN X002 / #X002"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.38.0",
-    "versionCode": 580,
-    "buildDate": "27 November 2026",
-    "buildHash": "wms-261127-v580-1344",
-    "releaseTitle": "WMS v2.38.0 — Tambah Lokasi E Warehouse (E001–E050)",
-    "releaseNotes": [
-      "Menambahkan Lokasi E (E001–E050, kapasitas default 75 pcs, kategori Umum, dapat diubah di Setup Kapasitas) ke Area Warehouse Priority 1",
-      "Sinkronisasi pengenalan kode rak E di Scanner, Picking, Putaway, Kapasitas Rak, Kosongkan Rak, Cetak Label, Anomali/SO, & Bot WA GAS",
-      "Auto-migrasi konfigurasi kapasitas rak tersimpan tanpa menimpa pengaturan kustom"
     ],
     "minSupportedVersion": "v2.0.0"
   }
