@@ -4,6 +4,21 @@
 
 ---
 
+## v2.41.0 — 28 November 2026
+**Modul**: Fulfilment Pesanan Online Shopee — Fase 2 (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineProcessBatchModal.tsx`, `src/components/PesananSaya/ShopeeTab.tsx`)
+- **Sortir 3 Tingkat & Nomor Urut Harian Berkelanjutan**:
+  - Tab `Siap Diproses` otomatis mengurutkan pesanan berdasarkan **(1) Blok Ekspedisi** (`Instan -> Same Day -> JNE -> SPX Standard -> Lainnya`), **(2) Waktu Pembayaran Dilakukan (`paid_at`)**, **(3) No. Pesanan**.
+  - Menampilkan estimasi nomor urut (`#1`, `#2`, ...) di `Siap Diproses`, menguncinya permanen saat proses batch (dengan pilihan tanggal `Hari Ini` / `Besok` setelah jam closing `19:00`), dan melanjutkan nomor pada putaran berikutnya.
+- **Automasi Ceklis Admin vs Tugas Picking (`OnlineProcessBatchModal`)**:
+  - Menghapus tombol pindah manual ke `Sedang Diproses`; perpindahan kini terjadi otomatis setelah admin memproses batch lewat modal terpadu (**Cetak Lembar Ceklis A4** per nomor urut + **Kirim Tugas Picking** 1 blok ekspedisi = 1 tugas lewat **App Tugas Picking** kategori `Order`, **Grup WA Picking**, atau **Print SJ Picking A4** per lokasi rak).
+- **Koneksi Live `Picked` & Ringkasan Short Pick + Info Stok Store**:
+  - Membaca status `picking_list` secara ringan dan *fail-safe* ke tab `Sedang Diproses`, mengalokasikan status per item secara FIFO mengikuti nomor urut (**`✓ Picked`**, **`Sedang Dipick`**, **`Kurang X`**), serta menampilkan banner ringkasan item kurang lengkap dengan **info stok store prioritas (maks 3 store)**.
+- **Peningkatan Tampilan, Countdown & Perbaikan Bug Auto-Advance**:
+  - Memisahkan tab **`Selesai`** (`handed_over`) dan **`Batal`** (`cancelled`/`returned`), memperbaiki `buildOnlineImportPreview` agar pesanan di `Sedang Diproses` (`processing`/`packed`) yang pada impor terbaru berstatus kirim/selesai **otomatis pindah ke tab `Selesai`** (dan bila `Batal` masuk tab **`TAHAN`** dengan peringatan tarik paket).
+  - Menambahkan aksen warna per blok ekspedisi (`border-l-4` + pill warna), live countdown batas kirim hingga jam & menit, serta lokasi rak live (`stok_real_fisik`) inline pada setiap item dengan tombol expand langsung tanpa popup.
+
+---
+
 ## v2.40.0 — 28 November 2026
 **Modul**: Fulfilment Pesanan Online — Jalur C Fase 1 (`tools/sql/fulfilment_online_jalur_c.sql`, `src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/PesananSayaView.tsx`, `src/components/PesananSaya/OnlineFulfilment/*`)
 - **Fondasi Database & Cloud Sync (`online_orders`, `online_import_jobs` + Fallback `wms_system_docs`)**:

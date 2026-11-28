@@ -15,20 +15,34 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.40.0",
-  "versionCode": 600,
+  "version": "v2.41.0",
+  "versionCode": 610,
   "buildDate": "28 November 2026",
-  "buildHash": "wms-261128-v600-1257",
-  "releaseTitle": "WMS v2.40.0 — Fulfilment Pesanan Online (Jalur C Fase 1)",
+  "buildHash": "wms-261128-v610-2210",
+  "releaseTitle": "WMS v2.41.0 — Fulfilment Shopee Fase 2 (Nomor Urut, Ceklis & Live Picking)",
   "releaseNotes": [
-    "Impor Shopee Dual-Mode (Tab Perlu Dikirim cepat & Tab Semua audit batal ke TAHAN)",
-    "Pengaman pesanan hilang (Perlu Dicek), deteksi Pre-order & item hadiah/kemasan non-SKU",
-    "Sinkronisasi cloud multi-user + IndexedDB cache & watermark gate + Pengaturan Fulfilment"
+    "Sortir 3 tingkat & Nomor Urut Harian per blok ekspedisi",
+    "Modal terpadu Cetak Lembar Ceklis A4 + Kirim Tugas Picking (App/WA/Print SJ A4) dengan auto-pindah ke Sedang Diproses",
+    "Koneksi live badge Picked & Ringkasan Short Pick + info stok store maks 3",
+    "Countdown batas kirim, lokasi rak live inline, aksen warna ekspedisi, pisah tab Selesai & Batal, & fix auto-update impor"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.40.0",
+    "versionCode": 600,
+    "buildDate": "28 November 2026",
+    "buildHash": "wms-261128-v600-1257",
+    "releaseTitle": "WMS v2.40.0 — Fulfilment Pesanan Online (Jalur C Fase 1)",
+    "releaseNotes": [
+      "Impor Shopee Dual-Mode (Tab Perlu Dikirim cepat & Tab Semua audit batal ke TAHAN)",
+      "Pengaman pesanan hilang (Perlu Dicek), deteksi Pre-order & item hadiah/kemasan non-SKU",
+      "Sinkronisasi cloud multi-user + IndexedDB cache & watermark gate + Pengaturan Fulfilment"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.39.1",
     "versionCode": 591,
@@ -116,19 +130,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Tabel Roster kini memiliki 2 opsi tampilan terpisah: Jadwal Shift (murni S1/S2/S3/OFF) dan Hasil Absensi (Tepat Waktu, Terlambat, Tak Pulang, Cuti/Izin/Sakit, Bolos, Pra-Join)",
       "Edit Hasil Absensi langsung dari matriks/kalender/mingguan/harian hanya mengubah tabel presensi tanpa mengganggu Jadwal Shift, dan sebaliknya"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.36.1",
-    "versionCode": 561,
-    "buildDate": "27 November 2026",
-    "buildHash": "wms-261127-v561-1226",
-    "releaseTitle": "WMS v2.36.1 — Akurasi KPI Absensi (Roster-First, Full Shift 9 Jam & Bobot Kehadiran 40%)",
-    "releaseNotes": [
-      "Evaluasi keterlambatan KPI & Payroll kini memprioritaskan jam masuk Roster aktual (menghilangkan false late Shift 3a/3b yang tercatat Shift 1)",
-      "Deteksi pulang normal mendukung durasi kerja penuh >= 8 jam 50 menit untuk tukar shift",
-      "Bobot KPI diseimbangkan ke Kehadiran 40%, Berangkat 35%, Pulang 25% + tie-breaker kehadiran penuh & tampilkan % Kehadiran di podium KPI"
     ],
     "minSupportedVersion": "v2.0.0"
   }

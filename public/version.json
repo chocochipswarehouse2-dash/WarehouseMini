@@ -1,13 +1,14 @@
 {
-  "version": "v2.40.0",
-  "versionCode": 600,
+  "version": "v2.41.0",
+  "versionCode": 610,
   "buildDate": "28 November 2026",
-  "buildHash": "wms-261128-v600-1257",
-  "releaseTitle": "WMS v2.40.0 — Fulfilment Pesanan Online (Jalur C Fase 1)",
+  "buildHash": "wms-261128-v610-2210",
+  "releaseTitle": "WMS v2.41.0 — Fulfilment Shopee Fase 2 (Nomor Urut, Ceklis & Live Picking)",
   "releaseNotes": [
-    "Impor Shopee Dual-Mode (Tab Perlu Dikirim cepat & Tab Semua audit batal ke TAHAN)",
-    "Pengaman pesanan hilang (Perlu Dicek), deteksi Pre-order & item hadiah/kemasan non-SKU",
-    "Sinkronisasi cloud multi-user + IndexedDB cache & watermark gate + Pengaturan Fulfilment"
+    "Sortir 3 tingkat & Nomor Urut Harian per blok ekspedisi",
+    "Modal terpadu Cetak Lembar Ceklis A4 + Kirim Tugas Picking (App/WA/Print SJ A4) dengan auto-pindah ke Sedang Diproses",
+    "Koneksi live badge Picked & Ringkasan Short Pick + info stok store maks 3",
+    "Countdown batas kirim, lokasi rak live inline, aksen warna ekspedisi, pisah tab Selesai & Batal, & fix auto-update impor"
   ],
   "minSupportedVersion": "v2.0.0"
 }

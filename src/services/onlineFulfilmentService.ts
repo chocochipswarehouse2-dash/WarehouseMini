@@ -1,11 +1,16 @@
 import * as XLSX from 'xlsx';
-import { ProductItem } from '../types';
+import { ProductItem, PickingListItem } from '../types';
 import {
   supabaseFetch,
   fetchSupabaseWatermark,
   getSystemDocs,
   saveSystemDoc,
+  fetchStockForSkus,
+  createPickingSuratJalanSupabase,
+  getAreaFromLokasi,
+  getPickingPriority,
 } from './supabase';
+import { sendFonnteMessage, getFonnteConfig } from './whatsapp';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 import { lookupProductBySku } from '../utils/productLookup';
 
@@ -909,6 +914,8 @@ export function buildOnlineImportPreview(
       const shouldResolveCheckOrAdvance =
         existing.wms_status === 'check' ||
         existing.wms_status === 'new' ||
+        existing.wms_status === 'processing' ||
+        existing.wms_status === 'packed' ||
         existing.wms_status === 'ready_pickup';
 
       if (
@@ -1560,4 +1567,662 @@ export async function confirmHoldPackagePulled(
     allOrders,
     actor
   );
+}
+
+// =========================================================================
+// FASE 2: SORTIR 3 TINGKAT, NOMOR URUT HARIAN, BLOK PICKING & LIVE SYNC
+// =========================================================================
+
+export interface PlannedOrderWithSeq {
+  order: OnlineOrder;
+  seqNo: number;
+  seqDate: string;
+}
+
+export interface PlannedPickingAggregateItem {
+  sku: string;
+  nama_produk: string;
+  size: string;
+  qty_req: number;
+  orderSeqNos: number[];
+  orderNos: string[];
+}
+
+export interface PlannedCourierBlock {
+  courierGroup: CourierGroup;
+  label: string;
+  batchNoSj: string;
+  seqDate: string;
+  seqStart: number;
+  seqEnd: number;
+  plannedOrders: PlannedOrderWithSeq[];
+  pickingItems: PlannedPickingAggregateItem[];
+  totalOrders: number;
+  totalPickQty: number;
+}
+
+export interface SkuAvailabilityInfo {
+  sku: string;
+  warehouseTotalQty: number;
+  primaryLokasi: string;
+  locations: Array<{ lokasi: string; qty: number; area: string; priority: number }>;
+  storeStocks: Array<{ store: string; qty: number }>;
+}
+
+export type ItemPickingLiveStatus = 'picked' | 'picking' | 'short' | 'manual' | 'untracked';
+
+export interface ItemPickingProgress {
+  status: ItemPickingLiveStatus;
+  pickedQty: number;
+  requiredQty: number;
+  shortQty: number;
+  invoicePicking?: string;
+  pickerName?: string;
+  lokasiPicked?: string;
+}
+
+export interface ShortPickAlertEntry {
+  order: OnlineOrder;
+  item: OnlineOrderItem;
+  shortQty: number;
+  batchNoSj: string;
+  invoicePicking?: string;
+}
+
+export interface OnlinePickingProgressResult {
+  itemStatusMap: Map<string, ItemPickingProgress>;
+  batchMetaMap: Map<string, { invoicePicking: string; isCompleted: boolean; totalReq: number; totalPicked: number }>;
+  shortPickAlerts: ShortPickAlertEntry[];
+}
+
+function formatLocalDateYmd(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function getDefaultSeqDate(
+  closingHour = '19:00',
+  now: Date = new Date()
+): { todayStr: string; tomorrowStr: string; isAfterClosing: boolean; recommendedDate: string } {
+  const todayStr = formatLocalDateYmd(now);
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const tomorrowStr = formatLocalDateYmd(tomorrow);
+
+  const [hhRaw, mmRaw] = String(closingHour || '19:00').split(':');
+  const closeMinutes = (Number(hhRaw) || 19) * 60 + (Number(mmRaw) || 0);
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const isAfterClosing = nowMinutes >= closeMinutes;
+
+  return {
+    todayStr,
+    tomorrowStr,
+    isAfterClosing,
+    recommendedDate: isAfterClosing ? tomorrowStr : todayStr,
+  };
+}
+
+export function sortOnlineOrdersForProcessing(
+  orders: OnlineOrder[],
+  setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP
+): OnlineOrder[] {
+  const priorityMap = new Map<CourierGroup, number>();
+  (setup.courierGroupOrder || DEFAULT_ONLINE_FULFILMENT_SETUP.courierGroupOrder).forEach((g, idx) => {
+    priorityMap.set(g, idx);
+  });
+
+  return [...orders].sort((a, b) => {
+    const pa = priorityMap.get(a.courier_group) ?? 99;
+    const pb = priorityMap.get(b.courier_group) ?? 99;
+    if (pa !== pb) return pa - pb;
+
+    const ta = parseFlexibleDateMs(a.paid_at || a.order_created_at) ?? Number.MAX_SAFE_INTEGER;
+    const tb = parseFlexibleDateMs(b.paid_at || b.order_created_at) ?? Number.MAX_SAFE_INTEGER;
+    if (ta !== tb) return ta - tb;
+
+    return String(a.order_no || '').localeCompare(String(b.order_no || ''));
+  });
+}
+
+export function getNextDailySeqStart(allOrders: OnlineOrder[], seqDate: string): number {
+  let maxSeq = 0;
+  for (const o of allOrders) {
+    if (o.daily_seq_date === seqDate && typeof o.daily_seq_no === 'number' && o.daily_seq_no > maxSeq) {
+      maxSeq = o.daily_seq_no;
+    }
+  }
+  return maxSeq + 1;
+}
+
+export function getNextBatchIndexForDate(allOrders: OnlineOrder[], seqDate: string): number {
+  const existingBatches = new Set<string>();
+  for (const o of allOrders) {
+    if (o.daily_seq_date === seqDate && o.batch_id) {
+      existingBatches.add(o.batch_id);
+    }
+  }
+  return existingBatches.size + 1;
+}
+
+export function buildPlannedCourierBlocks(
+  selectedOrders: OnlineOrder[],
+  allOrders: OnlineOrder[],
+  seqDate: string,
+  setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP
+): { plannedOrders: PlannedOrderWithSeq[]; blocks: PlannedCourierBlock[]; seqStart: number; seqEnd: number } {
+  const sorted = sortOnlineOrdersForProcessing(selectedOrders, setup);
+  const seqStart = getNextDailySeqStart(allOrders, seqDate);
+  const plannedOrders: PlannedOrderWithSeq[] = sorted.map((order, idx) => ({
+    order,
+    seqNo: seqStart + idx,
+    seqDate,
+  }));
+
+  const byGroup = new Map<CourierGroup, PlannedOrderWithSeq[]>();
+  for (const entry of plannedOrders) {
+    const g = entry.order.courier_group;
+    if (!byGroup.has(g)) byGroup.set(g, []);
+    byGroup.get(g)!.push(entry);
+  }
+
+  const orderedGroups = setup.courierGroupOrder || DEFAULT_ONLINE_FULFILMENT_SETUP.courierGroupOrder;
+  const dateCompact = seqDate.replace(/-/g, '').slice(2); // YYMMDD
+  let batchIdx = getNextBatchIndexForDate(allOrders, seqDate);
+  const blocks: PlannedCourierBlock[] = [];
+
+  for (const group of orderedGroups) {
+    const list = byGroup.get(group);
+    if (!list || list.length === 0) continue;
+
+    const batchNoSj = `SHP-${dateCompact}-B${batchIdx}-${group}`;
+    batchIdx += 1;
+
+    const itemMap = new Map<string, PlannedPickingAggregateItem>();
+    for (const entry of list) {
+      for (const it of entry.order.items) {
+        // Kemasan dan hadiah centang manual tidak ikut picking list rak
+        if (it.item_type === 'packaging') continue;
+        if (it.item_type === 'gift' && it.check_mode === 'manual_check') continue;
+
+        const cleanSku = String(it.sku || '').trim().toUpperCase();
+        if (!cleanSku) continue;
+        const existing = itemMap.get(cleanSku);
+        if (existing) {
+          existing.qty_req += it.qty;
+          if (!existing.orderSeqNos.includes(entry.seqNo)) existing.orderSeqNos.push(entry.seqNo);
+          if (!existing.orderNos.includes(entry.order.order_no)) existing.orderNos.push(entry.order.order_no);
+        } else {
+          itemMap.set(cleanSku, {
+            sku: cleanSku,
+            nama_produk: it.nama_produk,
+            size: it.size || '-',
+            qty_req: it.qty,
+            orderSeqNos: [entry.seqNo],
+            orderNos: [entry.order.order_no],
+          });
+        }
+      }
+    }
+
+    const pickingItems = Array.from(itemMap.values());
+    blocks.push({
+      courierGroup: group,
+      label: COURIER_GROUP_LABELS[group],
+      batchNoSj,
+      seqDate,
+      seqStart: list[0].seqNo,
+      seqEnd: list[list.length - 1].seqNo,
+      plannedOrders: list,
+      pickingItems,
+      totalOrders: list.length,
+      totalPickQty: pickingItems.reduce((s, it) => s + it.qty_req, 0),
+    });
+  }
+
+  return {
+    plannedOrders,
+    blocks,
+    seqStart,
+    seqEnd: plannedOrders.length > 0 ? plannedOrders[plannedOrders.length - 1].seqNo : seqStart,
+  };
+}
+
+export async function fetchLiveWarehouseAndStoreAvailability(
+  orders: OnlineOrder[],
+  setup: OnlineFulfilmentSetup,
+  productCatalog: ProductItem[] = []
+): Promise<Map<string, SkuAvailabilityInfo>> {
+  const result = new Map<string, SkuAvailabilityInfo>();
+  const skuSet = new Set<string>();
+  for (const ord of orders) {
+    for (const it of ord.items) {
+      if (it.item_type === 'packaging') continue;
+      const clean = String(it.sku || '').trim().toUpperCase();
+      if (clean) skuSet.add(clean);
+    }
+  }
+  const uniqueSkus = Array.from(skuSet);
+  if (uniqueSkus.length === 0) return result;
+
+  let stockRows: Awaited<ReturnType<typeof fetchStockForSkus>> = [];
+  try {
+    stockRows = await fetchStockForSkus(uniqueSkus);
+  } catch (err) {
+    console.warn('[OnlineFulfilment] Gagal memuat lokasi rak live (fail-safe):', err);
+  }
+
+  const bySkuLocs = new Map<string, Array<{ lokasi: string; qty: number; area: string; priority: number }>>();
+  for (const row of stockRows) {
+    const sku = String(row.sku || '').trim().toUpperCase();
+    const lok = String(row.lokasi || '').trim().toUpperCase();
+    const qty = Number(row.sisa_stok) || 0;
+    if (!sku || !lok || qty <= 0) continue;
+    const priority = getPickingPriority(lok, row.area);
+    const area = getAreaFromLokasi(lok, row.area);
+    // Kecualikan Perbaikan & Anomali dari picking otomatis
+    if (priority > 3 || area === 'Perbaikan' || area === 'Anomali') continue;
+
+    if (!bySkuLocs.has(sku)) bySkuLocs.set(sku, []);
+    bySkuLocs.get(sku)!.push({ lokasi: lok, qty, area, priority });
+  }
+
+  const storePriority = setup.storePriority || DEFAULT_ONLINE_FULFILMENT_SETUP.storePriority;
+  const maxStores = setup.maxStoresShown || 3;
+  const minStoreStock = setup.minStoreStock || 1;
+
+  for (const sku of uniqueSkus) {
+    const locs = (bySkuLocs.get(sku) || []).sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      if (b.qty !== a.qty) return b.qty - a.qty;
+      return a.lokasi.localeCompare(b.lokasi);
+    });
+
+    const lookup = lookupProductBySku(sku, productCatalog);
+    const masterAny = lookup.masterItem as any;
+    const bMap = masterAny?.b && typeof masterAny.b === 'object' ? masterAny.b : {};
+    const dpMap = masterAny?.dealpos_channels && typeof masterAny.dealpos_channels === 'object' ? masterAny.dealpos_channels : {};
+    const dpCabang = dpMap?.cabang && typeof dpMap.cabang === 'object' ? dpMap.cabang : {};
+    const dpB = dpMap?.b && typeof dpMap.b === 'object' ? dpMap.b : {};
+
+    const storeStocks: Array<{ store: string; qty: number }> = [];
+    for (const storeCode of storePriority) {
+      const code = String(storeCode || '').trim().toUpperCase();
+      if (!code) continue;
+      const qty = Number(bMap[code] ?? dpMap[code] ?? dpCabang[code] ?? dpB[code] ?? 0) || 0;
+      if (qty >= minStoreStock) {
+        storeStocks.push({ store: code, qty });
+        if (storeStocks.length >= maxStores) break;
+      }
+    }
+
+    const fallbackLoc = lookup.masterItem?.lokasi ? String(lookup.masterItem.lokasi).trim().toUpperCase() : '';
+    result.set(sku, {
+      sku,
+      warehouseTotalQty: locs.reduce((s, l) => s + l.qty, 0),
+      primaryLokasi: locs[0]?.lokasi || fallbackLoc || '-',
+      locations: locs,
+      storeStocks,
+    });
+  }
+
+  return result;
+}
+
+export function generateOnlinePickingWaMessage(
+  block: PlannedCourierBlock,
+  stockMap: Map<string, SkuAvailabilityInfo>,
+  invoicePicking?: string
+): string {
+  const lines: string[] = [];
+  lines.push(`📦 *TUGAS PICKING SHOPEE — ${block.label.toUpperCase()}*`);
+  lines.push(`Kode Batch: *${block.batchNoSj}*`);
+  lines.push(`No. Urut: *#${block.seqStart} – #${block.seqEnd}* (${block.totalOrders} pesanan · ${block.totalPickQty} pcs)`);
+  if (invoicePicking) {
+    lines.push(`Tag Scan WA: \`#OUT ${invoicePicking}\``);
+  }
+  lines.push('');
+
+  const itemsWithLoc = block.pickingItems
+    .map((it) => {
+      const avail = stockMap.get(it.sku);
+      return {
+        ...it,
+        lokasi: avail?.primaryLokasi || '-',
+        whQty: avail?.warehouseTotalQty ?? 0,
+        storeStocks: avail?.storeStocks || [],
+      };
+    })
+    .sort((a, b) => {
+      const la = a.lokasi === '-' ? 'ZZZ' : a.lokasi;
+      const lb = b.lokasi === '-' ? 'ZZZ' : b.lokasi;
+      if (la !== lb) return la.localeCompare(lb);
+      return a.sku.localeCompare(b.sku);
+    });
+
+  const byLoc = new Map<string, typeof itemsWithLoc>();
+  for (const it of itemsWithLoc) {
+    const key = it.lokasi || '-';
+    if (!byLoc.has(key)) byLoc.set(key, []);
+    byLoc.get(key)!.push(it);
+  }
+
+  for (const [loc, list] of byLoc.entries()) {
+    lines.push(`📍 *Rak ${loc}*`);
+    for (const it of list) {
+      const seqLabel = it.orderSeqNos.map((n) => `#${n}`).join(', ');
+      lines.push(`• *${it.sku}* — ${it.nama_produk} (${it.size}) × *${it.qty_req} pcs* [${seqLabel}]`);
+      if (it.whQty < it.qty_req && it.storeStocks.length > 0) {
+        const stTxt = it.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ');
+        lines.push(`  _⚠️ Stok gudang ${it.whQty} pcs · Store: ${stTxt}_`);
+      }
+    }
+  }
+
+  return lines.join('\n');
+}
+
+export async function commitOnlineBatchPicking(params: {
+  blocks: PlannedCourierBlock[];
+  stockMap: Map<string, SkuAvailabilityInfo>;
+  allOrders: OnlineOrder[];
+  actor: string;
+  sendToApp: boolean;
+  sendWaFonnte: boolean;
+  waGroupTarget?: string;
+}): Promise<{
+  updatedOrders: OnlineOrder[];
+  createdBatches: Array<{
+    batchNoSj: string;
+    courierGroup: CourierGroup;
+    seqStart: number;
+    seqEnd: number;
+    invoicePicking?: string;
+    waText: string;
+    waSent: boolean;
+    waError?: string;
+  }>;
+}> {
+  const { blocks, stockMap, allOrders, actor, sendToApp, sendWaFonnte, waGroupTarget } = params;
+  const createdBatches: Array<{
+    batchNoSj: string;
+    courierGroup: CourierGroup;
+    seqStart: number;
+    seqEnd: number;
+    invoicePicking?: string;
+    waText: string;
+    waSent: boolean;
+    waError?: string;
+  }> = [];
+
+  const orderAssignMap = new Map<string, { seqNo: number; seqDate: string; batchNoSj: string }>();
+
+  for (const block of blocks) {
+    let invoicePicking: string | undefined;
+
+    if (sendToApp && block.pickingItems.length > 0) {
+      const pickingPayload = block.pickingItems
+        .map((it) => {
+          const avail = stockMap.get(it.sku);
+          return {
+            sku: it.sku,
+            nama_produk: it.nama_produk,
+            size: it.size || '-',
+            lokasi: avail?.primaryLokasi || '-',
+            qty_req: it.qty_req,
+          };
+        })
+        .sort((a, b) => String(a.lokasi || '').localeCompare(String(b.lokasi || '')));
+
+      const appRes = await createPickingSuratJalanSupabase(
+        block.batchNoSj,
+        `Shopee - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
+        pickingPayload
+      );
+      invoicePicking = appRes.invoice_picking;
+    }
+
+    const waText = generateOnlinePickingWaMessage(block, stockMap, invoicePicking);
+    let waSent = false;
+    let waError: string | undefined;
+
+    if (sendWaFonnte) {
+      const target = (waGroupTarget || getFonnteConfig().groupTarget || '').trim();
+      if (target) {
+        try {
+          const waRes = await sendFonnteMessage(target, waText);
+          waSent = waRes.success;
+          if (!waRes.success) waError = waRes.message;
+        } catch (err: any) {
+          waError = err?.message || 'Gagal kirim WhatsApp';
+        }
+      } else {
+        waError = 'Target grup WhatsApp belum diatur';
+      }
+    }
+
+    createdBatches.push({
+      batchNoSj: block.batchNoSj,
+      courierGroup: block.courierGroup,
+      seqStart: block.seqStart,
+      seqEnd: block.seqEnd,
+      invoicePicking,
+      waText,
+      waSent,
+      waError,
+    });
+
+    for (const entry of block.plannedOrders) {
+      orderAssignMap.set(entry.order.id, {
+        seqNo: entry.seqNo,
+        seqDate: entry.seqDate,
+        batchNoSj: block.batchNoSj,
+      });
+    }
+  }
+
+  const targetIds = Array.from(orderAssignMap.keys());
+  const updatedOrders = await updateOnlineOrdersBatchFields(
+    targetIds,
+    (order) => {
+      const assign = orderAssignMap.get(order.id)!;
+      const enrichedItems = order.items.map((it) => {
+        const avail = stockMap.get(String(it.sku || '').trim().toUpperCase());
+        return avail && avail.primaryLokasi && avail.primaryLokasi !== '-'
+          ? { ...it, lokasi: avail.primaryLokasi }
+          : it;
+      });
+      return {
+        daily_seq_date: assign.seqDate,
+        daily_seq_no: assign.seqNo,
+        batch_id: assign.batchNoSj,
+        wms_status: 'processing',
+        items: enrichedItems,
+      };
+    },
+    allOrders,
+    actor
+  );
+
+  return { updatedOrders, createdBatches };
+}
+
+export async function fetchPickingRowsForOnlineBatches(batchIds: string[]): Promise<PickingListItem[]> {
+  const cleanIds = Array.from(new Set(batchIds.map((b) => String(b || '').trim()).filter(Boolean)));
+  if (cleanIds.length === 0) return [];
+
+  const allRows: PickingListItem[] = [];
+  const CHUNK_SIZE = 40;
+  for (let i = 0; i < cleanIds.length; i += CHUNK_SIZE) {
+    const chunk = cleanIds.slice(i, i + CHUNK_SIZE);
+    const inClause = chunk.map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
+    try {
+      const rows = await supabaseFetch<PickingListItem[]>(
+        'picking_list',
+        'GET',
+        null,
+        `select=id,invoice_picking,no_sj,sku,qty_req,qty_picked,status,lokasi,lokasi_picked,picker_name,is_kosong&no_sj=in.(${encodeURIComponent(inClause)})&limit=1000`
+      );
+      if (Array.isArray(rows)) allRows.push(...rows);
+    } catch (err) {
+      console.warn('[OnlineFulfilment] Gagal memuat status live Tugas Picking (fail-safe):', err);
+    }
+  }
+  return allRows;
+}
+
+export function computeOrderPickingProgress(
+  processingOrders: OnlineOrder[],
+  pickingRows: PickingListItem[]
+): OnlinePickingProgressResult {
+  const itemStatusMap = new Map<string, ItemPickingProgress>();
+  const batchMetaMap = new Map<
+    string,
+    { invoicePicking: string; isCompleted: boolean; totalReq: number; totalPicked: number }
+  >();
+  const shortPickAlerts: ShortPickAlertEntry[] = [];
+
+  if (!pickingRows.length) {
+    return { itemStatusMap, batchMetaMap, shortPickAlerts };
+  }
+
+  // Kelompokkan picking_list per batch (no_sj) dan SKU
+  const rowsByBatch = new Map<string, PickingListItem[]>();
+  for (const row of pickingRows) {
+    const sj = String(row.no_sj || '').trim().toUpperCase();
+    if (!sj) continue;
+    if (!rowsByBatch.has(sj)) rowsByBatch.set(sj, []);
+    rowsByBatch.get(sj)!.push(row);
+  }
+
+  const remainingByBatchSku = new Map<
+    string,
+    { remainingPicked: number; isCompleted: boolean; isKosong: boolean; invoicePicking: string; pickerName: string; lokasiPicked: string }
+  >();
+
+  for (const [sj, rows] of rowsByBatch.entries()) {
+    const isBatchCompleted = rows.length > 0 && rows.every((r) => r.status === 'SELESAI');
+    const invoicePicking = rows.find((r) => r.invoice_picking)?.invoice_picking || '';
+    const totalReq = rows.reduce((s, r) => s + (Number(r.qty_req) || 0), 0);
+    const totalPicked = rows.reduce((s, r) => s + (Number(r.qty_picked) || 0), 0);
+    batchMetaMap.set(sj, { invoicePicking, isCompleted: isBatchCompleted, totalReq, totalPicked });
+
+    for (const r of rows) {
+      const sku = String(r.sku || '').trim().toUpperCase();
+      const key = `${sj}::${sku}`;
+      const prev = remainingByBatchSku.get(key);
+      const picked = Number(r.qty_picked) || 0;
+      const kosong = Boolean(r.is_kosong) || (isBatchCompleted && picked < (Number(r.qty_req) || 0));
+      if (prev) {
+        prev.remainingPicked += picked;
+        prev.isCompleted = prev.isCompleted && r.status === 'SELESAI';
+        prev.isKosong = prev.isKosong || kosong;
+        if (!prev.pickerName && r.picker_name) prev.pickerName = r.picker_name;
+        if (!prev.lokasiPicked && (r.lokasi_picked || r.lokasi)) prev.lokasiPicked = r.lokasi_picked || r.lokasi;
+      } else {
+        remainingByBatchSku.set(key, {
+          remainingPicked: picked,
+          isCompleted: r.status === 'SELESAI',
+          isKosong: kosong,
+          invoicePicking: r.invoice_picking || invoicePicking,
+          pickerName: r.picker_name || '',
+          lokasiPicked: r.lokasi_picked || r.lokasi || '',
+        });
+      }
+    }
+  }
+
+  // Alokasi FIFO adil mengikuti nomor urut harian
+  const sortedOrders = [...processingOrders].sort((a, b) => {
+    const sa = a.daily_seq_no ?? Number.MAX_SAFE_INTEGER;
+    const sb = b.daily_seq_no ?? Number.MAX_SAFE_INTEGER;
+    if (sa !== sb) return sa - sb;
+    return String(a.order_no || '').localeCompare(String(b.order_no || ''));
+  });
+
+  for (const order of sortedOrders) {
+    const batchKey = String(order.batch_id || '').trim().toUpperCase();
+    const hasTrackedBatch = Boolean(batchKey && rowsByBatch.has(batchKey));
+
+    order.items.forEach((item, idx) => {
+      const itemMapKey = `${order.id}::${idx}::${item.sku}`;
+      if (item.item_type === 'packaging' || (item.item_type === 'gift' && item.check_mode === 'manual_check')) {
+        itemStatusMap.set(itemMapKey, {
+          status: 'manual',
+          pickedQty: 0,
+          requiredQty: item.qty,
+          shortQty: 0,
+        });
+        return;
+      }
+
+      if (!hasTrackedBatch) {
+        itemStatusMap.set(itemMapKey, {
+          status: 'untracked',
+          pickedQty: 0,
+          requiredQty: item.qty,
+          shortQty: 0,
+        });
+        return;
+      }
+
+      const sku = String(item.sku || '').trim().toUpperCase();
+      const pool = remainingByBatchSku.get(`${batchKey}::${sku}`);
+      if (!pool) {
+        itemStatusMap.set(itemMapKey, {
+          status: 'untracked',
+          pickedQty: 0,
+          requiredQty: item.qty,
+          shortQty: 0,
+        });
+        return;
+      }
+
+      const allocated = Math.min(item.qty, Math.max(0, pool.remainingPicked));
+      pool.remainingPicked = Math.max(0, pool.remainingPicked - allocated);
+      const batchDone = batchMetaMap.get(batchKey)?.isCompleted || pool.isCompleted;
+
+      if (allocated >= item.qty) {
+        itemStatusMap.set(itemMapKey, {
+          status: 'picked',
+          pickedQty: allocated,
+          requiredQty: item.qty,
+          shortQty: 0,
+          invoicePicking: pool.invoicePicking,
+          pickerName: pool.pickerName,
+          lokasiPicked: pool.lokasiPicked,
+        });
+      } else if (batchDone || pool.isKosong) {
+        const shortQty = item.qty - allocated;
+        itemStatusMap.set(itemMapKey, {
+          status: 'short',
+          pickedQty: allocated,
+          requiredQty: item.qty,
+          shortQty,
+          invoicePicking: pool.invoicePicking,
+          pickerName: pool.pickerName,
+          lokasiPicked: pool.lokasiPicked,
+        });
+        shortPickAlerts.push({
+          order,
+          item,
+          shortQty,
+          batchNoSj: batchKey,
+          invoicePicking: pool.invoicePicking,
+        });
+      } else {
+        itemStatusMap.set(itemMapKey, {
+          status: 'picking',
+          pickedQty: allocated,
+          requiredQty: item.qty,
+          shortQty: item.qty - allocated,
+          invoicePicking: pool.invoicePicking,
+          pickerName: pool.pickerName,
+          lokasiPicked: pool.lokasiPicked,
+        });
+      }
+    });
+  }
+
+  return { itemStatusMap, batchMetaMap, shortPickAlerts };
 }
