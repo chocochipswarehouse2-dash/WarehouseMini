@@ -27,8 +27,8 @@ export interface ParseResult {
   records: JneDetectedRecord[];
   totalDetected: number;
   fileName: string;
-  fileType: 'excel' | 'csv' | 'pdf' | 'image' | 'text' | 'unknown';
-  engine?: 'xlsx' | 'gemini-vision' | 'pdf-text' | 'ocr-fallback' | 'text-paste';
+  fileType: 'excel' | 'csv' | 'html' | 'pdf' | 'image' | 'text' | 'unknown';
+  engine?: 'xlsx' | 'html-table' | 'gemini-vision' | 'pdf-text' | 'ocr-fallback' | 'text-paste';
   error?: string;
 }
 
@@ -36,6 +36,17 @@ export const DEFAULT_SHIPPER_NAME = 'CCH-CHOCOCHIPS';
 export const DEFAULT_AGEN_NAME = 'JNE Member';
 export const DEFAULT_AGEN_CORPORATE = 'JNECorporated';
 export const DEFAULT_JNE_SERVICE = 'REG23';
+
+/**
+ * Rapikan whitespace dan newline dari teks sel (mis. HTML table / Excel multiline)
+ */
+export function collapseCellText(raw: any): string {
+  if (raw === null || raw === undefined) return '';
+  return String(raw)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
 
 /**
  * Konversi Excel Serial Date (e.g. 46316.57) ke string ISO YYYY-MM-DD
@@ -87,7 +98,7 @@ export function normalizeDate(raw: any): string {
     return `${y}-${m}-${d}`;
   }
 
-  // Format nama bulan Indonesia/Inggris (e.g. "23 Nov 2026" / "05 Mei 2025")
+  // Format nama bulan Indonesia/Inggris (e.g. "23 Nov 2026", "28-NOV-2026 20:02", "05-Mei-25")
   const monthMap: Record<string, string> = {
     jan: '01', januari: '01', january: '01',
     feb: '02', februari: '02', february: '02',
@@ -102,11 +113,12 @@ export function normalizeDate(raw: any): string {
     nov: '11', nop: '11', november: '11',
     des: '12', desember: '12', dec: '12', december: '12',
   };
-  const namedMatch = s.match(/(\d{1,2})\s+([a-zA-Z]{3,10})\s+(\d{4})/);
+  const namedMatch = s.match(/(\d{1,2})[\s\-\/\.]+([a-zA-Z]{3,10})[\s\-\/\.]+(\d{2,4})/);
   if (namedMatch) {
     const mm = monthMap[namedMatch[2].toLowerCase()];
     if (mm) {
-      return `${namedMatch[3]}-${mm}-${namedMatch[1].padStart(2, '0')}`;
+      const year = namedMatch[3].length === 2 ? `20${namedMatch[3]}` : namedMatch[3];
+      return `${year}-${mm}-${namedMatch[1].padStart(2, '0')}`;
     }
   }
 
@@ -163,16 +175,31 @@ export function normalizeNominal(raw: any): number {
 }
 
 /**
- * Bersihkan nomor resi JNE (pertahankan leading zero seperti 0137900...)
+ * Bersihkan nomor resi JNE (pertahankan leading zero seperti 0137900..., 014819..., 019126...)
  */
 export function cleanResi(raw: any): string {
   if (raw === null || raw === undefined) return '';
   let s = String(raw).trim().replace(/^['"`]+/, '').replace(/[\s\-_]/g, '').toUpperCase();
   // Jika Excel memotong leading zero pada resi angka panjang -> pulihkan '0' di depan
-  if (/^1379\d{10}$/.test(s) || /^14819\d{10,12}$/.test(s)) {
+  if (/^1379\d{10}$/.test(s) || /^14819\d{10,12}$/.test(s) || /^191\d{12,13}$/.test(s)) {
     s = '0' + s;
   }
   return s;
+}
+
+/**
+ * Ambil nomor resi dari pasangan sel display/raw tanpa merusak digit panjang (anti 1.9126E+14)
+ */
+function pickResiFromCells(displayVal: any, rawVal: any): string {
+  const disp = String(displayVal ?? '').trim();
+  const isSciNotation = /^\d+(?:\.\d+)?e[+\-]\d+$/i.test(disp);
+  if (disp && !isSciNotation) {
+    return cleanResi(disp);
+  }
+  if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
+    return cleanResi(Math.round(rawVal).toFixed(0));
+  }
+  return cleanResi(rawVal ?? disp);
 }
 
 /**
@@ -233,19 +260,96 @@ export function classifyJneDeskripsi(deskripsi: string): JneDeskripsiCategory {
 }
 
 /**
- * Ekstraksi baris per sheet dari matriks sel Excel/CSV (dengan proteksi leading zero)
+ * Cek apakah buffer adalah tabel HTML (misal export portal JNE Corporate berekstensi .xls / .html)
+ * dan bukan file biner Excel (ZIP .xlsx atau OLE2 .xls).
  */
-function extractRecordsFromMatrix(
+function isHtmlTableBuffer(buffer: ArrayBuffer): { isHtml: boolean; text: string } {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length < 16) return { isHtml: false, text: '' };
+  const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+  const isOle2 = bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0;
+  if (isZip || isOle2) return { isHtml: false, text: '' };
+
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  const isHtml = /<table[\s>]/i.test(text) && /<tr[\s>]/i.test(text) && /<t[dh][\s>]/i.test(text);
+  return { isHtml, text };
+}
+
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(parseInt(num, 10) || 32));
+}
+
+/**
+ * Ekstrak matriks sel string verbatim dari tabel HTML (anti notasi ilmiah & anti strip leading zero)
+ */
+export function parseHtmlTableMatrices(html: string): string[][][] {
+  const tables: string[][][] = [];
+  if (!html) return tables;
+
+  if (typeof DOMParser !== 'undefined') {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const tableEls = Array.from(doc.querySelectorAll('table'));
+    for (const tableEl of tableEls) {
+      const matrix: string[][] = [];
+      const rowEls = Array.from(tableEl.querySelectorAll('tr'));
+      for (const tr of rowEls) {
+        const cells = Array.from(tr.querySelectorAll('th, td')).map((cell) =>
+          collapseCellText(cell.textContent)
+        );
+        if (cells.some((c) => c.length > 0)) {
+          matrix.push(cells);
+        }
+      }
+      if (matrix.length > 0) tables.push(matrix);
+    }
+    if (tables.length > 0) return tables;
+  }
+
+  // Fallback regex parser (Node / environment non-DOM)
+  const tableMatches = html.match(/<table\b[^>]*>[\s\S]*?<\/table>/gi) || [html];
+  for (const tblHtml of tableMatches) {
+    const matrix: string[][] = [];
+    const trMatches = tblHtml.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) || [];
+    for (const trHtml of trMatches) {
+      const cells: string[] = [];
+      const cellRegex = /<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi;
+      let m: RegExpExecArray | null;
+      while ((m = cellRegex.exec(trHtml)) !== null) {
+        const plain = decodeHtmlEntities(m[1].replace(/<[^>]+>/g, ' '));
+        cells.push(collapseCellText(plain));
+      }
+      if (cells.some((c) => c.length > 0)) {
+        matrix.push(cells);
+      }
+    }
+    if (matrix.length > 0) tables.push(matrix);
+  }
+
+  return tables;
+}
+
+/**
+ * =========================================================================
+ * PARSER KHUSUS JNEmember (TIDAK BOLEH DIUBAH LOGIKA KOLOMNYA)
+ * =========================================================================
+ */
+function extractMemberRecordsFromMatrix(
   displayRows: string[][],
   rawRows: any[][],
   fileName: string,
-  sheetName: string,
-  sheetTab: JneSheetTab = 'member'
+  sheetName: string
 ): JneDetectedRecord[] {
   if (!displayRows || displayRows.length < 1) return [];
 
-  const defaultAgen = sheetTab === 'corporate' ? DEFAULT_AGEN_CORPORATE : DEFAULT_AGEN_NAME;
-  const defaultShipper = sheetTab === 'corporate' ? '' : DEFAULT_SHIPPER_NAME;
+  const defaultAgen = DEFAULT_AGEN_NAME;
+  const defaultShipper = DEFAULT_SHIPPER_NAME;
 
   const headerRowIndices: number[] = [];
   for (let r = 0; r < Math.min(displayRows.length, 10); r++) {
@@ -314,7 +418,7 @@ function extractRecordsFromMatrix(
     if (colMap.alamat === -1) {
       colMap.alamat = mergedHeaders.findIndex((h, idx) => idx !== colMap.alamatPenerima && /tujuan|alamat|address/i.test(h));
     }
-    colMap.pengirim = mergedHeaders.findIndex((h) => /shipper|pengirim|sender/i.test(h));
+    colMap.pengirim = mergedHeaders.findIndex((h) => /shipper|\bpengirim\b|sender/i.test(h));
     colMap.nominal = mergedHeaders.findIndex((h) => /amount|ongkir|total\s*bayar|biaya|charge|freight|\bnet\b|tarif/i.test(h) && !/asuransi/i.test(h));
     if (colMap.nominal === -1) {
       colMap.nominal = mergedHeaders.findIndex((h) => /nominal/i.test(h) && !/asuransi/i.test(h));
@@ -353,7 +457,7 @@ function extractRecordsFromMatrix(
     let agen = defaultAgen;
 
     if (colMap.resi !== -1) {
-      noResi = cleanResi(dRow[colMap.resi] || rRow[colMap.resi]);
+      noResi = pickResiFromCells(dRow[colMap.resi], rRow[colMap.resi]);
       if (!noResi || /^(CNOTENO|NORESI|TOTALTAGIHAN|TANGGALPEMBAYARAN)$/i.test(noResi)) continue;
 
       noVal = colMap.no !== -1 ? String(dRow[colMap.no] || '').trim() : '';
@@ -386,7 +490,7 @@ function extractRecordsFromMatrix(
         const rVal = rRow[c];
         if (!dVal && (rVal === null || rVal === undefined || rVal === '')) continue;
 
-        const candidateResi = cleanResi(dVal || rVal);
+        const candidateResi = pickResiFromCells(dVal, rVal);
         if (
           !noResi &&
           (/(?:JNE|TJNE|CGK[A-Z0-9]*|01)\d{8,17}/i.test(candidateResi) || /^\d{12,18}$/.test(candidateResi))
@@ -431,7 +535,7 @@ function extractRecordsFromMatrix(
 
     if (noResi && noResi.length >= 8 && /[0-9]{6,}/.test(noResi)) {
       records.push({
-        id: `JNE-${sheetTab}-${noResi}-${r}`,
+        id: `JNE-member-${noResi}-${r}`,
         no: noVal,
         no_resi: noResi,
         deskripsi,
@@ -441,7 +545,7 @@ function extractRecordsFromMatrix(
         alamat_tujuan: alamatTujuan || '-',
         nama_pengirim: namaPengirim || defaultShipper,
         nominal,
-        ...(sheetTab === 'corporate' || asuransi > 0 ? { asuransi } : {}),
+        ...(asuransi > 0 ? { asuransi } : {}),
         ...(statusPembayaran ? { status_pembayaran: statusPembayaran } : {}),
         tanggal: tanggal || normalizeDate(new Date()),
         agen: agen || defaultAgen,
@@ -455,42 +559,406 @@ function extractRecordsFromMatrix(
 
 /**
  * =========================================================================
- * 1. PARSER EXCEL & CSV (.xlsx, .xls, .csv)
+ * PARSER KHUSUS JNECorporated (Export Portal 35-Kolom, GSheet 12-Kolom & Paste)
+ * =========================================================================
+ */
+function findFirstHeaderIndex(headers: string[], checks: Array<(h: string) => boolean>): number {
+  for (const check of checks) {
+    const idx = headers.findIndex((h) => check(h));
+    if (idx !== -1) return idx;
+  }
+  return -1;
+}
+
+function resolveCorporateColMap(mergedHeaders: string[]) {
+  const norm = mergedHeaders.map((h) => collapseCellText(h));
+
+  const resi = findFirstHeaderIndex(norm, [
+    (h) => /^(?:no\.?\s*resi|cnote\s*no\.?|awb(?:\s*no\.?)?|connote(?:\s*no\.?)?)$/i.test(h),
+    (h) => /\bno\.?\s*resi\b|\bresi\b|\bawb\b|\bconnote\b/i.test(h) && !/kota|booking|status|tanggal/i.test(h),
+    (h) => /cnote|c[\s_-]?note/i.test(h) && !/kota|pengirim|penerima|booking/i.test(h),
+  ]);
+
+  const deskripsi = findFirstHeaderIndex(norm, [
+    (h) => /^deskripsi\s*pengiriman$/i.test(h),
+    (h) => /deskripsi\s*pengiriman|keterangan\s*pengiriman/i.test(h),
+    (h) => /^order\s*id$/i.test(h),
+    (h) => /\border\s*id\b|\bno\.?\s*order\b/i.test(h),
+    (h) => /(?:deskripsi|keterangan|remarks|catatan)/i.test(h) && !/status|penerima|pod/i.test(h),
+  ]);
+
+  const tanggal = findFirstHeaderIndex(norm, [
+    (h) => /^(?:tanggal\s*kiriman|tgl\.?\s*kiriman|tanggal\s*pengiriman)$/i.test(h),
+    (h) => /tanggal\s*kirim|tgl\.?\s*kirim|shipment\s*date/i.test(h),
+    (h) =>
+      /tanggal|tgl|date/i.test(h) &&
+      !/unduh|download|status|bayar|tagihan|invoice|pickup|serah\s*terima/i.test(h),
+  ]);
+
+  const tanggalFallback = findFirstHeaderIndex(norm, [
+    (h) => /tanggal\s*serah\s*terima|pickup/i.test(h),
+  ]);
+
+  const nama = findFirstHeaderIndex(norm, [
+    (h) => /^(?:nama\s*penerima|receiver\s*name|consignee(?:\s*name)?)$/i.test(h),
+    (h) => /nama\s*penerima|receiver|consignee|nama\s*tujuan/i.test(h),
+    (h) => /penerima/i.test(h) && !/alamat|kota|kode|status|keterangan|hp|telp|phone/i.test(h),
+  ]);
+
+  const alamatPenerima = findFirstHeaderIndex(norm, [
+    (h) => /^(?:alamat\s*penerima|alamat\s*lengkap(?:\s*penerima)?)$/i.test(h),
+    (h) => /alamat\s*penerima|full\s*address|street|receiver\s*address/i.test(h),
+  ]);
+
+  const alamat = findFirstHeaderIndex(norm, [
+    (h) => /^(?:kota\s*tujuan(?:\s*penerima)?|kota\s*penerima|destination)$/i.test(h),
+    (h) =>
+      /(?:kota|city|kecamatan|tujuan|destination)/i.test(h) &&
+      !/kode|code|pengirim|origin|shipper|booking|alamat/i.test(h),
+  ]);
+
+  const alamatFallback = findFirstHeaderIndex(norm, [
+    (h) => /^kota\s*penerima\s*booking\s*cnote$/i.test(h),
+  ]);
+
+  const layanan = findFirstHeaderIndex(norm, [
+    (h) => /^(?:services?|layanan)$/i.test(h),
+    (h) => /services?|layanan|produk|product/i.test(h) && !/status|asuransi/i.test(h),
+  ]);
+
+  const nominal = findFirstHeaderIndex(norm, [
+    (h) => /^(?:ongkir|amount|biaya\s*(?:kirim|ongkir))$/i.test(h),
+    (h) => /ongkir|amount|total\s*bayar|freight|tarif|charge/i.test(h) && !/asuransi|insurance|harga\s*barang|barang/i.test(h),
+  ]);
+
+  const asuransi = findFirstHeaderIndex(norm, [
+    (h) => /^(?:nominal\s*asuransi|asuransi|insurance)$/i.test(h),
+    (h) => /asuransi|insurance/i.test(h),
+  ]);
+
+  const statusPembayaran = findFirstHeaderIndex(norm, [
+    (h) => /^status\s*pembayaran$/i.test(h),
+    (h) => /status\s*pembayaran|payment\s*status|status\s*tagihan/i.test(h),
+  ]);
+
+  const agen = findFirstHeaderIndex(norm, [
+    (h) => /^agen$/i.test(h),
+    (h) => /\bagen\b|agent|origin\s*branch|cabang/i.test(h),
+  ]);
+
+  return {
+    resi,
+    deskripsi,
+    tanggal,
+    tanggalFallback,
+    nama,
+    alamatPenerima,
+    alamat,
+    alamatFallback,
+    layanan,
+    nominal,
+    asuransi,
+    statusPembayaran,
+    agen,
+  };
+}
+
+function isCorporateResiCandidate(candidateResi: string): boolean {
+  if (!candidateResi || candidateResi.length < 10) return false;
+  return (
+    /^01\d{11,16}$/.test(candidateResi) ||
+    /^(?:JNE|TJNE|CGK[A-Z0-9]*|MCT[A-Z0-9]*|CSS[A-Z0-9]*)\d{8,16}$/i.test(candidateResi) ||
+    /^\d{12,18}$/.test(candidateResi)
+  );
+}
+
+function extractCorporateRecordsFromMatrix(
+  displayRows: string[][],
+  rawRows: any[][],
+  fileName: string,
+  sheetName: string
+): JneDetectedRecord[] {
+  if (!displayRows || displayRows.length < 1) return [];
+
+  const headerRowIndices: number[] = [];
+  for (let r = 0; r < Math.min(displayRows.length, 10); r++) {
+    const row = displayRows[r];
+    if (!row || row.length === 0) continue;
+
+    let headerScore = 0;
+    for (const cell of row) {
+      const s = collapseCellText(cell).toLowerCase();
+      if (!s) continue;
+      if (/^(?:no\.?\s*resi|order\s*id|tanggal\s*kiriman|nama\s*penerima|alamat\s*penerima|kota\s*penerima|kota\s*tujuan\s*penerima|service|ongkir|nominal\s*asuransi|status\s*pembayaran|no\s*tiket|no\s*akun|petugas\s*entry)$/i.test(s)) {
+        headerScore += 2;
+      } else if (/resi|order\s*id|deskripsi|kiriman|penerima|alamat|kota|service|ongkir|asuransi|tagihan|tanggal|agen/i.test(s)) {
+        headerScore += 1;
+      }
+    }
+
+    const hasResiDataCell = row.some((cell) => {
+      const c = cleanResi(cell);
+      return /^01\d{11,16}$/.test(c) || /^(?:JNE|TJNE|CGK[A-Z0-9]*|MCT[A-Z0-9]*|CSS[A-Z0-9]*)\d{8,16}$/i.test(c);
+    });
+
+    if (headerScore >= 2 && !hasResiDataCell) {
+      headerRowIndices.push(r);
+    }
+  }
+
+  let colMap = resolveCorporateColMap([]);
+  let startRow = 0;
+
+  if (headerRowIndices.length > 0) {
+    const mainHeaderIdx = headerRowIndices[headerRowIndices.length - 1];
+    startRow = mainHeaderIdx + 1;
+    const maxCols = Math.max(...headerRowIndices.map((r) => (displayRows[r] || []).length));
+    const mergedHeaders: string[] = [];
+
+    for (let c = 0; c < maxCols; c++) {
+      const parts: string[] = [];
+      for (const r of headerRowIndices) {
+        const val = collapseCellText(displayRows[r]?.[c]);
+        if (val && !parts.includes(val)) parts.push(val);
+      }
+      mergedHeaders.push(parts.join(' ').trim());
+    }
+
+    colMap = resolveCorporateColMap(mergedHeaders);
+  }
+
+  const records: JneDetectedRecord[] = [];
+  const todayIso = normalizeDate(new Date());
+
+  for (let r = startRow; r < displayRows.length; r++) {
+    const dRow = displayRows[r] || [];
+    const rRow = rawRows[r] || [];
+    if (dRow.length === 0 && rRow.length === 0) continue;
+
+    let noResi = '';
+    let deskripsi = '';
+    let layanan = DEFAULT_JNE_SERVICE;
+    let namaTujuan = '';
+    let alamatPenerima = '';
+    let alamatTujuan = '';
+    let nominal = 0;
+    let asuransi = 0;
+    let statusPembayaran = '';
+    let tanggal = '';
+    let agen = DEFAULT_AGEN_CORPORATE;
+
+    if (colMap.resi !== -1) {
+      noResi = pickResiFromCells(dRow[colMap.resi], rRow[colMap.resi]);
+      if (!noResi || /^(CNOTENO|NORESI|TOTALTAGIHAN|TANGGALPEMBAYARAN|TOTAL)$/i.test(noResi)) continue;
+
+      deskripsi = colMap.deskripsi !== -1 ? collapseCellText(dRow[colMap.deskripsi] ?? rRow[colMap.deskripsi] ?? '') : '';
+      layanan = colMap.layanan !== -1
+        ? normalizeJneService(collapseCellText(dRow[colMap.layanan] || rRow[colMap.layanan]))
+        : DEFAULT_JNE_SERVICE;
+      namaTujuan = colMap.nama !== -1
+        ? collapseCellText(dRow[colMap.nama] ?? rRow[colMap.nama] ?? '')
+        : '';
+      alamatPenerima = colMap.alamatPenerima !== -1
+        ? collapseCellText(dRow[colMap.alamatPenerima] ?? rRow[colMap.alamatPenerima] ?? '')
+        : '';
+      alamatTujuan = colMap.alamat !== -1
+        ? collapseCellText(dRow[colMap.alamat] ?? rRow[colMap.alamat] ?? '')
+        : '';
+      if (!alamatTujuan && colMap.alamatFallback !== -1) {
+        alamatTujuan = collapseCellText(dRow[colMap.alamatFallback] ?? rRow[colMap.alamatFallback] ?? '');
+      }
+      nominal = colMap.nominal !== -1
+        ? normalizeNominal(typeof rRow[colMap.nominal] === 'number' ? rRow[colMap.nominal] : (dRow[colMap.nominal] || rRow[colMap.nominal]))
+        : 0;
+      asuransi = colMap.asuransi !== -1
+        ? normalizeNominal(typeof rRow[colMap.asuransi] === 'number' ? rRow[colMap.asuransi] : (dRow[colMap.asuransi] || rRow[colMap.asuransi]))
+        : 0;
+      statusPembayaran = colMap.statusPembayaran !== -1
+        ? collapseCellText(dRow[colMap.statusPembayaran] ?? rRow[colMap.statusPembayaran] ?? '')
+        : '';
+
+      if (colMap.tanggal !== -1) {
+        const rawDate = rRow[colMap.tanggal] instanceof Date ? rRow[colMap.tanggal] : (dRow[colMap.tanggal] || rRow[colMap.tanggal]);
+        tanggal = normalizeDate(rawDate);
+      }
+      if (!tanggal && colMap.tanggalFallback !== -1) {
+        const fbDate = rRow[colMap.tanggalFallback] instanceof Date ? rRow[colMap.tanggalFallback] : (dRow[colMap.tanggalFallback] || rRow[colMap.tanggalFallback]);
+        tanggal = normalizeDate(fbDate);
+      }
+
+      agen = colMap.agen !== -1
+        ? (collapseCellText(dRow[colMap.agen] ?? rRow[colMap.agen] ?? '') || DEFAULT_AGEN_CORPORATE)
+        : DEFAULT_AGEN_CORPORATE;
+    } else {
+      // Fallback copy-paste dari Google Sheets JNECorporate tanpa baris header:
+      // [resi, deskripsi, tanggal, nama_penerima, alamat_penerima, kota_tujuan, service, ongkir, asuransi, status?, agen?]
+      const resiIdx = dRow.findIndex((cell, idx) => isCorporateResiCandidate(pickResiFromCells(cell, rRow[idx])));
+      if (resiIdx !== -1) {
+        const candidateTanggal = normalizeDate(rRow[resiIdx + 2] instanceof Date ? rRow[resiIdx + 2] : (dRow[resiIdx + 2] ?? rRow[resiIdx + 2]));
+        const candidateService = collapseCellText(dRow[resiIdx + 6] ?? rRow[resiIdx + 6] ?? '');
+        const isPositionalCorpRow =
+          /^\d{4}-\d{2}-\d{2}$/.test(candidateTanggal) &&
+          /^(CTC\d*|CTCYES\d*|REG\d*|YES\*?\d*|JTR\d*|OKE\d*|SPS\d*)$/i.test(candidateService);
+
+        if (isPositionalCorpRow) {
+          noResi = pickResiFromCells(dRow[resiIdx], rRow[resiIdx]);
+          deskripsi = collapseCellText(dRow[resiIdx + 1] ?? rRow[resiIdx + 1] ?? '');
+          tanggal = candidateTanggal;
+          namaTujuan = collapseCellText(dRow[resiIdx + 3] ?? rRow[resiIdx + 3] ?? '');
+          alamatPenerima = collapseCellText(dRow[resiIdx + 4] ?? rRow[resiIdx + 4] ?? '');
+          alamatTujuan = collapseCellText(dRow[resiIdx + 5] ?? rRow[resiIdx + 5] ?? '');
+          layanan = normalizeJneService(candidateService);
+          nominal = normalizeNominal(typeof rRow[resiIdx + 7] === 'number' ? rRow[resiIdx + 7] : (dRow[resiIdx + 7] ?? rRow[resiIdx + 7]));
+          asuransi = normalizeNominal(typeof rRow[resiIdx + 8] === 'number' ? rRow[resiIdx + 8] : (dRow[resiIdx + 8] ?? rRow[resiIdx + 8]));
+          statusPembayaran = collapseCellText(dRow[resiIdx + 9] ?? rRow[resiIdx + 9] ?? '');
+          const agenCell = collapseCellText(dRow[resiIdx + 10] ?? rRow[resiIdx + 10] ?? '');
+          agen = agenCell || DEFAULT_AGEN_CORPORATE;
+        }
+      }
+
+      if (!noResi) {
+        for (let c = 0; c < Math.max(dRow.length, rRow.length); c++) {
+          const dVal = collapseCellText(dRow[c]);
+          const rVal = rRow[c];
+          if (!dVal && (rVal === null || rVal === undefined || rVal === '')) continue;
+
+          const candidateResi = pickResiFromCells(dVal, rVal);
+          if (!noResi && isCorporateResiCandidate(candidateResi)) {
+            noResi = candidateResi;
+            continue;
+          }
+          if (
+            !tanggal &&
+            (rVal instanceof Date ||
+              (typeof rVal === 'number' && rVal > 30000 && rVal < 75000) ||
+              /^\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}/.test(dVal) ||
+              /^\d{1,2}[\s\-\/\.]+[A-Za-z]{3,10}[\s\-\/\.]+\d{2,4}/.test(dVal) ||
+              /^\d{4}[\/\-\.]\d{1,2}[\/\-\.]\d{1,2}/.test(dVal))
+          ) {
+            const parsedDt = normalizeDate(rVal instanceof Date ? rVal : dVal);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(parsedDt)) {
+              tanggal = parsedDt;
+              continue;
+            }
+          }
+          if (/^(CTC\d*|CTCYES\d*|REG\d*|YES\*?\d*|JTR\d*|OKE\d*|SPS\d*)$/i.test(dVal)) {
+            layanan = normalizeJneService(dVal);
+            continue;
+          }
+          if (/^JNE\s*(?:Corporate|Corporated)$/i.test(dVal)) {
+            agen = dVal;
+            continue;
+          }
+          const numVal = normalizeNominal(typeof rVal === 'number' ? rVal : dVal);
+          if (
+            numVal >= 1000 &&
+            numVal <= 50000000 &&
+            (/^Rp/i.test(dVal) || typeof rVal === 'number' || /^[\d\.,]+$/.test(dVal)) &&
+            (!nominal || numVal > nominal)
+          ) {
+            nominal = numVal;
+            continue;
+          }
+        }
+      }
+    }
+
+    if (noResi && noResi.length >= 8 && /[0-9]{6,}/.test(noResi)) {
+      records.push({
+        id: `JNE-corporate-${noResi}-${r}`,
+        no: '',
+        no_resi: noResi,
+        deskripsi,
+        layanan: layanan || DEFAULT_JNE_SERVICE,
+        nama_tujuan: namaTujuan || '-',
+        ...(alamatPenerima ? { alamat_penerima: alamatPenerima } : {}),
+        alamat_tujuan: alamatTujuan || '-',
+        nama_pengirim: '',
+        nominal,
+        asuransi,
+        ...(statusPembayaran ? { status_pembayaran: statusPembayaran } : {}),
+        tanggal: /^\d{4}-\d{2}-\d{2}$/.test(tanggal) ? tanggal : todayIso,
+        agen: agen || DEFAULT_AGEN_CORPORATE,
+        source_file: fileName + (sheetName && sheetName !== 'Sheet1' ? ` (${sheetName})` : ''),
+      });
+    }
+  }
+
+  return records;
+}
+
+/**
+ * Dispatcher ekstraksi matriks sel (terisolasi ketat antara JNEmember & JNECorporated)
+ */
+function extractRecordsFromMatrix(
+  displayRows: string[][],
+  rawRows: any[][],
+  fileName: string,
+  sheetName: string,
+  sheetTab: JneSheetTab = 'member'
+): JneDetectedRecord[] {
+  if (sheetTab === 'corporate') {
+    return extractCorporateRecordsFromMatrix(displayRows, rawRows, fileName, sheetName);
+  }
+  return extractMemberRecordsFromMatrix(displayRows, rawRows, fileName, sheetName);
+}
+
+/**
+ * =========================================================================
+ * 1. PARSER EXCEL, HTML EXPORT PORTAL & CSV (.xlsx, .xls, .html, .csv)
  * =========================================================================
  */
 export async function parseExcelJneFile(
   file: File,
   sheetTab: JneSheetTab = 'member'
 ): Promise<ParseResult> {
-  const isCsv = file.name.toLowerCase().endsWith('.csv');
+  const lowerName = file.name.toLowerCase();
+  const isCsv = lowerName.endsWith('.csv');
+  const isHtmlExt = lowerName.endsWith('.html') || lowerName.endsWith('.htm');
   try {
     const buffer = await file.arrayBuffer();
-    const workbook = XLSX.read(buffer, {
-      type: 'array',
-      cellDates: true,
-      raw: false,
-    });
-
+    const htmlCheck = isHtmlTableBuffer(buffer);
     let allRecords: JneDetectedRecord[] = [];
+    let usedEngine: 'xlsx' | 'html-table' = 'xlsx';
+    let detectedFileType: ParseResult['fileType'] = isHtmlExt ? 'html' : (isCsv ? 'csv' : 'excel');
 
-    for (const sheetName of workbook.SheetNames) {
-      const worksheet = workbook.Sheets[sheetName];
-      if (!worksheet) continue;
-      // Baca formatted text (raw: false) untuk menjaga leading zero Cnote No, dan raw: true untuk angka/Date asli
-      const displayRows: string[][] = XLSX.utils.sheet_to_json(worksheet, {
-        header: 1,
-        defval: '',
+    if (htmlCheck.isHtml) {
+      usedEngine = 'html-table';
+      if (isHtmlExt) detectedFileType = 'html';
+      const tables = parseHtmlTableMatrices(htmlCheck.text);
+      tables.forEach((matrix, idx) => {
+        const sheetLabel = tables.length > 1 ? `Table ${idx + 1}` : 'Sheet1';
+        const tableRecords = extractRecordsFromMatrix(matrix, matrix, file.name, sheetLabel, sheetTab);
+        if (tableRecords.length > 0) {
+          allRecords = allRecords.concat(tableRecords);
+        }
+      });
+    } else {
+      const workbook = XLSX.read(buffer, {
+        type: 'array',
+        cellDates: true,
         raw: false,
       });
-      const rawRows: any[][] = XLSX.utils.sheet_to_json(worksheet, {
-        header: 1,
-        defval: '',
-        raw: true,
-      });
 
-      const sheetRecords = extractRecordsFromMatrix(displayRows, rawRows, file.name, sheetName, sheetTab);
-      if (sheetRecords.length > 0) {
-        allRecords = allRecords.concat(sheetRecords);
+      for (const sheetName of workbook.SheetNames) {
+        const worksheet = workbook.Sheets[sheetName];
+        if (!worksheet) continue;
+        // Baca formatted text (raw: false) untuk menjaga leading zero Cnote No, dan raw: true untuk angka/Date asli
+        const displayRows: string[][] = XLSX.utils.sheet_to_json(worksheet, {
+          header: 1,
+          defval: '',
+          raw: false,
+        });
+        const rawRows: any[][] = XLSX.utils.sheet_to_json(worksheet, {
+          header: 1,
+          defval: '',
+          raw: true,
+        });
+
+        const sheetRecords = extractRecordsFromMatrix(displayRows, rawRows, file.name, sheetName, sheetTab);
+        if (sheetRecords.length > 0) {
+          allRecords = allRecords.concat(sheetRecords);
+        }
       }
     }
 
@@ -500,8 +968,8 @@ export async function parseExcelJneFile(
         records: [],
         totalDetected: 0,
         fileName: file.name,
-        fileType: isCsv ? 'csv' : 'excel',
-        engine: 'xlsx',
+        fileType: detectedFileType,
+        engine: usedEngine,
         error: 'Tidak ditemukan nomor resi JNE yang valid di file ini.',
       };
     }
@@ -520,8 +988,8 @@ export async function parseExcelJneFile(
       records: uniqueRecords,
       totalDetected: uniqueRecords.length,
       fileName: file.name,
-      fileType: isCsv ? 'csv' : 'excel',
-      engine: 'xlsx',
+      fileType: detectedFileType,
+      engine: usedEngine,
     };
   } catch (err: any) {
     return {
@@ -529,9 +997,9 @@ export async function parseExcelJneFile(
       records: [],
       totalDetected: 0,
       fileName: file.name,
-      fileType: isCsv ? 'csv' : 'excel',
+      fileType: isHtmlExt ? 'html' : (isCsv ? 'csv' : 'excel'),
       engine: 'xlsx',
-      error: `Gagal membaca file ${isCsv ? 'CSV' : 'Excel'}: ${err?.message || String(err)}`,
+      error: `Gagal membaca file ${isCsv ? 'CSV' : isHtmlExt ? 'HTML' : 'Excel'}: ${err?.message || String(err)}`,
     };
   }
 }
@@ -679,15 +1147,25 @@ async function extractJneFromBase64ViaAi(
   sheetTab: JneSheetTab = 'member'
 ): Promise<JneDetectedRecord[]> {
   const defaultAgen = sheetTab === 'corporate' ? DEFAULT_AGEN_CORPORATE : DEFAULT_AGEN_NAME;
+  const corporateInstruction =
+    sheetTab === 'corporate'
+      ? [
+          'CATATAN KHUSUS JNE CORPORATE:',
+          '- Jika tabel memiliki kolom "Order Id", masukkan nilainya ke "deskripsi" (jika kosong, isi ""). Jangan mengambil "Deskripsi Status" atau "Keterangan Status Penerima".',
+          '- Gunakan "Tanggal Kiriman" untuk "tanggal" (jangan "Tanggal Unduh").',
+          '- Gunakan "Kota Penerima" / "Kota Tujuan Penerima" untuk "alamat_tujuan" (jangan "Kota Pengirim"), dan "Alamat Penerima" untuk "alamat_penerima".',
+          '- Masukkan "Nominal Asuransi" ke "asuransi". Pertahankan awalan "019126...", "014819...", "CGKEC...", "MCT2...".',
+        ]
+      : [];
   const systemInstruction = [
     'Anda adalah mesin ekstraksi dokumen tagihan & resi ekspedisi JNE tingkat presisi tinggi.',
     'Tugas Anda membaca gambar screenshot tabel tagihan JNE, spreadsheet, portal MyJNE, chat WA, atau foto struk fisik resi JNE, lalu mengekstrak SELURUH baris resi yang terlihat ke dalam JSON murni.',
     'ATURAN KETAT:',
-    '1. Pertahankan seluruh digit & huruf Nomor Resi / Cnote No apa adanya termasuk angka 0 di paling depan (contoh: "013790032629726", "0148192500000060", "CGKEC79399447826"). JANGAN menebak karakter yang tidak ada.',
+    '1. Pertahankan seluruh digit & huruf Nomor Resi / Cnote No apa adanya termasuk angka 0 di paling depan (contoh: "013790032629726", "0148192500000060", "0191260023772206", "CGKEC79399447826", "MCT2..."). JANGAN menebak karakter yang tidak ada.',
     '2. Kolom yang diekstrak per item:',
     '   - "no_resi": string Nomor Resi / Cnote No JNE',
     '   - "deskripsi": string Deskripsi pengiriman / referensi order jika tertulis di gambar (jika tidak ada isi "")',
-    '   - "layanan": string kode layanan JNE seperti "CTC23", "REG23", "CTCYES23", "YES23", "YES", "JTR23" (default "REG23" jika tidak terlihat)',
+    '   - "layanan": string kode layanan JNE seperti "CTC23", "REG23", "CTCYES23", "YES23", "YES", "YES*", "JTR23" (default "REG23" jika tidak terlihat)',
     '   - "nama_tujuan": string nama penerima',
     '   - "alamat_penerima": string alamat jalan lengkap penerima jika ada (opsional, jika tidak ada isi "")',
     '   - "alamat_tujuan": string kota/kecamatan tujuan',
@@ -696,6 +1174,7 @@ async function extractJneFromBase64ViaAi(
     '   - "asuransi": integer angka murni nominal asuransi dalam Rupiah (default 0)',
     '   - "tanggal": string tanggal pengiriman dalam format "YYYY-MM-DD" (contoh: "23/11/2026" -> "2026-11-23")',
     `   - "agen": string nama agen (default "${defaultAgen}" jika tidak tertulis)`,
+    ...corporateInstruction,
     '3. Kembalikan HANYA objek JSON dengan format: {"records": [ ... ]} tanpa teks penjelasan lain.',
   ].join('\n');
 
@@ -952,6 +1431,36 @@ export function parsePastedJneText(
     };
   }
 
+  if (/<table[\s>]/i.test(trimmed) && /<tr[\s>]/i.test(trimmed)) {
+    const tables = parseHtmlTableMatrices(trimmed);
+    let htmlRecords: JneDetectedRecord[] = [];
+    tables.forEach((matrix, idx) => {
+      const sheetLabel = tables.length > 1 ? `Table ${idx + 1}` : 'Sheet1';
+      const recs = extractRecordsFromMatrix(matrix, matrix, sourceLabel, sheetLabel, sheetTab);
+      if (recs.length > 0) {
+        htmlRecords = htmlRecords.concat(recs);
+      }
+    });
+    if (htmlRecords.length > 0) {
+      const uniqueHtml: JneDetectedRecord[] = [];
+      const seenHtml = new Set<string>();
+      for (const rec of htmlRecords) {
+        if (!seenHtml.has(rec.no_resi)) {
+          seenHtml.add(rec.no_resi);
+          uniqueHtml.push(rec);
+        }
+      }
+      return {
+        success: true,
+        records: uniqueHtml,
+        totalDetected: uniqueHtml.length,
+        fileName: sourceLabel,
+        fileType: 'text',
+        engine: 'text-paste',
+      };
+    }
+  }
+
   const rawLines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0);
   const hasTabs = rawLines.some((l) => l.includes('\t'));
   if (hasTabs) {
@@ -1000,7 +1509,7 @@ export function extractJneRecordsFromTextLines(
     const line = lines[idx];
 
     const resiMatch =
-      line.match(/\b((?:JNE|TJNE|CGK[A-Z0-9]*|01)[A-Z0-9]{8,18})\b/i) ||
+      line.match(/\b((?:JNE|TJNE|CGK[A-Z0-9]*|MCT[A-Z0-9]*|CSS[A-Z0-9]*|01)[A-Z0-9]{8,18})\b/i) ||
       line.match(/\b([0-9]{12,18})\b/);
 
     if (resiMatch) {
@@ -1011,6 +1520,7 @@ export function extractJneRecordsFromTextLines(
       const contextLines = [lines[idx - 1] || '', line, lines[idx + 1] || ''].join(' ');
       const dateMatch =
         contextLines.match(/\b(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4})\b/) ||
+        contextLines.match(/\b(\d{1,2}[\-\s][A-Za-z]{3,10}[\-\s]\d{2,4})\b/) ||
         contextLines.match(/\b(\d{4}[\/\-\.]\d{1,2}[\/\-\.]\d{1,2})\b/);
       const tanggal = dateMatch ? normalizeDate(dateMatch[1]) : normalizeDate(new Date());
 
@@ -1067,7 +1577,16 @@ export async function parseJneImportFile(
   const ext = file.name.split('.').pop()?.toLowerCase() || '';
   const mime = (file.type || '').toLowerCase();
 
-  if (ext === 'xlsx' || ext === 'xls' || ext === 'csv' || mime.includes('spreadsheet') || mime.includes('csv')) {
+  if (
+    ext === 'xlsx' ||
+    ext === 'xls' ||
+    ext === 'csv' ||
+    ext === 'html' ||
+    ext === 'htm' ||
+    mime.includes('spreadsheet') ||
+    mime.includes('csv') ||
+    mime.includes('html')
+  ) {
     onProgress?.(40);
     const res = await parseExcelJneFile(file, sheetTab);
     onProgress?.(100);

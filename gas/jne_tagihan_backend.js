@@ -146,7 +146,7 @@ function detectHeaderRow(sheet, cfg) {
 function cleanCnote(val) {
   if (val === null || val === undefined) return "";
   var s = String(val).trim().replace(/^['"`]+/, "").replace(/[\s\-_]/g, "").toUpperCase();
-  if (/^1379\d{10}$/.test(s) || /^14819\d{10,12}$/.test(s)) {
+  if (/^1379\d{10}$/.test(s) || /^14819\d{10,12}$/.test(s) || /^191\d{12,13}$/.test(s)) {
     s = "0" + s;
   }
   return s;
@@ -182,6 +182,21 @@ function parseAmountNumber(rawVal, displayVal) {
   return digits ? (parseInt(digits, 10) || 0) : 0;
 }
 
+var JNE_MONTH_MAP = {
+  jan: "01", januari: "01", january: "01",
+  feb: "02", februari: "02", february: "02",
+  mar: "03", maret: "03", march: "03",
+  apr: "04", april: "04",
+  mei: "05", may: "05",
+  jun: "06", juni: "06", june: "06",
+  jul: "07", juli: "07", july: "07",
+  agu: "08", ags: "08", agustus: "08", aug: "08", august: "08",
+  sep: "09", sept: "09", september: "09",
+  okt: "10", oktober: "10", oct: "10", october: "10",
+  nov: "11", nop: "11", november: "11",
+  des: "12", desember: "12", dec: "12", december: "12"
+};
+
 function normalizeSheetDateToIso(rawVal, displayVal) {
   if (rawVal instanceof Date && !isNaN(rawVal.getTime())) {
     return Utilities.formatDate(rawVal, "Asia/Jakarta", "yyyy-MM-dd");
@@ -204,6 +219,15 @@ function normalizeSheetDateToIso(rawVal, displayVal) {
     return ymd[1] + "-" + m2 + "-" + d2;
   }
 
+  var named = s.match(/(\d{1,2})[\s\-\/\.]+([a-zA-Z]{3,10})[\s\-\/\.]+(\d{2,4})/);
+  if (named) {
+    var m3 = JNE_MONTH_MAP[named[2].toLowerCase()];
+    if (m3) {
+      var y3 = named[3].length === 2 ? ("20" + named[3]) : named[3];
+      return y3 + "-" + m3 + "-" + ("0" + named[1]).slice(-2);
+    }
+  }
+
   return s;
 }
 
@@ -220,6 +244,15 @@ function parseIsoToSheetDateCell(dateStr) {
   if (dmy) {
     var y = dmy[3].length === 2 ? ("20" + dmy[3]) : dmy[3];
     return new Date(parseInt(y, 10), parseInt(dmy[2], 10) - 1, parseInt(dmy[1], 10), 12, 0, 0);
+  }
+
+  var named = s.match(/(\d{1,2})[\s\-\/\.]+([a-zA-Z]{3,10})[\s\-\/\.]+(\d{2,4})/);
+  if (named) {
+    var m3 = JNE_MONTH_MAP[named[2].toLowerCase()];
+    if (m3) {
+      var y3 = named[3].length === 2 ? ("20" + named[3]) : named[3];
+      return new Date(parseInt(y3, 10), parseInt(m3, 10) - 1, parseInt(named[1], 10), 12, 0, 0);
+    }
   }
 
   return s;

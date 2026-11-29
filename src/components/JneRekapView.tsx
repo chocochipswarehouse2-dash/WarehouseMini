@@ -406,6 +406,7 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
             collected = collected.concat(res.records);
             sourceLabels.push(file.name);
             if (res.engine === 'gemini-vision') lastEngineLabel = 'AI Vision';
+            else if (res.engine === 'html-table') lastEngineLabel = 'Export Portal JNE';
             else if (res.engine === 'xlsx') lastEngineLabel = 'Excel/CSV';
             else if (res.engine === 'pdf-text') lastEngineLabel = 'PDF';
             else if (res.engine === 'ocr-fallback') lastEngineLabel = 'OCR';
@@ -2459,7 +2460,7 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept=".xlsx,.xls,.csv,.png,.jpg,.jpeg,.webp,.pdf"
+                    accept=".xlsx,.xls,.csv,.html,.htm,.png,.jpg,.jpeg,.webp,.pdf"
                     onChange={(e) => {
                       const fl = e.target.files ? Array.from(e.target.files) : [];
                       if (fl.length > 0) handleProcessFiles(fl);
@@ -2510,7 +2511,9 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                           untuk tempel screenshot
                         </div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Mendukung Excel (.xlsx/.xls), CSV, foto/screenshot resi (.png/.jpg/.webp), dan PDF.
+                          {isCorporate
+                            ? 'Mendukung file export portal JNE Corporate (.xls/.xlsx/.html), CSV, foto/screenshot resi, dan PDF.'
+                            : 'Mendukung Excel (.xlsx/.xls), CSV, foto/screenshot resi (.png/.jpg/.webp), dan PDF.'}
                         </p>
                       </div>
                     )}
@@ -2915,7 +2918,9 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
               {addModalTab === 'paste' && (
                 <div className="space-y-3">
                   <p className="text-xs text-slate-600 dark:text-slate-300">
-                    Salin beberapa baris langsung dari Excel atau Google Sheets lain lalu tempel di bawah ini:
+                    {isCorporate
+                      ? 'Salin beberapa baris dari Excel, Google Sheets, atau tempel tabel HTML hasil export portal JNE Corporate di bawah ini:'
+                      : 'Salin beberapa baris langsung dari Excel atau Google Sheets lain lalu tempel di bawah ini:'}
                   </p>
                   <textarea
                     rows={8}

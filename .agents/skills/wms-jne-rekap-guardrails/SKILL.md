@@ -64,3 +64,26 @@ Wajib dibaca dan dipatuhi oleh **SEMUA agen coding** setiap kali mengubah modul 
 - **Isi/Ubah Deskripsi & Tambah/Import Data**: Semua user dengan akses `canAccessJneRekap(session)`.
 - **Edit Lengkap (`updateRecord`) & Hapus Baris (`deleteRecords`)**: Wajib dijaga `canManageJneRekap(session)` (Admin & Warehouse).
 - **Copywriting UI**: Dilarang memunculkan huruf kolom mentah (`Kolom D Kosong`) atau istilah teknis AI (`memparsing`); gunakan istilah natural (`Perlu Isi Deskripsi`, `Deskripsi Lengkap`, `Total Resi`) sesuai `.agents/skills/wms-antislop-copy/SKILL.md`.
+
+---
+
+## 4. Guardrails Import Data Portal `JNECorporated` (Isolasi Ketat dari `JNEmember`)
+1. **Isolasi Parser (`extractMemberRecordsFromMatrix` vs `extractCorporateRecordsFromMatrix`)**:
+   - Logika ekstraksi `JNEmember` (`extractMemberRecordsFromMatrix`) dan `JNECorporated` (`extractCorporateRecordsFromMatrix`) **WAJIB dipisahkan total**. Perubahan pada parser Corporate **dilarang** mengubah perilaku kolom, default `Shipper Name` (`CCH-CHOCOCHIPS`), atau fallback `JNEmember`.
+   - Di `JNEmember`, pencocokan pengirim memakai word boundary `\bpengirim\b` (bukan `/pengirim/`) agar header `Deskripsi pengiriman` tidak pernah salah terbaca sebagai kolom pengirim.
+2. **Format Export Portal JNE Corporate (35 Kolom HTML `.xls` / `.html`)**:
+   - File `.xls` hasil unduhan portal JNE Corporate sebenarnya berupa dokumen **HTML `<table class='table' border='1'>`** dengan 35 kolom.
+   - `parseExcelJneFile` & `parsePastedJneText` wajib mendeteksi tabel HTML non-biner (`isHtmlTableBuffer` + `parseHtmlTableMatrices`) dan membaca teks sel secara **verbatim** (mencegah SheetJS mengubah 16-digit `0191260023772206` menjadi notasi ilmiah `1.9126E+14` atau memangkas angka `0` di depan).
+   - Pemetaan kolom wajib export 35 kolom JNE Corporate -> `JNECorporate`:
+     - `No Resi` (Kolom 9) -> `no_resi` (**DILARANG** terbentur `Kode Kota Pengirim Booking Cnote` yang mengandung kata `Cnote`)
+     - `Order Id` (Kolom 10) -> `deskripsi` (biarkan kosong `""` jika `Order Id` kosong seperti pada resi `CGKEC...`; **DILARANG** mengambil `Deskripsi Status` atau `Keterangan Status Penerima`)
+     - `Tanggal Kiriman` (Kolom 13) -> `tanggal` (format portal `28-NOV-2026 20:02` wajib dinormalisasi ke `YYYY-MM-DD`; fallback ke `Tanggal Serah Terima / Pickup` hanya jika `Tanggal Kiriman` kosong; **DILARANG** mengambil `Tanggal Unduh`)
+     - `Nama Penerima` (Kolom 15) -> `nama_tujuan`
+     - `Alamat Penerima` (Kolom 16) -> `alamat_penerima` (rapikan spasi/newline berlebih)
+     - `Kota Penerima` (Kolom 20) -> `alamat_tujuan` (**DILARANG** mengambil `Kode Kota Pengirim Booking Cnote` atau `Kota Pengirim`; fallback ke `Kota Penerima Booking Cnote` hanya jika kosong)
+     - `Service` (Kolom 23) -> `layanan` (pertahankan kode asli `REG23`, `CTC23`, `YES*`)
+     - `Ongkir` (Kolom 27) -> `nominal` (**DILARANG** mengambil `Harga Barang`)
+     - `Nominal Asuransi` (Kolom 28) -> `asuransi`
+3. **Proteksi Leading Zero `0191...` & Format Tanggal Bernama Bulan di GAS**:
+   - `cleanResi` (`jneRekapParser.ts`) dan `cleanCnote` (`gas/jne_tagihan_backend.js`) wajib memulihkan `0` di depan untuk pola `^191\d{12,13}$` (selain `1379\d{10}` dan `14819\d{10,12}`) serta `pickResiFromCells` menangani fallback angka biner bila file `.xls` HTML sempat dibuka lalu di-save ulang menjadi `.xlsx`.
+   - `normalizeDate` (`jneRekapParser.ts`) serta `normalizeSheetDateToIso` & `parseIsoToSheetDateCell` (`gas/jne_tagihan_backend.js`) wajib mendukung format tanggal bernama bulan dengan pemisah tanda hubung seperti `28-NOV-2026 20:02`.
