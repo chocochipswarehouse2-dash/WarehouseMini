@@ -4,6 +4,14 @@
 
 ---
 
+## v2.43.1 — 29 November 2026
+**Modul**: Fulfilment Pesanan Online TikTok & Tokopedia (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/TikTokTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Sortir Sub-Layanan per Blok Ekspedisi (Khusus TikTok)**:
+  - Menambahkan opsi `{ bySubService?: boolean }` pada `sortOnlineOrdersForProcessing()` (dengan `getServiceRank`: `Besok Sampai` -> `Standar` -> `Hemat` -> lainnya, lalu `courier_name`, lalu `paid_at`/`order_created_at`).
+  - Diaktifkan di `TikTokTab.tsx` (tampilan & estimasi nomor urut) dan `buildPlannedCourierBlocks(..., 'tiktok')` agar urutan layar selaras dengan Lembar Ceklis & Tugas Picking tanpa mengubah perilaku `ShopeeTab.tsx`.
+
+---
+
 ## v2.43.0 — 29 November 2026
 **Modul**: Fulfilment Pesanan Online TikTok & Tokopedia Terpisah (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/PesananSayaView.tsx`, `src/components/PesananSaya/OnlineFulfilment/*`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
 - **Tab Fulfilment TikTok & Tokopedia Terpisah (Zero Regression pada Shopee)**:

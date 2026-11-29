@@ -2871,9 +2871,18 @@ export function getDefaultSeqDate(
   };
 }
 
+function getServiceRank(courierName: string): number {
+  const n = String(courierName || '').toLowerCase();
+  if (n.includes('besok')) return 0;
+  if (n.includes('standar')) return 1;
+  if (n.includes('hemat')) return 2;
+  return 3;
+}
+
 export function sortOnlineOrdersForProcessing(
   orders: OnlineOrder[],
-  setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP
+  setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP,
+  options: { bySubService?: boolean } = {}
 ): OnlineOrder[] {
   const priorityMap = new Map<CourierGroup, number>();
   (setup.courierGroupOrder || DEFAULT_ONLINE_FULFILMENT_SETUP.courierGroupOrder).forEach((g, idx) => {
@@ -2884,6 +2893,14 @@ export function sortOnlineOrdersForProcessing(
     const pa = priorityMap.get(a.courier_group) ?? 99;
     const pb = priorityMap.get(b.courier_group) ?? 99;
     if (pa !== pb) return pa - pb;
+
+    if (options.bySubService) {
+      const ra = getServiceRank(a.courier_name);
+      const rb = getServiceRank(b.courier_name);
+      if (ra !== rb) return ra - rb;
+      const cn = String(a.courier_name || '').localeCompare(String(b.courier_name || ''));
+      if (cn !== 0) return cn;
+    }
 
     const ta = parseFlexibleDateMs(a.paid_at || a.order_created_at) ?? Number.MAX_SAFE_INTEGER;
     const tb = parseFlexibleDateMs(b.paid_at || b.order_created_at) ?? Number.MAX_SAFE_INTEGER;
@@ -2920,7 +2937,9 @@ export function buildPlannedCourierBlocks(
   setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP,
   marketplace: OnlineMarketplace = 'shopee'
 ): { plannedOrders: PlannedOrderWithSeq[]; blocks: PlannedCourierBlock[]; seqStart: number; seqEnd: number } {
-  const sorted = sortOnlineOrdersForProcessing(selectedOrders, setup);
+  const sorted = sortOnlineOrdersForProcessing(selectedOrders, setup, {
+    bySubService: marketplace === 'tiktok',
+  });
   const seqStart = getNextDailySeqStart(allOrders, seqDate);
   const plannedOrders: PlannedOrderWithSeq[] = sorted.map((order, idx) => ({
     order,

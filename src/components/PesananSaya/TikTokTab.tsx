@@ -694,7 +694,8 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
   const seqEstimateMap = useMemo(() => {
     const newOrders = sortOnlineOrdersForProcessing(
       orders.filter((o) => o.wms_status === 'new'),
-      setup
+      setup,
+      { bySubService: true }
     );
     const { recommendedDate } = getDefaultSeqDate(setup.closingHour);
     const startNo = getNextDailySeqStart(orders, recommendedDate);
@@ -773,7 +774,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
     });
 
     if (activeTab === 'siap_diproses') {
-      return sortOnlineOrdersForProcessing(list, setup);
+      return sortOnlineOrdersForProcessing(list, setup, { bySubService: true });
     }
 
     return [...list].sort((a, b) => {
@@ -785,7 +786,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       }
       if (a.daily_seq_no) return -1;
       if (b.daily_seq_no) return 1;
-      return sortOnlineOrdersForProcessing([a, b], setup)[0].id === a.id ? -1 : 1;
+      return sortOnlineOrdersForProcessing([a, b], setup, { bySubService: true })[0].id === a.id ? -1 : 1;
     });
   }, [
     orders,
