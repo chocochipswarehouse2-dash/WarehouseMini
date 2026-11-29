@@ -193,6 +193,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   onRestoreSoldItem,
 }) => {
   const [expandedOrderKeys, setExpandedOrderKeys] = useState<Set<string>>(new Set());
+  const showLokasiColumn = stageTab !== 'selesai' && stageTab !== 'batal';
 
   const toggleExpandItems = (key: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -686,7 +687,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                   onClick={() =>
                     onChangeSortBy((prev) => (prev === 'unprinted_first' ? 'newest' : 'unprinted_first'))
                   }
-                  className="py-2.5 px-2 w-[11.5%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[11.5%]' : 'w-[14.5%]'} border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none`}
                 >
                   <div className="flex items-center gap-1">
                     <span>Status &amp; Dokumen</span>
@@ -710,7 +711,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                 <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200/80 dark:border-slate-800">
                   SKU
                 </th>
-                <th className="py-2.5 px-2 w-[12.5%] border-r border-slate-200/80 dark:border-slate-800">
+                <th className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[12.5%]' : 'w-[18%]'} border-r border-slate-200/80 dark:border-slate-800`}>
                   Nama Produk
                 </th>
                 <th
@@ -719,10 +720,12 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                 >
                   Qty
                 </th>
-                <th className="py-2.5 px-2 w-[7.5%] border-r border-slate-200/80 dark:border-slate-800">
-                  Lokasi
-                </th>
-                <th className="py-2.5 px-2 w-[8.5%] text-right">Aksi</th>
+                {showLokasiColumn && (
+                  <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200/80 dark:border-slate-800">
+                    Sumber &amp; Lokasi
+                  </th>
+                )}
+                <th className="py-2.5 px-2 w-[7.5%] text-right">Aksi</th>
               </tr>
             </thead>
 
@@ -746,6 +749,11 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                   order.no_transaksi_customer !== order.no_pesanan &&
                   !/^MS[A-Z0-9]*-[A-Z0-9]{4,6}$/i.test(order.no_transaksi_customer);
                 const { mktItems, sjList, missingCount } = getOrderMktSjMeta(order);
+                const activeOrderItems = (order.items || []).filter(
+                  (it) => it.item_status !== 'sold_out' && it.item_status !== 'cancelled'
+                );
+                const storeItemsCount = activeOrderItems.filter((it) => isStoreFulfilledItem(order, it)).length;
+                const mktItemsCount = mktItems.length;
                 const primaryAction = getPrimaryAction(order);
                 const hasAlter = hasRealAlterItems(order);
                 const alterPhotoCount = (order.items || []).reduce(
@@ -890,6 +898,34 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
 
                               <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate">
                                 {order.nama_pengirim || '-'}
+                              </div>
+
+                              {/* Indikator Sumber Barang Pesanan (Full Gudang/MKT vs Full Store vs Split Campuran) */}
+                              <div>
+                                {mktItemsCount > 0 && storeItemsCount > 0 ? (
+                                  <span
+                                    title={`Pesanan Campuran: ${mktItemsCount} SKU diambil dari Rak Gudang/Marketplace + ${storeItemsCount} SKU dikirim fisik dari Store`}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-amber-50 text-amber-800 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700"
+                                  >
+                                    <span>Split: {mktItemsCount} MKT + {storeItemsCount} Store</span>
+                                  </span>
+                                ) : storeItemsCount > 0 ? (
+                                  <span
+                                    title="Semua produk pesanan ini dikirim fisik dari Store Cabang ke Gudang"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800"
+                                  >
+                                    <Store className="w-2.5 h-2.5 shrink-0" />
+                                    <span>Fulfil Store ({storeItemsCount})</span>
+                                  </span>
+                                ) : (
+                                  <span
+                                    title="Semua produk pesanan ini diambil langsung dari Rak Gudang / Marketplace"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800"
+                                  >
+                                    <Package className="w-2.5 h-2.5 shrink-0" />
+                                    <span>Fulfil Gudang/MKT ({mktItemsCount || rawItems.length})</span>
+                                  </span>
+                                )}
                               </div>
 
                               <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
@@ -1251,73 +1287,91 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                         ×{it.qty}
                       </td>
 
-                      {/* 11. Lokasi Rak / Store Fulfillment (Per Item Row) */}
-                      <td className="py-2 px-2 border-r border-slate-200/80 dark:border-slate-800">
-                        {isStoreItem ? (
-                          <div className="space-y-1">
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800">
-                              <Store className="w-2.5 h-2.5 shrink-0" />
-                              {it.fulfillment || 'Store'}
-                            </span>
-                            {order.status !== 'batal' && (
-                              <div>
-                                {isReceived ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (userIsAdmin && !isOrderSelesai(order)) {
-                                        onToggleStoreItemReceived(order, it, idx, false);
-                                      }
-                                    }}
-                                    className={`text-[9.5px] font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-0.5 ${
-                                      userIsAdmin && !isOrderSelesai(order)
-                                        ? 'cursor-pointer hover:underline'
-                                        : 'cursor-default'
-                                    }`}
-                                  >
-                                    <CheckCircle2 className="w-2.5 h-2.5" />
-                                    <span>Diterima WH</span>
-                                  </button>
-                                ) : userIsAdmin ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => onToggleStoreItemReceived(order, it, idx, true)}
-                                    className="text-[9.5px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
-                                  >
-                                    <PackageCheck className="w-2.5 h-2.5" />
-                                    <span>Terima WH</span>
-                                  </button>
-                                ) : (
-                                  <span className="text-[9.5px] text-amber-600 dark:text-amber-400">
-                                    Menunggu WH
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <div>
-                            <span
-                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
-                                whQty === 0
-                                  ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
-                                  : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
-                              }`}
-                            >
-                              <MapPin className="w-2.5 h-2.5 shrink-0" />
-                              {lokasiLabel}
-                              {typeof whQty === 'number' ? ` [${whQty}]` : ''}
-                            </span>
-                            {(pickProg?.status === 'short' || whQty === 0) &&
-                              avail?.storeStocks &&
-                              avail.storeStocks.length > 0 && (
-                                <div className="text-[9.5px] font-semibold text-amber-700 dark:text-amber-300 mt-0.5">
-                                  Store: {avail.storeStocks.map((s) => `${s.store}[${s.qty}]`).join(' · ')}
+                      {/* 11. Sumber & Lokasi Rak / Store Fulfillment (Disembunyikan di tab Selesai/Terkirim & Batal) */}
+                      {showLokasiColumn && (
+                        <td className="py-2 px-2 border-r border-slate-200/80 dark:border-slate-800">
+                          {isStoreItem ? (
+                            <div className="space-y-1">
+                              <span
+                                title={`Produk ini dikirim fisik dari toko: ${it.fulfillment || order.nama_pengirim || 'Store'}`}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold border bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800"
+                              >
+                                <Store className="w-2.5 h-2.5 shrink-0" />
+                                <span className="truncate max-w-[95px]">STORE: {it.fulfillment || 'Toko'}</span>
+                              </span>
+                              {order.status !== 'batal' && (
+                                <div>
+                                  {isReceived ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (userIsAdmin && !isOrderSelesai(order)) {
+                                          onToggleStoreItemReceived(order, it, idx, false);
+                                        }
+                                      }}
+                                      className={`text-[9.5px] font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-0.5 ${
+                                        userIsAdmin && !isOrderSelesai(order)
+                                          ? 'cursor-pointer hover:underline'
+                                          : 'cursor-default'
+                                      }`}
+                                    >
+                                      <CheckCircle2 className="w-2.5 h-2.5" />
+                                      <span>Diterima WH ✓</span>
+                                    </button>
+                                  ) : userIsAdmin ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onToggleStoreItemReceived(order, it, idx, true)}
+                                      className="text-[9.5px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                                    >
+                                      <PackageCheck className="w-2.5 h-2.5" />
+                                      <span>Klik Terima WH</span>
+                                    </button>
+                                  ) : (
+                                    <span className="text-[9.5px] font-medium text-amber-600 dark:text-amber-400">
+                                      Kirim dari Toko
+                                    </span>
+                                  )}
                                 </div>
                               )}
-                          </div>
-                        )}
-                      </td>
+                            </div>
+                          ) : (
+                            <div className="space-y-1">
+                              <span
+                                title="Produk ini diambil dari stok Rak Gudang / Marketplace (masuk Tugas Picking & SJ Picking)"
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold border bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800"
+                              >
+                                <Package className="w-2.5 h-2.5 shrink-0" />
+                                <span>GUDANG / MKT</span>
+                              </span>
+                              {order.status !== 'batal' && !isOrderSelesai(order) && (
+                                <>
+                                  <div>
+                                    <span
+                                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                                        whQty === 0
+                                          ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                                          : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
+                                      }`}
+                                    >
+                                      <MapPin className="w-2.5 h-2.5 shrink-0" />
+                                      <span>Rak {lokasiLabel}</span>
+                                      {typeof whQty === 'number' ? ` [${whQty}]` : ''}
+                                    </span>
+                                  </div>
+                                  {(pickProg?.status === 'short' || whQty === 0) &&
+                                    avail?.storeStocks &&
+                                    avail.storeStocks.length > 0 && (
+                                      <div className="text-[9.5px] font-semibold text-amber-700 dark:text-amber-300 mt-0.5">
+                                        Stok Toko: {avail.storeStocks.map((s) => `${s.store}[${s.qty}]`).join(' · ')}
+                                      </div>
+                                    )}
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      )}
 
                       {/* 12. Aksi (Merged per Order) */}
                       {isFirstRow && (
@@ -1579,15 +1633,24 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                             {it.sku}
                           </span>
                           {!isStoreItem && (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold border bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
-                              <MapPin className="w-2.5 h-2.5 shrink-0" />
-                              {lokasiLabel}
-                              {typeof whQty === 'number' ? ` [${whQty}]` : ''}
-                            </span>
+                            <>
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold border bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800">
+                                <Package className="w-2.5 h-2.5 shrink-0" />
+                                <span>GUDANG/MKT</span>
+                              </span>
+                              {showLokasiColumn && order.status !== 'batal' && !isOrderSelesai(order) && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold border bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
+                                  <MapPin className="w-2.5 h-2.5 shrink-0" />
+                                  <span>Rak {lokasiLabel}</span>
+                                  {typeof whQty === 'number' ? ` [${whQty}]` : ''}
+                                </span>
+                              )}
+                            </>
                           )}
                           {isStoreItem && (
-                            <span className="px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold border bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800">
-                              {it.fulfillment}
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold border bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800">
+                              <Store className="w-2.5 h-2.5 shrink-0" />
+                              <span>STORE: {it.fulfillment || 'Toko'}</span>
                             </span>
                           )}
                         </div>

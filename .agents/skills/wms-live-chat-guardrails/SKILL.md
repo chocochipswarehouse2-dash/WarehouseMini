@@ -110,6 +110,7 @@ Target: semua fitur di bawah WAJIB tetap berfungsi di Android (Chrome/PWA), iPho
 - [ ] Login `chococs1`/`chococs2` → FAB/menu Live Chat tampil; nama tampil `CS 1/2 (Customer Service)`.
 - [ ] Tombol obrolan pesanan di `OrderActionSheet` bersifat role-aware: **Admin/Warehouse/CS** melihat **`Chat Toko / Tanya Pesanan`** (membuka chat ke akun Store terkait via `resolveStoreAccountForGroup`), sedangkan **Store** melihat **`Chat Gudang / Tanya Pesanan`** (membuka chat ke `@warehouse`) dengan konteks pesanan terlampir (`openOrderChat`).
 - [ ] Admin klik "Reminder Store" pada pesanan dengan item fulfillment Store belum diterima WH → pesan reminder masuk grup `[MS & Alter]` Store terkait lengkap tombol **"Konfirmasi Sudah Kirim"** (hanya tampil untuk Store, Admin melihat status menunggu); Store klik konfirmasi → `manual_shipment` tersimpan `dikirim_store`, kartu berubah badge hijau "Sudah Dikonfirmasi Kirim", & `ManualShipmentTab` tersinkron tanpa reload.
+- [ ] Tombol **`+ Chat Baru`** tampil untuk semua role di header kiri Live Chat (serta tombol melayang `+ Chat Baru` di kanan bawah daftar chat) dan membuka modal **"Mulai Chat Baru"** dengan pencarian instan rekan/CS/Store (serta pintasan **"Buat Ruang Diskusi Grup Baru"** di baris teratas khusus Admin/Superadmin).
 - [ ] `npm run build` bersih.
 
 ## 6. Diagnosa Cepat (Supabase REST, anon key dari `DEFAULT_SUPABASE_ANON_KEY`)

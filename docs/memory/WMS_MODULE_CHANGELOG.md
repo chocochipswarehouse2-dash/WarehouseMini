@@ -4,6 +4,36 @@
 
 ---
 
+## v2.46.0 — 29 November 2026
+**Modul**: Pesanan Saya — Manual/Alter (`src/components/PesananSaya/RekapOrderViews.tsx`) & IG Live (`src/services/igLiveService.ts`, `src/components/PesananSaya/IGLiveTab.tsx`, `src/components/PesananSaya/IGLiveOrderViews.tsx`, `src/components/PesananSaya/IgLiveProcessBatchModal.tsx`, `src/components/PesananSaya/IgLiveReprintBatchModal.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`)
+- **Penyembunyian Lokasi Rak Otomatis di Tab `Selesai` & `Batal` (Manual/Alter & IG Live)**:
+  - Menyelaraskan Manual Shipment/Alter (`RekapOrderViews.tsx`) dan IG Live (`IGLiveOrderViews.tsx`) dengan standar Marketplace (`ShopeeTab`, `TikTokTab`, `OnlineMarketplaceTab`): kolom `Lokasi` otomatis disembunyikan pada tab `Selesai` dan `Batal`, serta badge lokasi rak (`📍 Rak [lokasi] [stok]`) & fallback stok toko tidak lagi ditampilkan pada pesanan yang sudah terkirim/selesai atau dibatalkan (termasuk di tab `Semua`, Card View, dan Detail Modal).
+- **Penyelarasan Penuh Tampilan, Filter, Proses Batch `#Urut`, Tugas Picking & 2-Format A4 di IG Live**:
+  - **5 Tab Status & 2-Mode Views (`Tabel` | `Kartu`)**: Mengadopsi 5 tab seragam (`Baru`, `Diproses`, `Selesai`, `Batal`, `Semua`), tabel desktop 12-kolom `rowSpan` per-SKU dengan sticky `#Urut` ber-aksen warna grup kurir (`INSTAN`/`SAMEDAY`/`JNE`/`LAINNYA`), Mobile Compact List tanpa scroll horizontal, dan Single-Elevation Native Cards.
+  - **Filter Gaya Marketplace + Bottom Sheet Mobile**: Pill cepat grup kurir, filter kolapsibel (Status, Ekspedisi, Resi, Tanggal `#Urut`, Batch Picking, Status Cetak, Urutkan), dan Slide-Up Bottom Sheet di seluler.
+  - **Kunci `#No. Urut Harian`, Proses Batch & Integrasi Tugas Picking (`IgLiveProcessBatchModal.tsx` & `igLiveService.ts`)**: Menyimpan metadata `#Urut`, `batch_id` (`IGL-YYMMDD-Bxx-...`), `picking_invoice`, dan status cetak secara persisten tanpa `ALTER TABLE` (di dalam `items[0]._igl_meta` JSONB, terlindungi saat sinkronisasi GAS), mengambil stok rak live (`stok_real_fisik`) dan progres picking live (`picking_list`) hanya untuk SKU/batch aktif (minimal egress), serta membuat tugas picking resmi di **App Tugas Picking** (`createPickingSuratJalanSupabase`).
+  - **2 Format Cetak A4 + Multi-Batch Reprint + Label Thermal A6**: Menyediakan **Format A4 #1 (`Lembar Ceklis Admin IG Live`)** urut `#1..#N`, **Format A4 #2 Opsional (`SJ Picking List IG Live ber-QR #OUT [invoice_picking]`)** urut prioritas rak gudang (P1 -> P2 -> P3), modal cetak ulang multi-batch (`IgLiveReprintBatchModal.tsx`), serta **Label Thermal A6 (`100mm x 150mm`)** dengan badge `#Urut`.
+
+---
+
+## v2.45.2 — 29 November 2026
+**Modul**: Live Chat (`src/components/LiveChat/LiveChatWorkspace.tsx`, `.agents/skills/wms-live-chat-guardrails/SKILL.md`)
+- **Tombol `+ Chat Baru` & Modal "Mulai Chat Baru" Bergaya WhatsApp**:
+  - Menambahkan tombol utama **`+ Chat Baru`** di header panel kiri Live Chat (serta tombol melayang **`+ Chat Baru`** di pojok kanan bawah daftar percakapan) untuk seluruh pengguna (Admin, Warehouse, CS, Store, Staff) agar dapat memulai obrolan 1-on-1 baru dalam 1 klik tanpa harus berpindah ke tab `Rekan`.
+  - Menambahkan modal **"Mulai Chat Baru"** (`isNewChatModalOpen`) dengan kolom pencarian instan rekan kerja/CS/Store (`text-base sm:text-xs` bebas auto-zoom iOS), indikator status Online real-time, serta pintasan **`Buat Ruang Diskusi Grup Baru`** di baris teratas khusus Admin/Superadmin.
+
+---
+
+## v2.45.1 — 29 November 2026
+**Modul**: Pesanan Saya — Rekap Manual Shipment & Alter (`src/components/PesananSaya/RekapOrderViews.tsx`)
+- **Indikator Visual Eksplisit Sumber Fulfilment (`GUDANG / MKT` vs `STORE`) Tanpa Perlu Menerjemahkan**:
+  - Mengubah header Kolom 11 menjadi **`Sumber & Lokasi`** dan menampilkan label eksplisit 2-baris pada setiap baris SKU:
+    - **Item Fulfil Gudang/Marketplace**: Badge biru **`📦 GUDANG / MKT`** di baris atas + **`📍 Rak [Lokasi] [Stok]`** di baris bawah.
+    - **Item Fulfil Store**: Badge ungu **`🏬 STORE: [Nama Toko]`** di baris atas + status/tombol **`Diterima WH ✓`** / **`Klik Terima WH`** di baris bawah.
+  - Menambahkan badge ringkasan sumber pesanan di Kolom 2 (`No. Pesanan & Store`): **`Fulfil Gudang/MKT (N)`** (biru), **`Fulfil Store (N)`** (ungu), atau **`Split: X MKT + Y Store`** (kuning/amber) untuk pesanan campuran.
+
+---
+
 ## v2.45.0 — 29 November 2026
 **Modul**: Pesanan Saya — Rekap Manual Shipment & Alter (`src/types.ts`, `src/services/gasManualShipment.ts`, `src/components/PesananSaya/RekapToolbar.tsx`, `src/components/PesananSaya/RekapOrderViews.tsx`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/components/PesananSaya/ManualProcessBatchModal.tsx`, `src/components/PesananSaya/ManualReprintBatchModal.tsx`, `src/data/initialStoreFaq.ts`, `.agents/skills/wms-table-card-split-views/SKILL.md`)
 - **Penyelarasan Penuh Tabel 12-Kolom, Filter & Alur Kerja Manual Shipment dengan Marketplace Fulfilment**:

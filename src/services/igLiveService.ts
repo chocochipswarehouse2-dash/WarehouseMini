@@ -1,9 +1,28 @@
-import { ProductItem } from '../types';
-import { getAreaFromLokasi, getPickingPriority, generateUUID, supabaseFetch } from './supabase';
+import { ProductItem, PickingListItem } from '../types';
+import {
+  getAreaFromLokasi,
+  getPickingPriority,
+  generateUUID,
+  supabaseFetch,
+  createPickingSuratJalanSupabase,
+} from './supabase';
 import { cleanProductName, extractSizeFromSku } from '../utils/sortUtils';
-import { getGlobalProductCatalogMap } from '../utils/productLookup';
+import { getGlobalProductCatalogMap, lookupProductBySku } from '../utils/productLookup';
+import { getFonnteConfig, sendFonnteMessage } from './whatsapp';
+import {
+  SkuAvailabilityInfo,
+  fetchLiveWarehouseAndStoreAvailability,
+  fetchPickingRowsForOnlineBatches,
+  sortPickingItemsByLocationPriority,
+} from './onlineFulfilmentService';
 
-export { generateUUID };
+export {
+  generateUUID,
+  fetchLiveWarehouseAndStoreAvailability,
+  fetchPickingRowsForOnlineBatches,
+  sortPickingItemsByLocationPriority,
+};
+export type { SkuAvailabilityInfo };
 
 export type IGLiveOrderStatus =
   | 'menunggu_pembayaran'
@@ -12,6 +31,31 @@ export type IGLiveOrderStatus =
   | 'dikirim'
   | 'selesai'
   | 'batal';
+
+export type IGLiveCourierGroup = 'INSTAN' | 'SAMEDAY' | 'JNE' | 'LAINNYA';
+
+export const IGLIVE_COURIER_GROUP_ORDER: IGLiveCourierGroup[] = [
+  'INSTAN',
+  'SAMEDAY',
+  'JNE',
+  'LAINNYA',
+];
+
+export const IGLIVE_COURIER_GROUP_LABELS: Record<IGLiveCourierGroup, string> = {
+  INSTAN: 'Instan',
+  SAMEDAY: 'Same Day',
+  JNE: 'JNE',
+  LAINNYA: 'Lainnya',
+};
+
+export interface IGLiveOrderMeta {
+  daily_seq_no?: number;
+  daily_seq_date?: string;
+  batch_id?: string;
+  picking_invoice?: string;
+  is_label_printed?: boolean;
+  is_picking_printed?: boolean;
+}
 
 export interface IGLiveItem {
   sku: string;
@@ -23,6 +67,7 @@ export interface IGLiveItem {
   area?: string;
   priority?: number;
   picked?: boolean;
+  _igl_meta?: IGLiveOrderMeta;
 }
 
 export interface IGLiveOrder {
@@ -51,6 +96,14 @@ export interface IGLiveOrder {
 
   items: IGLiveItem[];
 
+  // Daily Sequence, Batch & Print Tracking (persisted in items[0]._igl_meta without ALTER TABLE)
+  daily_seq_no?: number;
+  daily_seq_date?: string;
+  batch_id?: string;
+  picking_invoice?: string;
+  is_label_printed?: boolean;
+  is_picking_printed?: boolean;
+
   // Tracking
   waktu_picking?: string;
   petugas_picking?: string;
@@ -61,6 +114,41 @@ export interface IGLiveOrder {
 
   created_at?: string;
   updated_at?: string;
+}
+
+function packIgLiveItemsWithMeta(order: IGLiveOrder): IGLiveItem[] {
+  const rawItems = Array.isArray(order.items) ? order.items : [];
+  const meta: IGLiveOrderMeta = {};
+  if (typeof order.daily_seq_no === 'number' && order.daily_seq_no > 0) meta.daily_seq_no = order.daily_seq_no;
+  if (order.daily_seq_date) meta.daily_seq_date = order.daily_seq_date;
+  if (order.batch_id) meta.batch_id = order.batch_id;
+  if (order.picking_invoice) meta.picking_invoice = order.picking_invoice;
+  if (order.is_label_printed) meta.is_label_printed = true;
+  if (order.is_picking_printed) meta.is_picking_printed = true;
+  const hasMeta = Object.keys(meta).length > 0;
+
+  return rawItems.map((it, idx) => {
+    const clean: IGLiveItem = { ...it };
+    delete clean._igl_meta;
+    if (idx === 0 && hasMeta) {
+      clean._igl_meta = meta;
+    }
+    return clean;
+  });
+}
+
+function unpackIgLiveMetaFromItems(rawItems: any[]): { items: IGLiveItem[]; meta: IGLiveOrderMeta } {
+  const list = Array.isArray(rawItems) ? rawItems : [];
+  let meta: IGLiveOrderMeta = {};
+  const items: IGLiveItem[] = list.map((it: any) => {
+    if (it && typeof it === 'object' && it._igl_meta && typeof it._igl_meta === 'object') {
+      meta = { ...meta, ...it._igl_meta };
+    }
+    const clean = { ...(it || {}) };
+    delete clean._igl_meta;
+    return clean as IGLiveItem;
+  });
+  return { items, meta };
 }
 
 const STORAGE_KEY_ORDERS = 'chocochips_iglive_orders_v2';
@@ -484,7 +572,7 @@ export async function syncIgLiveOrdersToSupabase(orders: IGLiveOrder[]): Promise
           status: o.status || 'siap_diproses',
           alasan_batal: o.alasan_batal || '',
           catatan: o.catatan || '',
-          items: Array.isArray(o.items) ? o.items : [],
+          items: packIgLiveItemsWithMeta(o),
           is_picked: !!o.is_picked,
           updated_at: new Date().toISOString(),
         };
@@ -515,30 +603,39 @@ export async function fetchIgLiveOrdersFromSupabase(): Promise<IGLiveOrder[]> {
       'select=*&order=tanggal.desc'
     );
     if (!Array.isArray(rows)) return [];
-    return rows.map((r) => ({
-      id: r.no_pesanan || r.id,
-      no_pesanan: r.no_pesanan || r.id,
-      tanggal: r.tanggal ? String(r.tanggal).substring(0, 19).replace('T', ' ') : '',
-      session_live: r.session_live || 'IG Live Session',
-      username_ig: r.username_ig || '@customer',
-      nama_pembeli: r.nama_pembeli || 'Customer IG',
-      no_telp: r.no_telp || '',
-      alamat_lengkap: r.alamat_lengkap || '',
-      kota_kabupaten: r.kota_kabupaten || '',
-      provinsi: r.provinsi || '',
-      kode_pos: r.kode_pos || '',
-      ekspedisi: r.ekspedisi || 'JNE',
-      layanan: r.layanan || 'REG',
-      no_resi: r.no_resi || '-',
-      biaya_ongkir: Number(r.biaya_ongkir || 0),
-      total_bayar: Number(r.total_bayar || 0),
-      status: (r.status || 'siap_diproses') as IGLiveOrderStatus,
-      alasan_batal: r.alasan_batal || '',
-      catatan: r.catatan || '',
-      items: Array.isArray(r.items) ? r.items : [],
-      is_picked: !!r.is_picked,
-      updated_at: r.updated_at,
-    }));
+    return rows.map((r) => {
+      const { items, meta } = unpackIgLiveMetaFromItems(r.items);
+      return {
+        id: r.no_pesanan || r.id,
+        no_pesanan: r.no_pesanan || r.id,
+        tanggal: r.tanggal ? String(r.tanggal).substring(0, 19).replace('T', ' ') : '',
+        session_live: r.session_live || 'IG Live Session',
+        username_ig: r.username_ig || '@customer',
+        nama_pembeli: r.nama_pembeli || 'Customer IG',
+        no_telp: r.no_telp || '',
+        alamat_lengkap: r.alamat_lengkap || '',
+        kota_kabupaten: r.kota_kabupaten || '',
+        provinsi: r.provinsi || '',
+        kode_pos: r.kode_pos || '',
+        ekspedisi: r.ekspedisi || 'JNE',
+        layanan: r.layanan || 'REG',
+        no_resi: r.no_resi || '-',
+        biaya_ongkir: Number(r.biaya_ongkir || 0),
+        total_bayar: Number(r.total_bayar || 0),
+        status: (r.status || 'siap_diproses') as IGLiveOrderStatus,
+        alasan_batal: r.alasan_batal || '',
+        catatan: r.catatan || '',
+        items,
+        daily_seq_no: meta.daily_seq_no,
+        daily_seq_date: meta.daily_seq_date,
+        batch_id: meta.batch_id,
+        picking_invoice: meta.picking_invoice,
+        is_label_printed: meta.is_label_printed,
+        is_picking_printed: meta.is_picking_printed,
+        is_picked: !!r.is_picked,
+        updated_at: r.updated_at,
+      };
+    });
   } catch (err) {
     console.warn('[IGLIVE] Gagal membaca ig_live_orders dari Supabase:', err);
     return [];
@@ -1247,6 +1344,12 @@ export async function fetchOrdersFromGas(
         ekspedisi?: string;
         layanan?: string;
         is_picked?: boolean;
+        daily_seq_no?: number;
+        daily_seq_date?: string;
+        batch_id?: string;
+        picking_invoice?: string;
+        is_label_printed?: boolean;
+        is_picking_printed?: boolean;
       }
     >();
 
@@ -1259,6 +1362,12 @@ export async function fetchOrdersFromGas(
             ekspedisi: row.ekspedisi,
             layanan: row.layanan,
             is_picked: row.is_picked,
+            daily_seq_no: row.daily_seq_no,
+            daily_seq_date: row.daily_seq_date,
+            batch_id: row.batch_id,
+            picking_invoice: row.picking_invoice,
+            is_label_printed: row.is_label_printed,
+            is_picking_printed: row.is_picking_printed,
           });
         }
       });
@@ -1276,6 +1385,12 @@ export async function fetchOrdersFromGas(
             ekspedisi: row.ekspedisi || prev?.ekspedisi,
             layanan: row.layanan || prev?.layanan,
             is_picked: !!row.is_picked || !!prev?.is_picked,
+            daily_seq_no: row.daily_seq_no ?? prev?.daily_seq_no,
+            daily_seq_date: row.daily_seq_date || prev?.daily_seq_date,
+            batch_id: row.batch_id || prev?.batch_id,
+            picking_invoice: row.picking_invoice || prev?.picking_invoice,
+            is_label_printed: !!row.is_label_printed || !!prev?.is_label_printed,
+            is_picking_printed: !!row.is_picking_printed || !!prev?.is_picking_printed,
           });
         }
       });
@@ -1399,6 +1514,12 @@ export async function fetchOrdersFromGas(
           alasan_batal: row.alasan_batal || '',
           catatan: row.catatan || row.notes || '',
           items,
+          daily_seq_no: existing?.daily_seq_no,
+          daily_seq_date: existing?.daily_seq_date,
+          batch_id: existing?.batch_id,
+          picking_invoice: existing?.picking_invoice,
+          is_label_printed: existing?.is_label_printed,
+          is_picking_printed: existing?.is_picking_printed,
           is_picked: !!row.is_picked || !!existing?.is_picked,
           waktu_picking: row.waktu_picking,
           petugas_picking: row.petugas_picking,
@@ -1429,4 +1550,512 @@ export async function fetchOrdersFromGas(
       message: err?.message || 'Gagal terhubung ke sumber data',
     };
   }
+}
+
+// ============================================================================
+// IG LIVE BATCH PICKING, DAILY SEQUENCE & LIVE PICKING PROGRESS (MARKETPLACE PARITY)
+// ============================================================================
+
+export function classifyIgLiveCourierGroup(order: Pick<IGLiveOrder, 'ekspedisi' | 'layanan'>): IGLiveCourierGroup {
+  const combined = `${order.ekspedisi || ''} ${order.layanan || ''}`.toUpperCase();
+  if (
+    combined.includes('INSTAN') ||
+    combined.includes('INSTANT') ||
+    combined.includes('GOSEND') ||
+    combined.includes('GRAB') ||
+    combined.includes('LALAMOVE')
+  ) {
+    return 'INSTAN';
+  }
+  if (combined.includes('SAMEDAY') || combined.includes('SAME DAY') || combined.includes('PAXEL')) {
+    return 'SAMEDAY';
+  }
+  if (combined.includes('JNE')) {
+    return 'JNE';
+  }
+  return 'LAINNYA';
+}
+
+export function getIgLiveDefaultSeqDate(closingTime = '19:00'): {
+  todayStr: string;
+  tomorrowStr: string;
+  recommendedDate: string;
+  isAfterClosing: boolean;
+} {
+  const now = new Date();
+  const fmt = (d: Date) => {
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  };
+  const todayStr = fmt(now);
+  const tmr = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const tomorrowStr = fmt(tmr);
+
+  const [closeH, closeM] = (closingTime || '19:00').split(':').map((n) => parseInt(n, 10) || 0);
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+  const closeMins = closeH * 60 + closeM;
+  const isAfterClosing = nowMins >= closeMins;
+
+  return {
+    todayStr,
+    tomorrowStr,
+    recommendedDate: isAfterClosing ? tomorrowStr : todayStr,
+    isAfterClosing,
+  };
+}
+
+export function getNextIgLiveSeqStart(allOrders: IGLiveOrder[], seqDate: string): number {
+  let maxSeq = 0;
+  for (const o of allOrders) {
+    if (o.daily_seq_date === seqDate && typeof o.daily_seq_no === 'number' && o.daily_seq_no > maxSeq) {
+      maxSeq = o.daily_seq_no;
+    }
+  }
+  return maxSeq + 1;
+}
+
+export function sortIgLiveOrdersForProcessing(orders: IGLiveOrder[]): IGLiveOrder[] {
+  const rankOf = (o: IGLiveOrder) => {
+    const g = classifyIgLiveCourierGroup(o);
+    const base = IGLIVE_COURIER_GROUP_ORDER.indexOf(g);
+    const isYes = g === 'JNE' && `${o.ekspedisi || ''} ${o.layanan || ''}`.toUpperCase().includes('YES');
+    return (base === -1 ? 99 : base) * 10 + (isYes ? 0 : 1);
+  };
+  return [...orders].sort((a, b) => {
+    const rA = rankOf(a);
+    const rB = rankOf(b);
+    if (rA !== rB) return rA - rB;
+    const tA = new Date((a.tanggal || a.created_at || '').replace(' ', 'T')).getTime() || 0;
+    const tB = new Date((b.tanggal || b.created_at || '').replace(' ', 'T')).getTime() || 0;
+    if (tA !== tB) return tA - tB;
+    return String(a.no_pesanan || '').localeCompare(String(b.no_pesanan || ''));
+  });
+}
+
+export interface IGLivePlannedOrderWithSeq {
+  order: IGLiveOrder;
+  seqNo: number;
+  seqDate: string;
+  courierGroup: IGLiveCourierGroup;
+}
+
+export interface IGLivePlannedPickingItem {
+  sku: string;
+  nama_produk: string;
+  size: string;
+  qty_req: number;
+  orderSeqNos: number[];
+}
+
+export interface IGLivePlannedCourierBlock {
+  courierGroup: IGLiveCourierGroup;
+  label: string;
+  seqDate: string;
+  seqStart: number;
+  seqEnd: number;
+  batchNoSj: string;
+  plannedOrders: IGLivePlannedOrderWithSeq[];
+  pickingItems: IGLivePlannedPickingItem[];
+  totalOrders: number;
+  totalPickQty: number;
+}
+
+export function buildIgLivePlannedCourierBlocks(
+  selectedOrders: IGLiveOrder[],
+  allOrders: IGLiveOrder[],
+  seqDate: string,
+  productCatalog: ProductItem[] = []
+): {
+  seqDate: string;
+  seqStart: number;
+  seqEnd: number;
+  plannedOrders: IGLivePlannedOrderWithSeq[];
+  blocks: IGLivePlannedCourierBlock[];
+} {
+  const sorted = sortIgLiveOrdersForProcessing(selectedOrders);
+  const startNo = getNextIgLiveSeqStart(allOrders, seqDate);
+
+  const plannedOrders: IGLivePlannedOrderWithSeq[] = sorted.map((order, idx) => ({
+    order,
+    seqNo: startNo + idx,
+    seqDate,
+    courierGroup: classifyIgLiveCourierGroup(order),
+  }));
+
+  const dateTag = seqDate.replace(/-/g, '').slice(2); // YYMMDD
+  const existingBatchPrefixes = new Set<string>();
+  for (const o of allOrders) {
+    if (o.batch_id && o.batch_id.startsWith(`IGL-${dateTag}-B`)) {
+      const m = o.batch_id.match(/^IGL-\d{6}-B(\d{2})/);
+      if (m) existingBatchPrefixes.add(m[1]);
+    }
+  }
+  const nextBatchIndex = existingBatchPrefixes.size + 1;
+  const batchTag = `B${String(nextBatchIndex).padStart(2, '0')}`;
+
+  const groupedMap = new Map<IGLiveCourierGroup, IGLivePlannedOrderWithSeq[]>();
+  for (const entry of plannedOrders) {
+    if (!groupedMap.has(entry.courierGroup)) groupedMap.set(entry.courierGroup, []);
+    groupedMap.get(entry.courierGroup)!.push(entry);
+  }
+
+  const blocks: IGLivePlannedCourierBlock[] = [];
+  for (const group of IGLIVE_COURIER_GROUP_ORDER) {
+    const entries = groupedMap.get(group);
+    if (!entries || entries.length === 0) continue;
+
+    const skuMap = new Map<string, IGLivePlannedPickingItem>();
+    for (const entry of entries) {
+      for (const it of entry.order.items || []) {
+        const cleanSku = String(it.sku || '').trim().toUpperCase();
+        if (!cleanSku) continue;
+        const qty = Number(it.qty) || 1;
+        const master = lookupProductBySku(cleanSku, productCatalog, it.nama_produk, it.size);
+        const nama = master.found ? master.nama_produk : it.nama_produk || cleanSku;
+        const size = master.found ? master.size || '-' : it.size || '-';
+        if (!skuMap.has(cleanSku)) {
+          skuMap.set(cleanSku, {
+            sku: cleanSku,
+            nama_produk: nama,
+            size,
+            qty_req: 0,
+            orderSeqNos: [],
+          });
+        }
+        const agg = skuMap.get(cleanSku)!;
+        agg.qty_req += qty;
+        if (!agg.orderSeqNos.includes(entry.seqNo)) {
+          agg.orderSeqNos.push(entry.seqNo);
+        }
+      }
+    }
+
+    const pickingItems = Array.from(skuMap.values());
+    const totalPickQty = pickingItems.reduce((sum, it) => sum + it.qty_req, 0);
+
+    blocks.push({
+      courierGroup: group,
+      label: IGLIVE_COURIER_GROUP_LABELS[group],
+      seqDate,
+      seqStart: entries[0].seqNo,
+      seqEnd: entries[entries.length - 1].seqNo,
+      batchNoSj: `IGL-${dateTag}-${batchTag}-${group}`,
+      plannedOrders: entries,
+      pickingItems,
+      totalOrders: entries.length,
+      totalPickQty,
+    });
+  }
+
+  return {
+    seqDate,
+    seqStart: startNo,
+    seqEnd: plannedOrders.length > 0 ? startNo + plannedOrders.length - 1 : startNo,
+    plannedOrders,
+    blocks,
+  };
+}
+
+export function generateIgLivePickingWaMessage(
+  block: IGLivePlannedCourierBlock,
+  stockMap: Map<string, SkuAvailabilityInfo>,
+  invoicePicking?: string
+): string {
+  const lines: string[] = [];
+  lines.push(`*PICKING LIST IG LIVE — ${block.label.toUpperCase()}*`);
+  lines.push(`Batch: ${block.batchNoSj}${invoicePicking ? ` | Task: ${invoicePicking}` : ''}`);
+  lines.push(
+    `No. Urut Pesanan: #${block.seqStart} – #${block.seqEnd} (${block.totalOrders} pesanan · ${block.totalPickQty} pcs)`
+  );
+  lines.push(`Tanggal Urut: ${block.seqDate}`);
+  lines.push('──────────────────────');
+
+  const sortedItems = sortPickingItemsByLocationPriority(block.pickingItems, (it) => {
+    return stockMap.get(it.sku)?.primaryLokasi || '-';
+  });
+
+  const byArea = new Map<string, typeof sortedItems>();
+  for (const it of sortedItems) {
+    const lok = stockMap.get(it.sku)?.primaryLokasi || '-';
+    const area = getAreaFromLokasi(lok);
+    if (!byArea.has(area)) byArea.set(area, []);
+    byArea.get(area)!.push(it);
+  }
+
+  for (const [area, items] of byArea.entries()) {
+    lines.push(`\n*📍 AREA ${area.toUpperCase()}*`);
+    for (const it of items) {
+      const avail = stockMap.get(it.sku);
+      const lok = avail?.primaryLokasi || '-';
+      const whQty = avail?.warehouseTotalQty ?? 0;
+      const seqLabel = it.orderSeqNos.map((n) => `#${n}`).join(',');
+      lines.push(
+        `• [${lok}] *${it.sku}* — ${it.nama_produk} (${it.size}) × *${it.qty_req}* _(Stok: ${whQty} · Ord: ${seqLabel})_`
+      );
+      if (whQty < it.qty_req && avail?.storeStocks && avail.storeStocks.length > 0) {
+        lines.push(
+          `   ↳ ⚠️ Gudang kurang! Stok Toko: ${avail.storeStocks.map((s) => `${s.store}[${s.qty}]`).join(', ')}`
+        );
+      }
+    }
+  }
+
+  return lines.join('\n');
+}
+
+export async function commitIgLiveBatchPicking(params: {
+  blocks: IGLivePlannedCourierBlock[];
+  stockMap: Map<string, SkuAvailabilityInfo>;
+  actor: string;
+  sendWaFonnte: boolean;
+  waGroupTarget?: string;
+  gasUrl?: string;
+}): Promise<{
+  updatedOrders: IGLiveOrder[];
+  createdBatches: Array<{
+    batchNoSj: string;
+    courierGroup: IGLiveCourierGroup;
+    seqStart: number;
+    seqEnd: number;
+    invoicePicking?: string;
+    waText: string;
+    waSent: boolean;
+    waError?: string;
+  }>;
+}> {
+  const { blocks, stockMap, actor, sendWaFonnte, waGroupTarget, gasUrl } = params;
+  const nowIso = new Date().toISOString();
+  const createdBatches: Array<{
+    batchNoSj: string;
+    courierGroup: IGLiveCourierGroup;
+    seqStart: number;
+    seqEnd: number;
+    invoicePicking?: string;
+    waText: string;
+    waSent: boolean;
+    waError?: string;
+  }> = [];
+  const updatedOrders: IGLiveOrder[] = [];
+
+  for (const block of blocks) {
+    let invoicePicking: string | undefined;
+
+    if (block.pickingItems.length > 0) {
+      const pickingPayload = sortPickingItemsByLocationPriority(
+        block.pickingItems.map((it) => {
+          const avail = stockMap.get(it.sku);
+          return {
+            sku: it.sku,
+            nama_produk: it.nama_produk,
+            size: it.size || '-',
+            lokasi: avail?.primaryLokasi || '-',
+            qty_req: it.qty_req,
+          };
+        }),
+        (it) => it.lokasi
+      );
+
+      const appRes = await createPickingSuratJalanSupabase(
+        block.batchNoSj,
+        `IG Live - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
+        pickingPayload
+      );
+      invoicePicking = appRes.invoice_picking;
+    }
+
+    const waText = generateIgLivePickingWaMessage(block, stockMap, invoicePicking);
+    let waSent = false;
+    let waError: string | undefined;
+
+    if (sendWaFonnte && block.pickingItems.length > 0) {
+      const target = (waGroupTarget || getFonnteConfig().groupTarget || '').trim();
+      if (target) {
+        try {
+          const waRes = await sendFonnteMessage(target, waText);
+          waSent = waRes.success;
+          if (!waRes.success) waError = waRes.message;
+        } catch (err: any) {
+          waError = err?.message || 'Gagal kirim WhatsApp';
+        }
+      } else {
+        waError = 'Target grup WhatsApp belum diatur';
+      }
+    }
+
+    createdBatches.push({
+      batchNoSj: block.batchNoSj,
+      courierGroup: block.courierGroup,
+      seqStart: block.seqStart,
+      seqEnd: block.seqEnd,
+      invoicePicking,
+      waText,
+      waSent,
+      waError,
+    });
+
+    for (const entry of block.plannedOrders) {
+      const ord = entry.order;
+      const enrichedItems = (ord.items || []).map((it) => {
+        const cleanSku = String(it.sku || '').trim().toUpperCase();
+        const avail = stockMap.get(cleanSku);
+        return avail && avail.primaryLokasi && avail.primaryLokasi !== '-'
+          ? { ...it, lokasi: avail.primaryLokasi }
+          : it;
+      });
+
+      const nextOrd: IGLiveOrder = {
+        ...ord,
+        status: ord.status === 'dikirim' || ord.status === 'selesai' || ord.status === 'batal' ? ord.status : 'diproses',
+        daily_seq_no: entry.seqNo,
+        daily_seq_date: entry.seqDate,
+        batch_id: block.batchNoSj,
+        picking_invoice: invoicePicking || ord.picking_invoice,
+        is_picking_printed: true,
+        petugas_picking: ord.petugas_picking || actor || 'Admin Gudang',
+        items: enrichedItems,
+        updated_at: nowIso,
+      };
+      updatedOrders.push(nextOrd);
+    }
+  }
+
+  // Persist batch updates to Supabase ig_live_orders
+  if (updatedOrders.length > 0) {
+    await syncIgLiveOrdersToSupabase(updatedOrders);
+    // Sync status 'Diproses' to GAS in background (non-blocking)
+    const targetGas = (gasUrl || DEFAULT_IG_LIVE_GAS_URL).trim();
+    if (targetGas) {
+      Promise.all(
+        updatedOrders.map((o) =>
+          postUpdateStatusToGas(targetGas, o.no_pesanan || o.id, 'Diproses').catch(() => {})
+        )
+      ).catch(() => {});
+    }
+  }
+
+  return { updatedOrders, createdBatches };
+}
+
+export interface IGLiveItemPickingProgress {
+  status: 'waiting' | 'picked' | 'picking' | 'short' | 'untracked';
+  pickedQty: number;
+  requiredQty: number;
+  shortQty: number;
+}
+
+export interface IGLiveOrderPickingProgress {
+  status: 'waiting' | 'picked' | 'picking' | 'short' | 'untracked';
+  pickedQty: number;
+  requiredQty: number;
+  shortQty: number;
+}
+
+export interface IGLivePickingProgressResult {
+  itemStatusMap: Map<string, IGLiveItemPickingProgress>;
+  orderStatusMap: Map<string, IGLiveOrderPickingProgress>;
+  invoiceByBatch: Map<string, string>;
+}
+
+export function computeIgLivePickingProgress(
+  orders: IGLiveOrder[],
+  pickingRows: PickingListItem[]
+): IGLivePickingProgressResult {
+  const itemStatusMap = new Map<string, IGLiveItemPickingProgress>();
+  const orderStatusMap = new Map<string, IGLiveOrderPickingProgress>();
+  const invoiceByBatch = new Map<string, string>();
+
+  // Map batchId::SKU -> { req, picked, done }
+  const batchSkuMap = new Map<string, { req: number; picked: number; hasDone: boolean }>();
+  for (const r of pickingRows) {
+    const batchId = String(r.no_sj || '').trim();
+    const sku = String(r.sku || '').trim().toUpperCase();
+    if (!batchId || !sku) continue;
+    if (r.invoice_picking && !invoiceByBatch.has(batchId)) {
+      invoiceByBatch.set(batchId, r.invoice_picking);
+    }
+    const key = `${batchId}::${sku}`;
+    const cur = batchSkuMap.get(key) || { req: 0, picked: 0, hasDone: false };
+    cur.req += Number(r.qty_req) || 0;
+    cur.picked += Number(r.qty_picked) || 0;
+    if (String(r.status || '').toUpperCase() === 'SELESAI') cur.hasDone = true;
+    batchSkuMap.set(key, cur);
+  }
+
+  // Allocate picked qty sequentially across orders in the same batch ordered by daily_seq_no
+  const remainingPool = new Map<string, number>();
+  const doneFlagPool = new Map<string, boolean>();
+  for (const [k, v] of batchSkuMap.entries()) {
+    remainingPool.set(k, v.picked);
+    doneFlagPool.set(k, v.hasDone);
+  }
+
+  const sortedOrders = [...orders].sort((a, b) => (a.daily_seq_no || 999999) - (b.daily_seq_no || 999999));
+
+  for (const ord of sortedOrders) {
+    const ordKey = String(ord.no_pesanan || ord.id || '').trim();
+    const batchId = String(ord.batch_id || '').trim();
+    if (!batchId) {
+      orderStatusMap.set(ordKey, { status: 'untracked', pickedQty: 0, requiredQty: 0, shortQty: 0 });
+      continue;
+    }
+
+    let totalReq = 0;
+    let totalPicked = 0;
+    let hasShort = false;
+    let hasTracked = false;
+
+    (ord.items || []).forEach((it, idx) => {
+      const sku = String(it.sku || '').trim().toUpperCase();
+      const qty = Number(it.qty) || 1;
+      const poolKey = `${batchId}::${sku}`;
+      const itemKey = `${ordKey}::${idx}::${it.sku}`;
+
+      if (!batchSkuMap.has(poolKey)) {
+        itemStatusMap.set(itemKey, { status: 'waiting', pickedQty: 0, requiredQty: qty, shortQty: 0 });
+        totalReq += qty;
+        return;
+      }
+
+      hasTracked = true;
+      const availPicked = remainingPool.get(poolKey) || 0;
+      const allocated = Math.min(qty, availPicked);
+      remainingPool.set(poolKey, Math.max(0, availPicked - allocated));
+      const isDone = Boolean(doneFlagPool.get(poolKey));
+
+      totalReq += qty;
+      totalPicked += allocated;
+
+      if (allocated >= qty) {
+        itemStatusMap.set(itemKey, { status: 'picked', pickedQty: qty, requiredQty: qty, shortQty: 0 });
+      } else if (isDone && allocated < qty) {
+        hasShort = true;
+        itemStatusMap.set(itemKey, { status: 'short', pickedQty: allocated, requiredQty: qty, shortQty: qty - allocated });
+      } else if (allocated > 0) {
+        itemStatusMap.set(itemKey, { status: 'picking', pickedQty: allocated, requiredQty: qty, shortQty: 0 });
+      } else {
+        itemStatusMap.set(itemKey, { status: 'waiting', pickedQty: 0, requiredQty: qty, shortQty: 0 });
+      }
+    });
+
+    if (!hasTracked) {
+      orderStatusMap.set(ordKey, { status: 'waiting', pickedQty: 0, requiredQty: totalReq, shortQty: 0 });
+    } else if (hasShort) {
+      orderStatusMap.set(ordKey, {
+        status: 'short',
+        pickedQty: totalPicked,
+        requiredQty: totalReq,
+        shortQty: Math.max(0, totalReq - totalPicked),
+      });
+    } else if (totalReq > 0 && totalPicked >= totalReq) {
+      orderStatusMap.set(ordKey, { status: 'picked', pickedQty: totalPicked, requiredQty: totalReq, shortQty: 0 });
+    } else if (totalPicked > 0) {
+      orderStatusMap.set(ordKey, { status: 'picking', pickedQty: totalPicked, requiredQty: totalReq, shortQty: 0 });
+    } else {
+      orderStatusMap.set(ordKey, { status: 'waiting', pickedQty: 0, requiredQty: totalReq, shortQty: 0 });
+    }
+  }
+
+  return { itemStatusMap, orderStatusMap, invoiceByBatch };
 }

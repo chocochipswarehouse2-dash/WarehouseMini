@@ -178,6 +178,15 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
   const [memberSearchQuery, setMemberSearchQuery] = useState('');
   const [isSavingGroup, setIsSavingGroup] = useState(false);
 
+  // WhatsApp-style "Mulai Chat Baru" picker modal state
+  const [isNewChatModalOpen, setIsNewChatModalOpen] = useState(false);
+  const [newChatSearchQuery, setNewChatSearchQuery] = useState('');
+
+  const handleOpenNewChatModal = () => {
+    setNewChatSearchQuery('');
+    setIsNewChatModalOpen(true);
+  };
+
   // Lightbox image preview, Read Receipt Detail Modal & Room Delete Confirmation
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const [inspectReadMessage, setInspectReadMessage] = useState<ChatMessage | null>(null);
@@ -853,7 +862,7 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
       >
         {/* LEFT PANE: ROOMS & ONLINE USERS DIRECTORY */}
         <div
-          className={`${
+          className={`relative ${
             isFloating
               ? showMobileDetail
                 ? 'hidden'
@@ -881,15 +890,25 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleOpenNewChatModal}
+                className="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+                title="Mulai Chat Baru (Pilih Rekan Kerja / Store / Buat Grup)"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Chat Baru</span>
+              </button>
+
               {isAdminGroupManager && (
                 <button
                   type="button"
                   onClick={handleOpenCreateGroupModal}
-                  className="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+                  className="px-2 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-300 dark:hover:border-indigo-700 hover:text-indigo-600 dark:hover:text-indigo-400 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   title="Buat Ruang Diskusi Grup & Tambah Beberapa User (Khusus Admin/Superadmin)"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{isFloating ? 'Grup' : 'Buat Grup'}</span>
+                  <Users className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Grup</span>
                 </button>
               )}
 
@@ -1271,6 +1290,20 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
               </>
             )}
           </div>
+
+          {/* WhatsApp-style Floating '+ Chat Baru' Button in bottom-right of Left Pane */}
+          {activeTab !== 'online' && (
+            <button
+              type="button"
+              onClick={handleOpenNewChatModal}
+              className="absolute bottom-3.5 right-3.5 z-10 px-3.5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md transition-all cursor-pointer"
+              title="Mulai Chat Baru"
+            >
+              <MessageSquare className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5 -ml-1" />
+              <span>Chat Baru</span>
+            </button>
+          )}
         </div>
 
         {/* RIGHT PANE: ACTIVE CONVERSATION WORKSPACE */}
@@ -2547,6 +2580,155 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
           )}
         </div>
       </div>
+
+      {/* MODAL: WHATSAPP-STYLE "MULAI CHAT BARU" COLLEAGUE PICKER */}
+      {isNewChatModalOpen && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4"
+          onClick={() => setIsNewChatModalOpen(false)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-md max-h-[85vh] flex flex-col shadow-xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <MessageSquare className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span>Mulai Chat Baru</span>
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  Pilih rekan kerja, CS, atau cabang Store untuk memulai percakapan
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsNewChatModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer shrink-0"
+                title="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 space-y-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={newChatSearchQuery}
+                  onChange={(e) => setNewChatSearchQuery(e.target.value)}
+                  placeholder="Cari nama rekan, CS, role, atau store..."
+                  className="w-full pl-8 pr-8 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-base sm:text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
+                />
+                {newChatSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setNewChatSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {isAdminGroupManager && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNewChatModalOpen(false);
+                    handleOpenCreateGroupModal();
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 hover:bg-indigo-100/80 dark:hover:bg-indigo-900/50 border border-indigo-200/80 dark:border-indigo-800/70 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-full bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                      <Users className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-indigo-950 dark:text-indigo-200 truncate">
+                        Buat Ruang Diskusi Grup Baru
+                      </div>
+                      <div className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80 truncate">
+                        Gabungkan beberapa rekan / Store dalam 1 ruang diskusi
+                      </div>
+                    </div>
+                  </div>
+                  <Plus className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70">
+              {(() => {
+                const candidates = allColleagueUsers.filter((u) =>
+                  matchesUserSearch(u, newChatSearchQuery)
+                );
+                if (candidates.length === 0) {
+                  return (
+                    <div className="p-8 text-center">
+                      <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        Tidak ada rekan kerja yang cocok dengan pencarian &ldquo;{newChatSearchQuery}&rdquo;
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                        Coba ketik nama depan, username, role (Admin, CS, Store), atau nama cabang.
+                      </p>
+                    </div>
+                  );
+                }
+                return candidates.map((u) => (
+                  <button
+                    key={u.username}
+                    type="button"
+                    onClick={() => {
+                      setIsNewChatModalOpen(false);
+                      setNewChatSearchQuery('');
+                      setSearchQuery('');
+                      setActiveTab('all');
+                      void liveChatManager.openOrCreateDirectRoom(u);
+                    }}
+                    className="w-full px-4 py-2.5 hover:bg-indigo-50/60 dark:hover:bg-slate-800/60 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="relative shrink-0">
+                        <div className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 font-bold text-xs flex items-center justify-center">
+                          {(u.name || u.username).slice(0, 2).toUpperCase()}
+                        </div>
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full border-2 border-white dark:border-slate-900 absolute -bottom-0.5 -right-0.5 ${
+                            u.isOnline ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+                          }`}
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                            {u.name}
+                          </span>
+                          {u.isOnline && (
+                            <span className="px-1.5 py-0.2 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold shrink-0">
+                              Online
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          <span>{u.role}</span>
+                          {u.store_name ? ` · ${u.store_name}` : ''}
+                          <span className="font-mono">{` · @${u.username}`}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 shrink-0">
+                      Chat →
+                    </span>
+                  </button>
+                ));
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL: CREATE OR MANAGE GROUP DISCUSSION ROOM (ADMIN & SUPERADMIN ONLY) */}
       {isGroupModalOpen && (

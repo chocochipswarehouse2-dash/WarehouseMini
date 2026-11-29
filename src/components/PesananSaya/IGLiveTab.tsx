@@ -1,7 +1,6 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { NumberInput } from '../common/NumberInput';
 import {
-  Radio,
   Search,
   Filter,
   Plus,
@@ -10,38 +9,39 @@ import {
   XCircle,
   Printer,
   RefreshCw,
-  Settings,
   CheckCircle2,
-  Clock,
   Truck,
   Package,
   Layers,
   ChevronDown,
-  ArrowUpDown,
   FileSpreadsheet,
-  AlertCircle,
   MapPin,
-  CheckSquare,
-  Square,
   Copy,
-  ExternalLink,
   ShoppingBag,
-  ListOrdered,
   X,
-  Zap,
-  Rocket
+  MoreHorizontal,
+  Table2,
+  LayoutGrid,
+  FileText,
+  Send,
+  SlidersHorizontal,
+  Eye,
+  RotateCcw,
+  Upload,
 } from 'lucide-react';
-import { UserSession, ProductItem } from '../../types';
+import { UserSession, ProductItem, PickingListItem } from '../../types';
 import {
   IGLiveOrder,
   IGLiveItem,
   IGLiveOrderStatus,
+  IGLiveCourierGroup,
+  IGLIVE_COURIER_GROUP_ORDER,
+  IGLIVE_COURIER_GROUP_LABELS,
+  IGLivePlannedCourierBlock,
+  IGLivePlannedOrderWithSeq,
+  SkuAvailabilityInfo,
   getStoredIgLiveOrders,
   saveStoredIgLiveOrders,
-  getStoredIgLiveGasUrl,
-  saveStoredIgLiveGasUrl,
-  getStoredIgLiveSheetName,
-  saveStoredIgLiveSheetName,
   DEFAULT_IG_LIVE_GAS_URL,
   DEFAULT_IG_LIVE_SHEET_NAME,
   fetchOrdersFromGas,
@@ -53,26 +53,41 @@ import {
   postEditOrderToGas,
   fetchIgLiveOrdersFromSupabase,
   generateUUID,
+  classifyIgLiveCourierGroup,
+  getIgLiveDefaultSeqDate,
+  getNextIgLiveSeqStart,
+  sortIgLiveOrdersForProcessing,
+  buildIgLivePlannedCourierBlocks,
+  computeIgLivePickingProgress,
+  fetchLiveWarehouseAndStoreAvailability,
+  fetchPickingRowsForOnlineBatches,
+  sortPickingItemsByLocationPriority,
 } from '../../services/igLiveService';
+import { DEFAULT_ONLINE_FULFILMENT_SETUP } from '../../services/onlineFulfilmentService';
 import { getFormalStoreBrandName } from '../../services/emailService';
-import { hasPermission, isSuperadmin } from '../../services/permissions';
+import { isSuperadmin } from '../../services/permissions';
 import { BulkUpdateResiIgLiveModal } from './BulkUpdateResiIgLiveModal';
 import { ImportPesananIgLiveModal } from './ImportPesananIgLiveModal';
+import { IGLiveOrderViews, getIgLiveStatusMeta, isIgLiveFinishedOrCancelled } from './IGLiveOrderViews';
+import { IgLiveProcessBatchModal } from './IgLiveProcessBatchModal';
+import { IgLiveReprintBatchModal, IgLiveReprintDocType } from './IgLiveReprintBatchModal';
 import { lookupProductBySku } from '../../utils/productLookup';
 import QRCode from 'qrcode';
 
-const QRCodeDisplay = ({ text }: { text: string }) => {
-  const [url, setUrl] = useState<string>('');
-  useEffect(() => {
-    QRCode.toDataURL(text, { width: 120, margin: 1 })
-      .then(res => setUrl(res))
-      .catch(err => console.error(err));
-  }, [text]);
-  if (!url) return <div className="w-16 h-16 bg-gray-100 flex items-center justify-center text-[8px] mx-auto border border-dashed border-gray-300">QR</div>;
-  return <img src={url} alt="QR Code" className="w-16 h-16 mx-auto object-contain" />;
-};
+export type IGLiveWorkflowTab = 'baru' | 'diproses' | 'selesai' | 'batal' | 'semua';
 
-export type IGLiveWorkflowTab = 'baru' | 'diproses' | 'selesai' | 'picking' | 'semua' | 'batal';
+type SortOption = 'seq_asc' | 'newest' | 'oldest' | 'courier' | 'qty_desc';
+
+interface PrintPayload {
+  mode: 'labelA6' | 'checklistA4' | 'pickingSjA4';
+  orders: IGLiveOrder[];
+  plannedOrders?: IGLivePlannedOrderWithSeq[];
+  seqDate?: string;
+  blocks?: IGLivePlannedCourierBlock[];
+  invoiceMap?: Map<string, string>;
+  qrMap: Record<string, string>;
+  timestamp: number;
+}
 
 interface IGLiveTabProps {
   session: UserSession | null;
@@ -80,65 +95,88 @@ interface IGLiveTabProps {
   onShowToast: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
+const getInitialViewMode = (): 'table' | 'card' => {
+  if (typeof window === 'undefined') return 'table';
+  const saved = sessionStorage.getItem('iglive_view_mode');
+  if (saved === 'table' || saved === 'card') return saved;
+  return window.innerWidth < 768 ? 'card' : 'table';
+};
+
 export const IGLiveTab: React.FC<IGLiveTabProps> = ({
   session,
   productCatalog,
   onShowToast,
 }) => {
-  // State Data
+  // Core Data
   const [orders, setOrders] = useState<IGLiveOrder[]>([]);
   const gasUrl = DEFAULT_IG_LIVE_GAS_URL;
   const sheetName = DEFAULT_IG_LIVE_SHEET_NAME;
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const userIsAdmin = isSuperadmin(session);
+  const actorName = session?.name || session?.username || 'Admin IG Live';
 
-  // Filter & Search
+  // View Mode & Stage Tab (5-Tab Marketplace/Manual Standard)
+  const [viewMode, setViewMode] = useState<'table' | 'card'>(getInitialViewMode);
+  const [stageTab, setStageTab] = useState<IGLiveWorkflowTab>('baru');
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('iglive_view_mode', viewMode);
+    } catch {}
+  }, [viewMode]);
+
+  // Marketplace-Style Filters
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [filterCourierGroup, setFilterCourierGroup] = useState<'ALL' | IGLiveCourierGroup>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [ekspedisiFilter, setEkspedisiFilter] = useState<string>('ALL');
-  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
+  const [filterResi, setFilterResi] = useState<'all' | 'HAS_RESI' | 'NO_RESI'>('all');
+  const [filterSeqDate, setFilterSeqDate] = useState<string>('ALL');
+  const [filterBatchId, setFilterBatchId] = useState<string>('ALL');
+  const [filterPrintStatus, setFilterPrintStatus] = useState<
+    'all' | 'unprinted_label' | 'printed_label' | 'unprinted_picking' | 'printed_picking'
+  >('all');
+  const [sortBy, setSortBy] = useState<SortOption>('seq_asc');
+  const [isFilterExpanded, setIsFilterExpanded] = useState<boolean>(false);
+  const [isMobileFilterOpen, setIsMobileFilterOpen] = useState<boolean>(false);
+  const [isUtilsMenuOpen, setIsUtilsMenuOpen] = useState<boolean>(false);
+  const utilsMenuRef = useRef<HTMLDivElement>(null);
 
-  // Workflow Lifecycle Sub-Tabs: 'baru' | 'diproses' | 'selesai' | 'picking' | 'semua' | 'batal'
-  const [activeWorkflowTab, setActiveWorkflowTab] = useState<IGLiveWorkflowTab>('baru');
+  // Selection
+  const [selectedOrderIds, setSelectedOrderIds] = useState<Set<string>>(new Set());
+  const [copiedResiOrderId, setCopiedResiOrderId] = useState<string | null>(null);
 
-  // Bulk Resi & Import Modal State
+  // Live Warehouse Stock & Picking Progress (Minimal Egress)
+  const [stockMap, setStockMap] = useState<Map<string, SkuAvailabilityInfo>>(new Map());
+  const [pickingRows, setPickingRows] = useState<PickingListItem[]>([]);
+  const [isRefreshingLive, setIsRefreshingLive] = useState<boolean>(false);
+  const lastFetchedSkuSigRef = useRef<string>('');
+  const lastFetchedBatchSigRef = useRef<string>('');
+
+  // Modals
+  const [processBatchOrders, setProcessBatchOrders] = useState<IGLiveOrder[] | null>(null);
+  const [reprintModalMode, setReprintModalMode] = useState<IgLiveReprintDocType | null>(null);
+  const [detailOrder, setDetailOrder] = useState<IGLiveOrder | null>(null);
+  const [actionSheetOrder, setActionSheetOrder] = useState<IGLiveOrder | null>(null);
+  const [resiModalOrder, setResiModalOrder] = useState<IGLiveOrder | null>(null);
+  const [resiModalValue, setResiModalValue] = useState<string>('');
+  const [resiModalMarkDikirim, setResiModalMarkDikirim] = useState<boolean>(true);
+  const [isSavingResi, setIsSavingResi] = useState<boolean>(false);
+
   const [isBulkUpdateResiModalOpen, setIsBulkUpdateResiModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
-
-  const saveAndSetOrders = (updatedOrders: IGLiveOrder[]) => {
-    setOrders(updatedOrders);
-    saveStoredIgLiveOrders(updatedOrders);
-  };
-
   const [isAddEditModalOpen, setIsAddEditModalOpen] = useState<boolean>(false);
   const [editingOrder, setEditingOrder] = useState<IGLiveOrder | null>(null);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState<boolean>(false);
   const [orderToDelete, setOrderToDelete] = useState<IGLiveOrder | null>(null);
-
   const [isCancelModalOpen, setIsCancelModalOpen] = useState<boolean>(false);
   const [orderToCancel, setOrderToCancel] = useState<IGLiveOrder | null>(null);
   const [cancelReason, setCancelReason] = useState<string>('');
 
-  // Print Mode State ('labelA6' | 'pickingMassal' | null)
-  const [printMode, setPrintMode] = useState<'labelA6' | 'pickingMassal' | null>(null);
-  const [printOrders, setPrintOrders] = useState<IGLiveOrder[]>([]);
-  const [printQrMap, setPrintQrMap] = useState<Record<string, string>>({});
-  const [printTimestamp, setPrintTimestamp] = useState<number>(0);
+  // Print State (Label A6, Checklist A4, Picking SJ A4 ber-QR #OUT)
+  const [printPayload, setPrintPayload] = useState<PrintPayload | null>(null);
 
-  // Auto-trigger window.print saat payload cetak siap (QR sudah selesai di-generate)
-  useEffect(() => {
-    if (!printMode || printOrders.length === 0 || !printTimestamp) return;
-    const timer = setTimeout(() => {
-      try {
-        window.print();
-      } catch (err) {
-        console.warn('Window print direct error:', err);
-      }
-    }, 500);
-    return () => clearTimeout(timer);
-  }, [printTimestamp, printMode, printOrders.length]);
-
-  // Form State for Add / Edit
+  // Add/Edit Form State
   const [formNoPesanan, setFormNoPesanan] = useState<string>('');
   const [formUsernameIg, setFormUsernameIg] = useState<string>('');
   const [formNamaPembeli, setFormNamaPembeli] = useState<string>('');
@@ -154,199 +192,42 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     { sku: string; nama_produk: string; size: string; qty: number; lokasi: string; harga: number }[]
   >([]);
 
-  // State Status Penulisan Resi ke Spreadsheet (GAS)
-  const [resiSavingState, setResiSavingState] = useState<Record<string, 'saving' | 'saved' | 'error'>>({});
-  const resiDebounceTimers = useRef<Record<string, NodeJS.Timeout>>({});
+  const saveAndSetOrders = useCallback((updatedOrders: IGLiveOrder[]) => {
+    setOrders(updatedOrders);
+    saveStoredIgLiveOrders(updatedOrders);
+  }, []);
 
-  // Helper Kurir & Layanan
-  const getCourierKey = (ekspedisi?: string, layanan?: string) => {
-    const e = (ekspedisi || '').toUpperCase();
-    const l = (layanan || '').toUpperCase();
-    if (l.includes('YES') || e.includes('YES')) return 'JNE_YES';
-    if (e.includes('INSTAN') || l.includes('INSTAN') || e.includes('GOSEND') || e.includes('GRAB')) return 'INSTAN';
-    if (e.includes('SAMEDAY') || l.includes('SAMEDAY')) return 'SAMEDAY';
-    if (e.includes('J&T')) return 'JT';
-    if (e.includes('SICEPAT')) return 'SICEPAT';
-    return 'JNE_REG';
-  };
-
-  // Ubah Ekspedisi & Tulis Langsung ke Spreadsheet
-  const handleUpdateCourier = async (orderId: string, courierKey: string) => {
-    let newExp = 'JNE';
-    let newLay = 'REG';
-    if (courierKey === 'JNE_YES') {
-      newExp = 'JNE';
-      newLay = 'YES';
-    } else if (courierKey === 'INSTAN') {
-      newExp = 'Instan';
-      newLay = 'Instant';
-    } else if (courierKey === 'SAMEDAY') {
-      newExp = 'Sameday';
-      newLay = 'Sameday';
-    } else if (courierKey === 'JT') {
-      newExp = 'J&T Express';
-      newLay = 'Reguler';
-    } else if (courierKey === 'SICEPAT') {
-      newExp = 'SiCepat';
-      newLay = 'Reguler';
-    } else {
-      newExp = 'JNE';
-      newLay = 'REG';
-    }
-
-    // 1. Update lokal
-    const updated = orders.map((o) =>
-      o.id === orderId
-        ? { ...o, ekspedisi: newExp, layanan: newLay, updated_at: new Date().toISOString() }
-        : o
-    );
-    saveAndSetOrders(updated);
-
-    // 2. Tulis langsung ke Kolom AR Spreadsheet Google Sheets via GAS
-    if (gasUrl) {
-      try {
-        const res = await postUpdateCourierToGas(gasUrl, orderId, newExp, newLay);
-        if (res.success) {
-          onShowToast(`Ekspedisi diubah ke ${newExp} ${newLay} & ditulis ke Kolom AR Spreadsheet!`, 'success');
-        } else {
-          onShowToast(`Ekspedisi lokal diperbarui (${res.message})`, 'info');
-        }
-      } catch (err: any) {
-        console.warn('Gagal sync kurir ke GAS:', err);
-      }
-    }
-  };
-
-  // Simpan Resi Tunggal ke Kolom AQ Google Sheets Spreadsheet & Supabase
-  const handleSaveSingleResi = async (
-    orderId: string,
-    rawResi: string,
-    finalizeStatusToDikirim: boolean = true
-  ) => {
-    if (resiDebounceTimers.current[orderId]) {
-      clearTimeout(resiDebounceTimers.current[orderId]);
-      delete resiDebounceTimers.current[orderId];
-    }
-
-    const cleanResi = (rawResi || '').trim().toUpperCase();
-    if (!cleanResi || cleanResi === '-') return;
-
-    setResiSavingState((prev) => ({ ...prev, [orderId]: 'saving' }));
-
-    let targetOrderNo = orderId;
-    let gsheetStatus = 'Dikirim';
-    let targetEkspedisi = 'JNE';
-    let targetLayanan = 'REG';
-
-    setOrders((prevOrders) => {
-      const targetOrder = prevOrders.find((o) => o.id === orderId || o.no_pesanan === orderId);
-      if (targetOrder?.no_pesanan) {
-        targetOrderNo = targetOrder.no_pesanan;
-      }
-      if (targetOrder?.ekspedisi) {
-        targetEkspedisi = targetOrder.ekspedisi;
-      }
-      if (targetOrder?.layanan) {
-        targetLayanan = targetOrder.layanan;
-      }
-      const shouldSetDikirim =
-        finalizeStatusToDikirim &&
-        targetOrder &&
-        (targetOrder.status === 'siap_diproses' || targetOrder.status === 'diproses');
-
-      const nextStatus: IGLiveOrderStatus = shouldSetDikirim
-        ? 'dikirim'
-        : (targetOrder?.status || 'siap_diproses');
-
-      gsheetStatus =
-        nextStatus === 'dikirim' || finalizeStatusToDikirim
-          ? 'Dikirim'
-          : nextStatus === 'selesai'
-          ? 'Selesai'
-          : nextStatus === 'diproses'
-          ? 'Diproses'
-          : 'Siap Diproses';
-
-      const updated = prevOrders.map((o) => {
-        if (o.id === orderId || o.no_pesanan === orderId) {
-          return {
-            ...o,
-            no_resi: cleanResi,
-            status: nextStatus,
-            updated_at: new Date().toISOString(),
-          };
-        }
-        return o;
-      });
-      saveStoredIgLiveOrders(updated);
-      return updated;
-    });
-
-    // Tulis ke Kolom AQ (Resi) & Kolom AR (Ekspedisi) di Spreadsheet via GAS Backend & Supabase
-    if (gasUrl) {
-      try {
-        const res = await postUpdateResiToGas(
-          gasUrl,
-          targetOrderNo,
-          cleanResi,
-          gsheetStatus,
-          targetEkspedisi,
-          targetLayanan
-        );
-        if (res.success) {
-          setResiSavingState((prev) => ({ ...prev, [orderId]: 'saved' }));
-          if (finalizeStatusToDikirim) {
-            onShowToast(`No. Resi ${cleanResi} berhasil ditulis ke Kolom AQ Sheet & Supabase!`, 'success');
-          }
-          setTimeout(() => {
-            setResiSavingState((prev) => {
-              const copy = { ...prev };
-              delete copy[orderId];
-              return copy;
-            });
-          }, 4000);
-        } else {
-          setResiSavingState((prev) => ({ ...prev, [orderId]: 'error' }));
-          onShowToast(`Gagal menulis resi ke Spreadsheet: ${res.message}`, 'error');
-        }
-      } catch (err: any) {
-        setResiSavingState((prev) => ({ ...prev, [orderId]: 'error' }));
-        onShowToast(`Koneksi GAS gagal: ${err?.message || err}`, 'error');
-      }
-    }
-  };
-
-  // Tangani perubahan ketikan No Resi dengan debounce auto-save ke spreadsheet (tanpa menutup baris sebelum klik Simpan)
-  const handleResiChange = (orderId: string, val: string) => {
-    const upperVal = val.toUpperCase();
-    setOrders((prevOrders) => {
-      const updated = prevOrders.map((o) =>
-        o.id === orderId ? { ...o, no_resi: upperVal, updated_at: new Date().toISOString() } : o
-      );
-      saveStoredIgLiveOrders(updated);
-      return updated;
-    });
-
-    if (resiDebounceTimers.current[orderId]) {
-      clearTimeout(resiDebounceTimers.current[orderId]);
-    }
-
-    if (upperVal.trim() && upperVal.trim() !== '-') {
-      resiDebounceTimers.current[orderId] = setTimeout(() => {
-        handleSaveSingleResi(orderId, upperVal, false);
-      }, 900);
-    }
-  };
-
-  const hasInitialFetchedRef = useRef<boolean>(false);
-
-  // Load Initial Data from Supabase & Google Apps Script (GAS) Backend
+  // Close utility menu on outside click
   useEffect(() => {
+    if (!isUtilsMenuOpen) return;
+    const handleClick = (e: MouseEvent) => {
+      if (utilsMenuRef.current && !utilsMenuRef.current.contains(e.target as Node)) {
+        setIsUtilsMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, [isUtilsMenuOpen]);
 
+  // Auto-trigger window.print when print payload ready
+  useEffect(() => {
+    if (!printPayload || !printPayload.timestamp) return;
+    const timer = setTimeout(() => {
+      try {
+        window.print();
+      } catch (err) {
+        console.warn('[IGLIVE] Window print error:', err);
+      }
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [printPayload?.timestamp]);
+
+  // Initial Data Load from Cache / Supabase + GAS Sync
+  const hasInitialFetchedRef = useRef<boolean>(false);
+  useEffect(() => {
     if (!hasInitialFetchedRef.current) {
       hasInitialFetchedRef.current = true;
 
-      // Clean up old stale caches & force official GAS endpoint
       if (typeof window !== 'undefined') {
         try {
           localStorage.removeItem('chocochips_iglive_orders_v1');
@@ -356,7 +237,6 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
         } catch {}
       }
 
-      // 1. Tampilkan instan dari cache lokal / Supabase terlebih dahulu
       const local = getStoredIgLiveOrders(productCatalog);
       if (local && local.length > 0) {
         setOrders(local);
@@ -368,7 +248,6 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
         });
       }
 
-      // 2. Sinkronisasi dengan Google Sheets (GAS) + Auto-Heal resi ke Sheet
       setIsSyncing(true);
       fetchOrdersFromGas(DEFAULT_IG_LIVE_GAS_URL, productCatalog, DEFAULT_IG_LIVE_SHEET_NAME)
         .then((gasRes) => {
@@ -383,7 +262,6 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
           console.warn('[IGLIVE] Error fetch dari GAS, fallback ke cache lokal:', err);
         });
     } else if (productCatalog && productCatalog.length > 0) {
-      // Re-enrich item lokasi/nama/size saat katalog selesai dimuat tanpa menimpa input resi
       setOrders((prevOrders) =>
         prevOrders.map((o) => ({
           ...o,
@@ -404,88 +282,401 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     }
   }, [productCatalog]);
 
-  // Sync / Refresh from GAS / Google Sheets
+  // Minimal-Egress Live Stock & Picking Progress Fetch
+  const activeSkusSignature = useMemo(() => {
+    const skuSet = new Set<string>();
+    for (const o of orders) {
+      if (isIgLiveFinishedOrCancelled(o)) continue;
+      for (const it of o.items || []) {
+        const clean = (it.sku || '').trim().toUpperCase();
+        if (clean) skuSet.add(clean);
+      }
+    }
+    return Array.from(skuSet).sort().join('|');
+  }, [orders]);
+
+  const batchIdsSignature = useMemo(() => {
+    const set = new Set<string>();
+    for (const o of orders) {
+      if (o.batch_id) set.add(o.batch_id);
+      if (o.picking_invoice) set.add(o.picking_invoice);
+    }
+    return Array.from(set).sort().join('|');
+  }, [orders]);
+
+  const refreshLiveStockAndPicking = useCallback(
+    async (force = false) => {
+      const skus = activeSkusSignature ? activeSkusSignature.split('|') : [];
+      const batchIds = batchIdsSignature ? batchIdsSignature.split('|') : [];
+
+      const shouldFetchStock = force || (skus.length > 0 && activeSkusSignature !== lastFetchedSkuSigRef.current);
+      const shouldFetchPicking =
+        force || (batchIds.length > 0 && batchIdsSignature !== lastFetchedBatchSigRef.current);
+
+      if (!shouldFetchStock && !shouldFetchPicking) return;
+
+      setIsRefreshingLive(true);
+      try {
+        const tasks: Promise<void>[] = [];
+        if (shouldFetchStock && skus.length > 0) {
+          lastFetchedSkuSigRef.current = activeSkusSignature;
+          tasks.push(
+            fetchLiveWarehouseAndStoreAvailability(
+              [{ items: skus.map((sku) => ({ sku })) } as any],
+              DEFAULT_ONLINE_FULFILMENT_SETUP,
+              productCatalog
+            ).then((map) => {
+              setStockMap(map);
+            })
+          );
+        }
+        if (shouldFetchPicking && batchIds.length > 0) {
+          lastFetchedBatchSigRef.current = batchIdsSignature;
+          tasks.push(
+            fetchPickingRowsForOnlineBatches(batchIds).then((rows) => {
+              setPickingRows(rows);
+            })
+          );
+        }
+        await Promise.all(tasks);
+      } catch (err) {
+        console.warn('[IGLIVE] Live stock/picking fetch error:', err);
+      } finally {
+        setIsRefreshingLive(false);
+      }
+    },
+    [activeSkusSignature, batchIdsSignature, productCatalog]
+  );
+
+  useEffect(() => {
+    refreshLiveStockAndPicking(false);
+  }, [refreshLiveStockAndPicking]);
+
+  // Computed Picking Progress Map
+  const pickingProgress = useMemo(
+    () => computeIgLivePickingProgress(orders, pickingRows),
+    [orders, pickingRows]
+  );
+
+  // Estimated Daily Sequence Map for Baru Orders (Preview #1, #2, ...)
+  const defaultSeqDate = useMemo(() => getIgLiveDefaultSeqDate('19:00'), []);
+  const seqEstimateMap = useMemo(() => {
+    const map = new Map<string, number>();
+    const baruUnassigned = orders.filter(
+      (o) => (o.status === 'siap_diproses' || o.status === 'menunggu_pembayaran') && !o.daily_seq_no
+    );
+    const sorted = sortIgLiveOrdersForProcessing(baruUnassigned);
+    let nextNo = getNextIgLiveSeqStart(orders, defaultSeqDate.recommendedDate);
+    for (const o of sorted) {
+      map.set(o.id, nextNo);
+      nextNo += 1;
+    }
+    return map;
+  }, [orders, defaultSeqDate.recommendedDate]);
+
+  // Stage Classification Helper
+  const matchesStageTab = useCallback((order: IGLiveOrder, tab: IGLiveWorkflowTab): boolean => {
+    if (tab === 'semua') return true;
+    if (tab === 'baru') return order.status === 'siap_diproses' || order.status === 'menunggu_pembayaran';
+    if (tab === 'diproses') return order.status === 'diproses';
+    if (tab === 'selesai') return order.status === 'dikirim' || order.status === 'selesai';
+    if (tab === 'batal') return order.status === 'batal';
+    return true;
+  }, []);
+
+  // Stage Counts
+  const stageCounts = useMemo(() => {
+    const counts = { baru: 0, diproses: 0, selesai: 0, batal: 0, semua: orders.length };
+    for (const o of orders) {
+      if (o.status === 'siap_diproses' || o.status === 'menunggu_pembayaran') counts.baru++;
+      else if (o.status === 'diproses') counts.diproses++;
+      else if (o.status === 'dikirim' || o.status === 'selesai') counts.selesai++;
+      else if (o.status === 'batal') counts.batal++;
+    }
+    return counts;
+  }, [orders]);
+
+  // Stage Orders (for Courier Pill Counts)
+  const stageOrders = useMemo(
+    () => orders.filter((o) => matchesStageTab(o, stageTab)),
+    [orders, stageTab, matchesStageTab]
+  );
+
+  const courierGroupCounts = useMemo(() => {
+    const counts: Record<'ALL' | IGLiveCourierGroup, number> = {
+      ALL: stageOrders.length,
+      INSTAN: 0,
+      SAMEDAY: 0,
+      JNE: 0,
+      LAINNYA: 0,
+    };
+    for (const o of stageOrders) {
+      counts[classifyIgLiveCourierGroup(o)] += 1;
+    }
+    return counts;
+  }, [stageOrders]);
+
+  // Dynamic Filter Options
+  const uniqueEkspedisiList = useMemo(() => {
+    const set = new Set<string>();
+    for (const o of orders) {
+      if (o.ekspedisi) set.add(o.ekspedisi);
+    }
+    return Array.from(set).sort();
+  }, [orders]);
+
+  const uniqueSeqDates = useMemo(() => {
+    const set = new Set<string>();
+    for (const o of orders) {
+      if (o.daily_seq_date) set.add(o.daily_seq_date);
+    }
+    return Array.from(set).sort().reverse();
+  }, [orders]);
+
+  const uniqueBatchIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const o of orders) {
+      if (o.batch_id) set.add(o.batch_id);
+    }
+    return Array.from(set).sort().reverse();
+  }, [orders]);
+
+  const activeAdvancedFilterCount = useMemo(() => {
+    let n = 0;
+    if (statusFilter !== 'ALL') n++;
+    if (ekspedisiFilter !== 'ALL') n++;
+    if (filterResi !== 'all') n++;
+    if (filterSeqDate !== 'ALL') n++;
+    if (filterBatchId !== 'ALL') n++;
+    if (filterPrintStatus !== 'all') n++;
+    if (sortBy !== 'seq_asc') n++;
+    return n;
+  }, [statusFilter, ekspedisiFilter, filterResi, filterSeqDate, filterBatchId, filterPrintStatus, sortBy]);
+
+  const resetAllFilters = () => {
+    setSearchQuery('');
+    setFilterCourierGroup('ALL');
+    setStatusFilter('ALL');
+    setEkspedisiFilter('ALL');
+    setFilterResi('all');
+    setFilterSeqDate('ALL');
+    setFilterBatchId('ALL');
+    setFilterPrintStatus('all');
+    setSortBy('seq_asc');
+  };
+
+  // Filtered & Sorted Orders
+  const filteredOrders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = stageOrders.filter((o) => {
+      if (filterCourierGroup !== 'ALL' && classifyIgLiveCourierGroup(o) !== filterCourierGroup) {
+        return false;
+      }
+      if (statusFilter !== 'ALL' && o.status !== statusFilter) return false;
+      if (ekspedisiFilter !== 'ALL' && (o.ekspedisi || '') !== ekspedisiFilter) return false;
+
+      const hasResi = Boolean(o.no_resi && o.no_resi.trim() && o.no_resi.trim() !== '-');
+      if (filterResi === 'HAS_RESI' && !hasResi) return false;
+      if (filterResi === 'NO_RESI' && hasResi) return false;
+
+      if (filterSeqDate !== 'ALL' && (o.daily_seq_date || '') !== filterSeqDate) return false;
+      if (filterBatchId !== 'ALL' && (o.batch_id || '') !== filterBatchId) return false;
+
+      if (filterPrintStatus === 'unprinted_label' && o.is_label_printed) return false;
+      if (filterPrintStatus === 'printed_label' && !o.is_label_printed) return false;
+      if (filterPrintStatus === 'unprinted_picking' && o.is_picking_printed) return false;
+      if (filterPrintStatus === 'printed_picking' && !o.is_picking_printed) return false;
+
+      if (q) {
+        const hay = [
+          o.no_pesanan,
+          o.username_ig,
+          o.nama_pembeli,
+          o.no_telp,
+          o.no_resi,
+          o.ekspedisi,
+          o.layanan,
+          o.batch_id,
+          o.picking_invoice,
+          o.catatan,
+          o.daily_seq_no ? `#${o.daily_seq_no}` : '',
+          ...(o.items || []).flatMap((it) => [it.sku, it.nama_produk, it.size, it.lokasi]),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    // Sort
+    const sorted = [...list];
+    if (sortBy === 'seq_asc') {
+      sorted.sort((a, b) => {
+        const sa = a.daily_seq_no || seqEstimateMap.get(a.id) || 999999;
+        const sb = b.daily_seq_no || seqEstimateMap.get(b.id) || 999999;
+        if (sa !== sb) return sa - sb;
+        return (b.tanggal || b.created_at || '').localeCompare(a.tanggal || a.created_at || '');
+      });
+    } else if (sortBy === 'newest') {
+      sorted.sort((a, b) => (b.tanggal || b.created_at || '').localeCompare(a.tanggal || a.created_at || ''));
+    } else if (sortBy === 'oldest') {
+      sorted.sort((a, b) => (a.tanggal || a.created_at || '').localeCompare(b.tanggal || b.created_at || ''));
+    } else if (sortBy === 'courier') {
+      const rank = (o: IGLiveOrder) => IGLIVE_COURIER_GROUP_ORDER.indexOf(classifyIgLiveCourierGroup(o));
+      sorted.sort((a, b) => {
+        const ra = rank(a);
+        const rb = rank(b);
+        if (ra !== rb) return ra - rb;
+        return (a.daily_seq_no || 999999) - (b.daily_seq_no || 999999);
+      });
+    } else if (sortBy === 'qty_desc') {
+      const qtyOf = (o: IGLiveOrder) => (o.items || []).reduce((s, it) => s + (Number(it.qty) || 1), 0);
+      sorted.sort((a, b) => qtyOf(b) - qtyOf(a));
+    }
+    return sorted;
+  }, [
+    stageOrders,
+    filterCourierGroup,
+    statusFilter,
+    ekspedisiFilter,
+    filterResi,
+    filterSeqDate,
+    filterBatchId,
+    filterPrintStatus,
+    searchQuery,
+    sortBy,
+    seqEstimateMap,
+  ]);
+
+  // Selection Helpers
+  const isAllFilteredSelected = useMemo(
+    () => filteredOrders.length > 0 && filteredOrders.every((o) => selectedOrderIds.has(o.id)),
+    [filteredOrders, selectedOrderIds]
+  );
+
+  const isSomeFilteredSelected = useMemo(
+    () => filteredOrders.some((o) => selectedOrderIds.has(o.id)) && !isAllFilteredSelected,
+    [filteredOrders, selectedOrderIds, isAllFilteredSelected]
+  );
+
+  const handleToggleSelectAllFiltered = () => {
+    setSelectedOrderIds((prev) => {
+      const next = new Set(prev);
+      if (isAllFilteredSelected) {
+        filteredOrders.forEach((o) => next.delete(o.id));
+      } else {
+        filteredOrders.forEach((o) => next.add(o.id));
+      }
+      return next;
+    });
+  };
+
+  const handleToggleSelectOrder = (id: string) => {
+    setSelectedOrderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectedOrdersList = useMemo(
+    () => orders.filter((o) => selectedOrderIds.has(o.id)),
+    [orders, selectedOrderIds]
+  );
+
+  // Sync from GAS / Google Sheets
   const handleSyncGas = async () => {
     setIsSyncing(true);
-    onShowToast('Menyinkronkan data pesanan dari Google Sheets...', 'info');
-
+    onShowToast('Menyinkronkan pesanan IG Live dari Google Sheets...', 'info');
     const result = await fetchOrdersFromGas(DEFAULT_IG_LIVE_GAS_URL, productCatalog, DEFAULT_IG_LIVE_SHEET_NAME);
     setIsSyncing(false);
 
     if (result.success && result.orders) {
       setOrders(result.orders);
       saveStoredIgLiveOrders(result.orders);
-      onShowToast(result.message || `Berhasil sinkronisasi ${result.orders.length} pesanan dari Google Sheets!`, 'success');
+      onShowToast(result.message || `Berhasil menyinkronkan ${result.orders.length} pesanan IG Live.`, 'success');
+      refreshLiveStockAndPicking(true);
     } else {
-      onShowToast(result.message || 'Gagal mengambil data pesanan dari Google Sheets', 'error');
+      onShowToast(result.message || 'Gagal menyinkronkan data pesanan IG Live.', 'error');
     }
   };
 
-  // Status Styling Helper
-  const getStatusBadge = (status: IGLiveOrderStatus) => {
-    switch (status) {
-      case 'menunggu_pembayaran':
-        return (
-          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800 flex items-center gap-1">
-            <Clock className="w-3 h-3" /> Unpaid / Bayar
-          </span>
-        );
-      case 'siap_diproses':
-        return (
-          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800 flex items-center gap-1">
-            <Package className="w-3 h-3" /> Siap Diproses
-          </span>
-        );
-      case 'diproses':
-        return (
-          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 flex items-center gap-1">
-            <Layers className="w-3 h-3" /> Sedang Dipacking
-          </span>
-        );
-      case 'dikirim':
-        return (
-          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center gap-1">
-            <Truck className="w-3 h-3" /> Telah Dikirim
-          </span>
-        );
-      case 'selesai':
-        return (
-          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border border-teal-200 dark:border-teal-800 flex items-center gap-1">
-            <CheckCircle2 className="w-3 h-3" /> Selesai
-          </span>
-        );
-      case 'batal':
-        return (
-          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800 flex items-center gap-1">
-            <XCircle className="w-3 h-3" /> Dibatalkan
-          </span>
-        );
-      default:
-        return (
-          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-800">
-            {status}
-          </span>
-        );
-    }
+  // Courier Key Helper & Quick Update
+  const getCourierKey = (ekspedisi?: string, layanan?: string) => {
+    const e = (ekspedisi || '').toUpperCase();
+    const l = (layanan || '').toUpperCase();
+    if (l.includes('YES') || e.includes('YES')) return 'JNE_YES';
+    if (e.includes('INSTAN') || l.includes('INSTAN') || e.includes('GOSEND') || e.includes('GRAB')) return 'INSTAN';
+    if (e.includes('SAMEDAY') || l.includes('SAMEDAY') || e.includes('PAXEL')) return 'SAMEDAY';
+    if (e.includes('J&T') || e.includes('JNT')) return 'JT';
+    if (e.includes('SICEPAT')) return 'SICEPAT';
+    return 'JNE_REG';
   };
 
-  // Quick Status Updater
-  const handleUpdateStatus = (orderId: string, newStatus: IGLiveOrderStatus) => {
-    const updated = orders.map((o) => {
-      if (o.id === orderId || o.no_pesanan === orderId) {
-        return {
-          ...o,
-          status: newStatus,
-          updated_at: new Date().toISOString(),
-        };
-      }
-      return o;
-    });
+  const handleUpdateCourier = async (orderId: string, courierKey: string) => {
+    let newExp = 'JNE';
+    let newLay = 'REG';
+    if (courierKey === 'JNE_YES') {
+      newExp = 'JNE';
+      newLay = 'YES';
+    } else if (courierKey === 'INSTAN') {
+      newExp = 'Instan';
+      newLay = 'Instant';
+    } else if (courierKey === 'SAMEDAY') {
+      newExp = 'Sameday';
+      newLay = 'Sameday';
+    } else if (courierKey === 'JT') {
+      newExp = 'J&T Express';
+      newLay = 'Reguler';
+    } else if (courierKey === 'SICEPAT') {
+      newExp = 'SiCepat';
+      newLay = 'Reguler';
+    }
+
+    const target = orders.find((o) => o.id === orderId);
+    const updated = orders.map((o) =>
+      o.id === orderId ? { ...o, ekspedisi: newExp, layanan: newLay, updated_at: new Date().toISOString() } : o
+    );
     saveAndSetOrders(updated);
-    onShowToast(`Status pesanan diperbarui menjadi ${newStatus}`, 'success');
 
-    // Sinkronkan balik ke GSheet Backend
-    if (gasUrl) {
+    if (gasUrl && target) {
+      try {
+        const res = await postUpdateCourierToGas(gasUrl, target.no_pesanan || orderId, newExp, newLay);
+        if (res.success) {
+          onShowToast(`Ekspedisi diubah ke ${newExp} ${newLay} & tersinkron.`, 'success');
+        } else {
+          onShowToast(`Ekspedisi diperbarui secara lokal (${newExp} ${newLay}).`, 'info');
+        }
+      } catch (err) {
+        console.warn('[IGLIVE] Gagal sync kurir ke GAS:', err);
+      }
+    }
+  };
+
+  // Copy Resi
+  const handleCopyResi = (orderId: string, resi: string) => {
+    if (!resi || resi === '-') return;
+    navigator.clipboard?.writeText(resi).catch(() => {});
+    setCopiedResiOrderId(orderId);
+    onShowToast(`No. Resi ${resi} disalin`, 'info');
+    setTimeout(() => setCopiedResiOrderId((cur) => (cur === orderId ? null : cur)), 2000);
+  };
+
+  // Update Status
+  const handleUpdateStatus = (orderId: string, newStatus: IGLiveOrderStatus) => {
+    const target = orders.find((o) => o.id === orderId || o.no_pesanan === orderId);
+    const updated = orders.map((o) =>
+      o.id === orderId || o.no_pesanan === orderId
+        ? { ...o, status: newStatus, updated_at: new Date().toISOString() }
+        : o
+    );
+    saveAndSetOrders(updated);
+    onShowToast(`Status pesanan diubah menjadi ${getIgLiveStatusMeta(newStatus).label}.`, 'success');
+
+    if (gasUrl && target) {
       const gsheetStatus =
         newStatus === 'diproses'
           ? 'Diproses'
@@ -496,15 +687,74 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
           : newStatus === 'batal'
           ? 'Batal'
           : 'Siap Diproses';
-
-      postUpdateStatusToGas(gasUrl, orderId, gsheetStatus).then((res) => {
-        if (res.success) {
-          console.log('[IGLIVE] Status tersinkron ke GSheet:', orderId, gsheetStatus);
-        }
-      });
+      postUpdateStatusToGas(gasUrl, target.no_pesanan || orderId, gsheetStatus).catch(() => {});
     }
   };
 
+  // Inline Input Resi Modal Save
+  const handleOpenInputResi = (order: IGLiveOrder) => {
+    setResiModalOrder(order);
+    setResiModalValue(order.no_resi && order.no_resi !== '-' ? order.no_resi : '');
+    setResiModalMarkDikirim(order.status === 'siap_diproses' || order.status === 'diproses');
+  };
+
+  const handleSaveResiModal = async () => {
+    if (!resiModalOrder) return;
+    const cleanResi = resiModalValue.trim().toUpperCase();
+    if (!cleanResi) {
+      onShowToast('Masukkan nomor resi terlebih dahulu.', 'warning');
+      return;
+    }
+
+    setIsSavingResi(true);
+    const nextStatus: IGLiveOrderStatus =
+      resiModalMarkDikirim &&
+      (resiModalOrder.status === 'siap_diproses' || resiModalOrder.status === 'diproses')
+        ? 'dikirim'
+        : resiModalOrder.status;
+
+    const updated = orders.map((o) =>
+      o.id === resiModalOrder.id
+        ? { ...o, no_resi: cleanResi, status: nextStatus, updated_at: new Date().toISOString() }
+        : o
+    );
+    saveAndSetOrders(updated);
+
+    if (gasUrl) {
+      try {
+        const gsheetStatus =
+          nextStatus === 'dikirim'
+            ? 'Dikirim'
+            : nextStatus === 'selesai'
+            ? 'Selesai'
+            : nextStatus === 'diproses'
+            ? 'Diproses'
+            : 'Siap Diproses';
+        const res = await postUpdateResiToGas(
+          gasUrl,
+          resiModalOrder.no_pesanan || resiModalOrder.id,
+          cleanResi,
+          gsheetStatus,
+          resiModalOrder.ekspedisi,
+          resiModalOrder.layanan
+        );
+        if (res.success) {
+          onShowToast(`No. Resi ${cleanResi} tersimpan & tersinkron.`, 'success');
+        } else {
+          onShowToast(`No. Resi ${cleanResi} tersimpan di WMS (sync sheet: ${res.message}).`, 'info');
+        }
+      } catch {
+        onShowToast(`No. Resi ${cleanResi} tersimpan di WMS.`, 'info');
+      }
+    } else {
+      onShowToast(`No. Resi ${cleanResi} tersimpan.`, 'success');
+    }
+
+    setIsSavingResi(false);
+    setResiModalOrder(null);
+  };
+
+  // Bulk Update Resi
   const handleBulkUpdateResiSuccess = (updates: { id: string; newResi: string }[]) => {
     const updated = orders.map((o) => {
       const update = updates.find((u) => u.id === o.id || u.id === o.no_pesanan);
@@ -520,7 +770,6 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     });
     saveAndSetOrders(updated);
 
-    // Sinkronkan seluruh resi baru ke Kolom AQ Google Sheets Backend
     if (gasUrl && updates.length > 0) {
       const bulkPayload = updates.map((u) => {
         const matchedOrd = orders.find((o) => o.id === u.id || o.no_pesanan === u.id);
@@ -534,16 +783,165 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       });
       postBulkUpdateResiToGas(gasUrl, bulkPayload).then((res) => {
         if (res.success) {
-          onShowToast(`${updates.length} no. resi berhasil disinkronkan ke Kolom AQ Google Sheet!`, 'success');
+          onShowToast(`${updates.length} no. resi berhasil disinkronkan.`, 'success');
         }
       });
     }
   };
 
-  // Open Add Modal
+  const handleImportOrders = (newOrders: IGLiveOrder[]) => {
+    const combined = [...newOrders, ...orders];
+    saveAndSetOrders(combined);
+  };
+
+  // Print Handlers
+  const handlePrintLabelA6 = async (targetOrders: IGLiveOrder[]) => {
+    if (targetOrders.length === 0) {
+      onShowToast('Pilih minimal 1 pesanan untuk cetak Label A6.', 'warning');
+      return;
+    }
+
+    const qrMap: Record<string, string> = {};
+    for (const o of targetOrders) {
+      const key = o.no_pesanan || o.id;
+      try {
+        qrMap[key] = await QRCode.toDataURL(key, { width: 140, margin: 1 });
+      } catch {
+        qrMap[key] = '';
+      }
+    }
+
+    // Tandai is_label_printed = true
+    const printedIdSet = new Set(targetOrders.map((o) => o.id));
+    const updated = orders.map((o) =>
+      printedIdSet.has(o.id) ? { ...o, is_label_printed: true } : o
+    );
+    saveAndSetOrders(updated);
+
+    setPrintPayload({
+      mode: 'labelA6',
+      orders: targetOrders,
+      qrMap,
+      timestamp: Date.now(),
+    });
+    onShowToast(`Menyiapkan Label Thermal A6 untuk ${targetOrders.length} paket...`, 'info');
+  };
+
+  const handlePrintChecklistA4 = (
+    plannedOrders: IGLivePlannedOrderWithSeq[],
+    seqDate: string
+  ) => {
+    if (plannedOrders.length === 0) {
+      onShowToast('Tidak ada pesanan untuk dicetak di Lembar Ceklis Admin A4.', 'warning');
+      return;
+    }
+
+    setPrintPayload({
+      mode: 'checklistA4',
+      orders: plannedOrders.map((p) => p.order),
+      plannedOrders,
+      seqDate,
+      qrMap: {},
+      timestamp: Date.now(),
+    });
+    onShowToast(`Menyiapkan Lembar Ceklis Admin A4 (${plannedOrders.length} pesanan)...`, 'info');
+  };
+
+  const handlePrintPickingSjA4 = async (
+    blocks: IGLivePlannedCourierBlock[],
+    invoiceMap?: Map<string, string>
+  ) => {
+    if (blocks.length === 0) {
+      onShowToast('Tidak ada blok kurir untuk dicetak di SJ Picking A4.', 'warning');
+      return;
+    }
+
+    const qrMap: Record<string, string> = {};
+    for (const block of blocks) {
+      const invCode =
+        invoiceMap?.get(block.courierGroup) ||
+        invoiceMap?.get(block.batchNoSj) ||
+        block.plannedOrders.find((p) => p.order.picking_invoice)?.order.picking_invoice ||
+        block.batchNoSj;
+      try {
+        qrMap[block.courierGroup] = await QRCode.toDataURL(`#OUT ${invCode}`, {
+          width: 180,
+          margin: 1,
+        });
+      } catch {
+        qrMap[block.courierGroup] = '';
+      }
+    }
+
+    // Tandai is_picking_printed = true pada order terkait
+    const printedIdSet = new Set(
+      blocks.flatMap((b) => b.plannedOrders.map((p) => p.order.id))
+    );
+    setOrders((prev) => {
+      const updated = prev.map((o) =>
+        printedIdSet.has(o.id) ? { ...o, is_picking_printed: true } : o
+      );
+      saveStoredIgLiveOrders(updated);
+      return updated;
+    });
+
+    setPrintPayload({
+      mode: 'pickingSjA4',
+      orders: blocks.flatMap((b) => b.plannedOrders.map((p) => p.order)),
+      blocks,
+      invoiceMap,
+      qrMap,
+      timestamp: Date.now(),
+    });
+    onShowToast(`Menyiapkan SJ Picking A4 ber-QR #OUT (${blocks.length} kurir)...`, 'info');
+  };
+
+  const handleReprintFromModal = (selectedOrders: IGLiveOrder[], mode: IgLiveReprintDocType) => {
+    if (selectedOrders.length === 0) return;
+    setReprintModalMode(null);
+
+    if (mode === 'checklist') {
+      const sorted = [...selectedOrders].sort(
+        (a, b) => (a.daily_seq_no || 0) - (b.daily_seq_no || 0)
+      );
+      const dateStr = sorted[0]?.daily_seq_date || defaultSeqDate.todayStr;
+      const planned: IGLivePlannedOrderWithSeq[] = sorted.map((o, idx) => ({
+        order: o,
+        seqNo: o.daily_seq_no || idx + 1,
+        seqDate: o.daily_seq_date || dateStr,
+        courierGroup: classifyIgLiveCourierGroup(o),
+      }));
+      handlePrintChecklistA4(planned, dateStr);
+    } else {
+      const seqDateStr = selectedOrders[0]?.daily_seq_date || defaultSeqDate.todayStr;
+      const plan = buildIgLivePlannedCourierBlocks(
+        selectedOrders,
+        orders,
+        seqDateStr,
+        productCatalog
+      );
+      const invoiceMap = new Map<string, string>();
+      for (const block of plan.blocks) {
+        const existingInv = block.plannedOrders.find((p) => p.order.picking_invoice)?.order.picking_invoice;
+        const existingBatch = block.plannedOrders.find((p) => p.order.batch_id)?.order.batch_id;
+        if (existingInv) {
+          invoiceMap.set(block.courierGroup, existingInv);
+        }
+        if (existingBatch) {
+          block.batchNoSj = existingBatch;
+        }
+      }
+      handlePrintPickingSjA4(plan.blocks, invoiceMap);
+    }
+  };
+
+  // Add / Edit / Cancel / Delete Modals
   const handleOpenAddModal = () => {
     setEditingOrder(null);
-    const newNo = `IGL-${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, '0')}${String(new Date().getDate()).padStart(2, '0')}-${String(orders.length + 1).padStart(3, '0')}`;
+    const now = new Date();
+    const newNo = `IGL-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
+      now.getDate()
+    ).padStart(2, '0')}-${String(orders.length + 1).padStart(3, '0')}`;
     setFormNoPesanan(newNo);
     setFormUsernameIg('');
     setFormNamaPembeli('');
@@ -556,10 +954,10 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     setFormStatus('siap_diproses');
     setFormCatatan('');
 
-    // Default item using master product lookup
-    const defaultMaster = productCatalog && productCatalog.length > 0
-      ? lookupMasterProduct(productCatalog[0].k, productCatalog)
-      : { sku: 'DRS-VELVET-M', nama_produk: 'Velvet Evening Dress', size: 'M', lokasi: 'A012', harga: 250000 };
+    const defaultMaster =
+      productCatalog && productCatalog.length > 0
+        ? lookupMasterProduct(productCatalog[0].k, productCatalog)
+        : { sku: '', nama_produk: '', size: '-', lokasi: '-', harga: 0 };
 
     setFormItems([
       {
@@ -571,11 +969,9 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
         harga: defaultMaster.harga || 0,
       },
     ]);
-
     setIsAddEditModalOpen(true);
   };
 
-  // Open Edit Modal
   const handleOpenEditModal = (order: IGLiveOrder) => {
     setEditingOrder(order);
     setFormNoPesanan(order.no_pesanan);
@@ -602,7 +998,6 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     setIsAddEditModalOpen(true);
   };
 
-  // Handle SKU input change in Add/Edit modal (Strict Master Catalog Lookup)
   const handleItemSkuChange = (idx: number, inputSku: string) => {
     const updated = [...formItems];
     const master = lookupMasterProduct(inputSku, productCatalog);
@@ -617,15 +1012,13 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     setFormItems(updated);
   };
 
-  // Save Add/Edit Order
   const handleSaveOrder = () => {
     if (!formNoPesanan.trim() || !formNamaPembeli.trim()) {
-      onShowToast('Nomor pesanan dan nama pembeli wajib diisi', 'error');
+      onShowToast('Nomor pesanan dan nama pembeli wajib diisi.', 'error');
       return;
     }
-
     if (formItems.length === 0) {
-      onShowToast('Pesanan harus memiliki minimal 1 produk', 'error');
+      onShowToast('Pesanan harus memiliki minimal 1 produk.', 'error');
       return;
     }
 
@@ -645,30 +1038,28 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     });
 
     if (editingOrder) {
-      // Update
-      const updated = orders.map((o) => {
-        if (o.id === editingOrder.id) {
-          return {
-            ...o,
-            no_pesanan: formNoPesanan.trim(),
-            username_ig: formUsernameIg.trim(),
-            nama_pembeli: formNamaPembeli.trim(),
-            no_telp: formNoTelp.trim(),
-            alamat_lengkap: formAlamat.trim(),
-            kota_kabupaten: formKota.trim(),
-            ekspedisi: formEkspedisi,
-            layanan: formLayanan,
-            no_resi: formNoResi.trim() || '-',
-            status: formStatus,
-            catatan: formCatatan.trim(),
-            items: cleanedItems,
-            updated_at: new Date().toISOString(),
-          };
-        }
-        return o;
-      });
+      const updated = orders.map((o) =>
+        o.id === editingOrder.id
+          ? {
+              ...o,
+              no_pesanan: formNoPesanan.trim(),
+              username_ig: formUsernameIg.trim(),
+              nama_pembeli: formNamaPembeli.trim(),
+              no_telp: formNoTelp.trim(),
+              alamat_lengkap: formAlamat.trim(),
+              kota_kabupaten: formKota.trim(),
+              ekspedisi: formEkspedisi,
+              layanan: formLayanan,
+              no_resi: formNoResi.trim() || '-',
+              status: formStatus,
+              catatan: formCatatan.trim(),
+              items: cleanedItems,
+              updated_at: new Date().toISOString(),
+            }
+          : o
+      );
       saveAndSetOrders(updated);
-      onShowToast('Pesanan berhasil diperbarui', 'success');
+      onShowToast('Pesanan berhasil diperbarui.', 'success');
 
       if (gasUrl) {
         postEditOrderToGas(gasUrl, {
@@ -689,12 +1080,11 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
         }
       }
     } else {
-      // Create New
       const newOrder: IGLiveOrder = {
         id: generateUUID(),
         no_pesanan: formNoPesanan.trim(),
         tanggal: new Date().toISOString().substring(0, 19).replace('T', ' '),
-        session_live: 'Live Flash Session',
+        session_live: 'IG Live Session',
         username_ig: formUsernameIg.trim() || '@customer',
         nama_pembeli: formNamaPembeli.trim(),
         no_telp: formNoTelp.trim(),
@@ -708,57 +1098,40 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
         items: cleanedItems,
         created_at: new Date().toISOString(),
       };
-      const updated = [newOrder, ...orders];
-      saveAndSetOrders(updated);
-      onShowToast('Pesanan baru berhasil ditambahkan', 'success');
+      saveAndSetOrders([newOrder, ...orders]);
+      onShowToast('Pesanan IG Live baru berhasil ditambahkan.', 'success');
     }
-
     setIsAddEditModalOpen(false);
   };
 
-  const handleBatchUpdateResi = (updates: { id: string; newResi: string }[]) => {
-    const updated = orders.map((o) => {
-      const match = updates.find((u) => u.id === o.id);
-      if (match) {
-        return { ...o, no_resi: match.newResi };
-      }
-      return o;
-    });
-    saveAndSetOrders(updated);
-  };
-
-  const handleImportOrders = (newOrders: IGLiveOrder[]) => {
-    const combined = [...newOrders, ...orders];
-    saveAndSetOrders(combined);
-  };
-
-  // Delete Order
   const handleConfirmDelete = () => {
     if (!orderToDelete) return;
     const updated = orders.filter((o) => o.id !== orderToDelete.id);
     saveAndSetOrders(updated);
-    setSelectedOrderIds((prev) => prev.filter((id) => id !== orderToDelete.id));
+    setSelectedOrderIds((prev) => {
+      const next = new Set(prev);
+      next.delete(orderToDelete.id);
+      return next;
+    });
     setIsDeleteModalOpen(false);
     setOrderToDelete(null);
-    onShowToast(`Pesanan ${orderToDelete.no_pesanan} berhasil dihapus`, 'success');
+    onShowToast(`Pesanan ${orderToDelete.no_pesanan} dihapus.`, 'success');
   };
 
-  // Cancel Order
   const handleConfirmCancel = () => {
     if (!orderToCancel) return;
     const reasonText = cancelReason.trim() || 'Dibatalkan oleh admin';
     const targetOrderNo = orderToCancel.no_pesanan || orderToCancel.id;
-    const updated = orders.map((o) => {
-      if (o.id === orderToCancel.id) {
-        return {
-          ...o,
-          status: 'batal' as IGLiveOrderStatus,
-          alasan_batal: reasonText,
-          updated_at: new Date().toISOString(),
-        };
-      }
-      return o;
-    });
+    const updated = orders.map((o) =>
+      o.id === orderToCancel.id
+        ? {
+            ...o,
+            status: 'batal' as IGLiveOrderStatus,
+            alasan_batal: reasonText,
+            updated_at: new Date().toISOString(),
+          }
+        : o
+    );
     saveAndSetOrders(updated);
     if (gasUrl) {
       postUpdateStatusToGas(gasUrl, targetOrderNo, 'Batal', reasonText);
@@ -766,1479 +1139,1524 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     setIsCancelModalOpen(false);
     setOrderToCancel(null);
     setCancelReason('');
-    onShowToast(`Pesanan ${orderToCancel.no_pesanan} telah dibatalkan`, 'info');
+    onShowToast(`Pesanan ${targetOrderNo} dibatalkan.`, 'info');
   };
 
-  // Bulk Selection
-  const toggleSelectOrder = (id: string) => {
-    setSelectedOrderIds((prev) =>
-      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
+  // Primary Toolbar CTA Logic (Max 1 Solid Primary Button per Toolbar)
+  const baruCandidateOrders = useMemo(() => {
+    const selectedBaru = selectedOrdersList.filter(
+      (o) => o.status === 'siap_diproses' || o.status === 'menunggu_pembayaran'
     );
-  };
-
-  const handleSelectAll = (filteredList: IGLiveOrder[]) => {
-    if (selectedOrderIds.length === filteredList.length) {
-      setSelectedOrderIds([]);
-    } else {
-      setSelectedOrderIds(filteredList.map((o) => o.id));
-    }
-  };
-
-  // Filtered Orders Memo
-  const filteredOrders = useMemo(() => {
-    return orders.filter((o) => {
-      // 1. Workflow Tab Lifecycle Filter
-      if (activeWorkflowTab === 'baru') {
-        if (o.status !== 'siap_diproses' && o.status !== 'menunggu_pembayaran') return false;
-      } else if (activeWorkflowTab === 'diproses') {
-        if (o.status !== 'diproses') return false;
-      } else if (activeWorkflowTab === 'selesai') {
-        if (o.status !== 'dikirim' && o.status !== 'selesai') return false;
-      } else if (activeWorkflowTab === 'batal') {
-        if (o.status !== 'batal') return false;
-      }
-
-      // 2. Search
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchNo = o.no_pesanan.toLowerCase().includes(q);
-        const matchName = o.nama_pembeli.toLowerCase().includes(q);
-        const matchIg = o.username_ig.toLowerCase().includes(q);
-        const matchResi = (o.no_resi || '').toLowerCase().includes(q);
-        const matchItem = (o.items || []).some(
-          (it) => it.sku.toLowerCase().includes(q) || it.nama_produk.toLowerCase().includes(q)
-        );
-        if (!matchNo && !matchName && !matchIg && !matchResi && !matchItem) return false;
-      }
-
-      // 3. Status Filter Dropdown
-      if (statusFilter !== 'ALL' && o.status !== statusFilter) {
-        return false;
-      }
-
-      // 4. Ekspedisi Filter
-      if (ekspedisiFilter !== 'ALL') {
-        const curKey = getCourierKey(o.ekspedisi, o.layanan);
-        if (ekspedisiFilter === 'JNE') {
-          if (!o.ekspedisi.toLowerCase().includes('jne')) return false;
-        } else if (ekspedisiFilter === 'JNE_REG') {
-          if (curKey !== 'JNE_REG') return false;
-        } else if (ekspedisiFilter === 'JNE_YES') {
-          if (curKey !== 'JNE_YES') return false;
-        } else if (ekspedisiFilter === 'INSTAN') {
-          if (curKey !== 'INSTAN') return false;
-        } else if (ekspedisiFilter === 'SAMEDAY') {
-          if (curKey !== 'SAMEDAY') return false;
-        } else if (!o.ekspedisi.toLowerCase().includes(ekspedisiFilter.toLowerCase())) {
-          return false;
-        }
-      }
-
-      return true;
-    });
-  }, [orders, activeWorkflowTab, searchQuery, statusFilter, ekspedisiFilter]);
-
-  // Statistics Counters
-  const stats = useMemo(() => {
-    const total = orders.length;
-    const siap = orders.filter((o) => o.status === 'siap_diproses').length;
-    const diproses = orders.filter((o) => o.status === 'diproses').length;
-    const dikirim = orders.filter((o) => o.status === 'dikirim').length;
-    const selesai = orders.filter((o) => o.status === 'selesai').length;
-    const batal = orders.filter((o) => o.status === 'batal').length;
-    const totalQty = orders.reduce(
-      (acc, o) => acc + (o.items || []).reduce((q, it) => q + (it.qty || 1), 0),
-      0
+    if (selectedBaru.length > 0) return selectedBaru;
+    return filteredOrders.filter(
+      (o) => o.status === 'siap_diproses' || o.status === 'menunggu_pembayaran'
     );
-    return { total, siap, diproses, dikirim, selesai, batal, totalQty };
-  }, [orders]);
+  }, [selectedOrdersList, filteredOrders]);
 
-  // Picking Aggregation Memo based on WMS Blueprint Prioritization
-  const pickingItemsGrouped = useMemo(() => {
-    // Target orders: if some are selected, pick those; else pick all in ready/processing
-    const targetOrders = selectedOrderIds.length > 0
-      ? orders.filter((o) => selectedOrderIds.includes(o.id))
-      : orders.filter((o) => o.status === 'siap_diproses' || o.status === 'diproses');
+  const diprosesCandidateOrders = useMemo(() => {
+    if (selectedOrdersList.length > 0) return selectedOrdersList;
+    return filteredOrders;
+  }, [selectedOrdersList, filteredOrders]);
 
-    // Aggregate items by SKU & Location
-    const map = new Map<string, {
-      sku: string;
-      nama_produk: string;
-      size: string;
-      lokasi: string;
-      area: string;
-      priority: number;
-      totalQty: number;
-      orders: { no_pesanan: string; pembeli: string; qty: number }[];
-      isPicked: boolean;
-    }>();
-
-    targetOrders.forEach((o) => {
-      (o.items || []).forEach((it) => {
-        const master = lookupMasterProduct(it.sku, productCatalog);
-        const loc = master.lokasi || it.lokasi || '-';
-        const key = `${it.sku}_${loc}`;
-
-        if (!map.has(key)) {
-          map.set(key, {
-            sku: it.sku,
-            nama_produk: master.nama_produk || it.nama_produk,
-            size: master.size !== '-' ? master.size : it.size,
-            lokasi: loc,
-            area: master.area,
-            priority: master.priority,
-            totalQty: 0,
-            orders: [],
-            isPicked: false,
-          });
-        }
-
-        const entry = map.get(key)!;
-        entry.totalQty += it.qty || 1;
-        entry.orders.push({
-          no_pesanan: o.no_pesanan,
-          pembeli: o.nama_pembeli,
-          qty: it.qty || 1,
-        });
-      });
-    });
-
-    const list = Array.from(map.values());
-
-    // Sort strictly by Picking Priority (Rule 7) then by location alphanumeric
-    list.sort((a, b) => {
-      if (a.priority !== b.priority) {
-        return a.priority - b.priority;
-      }
-      return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
-    });
-
-    return { targetOrders, pickingList: list };
-  }, [orders, selectedOrderIds, productCatalog]);
-
-  // State to track picked checklist in UI
-  const [pickedSkuKeys, setPickedSkuKeys] = useState<Record<string, boolean>>({});
-
-  const togglePickSku = (skuKey: string) => {
-    setPickedSkuKeys((prev) => ({
-      ...prev,
-      [skuKey]: !prev[skuKey],
-    }));
-  };
-
-  // Mark all target orders as picked
-  const handleCompletePicking = () => {
-    const targetIds = pickingItemsGrouped.targetOrders.map((o) => o.id);
-    const updated = orders.map((o) => {
-      if (targetIds.includes(o.id)) {
-        return {
-          ...o,
-          status: 'diproses' as IGLiveOrderStatus, // Move to packing ready
-          is_picked: true,
-          waktu_picking: new Date().toISOString().substring(0, 19).replace('T', ' '),
-          petugas_picking: session?.name || 'Petugas Gudang',
-        };
-      }
-      return o;
-    });
-
-    saveAndSetOrders(updated);
-    onShowToast(`Berhasil menandai ${targetIds.length} pesanan selesai picking! Status diubah menjadi Sedang Dipacking`, 'success');
-
-    if (gasUrl) {
-      pickingItemsGrouped.targetOrders.forEach((o) => {
-        postUpdateStatusToGas(gasUrl, o.no_pesanan, 'Diproses');
-      });
-    }
-  };
-
-  // Print Handlers (Pre-generate QR codes before triggering print dialog)
-  const prepareAndPrintLabelA6 = async (targetOrders: IGLiveOrder[]) => {
-    if (targetOrders.length === 0) {
-      onShowToast('Tidak ada pesanan untuk dicetak label', 'warning');
-      return;
-    }
-
-    const qrMap: Record<string, string> = {};
-    await Promise.all(
-      targetOrders.map(async (ord) => {
-        const key = ord.no_pesanan || ord.id;
-        if (!key) return;
-        try {
-          qrMap[key] = await QRCode.toDataURL(ord.no_pesanan || ord.id, {
-            width: 150,
-            margin: 1,
-            color: { dark: '#000000', light: '#ffffff' },
-          });
-        } catch (err) {
-          console.warn('QR generation error:', err);
-        }
-      })
-    );
-
-    setPrintQrMap(qrMap);
-    setPrintOrders(targetOrders);
-    setPrintMode('labelA6');
-    setPrintTimestamp(Date.now());
-    onShowToast(`Menyiapkan cetak Label A6 (${targetOrders.length} paket)...`, 'info');
-  };
-
-  const handlePrintSingleLabelA6 = (order: IGLiveOrder) => {
-    prepareAndPrintLabelA6([order]);
-  };
-
-  const handlePrintBatchLabelA6 = () => {
-    const target = selectedOrderIds.length > 0
-      ? orders.filter((o) => selectedOrderIds.includes(o.id))
-      : filteredOrders;
-
-    prepareAndPrintLabelA6(target);
-  };
-
-  const handlePrintMassalPicking = () => {
-    const target = pickingItemsGrouped.targetOrders;
-    if (target.length === 0) {
-      onShowToast('Tidak ada pesanan dalam antrean picking untuk dicetak', 'warning');
-      return;
-    }
-
-    setPrintOrders(target);
-    setPrintMode('pickingMassal');
-    setPrintTimestamp(Date.now());
-    onShowToast(`Menyiapkan cetak Picking List (${target.length} pesanan)...`, 'info');
-  };
-
-  return (
-    <div className="space-y-4">
-      <div className="space-y-4 print:hidden">
-      {/* Stats Summary Cards (Interactive quick filters) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-        <button
-          type="button"
-          onClick={() => setActiveWorkflowTab('semua')}
-          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-            activeWorkflowTab === 'semua'
-              ? 'ring-2 ring-slate-800 bg-slate-100 dark:bg-slate-800 border-slate-400'
-              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300'
-          }`}
+  // Filter Fields JSX (shared between desktop collapsible panel and mobile bottom sheet)
+  const renderAdvancedFilterControls = () => (
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
+      <div>
+        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+          Status Pesanan
+        </label>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="w-full h-9 px-2.5 text-xs font-semibold rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
         >
-          <div className="text-[11px] font-bold text-slate-500 uppercase">Total Pesanan</div>
-          <div className="text-xl font-black text-slate-900 dark:text-white mt-1">{stats.total}</div>
-          <div className="text-[10px] text-slate-400 mt-0.5">{stats.totalQty} total pcs</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveWorkflowTab('baru')}
-          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-            activeWorkflowTab === 'baru'
-              ? 'ring-2 ring-blue-600 bg-blue-100/70 dark:bg-blue-900/50 border-blue-400'
-              : 'bg-blue-50/70 dark:bg-blue-950/30 border-blue-200 dark:border-blue-900 hover:border-blue-300'
-          }`}
-        >
-          <div className="text-[11px] font-bold text-blue-700 dark:text-blue-400 uppercase">Pesanan Baru</div>
-          <div className="text-xl font-black text-blue-900 dark:text-blue-200 mt-1">{stats.siap}</div>
-          <div className="text-[10px] text-blue-600/80 mt-0.5">Siap diproses</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveWorkflowTab('diproses')}
-          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-            activeWorkflowTab === 'diproses'
-              ? 'ring-2 ring-indigo-600 bg-indigo-100/70 dark:bg-indigo-900/50 border-indigo-400'
-              : 'bg-indigo-50/70 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-900 hover:border-indigo-300'
-          }`}
-        >
-          <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-400 uppercase">Sedang Diproses</div>
-          <div className="text-xl font-black text-indigo-900 dark:text-indigo-200 mt-1">{stats.diproses}</div>
-          <div className="text-[10px] text-indigo-600/80 mt-0.5">Sedang dipacking</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveWorkflowTab('selesai')}
-          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-            activeWorkflowTab === 'selesai'
-              ? 'ring-2 ring-emerald-600 bg-emerald-100/70 dark:bg-emerald-900/50 border-emerald-400'
-              : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 hover:border-emerald-300'
-          }`}
-        >
-          <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 uppercase">Selesai / Dikirim</div>
-          <div className="text-xl font-black text-emerald-900 dark:text-emerald-200 mt-1">{stats.dikirim + stats.selesai}</div>
-          <div className="text-[10px] text-emerald-600/80 mt-0.5">{stats.dikirim} kirim &bull; {stats.selesai} selesai</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveWorkflowTab('picking')}
-          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-            activeWorkflowTab === 'picking'
-              ? 'ring-2 ring-pink-600 bg-pink-100/70 dark:bg-pink-900/50 border-pink-400'
-              : 'bg-pink-50/70 dark:bg-pink-950/30 border-pink-200 dark:border-pink-900 hover:border-pink-300'
-          }`}
-        >
-          <div className="text-[11px] font-bold text-pink-700 dark:text-pink-400 uppercase">Picking List</div>
-          <div className="text-xl font-black text-pink-900 dark:text-pink-200 mt-1">{pickingItemsGrouped.targetOrders.length}</div>
-          <div className="text-[10px] text-pink-600/80 mt-0.5">{pickingItemsGrouped.pickingList.length} SKU master rak</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveWorkflowTab('batal')}
-          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-            activeWorkflowTab === 'batal'
-              ? 'ring-2 ring-rose-600 bg-rose-100/70 dark:bg-rose-900/50 border-rose-400'
-              : 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900 hover:border-rose-300'
-          }`}
-        >
-          <div className="text-[11px] font-bold text-rose-700 dark:text-rose-400 uppercase">Batal / Unpaid</div>
-          <div className="text-xl font-black text-rose-900 dark:text-rose-200 mt-1">{stats.batal}</div>
-          <div className="text-[10px] text-rose-600/80 mt-0.5">{stats.batal} dibatalkan</div>
-        </button>
+          <option value="ALL">Semua Status</option>
+          <option value="siap_diproses">Siap Diproses</option>
+          <option value="menunggu_pembayaran">Belum Bayar</option>
+          <option value="diproses">Sedang Diproses</option>
+          <option value="dikirim">Terkirim</option>
+          <option value="selesai">Selesai</option>
+          <option value="batal">Batal</option>
+        </select>
       </div>
 
-      {/* Main Workflow Lifecycle Sub-Tabs */}
-      <div className="flex items-center justify-between bg-white dark:bg-slate-900 p-2 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex-wrap gap-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-          {/* Tab 1: Pesanan Baru */}
-          <button
-            type="button"
-            onClick={() => setActiveWorkflowTab('baru')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
-              activeWorkflowTab === 'baru'
-                ? 'bg-blue-600 text-white shadow-md'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Package className="w-4 h-4" />
-            <span>Pesanan Baru</span>
-            <span
-              className={`px-2 py-0.5 rounded-full text-xs font-black ${
-                activeWorkflowTab === 'baru'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200'
-              }`}
-            >
-              {stats.siap}
-            </span>
-          </button>
+      <div>
+        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+          Ekspedisi
+        </label>
+        <select
+          value={ekspedisiFilter}
+          onChange={(e) => setEkspedisiFilter(e.target.value)}
+          className="w-full h-9 px-2.5 text-xs font-semibold rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+        >
+          <option value="ALL">Semua Ekspedisi</option>
+          {uniqueEkspedisiList.map((exp) => (
+            <option key={exp} value={exp}>
+              {exp}
+            </option>
+          ))}
+        </select>
+      </div>
 
-          {/* Tab 2: Sedang Diproses */}
-          <button
-            type="button"
-            onClick={() => setActiveWorkflowTab('diproses')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
-              activeWorkflowTab === 'diproses'
-                ? 'bg-indigo-600 text-white shadow-md'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Layers className="w-4 h-4" />
-            <span>Sedang Diproses</span>
-            <span
-              className={`px-2 py-0.5 rounded-full text-xs font-black ${
-                activeWorkflowTab === 'diproses'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-200'
-              }`}
-            >
-              {stats.diproses}
-            </span>
-          </button>
+      <div>
+        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+          No. Resi
+        </label>
+        <select
+          value={filterResi}
+          onChange={(e) => setFilterResi(e.target.value as any)}
+          className="w-full h-9 px-2.5 text-xs font-semibold rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+        >
+          <option value="all">Semua Resi</option>
+          <option value="NO_RESI">Belum Ada Resi</option>
+          <option value="HAS_RESI">Sudah Ada Resi</option>
+        </select>
+      </div>
 
-          {/* Tab 3: Selesai / Dikirim */}
-          <button
-            type="button"
-            onClick={() => setActiveWorkflowTab('selesai')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
-              activeWorkflowTab === 'selesai'
-                ? 'bg-emerald-600 text-white shadow-md'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Truck className="w-4 h-4" />
-            <span>Pesanan Selesai</span>
-            <span
-              className={`px-2 py-0.5 rounded-full text-xs font-black ${
-                activeWorkflowTab === 'selesai'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
-              }`}
-            >
-              {stats.dikirim + stats.selesai}
-            </span>
-          </button>
+      <div>
+        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+          Tanggal #Urut
+        </label>
+        <select
+          value={filterSeqDate}
+          onChange={(e) => setFilterSeqDate(e.target.value)}
+          className="w-full h-9 px-2.5 text-xs font-semibold rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-mono"
+        >
+          <option value="ALL">Semua Tanggal</option>
+          {uniqueSeqDates.map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+      </div>
 
-          {/* Tab 4: Picking List Gudang */}
-          <button
-            type="button"
-            onClick={() => setActiveWorkflowTab('picking')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
-              activeWorkflowTab === 'picking'
-                ? 'bg-pink-600 text-white shadow-md'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <ListOrdered className="w-4 h-4" />
-            <span>Fitur Picking List</span>
-            <span
-              className={`px-2 py-0.5 rounded-full text-xs font-black ${
-                activeWorkflowTab === 'picking'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-pink-100 text-pink-800 dark:bg-pink-900/60 dark:text-pink-200'
-              }`}
-            >
-              {pickingItemsGrouped.targetOrders.length}
-            </span>
-          </button>
+      <div>
+        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+          Batch Picking
+        </label>
+        <select
+          value={filterBatchId}
+          onChange={(e) => setFilterBatchId(e.target.value)}
+          className="w-full h-9 px-2.5 text-xs font-semibold rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-mono"
+        >
+          <option value="ALL">Semua Batch</option>
+          {uniqueBatchIds.map((b) => (
+            <option key={b} value={b}>
+              {b}
+            </option>
+          ))}
+        </select>
+      </div>
 
-          {/* Tab 5: Semua Pesanan */}
-          <button
-            type="button"
-            onClick={() => setActiveWorkflowTab('semua')}
-            className={`flex items-center gap-2 px-3 py-2 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
-              activeWorkflowTab === 'semua'
-                ? 'bg-slate-800 text-white shadow-md dark:bg-slate-700'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <ShoppingBag className="w-4 h-4" />
-            <span>Semua ({stats.total})</span>
-          </button>
+      <div>
+        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+          Status Cetak
+        </label>
+        <select
+          value={filterPrintStatus}
+          onChange={(e) => setFilterPrintStatus(e.target.value as any)}
+          className="w-full h-9 px-2.5 text-xs font-semibold rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+        >
+          <option value="all">Semua Status Cetak</option>
+          <option value="unprinted_label">Belum Cetak Label A6</option>
+          <option value="printed_label">Sudah Cetak Label A6</option>
+          <option value="unprinted_picking">Belum Cetak SJ Picking</option>
+          <option value="printed_picking">Sudah Cetak SJ Picking</option>
+        </select>
+      </div>
 
-          {/* Tab 6: Batal */}
-          {stats.batal > 0 && (
-            <button
-              type="button"
-              onClick={() => setActiveWorkflowTab('batal')}
-              className={`flex items-center gap-2 px-3 py-2 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer ${
-                activeWorkflowTab === 'batal'
-                  ? 'bg-rose-600 text-white shadow-md'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <XCircle className="w-4 h-4" />
-              <span>Batal ({stats.batal})</span>
-            </button>
-          )}
-        </div>
+      <div>
+        <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+          Urutkan
+        </label>
+        <select
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as SortOption)}
+          className="w-full h-9 px-2.5 text-xs font-semibold rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+        >
+          <option value="seq_asc">No. Urut (#1 &rarr; #N)</option>
+          <option value="newest">Terbaru Masuk</option>
+          <option value="oldest">Terlama Masuk</option>
+          <option value="courier">Prioritas Kurir</option>
+          <option value="qty_desc">Qty Terbanyak</option>
+        </select>
+      </div>
+    </div>
+  );
 
-        {/* Global Action per Mode */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={handleSyncGas}
-            disabled={isSyncing}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-white dark:bg-slate-800 text-pink-700 dark:text-pink-400 border border-pink-200 dark:border-pink-800/80 hover:bg-pink-50 dark:hover:bg-pink-950/40 active:scale-95 text-xs font-bold rounded-xl shadow-2xs transition-all cursor-pointer"
-            title="Sinkronkan data dengan Google Sheets (GAS Live)"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-            <span>{isSyncing ? 'Menyinkronkan...' : 'Sinkronkan GAS'}</span>
-          </button>
+  return (
+    <div className="w-full max-w-full">
+      <div className="print:hidden space-y-3">
+        {/* Main Single-Elevation Workspace Container (Marketplace / Manual Shipment Standard) */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+          {/* 1. Stage Tabs Strip (5 Uniform Workflow Tabs — Horizontal Scrollable on Mobile) */}
+          <div className="border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 pt-2.5 pb-0 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar -mx-1 px-1">
+              {(
+                [
+                  { id: 'baru', label: 'Baru', count: stageCounts.baru },
+                  { id: 'diproses', label: 'Diproses', count: stageCounts.diproses },
+                  { id: 'selesai', label: 'Selesai', count: stageCounts.selesai },
+                  { id: 'batal', label: 'Batal', count: stageCounts.batal },
+                  { id: 'semua', label: 'Semua', count: stageCounts.semua },
+                ] as { id: IGLiveWorkflowTab; label: string; count: number }[]
+              ).map((tab) => {
+                const isActive = stageTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setStageTab(tab.id);
+                      setSelectedOrderIds(new Set());
+                    }}
+                    className={`relative shrink-0 px-3.5 py-2.5 text-xs font-bold transition-colors whitespace-nowrap flex items-center gap-1.5 cursor-pointer border-b-2 ${
+                      isActive
+                        ? 'border-indigo-600 text-indigo-700 dark:text-indigo-300'
+                        : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                        isActive
+                          ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
+                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
-          {activeWorkflowTab !== 'picking' ? (
-            <>
-              <button
-                type="button"
-                onClick={handleOpenAddModal}
-                className="flex items-center gap-1 px-3 py-1.5 bg-pink-600 hover:bg-pink-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Tambah Pesanan</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsImportModalOpen(true)}
-                className="flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>Import GSheet</span>
-              </button>
-
-              {userIsAdmin && (
+            {/* Right Toolbar Actions (Max 1 Solid Primary Button + Neutral Outlines) */}
+            <div className="flex items-center justify-between lg:justify-end gap-2 pb-2.5 lg:pb-2 shrink-0 flex-wrap">
+              {/* 2-Mode Switcher: Tabel | Kartu */}
+              <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
                 <button
                   type="button"
-                  onClick={() => setIsBulkUpdateResiModalOpen(true)}
-                  className="flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
+                  onClick={() => setViewMode('table')}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                    viewMode === 'table'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800'
+                  }`}
                 >
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Update Resi Massal</span>
+                  <Table2 className="w-3.5 h-3.5" />
+                  <span>Tabel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('card')}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                    viewMode === 'card'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Kartu</span>
+                </button>
+              </div>
+
+              {/* Sync Sheet Button (Neutral Outline) */}
+              <button
+                type="button"
+                onClick={handleSyncGas}
+                disabled={isSyncing}
+                className="h-8.5 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                title="Sinkronkan data pesanan terbaru dari Google Sheets"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin text-indigo-600' : ''}`} />
+                <span className="hidden sm:inline">{isSyncing ? 'Menyinkronkan...' : 'Sync Sheet'}</span>
+              </button>
+
+              {/* Cetak Ulang A4 Quick Button (Neutral Outline) */}
+              <button
+                type="button"
+                onClick={() => setReprintModalMode('checklist')}
+                className="hidden sm:inline-flex h-8.5 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold items-center gap-1.5 transition-colors cursor-pointer"
+                title="Cetak ulang Lembar Ceklis Admin A4 atau SJ Picking A4 ber-QR"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Cetak Ulang A4</span>
+              </button>
+
+              {/* Single Solid Primary CTA per Stage */}
+              {stageTab === 'baru' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (baruCandidateOrders.length === 0) {
+                      onShowToast('Tidak ada pesanan baru untuk diproses.', 'info');
+                      return;
+                    }
+                    setProcessBatchOrders(baruCandidateOrders);
+                  }}
+                  disabled={baruCandidateOrders.length === 0}
+                  className="h-8.5 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>
+                    Proses Batch ({baruCandidateOrders.length})
+                  </span>
+                </button>
+              ) : stageTab === 'diproses' ? (
+                <button
+                  type="button"
+                  onClick={() => handlePrintLabelA6(diprosesCandidateOrders)}
+                  disabled={diprosesCandidateOrders.length === 0}
+                  className="h-8.5 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak Label A6 ({diprosesCandidateOrders.length})</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleOpenAddModal}
+                  className="h-8.5 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Pesanan</span>
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={handlePrintBatchLabelA6}
-                className="flex items-center gap-1 px-3 py-1.5 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Cetak Label A6 {selectedOrderIds.length > 0 ? `(${selectedOrderIds.length})` : 'Massal'}</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={handleCompletePicking}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Tandai Selesai Picking</span>
-              </button>
+              {/* Overflow Utility Dropdown (⋯) */}
+              <div className="relative" ref={utilsMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setIsUtilsMenuOpen((v) => !v)}
+                  className="h-8.5 w-8.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
+                  title="Menu Lainnya"
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </button>
 
-              <button
-                type="button"
-                onClick={handlePrintMassalPicking}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-black text-white text-xs font-bold rounded-xl shadow-xs transition-all cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Cetak Picking List Massal</span>
-              </button>
-            </>
-          )}
-        </div>
-      </div>
+                {isUtilsMenuOpen && (
+                  <div className="absolute right-0 mt-1.5 w-60 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-40">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUtilsMenuOpen(false);
+                        handleOpenAddModal();
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>Tambah Pesanan Manual</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUtilsMenuOpen(false);
+                        setIsImportModalOpen(true);
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Import Pesanan dari Sheet</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUtilsMenuOpen(false);
+                        setIsBulkUpdateResiModalOpen(true);
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Update No. Resi Massal</span>
+                    </button>
+                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUtilsMenuOpen(false);
+                        setReprintModalMode('checklist');
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Cetak Ulang Ceklis Admin A4</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUtilsMenuOpen(false);
+                        setReprintModalMode('picking_sj');
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Cetak Ulang SJ Picking ber-QR</span>
+                    </button>
+                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUtilsMenuOpen(false);
+                        refreshLiveStockAndPicking(true);
+                        onShowToast('Memperbarui stok rak & progres picking terbaru...', 'info');
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${isRefreshingLive ? 'animate-spin' : ''}`} />
+                      <span>Segarkan Stok &amp; Progres Picking</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
 
-      {/* VIEW MODE 1: DAFTAR PESANAN BERDASARKAN WORKFLOW STATUS */}
-      {activeWorkflowTab !== 'picking' && (
-        <div className="space-y-3">
-          {/* Filter Toolbar */}
-          <div className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-col md:flex-row items-center justify-between gap-3">
-            <div className="flex items-center gap-2 w-full md:w-auto flex-1">
-              <div className="relative w-full max-w-sm">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          {/* 2. Search + Quick Courier Filter Pills + Collapsible Filter Trigger */}
+          <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 space-y-2.5">
+            <div className="flex flex-col md:flex-row md:items-center gap-2.5">
+              {/* Search Box */}
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Cari no pesanan, IG, pembeli, resi, SKU..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-pink-500 text-slate-800 dark:text-slate-100"
+                  placeholder="Cari no. pesanan, @IG, penerima, SKU, resi, batch, atau #urut..."
+                  className="w-full h-9 pl-9 pr-8 text-xs rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
 
-              {/* Status Filter Dropdown */}
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="py-1.5 px-2.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 font-bold focus:outline-hidden"
-              >
-                <option value="ALL">Semua Status</option>
-                <option value="siap_diproses">Siap Diproses</option>
-                <option value="diproses">Sedang Dipacking</option>
-                <option value="dikirim">Telah Dikirim</option>
-                <option value="menunggu_pembayaran">Menunggu Pembayaran</option>
-                <option value="selesai">Selesai</option>
-                <option value="batal">Dibatalkan</option>
-              </select>
+              {/* Quick Courier Pills (Horizontal Scrollable on Mobile) */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {(
+                  [
+                    { id: 'ALL', label: 'Semua Kurir' },
+                    ...IGLIVE_COURIER_GROUP_ORDER.map((g) => ({
+                      id: g,
+                      label: IGLIVE_COURIER_GROUP_LABELS[g],
+                    })),
+                  ] as { id: 'ALL' | IGLiveCourierGroup; label: string }[]
+                ).map((pill) => {
+                  const active = filterCourierGroup === pill.id;
+                  const count = courierGroupCounts[pill.id] || 0;
+                  return (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => setFilterCourierGroup(pill.id)}
+                      className={`shrink-0 h-8 px-2.5 rounded-lg text-[11px] font-bold border transition-colors flex items-center gap-1.5 cursor-pointer ${
+                        active
+                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
+                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span>{pill.label}</span>
+                      <span
+                        className={`font-mono text-[10px] ${
+                          active ? 'opacity-80' : 'text-slate-400'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
 
-              {/* Ekspedisi Filter */}
-              <select
-                value={ekspedisiFilter}
-                onChange={(e) => setEkspedisiFilter(e.target.value)}
-                className="py-1.5 px-2.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 font-bold focus:outline-hidden"
-              >
-                <option value="ALL">Semua Kurir</option>
-                <option value="JNE">JNE (Semua Layanan)</option>
-                <option value="JNE_REG">JNE - REG (Default)</option>
-                <option value="JNE_YES">JNE - YES</option>
-                <option value="INSTAN">Instan</option>
-                <option value="SAMEDAY">Sameday</option>
-                <option value="J&T">J&T Express</option>
-                <option value="SiCepat">SiCepat</option>
-              </select>
+                {/* Desktop Filter Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setIsFilterExpanded((v) => !v)}
+                  className={`hidden md:inline-flex shrink-0 h-8 px-2.5 rounded-lg text-[11px] font-bold border transition-colors items-center gap-1.5 cursor-pointer ${
+                    isFilterExpanded || activeAdvancedFilterCount > 0
+                      ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Filter</span>
+                  {activeAdvancedFilterCount > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-indigo-600 text-white text-[9px] font-mono">
+                      {activeAdvancedFilterCount}
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${isFilterExpanded ? 'rotate-180' : ''}`}
+                  />
+                </button>
+
+                {/* Mobile Filter Sheet Trigger */}
+                <button
+                  type="button"
+                  onClick={() => setIsMobileFilterOpen(true)}
+                  className={`md:hidden shrink-0 h-8 px-2.5 rounded-lg text-[11px] font-bold border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                    activeAdvancedFilterCount > 0
+                      ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <Filter className="w-3.5 h-3.5" />
+                  <span>Filter</span>
+                  {activeAdvancedFilterCount > 0 && (
+                    <span className="px-1.5 rounded-full bg-indigo-600 text-white text-[9px] font-mono">
+                      {activeAdvancedFilterCount}
+                    </span>
+                  )}
+                </button>
+
+                {(activeAdvancedFilterCount > 0 || filterCourierGroup !== 'ALL' || searchQuery) && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="shrink-0 h-8 px-2 rounded-lg text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-1 cursor-pointer"
+                    title="Reset semua filter"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span className="hidden sm:inline">Reset</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Quick Status Batch Updater if any selected */}
-            {selectedOrderIds.length > 0 && (
-              <div className="flex items-center gap-2 bg-pink-50 dark:bg-pink-950/40 px-3 py-1.5 rounded-lg border border-pink-200 dark:border-pink-800/60">
-                <span className="text-xs font-bold text-pink-700 dark:text-pink-300">
-                  {selectedOrderIds.length} Terpilih:
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const updated = orders.map((o) =>
-                      selectedOrderIds.includes(o.id) ? { ...o, status: 'diproses' as IGLiveOrderStatus } : o
-                    );
-                    saveAndSetOrders(updated);
-                    if (gasUrl) {
-                      orders
-                        .filter((o) => selectedOrderIds.includes(o.id))
-                        .forEach((o) => postUpdateStatusToGas(gasUrl, o.no_pesanan || o.id, 'Diproses'));
-                    }
-                    onShowToast(`${selectedOrderIds.length} pesanan diubah ke Sedang Dipacking`, 'success');
-                  }}
-                  className="px-2 py-1 text-[11px] font-bold bg-white text-indigo-700 rounded border border-indigo-200 shadow-2xs hover:bg-indigo-50"
-                >
-                  Set Dipacking
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const updated = orders.map((o) =>
-                      selectedOrderIds.includes(o.id) ? { ...o, status: 'dikirim' as IGLiveOrderStatus } : o
-                    );
-                    saveAndSetOrders(updated);
-                    if (gasUrl) {
-                      orders
-                        .filter((o) => selectedOrderIds.includes(o.id))
-                        .forEach((o) => postUpdateStatusToGas(gasUrl, o.no_pesanan || o.id, 'Dikirim'));
-                    }
-                    onShowToast(`${selectedOrderIds.length} pesanan diubah ke Dikirim`, 'success');
-                  }}
-                  className="px-2 py-1 text-[11px] font-bold bg-white text-emerald-700 rounded border border-emerald-200 shadow-2xs hover:bg-emerald-50"
-                >
-                  Set Dikirim
-                </button>
+            {/* Desktop Collapsible Advanced Filters */}
+            {isFilterExpanded && (
+              <div className="hidden md:block pt-2.5 border-t border-slate-200/80 dark:border-slate-800">
+                {renderAdvancedFilterControls()}
               </div>
             )}
           </div>
 
-          {/* Orders Table */}
-          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 uppercase tracking-wider font-bold">
-                    <th className="p-3 text-center w-10">
-                      <input
-                        type="checkbox"
-                        checked={
-                          filteredOrders.length > 0 &&
-                          selectedOrderIds.length === filteredOrders.length
-                        }
-                        onChange={() => handleSelectAll(filteredOrders)}
-                        className="rounded border-slate-300 text-pink-600 focus:ring-pink-500 cursor-pointer"
-                      />
-                    </th>
-                    <th className="p-3">No. Pesanan & IG</th>
-                    <th className="p-3">Penerima & Alamat</th>
-                    <th className="p-3">Rincian Item (SKU / Master Lokasi)</th>
-                    <th className="p-3">Ekspedisi / Resi</th>
-                    <th className="p-3 text-center">Status</th>
-                    <th className="p-3 text-center w-36">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {filteredOrders.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="p-8 text-center text-slate-400">
-                        Tidak ada pesanan yang sesuai dengan filter atau kata kunci.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredOrders.map((order) => {
-                      const isSelected = selectedOrderIds.includes(order.id);
-                      return (
-                        <tr
-                          key={order.id}
-                          className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors ${
-                            isSelected ? 'bg-pink-50/40 dark:bg-pink-950/20' : ''
-                          }`}
-                        >
-                          <td className="p-3 text-center align-top">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => toggleSelectOrder(order.id)}
-                              className="rounded border-slate-300 text-pink-600 focus:ring-pink-500 cursor-pointer"
-                            />
-                          </td>
-                          <td className="p-3 align-top">
-                            <div className="font-mono font-bold text-slate-900 dark:text-white">
-                              {order.no_pesanan}
-                            </div>
-                            <div className="font-bold text-pink-600 dark:text-pink-400 text-[11px] mt-0.5">
-                              {order.username_ig}
-                            </div>
-                            <div className="text-[10px] text-slate-400 mt-0.5">
-                              {order.tanggal}
-                            </div>
-                            {order.catatan && (
-                              <div className="mt-1.5 p-1 px-1.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-300 text-[10px] leading-tight">
-                                💬 {order.catatan}
-                              </div>
-                            )}
-                          </td>
-                          <td className="p-3 align-top">
-                            <div className="font-bold text-slate-800 dark:text-slate-100">
-                              {order.nama_pembeli}
-                            </div>
-                            <div className="text-slate-500 font-mono text-[11px]">
-                              {order.no_telp || '-'}
-                            </div>
-                            <div className="text-[11px] text-slate-600 dark:text-slate-400 max-w-xs mt-0.5 line-clamp-2">
-                              {order.alamat_lengkap}
-                            </div>
-                            {order.kota_kabupaten && (
-                              <div className="text-[10px] text-slate-400 mt-0.5">
-                                📍 {order.kota_kabupaten}
-                              </div>
-                            )}
-                          </td>
-                          <td className="p-3 align-top">
-                            <div className="space-y-1">
-                              {(order.items || []).map((it, itIdx) => (
-                                <div
-                                  key={itIdx}
-                                  className="flex items-center justify-between gap-2 p-1 px-1.5 bg-slate-50 dark:bg-slate-800/80 rounded border border-slate-200/80 dark:border-slate-700/80 text-[11px]"
-                                >
-                                  <div>
-                                    <span className="font-mono font-bold text-slate-900 dark:text-white">
-                                      {it.sku}
-                                    </span>
-                                    <span className="text-slate-400 mx-1">•</span>
-                                    <span className="text-slate-700 dark:text-slate-300">
-                                      {it.nama_produk}
-                                    </span>
-                                    <span className="ml-1 text-[10px] bg-slate-200 dark:bg-slate-700 px-1 py-0.2 rounded font-bold">
-                                      {it.size}
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center gap-1.5 shrink-0">
-                                    <span className="font-mono text-[10px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950 px-1 py-0.2 rounded">
-                                      {it.lokasi || '-'}
-                                    </span>
-                                    <span className="font-extrabold text-slate-900 dark:text-white">
-                                      x{it.qty}
-                                    </span>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </td>
-                          <td className="p-3 align-top min-w-[210px]">
-                            {/* Ekspedisi Selector & Visual Badge */}
-                            <div className="space-y-1.5">
-                              <div className="flex items-center gap-1.5">
-                                <select
-                                  value={getCourierKey(order.ekspedisi, order.layanan)}
-                                  onChange={(e) => handleUpdateCourier(order.id, e.target.value)}
-                                  className="w-full text-xs font-bold py-1 px-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 cursor-pointer focus:ring-1 focus:ring-pink-500 shadow-2xs"
-                                >
-                                  <option value="JNE_REG">📦 JNE - REG (Default)</option>
-                                  <option value="JNE_YES">⚡ JNE - YES (Esok Sampai)</option>
-                                  <option value="INSTAN">🚀 Instan (GoSend / Grab)</option>
-                                  <option value="SAMEDAY">⏱️ Sameday (Anteraja / Grab)</option>
-                                  <option value="JT">🚚 J&T Express</option>
-                                  <option value="SICEPAT">🐆 SiCepat</option>
-                                </select>
-                              </div>
-                              <div className="flex items-center gap-1">
-                                {getCourierKey(order.ekspedisi, order.layanan) === 'JNE_REG' && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                                    <Truck className="w-2.5 h-2.5" /> JNE REG (Default)
-                                  </span>
-                                )}
-                                {getCourierKey(order.ekspedisi, order.layanan) === 'JNE_YES' && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                                    <Zap className="w-2.5 h-2.5 text-amber-600 fill-amber-500" /> JNE YES (Esok Sampai)
-                                  </span>
-                                )}
-                                {getCourierKey(order.ekspedisi, order.layanan) === 'INSTAN' && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                                    <Rocket className="w-2.5 h-2.5 text-emerald-600" /> Instan
-                                  </span>
-                                )}
-                                {getCourierKey(order.ekspedisi, order.layanan) === 'SAMEDAY' && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
-                                    <Clock className="w-2.5 h-2.5 text-purple-600" /> Sameday
-                                  </span>
-                                )}
-                                {getCourierKey(order.ekspedisi, order.layanan) === 'JT' && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800">
-                                    <Truck className="w-2.5 h-2.5" /> J&T Reguler
-                                  </span>
-                                )}
-                                {getCourierKey(order.ekspedisi, order.layanan) === 'SICEPAT' && (
-                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-orange-50 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 border border-orange-200 dark:border-orange-800">
-                                    <Truck className="w-2.5 h-2.5" /> SiCepat
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Input Resi Box dengan Sync Otomatis ke Kolom AQ Spreadsheet */}
-                            <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-col gap-1">
-                              <div className="flex items-center justify-between">
-                                <label className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-tight">
-                                  Input Resi (Kolom AQ):
-                                </label>
-                                {resiSavingState[order.id] === 'saving' && (
-                                  <span className="text-[9px] font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-0.5 animate-pulse">
-                                    <RefreshCw className="w-2.5 h-2.5 animate-spin" /> Menulis AQ...
-                                  </span>
-                                )}
-                                {resiSavingState[order.id] === 'saved' && (
-                                  <span className="text-[9px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-0.5">
-                                    <CheckCircle2 className="w-2.5 h-2.5" /> Tersimpan (AQ)
-                                  </span>
-                                )}
-                                {resiSavingState[order.id] === 'error' && (
-                                  <span className="text-[9px] font-bold text-red-600 dark:text-red-400 flex items-center gap-0.5">
-                                    <AlertCircle className="w-2.5 h-2.5" /> Gagal Sheet
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-1">
-                                <input
-                                  type="text"
-                                  placeholder="No Resi..."
-                                  value={order.no_resi === '-' ? '' : (order.no_resi || '')}
-                                  onChange={(e) => handleResiChange(order.id, e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      e.preventDefault();
-                                      handleSaveSingleResi(order.id, order.no_resi || '', true);
-                                    }
-                                  }}
-                                  onBlur={() => {
-                                    if (order.no_resi && order.no_resi !== '-') {
-                                      handleSaveSingleResi(order.id, order.no_resi, false);
-                                    }
-                                  }}
-                                  className="w-full text-xs py-1 px-2 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:ring-1 focus:ring-pink-500 font-mono font-bold"
-                                />
-                                <button
-                                  type="button"
-                                  onMouseDown={(e) => e.preventDefault()}
-                                  onClick={() => handleSaveSingleResi(order.id, order.no_resi || '', true)}
-                                  disabled={resiSavingState[order.id] === 'saving' || !order.no_resi || order.no_resi === '-'}
-                                  title="Simpan No. Resi ke Google Sheets Spreadsheet & Supabase"
-                                  className="p-1.5 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] flex items-center gap-0.5 cursor-pointer shadow-xs disabled:opacity-40 shrink-0 transition-colors"
-                                >
-                                  {resiSavingState[order.id] === 'saving' ? (
-                                    <RefreshCw className="w-3 h-3 animate-spin" />
-                                  ) : (
-                                    <CheckCircle2 className="w-3 h-3" />
-                                  )}
-                                  <span>Simpan</span>
-                                </button>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="p-3 text-center align-top">
-                            <div className="flex flex-col items-center gap-1">
-                              {getStatusBadge(order.status)}
-                              <select
-                                value={order.status}
-                                onChange={(e) =>
-                                  handleUpdateStatus(order.id, e.target.value as IGLiveOrderStatus)
-                                }
-                                className="mt-1 text-[10px] font-bold py-0.5 px-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded text-slate-700 dark:text-slate-300 cursor-pointer"
-                              >
-                                <option value="siap_diproses">Siap Diproses</option>
-                                <option value="diproses">Sedang Dipacking</option>
-                                <option value="dikirim">Telah Dikirim</option>
-                                <option value="menunggu_pembayaran">Menunggu Pembayaran</option>
-                                <option value="selesai">Selesai</option>
-                                <option value="batal">Batal</option>
-                              </select>
-                            </div>
-                          </td>
-                          <td className="p-3 text-center align-top">
-                            <div className="flex items-center justify-center gap-1">
-                              {/* Cetak Label A6 */}
-                              <button
-                                type="button"
-                                onClick={() => handlePrintSingleLabelA6(order)}
-                                title="Cetak Label Pengiriman A6"
-                                className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 cursor-pointer"
-                              >
-                                <Printer className="w-3.5 h-3.5" />
-                              </button>
-
-                              {/* Edit */}
-                              <button
-                                type="button"
-                                onClick={() => handleOpenEditModal(order)}
-                                title="Edit Pesanan"
-                                className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 text-blue-700 dark:text-blue-300 cursor-pointer"
-                              >
-                                <Edit2 className="w-3.5 h-3.5" />
-                              </button>
-
-                              {/* Batal */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOrderToCancel(order);
-                                  setCancelReason('');
-                                  setIsCancelModalOpen(true);
-                                }}
-                                title="Batalkan Pesanan"
-                                className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 text-amber-700 dark:text-amber-300 cursor-pointer"
-                              >
-                                <XCircle className="w-3.5 h-3.5" />
-                              </button>
-
-                              {/* Hapus */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOrderToDelete(order);
-                                  setIsDeleteModalOpen(true);
-                                }}
-                                title="Hapus Pesanan"
-                                className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 text-rose-700 dark:text-rose-300 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* VIEW MODE 2: PICKING LIST (Dengan Prioritas Lokasi WMS Rule 7) */}
-      {activeWorkflowTab === 'picking' && (
-        <div className="space-y-4">
-          {/* Info Banner Blueprint Picking */}
-          <div className="bg-indigo-50 dark:bg-indigo-950/40 p-4 rounded-xl border border-indigo-200 dark:border-indigo-800/80 flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold text-indigo-950 dark:text-indigo-200 flex items-center gap-2">
-                <ListOrdered className="w-4 h-4 text-indigo-600" />
-                Standar Picking List WMS — Prioritas Lokasi Gudang Chocochips
-              </h2>
-              <p className="text-xs text-indigo-800/80 dark:text-indigo-300/80 mt-0.5">
-                SKU dikelompokkan dan diurutkan berdasarkan hirarki lokasi: <strong>P1 (Warehouse/Aksesoris/Transit)</strong> &rarr; <strong>P2 (Kolian)</strong> &rarr; <strong>P3 (Blok F)</strong>.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200">
-                {pickingItemsGrouped.targetOrders.length} Pesanan | {pickingItemsGrouped.pickingList.length} SKU Unik
-              </span>
-            </div>
-          </div>
-
-          {/* Interactive Picking Checklist Table */}
-          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
-            <div className="p-3 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center bg-slate-50/60 dark:bg-slate-800/40">
-              <span className="font-bold text-xs text-slate-800 dark:text-white">
-                Daftar Ambil Barang di Rak (Urut Jalur Tercepat Picker)
-              </span>
-              <span className="text-[11px] text-slate-500">
-                Klik checkbox setelah mengambil barang fisik dari rak
-              </span>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-100/80 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 uppercase font-bold">
-                    <th className="p-3 text-center w-12">Pick</th>
-                    <th className="p-3 text-center w-28">Lokasi Rak</th>
-                    <th className="p-3">SKU & Nama Master Produk</th>
-                    <th className="p-3 text-center w-16">Size</th>
-                    <th className="p-3 text-center w-20">Total Qty</th>
-                    <th className="p-3">Alokasi No. Pesanan Customer</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {pickingItemsGrouped.pickingList.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="p-8 text-center text-slate-400">
-                        Tidak ada antrean pesanan yang perlu di-pick saat ini.
-                      </td>
-                    </tr>
-                  ) : (
-                    pickingItemsGrouped.pickingList.map((item, idx) => {
-                      const skuKey = `${item.sku}_${item.lokasi}`;
-                      const isPicked = !!pickedSkuKeys[skuKey];
-
-                      return (
-                        <tr
-                          key={idx}
-                          className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors ${
-                            isPicked ? 'bg-emerald-50/50 dark:bg-emerald-950/20' : ''
-                          }`}
-                        >
-                          <td className="p-3 text-center align-middle">
-                            <button
-                              type="button"
-                              onClick={() => togglePickSku(skuKey)}
-                              className="cursor-pointer text-slate-400 hover:text-emerald-600 transition-colors inline-block"
-                            >
-                              {isPicked ? (
-                                <CheckSquare className="w-5 h-5 text-emerald-600" />
-                              ) : (
-                                <Square className="w-5 h-5" />
-                              )}
-                            </button>
-                          </td>
-                          <td className="p-3 text-center font-mono font-black text-slate-900 dark:text-white bg-slate-50 dark:bg-slate-800/80 text-sm">
-                            {item.lokasi}
-                          </td>
-                          <td className="p-3">
-                            <div className="font-mono font-bold text-slate-900 dark:text-white">
-                              {item.sku}
-                            </div>
-                            <div className="text-slate-600 dark:text-slate-300 font-semibold text-[11px]">
-                              {item.nama_produk}
-                            </div>
-                          </td>
-                          <td className="p-3 text-center font-bold text-slate-800 dark:text-slate-200">
-                            <span className="bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
-                              {item.size}
-                            </span>
-                          </td>
-                          <td className="p-3 text-center font-black text-base text-slate-900 dark:text-white">
-                            {item.totalQty}
-                          </td>
-                          <td className="p-3">
-                            <div className="flex flex-wrap gap-1">
-                              {item.orders.map((ord, oIdx) => (
-                                <span
-                                  key={oIdx}
-                                  className="text-[10px] font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
-                                >
-                                  {ord.no_pesanan} ({ord.qty} pcs)
-                                </span>
-                              ))}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* MODALS SECTION */}
-      {/* ========================================================================= */}
-
-
-
-      {/* 2. Modal Tambah / Edit Pesanan */}
-      {isAddEditModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 w-full max-w-2xl rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl my-6">
-            <div className="flex justify-between items-center mb-4 pb-2 border-b border-slate-100 dark:border-slate-800">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <ShoppingBag className="w-5 h-5 text-pink-600" />
-                {editingOrder ? 'Edit Pesanan IG Live' : 'Tambah Pesanan Baru IG Live'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setIsAddEditModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
-              {/* Row 1: No Pesanan & Username IG */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    No. Pesanan:
-                  </label>
-                  <input
-                    type="text"
-                    value={formNoPesanan}
-                    onChange={(e) => setFormNoPesanan(e.target.value)}
-                    className="w-full p-2 text-xs font-mono font-bold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Username Instagram:
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="@username"
-                    value={formUsernameIg}
-                    onChange={(e) => setFormUsernameIg(e.target.value)}
-                    className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-semibold text-pink-600"
-                  />
-                </div>
+          {/* 3. Contextual Selection Bar */}
+          {selectedOrderIds.size > 0 && (
+            <div className="px-3 sm:px-4 py-2.5 bg-indigo-50/80 dark:bg-indigo-950/30 border-b border-indigo-200 dark:border-indigo-800/70 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                <span>{selectedOrderIds.size} pesanan dipilih</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrderIds(new Set())}
+                  className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                >
+                  Batal pilih
+                </button>
               </div>
-
-              {/* Row 2: Nama Pembeli & No Telp */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Nama Penerima / Pembeli:
-                  </label>
-                  <input
-                    type="text"
-                    value={formNamaPembeli}
-                    onChange={(e) => setFormNamaPembeli(e.target.value)}
-                    className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    No. WhatsApp / Telp:
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="08xxxxxxxxxx"
-                    value={formNoTelp}
-                    onChange={(e) => setFormNoTelp(e.target.value)}
-                    className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-mono"
-                  />
-                </div>
-              </div>
-
-              {/* Row 3: Alamat Lengkap & Kota */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Alamat Lengkap Pengiriman:
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={formAlamat}
-                    onChange={(e) => setFormAlamat(e.target.value)}
-                    className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Kota / Kabupaten:
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Kota..."
-                    value={formKota}
-                    onChange={(e) => setFormKota(e.target.value)}
-                    className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                  />
-                </div>
-              </div>
-
-              {/* Row 4: Ekspedisi & Resi */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Ekspedisi:
-                  </label>
-                  <select
-                    value={formEkspedisi}
-                    onChange={(e) => setFormEkspedisi(e.target.value)}
-                    className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-bold"
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedOrdersList.some(
+                  (o) => o.status === 'siap_diproses' || o.status === 'menunggu_pembayaran'
+                ) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setProcessBatchOrders(
+                        selectedOrdersList.filter(
+                          (o) => o.status === 'siap_diproses' || o.status === 'menunggu_pembayaran'
+                        )
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                   >
-                    <option value="JNE">JNE</option>
-                    <option value="Instan">Instan (GoSend / Grab)</option>
-                    <option value="Sameday">Sameday</option>
-                    <option value="J&T Express">J&T Express</option>
-                    <option value="SiCepat">SiCepat</option>
-                    <option value="SPX Express">SPX Express</option>
-                    <option value="Lainnya">Lainnya</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Layanan:
-                  </label>
-                  <input
-                    type="text"
-                    value={formLayanan}
-                    onChange={(e) => setFormLayanan(e.target.value)}
-                    className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                  />
-                  <div className="flex gap-1 mt-1">
-                    {['REG', 'YES', 'Instant', 'Sameday'].map((lay) => (
-                      <button
-                        key={lay}
-                        type="button"
-                        onClick={() => {
-                          setFormLayanan(lay);
-                          if (lay === 'Instant') setFormEkspedisi('Instan');
-                          if (lay === 'Sameday') setFormEkspedisi('Sameday');
-                          if (lay === 'YES' || lay === 'REG') setFormEkspedisi('JNE');
-                        }}
-                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded border transition-colors ${
-                          formLayanan === lay
-                            ? 'bg-pink-600 text-white border-pink-600'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-200'
-                        }`}
-                      >
-                        {lay}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    No. Resi Pengiriman:
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Resi kurir..."
-                    value={formNoResi}
-                    onChange={(e) => setFormNoResi(e.target.value)}
-                    className="w-full p-2 text-xs font-mono font-bold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                  />
-                </div>
-              </div>
-
-              {/* Row 5: Status & Catatan */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Status Pesanan:
-                  </label>
-                  <select
-                    value={formStatus}
-                    onChange={(e) => setFormStatus(e.target.value as IGLiveOrderStatus)}
-                    className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-bold"
-                  >
-                    <option value="siap_diproses">Siap Diproses</option>
-                    <option value="diproses">Sedang Dipacking</option>
-                    <option value="dikirim">Telah Dikirim</option>
-                    <option value="menunggu_pembayaran">Menunggu Pembayaran</option>
-                    <option value="selesai">Selesai</option>
-                    <option value="batal">Dibatalkan</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Catatan Pesanan:
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Catatan dari pembeli / live..."
-                    value={formCatatan}
-                    onChange={(e) => setFormCatatan(e.target.value)}
-                    className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                  />
-                </div>
-              </div>
-
-              {/* Rincian Produk (Item List) */}
-              <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
-                <div className="flex justify-between items-center mb-2">
-                  <span className="text-xs font-bold text-slate-800 dark:text-white uppercase tracking-wider">
-                    Daftar Produk Pesanan (Auto Master SKU Lookup)
-                  </span>
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Proses Batch &amp; Picking</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handlePrintLabelA6(selectedOrdersList)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak Label A6</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sorted = [...selectedOrdersList].sort(
+                      (a, b) =>
+                        (a.daily_seq_no || seqEstimateMap.get(a.id) || 0) -
+                        (b.daily_seq_no || seqEstimateMap.get(b.id) || 0)
+                    );
+                    const dateStr = sorted[0]?.daily_seq_date || defaultSeqDate.todayStr;
+                    const planned: IGLivePlannedOrderWithSeq[] = sorted.map((o, idx) => ({
+                      order: o,
+                      seqNo: o.daily_seq_no || seqEstimateMap.get(o.id) || idx + 1,
+                      seqDate: o.daily_seq_date || dateStr,
+                      courierGroup: classifyIgLiveCourierGroup(o),
+                    }));
+                    handlePrintChecklistA4(planned, dateStr);
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Ceklis Admin A4</span>
+                </button>
+                {selectedOrdersList.some((o) => o.status === 'diproses' || o.status === 'dikirim') && (
                   <button
                     type="button"
                     onClick={() => {
-                      setFormItems([
-                        ...formItems,
-                        { sku: '', nama_produk: '', size: '-', qty: 1, lokasi: '-', harga: 0 },
-                      ]);
+                      const targets = selectedOrdersList.filter(
+                        (o) => o.status === 'diproses' || o.status === 'dikirim'
+                      );
+                      const idSet = new Set(targets.map((t) => t.id));
+                      const updated = orders.map((o) =>
+                        idSet.has(o.id)
+                          ? { ...o, status: 'selesai' as IGLiveOrderStatus, updated_at: new Date().toISOString() }
+                          : o
+                      );
+                      saveAndSetOrders(updated);
+                      targets.forEach((t) => {
+                        if (gasUrl) postUpdateStatusToGas(gasUrl, t.no_pesanan || t.id, 'Selesai').catch(() => {});
+                      });
+                      setSelectedOrderIds(new Set());
+                      onShowToast(`${targets.length} pesanan ditandai Selesai.`, 'success');
                     }}
-                    className="text-xs font-bold text-pink-600 hover:text-pink-700 flex items-center gap-1 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 hover:bg-emerald-50 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5" /> Tambah Item
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Tandai Selesai</span>
                   </button>
-                </div>
-
-                <div className="space-y-2">
-                  {formItems.map((it, idx) => (
-                    <div
-                      key={idx}
-                      className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 grid grid-cols-12 gap-2 items-center"
-                    >
-                      <div className="col-span-4">
-                        <label className="text-[10px] text-slate-500 font-bold block mb-0.5">
-                          SKU Produk:
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="Ketik SKU..."
-                          value={it.sku}
-                          onChange={(e) => handleItemSkuChange(idx, e.target.value)}
-                          className="w-full p-1.5 text-xs font-mono font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded"
-                        />
-                      </div>
-                      <div className="col-span-4">
-                        <label className="text-[10px] text-slate-500 font-bold block mb-0.5">
-                          Nama Produk Master:
-                        </label>
-                        <input
-                          type="text"
-                          value={it.nama_produk}
-                          onChange={(e) => {
-                            const updated = [...formItems];
-                            updated[idx].nama_produk = e.target.value;
-                            setFormItems(updated);
-                          }}
-                          className="w-full p-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded"
-                        />
-                      </div>
-                      <div className="col-span-2">
-                        <label className="text-[10px] text-slate-500 font-bold block mb-0.5">
-                          Size & Lokasi:
-                        </label>
-                        <div className="text-[11px] font-bold text-slate-800 dark:text-slate-200">
-                          {it.size} | {it.lokasi}
-                        </div>
-                      </div>
-                      <div className="col-span-1">
-                        <label className="text-[10px] text-slate-500 font-bold block mb-0.5">
-                          Qty:
-                        </label>
-                        <NumberInput
-                          min={1}
-                          value={it.qty}
-                          selectOnFocus
-                          onValueChange={(val) => {
-                            const updated = [...formItems];
-                            updated[idx].qty = Math.max(1, val);
-                            setFormItems(updated);
-                          }}
-                          className="w-full p-1.5 text-xs text-center font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded"
-                        />
-                      </div>
-                      <div className="col-span-1 text-center">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFormItems(formItems.filter((_, i) => i !== idx));
-                          }}
-                          className="p-1 text-rose-500 hover:text-rose-700 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                )}
               </div>
             </div>
+          )}
 
-            <div className="mt-5 flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setIsAddEditModalOpen(false)}
-                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveOrder}
-                className="px-4 py-2 text-xs font-bold bg-pink-600 hover:bg-pink-700 text-white rounded-xl shadow-xs cursor-pointer"
-              >
-                {editingOrder ? 'Simpan Perubahan' : 'Buat Pesanan'}
-              </button>
+          {/* 4. 2-Mode Views (Tabel 12-Kolom Desktop + Mobile Compact List | Kartu) */}
+          <IGLiveOrderViews
+            viewMode={viewMode}
+            filteredOrders={filteredOrders}
+            totalOrdersCount={orders.length}
+            stageTab={stageTab}
+            searchTerm={searchQuery}
+            sortBy={sortBy}
+            onChangeSortBy={setSortBy}
+            onShowAllStages={() => {
+              setStageTab('semua');
+              resetAllFilters();
+            }}
+            selectedOrderIds={selectedOrderIds}
+            isAllFilteredSelected={isAllFilteredSelected}
+            isSomeFilteredSelected={isSomeFilteredSelected}
+            onToggleSelectAllFiltered={handleToggleSelectAllFiltered}
+            onToggleSelectOrder={handleToggleSelectOrder}
+            productCatalog={productCatalog}
+            copiedResiOrderId={copiedResiOrderId}
+            onCopyResi={handleCopyResi}
+            seqEstimateMap={seqEstimateMap}
+            stockMap={stockMap}
+            pickingProgress={pickingProgress}
+            getCourierKey={getCourierKey}
+            onUpdateCourier={handleUpdateCourier}
+            onOpenDetail={(order) => setDetailOrder(order)}
+            onOpenActionSheet={(order) => setActionSheetOrder(order)}
+            onProcessSingleOrderBatch={(order) => setProcessBatchOrders([order])}
+            onPrintSingleLabelA6={(order) => handlePrintLabelA6([order])}
+            onOpenInputResi={handleOpenInputResi}
+            onMarkOrderSelesai={(order) => handleUpdateStatus(order.id, 'selesai')}
+          />
+        </div>
+
+        {/* ========================================================================= */}
+        {/* MODALS & SHEETS SECTION */}
+        {/* ========================================================================= */}
+
+        {/* Mobile Slide-Up Bottom Sheet Filter */}
+        {isMobileFilterOpen && (
+          <div
+            className="fixed inset-0 z-50 md:hidden flex items-end bg-black/50 backdrop-blur-2xs"
+            onClick={() => setIsMobileFilterOpen(false)}
+          >
+            <div
+              className="w-full bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 p-4 pb-6 max-h-[82vh] overflow-y-auto space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto" />
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-indigo-600" />
+                  Filter Pesanan IG Live
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileFilterOpen(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {renderAdvancedFilterControls()}
+              <div className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetAllFilters();
+                    setIsMobileFilterOpen(false);
+                  }}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300"
+                >
+                  Reset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileFilterOpen(false)}
+                  className="flex-1 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold"
+                >
+                  Terapkan ({filteredOrders.length})
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* 3. Modal Batal Pesanan */}
-      {isCancelModalOpen && orderToCancel && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs">
-          <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl">
-            <h3 className="text-base font-bold text-rose-600 dark:text-rose-400 flex items-center gap-2 mb-2">
-              <XCircle className="w-5 h-5" />
-              Batalkan Pesanan {orderToCancel.no_pesanan}
-            </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mb-3">
-              Masukkan alasan pembatalan pesanan untuk customer <strong>{orderToCancel.nama_pembeli}</strong> ({orderToCancel.username_ig}).
-            </p>
-            <textarea
-              rows={3}
-              placeholder="Contoh: Pembeli ganti pikiran / transfer tidak masuk / salah size..."
-              value={cancelReason}
-              onChange={(e) => setCancelReason(e.target.value)}
-              className="w-full p-2.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
-            />
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setIsCancelModalOpen(false)}
-                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
-              >
-                Kembali
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmCancel}
-                className="px-4 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-xl shadow-xs cursor-pointer"
-              >
-                Konfirmasi Batal
-              </button>
+        {/* Modal Proses Batch, Kunci #Urut & Kirim Tugas Picking */}
+        {processBatchOrders && (
+          <IgLiveProcessBatchModal
+            selectedOrders={processBatchOrders}
+            allOrders={orders}
+            stockMap={stockMap}
+            productCatalog={productCatalog}
+            actor={actorName}
+            gasUrl={gasUrl}
+            onClose={() => setProcessBatchOrders(null)}
+            onPrintChecklist={handlePrintChecklistA4}
+            onPrintPickingSj={handlePrintPickingSjA4}
+            onCommitted={(updatedOrders) => {
+              setOrders(updatedOrders);
+              setSelectedOrderIds(new Set());
+              setProcessBatchOrders(null);
+              setStageTab('diproses');
+              refreshLiveStockAndPicking(true);
+            }}
+            onShowToast={onShowToast}
+          />
+        )}
+
+        {/* Modal Cetak Ulang Multi-Batch A4 (Ceklis Admin & SJ Picking ber-QR #OUT) */}
+        {reprintModalMode && (
+          <IgLiveReprintBatchModal
+            mode={reprintModalMode}
+            orders={orders}
+            onClose={() => setReprintModalMode(null)}
+            onConfirmPrint={handleReprintFromModal}
+          />
+        )}
+
+        {/* Modal Detail Pesanan IG Live */}
+        {detailOrder && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs overflow-y-auto"
+            onClick={() => setDetailOrder(null)}
+          >
+            <div
+              className="bg-white dark:bg-slate-900 w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden my-6"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-800/40">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {detailOrder.daily_seq_no && (
+                      <span className="px-2 py-0.5 rounded-md bg-indigo-600 text-white font-mono font-black text-xs">
+                        #{detailOrder.daily_seq_no}
+                      </span>
+                    )}
+                    <h3 className="text-sm font-black font-mono text-slate-900 dark:text-white truncate">
+                      {detailOrder.no_pesanan}
+                    </h3>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                        getIgLiveStatusMeta(detailOrder.status).badgeClass
+                      }`}
+                    >
+                      {getIgLiveStatusMeta(detailOrder.status).label}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    {detailOrder.username_ig} &bull; {detailOrder.tanggal || detailOrder.created_at || '-'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailOrder(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-1">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      Penerima &amp; Alamat
+                    </div>
+                    <div className="font-bold text-slate-900 dark:text-white">{detailOrder.nama_pembeli}</div>
+                    {detailOrder.no_telp && (
+                      <div className="font-mono text-slate-600 dark:text-slate-300">{detailOrder.no_telp}</div>
+                    )}
+                    <div className="text-slate-600 dark:text-slate-300 leading-snug">
+                      {detailOrder.alamat_lengkap || '-'}
+                      {detailOrder.kota_kabupaten ? `, ${detailOrder.kota_kabupaten}` : ''}
+                    </div>
+                    {detailOrder.catatan && (
+                      <div className="pt-1.5 mt-1.5 border-t border-slate-200 dark:border-slate-700 text-amber-800 dark:text-amber-300 font-semibold">
+                        Catatan: {detailOrder.catatan}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      Pengiriman &amp; Batch Picking
+                    </div>
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      {detailOrder.ekspedisi} {detailOrder.layanan}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-500">Resi:</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                        {detailOrder.no_resi && detailOrder.no_resi !== '-' ? detailOrder.no_resi : 'Belum ada'}
+                      </span>
+                    </div>
+                    {detailOrder.batch_id && (
+                      <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                        Batch: <b>{detailOrder.batch_id}</b>
+                      </div>
+                    )}
+                    {detailOrder.picking_invoice && (
+                      <div className="text-[11px] font-mono text-indigo-700 dark:text-indigo-300">
+                        SJ Picking: <b>{detailOrder.picking_invoice}</b>
+                      </div>
+                    )}
+                    {detailOrder.alasan_batal && (
+                      <div className="text-[11px] text-rose-700 dark:text-rose-300 font-semibold">
+                        Alasan Batal: {detailOrder.alasan_batal}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Items List */}
+                <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 dark:bg-slate-800 text-[10px] uppercase font-bold text-slate-500 border-b border-slate-200 dark:border-slate-700">
+                        <th className="p-2.5">SKU</th>
+                        <th className="p-2.5">Produk &amp; Size</th>
+                        <th className="p-2.5 text-center">Qty</th>
+                        {!isIgLiveFinishedOrCancelled(detailOrder) && <th className="p-2.5">Lokasi Rak</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {(detailOrder.items || []).map((it, idx) => {
+                        const cleanSku = (it.sku || '').trim().toUpperCase();
+                        const master = lookupProductBySku(cleanSku, productCatalog, it.nama_produk, it.size);
+                        const avail = stockMap.get(cleanSku);
+                        return (
+                          <tr key={idx}>
+                            <td className="p-2.5 font-mono font-bold text-slate-900 dark:text-white">
+                              {cleanSku || '-'}
+                            </td>
+                            <td className="p-2.5">
+                              <div className="font-semibold text-slate-800 dark:text-slate-100">
+                                {master.found ? master.nama_produk : it.nama_produk || '-'}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                Size: {master.found ? master.size || '-' : it.size || '-'}
+                              </div>
+                            </td>
+                            <td className="p-2.5 text-center font-mono font-black text-slate-900 dark:text-white">
+                              {it.qty || 1}
+                            </td>
+                            {!isIgLiveFinishedOrCancelled(detailOrder) && (
+                              <td className="p-2.5 font-mono text-[11px]">
+                                {avail && avail.locations.length > 0 ? (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-bold">
+                                    <MapPin className="w-3 h-3" />
+                                    {avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-500">{it.lokasi || '-'}</span>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap justify-end gap-2 bg-slate-50/70 dark:bg-slate-800/40">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ord = detailOrder;
+                    setDetailOrder(null);
+                    handlePrintLabelA6([ord]);
+                  }}
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak Label A6</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ord = detailOrder;
+                    setDetailOrder(null);
+                    handleOpenEditModal(ord);
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Edit2 className="w-3.5 h-3.5" />
+                  <span>Edit Pesanan</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* 4. Modal Hapus Pesanan */}
-      {isDeleteModalOpen && orderToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs">
-          <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl">
-            <h3 className="text-base font-bold text-rose-600 dark:text-rose-400 flex items-center gap-2 mb-2">
-              <Trash2 className="w-5 h-5" />
-              Hapus Pesanan Permanen
-            </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mb-4 leading-relaxed">
-              Apakah Anda yakin ingin menghapus pesanan <strong>{orderToDelete.no_pesanan}</strong> ({orderToDelete.nama_pembeli}) secara permanen dari sistem?
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setIsDeleteModalOpen(false)}
-                className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDelete}
-                className="px-4 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-xl shadow-xs cursor-pointer"
-              >
-                Hapus Sekarang
-              </button>
+        {/* Grouped Action Sheet Modal (⋯) */}
+        {actionSheetOrder && (
+          <div
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-2xs p-0 sm:p-4"
+            onClick={() => setActionSheetOrder(null)}
+          >
+            <div
+              className="w-full sm:max-w-sm bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                <div className="min-w-0">
+                  <div className="font-mono font-black text-xs text-slate-900 dark:text-white truncate">
+                    {actionSheetOrder.no_pesanan}
+                  </div>
+                  <div className="text-[11px] text-slate-500 truncate">
+                    {actionSheetOrder.nama_pembeli} ({actionSheetOrder.username_ig})
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActionSheetOrder(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-2 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const o = actionSheetOrder;
+                    setActionSheetOrder(null);
+                    setDetailOrder(o);
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Eye className="w-4 h-4 text-slate-500" />
+                  <span>Lihat Detail Lengkap</span>
+                </button>
+
+                {(actionSheetOrder.status === 'siap_diproses' ||
+                  actionSheetOrder.status === 'menunggu_pembayaran') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const o = actionSheetOrder;
+                      setActionSheetOrder(null);
+                      setProcessBatchOrders([o]);
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl text-left text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Send className="w-4 h-4 text-indigo-600" />
+                    <span>Proses Batch &amp; Kunci #Urut</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const o = actionSheetOrder;
+                    setActionSheetOrder(null);
+                    handlePrintLabelA6([o]);
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Printer className="w-4 h-4 text-slate-500" />
+                  <span>Cetak Label Thermal A6</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const o = actionSheetOrder;
+                    setActionSheetOrder(null);
+                    handleOpenInputResi(o);
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Truck className="w-4 h-4 text-slate-500" />
+                  <span>Input / Ubah No. Resi</span>
+                </button>
+
+                {actionSheetOrder.status !== 'selesai' && actionSheetOrder.status !== 'batal' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const o = actionSheetOrder;
+                      setActionSheetOrder(null);
+                      handleUpdateStatus(o.id, 'selesai');
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl text-left text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>Tandai Selesai</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const o = actionSheetOrder;
+                    setActionSheetOrder(null);
+                    handleOpenEditModal(o);
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Edit2 className="w-4 h-4 text-slate-500" />
+                  <span>Edit Pesanan</span>
+                </button>
+
+                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+
+                {actionSheetOrder.status !== 'batal' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const o = actionSheetOrder;
+                      setActionSheetOrder(null);
+                      setOrderToCancel(o);
+                      setCancelReason('');
+                      setIsCancelModalOpen(true);
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl text-left text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <XCircle className="w-4 h-4 text-amber-600" />
+                    <span>Batalkan Pesanan</span>
+                  </button>
+                )}
+
+                {userIsAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const o = actionSheetOrder;
+                      setActionSheetOrder(null);
+                      setOrderToDelete(o);
+                      setIsDeleteModalOpen(true);
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl text-left text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4 text-rose-600" />
+                    <span>Hapus Permanen</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* 5. Modal Bulk Update Resi */}
-      <BulkUpdateResiIgLiveModal
-        isOpen={isBulkUpdateResiModalOpen}
-        onClose={() => setIsBulkUpdateResiModalOpen(false)}
-        orders={orders}
-        onSaveBatch={handleBulkUpdateResiSuccess}
-        onShowToast={onShowToast}
-      />
+        {/* Modal Input / Update No. Resi */}
+        {resiModalOrder && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs"
+            onClick={() => setResiModalOrder(null)}
+          >
+            <div
+              className="bg-white dark:bg-slate-900 w-full max-w-md rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-indigo-600" />
+                  Input No. Resi — {resiModalOrder.no_pesanan}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setResiModalOrder(null)}
+                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-400">
+                Penerima: <b>{resiModalOrder.nama_pembeli}</b> ({resiModalOrder.ekspedisi}{' '}
+                {resiModalOrder.layanan})
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Nomor Resi Pengiriman
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={resiModalValue}
+                  onChange={(e) => setResiModalValue(e.target.value.toUpperCase())}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleSaveResiModal();
+                  }}
+                  placeholder="Scan atau ketik nomor resi..."
+                  className="w-full px-3 py-2.5 text-sm font-mono font-bold rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white uppercase"
+                />
+              </div>
+              {(resiModalOrder.status === 'siap_diproses' || resiModalOrder.status === 'diproses') && (
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={resiModalMarkDikirim}
+                    onChange={(e) => setResiModalMarkDikirim(e.target.checked)}
+                    className="w-4 h-4 rounded accent-indigo-600"
+                  />
+                  <span>Otomatis ubah status menjadi Terkirim setelah resi disimpan</span>
+                </label>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setResiModalOrder(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={isSavingResi}
+                  onClick={handleSaveResiModal}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                >
+                  {isSavingResi ? 'Menyimpan...' : 'Simpan Resi'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
-      {/* 6. Modal Import Pesanan dari GSheet */}
-      <ImportPesananIgLiveModal
-        isOpen={isImportModalOpen}
-        onClose={() => setIsImportModalOpen(false)}
-        onSaveBatch={handleImportOrders}
-        onShowToast={onShowToast}
-      />
+        {/* Modal Tambah / Edit Pesanan */}
+        {isAddEditModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs overflow-y-auto">
+            <div className="bg-white dark:bg-slate-900 w-full max-w-2xl rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl my-6">
+              <div className="flex justify-between items-center mb-4 pb-2 border-b border-slate-100 dark:border-slate-800">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <ShoppingBag className="w-5 h-5 text-indigo-600" />
+                  {editingOrder ? 'Edit Pesanan IG Live' : 'Tambah Pesanan IG Live'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setIsAddEditModalOpen(false)}
+                  className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
 
+              <div className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      No. Pesanan
+                    </label>
+                    <input
+                      type="text"
+                      value={formNoPesanan}
+                      onChange={(e) => setFormNoPesanan(e.target.value)}
+                      className="w-full p-2 text-xs font-mono font-bold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Username Instagram
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="@username"
+                      value={formUsernameIg}
+                      onChange={(e) => setFormUsernameIg(e.target.value)}
+                      className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-semibold"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Nama Penerima
+                    </label>
+                    <input
+                      type="text"
+                      value={formNamaPembeli}
+                      onChange={(e) => setFormNamaPembeli(e.target.value)}
+                      className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      No. WhatsApp / Telp
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="08xxxxxxxxxx"
+                      value={formNoTelp}
+                      onChange={(e) => setFormNoTelp(e.target.value)}
+                      className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Alamat Lengkap Pengiriman
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={formAlamat}
+                      onChange={(e) => setFormAlamat(e.target.value)}
+                      className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Kota / Kabupaten
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Kota..."
+                      value={formKota}
+                      onChange={(e) => setFormKota(e.target.value)}
+                      className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Ekspedisi
+                    </label>
+                    <select
+                      value={formEkspedisi}
+                      onChange={(e) => setFormEkspedisi(e.target.value)}
+                      className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-bold"
+                    >
+                      <option value="JNE">JNE</option>
+                      <option value="Instan">Instan (GoSend / Grab)</option>
+                      <option value="Sameday">Sameday</option>
+                      <option value="J&T Express">J&amp;T Express</option>
+                      <option value="SiCepat">SiCepat</option>
+                      <option value="SPX Express">SPX Express</option>
+                      <option value="Lainnya">Lainnya</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Layanan
+                    </label>
+                    <input
+                      type="text"
+                      value={formLayanan}
+                      onChange={(e) => setFormLayanan(e.target.value)}
+                      className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    />
+                    <div className="flex gap-1 mt-1">
+                      {['REG', 'YES', 'Instant', 'Sameday'].map((lay) => (
+                        <button
+                          key={lay}
+                          type="button"
+                          onClick={() => {
+                            setFormLayanan(lay);
+                            if (lay === 'Instant') setFormEkspedisi('Instan');
+                            if (lay === 'Sameday') setFormEkspedisi('Sameday');
+                            if (lay === 'YES' || lay === 'REG') setFormEkspedisi('JNE');
+                          }}
+                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded border transition-colors cursor-pointer ${
+                            formLayanan === lay
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-200'
+                          }`}
+                        >
+                          {lay}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      No. Resi
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Resi kurir..."
+                      value={formNoResi}
+                      onChange={(e) => setFormNoResi(e.target.value)}
+                      className="w-full p-2 text-xs font-mono font-bold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Status Pesanan
+                    </label>
+                    <select
+                      value={formStatus}
+                      onChange={(e) => setFormStatus(e.target.value as IGLiveOrderStatus)}
+                      className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-bold"
+                    >
+                      <option value="siap_diproses">Siap Diproses</option>
+                      <option value="diproses">Sedang Diproses</option>
+                      <option value="dikirim">Terkirim</option>
+                      <option value="menunggu_pembayaran">Belum Bayar</option>
+                      <option value="selesai">Selesai</option>
+                      <option value="batal">Batal</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Catatan Pesanan
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Catatan pembeli..."
+                      value={formCatatan}
+                      onChange={(e) => setFormCatatan(e.target.value)}
+                      className="w-full p-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="text-xs font-bold text-slate-800 dark:text-white uppercase tracking-wider">
+                      Daftar Produk (Master SKU)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormItems([
+                          ...formItems,
+                          { sku: '', nama_produk: '', size: '-', qty: 1, lokasi: '-', harga: 0 },
+                        ])
+                      }
+                      className="text-xs font-bold text-indigo-600 hover:text-indigo-700 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Tambah Item
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {formItems.map((it, idx) => (
+                      <div
+                        key={idx}
+                        className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 grid grid-cols-12 gap-2 items-center"
+                      >
+                        <div className="col-span-4">
+                          <label className="text-[10px] text-slate-500 font-bold block mb-0.5">SKU</label>
+                          <input
+                            type="text"
+                            placeholder="Ketik SKU..."
+                            value={it.sku}
+                            onChange={(e) => handleItemSkuChange(idx, e.target.value)}
+                            className="w-full p-1.5 text-xs font-mono font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded"
+                          />
+                        </div>
+                        <div className="col-span-4">
+                          <label className="text-[10px] text-slate-500 font-bold block mb-0.5">
+                            Nama Produk Master
+                          </label>
+                          <input
+                            type="text"
+                            value={it.nama_produk}
+                            onChange={(e) => {
+                              const updated = [...formItems];
+                              updated[idx].nama_produk = e.target.value;
+                              setFormItems(updated);
+                            }}
+                            className="w-full p-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded"
+                          />
+                        </div>
+                        <div className="col-span-2">
+                          <label className="text-[10px] text-slate-500 font-bold block mb-0.5">
+                            Size &amp; Rak
+                          </label>
+                          <div className="text-[11px] font-bold text-slate-800 dark:text-slate-200">
+                            {it.size} | {it.lokasi}
+                          </div>
+                        </div>
+                        <div className="col-span-1">
+                          <label className="text-[10px] text-slate-500 font-bold block mb-0.5">Qty</label>
+                          <NumberInput
+                            min={1}
+                            value={it.qty}
+                            selectOnFocus
+                            onValueChange={(val) => {
+                              const updated = [...formItems];
+                              updated[idx].qty = Math.max(1, val);
+                              setFormItems(updated);
+                            }}
+                            className="w-full p-1.5 text-xs text-center font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded"
+                          />
+                        </div>
+                        <div className="col-span-1 text-center">
+                          <button
+                            type="button"
+                            onClick={() => setFormItems(formItems.filter((_, i) => i !== idx))}
+                            className="p-1 text-rose-500 hover:text-rose-700 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-5 flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsAddEditModalOpen(false)}
+                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveOrder}
+                  className="px-4 py-2 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-xs cursor-pointer"
+                >
+                  {editingOrder ? 'Simpan Perubahan' : 'Buat Pesanan'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Batal Pesanan */}
+        {isCancelModalOpen && orderToCancel && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs">
+            <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl">
+              <h3 className="text-base font-bold text-rose-600 dark:text-rose-400 flex items-center gap-2 mb-2">
+                <XCircle className="w-5 h-5" />
+                Batalkan Pesanan {orderToCancel.no_pesanan}
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mb-3">
+                Masukkan alasan pembatalan pesanan untuk <strong>{orderToCancel.nama_pembeli}</strong> (
+                {orderToCancel.username_ig}).
+              </p>
+              <textarea
+                rows={3}
+                placeholder="Contoh: Pembeli membatalkan / transfer belum masuk / ganti size..."
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                className="w-full p-2.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+              />
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsCancelModalOpen(false)}
+                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
+                >
+                  Kembali
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmCancel}
+                  className="px-4 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-xl shadow-xs cursor-pointer"
+                >
+                  Konfirmasi Batal
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Hapus Permanen */}
+        {isDeleteModalOpen && orderToDelete && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-2xs">
+            <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-2xl">
+              <h3 className="text-base font-bold text-rose-600 dark:text-rose-400 flex items-center gap-2 mb-2">
+                <Trash2 className="w-5 h-5" />
+                Hapus Pesanan Permanen
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mb-4 leading-relaxed">
+                Hapus pesanan <strong>{orderToDelete.no_pesanan}</strong> ({orderToDelete.nama_pembeli}) secara
+                permanen dari sistem?
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsDeleteModalOpen(false)}
+                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDelete}
+                  className="px-4 py-2 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-xl shadow-xs cursor-pointer"
+                >
+                  Hapus Sekarang
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Bulk Update Resi */}
+        <BulkUpdateResiIgLiveModal
+          isOpen={isBulkUpdateResiModalOpen}
+          onClose={() => setIsBulkUpdateResiModalOpen(false)}
+          orders={orders}
+          onSaveBatch={handleBulkUpdateResiSuccess}
+          onShowToast={onShowToast}
+        />
+
+        {/* Modal Import Pesanan dari Sheet */}
+        <ImportPesananIgLiveModal
+          isOpen={isImportModalOpen}
+          onClose={() => setIsImportModalOpen(false)}
+          onSaveBatch={handleImportOrders}
+          onShowToast={onShowToast}
+        />
       </div>
 
-      {/* Floating Print Bar (Memudahkan pemicu ulang di HP / menutup mode cetak) */}
-      {printMode && printOrders.length > 0 && (
+      {/* Floating Print Bar (Mobile-friendly trigger & dismiss) */}
+      {printPayload && (
         <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 z-50 bg-slate-900 text-white p-3.5 rounded-2xl shadow-2xl flex items-center justify-between gap-3 border border-slate-700 print:hidden">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="p-2 rounded-xl bg-pink-600 text-white shrink-0">
+            <div className="p-2 rounded-xl bg-indigo-600 text-white shrink-0">
               <Printer className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <div className="text-xs font-bold truncate">
-                {printMode === 'labelA6'
-                  ? `Siap Cetak Label A6 IG Live (${printOrders.length} Paket)`
-                  : `Siap Cetak Picking List IG Live (${printOrders.length} Pesanan)`}
+                {printPayload.mode === 'labelA6'
+                  ? `Siap Cetak Label A6 IG Live (${printPayload.orders.length} Paket)`
+                  : printPayload.mode === 'checklistA4'
+                  ? `Siap Cetak Lembar Ceklis Admin A4 (${printPayload.plannedOrders?.length || printPayload.orders.length} Pesanan)`
+                  : `Siap Cetak SJ Picking A4 ber-QR #OUT (${printPayload.blocks?.length || 1} Kurir)`}
               </div>
               <div className="text-[10px] text-slate-300 truncate">
-                Tekan Cetak jika dialog belum muncul di layar / HP
+                Tekan Cetak jika dialog belum muncul otomatis
               </div>
             </div>
           </div>
@@ -2246,17 +2664,14 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
             <button
               type="button"
               onClick={() => window.print()}
-              className="px-3.5 py-1.5 bg-pink-600 hover:bg-pink-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Cetak</span>
             </button>
             <button
               type="button"
-              onClick={() => {
-                setPrintMode(null);
-                setPrintOrders([]);
-              }}
+              onClick={() => setPrintPayload(null)}
               className="p-1.5 text-slate-400 hover:text-white rounded-xl cursor-pointer"
               title="Tutup mode cetak"
             >
@@ -2267,9 +2682,9 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       )}
 
       {/* ========================================================================= */}
-      {/* PRINT AREA (Hidden in Screen, Visible in @media print) */}
+      {/* PRINT AREA (Hidden on Screen, Visible in @media print) */}
       {/* ========================================================================= */}
-      {printMode && printOrders.length > 0 && (
+      {printPayload && (
         <style>{`
           @media print {
             html, body {
@@ -2317,20 +2732,20 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
               overflow: hidden !important;
             }
             @page {
-              size: ${printMode === 'labelA6' ? '100mm 150mm' : 'A4 portrait'};
-              margin: ${printMode === 'labelA6' ? '0mm' : '4mm 6mm'};
+              size: ${printPayload.mode === 'labelA6' ? '100mm 150mm' : 'A4 portrait'};
+              margin: ${printPayload.mode === 'labelA6' ? '0mm' : '4mm 6mm'};
             }
           }
         `}</style>
       )}
 
-      {/* A. Print Label Pengiriman Thermal A6 (Standar Chocochips 100mm x 150mm) */}
-      {printMode === 'labelA6' && (
+      {/* A. Print Label Pengiriman Thermal A6 (100mm x 150mm) */}
+      {printPayload?.mode === 'labelA6' && (
         <div id="iglive-print-area" className="hidden print:block bg-white w-full text-black p-0 m-0">
-          {printOrders.map((order, oIdx) => {
+          {printPayload.orders.map((order, oIdx) => {
             const storeBrand = getFormalStoreBrandName('Store IG Live');
             const qrKey = order.no_pesanan || order.id;
-            const qrDataUrl = printQrMap[qrKey] || '';
+            const qrDataUrl = printPayload.qrMap[qrKey] || '';
             const totalQty = (order.items || []).reduce((acc, it) => acc + (Number(it.qty) || 1), 0);
             const courierLabel = [order.ekspedisi, order.layanan].filter(Boolean).join(' ') || 'JNE REG';
 
@@ -2339,18 +2754,17 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                 key={order.id || oIdx}
                 className="page-break w-full h-[148mm] max-h-[148mm] box-border bg-white relative flex flex-col justify-between overflow-hidden"
                 style={{
-                  pageBreakAfter: oIdx < printOrders.length - 1 ? 'always' : 'auto',
-                  breakAfter: oIdx < printOrders.length - 1 ? 'page' : 'auto',
+                  pageBreakAfter: oIdx < printPayload.orders.length - 1 ? 'always' : 'auto',
+                  breakAfter: oIdx < printPayload.orders.length - 1 ? 'page' : 'auto',
                   pageBreakInside: 'avoid',
                   breakInside: 'avoid',
                 }}
               >
                 <div className="w-full h-full border-[2px] border-black flex flex-col bg-white box-border text-black overflow-hidden">
-                  {/* TOP FIXED AREA */}
                   <div className="flex flex-col shrink-0">
-                    {/* 1. Header Label (Standar Chocochips) */}
+                    {/* Header Label */}
                     <div className="border-b-[2px] border-black px-3 py-2 bg-gray-50 flex justify-between items-center break-inside-avoid">
-                      <div className="text-xl font-black tracking-widest uppercase leading-none text-black flex items-center">
+                      <div className="text-xl font-black tracking-widest uppercase leading-none text-black flex items-center gap-2">
                         <img
                           src="/logo.svg"
                           alt="CHOCOCHIPS"
@@ -2358,17 +2772,20 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                           className="h-7 object-contain block"
                           onError={(e) => (e.currentTarget.style.display = 'none')}
                         />
+                        {order.daily_seq_no && (
+                          <span className="border-[2px] border-black px-1.5 py-0.5 text-sm font-mono font-black">
+                            #{order.daily_seq_no}
+                          </span>
+                        )}
                       </div>
                       <div className="text-lg font-black tracking-wider uppercase leading-none text-black">
                         {courierLabel}
                       </div>
                     </div>
 
-                    {/* 2. Sender / Receiver + QR Code block */}
+                    {/* Penerima & Pengirim + QR */}
                     <div className="flex border-b-[2px] border-black bg-white break-inside-avoid">
-                      {/* Main Left Column (Penerima & Pengirim Stacked) */}
                       <div className="flex-1 flex flex-col border-r-[2px] border-black min-w-0">
-                        {/* PENERIMA (Top, Gets Maximum Space) */}
                         <div className="p-3 border-b-[2px] border-black flex-1">
                           <div className="text-[11px] font-black uppercase text-gray-600 mb-1">
                             Kepada / Penerima:
@@ -2399,7 +2816,6 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                           )}
                         </div>
 
-                        {/* PENGIRIM (Bottom) */}
                         <div className="p-2.5 flex items-center justify-between gap-2 shrink-0 bg-white">
                           <div className="flex-1">
                             <div className="text-[9px] font-black uppercase text-gray-600 mb-0.5">
@@ -2422,39 +2838,34 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                         </div>
                       </div>
 
-                      {/* QR Code and ID */}
                       <div className="w-[110px] p-2 flex flex-col items-center justify-center shrink-0">
-                        {qrDataUrl ? (
+                        {qrDataUrl && (
                           <img
                             src={qrDataUrl}
                             alt="QR Code"
                             className="w-[75px] h-[75px] block object-contain mb-1.5"
                           />
-                        ) : (
-                          <div className="mb-1.5">
-                            <QRCodeDisplay text={order.no_pesanan} />
-                          </div>
                         )}
-                        <div className="text-[10px] font-black text-center break-all mb-0.5 text-black leading-tight">
-                          ID: {order.no_pesanan}
+                        <div className="text-[10px] font-black text-center break-all mb-0.5 text-black leading-tight font-mono">
+                          {order.no_pesanan}
                         </div>
                         {order.no_resi && order.no_resi !== '-' && (
-                          <div className="text-[9px] font-bold text-center break-all text-neutral-600 leading-tight mt-0.5">
+                          <div className="text-[9px] font-bold text-center break-all text-neutral-600 leading-tight mt-0.5 font-mono">
                             Resi: {order.no_resi}
                           </div>
                         )}
                       </div>
                     </div>
 
-                    {/* 3. Warning Box */}
+                    {/* Warning Box */}
                     <div className="border-b-[2px] border-black py-1.5 px-2 bg-gray-100 flex items-center justify-center text-center break-inside-avoid">
                       <div className="text-[8.5px] font-black text-black tracking-wide uppercase leading-tight">
-                        ⚠️ PERHATIAN: JANGAN DITERIMA JIKA KONDISI PAKET RUSAK ATAU SEGEL TERBUKA &bull; MOHON DOKUMENTASIKAN PENERIMAAN DAN UNBOXING PAKET UNTUK KLAIM KOMPLAIN PAKET YANG DITERIMA
+                        PERHATIAN: JANGAN DITERIMA JIKA KONDISI PAKET RUSAK ATAU SEGEL TERBUKA &bull; MOHON DOKUMENTASIKAN UNBOXING PAKET UNTUK KLAIM KOMPLAIN
                       </div>
                     </div>
                   </div>
 
-                  {/* BOTTOM DYNAMIC AREA: Table for IG Live Items */}
+                  {/* Items Table */}
                   <div className="p-3 bg-white flex-1 flex flex-col">
                     <div className="text-[12px] font-black uppercase text-gray-600 border-b border-black pb-1 mb-1.5">
                       ISI PRODUK PESANAN
@@ -2471,37 +2882,24 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                           </tr>
                         </thead>
                         <tbody>
-                          {(order.items || []).length > 0 ? (
-                            (order.items || []).map((it, itIdx) => {
-                              const lookup = lookupProductBySku(it.sku, productCatalog, it.nama_produk, it.size);
-                              const cleanName = lookup.nama_produk || it.nama_produk || '-';
-                              const size = (it.size && it.size !== '-' && it.size.toLowerCase() !== 'default')
-                                ? it.size
-                                : (lookup.size !== '-' ? lookup.size : '-');
-                              return (
-                                <tr key={itIdx} className="border-b border-dashed border-black">
-                                  <td className="py-1 align-top">{itIdx + 1}.</td>
-                                  <td className="py-1 align-top leading-snug line-clamp-2 pr-1">
-                                    {cleanName}
-                                  </td>
-                                  <td className="py-1 align-top">{size}</td>
-                                  <td className="py-1 align-top">{it.sku || ''}</td>
-                                  <td className="py-1 align-top text-center font-bold">
-                                    {it.qty || 1}
-                                  </td>
-                                </tr>
-                              );
-                            })
-                          ) : (
-                            <tr>
-                              <td
-                                colSpan={5}
-                                className="py-2 text-center border-b border-dashed border-black text-gray-500"
-                              >
-                                Tidak ada detail produk
-                              </td>
-                            </tr>
-                          )}
+                          {(order.items || []).map((it, itIdx) => {
+                            const lookup = lookupProductBySku(it.sku, productCatalog, it.nama_produk, it.size);
+                            const cleanName = lookup.found ? lookup.nama_produk : it.nama_produk || '-';
+                            const size = lookup.found
+                              ? lookup.size || '-'
+                              : it.size && it.size !== '-' && it.size.toLowerCase() !== 'default'
+                              ? it.size
+                              : '-';
+                            return (
+                              <tr key={itIdx} className="border-b border-dashed border-black">
+                                <td className="py-1 align-top">{itIdx + 1}.</td>
+                                <td className="py-1 align-top leading-snug line-clamp-2 pr-1">{cleanName}</td>
+                                <td className="py-1 align-top">{size}</td>
+                                <td className="py-1 align-top font-mono">{it.sku || ''}</td>
+                                <td className="py-1 align-top text-center font-bold">{it.qty || 1}</td>
+                              </tr>
+                            );
+                          })}
                           <tr>
                             <td colSpan={4} className="text-right py-1 pr-2 font-bold uppercase">
                               Total Item
@@ -2519,114 +2917,352 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
         </div>
       )}
 
-      {/* B. Print Picking List Massal (Shopee Tabular Style) */}
-      {printMode === 'pickingMassal' && (
-        <div id="iglive-print-area" className="hidden print:block bg-white w-full text-black p-4 max-w-[850px] mx-auto text-[9.5px]">
-          {/* Print Header */}
-          <div className="border-b-2 border-black pb-2 mb-3">
-            <div className="flex justify-between items-start">
-              <div>
-                <h1 className="text-base font-black tracking-tight uppercase">
-                  SURAT JALAN & PICKING LIST IG LIVE
-                </h1>
-                <div className="text-[10px] text-gray-700 mt-0.5">
-                  WMS Warehouse Management System • Format A4 Portrait
+      {/* B. Format A4 #1: Lembar Ceklis Admin & QC Packing IG Live */}
+      {printPayload?.mode === 'checklistA4' && (
+        <div id="iglive-print-area" className="hidden print:block bg-white w-full text-black p-2 max-w-[850px] mx-auto text-[9.5px]">
+          {(() => {
+            const plannedList = printPayload.plannedOrders || [];
+            const seqDateStr = printPayload.seqDate || defaultSeqDate.todayStr;
+            const todayStr = new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+            const totalOrders = plannedList.length;
+            const totalPcs = plannedList.reduce(
+              (acc, p) => acc + (p.order.items || []).reduce((s, it) => s + (Number(it.qty) || 1), 0),
+              0
+            );
+
+            const grouped = new Map<IGLiveCourierGroup, IGLivePlannedOrderWithSeq[]>();
+            for (const g of IGLIVE_COURIER_GROUP_ORDER) {
+              const subset = plannedList
+                .filter((p) => p.courierGroup === g)
+                .sort((a, b) => a.seqNo - b.seqNo);
+              if (subset.length > 0) grouped.set(g, subset);
+            }
+
+            return (
+              <>
+                <div className="border-b-2 border-black pb-2 mb-3 flex justify-between items-start">
+                  <div>
+                    <h1 className="text-base font-black tracking-tight uppercase">
+                      LEMBAR CEKLIS PESANAN IG LIVE (ADMIN &amp; QC PACKING)
+                    </h1>
+                    <div className="text-[10px] text-gray-700 mt-0.5">
+                      Format A4 #1 &bull; Urut berdasarkan <b>#No. Urut Harian ({seqDateStr})</b>
+                    </div>
+                  </div>
+                  <div className="text-right text-[9.5px] font-mono">
+                    <div>
+                      <b>Tgl Urut:</b> {seqDateStr}
+                    </div>
+                    <div>
+                      <b>Tgl Cetak:</b> {todayStr}
+                    </div>
+                    <div>
+                      <b>Operator:</b> {actorName}
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div className="text-right text-[10px] font-mono">
-                <div><b>Tgl Cetak:</b> {new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</div>
-                <div><b>Picker/Admin:</b> {session?.name || 'Petugas Gudang'}</div>
-              </div>
-            </div>
-          </div>
 
-          {/* Summary Info */}
-          <div className="flex justify-between items-center text-[10px] mb-3 bg-gray-100 p-2 border border-gray-300 rounded">
-            <div><b>Total Pesanan:</b> {pickingItemsGrouped.targetOrders.length} Pesanan</div>
-            <div><b>Total Barang:</b> {pickingItemsGrouped.targetOrders.reduce((sum, o) => sum + (o.items || []).reduce((s, it) => s + (Number(it.qty) || 0), 0), 0)} Pcs</div>
-            <div><b>Petugas Picking:</b> ____________________</div>
-            <div><b>Petugas QC / Packing:</b> ____________________</div>
-          </div>
+                <div className="flex justify-between items-center text-[10px] mb-3 bg-gray-100 p-2 border border-gray-300 rounded font-mono">
+                  <div>
+                    <b>Total Pesanan:</b> {totalOrders} Pesanan
+                  </div>
+                  <div>
+                    <b>Total Fisik:</b> {totalPcs} Pcs
+                  </div>
+                  <div>
+                    <b>Rentang #Urut:</b> #{plannedList[0]?.seqNo || 1} &ndash; #
+                    {plannedList[plannedList.length - 1]?.seqNo || totalOrders}
+                  </div>
+                  <div>
+                    <b>Paraf Admin QC:</b> ________________
+                  </div>
+                </div>
 
-          {/* Orders Table */}
-          <table className="w-full border-collapse text-[9.5px]">
-            <thead>
-              <tr className="bg-gray-200">
-                <th className="border border-black p-1 text-center font-black w-[4%]">No</th>
-                <th className="border border-black p-1 text-center font-black w-[15%]">No. Pesanan & Resi</th>
-                <th className="border border-black p-1 text-center font-black w-[12%]">Opsi Pengiriman</th>
-                <th className="border border-black p-1 text-center font-black w-[15%]">Nama Penerima & HP</th>
-                <th className="border border-black p-1 text-center font-black w-[10%]">Lokasi Rak</th>
-                <th className="border border-black p-1 text-left font-black w-[25%]">SKU & Nama Barang</th>
-                <th className="border border-black p-1 text-center font-black w-[5%]">Qty</th>
-                <th className="border border-black p-1 text-center font-black w-[4%]">Pick</th>
-                <th className="border border-black p-1 text-left font-black w-[10%]">Catatan</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pickingItemsGrouped.targetOrders.map((order, orderIdx) => {
-                const rowCount = order.items?.length || 1;
-                
-                return (order.items || []).map((item, itemIdx) => (
-                  <tr key={`${order.no_pesanan}-${itemIdx}`}>
-                    {/* Order-level merged columns */}
-                    {itemIdx === 0 && (
-                      <>
-                        <td rowSpan={rowCount} className="border border-black p-1 text-center align-middle font-bold">
-                          {orderIdx + 1}
-                        </td>
-                        <td rowSpan={rowCount} className="border border-black p-1 text-center align-middle font-mono">
-                          <div className="font-black text-[10px]">{order.no_pesanan}</div>
-                          {order.no_resi && <div className="text-[8.5px] text-gray-700 mt-0.5">{order.no_resi}</div>}
-                        </td>
-                        <td rowSpan={rowCount} className="border border-black p-1 text-center align-middle font-bold text-[9px]">
-                          {order.ekspedisi || '-'}
-                          {order.layanan && (
-                            <div className="text-[8px] text-gray-600 mt-0.5">
-                              {order.layanan}
-                            </div>
-                          )}
-                        </td>
-                        <td rowSpan={rowCount} className="border border-black p-1 align-middle">
-                          <div className="font-bold">{order.nama_pembeli}</div>
-                          {order.no_telp && <div className="font-mono text-[8.5px] text-gray-700">{order.no_telp}</div>}
-                        </td>
-                      </>
+                {Array.from(grouped.entries()).map(([group, groupOrders], gIdx) => {
+                  const batchIds = Array.from(
+                    new Set(groupOrders.map((p) => p.order.batch_id).filter(Boolean))
+                  ).join(', ');
+                  return (
+                    <div key={group} className={gIdx > 0 ? 'mt-4' : ''}>
+                      <div className="bg-black text-white px-2.5 py-1 text-[10px] font-black uppercase flex justify-between items-center">
+                        <span>
+                          KELOMPOK KURIR: {IGLIVE_COURIER_GROUP_LABELS[group]} ({groupOrders.length} PESANAN)
+                        </span>
+                        <span className="font-mono text-[9.5px]">
+                          BATCH: {batchIds || '-'} &bull; #{groupOrders[0]?.seqNo}&ndash;#
+                          {groupOrders[groupOrders.length - 1]?.seqNo}
+                        </span>
+                      </div>
+
+                      <table className="w-full border-collapse text-[9px]">
+                        <thead>
+                          <tr className="bg-gray-200">
+                            <th className="border border-black p-1 text-center font-black w-[6%]">#Urut</th>
+                            <th className="border border-black p-1 text-left font-black w-[16%]">
+                              No. Pesanan &amp; @IG
+                            </th>
+                            <th className="border border-black p-1 text-left font-black w-[13%]">
+                              Kurir &amp; Resi
+                            </th>
+                            <th className="border border-black p-1 text-left font-black w-[15%]">Customer</th>
+                            <th className="border border-black p-1 text-left font-black w-[13%]">SKU</th>
+                            <th className="border border-black p-1 text-left font-black w-[21%]">
+                              Nama Produk &amp; Size
+                            </th>
+                            <th className="border border-black p-1 text-center font-black w-[4%]">Qty</th>
+                            <th className="border border-black p-1 text-center font-black w-[8%]">Rak</th>
+                            <th className="border border-black p-1 text-center font-black w-[4%]">Cek</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {groupOrders.map((planned) => {
+                            const order = planned.order;
+                            const items = order.items && order.items.length > 0 ? order.items : [];
+                            const rowCount = Math.max(1, items.length);
+                            const hideLoc = isIgLiveFinishedOrCancelled(order);
+
+                            return items.map((item, itemIdx) => {
+                              const cleanSku = (item.sku || '').trim().toUpperCase();
+                              const lookup = lookupProductBySku(
+                                cleanSku,
+                                productCatalog,
+                                item.nama_produk,
+                                item.size
+                              );
+                              const cleanName = lookup.found ? lookup.nama_produk : item.nama_produk || cleanSku;
+                              const cleanSize = lookup.found ? lookup.size || '-' : item.size || '-';
+                              const avail = stockMap.get(cleanSku);
+
+                              return (
+                                <tr key={`${order.no_pesanan}-${itemIdx}`}>
+                                  {itemIdx === 0 && (
+                                    <>
+                                      <td
+                                        rowSpan={rowCount}
+                                        className="border border-black p-1 text-center align-top font-mono font-black text-[11px] bg-gray-50"
+                                      >
+                                        #{planned.seqNo}
+                                      </td>
+                                      <td rowSpan={rowCount} className="border border-black p-1 align-top">
+                                        <div className="font-mono font-black text-[9.5px]">{order.no_pesanan}</div>
+                                        {order.username_ig && (
+                                          <div className="font-bold text-[8.5px] text-gray-700">
+                                            {order.username_ig}
+                                          </div>
+                                        )}
+                                      </td>
+                                      <td rowSpan={rowCount} className="border border-black p-1 align-top">
+                                        <div className="font-bold text-[8.5px]">
+                                          {order.ekspedisi} {order.layanan}
+                                        </div>
+                                        {order.no_resi && order.no_resi !== '-' && (
+                                          <div className="font-mono text-[8px]">Resi: {order.no_resi}</div>
+                                        )}
+                                      </td>
+                                      <td rowSpan={rowCount} className="border border-black p-1 align-top">
+                                        <div className="font-bold text-[9px]">{order.nama_pembeli}</div>
+                                        {order.no_telp && (
+                                          <div className="font-mono text-[8px] text-gray-700">{order.no_telp}</div>
+                                        )}
+                                        {order.catatan && (
+                                          <div className="text-[7.5px] italic text-gray-600 mt-0.5">
+                                            Note: {order.catatan}
+                                          </div>
+                                        )}
+                                      </td>
+                                    </>
+                                  )}
+                                  <td className="border border-black p-1 align-top font-mono font-bold text-[8.5px]">
+                                    {cleanSku || '-'}
+                                  </td>
+                                  <td className="border border-black p-1 align-top">
+                                    <div className="font-semibold text-[8.5px] leading-snug">
+                                      {cleanName} {cleanSize && cleanSize !== '-' ? `(${cleanSize})` : ''}
+                                    </div>
+                                  </td>
+                                  <td className="border border-black p-1 text-center align-top font-mono font-black text-[10px]">
+                                    {item.qty || 1}
+                                  </td>
+                                  <td className="border border-black p-1 text-center align-top font-mono text-[8.5px]">
+                                    {hideLoc ? (
+                                      '-'
+                                    ) : avail && avail.locations.length > 0 ? (
+                                      <span className="font-black">
+                                        {avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')}
+                                      </span>
+                                    ) : (
+                                      item.lokasi || '-'
+                                    )}
+                                  </td>
+                                  <td className="border border-black p-1 text-center align-middle">
+                                    <div className="w-3.5 h-3.5 border border-black mx-auto" />
+                                  </td>
+                                </tr>
+                              );
+                            });
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })}
+              </>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* C. Format A4 #2 (Opsional): SURAT JALAN (SJ) PICKING GUDANG ber-QR #OUT [invoice_picking] */}
+      {printPayload?.mode === 'pickingSjA4' && (
+        <div id="iglive-print-area" className="hidden print:block bg-white w-full text-black p-0 m-0">
+          {(printPayload.blocks || []).map((block, bIdx) => {
+            const invCode =
+              printPayload.invoiceMap?.get(block.courierGroup) ||
+              printPayload.invoiceMap?.get(block.batchNoSj) ||
+              block.plannedOrders.find((p) => p.order.picking_invoice)?.order.picking_invoice ||
+              block.batchNoSj;
+            const qrDataUrl = printPayload.qrMap[block.courierGroup] || '';
+            const todayStr = new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+            const sortedItems = sortPickingItemsByLocationPriority(
+              block.pickingItems,
+              (it) => stockMap.get(it.sku)?.primaryLokasi || '-'
+            );
+            const totalPcs = sortedItems.reduce((s, it) => s + it.qty_req, 0);
+
+            return (
+              <div
+                key={`${block.batchNoSj}-${bIdx}`}
+                className="page-break bg-white w-full text-black p-2 max-w-[850px] mx-auto text-[9.5px]"
+                style={{
+                  pageBreakAfter: bIdx < (printPayload.blocks?.length || 1) - 1 ? 'always' : 'auto',
+                  breakAfter: bIdx < (printPayload.blocks?.length || 1) - 1 ? 'page' : 'auto',
+                }}
+              >
+                {/* Header SJ Picking dengan QR #OUT [invoice_picking] */}
+                <div className="border-b-2 border-black pb-2 mb-3 flex justify-between items-start gap-4">
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="bg-black text-white px-2 py-0.5 text-[10px] font-black uppercase">
+                        SURAT JALAN (SJ) PICKING IG LIVE
+                      </span>
+                      <span className="font-mono font-black text-xs border border-black px-2 py-0.5">
+                        {IGLIVE_COURIER_GROUP_LABELS[block.courierGroup]}
+                      </span>
+                    </div>
+                    <h1 className="text-base font-black tracking-tight uppercase mt-1 font-mono">
+                      INVOICE PICKING: {invCode}
+                    </h1>
+                    <div className="text-[9.5px] text-gray-700 mt-0.5">
+                      Batch: <b className="font-mono">{block.batchNoSj}</b> &bull; No. Urut Pesanan:{' '}
+                      <b className="font-mono">
+                        #{block.seqStart}
+                        {block.seqEnd !== block.seqStart ? `–#${block.seqEnd}` : ''}
+                      </b>{' '}
+                      &bull; Tgl Cetak: {todayStr}
+                    </div>
+                    <div className="text-[9px] text-gray-600 mt-0.5">
+                      Diurutkan berdasarkan jalur prioritas rak gudang (P1 Warehouse &rarr; P2 Kolian &rarr; P3 Blok F). Scan QR kanan atas untuk korelasi <b>#OUT {invCode}</b>.
+                    </div>
+                  </div>
+
+                  {/* QR Box #OUT [invoice_picking] */}
+                  <div className="border-2 border-black p-1.5 flex flex-col items-center justify-center shrink-0 bg-white w-[125px]">
+                    {qrDataUrl && (
+                      <img
+                        src={qrDataUrl}
+                        alt={`#OUT ${invCode}`}
+                        className="w-[84px] h-[84px] object-contain block"
+                      />
                     )}
+                    <div className="text-[8.5px] font-mono font-black text-center mt-1 leading-tight break-all">
+                      #OUT {invCode}
+                    </div>
+                  </div>
+                </div>
 
-                    {/* Item-level Lokasi Rak */}
-                    <td className="border border-black p-1 text-center align-middle font-black text-[10px] bg-gray-50">
-                      {item.lokasi || '-'}
-                    </td>
+                {/* Summary Strip */}
+                <div className="flex justify-between items-center text-[10px] mb-2.5 bg-gray-100 p-2 border border-gray-300 rounded font-mono">
+                  <div>
+                    <b>Pesanan:</b> {block.plannedOrders.length} Order
+                  </div>
+                  <div>
+                    <b>SKU Unik:</b> {sortedItems.length} SKU
+                  </div>
+                  <div>
+                    <b>Total Picking:</b> {totalPcs} Pcs
+                  </div>
+                  <div>
+                    <b>Admin:</b> {actorName}
+                  </div>
+                  <div>
+                    <b>Picker:</b> ________________
+                  </div>
+                </div>
 
-                    {/* Item SKU & Nama */}
-                    <td className="border border-black p-1 align-middle">
-                      <div className="font-black text-[9.5px]">{item.sku}</div>
-                      <div className="text-gray-800 text-[8.5px]">{item.nama_produk}</div>
-                      {item.size && (
-                        <div className="text-gray-600 italic text-[8px]">Var: {item.size}</div>
-                      )}
-                    </td>
-
-                    {/* Qty */}
-                    <td className="border border-black p-1 text-center align-middle font-black text-[11px]">
-                      {item.qty}
-                    </td>
-
-                    {/* Checkbox */}
-                    <td className="border border-black p-1 align-middle text-center">
-                      <div className="w-3.5 h-3.5 border border-black mx-auto"></div>
-                    </td>
-
-                    {/* Catatan / Keterangan */}
-                    <td className="border border-black p-1 text-[8px] align-middle">
-                      {itemIdx === 0 && order.catatan ? order.catatan : ''}
-                    </td>
-                  </tr>
-                ));
-              })}
-            </tbody>
-          </table>
+                {/* Aggregated Picking Table sorted by Rack Priority */}
+                <table className="w-full border-collapse text-[9.5px]">
+                  <thead>
+                    <tr className="bg-gray-200">
+                      <th className="border border-black p-1.5 text-center font-black w-[5%]">No</th>
+                      <th className="border border-black p-1.5 text-left font-black w-[20%]">
+                        Lokasi Rak (Stok)
+                      </th>
+                      <th className="border border-black p-1.5 text-left font-black w-[16%]">SKU</th>
+                      <th className="border border-black p-1.5 text-left font-black w-[28%]">
+                        Nama Produk &amp; Size
+                      </th>
+                      <th className="border border-black p-1.5 text-center font-black w-[7%]">Qty</th>
+                      <th className="border border-black p-1.5 text-left font-black w-[18%]">
+                        Ref #Urut &amp; Order
+                      </th>
+                      <th className="border border-black p-1.5 text-center font-black w-[6%]">Pick</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sortedItems.map((it, idx) => {
+                      const avail = stockMap.get(it.sku);
+                      const lokasiString =
+                        avail && avail.locations.length > 0
+                          ? avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')
+                          : '-';
+                      const storeFallback =
+                        avail && avail.warehouseTotalQty < it.qty_req && avail.storeStocks.length > 0
+                          ? `Stok Toko: ${avail.storeStocks.map((s) => `${s.store}[${s.qty}]`).join(', ')}`
+                          : '';
+                      return (
+                        <tr key={`${it.sku}-${idx}`}>
+                          <td className="border border-black p-1.5 text-center font-mono font-bold">
+                            {idx + 1}
+                          </td>
+                          <td className="border border-black p-1.5 font-mono font-black text-[10px] bg-gray-50">
+                            <div>{lokasiString}</div>
+                            {storeFallback && (
+                              <div className="text-[8px] font-bold text-gray-600 mt-0.5">{storeFallback}</div>
+                            )}
+                          </td>
+                          <td className="border border-black p-1.5 font-mono font-bold">{it.sku}</td>
+                          <td className="border border-black p-1.5">
+                            <div className="font-semibold">
+                              {it.nama_produk} {it.size && it.size !== '-' ? `(${it.size})` : ''}
+                            </div>
+                          </td>
+                          <td className="border border-black p-1.5 text-center font-mono font-black text-xs">
+                            {it.qty_req}
+                          </td>
+                          <td className="border border-black p-1.5 font-mono text-[8.5px]">
+                            {it.orderSeqNos.map((n) => `#${n}`).join(', ')}
+                          </td>
+                          <td className="border border-black p-1.5 text-center align-middle">
+                            <div className="w-4 h-4 border border-black mx-auto" />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

@@ -43,9 +43,9 @@ const [viewMode, setViewMode] = useState<'table' | 'card'>(() => {
 
 ### A. Desktop Executive Table (`hidden md:block`)
 1. **2 Pola Tabel Desktop Standar (`min-w-[1100px] lg:table-fixed w-full`)**:
-   - **Pola 1 — Marketplace & Manual Shipment 12-Kolom Per-Item `rowSpan` (`OnlineMarketplaceTab`, `ShopeeTab`, `TikTokTab`, `RekapOrderViews` Manual Shipment)**:
+   - **Pola 1 — Marketplace, Manual Shipment & IG Live 12-Kolom Per-Item `rowSpan` (`OnlineMarketplaceTab`, `ShopeeTab`, `TikTokTab`, `RekapOrderViews` Manual Shipment, `IGLiveOrderViews` IG Live)**:
      - Col 1 (`No` sticky left `w-11 lg:w-[4.5%]`): Checkbox, `#daily_seq_no` (`#1`, `#2`, ... atau estimasi di tab Baru), `daily_seq_date`, border kiri warna grup kurir (`border-l-4`).
-     - Col 2 (`No. Pesanan & Store` `lg:w-[11.5%]`): `#no_pesanan` (mono), Store badge, `batch_id` (`MS-...`/`SHP-...`), PIC & Ref.
+     - Col 2 (`No. Pesanan & Store/Akun` `lg:w-[11.5%]`): `#no_pesanan` (mono), Store / `@username_ig` badge, `batch_id` (`MS-...`/`SHP-...`/`IGL-...`), PIC & Ref.
      - Col 3 (`Opsi Pengiriman` `lg:w-[8.5%]`): Pill grup kurir (`INSTAN`/`SAMEDAY`/`JNE`/`STORE`/`LAINNYA`), nama jasa kirim, jadwal kirim store.
      - Col 4 (`Waktu & Target` `lg:w-[8%]`): Tanggal order, target selesai alterasi, total Pcs.
      - Col 5 (`Status & Dokumen` `lg:w-[12.5%]`): Stage badge, Live Picking progress badge (`Picking Selesai ✓`/`Sedang Dipicking`/`Antrean Picking`), Resi + tombol inline `Input Resi`/`Ubah`, SJ DealPOS + `+ Input`, indikator `Pick ✓` & `Label ✓`.
@@ -54,7 +54,7 @@ const [viewMode, setViewMode] = useState<'table' | 'card'>(() => {
      - Col 8 (`SKU` per-item row `lg:w-[9.5%]`): `item.sku` (`font-mono`), fulfillment pill (`Gudang` vs `Store`), & status picking per-item.
      - Col 9 (`Nama Produk` per-item row `lg:w-[13%]`): Nama & Size resmi (`lookupProductBySku`), badge detail Alterasi/SPK, toggle Sold Out, serta tombol `+N produk lainnya` jika pesanan memiliki `> 2` SKU.
      - Col 10 (`Qty` per-item row `lg:w-[3.5%]`): Jumlah pcs per baris SKU.
-     - Col 11 (`Lokasi` per-item row `lg:w-[7%]`): Pill lokasi rak live (`A001 [5]`) untuk item Gudang/Marketplace, atau kode Store + tombol `Terima WH`/`Sudah WH` untuk item Store.
+     - Col 11 (`Lokasi` / `Sumber & Lokasi` per-item row `lg:w-[7%]`): Pill lokasi rak live (`A001 [5]`) untuk item Gudang/Marketplace, atau kode Store + tombol `Terima WH`/`Sudah WH` untuk item Store. **Aturan Post-Warehouse (WAJIB)**: Kolom `Lokasi` & badge lokasi rak (`📍 Rak ...`) **otomatis disembunyikan** pada tab `Selesai`/`Terkirim`, `Menunggu Pickup/Drop`, dan `Batal` (serta untuk baris pesanan berstatus `selesai`/`dikirim`/`batal` di tab `Semua`, Card View, dan Detail Modal).
      - Col 12 (`Aksi` `lg:w-[6.5%]`): **Hanya 2 kontrol seragam**: `1 Primary Contextual CTA` + tombol `⋯` pembuka **Action Sheet Terkelompok**.
    - **Pola 2 — Compact 5–6 Kolom Proporsional (Modul Rekap Umum)**:
      - Checkbox (`w-10`), Col 1 (`Pesanan & Store`), Col 2 (`Customer & Kurir`), Col 3 (`Produk`), Col 4 (`Dokumen & Resi`), Col 5 (`Aksi` `1 Primary CTA + ⋯`).
