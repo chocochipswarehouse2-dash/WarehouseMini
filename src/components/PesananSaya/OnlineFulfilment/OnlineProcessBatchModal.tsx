@@ -89,6 +89,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
   const [channel, setChannel] = useState<PickingChannel>('app');
   const [alsoSendWa, setAlsoSendWa] = useState<boolean>(false);
   const [checklistPrinted, setChecklistPrinted] = useState<boolean>(false);
+  const [showChecklistWarning, setShowChecklistWarning] = useState<boolean>(false);
   const [expandedBlock, setExpandedBlock] = useState<string | null>(null);
   const [copiedBatch, setCopiedBatch] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -140,11 +141,17 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
     setTimeout(() => setCopiedBatch(null), 2000);
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (bypassChecklistGuard = false) => {
     if (planned.blocks.length === 0) return;
+    if (!checklistPrinted && !bypassChecklistGuard) {
+      setShowChecklistWarning(true);
+      return;
+    }
+    setShowChecklistWarning(false);
     setSubmitting(true);
     try {
-      const sendToApp = channel === 'app';
+      // Tugas Picking selalu dibuat di App untuk semua channel agar QR #OUT & status Picked selalu aktif
+      const sendToApp = true;
       const sendWaFonnte = channel === 'wa' || (channel === 'app' && alsoSendWa);
       const res = await commitOnlineBatchPicking({
         blocks: planned.blocks,
@@ -293,6 +300,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
               type="button"
               onClick={() => {
                 setChecklistPrinted(true);
+                setShowChecklistWarning(false);
                 onPrintChecklist(planned.plannedOrders, seqDate);
               }}
               className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 shrink-0"
@@ -337,10 +345,10 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
               >
                 <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
                   <MessageSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  Grup WA Picking
+                  Grup WA + App Tugas Picking
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  Kirim pesan picking per blok ekspedisi ke grup WA atau salin teks manual.
+                  Otomatis buat Tugas Picking di App & kirim daftar picking per ekspedisi ke grup WA.
                 </div>
               </button>
 
@@ -355,10 +363,10 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
               >
                 <div className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
                   <Printer className="w-4 h-4 text-slate-600 dark:text-slate-300" />
-                  Print SJ Picking (A4)
+                  Print SJ + App Tugas Picking
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  Cetak kertas SJ Picking per blok ekspedisi yang tersusun rapi per lokasi rak.
+                  Otomatis kirim Tugas Picking ke App & cetak SJ Picking A4 ber-QR Code <b>#OUT</b>.
                 </div>
               </button>
             </div>
@@ -471,10 +479,47 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
           </div>
         </div>
 
+        {/* Peringatan Pengaman Jika Lembar Ceklis Belum Dicetak */}
+        {showChecklistWarning && (
+          <div className="mx-4 sm:mx-6 mb-3 p-3 rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold">Lembar Ceklis Admin belum dicetak.</div>
+                <div className="text-[11px] opacity-90">
+                  Sebaiknya cetak Lembar Ceklis lebih dulu sebelum memindah batch ke Sedang Diproses.
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setChecklistPrinted(true);
+                  setShowChecklistWarning(false);
+                  onPrintChecklist(planned.plannedOrders, seqDate);
+                }}
+                className="py-1.5 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold flex items-center gap-1"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Cetak Ceklis A4
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSubmit(true)}
+                disabled={submitting}
+                className="py-1.5 px-3 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 font-semibold text-amber-900 dark:text-amber-200"
+              >
+                Tetap Proses Tanpa Cetak
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Footer */}
         <div className="px-4 sm:px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:pb-3.5">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-            Setelah dikirim, pesanan otomatis masuk <b>Sedang Diproses</b> (atau <b>Menunggu Pickup/Drop</b> jika sudah memiliki resi).
+            Setelah dikirim, pesanan masuk <b>Sedang Diproses</b> (khusus <b>Instan / Same Day</b> yang sudah punya resi langsung ke <b>Menunggu Pickup/Drop</b>).
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -487,7 +532,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
             </button>
             <button
               type="button"
-              onClick={handleSubmit}
+              onClick={() => handleSubmit(false)}
               disabled={submitting || planned.blocks.length === 0}
               className="py-2 px-4 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs flex items-center gap-1.5 disabled:opacity-60"
             >
@@ -501,8 +546,8 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
                   {channel === 'app'
                     ? 'Kirim ke Tugas Picking'
                     : channel === 'wa'
-                      ? 'Kirim ke WA & Proses'
-                      : 'Cetak SJ Picking & Proses'}
+                      ? 'Kirim WA + Tugas Picking'
+                      : 'Cetak SJ + Tugas Picking'}
                   <ArrowRight className="w-3.5 h-3.5" />
                 </>
               )}

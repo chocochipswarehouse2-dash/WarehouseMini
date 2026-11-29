@@ -20,6 +20,8 @@ import {
 interface OnlineImportPreviewModalProps {
   preview: OnlineImportPreview;
   saving: boolean;
+  archiveDaysLimit?: number | null;
+  onChangeArchiveDaysLimit?: (days: number | null) => void;
   onClose: () => void;
   onConfirm: () => Promise<void>;
 }
@@ -31,11 +33,14 @@ type PreviewCategoryKey =
   | 'preorderOrders'
   | 'resiUpdated'
   | 'statusProgressed'
-  | 'cancelledDirect';
+  | 'cancelledDirect'
+  | 'returnedOrders';
 
 export const OnlineImportPreviewModal: React.FC<OnlineImportPreviewModalProps> = ({
   preview,
   saving,
+  archiveDaysLimit = null,
+  onChangeArchiveDaysLimit,
   onClose,
   onConfirm,
 }) => {
@@ -51,7 +56,9 @@ export const OnlineImportPreviewModal: React.FC<OnlineImportPreviewModalProps> =
             ? 'resiUpdated'
             : summary.preorderOrders > 0
               ? 'preorderOrders'
-              : 'statusProgressed';
+              : summary.returnedOrders > 0
+                ? 'returnedOrders'
+                : 'statusProgressed';
 
   const [activeCat, setActiveCat] = useState<PreviewCategoryKey>(defaultTab);
 
@@ -78,7 +85,7 @@ export const OnlineImportPreviewModal: React.FC<OnlineImportPreviewModalProps> =
     },
     {
       key: 'newOrders',
-      label: 'Pesanan Baru',
+      label: 'Siap Diproses Baru',
       count: summary.newOrders,
       tone: 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300',
       items: preview.newOrders,
@@ -99,17 +106,24 @@ export const OnlineImportPreviewModal: React.FC<OnlineImportPreviewModalProps> =
     },
     {
       key: 'statusProgressed',
-      label: 'Update Kirim',
+      label: 'Terkirim / Selesai',
       count: summary.statusProgressed,
       tone: 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300',
       items: preview.statusProgressed,
     },
     {
       key: 'cancelledDirect',
-      label: 'Batal Sebelum Proses',
+      label: 'Batal',
       count: summary.cancelledDirect,
       tone: 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
       items: preview.cancelledDirect,
+    },
+    {
+      key: 'returnedOrders',
+      label: 'Pengembalian',
+      count: summary.returnedOrders || 0,
+      tone: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300',
+      items: preview.returnedOrders || [],
     },
   ];
 
@@ -161,6 +175,33 @@ export const OnlineImportPreviewModal: React.FC<OnlineImportPreviewModalProps> =
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
+          {preview.detectedMode === 'semua_audit' && onChangeArchiveDaysLimit && (
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <div>
+                <div className="font-bold text-slate-800 dark:text-slate-100">
+                  Jangkauan Impor Riwayat Selesai / Batal / Pengembalian
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Pesanan <b>Perlu Dikirim</b> tetap masuk ke <b>Siap Diproses</b>. Riwayat non-aktif masuk langsung ke tab arsip masing-masing.
+                </div>
+              </div>
+              <select
+                value={archiveDaysLimit === null ? 'ALL' : String(archiveDaysLimit)}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  onChangeArchiveDaysLimit(v === 'ALL' ? null : Number(v));
+                }}
+                disabled={saving}
+                className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold shrink-0"
+              >
+                <option value="ALL">Semua Riwayat di File</option>
+                <option value="14">14 Hari Terakhir</option>
+                <option value="7">7 Hari Terakhir</option>
+                <option value="0">Hanya Pesanan Aktif & Audit</option>
+              </select>
+            </div>
+          )}
+
           {/* Alert khusus */}
           {summary.holdFromCancel > 0 && (
             <div className="flex items-start gap-2.5 p-3 rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-800/80 dark:bg-rose-950/50 text-rose-800 dark:text-rose-200 text-xs">

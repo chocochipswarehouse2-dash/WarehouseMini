@@ -34,6 +34,7 @@ export type ShopeeImportMode = 'perlu_dikirim' | 'semua_audit';
 export type NormalizedMarketplaceStatus =
   | 'perlu_dikirim'
   | 'batal'
+  | 'pengembalian'
   | 'sedang_dikirim'
   | 'telah_dikirim'
   | 'selesai'
@@ -118,6 +119,7 @@ export interface OnlineImportSummary {
   resiUpdated: number;
   holdFromCancel: number;
   cancelledDirect: number;
+  returnedOrders: number;
   statusProgressed: number;
   flaggedCheck: number;
   skipped: number;
@@ -234,6 +236,7 @@ export interface OnlineImportPreview {
   resiUpdated: PreviewOrderDiffItem[];
   holdFromCancel: PreviewOrderDiffItem[];
   cancelledDirect: PreviewOrderDiffItem[];
+  returnedOrders: PreviewOrderDiffItem[];
   statusProgressed: PreviewOrderDiffItem[];
   flaggedCheck: PreviewOrderDiffItem[];
   unmappedSkus: Array<{ sku: string; productName: string; order_no: string }>;
@@ -421,14 +424,25 @@ async function fetchFulfilmentWatermark(
 
 const SWR_TTL_MS = 60 * 1000;
 
+export interface OnlineArchiveCounts {
+  selesai: number;
+  batal: number;
+  pengembalian: number;
+}
+
 let ordersMemoryCache: {
   orders: OnlineOrder[];
   storageMode: 'table' | 'system_docs';
   watermark: string;
   count: number;
+  archiveCounts?: OnlineArchiveCounts;
   ts: number;
 } | null = null;
-let inflightOrdersPromise: Promise<{ orders: OnlineOrder[]; storageMode: 'table' | 'system_docs' }> | null = null;
+let inflightOrdersPromise: Promise<{
+  orders: OnlineOrder[];
+  storageMode: 'table' | 'system_docs';
+  archiveCounts?: OnlineArchiveCounts;
+}> | null = null;
 
 let setupMemoryCache: { setup: OnlineFulfilmentSetup; watermark: string; ts: number } | null = null;
 let inflightSetupPromise: Promise<OnlineFulfilmentSetup> | null = null;
@@ -520,6 +534,14 @@ export function normalizeShopeeStatus(raw: string): NormalizedMarketplaceStatus 
   const lower = String(raw || '').trim().toLowerCase();
   if (!lower) return 'lainnya';
   if (lower.startsWith('perlu dikirim')) return 'perlu_dikirim';
+  if (
+    lower.includes('pengembalian') ||
+    lower.includes('dikembalikan') ||
+    lower.includes('return') ||
+    lower.includes('refund')
+  ) {
+    return 'pengembalian';
+  }
   if (lower.startsWith('batal')) return 'batal';
   if (lower.startsWith('sedang dikirim')) return 'sedang_dikirim';
   if (lower.startsWith('telah dikirim')) return 'telah_dikirim';
@@ -676,6 +698,7 @@ export function parseShopeeWorkbook(
     const normalizedStatus = normalizeShopeeStatus(rawStatus);
     if (
       normalizedStatus === 'batal' ||
+      normalizedStatus === 'pengembalian' ||
       normalizedStatus === 'selesai' ||
       normalizedStatus === 'telah_dikirim' ||
       normalizedStatus === 'belum_bayar'
@@ -828,13 +851,27 @@ export function parseShopeeArrayBuffer(
 const ACTIVE_PRE_HANDOVER_STATUSES: OnlineWmsStatus[] = ['new', 'processing', 'packed', 'ready_pickup', 'pending'];
 const IN_PROGRESS_WAREHOUSE_STATUSES: OnlineWmsStatus[] = ['processing', 'packed', 'ready_pickup', 'pending', 'handed_over'];
 
+function isWithinArchiveWindow(
+  dateStr: string,
+  nowMs: number,
+  daysLimit: number | null | undefined
+): boolean {
+  if (daysLimit === null || daysLimit === undefined) return true;
+  if (daysLimit <= 0) return false;
+  const ms = parseFlexibleDateMs(dateStr);
+  if (ms === null) return true;
+  return nowMs - ms <= daysLimit * 86400 * 1000;
+}
+
 export function buildOnlineImportPreview(
   parsed: ParsedShopeeWorkbookResult,
   existingOrders: OnlineOrder[],
-  options: { fileName: string; actor: string; nowIso?: string }
+  options: { fileName: string; actor: string; nowIso?: string; archiveDaysLimit?: number | null }
 ): OnlineImportPreview {
   const nowIso = options.nowIso || new Date().toISOString();
+  const nowMs = new Date(nowIso).getTime();
   const actor = options.actor || 'Admin';
+  const archiveDaysLimit = options.archiveDaysLimit === undefined ? null : options.archiveDaysLimit;
   const existingMap = new Map<string, OnlineOrder>();
   for (const ord of existingOrders) {
     if (ord.marketplace === 'shopee') {
@@ -847,6 +884,7 @@ export function buildOnlineImportPreview(
   const resiUpdated: PreviewOrderDiffItem[] = [];
   const holdFromCancel: PreviewOrderDiffItem[] = [];
   const cancelledDirect: PreviewOrderDiffItem[] = [];
+  const returnedOrders: PreviewOrderDiffItem[] = [];
   const statusProgressed: PreviewOrderDiffItem[] = [];
   const flaggedCheck: PreviewOrderDiffItem[] = [];
   const unmappedSkus: Array<{ sku: string; productName: string; order_no: string }> = [];
@@ -862,29 +900,12 @@ export function buildOnlineImportPreview(
     const existing = existingMap.get(p.order_no);
 
     if (!existing) {
-      // Hanya status Perlu Dikirim yang membuat order aktif baru di WMS
-      if (p.normalized_status !== 'perlu_dikirim') {
-        ignoredNonActive++;
-        continue;
-      }
-
       const hasResiFirst = Boolean(p.tracking_no);
       const isUrgentTier = p.service_tier === 'instan' || p.service_tier === 'sameday';
-      const urgentResiAlert = hasResiFirst && isUrgentTier;
+      const urgentResiAlert = p.normalized_status === 'perlu_dikirim' && hasResiFirst && isUrgentTier;
       if (urgentResiAlert) urgentResiCount++;
 
-      for (const it of p.items) {
-        if (it.item_type === 'sale' && !it.is_master_mapped) {
-          unmappedSkus.push({ sku: it.sku, productName: it.nama_produk, order_no: p.order_no });
-        }
-      }
-
-      const initialStatus: OnlineWmsStatus = p.is_preorder
-        ? 'preorder'
-        : hasResiFirst
-          ? 'ready_pickup'
-          : 'new';
-      const created: OnlineOrder = {
+      const buildBaseOrder = (wmsStatus: OnlineWmsStatus, cancelReason = ''): OnlineOrder => ({
         id: `shopee_${p.order_no}`,
         marketplace: 'shopee',
         order_source: 'excel_import',
@@ -895,13 +916,13 @@ export function buildOnlineImportPreview(
         courier_group: p.courier_group,
         service_tier: p.service_tier,
         marketplace_status: p.marketplace_status,
-        wms_status: initialStatus,
+        wms_status: wmsStatus,
         order_created_at: p.order_created_at,
         paid_at: p.paid_at,
         ship_by_deadline: p.ship_by_deadline,
         shipping_arranged_at: p.shipping_arranged_at,
-        is_preorder: p.is_preorder,
-        preorder_reason: p.preorder_reason,
+        is_preorder: wmsStatus === 'preorder' ? p.is_preorder : false,
+        preorder_reason: wmsStatus === 'preorder' ? p.preorder_reason : '',
         has_resi_on_first_import: hasResiFirst,
         urgent_resi_alert: urgentResiAlert,
         is_manual_edited: false,
@@ -909,7 +930,7 @@ export function buildOnlineImportPreview(
         hold_reason: '',
         hold_detected_stage: '',
         check_reason: '',
-        cancel_reason: '',
+        cancel_reason: cancelReason,
         daily_seq_date: '',
         daily_seq_no: null,
         batch_id: '',
@@ -928,31 +949,133 @@ export function buildOnlineImportPreview(
         imported_by: actor,
         created_at: nowIso,
         updated_at: nowIso,
-      };
+      });
 
-      ordersToUpsert.push(created);
-      const previewEntry: PreviewOrderDiffItem = {
-        order_no: p.order_no,
-        recipient_name: p.recipient_name,
-        courier_name: p.courier_name,
-        courier_group: p.courier_group,
-        tracking_no: p.tracking_no,
-        urgent: urgentResiAlert,
-        detail: p.is_preorder
-          ? `Pre-order (${p.preorder_reason})`
-          : urgentResiAlert
-            ? 'Sudah ada resi (Mendesak) · Langsung ke Menunggu Pickup/Drop'
-            : hasResiFirst
-              ? 'Sudah ada resi · Langsung ke Menunggu Pickup/Drop'
-              : 'Siap diproses',
-        order: created,
-      };
-      if (p.is_preorder) preorderOrders.push(previewEntry);
-      else newOrders.push(previewEntry);
+      // A. Pesanan aktif (Perlu Dikirim): WAJIB antre ke Siap Diproses / Pre-order dulu (walau sudah punya resi)
+      if (p.normalized_status === 'perlu_dikirim') {
+        for (const it of p.items) {
+          if (it.item_type === 'sale' && !it.is_master_mapped) {
+            unmappedSkus.push({ sku: it.sku, productName: it.nama_produk, order_no: p.order_no });
+          }
+        }
+        const initialStatus: OnlineWmsStatus = p.is_preorder ? 'preorder' : 'new';
+        const created = buildBaseOrder(initialStatus);
+        ordersToUpsert.push(created);
+        const previewEntry: PreviewOrderDiffItem = {
+          order_no: p.order_no,
+          recipient_name: p.recipient_name,
+          courier_name: p.courier_name,
+          courier_group: p.courier_group,
+          tracking_no: p.tracking_no,
+          urgent: urgentResiAlert,
+          detail: p.is_preorder
+            ? `Pre-order (${p.preorder_reason})`
+            : urgentResiAlert
+              ? 'Sudah ada resi (Mendesak) · Wajib ceklis & picking di Siap Diproses'
+              : hasResiFirst
+                ? 'Sudah ada resi · Masuk Siap Diproses untuk ceklis & picking'
+                : 'Siap diproses',
+          order: created,
+        };
+        if (p.is_preorder) preorderOrders.push(previewEntry);
+        else newOrders.push(previewEntry);
+        continue;
+      }
+
+      // B. Riwayat dari Tab Semua: langsung masuk tab arsip masing-masing (tidak mengotori Siap Diproses)
+      const refDate = p.paid_at || p.order_created_at;
+      if (!isWithinArchiveWindow(refDate, nowMs, archiveDaysLimit)) {
+        ignoredNonActive++;
+        continue;
+      }
+
+      if (
+        p.normalized_status === 'sedang_dikirim' ||
+        p.normalized_status === 'telah_dikirim' ||
+        p.normalized_status === 'selesai'
+      ) {
+        const created = buildBaseOrder('handed_over');
+        ordersToUpsert.push(created);
+        statusProgressed.push({
+          order_no: created.order_no,
+          recipient_name: created.recipient_name,
+          courier_name: created.courier_name,
+          courier_group: created.courier_group,
+          tracking_no: created.tracking_no,
+          detail: `Riwayat baru · Masuk tab Selesai (${p.marketplace_status})`,
+          order: created,
+        });
+        continue;
+      }
+
+      if (p.normalized_status === 'batal') {
+        const reason = p.cancel_reason || 'Dibatalkan di Shopee';
+        const created = buildBaseOrder('cancelled', reason);
+        ordersToUpsert.push(created);
+        cancelledDirect.push({
+          order_no: created.order_no,
+          recipient_name: created.recipient_name,
+          courier_name: created.courier_name,
+          courier_group: created.courier_group,
+          tracking_no: created.tracking_no,
+          detail: `Riwayat baru · Masuk tab Batal (${reason})`,
+          order: created,
+        });
+        continue;
+      }
+
+      if (p.normalized_status === 'pengembalian') {
+        const reason = p.cancel_reason || p.marketplace_status || 'Pengembalian barang';
+        const created = buildBaseOrder('returned', reason);
+        ordersToUpsert.push(created);
+        returnedOrders.push({
+          order_no: created.order_no,
+          recipient_name: created.recipient_name,
+          courier_name: created.courier_name,
+          courier_group: created.courier_group,
+          tracking_no: created.tracking_no,
+          detail: `Riwayat baru · Masuk tab Pengembalian (${reason})`,
+          order: created,
+        });
+        continue;
+      }
+
+      ignoredNonActive++;
       continue;
     }
 
     // Existing order rules
+    // 0. Pengembalian barang
+    if (p.normalized_status === 'pengembalian') {
+      if (existing.wms_status === 'returned') {
+        skipped++;
+        continue;
+      }
+      const reason = p.cancel_reason || existing.cancel_reason || p.marketplace_status || 'Pengembalian barang';
+      const updated: OnlineOrder = {
+        ...existing,
+        marketplace_status: p.marketplace_status,
+        cancel_reason: reason,
+        tracking_no: existing.tracking_no || p.tracking_no,
+        wms_status: 'returned',
+        last_import_mode: parsed.detectedMode,
+        last_imported_at: nowIso,
+        imported_by: actor,
+        updated_at: nowIso,
+      };
+      ordersToUpsert.push(updated);
+      returnedOrders.push({
+        order_no: updated.order_no,
+        recipient_name: updated.recipient_name,
+        courier_name: updated.courier_name,
+        courier_group: updated.courier_group,
+        tracking_no: updated.tracking_no,
+        detail: `Status Pengembalian (${reason})`,
+        order: updated,
+      });
+      continue;
+    }
+
     // 1. Pembatalan terdeteksi -> TAHAN jika sudah masuk proses gudang
     if (p.normalized_status === 'batal') {
       if (existing.wms_status === 'cancelled' || existing.wms_status === 'hold') {
@@ -1072,15 +1195,18 @@ export function buildOnlineImportPreview(
     }
 
     // 3. Masih Perlu Dikirim -> lengkapi resi atau tandai perubahan resi
+    // PENTING:
+    // - Pesanan di Siap Diproses ('new') TIDAK boleh loncat meski resi terbit (harus lewat Ceklis + Picking dulu).
+    // - Non-Instan/Sameday tetap di 'processing' sampai Scan Serah Terima Kurir (Opsi A).
+    // - Instan/Sameday yang sudah diproses ('processing'/'packed') dan punya resi otomatis masuk 'ready_pickup'.
     if (p.normalized_status === 'perlu_dikirim') {
       const incomingResi = p.tracking_no;
       const prevResi = existing.tracking_no;
+      const isInstantOrSameday = existing.service_tier === 'instan' || existing.service_tier === 'sameday';
+      const hasPassedBatchProcess = existing.wms_status === 'processing' || existing.wms_status === 'packed';
 
       if (!prevResi && incomingResi) {
-        const shouldAutoReadyPickup =
-          existing.wms_status === 'new' ||
-          existing.wms_status === 'processing' ||
-          existing.wms_status === 'packed';
+        const shouldAutoReadyPickup = isInstantOrSameday && hasPassedBatchProcess;
         const updated: OnlineOrder = {
           ...existing,
           tracking_no: incomingResi,
@@ -1100,7 +1226,7 @@ export function buildOnlineImportPreview(
           courier_group: updated.courier_group,
           tracking_no: incomingResi,
           detail: shouldAutoReadyPickup
-            ? `Resi dilengkapi (${incomingResi}) · Otomatis pindah ke Menunggu Pickup/Drop`
+            ? `Resi Instan/Same Day terbit (${incomingResi}) · Otomatis pindah ke Menunggu Pickup/Drop`
             : `Resi dilengkapi: ${incomingResi}`,
           order: updated,
         });
@@ -1126,12 +1252,7 @@ export function buildOnlineImportPreview(
           detail: reason,
           order: updated,
         });
-      } else if (
-        (prevResi || incomingResi) &&
-        (existing.wms_status === 'new' ||
-          existing.wms_status === 'processing' ||
-          existing.wms_status === 'packed')
-      ) {
+      } else if ((prevResi || incomingResi) && isInstantOrSameday && hasPassedBatchProcess) {
         const effectiveResi = incomingResi || prevResi;
         const updated: OnlineOrder = {
           ...existing,
@@ -1151,7 +1272,7 @@ export function buildOnlineImportPreview(
           courier_name: updated.courier_name,
           courier_group: updated.courier_group,
           tracking_no: effectiveResi,
-          detail: `Sudah ber-resi (${effectiveResi}) · Otomatis pindah ke Menunggu Pickup/Drop`,
+          detail: `Instan/Same Day ber-resi (${effectiveResi}) · Pindah ke Menunggu Pickup/Drop`,
           order: updated,
         });
       } else {
@@ -1200,6 +1321,7 @@ export function buildOnlineImportPreview(
     resiUpdated: resiUpdated.length,
     holdFromCancel: holdFromCancel.length,
     cancelledDirect: cancelledDirect.length,
+    returnedOrders: returnedOrders.length,
     statusProgressed: statusProgressed.length,
     flaggedCheck: flaggedCheck.length,
     skipped,
@@ -1220,6 +1342,7 @@ export function buildOnlineImportPreview(
     resiUpdated,
     holdFromCancel,
     cancelledDirect,
+    returnedOrders,
     statusProgressed,
     flaggedCheck,
     unmappedSkus,
@@ -1231,20 +1354,36 @@ export function buildOnlineImportPreview(
 // SUPABASE PERSISTENCE (WITH WATERMARK GATE + INDEXEDDB + FALLBACK DOCS)
 // =========================================================================
 
-async function readIdbOrdersSnapshot(): Promise<{ orders: OnlineOrder[]; watermark: string; count: number } | null> {
+async function readIdbOrdersSnapshot(): Promise<{
+  orders: OnlineOrder[];
+  watermark: string;
+  count: number;
+  archiveCounts?: OnlineArchiveCounts;
+} | null> {
   try {
-    const meta = await getLocalDbMeta<{ orders: OnlineOrder[]; watermark: string; count: number }>(IDB_ORDERS_KEY);
+    const meta = await getLocalDbMeta<{
+      orders: OnlineOrder[];
+      watermark: string;
+      count: number;
+      archiveCounts?: OnlineArchiveCounts;
+    }>(IDB_ORDERS_KEY);
     if (meta && Array.isArray(meta.orders)) return meta;
   } catch {}
   return null;
 }
 
-async function writeIdbOrdersSnapshot(orders: OnlineOrder[], watermark: string): Promise<void> {
+async function writeIdbOrdersSnapshot(
+  orders: OnlineOrder[],
+  watermark: string,
+  totalDbCount?: number,
+  archiveCounts?: OnlineArchiveCounts
+): Promise<void> {
   try {
     await setLocalDbMeta(IDB_ORDERS_KEY, {
       orders,
       watermark,
-      count: orders.length,
+      count: typeof totalDbCount === 'number' ? totalDbCount : orders.length,
+      archiveCounts,
       savedAt: Date.now(),
     });
   } catch {}
@@ -1405,15 +1544,23 @@ export async function saveOnlineFulfilmentSetup(
 
 export async function fetchOnlineOrders(
   forceRefresh = false
-): Promise<{ orders: OnlineOrder[]; storageMode: 'table' | 'system_docs' }> {
+): Promise<{ orders: OnlineOrder[]; storageMode: 'table' | 'system_docs'; archiveCounts?: OnlineArchiveCounts }> {
   if (!forceRefresh && ordersMemoryCache && Date.now() - ordersMemoryCache.ts < SWR_TTL_MS) {
-    return { orders: ordersMemoryCache.orders, storageMode: ordersMemoryCache.storageMode };
+    return {
+      orders: ordersMemoryCache.orders,
+      storageMode: ordersMemoryCache.storageMode,
+      archiveCounts: ordersMemoryCache.archiveCounts,
+    };
   }
   if (!forceRefresh && inflightOrdersPromise) {
     return inflightOrdersPromise;
   }
 
-  const run = async (): Promise<{ orders: OnlineOrder[]; storageMode: 'table' | 'system_docs' }> => {
+  const run = async (): Promise<{
+    orders: OnlineOrder[];
+    storageMode: 'table' | 'system_docs';
+    archiveCounts?: OnlineArchiveCounts;
+  }> => {
     if (forceRefresh) {
       tableModeKnown = null;
     }
@@ -1422,43 +1569,85 @@ export async function fetchOnlineOrders(
     // 1. Coba tabel dedicated public.online_orders di Supabase B
     if (tableModeKnown !== 'system_docs') {
       try {
-        if (!forceRefresh && idbSnap) {
-          const wm = await fetchFulfilmentWatermark('online_orders', 'updated_at');
-          if (wm && wm.totalCount === idbSnap.count && wm.latestMarker === idbSnap.watermark) {
-            tableModeKnown = 'table';
-            ordersMemoryCache = {
-              orders: idbSnap.orders,
-              storageMode: 'table',
-              watermark: wm.latestMarker,
-              count: wm.totalCount,
-              ts: Date.now(),
-            };
-            return { orders: idbSnap.orders, storageMode: 'table' };
-          }
+        const wm = await fetchFulfilmentWatermark('online_orders', 'updated_at');
+        if (!forceRefresh && idbSnap && wm && wm.totalCount === idbSnap.count && wm.latestMarker === idbSnap.watermark) {
+          tableModeKnown = 'table';
+          ordersMemoryCache = {
+            orders: idbSnap.orders,
+            storageMode: 'table',
+            watermark: wm.latestMarker,
+            count: wm.totalCount,
+            archiveCounts: idbSnap.archiveCounts,
+            ts: Date.now(),
+          };
+          return {
+            orders: idbSnap.orders,
+            storageMode: 'table',
+            archiveCounts: idbSnap.archiveCounts,
+          };
         }
 
-        const rows = await fulfilmentSupabaseFetch<OnlineOrder[]>(
-          'online_orders',
-          'GET',
-          null,
-          `select=${ORDERS_SELECT_COLS}&order=updated_at.desc&limit=1000`
+        const [activeRows, recentArchiveRows, wmSelesai, wmBatal, wmRetur] = await Promise.all([
+          fulfilmentSupabaseFetch<OnlineOrder[]>(
+            'online_orders',
+            'GET',
+            null,
+            `select=${ORDERS_SELECT_COLS}&wms_status=in.(new,preorder,processing,packed,ready_pickup,pending,hold,check)&order=updated_at.desc&limit=1000`
+          ),
+          fulfilmentSupabaseFetch<OnlineOrder[]>(
+            'online_orders',
+            'GET',
+            null,
+            `select=${ORDERS_SELECT_COLS}&wms_status=in.(handed_over,cancelled,returned)&order=updated_at.desc&limit=200`
+          ),
+          fetchFulfilmentWatermark('online_orders', 'updated_at', 'wms_status=eq.handed_over'),
+          fetchFulfilmentWatermark('online_orders', 'updated_at', 'wms_status=eq.cancelled'),
+          fetchFulfilmentWatermark('online_orders', 'updated_at', 'wms_status=eq.returned'),
+        ]);
+
+        const mergedMap = new Map<string, OnlineOrder>();
+        for (const r of Array.isArray(activeRows) ? activeRows : []) mergedMap.set(r.id, r);
+        for (const r of Array.isArray(recentArchiveRows) ? recentArchiveRows : []) mergedMap.set(r.id, r);
+        const list = Array.from(mergedMap.values()).sort((a, b) =>
+          String(b.updated_at || '').localeCompare(String(a.updated_at || ''))
         );
-        const list = Array.isArray(rows) ? rows : [];
-        const latestWm = list[0]?.updated_at || '';
+
+        const archiveCounts: OnlineArchiveCounts = {
+          selesai:
+            wmSelesai && wmSelesai.totalCount >= 0
+              ? wmSelesai.totalCount
+              : list.filter((o) => o.wms_status === 'handed_over').length,
+          batal:
+            wmBatal && wmBatal.totalCount >= 0
+              ? wmBatal.totalCount
+              : list.filter((o) => o.wms_status === 'cancelled').length,
+          pengembalian:
+            wmRetur && wmRetur.totalCount >= 0
+              ? wmRetur.totalCount
+              : list.filter((o) => o.wms_status === 'returned').length,
+        };
+        const latestWm = wm?.latestMarker || list[0]?.updated_at || '';
+        const totalDbCount = wm && wm.totalCount >= 0 ? wm.totalCount : list.length;
+
         tableModeKnown = 'table';
         ordersMemoryCache = {
           orders: list,
           storageMode: 'table',
           watermark: latestWm,
-          count: list.length,
+          count: totalDbCount,
+          archiveCounts,
           ts: Date.now(),
         };
-        await writeIdbOrdersSnapshot(list, latestWm);
-        return { orders: list, storageMode: 'table' };
+        await writeIdbOrdersSnapshot(list, latestWm, totalDbCount, archiveCounts);
+        return { orders: list, storageMode: 'table', archiveCounts };
       } catch (err) {
         if (!isMissingTableError(err)) {
           if (idbSnap) {
-            return { orders: idbSnap.orders, storageMode: tableModeKnown || 'table' };
+            return {
+              orders: idbSnap.orders,
+              storageMode: tableModeKnown || 'table',
+              archiveCounts: idbSnap.archiveCounts,
+            };
           }
           throw err;
         }
@@ -1516,6 +1705,83 @@ export async function fetchOnlineOrders(
     inflightOrdersPromise = null;
   });
   return inflightOrdersPromise;
+}
+
+export async function fetchOnlineArchivePage(params: {
+  status: 'handed_over' | 'cancelled' | 'returned';
+  marketplace?: string;
+  courierGroup?: string;
+  seqDate?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  search?: string;
+  page: number;
+  pageSize?: number;
+}): Promise<{ rows: OnlineOrder[]; totalCount: number }> {
+  const pageSize = Math.max(10, Math.min(100, params.pageSize || 50));
+  const page = Math.max(1, params.page || 1);
+  const offset = (page - 1) * pageSize;
+
+  const filters: string[] = [`wms_status=eq.${encodeURIComponent(params.status)}`];
+  if (params.marketplace) {
+    filters.push(`marketplace=eq.${encodeURIComponent(params.marketplace)}`);
+  }
+  if (params.courierGroup && params.courierGroup !== 'ALL') {
+    filters.push(`courier_group=eq.${encodeURIComponent(params.courierGroup)}`);
+  }
+  if (params.seqDate && params.seqDate !== 'ALL') {
+    filters.push(`daily_seq_date=eq.${encodeURIComponent(params.seqDate)}`);
+  }
+  if (params.dateFrom) {
+    filters.push(`updated_at=gte.${encodeURIComponent(params.dateFrom + 'T00:00:00Z')}`);
+  }
+  if (params.dateTo) {
+    filters.push(`updated_at=lte.${encodeURIComponent(params.dateTo + 'T23:59:59Z')}`);
+  }
+  const cleanSearch = String(params.search || '')
+    .trim()
+    .replace(/[*(),]/g, ' ')
+    .trim();
+  if (cleanSearch) {
+    const pat = `*${cleanSearch}*`;
+    filters.push(
+      `or=(${[
+        `order_no.ilike.${encodeURIComponent(pat)}`,
+        `tracking_no.ilike.${encodeURIComponent(pat)}`,
+        `recipient_name.ilike.${encodeURIComponent(pat)}`,
+        `batch_id.ilike.${encodeURIComponent(pat)}`,
+      ].join(',')})`
+    );
+  }
+
+  const { url, key } = getFulfilmentSupabaseConfig();
+  const query = `select=${ORDERS_SELECT_COLS}&${filters.join('&')}&order=updated_at.desc&limit=${pageSize}&offset=${offset}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(`${url}/rest/v1/online_orders?${query}`, {
+      method: 'GET',
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        Prefer: 'count=exact',
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      throw new Error(`Fulfilment Archive (${res.status}): ${txt || res.statusText}`);
+    }
+    const contentRange = res.headers.get('content-range') || '';
+    const totalPart = Number(contentRange.split('/')[1]);
+    const rows = (await res.json().catch(() => [])) as OnlineOrder[];
+    return {
+      rows: Array.isArray(rows) ? rows : [],
+      totalCount: Number.isFinite(totalPart) ? totalPart : Array.isArray(rows) ? rows.length : 0,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function fetchOnlineImportJobs(forceRefresh = false): Promise<OnlineImportJob[]> {
@@ -1591,13 +1857,7 @@ async function persistOrdersBatch(
         }
       }
       tableModeKnown = 'table';
-      ordersMemoryCache = {
-        orders: allMergedOrders,
-        storageMode: 'table',
-        watermark: nowIso,
-        count: allMergedOrders.length,
-        ts: Date.now(),
-      };
+      ordersMemoryCache = null;
       await writeIdbOrdersSnapshot(allMergedOrders, nowIso);
       return 'table';
     } catch (err) {
@@ -1737,11 +1997,9 @@ export async function releasePreorderToNew(
   allOrders: OnlineOrder[],
   actor: string
 ): Promise<OnlineOrder[]> {
-  const target = allOrders.find((o) => o.id === orderId);
-  const hasTrackingNo = Boolean(String(target?.tracking_no || '').trim());
   return patchOnlineOrderFields(
     orderId,
-    { wms_status: hasTrackingNo ? 'ready_pickup' : 'new', is_preorder: false },
+    { wms_status: 'new', is_preorder: false },
     allOrders,
     actor
   );
@@ -1758,13 +2016,15 @@ export async function resolveCheckOrder(
 
   let patch: Partial<OnlineOrder> = { check_reason: '' };
   if (resolution === 'return_active') {
+    const hasBatch = Boolean(target.batch_id || target.daily_seq_no);
     const hasTrackingNo = Boolean(String(target.tracking_no || '').trim());
+    const isInstantOrSameday = target.service_tier === 'instan' || target.service_tier === 'sameday';
     patch = {
-      wms_status: hasTrackingNo
-        ? 'ready_pickup'
-        : target.batch_id || target.daily_seq_no
-          ? 'processing'
-          : 'new',
+      wms_status: !hasBatch
+        ? 'new'
+        : isInstantOrSameday && hasTrackingNo
+          ? 'ready_pickup'
+          : 'processing',
       check_reason: '',
     };
   } else if (resolution === 'mark_handed_over') {
@@ -1846,7 +2106,7 @@ export interface SkuAvailabilityInfo {
   storeStocks: Array<{ store: string; qty: number }>;
 }
 
-export type ItemPickingLiveStatus = 'picked' | 'picking' | 'short' | 'manual' | 'untracked';
+export type ItemPickingLiveStatus = 'waiting' | 'picked' | 'picking' | 'short' | 'manual' | 'untracked';
 
 export interface ItemPickingProgress {
   status: ItemPickingLiveStatus;
@@ -2216,7 +2476,9 @@ export async function commitOnlineBatchPicking(params: {
   for (const block of blocks) {
     let invoicePicking: string | undefined;
 
-    if (sendToApp && block.pickingItems.length > 0) {
+    // WAJIB selalu buat tugas picking di App untuk semua metode (App / WA / Print SJ)
+    // agar QR #OUT dan status live Picked selalu terhubung.
+    if (block.pickingItems.length > 0) {
       const pickingPayload = sortPickingItemsByLocationPriority(
         block.pickingItems.map((it) => {
           const avail = stockMap.get(it.sku);
@@ -2290,11 +2552,12 @@ export async function commitOnlineBatchPicking(params: {
           : it;
       });
       const hasTrackingNo = Boolean(String(order.tracking_no || '').trim());
+      const isInstantOrSameday = order.service_tier === 'instan' || order.service_tier === 'sameday';
       return {
         daily_seq_date: assign.seqDate,
         daily_seq_no: assign.seqNo,
         batch_id: assign.batchNoSj,
-        wms_status: hasTrackingNo ? 'ready_pickup' : 'processing',
+        wms_status: isInstantOrSameday && hasTrackingNo ? 'ready_pickup' : 'processing',
         items: enrichedItems,
       };
     },
@@ -2470,7 +2733,7 @@ export function computeOrderPickingProgress(
         });
       } else {
         itemStatusMap.set(itemMapKey, {
-          status: 'picking',
+          status: allocated === 0 ? 'waiting' : 'picking',
           pickedQty: allocated,
           requiredQty: item.qty,
           shortQty: item.qty - allocated,
@@ -2509,6 +2772,21 @@ export async function moveOrdersToPending(
   );
 }
 
+export async function handoverOrdersToReadyPickup(
+  orderIds: string[],
+  allOrders: OnlineOrder[],
+  actor: string
+): Promise<OnlineOrder[]> {
+  return updateOnlineOrdersBatchFields(
+    orderIds,
+    () => ({
+      wms_status: 'ready_pickup',
+    }),
+    allOrders,
+    actor
+  );
+}
+
 export async function restoreOrderFromPending(
   orderId: string,
   allOrders: OnlineOrder[],
@@ -2519,11 +2797,12 @@ export async function restoreOrderFromPending(
 
   const hasBatch = Boolean(target.batch_id || target.daily_seq_no);
   const hasTrackingNo = Boolean(String(target.tracking_no || '').trim());
+  const isInstantOrSameday = target.service_tier === 'instan' || target.service_tier === 'sameday';
 
-  const nextStatus: OnlineWmsStatus = hasTrackingNo
-    ? 'ready_pickup'
-    : !hasBatch
-      ? 'new'
+  const nextStatus: OnlineWmsStatus = !hasBatch
+    ? 'new'
+    : isInstantOrSameday && hasTrackingNo
+      ? 'ready_pickup'
       : 'processing';
 
   return patchOnlineOrderFields(

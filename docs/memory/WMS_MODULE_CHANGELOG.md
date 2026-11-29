@@ -4,6 +4,23 @@
 
 ---
 
+## v2.42.0 — 29 November 2026
+**Modul**: Fulfilment Pesanan Online Shopee — Revisi 10 Poin Alur Trial, Scan Serah Terima Kurir (Opsi A) & Tabel 11 Kolom (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineProcessBatchModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineImportPreviewModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineHandoverScanModal.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`, `docs/plans/PRD_PLAN_MODUL_PACKING_CCTV.md`)
+- **Wajib Lewat `Siap Diproses` & Selalu Buat Tugas Picking di App**:
+  - Semua pesanan `Perlu Dikirim` baru yang belum pernah masuk WMS kini **wajib masuk `Siap Diproses`** (`new`) terlebih dahulu walaupun sudah memiliki `No. Resi` (mencegah pesanan terlewat jika Pickup sudah diminta di Seller Center).
+  - Setiap eksekusi Proses Batch (`App`, `Grup WA`, maupun `Print SJ Picking A4`) kini **selalu membuat tugas di App Tugas Picking** (`picking_list`) agar QR `#OUT` & status live picking selalu terhubung, dilengkapi peringatan konfirmasi bila **Lembar Ceklis Admin** belum dicetak serta tombol langsung **Cetak Ulang Ceklis** & **Cetak Ulang SJ Picking** + filter per Batch (`SHP-...`) & `Tgl Proses`.
+- **Rute Pasca-Proses & Scan Serah Terima Kurir (Hibrid Opsi A)**:
+  - Hanya **Instan / Same Day** yang sudah melewati Proses Batch dan ber-resi yang otomatis maju ke `Menunggu Pickup/Drop`.
+  - Ekspedisi Reguler/Hemat/Cargo (Non-Instan/Sameday) tetap di `Sedang Diproses` hingga discan lewat modal **`Scan Serah Terima Kurir`** (`OnlineHandoverScanModal`) yang otomatis memindahkannya ke **`Menunggu Pickup/Drop`** & mencetak **Surat Jalan / Tanda Terima Paket Kurir A4**.
+  - Konsep lanjutan Modul Packing + Kamera CCTV (Opsi B) didokumentasikan sebagai PRD pending review di `docs/plans/PRD_PLAN_MODUL_PACKING_CCTV.md`.
+- **Impor Riwayat `Tab Semua`, Tab `Pengembalian` & Paginasi Arsip**:
+  - Menambahkan tab **`Pengembalian`** (10 tab total). Riwayat lama `Sedang Dikirim`/`Selesai`, `Batal`, dan `Pengembalian` pada `Tab Semua` otomatis langsung masuk tab arsipnya masing-masing tanpa masuk ke `Siap Diproses` (disertai opsi rentang hari impor), dan tab arsip dilengkapi **paginasi server (`50`/halaman) + filter rentang tanggal**.
+- **Tabel 11 Kolom Terpisah, Countdown Realtime & Konsistensi `#No` + `Tgl Proses`**:
+  - Merombak tabel desktop menjadi 11 kolom sejajar (`No` sticky kiri + `Tgl Proses` | `Opsi Pengiriman` | `Batas Kirim` | `Status & Resi` + status picking | `Nama Cust` | `No HP & Alamat` | `SKU` | `Nama Produk` | `Qty` | `Lokasi` | `Aksi` tanpa tombol `Lihat Detail`), **countdown realtime per detik** untuk batas mendesak `< 6 jam`, serta badge `#No` + `Tgl Proses` konsisten lintas tab.
+- **Memori & Guardrail Lintas Agen**: Menambahkan skill permanen `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`.
+
+---
+
 ## v2.41.3 — 28 November 2026
 **Modul**: Fulfilment Pesanan Online — Dual-Client Akun Supabase Khusus (`src/services/onlineFulfilmentService.ts`, `tools/sql/fulfilment_online_jalur_c.sql`, `src/components/PesananSaya/OnlineFulfilment/OnlineFulfilmentSetupModal.tsx`)
 - **Arsitektur Dual-Client (Supabase B Terpisah dalam 1 WMS)**:
