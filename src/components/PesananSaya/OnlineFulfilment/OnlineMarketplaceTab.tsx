@@ -75,6 +75,8 @@ import {
   getLatestResiChange,
   updateOnlineOrderTrackingNo,
   bulkUpdateOnlineOrderTrackingNos,
+  forceMoveOnlineOrdersStatus,
+  ForceMoveTargetStatus,
 } from '../../../services/onlineFulfilmentService';
 import { OnlineImportPreviewModal } from './OnlineImportPreviewModal';
 import { OnlineFulfilmentSetupModal } from './OnlineFulfilmentSetupModal';
@@ -486,6 +488,10 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   const [showBulkResiModal, setShowBulkResiModal] = useState(false);
   const [bulkResiText, setBulkResiText] = useState('');
   const [savingBulkResi, setSavingBulkResi] = useState(false);
+  const [forceMoveModalOrders, setForceMoveModalOrders] = useState<OnlineOrder[] | null>(null);
+  const [forceMoveTarget, setForceMoveTarget] = useState<ForceMoveTargetStatus>('handed_over');
+  const [forceMoveReason, setForceMoveReason] = useState('');
+  const [savingForceMove, setSavingForceMove] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -1200,6 +1206,53 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       onShowToast(err?.message || 'Gagal memperbarui resi massal', 'error');
     } finally {
       setSavingBulkResi(false);
+    }
+  };
+
+  const openForceMoveModal = (
+    targetOrders: OnlineOrder[],
+    defaultStatus: ForceMoveTargetStatus = 'handed_over'
+  ) => {
+    setForceMoveModalOrders(targetOrders);
+    setForceMoveTarget(defaultStatus);
+    setForceMoveReason('');
+  };
+
+  const handleConfirmForceMove = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!forceMoveModalOrders || forceMoveModalOrders.length === 0) return;
+    setSavingForceMove(true);
+    try {
+      const ids = forceMoveModalOrders.map((o) => o.id);
+      const next = await forceMoveOnlineOrdersStatus(
+        ids,
+        forceMoveTarget,
+        forceMoveReason,
+        orders,
+        actorName
+      );
+      setOrders(next);
+      syncArchiveCountsFromOrders(next);
+      setSelectedIds(new Set());
+      setDetailOrder(null);
+      setActionOrder(null);
+      setForceMoveModalOrders(null);
+      playSuccessBeep();
+      const targetLabelMap: Record<ForceMoveTargetStatus, string> = {
+        pending: 'Pending',
+        ready_pickup: 'Menunggu Pickup/Drop',
+        hold: 'On Hold',
+        handed_over: 'Selesai',
+        cancelled: 'Batal',
+      };
+      onShowToast(
+        `${ids.length} pesanan dipindahkan ke ${targetLabelMap[forceMoveTarget]}`,
+        'success'
+      );
+    } catch (err: any) {
+      onShowToast(err?.message || 'Gagal memindahkan status pesanan', 'error');
+    } finally {
+      setSavingForceMove(false);
     }
   };
 
@@ -2129,13 +2182,22 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
               )}
 
               {selectedIds.size > 0 && (
-                <button
-                  type="button"
-                  onClick={() => handleOpenPendingModal(filteredOrders.filter((o) => selectedIds.has(o.id)))}
-                  className="py-1.5 px-2.5 rounded-lg border border-orange-300 bg-orange-50 hover:bg-orange-100 text-orange-800 dark:border-orange-800 dark:bg-orange-950/60 dark:text-orange-200 font-bold"
-                >
-                  Pindahkan ke Pending ({selectedIds.size})
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenPendingModal(filteredOrders.filter((o) => selectedIds.has(o.id)))}
+                    className="py-1.5 px-2.5 rounded-lg border border-orange-300 bg-orange-50 hover:bg-orange-100 text-orange-800 dark:border-orange-800 dark:bg-orange-950/60 dark:text-orange-200 font-bold"
+                  >
+                    Pindahkan ke Pending ({selectedIds.size})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openForceMoveModal(filteredOrders.filter((o) => selectedIds.has(o.id)))}
+                    className="py-1.5 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold"
+                  >
+                    Pindah Status ({selectedIds.size})
+                  </button>
+                </>
               )}
 
               {activeTab === 'sedang_diproses' && (
@@ -3351,8 +3413,15 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
               </div>
             </div>
 
-            <div className="px-4 sm:px-6 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3">
+            <div className="px-4 sm:px-6 py-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3">
               {renderPrimaryCta(detailOrder, false)}
+              <button
+                type="button"
+                onClick={() => openForceMoveModal([detailOrder])}
+                className="h-10 sm:h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0"
+              >
+                Pindah Status
+              </button>
               <button
                 type="button"
                 onClick={() => copyText(detailOrder.order_no, 'No. Pesanan')}
@@ -3575,6 +3644,21 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
               >
                 <div className="font-bold text-slate-900 dark:text-white">Salin No. Pesanan</div>
                 <div className="text-[11px] text-slate-500 font-mono">{actionOrder.order_no}</div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = actionOrder;
+                  setActionOrder(null);
+                  openForceMoveModal([target]);
+                }}
+                className="w-full text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[48px]"
+              >
+                <div className="font-bold text-slate-900 dark:text-white">Pindah Status (Manual)</div>
+                <div className="text-[11px] text-slate-500">
+                  Pindahkan ke Pending, Menunggu Pickup, On Hold, Selesai, atau Batal
+                </div>
               </button>
 
               <button
@@ -4128,6 +4212,83 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold disabled:opacity-50"
               >
                 {savingBulkResi ? 'Memperbarui...' : 'Simpan Semua Resi'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Pindah Status Manual (Force) */}
+      {forceMoveModalOrders && forceMoveModalOrders.length > 0 && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4 print:hidden">
+          <form
+            onSubmit={handleConfirmForceMove}
+            className="w-full sm:max-w-md bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl p-4 sm:p-5 space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Pindah Status Manual ({forceMoveModalOrders.length} pesanan)
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  {forceMoveModalOrders.length === 1
+                    ? `${forceMoveModalOrders[0].daily_seq_no ? `#${forceMoveModalOrders[0].daily_seq_no} · ` : ''}${forceMoveModalOrders[0].order_no} — ${forceMoveModalOrders[0].recipient_name}`
+                    : 'Gunakan untuk melewati tahapan yang ter-skip di lapangan atau merapikan pesanan lama.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setForceMoveModalOrders(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                Status Tujuan
+              </label>
+              <select
+                value={forceMoveTarget}
+                onChange={(e) => setForceMoveTarget(e.target.value as ForceMoveTargetStatus)}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="pending">Pending</option>
+                <option value="ready_pickup">Menunggu Pickup/Drop</option>
+                <option value="hold">On Hold</option>
+                <option value="handed_over">Selesai</option>
+                <option value="cancelled">Batal</option>
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                Catatan / Alasan (opsional)
+              </label>
+              <input
+                type="text"
+                value={forceMoveReason}
+                onChange={(e) => setForceMoveReason(e.target.value)}
+                placeholder="Misal: Paket sudah diserahkan manual / pesanan lama"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setForceMoveModalOrders(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingForceMove}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold disabled:opacity-50"
+              >
+                {savingForceMove ? 'Memindahkan...' : 'Terapkan Pindah Status'}
               </button>
             </div>
           </form>

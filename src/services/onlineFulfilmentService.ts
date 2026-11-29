@@ -4519,3 +4519,55 @@ export async function bulkUpdateOnlineOrderTrackingNos(
 
   return { updatedOrders, matchedCount, unchangedCount, notFoundOrderNos };
 }
+
+export type ForceMoveTargetStatus = 'pending' | 'ready_pickup' | 'hold' | 'handed_over' | 'cancelled';
+
+export async function forceMoveOnlineOrdersStatus(
+  orderIds: string[],
+  targetStatus: ForceMoveTargetStatus,
+  reason: string,
+  allOrders: OnlineOrder[],
+  actor: string
+): Promise<OnlineOrder[]> {
+  const cleanReason = String(reason || '').trim();
+  const nowIso = new Date().toISOString();
+
+  return updateOnlineOrdersBatchFields(
+    orderIds,
+    (order) => {
+      const prevLogs = Array.isArray(order.manual_edit_logs) ? order.manual_edit_logs : [];
+      const nextLogs: ManualEditLog[] = [
+        ...prevLogs,
+        {
+          timestamp: nowIso,
+          actor: actor || 'Admin',
+          reason: cleanReason || `Pindah status manual ke ${targetStatus}`,
+          field: 'wms_status',
+          old_value: order.wms_status,
+          new_value: targetStatus,
+        },
+      ];
+
+      const patch: Partial<OnlineOrder> = {
+        wms_status: targetStatus,
+        is_manual_edited: true,
+        manual_edit_logs: nextLogs,
+      };
+
+      if (targetStatus === 'pending') {
+        patch.pending_reason = cleanReason || 'Dipindah manual ke Pending';
+        patch.pending_at = nowIso;
+        patch.pending_by = actor || 'Admin';
+      } else if (targetStatus === 'hold') {
+        patch.hold_reason = cleanReason || 'Dipindah manual ke On Hold';
+        patch.hold_detected_stage = order.wms_status;
+      } else if (targetStatus === 'cancelled') {
+        patch.cancel_reason = cleanReason || 'Dibatalkan manual oleh admin';
+      }
+
+      return patch;
+    },
+    allOrders,
+    actor
+  );
+}

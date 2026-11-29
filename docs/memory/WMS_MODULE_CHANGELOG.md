@@ -4,6 +4,14 @@
 
 ---
 
+## v2.44.3 — 29 November 2026
+**Modul**: Fulfilment Pesanan Online Website & WooCommerce (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Pindah Status Manual (Force Move)**:
+  - Menambahkan `forceMoveOnlineOrdersStatus()` di `onlineFulfilmentService.ts` untuk memindahkan pesanan (satuan atau massal) ke **`Pending`**, **`Menunggu Pickup/Drop`**, **`On Hold`**, **`Selesai`**, atau **`Batal`** dengan tetap menjaga `daily_seq_no`/`batch_id` dan mencatat audit log ke `manual_edit_logs`.
+  - Menambahkan tombol **`Pindah Status`** pada bar seleksi massal di `Sedang Diproses` / `Menunggu Pickup/Drop`, footer Detail Pesanan modal, dan Action Sheet mobile.
+
+---
+
 ## v2.44.2 — 29 November 2026
 **Modul**: Pesanan Saya (`OrderActionSheet.tsx`, `initialStoreFaq.ts`) & Live Chat (`LiveChatFloatingWidget.tsx`, `LiveChatWorkspace.tsx`, `liveChatService.ts`, `.agents/skills/wms-live-chat-guardrails/SKILL.md`)
 - **Label & Tujuan Obrolan Pesanan Role-Aware (`Chat Toko` vs `Chat Gudang`)**:
