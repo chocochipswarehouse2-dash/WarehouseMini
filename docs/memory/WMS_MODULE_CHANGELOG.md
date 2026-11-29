@@ -4,6 +4,15 @@
 
 ---
 
+## v2.46.2 — 29 November 2026
+**Modul**: Pesanan Saya — Fulfilment Shopee (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/ShopeeTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Perbaikan Klasifikasi Status Masa Garansi Pengembalian Shopee (`normalizeShopeeStatus`)**:
+  - Memperbaiki urutan dan aturan normalisasi status Shopee agar kalimat bawaan *"Pesanan diterima, namun Pembeli masih dapat mengajukan pengembalian hingga YYYY-MM-DD."* (`isShopeeReturnWindowNotice`) tidak lagi salah masuk ke tab **`Pengembalian`**, melainkan masuk ke tab **`Selesai`** (`handed_over`).
+  - Menambahkan pembacaan sinyal klaim pengembalian nyata pada `parseShopeeWorkbook` dari kolom **`Status Pembatalan/ Pengembalian`** (mengecualikan permintaan yang ditolak/dibatalkan atau pembatalan biasa) dan **`Returned quantity > 0`** (termasuk dukungan multi-item parsial), sehingga pesanan di tab `Selesai` akan otomatis berpindah ke tab **`Pengembalian`** (`returned`) ketika update data berikutnya benar-benar mengandung klaim retur.
+  - Menambahkan self-heal otomatis pada `buildOnlineImportPreview` dan melakukan migrasi data Supabase B terhadap **785 pesanan Shopee** berstatus masa garansi tersebut dari `Pengembalian` -> `Selesai` (`handed_over` menjadi 1.899, `returned` menjadi 0), serta merapikan pemotongan teks `line-clamp-3` pada kolom `Waktu Update` tab `Selesai` di `ShopeeTab.tsx`.
+
+---
+
 ## v2.46.1 — 29 November 2026
 **Modul**: UI/UX Table Layout & Containment (`src/components/PesananSaya/RekapOrderViews.tsx`, `src/components/PesananSaya/IGLiveOrderViews.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`, `.agents/skills/wms-ui-ux-design-system/SKILL.md`)
 - **Perbaikan Overlap Badge `Sumber & Lokasi` dan Terpotongnya Kolom `Aksi` di Tabel Desktop**:

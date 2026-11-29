@@ -349,7 +349,9 @@ export const DEFAULT_ONLINE_FULFILMENT_SETUP: OnlineFulfilmentSetup = {
       columnMap: {
         order_no: 'No. Pesanan',
         status: 'Status Pesanan',
+        cancel_return_status: 'Status Pembatalan/ Pengembalian',
         cancel_reason: 'Alasan Pembatalan',
+        returned_qty: 'Returned quantity',
         tracking_no: 'No. Resi',
         courier: 'Opsi Pengiriman',
         deadline: 'Pesanan Harus Dikirimkan Sebelum (Menghindari keterlambatan)',
@@ -615,10 +617,69 @@ export function normalizeShopeeCourier(raw: string): {
   return { courierName, courierGroup, serviceTier };
 }
 
-export function normalizeShopeeStatus(raw: string): NormalizedMarketplaceStatus {
+export function isShopeeReturnWindowNotice(rawStatus: string): boolean {
+  const lower = String(rawStatus || '').trim().toLowerCase();
+  if (!lower) return false;
+  return (
+    lower.includes('masih dapat mengajukan pengembalian') ||
+    (lower.startsWith('pesanan diterima') &&
+      !lower.includes('permintaan pengembalian') &&
+      !lower.includes('sedang dikembalikan') &&
+      !lower.includes('pengembalian disetujui') &&
+      !lower.includes('dana dikembalikan'))
+  );
+}
+
+function isShopeeActiveReturnColumn(cancelReturnStatus: string, rawOrderStatus = ''): boolean {
+  const cr = String(cancelReturnStatus || '').trim().toLowerCase();
+  if (!cr) return false;
+  if (
+    cr.includes('ditolak') ||
+    cr.includes('rejected') ||
+    cr.includes('pembatalan') ||
+    cr.includes('pengembalian dibatalkan') ||
+    cr.includes('permintaan dibatalkan') ||
+    cr.startsWith('dibatalkan') ||
+    cr.startsWith('cancel')
+  ) {
+    return false;
+  }
+  const orderLower = String(rawOrderStatus || '').trim().toLowerCase();
+  if (orderLower.startsWith('batal')) return false;
+  return (
+    cr.includes('pengembalian') ||
+    cr.includes('dikembalikan') ||
+    cr.includes('retur') ||
+    cr.includes('return') ||
+    cr.includes('refund') ||
+    cr.includes('permintaan disetujui') ||
+    cr.includes('sedang ditinjau') ||
+    cr.includes('menunggu respon')
+  );
+}
+
+export function normalizeShopeeStatus(
+  raw: string,
+  cancelReturnStatus = '',
+  returnedQty = 0
+): NormalizedMarketplaceStatus {
   const lower = String(raw || '').trim().toLowerCase();
-  if (!lower) return 'lainnya';
+  if (!lower && !cancelReturnStatus && !(returnedQty > 0)) return 'lainnya';
+
+  // 1. Klaim retur/pengembalian nyata dari kolom Returned quantity (> 0) atau Status Pembatalan/ Pengembalian
+  if (returnedQty > 0 || isShopeeActiveReturnColumn(cancelReturnStatus, raw)) {
+    return 'pengembalian';
+  }
+
   if (lower.startsWith('perlu dikirim')) return 'perlu_dikirim';
+
+  // 2. Pesanan sudah diterima namun masih dalam masa garansi pengembalian Shopee
+  //    (belum ada klaim retur) -> masuk tab Selesai, baru pindah ke Pengembalian saat ada perubahan status retur.
+  if (isShopeeReturnWindowNotice(raw)) {
+    return 'selesai';
+  }
+
+  // 3. Status Pesanan yang benar-benar menyatakan pengembalian / refund
   if (
     lower.includes('pengembalian') ||
     lower.includes('dikembalikan') ||
@@ -932,7 +993,13 @@ export function parseShopeeWorkbook(
     if (!orderNo) continue;
 
     const rawStatus = getFieldValue(row, ['Status Pesanan']);
-    const normalizedStatus = normalizeShopeeStatus(rawStatus);
+    const cancelReturnStatus = getFieldValue(row, [
+      'Status Pembatalan/ Pengembalian',
+      'Status Pembatalan/Pengembalian',
+    ]);
+    const returnedQtyRaw = Number(getFieldValue(row, ['Returned quantity', 'Jumlah Dikembalikan']) || 0);
+    const returnedQty = Number.isFinite(returnedQtyRaw) && returnedQtyRaw > 0 ? Math.round(returnedQtyRaw) : 0;
+    const normalizedStatus = normalizeShopeeStatus(rawStatus, cancelReturnStatus, returnedQty);
     if (
       normalizedStatus === 'batal' ||
       normalizedStatus === 'pengembalian' ||
@@ -943,7 +1010,14 @@ export function parseShopeeWorkbook(
       sawNonPerluDikirimAuditStatus = true;
     }
 
-    const cancelReason = getFieldValue(row, ['Alasan Pembatalan']);
+    const rawCancelReason = getFieldValue(row, ['Alasan Pembatalan']);
+    const cancelReason =
+      rawCancelReason ||
+      (normalizedStatus === 'pengembalian'
+        ? [cancelReturnStatus, returnedQty > 0 ? `Retur ${returnedQty} pcs` : '']
+            .filter(Boolean)
+            .join(' · ')
+        : '');
     const trackingNo = getFieldValue(row, ['No. Resi', 'No Resi']);
     const courierRaw = getFieldValue(row, ['Opsi Pengiriman']);
     const courier = normalizeShopeeCourier(courierRaw);
@@ -1089,6 +1163,11 @@ export function parseShopeeWorkbook(
       }
       if (!existing.tracking_no && trackingNo) existing.tracking_no = trackingNo;
       if (!existing.cancel_reason && cancelReason) existing.cancel_reason = cancelReason;
+      if (normalizedStatus === 'pengembalian' && existing.normalized_status !== 'pengembalian') {
+        existing.normalized_status = 'pengembalian';
+        if (cancelReason) existing.cancel_reason = cancelReason;
+        else if (cancelReturnStatus) existing.cancel_reason = cancelReturnStatus;
+      }
       if (skuClean && preorderSkuSet.has(skuClean) && !existing.is_preorder) {
         existing.is_preorder = true;
         existing.preorder_reason = `SKU Pre-order (${skuClean})`;
@@ -2386,7 +2465,14 @@ export function buildOnlineImportPreview(
         skipped++;
         continue;
       }
-      const reason = p.cancel_reason || existing.cancel_reason || p.marketplace_status || 'Pengembalian barang';
+      const existingReasonClean =
+        existing.cancel_reason && !isShopeeReturnWindowNotice(existing.cancel_reason)
+          ? existing.cancel_reason
+          : '';
+      const mpStatusReason = !isShopeeReturnWindowNotice(p.marketplace_status)
+        ? p.marketplace_status
+        : '';
+      const reason = p.cancel_reason || existingReasonClean || mpStatusReason || 'Pengembalian barang';
       const updated: OnlineOrder = {
         ...existing,
         marketplace_status: p.marketplace_status,
@@ -2479,7 +2565,12 @@ export function buildOnlineImportPreview(
       p.normalized_status === 'selesai'
     ) {
       const nextTracking = existing.tracking_no || p.tracking_no;
+      const isLegacyReturnWindowBug =
+        existing.wms_status === 'returned' &&
+        (isShopeeReturnWindowNotice(existing.marketplace_status) ||
+          isShopeeReturnWindowNotice(existing.cancel_reason));
       const shouldResolveCheckOrAdvance =
+        isLegacyReturnWindowBug ||
         existing.wms_status === 'check' ||
         existing.wms_status === 'new' ||
         existing.wms_status === 'processing' ||
@@ -2511,6 +2602,10 @@ export function buildOnlineImportPreview(
         wms_status: nextStatus,
         check_reason: nextStatus === 'handed_over' ? '' : existing.check_reason,
         pending_reason: nextStatus === 'handed_over' ? '' : existing.pending_reason,
+        cancel_reason:
+          isLegacyReturnWindowBug && isShopeeReturnWindowNotice(existing.cancel_reason)
+            ? ''
+            : existing.cancel_reason,
         last_import_mode: parsed.detectedMode,
         last_imported_at: nowIso,
         imported_by: actor,

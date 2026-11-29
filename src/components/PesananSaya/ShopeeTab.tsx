@@ -2415,7 +2415,10 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                         <div className="font-mono text-[10px] font-semibold text-slate-700 dark:text-slate-200">
                                           {formatShortTimestamp(order.updated_at)}
                                         </div>
-                                        <div className="text-[9.5px] text-emerald-700 dark:text-emerald-400">
+                                        <div
+                                          className="text-[9.5px] text-emerald-700 dark:text-emerald-400 leading-snug break-words line-clamp-3"
+                                          title={order.marketplace_status || 'Selesai'}
+                                        >
                                           {order.marketplace_status || 'Selesai'}
                                         </div>
                                       </div>
