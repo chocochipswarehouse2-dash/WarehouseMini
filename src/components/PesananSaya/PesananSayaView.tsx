@@ -20,6 +20,7 @@ import { hasPermission, isSuperadmin } from '../../services/permissions';
 import { ShopeeTab } from './ShopeeTab';
 import { TikTokTab } from './TikTokTab';
 import { WebsiteTab } from './WebsiteTab';
+import { WooCommerceTab } from './WooCommerceTab';
 
 // Add to TabConfig
 interface TabConfig {
@@ -46,7 +47,7 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
     { id: 'website', label: 'Website', shortLabel: 'Website', icon: Globe, color: 'bg-cyan-600 shadow-cyan-600/25 ring-cyan-500/50', permissionKey: 'tab_ops_pesanan_website' },
     { id: 'iglive', label: 'IG Live', shortLabel: 'IG Live', icon: Radio, color: 'bg-gradient-to-r from-pink-600 to-rose-600 shadow-pink-600/25 ring-pink-500/50', permissionKey: 'tab_ops_pesanan_iglive' },
     { id: 'tiktok', label: 'TikTok & Tokopedia', shortLabel: 'TikTok', icon: ShoppingBag, color: 'bg-rose-600 shadow-rose-600/25 ring-rose-500/50', permissionKey: 'tab_ops_pesanan_tiktok' },
-    { id: 'woocommerce', label: 'WooCommerce', shortLabel: 'Woo', icon: ShoppingCart, color: 'bg-purple-600 shadow-purple-600/25 ring-purple-500/50', isComingSoon: true, permissionKey: 'tab_ops_pesanan_woocommerce' },
+    { id: 'woocommerce', label: 'WooCommerce', shortLabel: 'Woo', icon: ShoppingCart, color: 'bg-purple-600 shadow-purple-600/25 ring-purple-500/50', permissionKey: 'tab_ops_pesanan_woocommerce' },
     { id: 'lazada', label: 'Lazada', shortLabel: 'Lazada', icon: Tag, color: 'bg-sky-700 shadow-sky-700/25 ring-sky-600/50', isComingSoon: true, permissionKey: 'tab_ops_pesanan_lazada' },
   ];
 
@@ -189,7 +190,11 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
         )}
         {activeTab === 'website' && (
           <div>
-            <WebsiteTab onShowToast={onShowToast} />
+            <WebsiteTab
+              session={session}
+              productCatalog={productCatalog}
+              onShowToast={onShowToast}
+            />
           </div>
         )}
         {activeTab === 'tiktok' && (
@@ -201,7 +206,15 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
             />
           </div>
         )}
-        {activeTab === 'woocommerce' && <div className="py-2">{renderDummyTab('WooCommerce')}</div>}
+        {activeTab === 'woocommerce' && (
+          <div>
+            <WooCommerceTab
+              session={session}
+              productCatalog={productCatalog}
+              onShowToast={onShowToast}
+            />
+          </div>
+        )}
         {activeTab === 'lazada' && <div className="py-2">{renderDummyTab('Lazada')}</div>}
       </div>
     </div>

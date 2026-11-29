@@ -92,3 +92,17 @@ Panduan wajib untuk **SEMUA agen coding** yang menyentuh modul Fulfilment Pesana
    - **Channel `TikTok` vs `Tokopedia`**: `Purchase Channel` dipetakan ke `order_source` (`'tokopedia'` vs `'tiktok_app'`) untuk badge & filter channel di `TikTokTab.tsx`, sedangkan `id` tetap `${marketplace}_${order_no}` (`tiktok_<Order ID>`).
    - **Kolom `Batas Kirim`**: Ekspor CSV TikTok tidak menyediakan kolom deadline pengiriman, sehingga jika `ship_by_deadline` kosong, kolom ketiga tabel menampilkan `Waktu Bayar` / `Waktu Order` tanpa mengarang tenggat palsu.
    - **Sortir & Pemisahan Blok per Opsi Pengiriman TikTok (`getTikTokDeliveryBlockInfo`)**: Karena hampir semua ekspedisi reguler TikTok masuk `courier_group = 'LAINNYA'`, `sortOnlineOrdersForProcessing(..., { bySubService: true })`, `buildPlannedCourierBlocks(..., 'tiktok')`, dan Lembar Ceklis Admin di `TikTokTab.tsx` memisahkan & mengurutkan blok per opsi pengiriman (`Instan`, `Same Day`, `JNE`, `Besok Sampai` -> `TTK-...-BESOK`, `Pengiriman Standar` -> `TTK-...-STANDAR`, `Hemat` -> `TTK-...-HEMAT`, `Lainnya`), tanpa mengubah `CourierGroup` atau `ShopeeTab.tsx`.
+
+---
+
+## 6. Modul Website & WooCommerce (`OnlineMarketplaceTab.tsx`, `WebsiteTab.tsx`, `WooCommerceTab.tsx`)
+
+1. **Arsitektur Terpadu Multi-Marketplace**:
+   - `WebsiteTab.tsx` (`marketplace = 'website'`, prefix batch **`WEB-...`**) dan `WooCommerceTab.tsx` (`marketplace = 'woocommerce'`, prefix batch **`WOO-...`**) menggunakan komponen terpadu `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx` yang mengadopsi penuh alur 10-tab, tabel 11-kolom, mode Kartu & Compact List mobile, serta 5 format cetak Jalur C + Supabase B tanpa menduplikasi 3.900 baris UI.
+   - `getMarketplaceLabel(mp)` dan `getMarketplaceBatchPrefix(mp)` di `onlineFulfilmentService.ts` menjadi single source of truth untuk label & prefix batch (`SHP`, `TTK`, `WEB`, `WOO`).
+2. **Invarian Parser Website (`parseWebsiteArrayBuffer` / `parseWebsiteMatrix`)**:
+   - File ekspor Website berbentuk tabel HTML `.xls` (maupun `.xlsx`/`.csv`). Parser HTML (`extractHtmlTableMatrix`) membaca DOM/HTML secara verbatim agar nomor HP berawalan `0` (`0821...`, `0111...`) dan `Order ID` alfanumerik (`5NILSBNE`, `2FW9KPFA`) tidak terkonversi Excel.
+   - Pada pesanan multi-item Website, kolom `Order ID`, `Order Date`, `Shipping Method`, `Resi`, `Customer`, dan `Phone` berada di **baris pertama** item, sedangkan ringkasan keuangan (`Discount`, `Loyalty Points`, `CC Discount`, `Shipping Charge`, `Shipping Insurance`, `Free Shipping`, `Credit Store`, `Item Cancel`, `Total`, `City`) berada di **baris terakhir** item pesanan (diikuti baris pemisah kosong). Parser wajib menggabungkan kedua bagian tersebut ke satu `ParsedShopeeOrder`.
+3. **Invarian Parser WooCommerce (`parseWooCommerceArrayBuffer` / `parseWooCommerceWorkbook`)**:
+   - Membaca ekspor CSV (UTF-8 BOM) / `.xlsx` dengan `raw: true`, mengelompokkan per `Order Number`, dan memetakan `Order Status` (`Processing` -> `perlu_dikirim`, `Completed` -> `selesai`, `Cancelled`/`Failed` -> `batal`, `Refunded` -> `pengembalian`, `Pending`/`On Hold` -> `belum_bayar`).
+   - Wajib membersihkan prefix `"undefined "` pada `City (Shipping)` / `City (Billing)` (`cleanWooCity`, mis. `"undefined Kota Pontianak"` -> `"Kota Pontianak"`), serta mendukung nominal desimal Inggris (`472500.00`) maupun ribuan Indonesia (`530.000`) di `parseIdrAmount`.

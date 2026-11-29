@@ -14,7 +14,21 @@ import { sendFonnteMessage, getFonnteConfig } from './whatsapp';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 import { lookupProductBySku } from '../utils/productLookup';
 
-export type OnlineMarketplace = 'shopee' | 'tiktok' | string;
+export type OnlineMarketplace = 'shopee' | 'tiktok' | 'website' | 'woocommerce' | string;
+
+export function getMarketplaceLabel(mp: OnlineMarketplace): string {
+  if (mp === 'tiktok') return 'TikTok/Tokopedia';
+  if (mp === 'website') return 'Website';
+  if (mp === 'woocommerce') return 'WooCommerce';
+  return 'Shopee';
+}
+
+export function getMarketplaceBatchPrefix(mp: OnlineMarketplace): string {
+  if (mp === 'tiktok') return 'TTK';
+  if (mp === 'website') return 'WEB';
+  if (mp === 'woocommerce') return 'WOO';
+  return 'SHP';
+}
 export type CourierGroup = 'INSTAN' | 'SAMEDAY' | 'JNE' | 'SPX_STANDARD' | 'LAINNYA';
 export type ServiceTier = 'instan' | 'sameday' | 'reguler';
 export type OnlineWmsStatus =
@@ -815,6 +829,9 @@ export function parseIdrAmount(raw: unknown): number {
   // Format Shopee Excel Indonesia: '530.000' -> 530000, '6.500' -> 6500
   const clean = s.replace(/[^\d.,-]/g, '');
   if (!clean) return 0;
+  if (/^\d+\.\d{1,2}$/.test(clean)) {
+    return Math.round(Number(clean)) || 0;
+  }
   if (/^\d{1,3}(\.\d{3})+$/.test(clean)) {
     return Number(clean.replace(/\./g, '')) || 0;
   }
@@ -1423,6 +1440,734 @@ export function parseTikTokArrayBuffer(
 }
 
 // =========================================================================
+// PARSER WORKBOOK / HTML / CSV WEBSITE & WOOCOMMERCE
+// =========================================================================
+
+function decodeHtmlEntitiesBasic(s: string): string {
+  return s
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .trim();
+}
+
+function extractHtmlTableMatrix(html: string): string[][] {
+  if (typeof DOMParser !== 'undefined') {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const trs = Array.from(doc.querySelectorAll('table tr'));
+    if (trs.length > 0) {
+      return trs.map((tr) =>
+        Array.from(tr.querySelectorAll('th, td')).map((cell) =>
+          (cell.textContent || '').replace(/\u00a0/g, ' ').trim()
+        )
+      );
+    }
+  }
+  const rows: string[][] = [];
+  const trMatches = html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) || [];
+  for (const tr of trMatches) {
+    const cells: string[] = [];
+    const cellMatches = tr.match(/<(?:th|td)\b[^>]*>[\s\S]*?<\/(?:th|td)>/gi) || [];
+    for (const cell of cellMatches) {
+      const inner = cell.replace(/<[^>]+>/g, '');
+      cells.push(decodeHtmlEntitiesBasic(inner));
+    }
+    if (cells.length > 0) rows.push(cells);
+  }
+  return rows;
+}
+
+export function normalizeWebsiteCourier(raw: string): {
+  courierName: string;
+  courierGroup: CourierGroup;
+  serviceTier: ServiceTier;
+} {
+  const s = String(raw || '').trim();
+  const lower = s.toLowerCase();
+  if (!s) return { courierName: 'Lainnya', courierGroup: 'LAINNYA', serviceTier: 'reguler' };
+
+  if (lower.includes('instan')) {
+    let courierName = 'Instan';
+    if (lower.includes('gojek') || lower.includes('gosend')) courierName = 'GoSend Instant';
+    else if (lower.includes('grab')) courierName = 'GrabExpress Instant';
+    else if (s) courierName = s;
+    return { courierName, courierGroup: 'INSTAN', serviceTier: 'instan' };
+  }
+  if (lower.includes('same day') || lower.includes('sameday')) {
+    let courierName = 'Same Day';
+    if (lower.includes('gojek') || lower.includes('gosend')) courierName = 'GoSend Same Day';
+    else if (lower.includes('grab')) courierName = 'GrabExpress Same Day';
+    else if (s) courierName = s;
+    return { courierName, courierGroup: 'SAMEDAY', serviceTier: 'sameday' };
+  }
+  if (lower.includes('jne')) {
+    let courierName = 'JNE Reguler';
+    if (lower.includes('yes')) courierName = 'JNE YES';
+    else if (lower.includes('oke')) courierName = 'JNE OKE';
+    else if (lower.includes('jtr') || lower.includes('trucking')) courierName = 'JNE JTR';
+    else if (lower.includes('reg')) courierName = 'JNE Regular';
+    return { courierName, courierGroup: 'JNE', serviceTier: 'reguler' };
+  }
+  if (lower.includes('sicepat')) {
+    const clean = s.replace(/^sicepat\s*/i, '').trim();
+    return {
+      courierName: clean ? `SiCepat ${clean.toUpperCase()}` : 'SiCepat',
+      courierGroup: 'LAINNYA',
+      serviceTier: 'reguler',
+    };
+  }
+  if (lower.includes('j&t') || lower.includes('jnt')) {
+    return { courierName: s, courierGroup: 'LAINNYA', serviceTier: 'reguler' };
+  }
+  return { courierName: s, courierGroup: 'LAINNYA', serviceTier: 'reguler' };
+}
+
+export function parseWebsiteMatrix(
+  matrix: string[][],
+  sheetName = 'Website',
+  setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP,
+  productCatalog: ProductItem[] = []
+): ParsedShopeeWorkbookResult {
+  if (!matrix.length) {
+    return {
+      marketplace: 'website',
+      sheetName,
+      detectedMode: 'perlu_dikirim',
+      totalRows: 0,
+      orders: [],
+      hasCancelReasonColumn: false,
+    };
+  }
+
+  let headerIdx = -1;
+  for (let i = 0; i < Math.min(matrix.length, 30); i++) {
+    const rowLower = (matrix[i] || []).map((c) => String(c || '').trim().toLowerCase());
+    if (rowLower.some((c) => c === 'order id' || c === 'no. pesanan' || c === 'order_id')) {
+      headerIdx = i;
+      break;
+    }
+  }
+
+  if (headerIdx < 0) {
+    throw new Error(
+      'Format file belum dikenali sebagai ekspor Website (kolom header "Order ID" tidak ditemukan).'
+    );
+  }
+
+  const headerCols = matrix[headerIdx].map((c) => String(c || '').trim().toLowerCase());
+  const findCol = (candidates: string[]) =>
+    headerCols.findIndex((h) => candidates.some((cand) => h === cand || h.includes(cand)));
+
+  const idxOrderId = findCol(['order id', 'no. pesanan', 'order_id']);
+  const idxOrderDate = findCol(['order date', 'tanggal']);
+  const idxShippingMethod = findCol(['shipping method', 'kurir', 'ekspedisi']);
+  const idxResi = findCol(['resi', 'no resi', 'tracking']);
+  const idxCustomer = findCol(['customer', 'nama penerima', 'penerima']);
+  const idxPhone = findCol(['phone', 'no hp', 'telp']);
+  const idxItem = findCol(['item', 'nama produk', 'produk']);
+  const idxSku = findCol(['sku']);
+  const idxQty = findCol(['quantity', 'qty']);
+  const idxPrice = findCol(['price', 'harga']);
+  const idxDiscount = findCol(['discount', 'diskon']);
+  const idxLoyalty = findCol(['loyalty points']);
+  const idxCcDisc = findCol(['cc discount']);
+  const idxShipCharge = findCol(['shipping charge', 'ongkir']);
+  const idxShipIns = findCol(['shipping insurance']);
+  const idxFreeShip = findCol(['free shipping']);
+  const idxCreditStore = findCol(['credit store']);
+  const idxItemCancel = findCol(['item cancel']);
+  const idxTotal = findCol(['total']);
+  const idxCity = findCol(['city', 'kota']);
+
+  if (idxOrderId < 0 || (idxSku < 0 && idxItem < 0)) {
+    throw new Error(
+      'Format file belum dikenali sebagai ekspor Website (kolom "Order ID" dan "SKU"/"Item" tidak lengkap).'
+    );
+  }
+
+  const cell = (r: string[], idx: number): string => (idx >= 0 && idx < r.length ? String(r[idx] || '').trim() : '');
+
+  const specialMap = new Map<string, SpecialItemRule>();
+  for (const rule of setup.specialItems || []) {
+    const k = String(rule.code || '').trim().toUpperCase();
+    if (k) specialMap.set(k, rule);
+  }
+  const preorderSkuSet = new Set(
+    (setup.preorderSkus || []).map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)
+  );
+
+  const grouped = new Map<string, ParsedShopeeOrder>();
+  let currentOrderNo = '';
+  let dataRowCount = 0;
+  let sawNonPerluDikirimAuditStatus = false;
+
+  for (let i = headerIdx + 1; i < matrix.length; i++) {
+    const r = matrix[i] || [];
+    const hasAnyContent = r.some((c) => String(c || '').trim() !== '');
+    if (!hasAnyContent) {
+      currentOrderNo = '';
+      continue;
+    }
+
+    const rowOrderId = cell(r, idxOrderId);
+    const rawProductName = cell(r, idxItem);
+    const skuRef = cell(r, idxSku);
+    if (rowOrderId) {
+      currentOrderNo = rowOrderId;
+    } else if (!currentOrderNo || (!rawProductName && !skuRef)) {
+      continue;
+    }
+
+    dataRowCount += 1;
+    const orderNo = currentOrderNo;
+    const skuClean = skuRef.toUpperCase();
+    const qtyRaw = Number(cell(r, idxQty) || 1);
+    const qty = Number.isFinite(qtyRaw) && qtyRaw > 0 ? Math.round(qtyRaw) : 1;
+    const unitPrice = parseIdrAmount(cell(r, idxPrice));
+
+    const specialRule = skuClean ? specialMap.get(skuClean) : undefined;
+    const lookup = !specialRule && skuClean ? lookupProductBySku(skuClean, productCatalog) : null;
+
+    const parenSize = rawProductName.match(/\(([^()]{1,10})\)\s*$/)?.[1]?.trim() || '';
+    let itemType: 'sale' | 'gift' | 'packaging' = 'sale';
+    let checkMode: 'scan' | 'manual_check' = 'scan';
+    let officialName = cleanMarketplaceProductTitle(rawProductName) || skuClean || 'Produk Tanpa Nama';
+    let officialSize = parenSize || '-';
+    let isMasterMapped = false;
+
+    if (specialRule) {
+      itemType = specialRule.itemType;
+      checkMode = specialRule.checkMode;
+      officialName = specialRule.label || officialName;
+      officialSize = '-';
+      const masterCheck = lookupProductBySku(skuClean, productCatalog);
+      if (masterCheck.found && itemType === 'gift') {
+        checkMode = 'scan';
+        officialName = masterCheck.nama_produk;
+        officialSize = masterCheck.size || '-';
+        isMasterMapped = true;
+      }
+    } else if (lookup && lookup.found) {
+      officialName = lookup.nama_produk;
+      officialSize = lookup.size || '-';
+      isMasterMapped = true;
+    }
+
+    const orderItem: OnlineOrderItem = {
+      sku: skuClean || rawProductName.slice(0, 24).toUpperCase(),
+      sku_raw: skuRef,
+      nama_produk: officialName,
+      size: officialSize,
+      variation_raw: parenSize,
+      qty,
+      item_type: itemType,
+      check_mode: checkMode,
+      is_master_mapped: isMasterMapped,
+      lokasi: lookup?.masterItem?.lokasi || '',
+      original_price: unitPrice,
+      discounted_price: unitPrice,
+      subtotal: unitPrice * qty,
+    };
+
+    const rowDiscount = parseIdrAmount(cell(r, idxDiscount));
+    const rowLoyalty = parseIdrAmount(cell(r, idxLoyalty));
+    const rowCcDisc = parseIdrAmount(cell(r, idxCcDisc));
+    const rowShipCharge = parseIdrAmount(cell(r, idxShipCharge));
+    const rowShipIns = parseIdrAmount(cell(r, idxShipIns));
+    const rowFreeShip = parseIdrAmount(cell(r, idxFreeShip));
+    const rowCreditStore = parseIdrAmount(cell(r, idxCreditStore));
+    const rowItemCancel = parseIdrAmount(cell(r, idxItemCancel));
+    const rowTotal = parseIdrAmount(cell(r, idxTotal));
+    const rowCity = cell(r, idxCity);
+    const hasTrailingOrderSummary =
+      cell(r, idxTotal) !== '' ||
+      cell(r, idxShipCharge) !== '' ||
+      cell(r, idxDiscount) !== '' ||
+      rowCity !== '';
+
+    const skuPreorder = Boolean(skuClean && preorderSkuSet.has(skuClean));
+    const existing = grouped.get(orderNo);
+
+    if (!existing) {
+      const orderDate = cell(r, idxOrderDate);
+      const courierRaw = cell(r, idxShippingMethod);
+      const courier = normalizeWebsiteCourier(courierRaw);
+      const trackingNo = cell(r, idxResi);
+      const customerName = cell(r, idxCustomer);
+      const phone = cell(r, idxPhone);
+
+      const totalDiscount = rowDiscount + rowLoyalty + rowCcDisc + rowCreditStore;
+      const financials: OrderFinancialSummary = {
+        payment_method: 'Website Checkout',
+        subtotal_products: orderItem.subtotal || 0,
+        total_discount: totalDiscount,
+        seller_discount: rowDiscount + rowCreditStore,
+        shopee_discount: rowLoyalty,
+        voucher_seller: 0,
+        voucher_shopee: 0,
+        coin_discount: rowLoyalty,
+        credit_card_discount: rowCcDisc,
+        shipping_paid_by_buyer: Math.max(0, rowShipCharge + rowShipIns - rowFreeShip),
+        shipping_discount_est: rowFreeShip,
+        total_payment: rowTotal || Math.max(0, (orderItem.subtotal || 0) - totalDiscount + rowShipCharge),
+        total_weight: '',
+      };
+      orderItem.order_financials = financials;
+
+      const isCancelledOrder = rowItemCancel > 0 && rowTotal <= 0 && cell(r, idxTotal) !== '';
+      if (isCancelledOrder) sawNonPerluDikirimAuditStatus = true;
+
+      grouped.set(orderNo, {
+        order_no: orderNo,
+        order_source: 'website_export',
+        marketplace_status: isCancelledOrder ? 'Dibatalkan' : 'Perlu Dikirim',
+        normalized_status: isCancelledOrder ? 'batal' : 'perlu_dikirim',
+        cancel_reason: isCancelledOrder ? 'Item Cancel di Website' : '',
+        tracking_no: trackingNo,
+        courier_raw: courierRaw,
+        courier_name: courier.courierName,
+        courier_group: courier.courierGroup,
+        service_tier: courier.serviceTier,
+        order_created_at: orderDate,
+        paid_at: orderDate,
+        ship_by_deadline: '',
+        shipping_arranged_at: '',
+        buyer_username: customerName,
+        recipient_name: customerName,
+        recipient_phone: phone,
+        shipping_address: rowCity,
+        city: rowCity,
+        province: '',
+        buyer_note: '',
+        seller_note: '',
+        items: [orderItem],
+        is_preorder: skuPreorder,
+        preorder_reason: skuPreorder ? `SKU Pre-order (${skuClean})` : '',
+      });
+    } else {
+      const sameIdx = existing.items.findIndex(
+        (it) => it.sku === orderItem.sku && it.item_type === orderItem.item_type
+      );
+      if (sameIdx >= 0) {
+        existing.items[sameIdx] = {
+          ...existing.items[sameIdx],
+          qty: existing.items[sameIdx].qty + orderItem.qty,
+          subtotal: (existing.items[sameIdx].subtotal || 0) + (orderItem.subtotal || 0),
+        };
+      } else {
+        existing.items.push(orderItem);
+      }
+
+      const fin = existing.items[0]?.order_financials;
+      if (fin) {
+        fin.subtotal_products += orderItem.subtotal || 0;
+        if (hasTrailingOrderSummary) {
+          const totalDiscount = rowDiscount + rowLoyalty + rowCcDisc + rowCreditStore;
+          fin.total_discount = totalDiscount;
+          fin.seller_discount = rowDiscount + rowCreditStore;
+          fin.shopee_discount = rowLoyalty;
+          fin.coin_discount = rowLoyalty;
+          fin.credit_card_discount = rowCcDisc;
+          fin.shipping_paid_by_buyer = Math.max(0, rowShipCharge + rowShipIns - rowFreeShip);
+          fin.shipping_discount_est = rowFreeShip;
+          fin.total_payment =
+            rowTotal || Math.max(0, fin.subtotal_products - totalDiscount + fin.shipping_paid_by_buyer);
+        } else {
+          fin.total_payment = fin.subtotal_products;
+        }
+      }
+
+      if (rowCity) {
+        existing.city = rowCity;
+        if (!existing.shipping_address) existing.shipping_address = rowCity;
+      }
+      if (rowItemCancel > 0 && rowTotal <= 0 && cell(r, idxTotal) !== '') {
+        existing.normalized_status = 'batal';
+        existing.marketplace_status = 'Dibatalkan';
+        existing.cancel_reason = 'Item Cancel di Website';
+        sawNonPerluDikirimAuditStatus = true;
+      }
+      if (skuPreorder && !existing.is_preorder) {
+        existing.is_preorder = true;
+        existing.preorder_reason = `SKU Pre-order (${skuClean})`;
+      }
+    }
+  }
+
+  const detectedMode: ShopeeImportMode = sawNonPerluDikirimAuditStatus ? 'semua_audit' : 'perlu_dikirim';
+
+  return {
+    marketplace: 'website',
+    sheetName,
+    detectedMode,
+    totalRows: dataRowCount,
+    orders: Array.from(grouped.values()),
+    hasCancelReasonColumn: detectedMode === 'semua_audit',
+  };
+}
+
+export function parseWebsiteWorkbook(
+  workbook: XLSX.WorkBook,
+  setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP,
+  productCatalog: ProductItem[] = []
+): ParsedShopeeWorkbookResult {
+  const targetSheetName = workbook.SheetNames[0];
+  if (!targetSheetName) {
+    throw new Error('File tidak memiliki sheet data pesanan.');
+  }
+  const sheet = workbook.Sheets[targetSheetName];
+  const matrix = XLSX.utils.sheet_to_json<string[]>(sheet, {
+    header: 1,
+    defval: '',
+    raw: true,
+  });
+  return parseWebsiteMatrix(matrix, targetSheetName, setup, productCatalog);
+}
+
+export function parseWebsiteArrayBuffer(
+  buffer: ArrayBuffer | Uint8Array,
+  setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP,
+  productCatalog: ProductItem[] = [],
+  fileName = ''
+): ParsedShopeeWorkbookResult {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  const headText = new TextDecoder('utf-8')
+    .decode(bytes.slice(0, Math.min(bytes.length, 4096)))
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .toLowerCase();
+
+  if (headText.includes('<table') || headText.includes('<html') || headText.includes('<tr')) {
+    const fullHtml = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
+    const matrix = extractHtmlTableMatrix(fullHtml);
+    return parseWebsiteMatrix(matrix, 'Website HTML', setup, productCatalog);
+  }
+
+  const isZipOrOle =
+    (bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b) ||
+    (bytes.length >= 4 && bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0);
+  const isCsv = fileName.toLowerCase().endsWith('.csv') || !isZipOrOle;
+
+  if (isCsv) {
+    const decoded = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
+    const wb = XLSX.read(decoded, { type: 'string', raw: true });
+    return parseWebsiteWorkbook(wb, setup, productCatalog);
+  }
+
+  const wb = XLSX.read(bytes, { type: 'array', raw: true });
+  return parseWebsiteWorkbook(wb, setup, productCatalog);
+}
+
+export function normalizeWooCourier(raw: string): {
+  courierName: string;
+  courierGroup: CourierGroup;
+  serviceTier: ServiceTier;
+} {
+  return normalizeWebsiteCourier(raw);
+}
+
+export function normalizeWooStatus(
+  orderStatus: string,
+  refundAmount = 0,
+  orderTotal = 0
+): NormalizedMarketplaceStatus {
+  const st = String(orderStatus || '').trim().toLowerCase();
+  if (st.includes('refund') || (refundAmount > 0 && orderTotal > 0 && refundAmount >= orderTotal)) {
+    return 'pengembalian';
+  }
+  if (st.includes('cancel') || st.includes('batal') || st.includes('failed')) {
+    return 'batal';
+  }
+  if (st.includes('complete') || st.includes('selesai')) {
+    return 'selesai';
+  }
+  if (st.includes('pending') || st.includes('on hold') || st.includes('on-hold')) {
+    return 'belum_bayar';
+  }
+  if (st.includes('processing') || st.includes('perlu dikirim')) {
+    return 'perlu_dikirim';
+  }
+  return 'lainnya';
+}
+
+function cleanWooCity(raw: string): string {
+  return String(raw || '')
+    .replace(/^(undefined|null)\s+/i, '')
+    .trim();
+}
+
+export function parseWooCommerceWorkbook(
+  workbook: XLSX.WorkBook,
+  setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP,
+  productCatalog: ProductItem[] = []
+): ParsedShopeeWorkbookResult {
+  const targetSheetName = workbook.SheetNames[0];
+  if (!targetSheetName) {
+    throw new Error('File tidak memiliki sheet data pesanan.');
+  }
+
+  const sheet = workbook.Sheets[targetSheetName];
+  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: true });
+  if (!rawRows.length) {
+    return {
+      marketplace: 'woocommerce',
+      sheetName: targetSheetName,
+      detectedMode: 'perlu_dikirim',
+      totalRows: 0,
+      orders: [],
+      hasCancelReasonColumn: false,
+    };
+  }
+
+  const rows: Array<Record<string, unknown>> = rawRows.map((r) => {
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(r)) {
+      clean[k.replace(/^\uFEFF/, '').trim()] = v;
+    }
+    return clean;
+  });
+
+  const headers = Object.keys(rows[0]).map((h) => h.trim().toLowerCase());
+  const hasOrderNum = headers.includes('order number');
+  const hasOrderStatus = headers.includes('order status');
+  if (!hasOrderNum || !hasOrderStatus) {
+    throw new Error(
+      'Format file belum dikenali sebagai ekspor WooCommerce (kolom "Order Number" dan "Order Status" tidak ditemukan).'
+    );
+  }
+
+  const specialMap = new Map<string, SpecialItemRule>();
+  for (const rule of setup.specialItems || []) {
+    const k = String(rule.code || '').trim().toUpperCase();
+    if (k) specialMap.set(k, rule);
+  }
+  const preorderSkuSet = new Set(
+    (setup.preorderSkus || []).map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)
+  );
+
+  const grouped = new Map<string, ParsedShopeeOrder>();
+  let sawNonPerluDikirimAuditStatus = false;
+
+  for (const row of rows) {
+    const orderNo = getFieldValue(row, ['Order Number']).trim();
+    if (!orderNo) continue;
+
+    const rawOrderStatus = getFieldValue(row, ['Order Status']).trim();
+    const orderRefund = parseIdrAmount(getFieldValue(row, ['Order Refund Amount']));
+    const orderTotal = parseIdrAmount(getFieldValue(row, ['Order Total Amount']));
+    const normalizedStatus = normalizeWooStatus(rawOrderStatus, orderRefund, orderTotal);
+
+    if (normalizedStatus !== 'perlu_dikirim') {
+      sawNonPerluDikirimAuditStatus = true;
+    }
+
+    const skuRef = getFieldValue(row, ['SKU']).trim();
+    const skuClean = skuRef.toUpperCase();
+    const rawProductName = getFieldValue(row, ['Item Name']).trim();
+    const qtyRaw = Number(getFieldValue(row, ['Quantity (- Refund)', 'Quantity']) || 1);
+    const qty = Number.isFinite(qtyRaw) && qtyRaw > 0 ? Math.round(qtyRaw) : 1;
+    const itemCost = parseIdrAmount(getFieldValue(row, ['Item Cost']));
+    const itemDisc = parseIdrAmount(getFieldValue(row, ['Discount Amount']));
+
+    const specialRule = skuClean ? specialMap.get(skuClean) : undefined;
+    const lookup = !specialRule && skuClean ? lookupProductBySku(skuClean, productCatalog) : null;
+
+    const dashSize = rawProductName.match(/\s+-\s+([A-Za-z0-9/]{1,10})\s*$/)?.[1]?.trim() || '';
+    let itemType: 'sale' | 'gift' | 'packaging' = 'sale';
+    let checkMode: 'scan' | 'manual_check' = 'scan';
+    let officialName = cleanMarketplaceProductTitle(rawProductName) || skuClean || 'Produk Tanpa Nama';
+    let officialSize = dashSize || '-';
+    let isMasterMapped = false;
+
+    if (specialRule) {
+      itemType = specialRule.itemType;
+      checkMode = specialRule.checkMode;
+      officialName = specialRule.label || officialName;
+      officialSize = '-';
+      const masterCheck = lookupProductBySku(skuClean, productCatalog);
+      if (masterCheck.found && itemType === 'gift') {
+        checkMode = 'scan';
+        officialName = masterCheck.nama_produk;
+        officialSize = masterCheck.size || '-';
+        isMasterMapped = true;
+      }
+    } else if (lookup && lookup.found) {
+      officialName = lookup.nama_produk;
+      officialSize = lookup.size || '-';
+      isMasterMapped = true;
+    }
+
+    const orderItem: OnlineOrderItem = {
+      sku: skuClean || rawProductName.slice(0, 24).toUpperCase(),
+      sku_raw: skuRef,
+      nama_produk: officialName,
+      size: officialSize,
+      variation_raw: dashSize,
+      qty,
+      item_type: itemType,
+      check_mode: checkMode,
+      is_master_mapped: isMasterMapped,
+      lokasi: lookup?.masterItem?.lokasi || '',
+      original_price: itemCost,
+      discounted_price: itemCost,
+      subtotal: itemCost * qty,
+      seller_discount: itemDisc,
+    };
+
+    const skuPreorder = Boolean(skuClean && preorderSkuSet.has(skuClean));
+    const existing = grouped.get(orderNo);
+
+    if (!existing) {
+      const orderDate = getFieldValue(row, ['Order Date']).trim();
+      const courierRaw = getFieldValue(row, ['Shipping Method Title']).trim();
+      const courier = normalizeWooCourier(courierRaw);
+      const trackingNo = getFieldValue(row, ['Tracking Number', 'Resi']).trim();
+
+      const shipFirst = getFieldValue(row, ['First Name (Shipping)']).trim();
+      const shipLast = getFieldValue(row, ['Last Name (Shipping)']).trim();
+      const billFirst = getFieldValue(row, ['First Name (Billing)']).trim();
+      const billLast = getFieldValue(row, ['Last Name (Billing)']).trim();
+      const recipientName =
+        [shipFirst, shipLast].filter(Boolean).join(' ') ||
+        [billFirst, billLast].filter(Boolean).join(' ') ||
+        'Customer';
+
+      const phone = getFieldValue(row, ['Phone (Shipping)', 'Phone (Billing)']).trim();
+      const city =
+        cleanWooCity(getFieldValue(row, ['City (Shipping)'])) ||
+        cleanWooCity(getFieldValue(row, ['City (Billing)']));
+      const province =
+        getFieldValue(row, ['State Code (Shipping)']).trim() ||
+        getFieldValue(row, ['State Code (Billing)']).trim();
+      const postcode =
+        getFieldValue(row, ['Postcode (Shipping)']).trim() ||
+        getFieldValue(row, ['Postcode (Billing)']).trim();
+      const addrLine =
+        getFieldValue(row, ['Address 1&2 (Shipping)']).trim() ||
+        getFieldValue(row, ['Address 1&2 (Billing)']).trim();
+      const fullAddress = [addrLine, city, province, postcode].filter(Boolean).join(', ');
+
+      const cartDiscount = parseIdrAmount(
+        getFieldValue(row, ['Cart Discount Amount(inc. tax)', 'Cart Discount Amount'])
+      );
+      const orderSubtotal = parseIdrAmount(getFieldValue(row, ['Order Subtotal Amount']));
+      const shipAmount = parseIdrAmount(getFieldValue(row, ['Order Shipping Amount']));
+      const couponCode = getFieldValue(row, ['Coupon Code']).trim();
+      const paymentMethod = getFieldValue(row, ['Payment Method Title']).trim();
+
+      const financials: OrderFinancialSummary = {
+        payment_method: paymentMethod,
+        subtotal_products: orderSubtotal || orderItem.subtotal || 0,
+        total_discount: cartDiscount + itemDisc,
+        seller_discount: cartDiscount + itemDisc,
+        shopee_discount: 0,
+        voucher_seller: cartDiscount,
+        voucher_shopee: 0,
+        coin_discount: 0,
+        credit_card_discount: 0,
+        shipping_paid_by_buyer: shipAmount,
+        shipping_discount_est: 0,
+        total_payment: orderTotal || Math.max(0, (orderSubtotal || orderItem.subtotal || 0) - cartDiscount + shipAmount),
+        total_weight: '',
+      };
+      orderItem.order_financials = financials;
+
+      grouped.set(orderNo, {
+        order_no: orderNo,
+        order_source: 'woocommerce_export',
+        marketplace_status: rawOrderStatus || 'Processing',
+        normalized_status: normalizedStatus,
+        cancel_reason:
+          normalizedStatus === 'batal' || normalizedStatus === 'pengembalian'
+            ? `Status WooCommerce: ${rawOrderStatus}`
+            : '',
+        tracking_no: trackingNo,
+        courier_raw: courierRaw,
+        courier_name: courier.courierName,
+        courier_group: courier.courierGroup,
+        service_tier: courier.serviceTier,
+        order_created_at: orderDate,
+        paid_at: orderDate,
+        ship_by_deadline: '',
+        shipping_arranged_at: '',
+        buyer_username: getFieldValue(row, ['Email (Billing)']).trim() || recipientName,
+        recipient_name: recipientName,
+        recipient_phone: phone,
+        shipping_address: fullAddress,
+        city,
+        province,
+        buyer_note: getFieldValue(row, ['Customer Note']).trim(),
+        seller_note: couponCode ? `Kupon: ${couponCode}` : '',
+        items: [orderItem],
+        is_preorder: skuPreorder,
+        preorder_reason: skuPreorder ? `SKU Pre-order (${skuClean})` : '',
+      });
+    } else {
+      const sameIdx = existing.items.findIndex(
+        (it) => it.sku === orderItem.sku && it.item_type === orderItem.item_type
+      );
+      if (sameIdx >= 0) {
+        existing.items[sameIdx] = {
+          ...existing.items[sameIdx],
+          qty: existing.items[sameIdx].qty + orderItem.qty,
+          subtotal: (existing.items[sameIdx].subtotal || 0) + (orderItem.subtotal || 0),
+          seller_discount: (existing.items[sameIdx].seller_discount || 0) + (orderItem.seller_discount || 0),
+        };
+      } else {
+        existing.items.push(orderItem);
+      }
+
+      const fin = existing.items[0]?.order_financials;
+      if (fin) {
+        fin.seller_discount += itemDisc;
+        fin.total_discount += itemDisc;
+        if (orderTotal > fin.total_payment) fin.total_payment = orderTotal;
+      }
+      if (skuPreorder && !existing.is_preorder) {
+        existing.is_preorder = true;
+        existing.preorder_reason = `SKU Pre-order (${skuClean})`;
+      }
+    }
+  }
+
+  const detectedMode: ShopeeImportMode = sawNonPerluDikirimAuditStatus ? 'semua_audit' : 'perlu_dikirim';
+
+  return {
+    marketplace: 'woocommerce',
+    sheetName: targetSheetName,
+    detectedMode,
+    totalRows: rows.length,
+    orders: Array.from(grouped.values()),
+    hasCancelReasonColumn: detectedMode === 'semua_audit',
+  };
+}
+
+export function parseWooCommerceArrayBuffer(
+  buffer: ArrayBuffer | Uint8Array,
+  setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP,
+  productCatalog: ProductItem[] = [],
+  fileName = ''
+): ParsedShopeeWorkbookResult {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  const isZipOrOle =
+    (bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b) ||
+    (bytes.length >= 4 && bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0);
+  const isCsv = fileName.toLowerCase().endsWith('.csv') || !isZipOrOle;
+
+  if (isCsv) {
+    const decoded = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
+    const wb = XLSX.read(decoded, { type: 'string', raw: true });
+    return parseWooCommerceWorkbook(wb, setup, productCatalog);
+  }
+
+  const wb = XLSX.read(bytes, { type: 'array', raw: true });
+  return parseWooCommerceWorkbook(wb, setup, productCatalog);
+}
+
+// =========================================================================
 // RE-IMPORT DIFF ENGINE (DUAL-MODE + TAHAN + SMART MISSING CHECK)
 // =========================================================================
 
@@ -1447,7 +2192,7 @@ export function buildOnlineImportPreview(
   options: { fileName: string; actor: string; nowIso?: string; archiveDaysLimit?: number | null }
 ): OnlineImportPreview {
   const mp: OnlineMarketplace = parsed.marketplace || 'shopee';
-  const mpLabel = mp === 'tiktok' ? 'TikTok/Tokopedia' : 'Shopee';
+  const mpLabel = getMarketplaceLabel(mp);
   const nowIso = options.nowIso || new Date().toISOString();
   const nowMs = new Date(nowIso).getTime();
   const actor = options.actor || 'Admin';
@@ -2984,7 +3729,7 @@ export function buildPlannedCourierBlocks(
 
   const orderedGroups = setup.courierGroupOrder || DEFAULT_ONLINE_FULFILMENT_SETUP.courierGroupOrder;
   const dateCompact = seqDate.replace(/-/g, '').slice(2); // YYMMDD
-  const batchPrefix = marketplace === 'tiktok' ? 'TTK' : 'SHP';
+  const batchPrefix = getMarketplaceBatchPrefix(marketplace);
   let batchIdx = getNextBatchIndexForDate(allOrders, seqDate);
   const blocks: PlannedCourierBlock[] = [];
 
@@ -3226,7 +3971,7 @@ export function generateOnlinePickingWaMessage(
   invoicePicking?: string,
   marketplace: OnlineMarketplace = 'shopee'
 ): string {
-  const mpTitle = marketplace === 'tiktok' ? 'TIKTOK/TOKOPEDIA' : 'SHOPEE';
+  const mpTitle = getMarketplaceLabel(marketplace).toUpperCase();
   const lines: string[] = [];
   lines.push(`📦 *TUGAS PICKING ${mpTitle} — ${block.label.toUpperCase()}*`);
   lines.push(`Kode Batch: *${block.batchNoSj}*`);
@@ -3295,7 +4040,7 @@ export async function commitOnlineBatchPicking(params: {
 }> {
   const { blocks, stockMap, allOrders, actor, sendToApp, sendWaFonnte, waGroupTarget } = params;
   const mp: OnlineMarketplace = params.marketplace || allOrders[0]?.marketplace || 'shopee';
-  const mpLabel = mp === 'tiktok' ? 'TikTok/Tokped' : 'Shopee';
+  const mpLabel = mp === 'tiktok' ? 'TikTok/Tokped' : getMarketplaceLabel(mp);
   const createdBatches: Array<{
     batchNoSj: string;
     courierGroup: CourierGroup;

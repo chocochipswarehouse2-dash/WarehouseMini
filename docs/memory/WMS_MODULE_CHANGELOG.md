@@ -4,6 +4,17 @@
 
 ---
 
+## v2.44.0 — 29 November 2026
+**Modul**: Fulfilment Pesanan Online Website & WooCommerce (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `src/components/PesananSaya/WebsiteTab.tsx`, `src/components/PesananSaya/WooCommerceTab.tsx`, `src/components/PesananSaya/PesananSayaView.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Parser Ekspor Website (HTML `.xls` / Excel / CSV) & WooCommerce (CSV / Excel)**:
+  - Menambahkan `parseWebsiteArrayBuffer`, `parseWebsiteWorkbook`, `parseWebsiteMatrix`, dan `normalizeWebsiteCourier` dengan pembacaan tabel HTML verbatim (`extractHtmlTableMatrix`) agar nomor HP berawalan `0` (`0821...`, `0111...`) dan `Order ID` alfanumerik tetap utuh, serta penggabungan pesanan multi-item Website (identitas pesanan pada baris pertama + ringkasan keuangan `Discount`/`Shipping Charge`/`Total`/`City` pada baris terakhir).
+  - Menambahkan `parseWooCommerceArrayBuffer`, `parseWooCommerceWorkbook`, `normalizeWooCourier`, dan `normalizeWooStatus` untuk ekspor CSV (UTF-8 BOM) / `.xlsx` WooCommerce, termasuk pembersihan prefix `"undefined "` pada nama kota (`cleanWooCity`), pemetaan `Shipping`/`Billing`, serta dukungan desimal Inggris (`472500.00`) di `parseIdrAmount`.
+  - Menambahkan `getMarketplaceLabel()` dan `getMarketplaceBatchPrefix()` (`WEB-...` untuk Website dan `WOO-...` untuk WooCommerce).
+- **UI Fulfilment Terpadu Website & WooCommerce (Jalur C — Sama dengan Shopee & TikTok)**:
+  - Membangun `OnlineMarketplaceTab.tsx` yang mengadopsi penuh alur 10-tab, tabel 11-kolom desktop fluid, mode Kartu & Compact List mobile, 5 format cetak, dan Supabase B tanpa duplikasi kode, lalu menghubungkannya ke `WebsiteTab.tsx` dan `WooCommerceTab.tsx` (mengaktifkan tab `WooCommerce` di `PesananSayaView.tsx` dan menghapus status `Coming Soon`).
+
+---
+
 ## v2.43.3 — 29 November 2026
 **Modul**: Fulfilment Pesanan Online TikTok & Tokopedia (`src/components/PesananSaya/TikTokTab.tsx`)
 - **Label & Filter Opsi Pengiriman Nyata (Tidak Lagi Menampilkan Badge `Lainnya`)**:
