@@ -41,6 +41,22 @@ export type NormalizedMarketplaceStatus =
   | 'belum_bayar'
   | 'lainnya';
 
+export interface OrderFinancialSummary {
+  payment_method: string;
+  subtotal_products: number;
+  total_discount: number;
+  seller_discount: number;
+  shopee_discount: number;
+  voucher_seller: number;
+  voucher_shopee: number;
+  coin_discount: number;
+  credit_card_discount: number;
+  shipping_paid_by_buyer: number;
+  shipping_discount_est: number;
+  total_payment: number;
+  total_weight: string;
+}
+
 export interface OnlineOrderItem {
   sku: string;
   sku_raw: string;
@@ -54,6 +70,12 @@ export interface OnlineOrderItem {
   lokasi?: string;
   qty_picked?: number;
   qty_packed?: number;
+  original_price?: number;
+  discounted_price?: number;
+  subtotal?: number;
+  seller_discount?: number;
+  shopee_discount?: number;
+  order_financials?: OrderFinancialSummary;
 }
 
 export interface ManualEditLog {
@@ -643,6 +665,59 @@ function isPreorderByDeadline(createdAt: string, deadline: string, thresholdDays
   return diffDays > thresholdDays;
 }
 
+export function parseIdrAmount(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return Math.round(raw);
+  const s = String(raw || '').trim();
+  if (!s) return 0;
+  // Format Shopee Excel Indonesia: '530.000' -> 530000, '6.500' -> 6500
+  const clean = s.replace(/[^\d.,-]/g, '');
+  if (!clean) return 0;
+  if (/^\d{1,3}(\.\d{3})+$/.test(clean)) {
+    return Number(clean.replace(/\./g, '')) || 0;
+  }
+  const normalized = clean.replace(/\./g, '').replace(',', '.');
+  const n = Number(normalized);
+  return Number.isFinite(n) ? Math.round(n) : 0;
+}
+
+export function getOrderFinancialSummary(order: OnlineOrder): OrderFinancialSummary | null {
+  if (!order.items || order.items.length === 0) return null;
+  for (const it of order.items) {
+    if (it.order_financials) return it.order_financials;
+  }
+  let subtotal = 0;
+  let sellerDisc = 0;
+  let shopeeDisc = 0;
+  let hasPrice = false;
+  for (const it of order.items) {
+    if (typeof it.subtotal === 'number' && it.subtotal > 0) {
+      subtotal += it.subtotal;
+      hasPrice = true;
+    } else if (typeof it.discounted_price === 'number' && it.discounted_price > 0) {
+      subtotal += it.discounted_price * it.qty;
+      hasPrice = true;
+    }
+    sellerDisc += Number(it.seller_discount || 0);
+    shopeeDisc += Number(it.shopee_discount || 0);
+  }
+  if (!hasPrice) return null;
+  return {
+    payment_method: '',
+    subtotal_products: subtotal,
+    total_discount: sellerDisc + shopeeDisc,
+    seller_discount: sellerDisc,
+    shopee_discount: shopeeDisc,
+    voucher_seller: 0,
+    voucher_shopee: 0,
+    coin_discount: 0,
+    credit_card_discount: 0,
+    shipping_paid_by_buyer: 0,
+    shipping_discount_est: 0,
+    total_payment: subtotal,
+    total_weight: '',
+  };
+}
+
 // =========================================================================
 // PARSER WORKBOOK SHOPEE DUAL-MODE
 // =========================================================================
@@ -764,6 +839,11 @@ export function parseShopeeWorkbook(
       check_mode: checkMode,
       is_master_mapped: isMasterMapped,
       lokasi: lookup?.masterItem?.lokasi || '',
+      original_price: parseIdrAmount(getFieldValue(row, ['Harga Awal'])),
+      discounted_price: parseIdrAmount(getFieldValue(row, ['Harga Setelah Diskon'])),
+      subtotal: parseIdrAmount(getFieldValue(row, ['Subtotal Pesanan'])),
+      seller_discount: parseIdrAmount(getFieldValue(row, ['Diskon Dari Penjual'])),
+      shopee_discount: parseIdrAmount(getFieldValue(row, ['Diskon Dari Shopee'])),
     };
 
     const existing = grouped.get(orderNo);
@@ -773,6 +853,25 @@ export function parseShopeeWorkbook(
       const preorderReasons: string[] = [];
       if (deadlinePreorder) preorderReasons.push(`Tenggat > ${setup.preorderThresholdDays || 5} hari`);
       if (skuPreorder) preorderReasons.push(`SKU Pre-order (${skuClean})`);
+
+      const financials: OrderFinancialSummary = {
+        payment_method: getFieldValue(row, ['Metode Pembayaran']),
+        subtotal_products: orderItem.subtotal || (orderItem.discounted_price || 0) * qty,
+        total_discount: parseIdrAmount(getFieldValue(row, ['Total Diskon'])),
+        seller_discount:
+          orderItem.seller_discount || parseIdrAmount(getFieldValue(row, ['Diskon Dari Penjual'])),
+        shopee_discount:
+          orderItem.shopee_discount || parseIdrAmount(getFieldValue(row, ['Diskon Dari Shopee'])),
+        voucher_seller: parseIdrAmount(getFieldValue(row, ['Voucher Ditanggung Penjual'])),
+        voucher_shopee: parseIdrAmount(getFieldValue(row, ['Voucher Ditanggung Shopee'])),
+        coin_discount: parseIdrAmount(getFieldValue(row, ['Potongan Koin Shopee'])),
+        credit_card_discount: parseIdrAmount(getFieldValue(row, ['Diskon Kartu Kredit'])),
+        shipping_paid_by_buyer: parseIdrAmount(getFieldValue(row, ['Ongkos Kirim Dibayar oleh Pembeli'])),
+        shipping_discount_est: parseIdrAmount(getFieldValue(row, ['Estimasi Potongan Biaya Pengiriman'])),
+        total_payment: parseIdrAmount(getFieldValue(row, ['Total Pembayaran'])),
+        total_weight: getFieldValue(row, ['Total Berat']),
+      };
+      orderItem.order_financials = financials;
 
       grouped.set(orderNo, {
         order_no: orderNo,
@@ -801,6 +900,16 @@ export function parseShopeeWorkbook(
         preorder_reason: preorderReasons.join(' · '),
       });
     } else {
+      const fin = existing.items[0]?.order_financials;
+      if (fin) {
+        fin.subtotal_products += orderItem.subtotal || 0;
+        fin.seller_discount += orderItem.seller_discount || 0;
+        fin.shopee_discount += orderItem.shopee_discount || 0;
+        const rowTotalDisc = parseIdrAmount(getFieldValue(row, ['Total Diskon']));
+        if (rowTotalDisc > fin.total_discount) fin.total_discount = rowTotalDisc;
+        const rowPay = parseIdrAmount(getFieldValue(row, ['Total Pembayaran']));
+        if (rowPay > fin.total_payment) fin.total_payment = rowPay;
+      }
       // Merge identical SKU lines inside the same order
       const sameIdx = existing.items.findIndex(
         (it) => it.sku === orderItem.sku && it.item_type === orderItem.item_type
@@ -809,6 +918,9 @@ export function parseShopeeWorkbook(
         existing.items[sameIdx] = {
           ...existing.items[sameIdx],
           qty: existing.items[sameIdx].qty + orderItem.qty,
+          subtotal: (existing.items[sameIdx].subtotal || 0) + (orderItem.subtotal || 0),
+          seller_discount: (existing.items[sameIdx].seller_discount || 0) + (orderItem.seller_discount || 0),
+          shopee_discount: (existing.items[sameIdx].shopee_discount || 0) + (orderItem.shopee_discount || 0),
         };
       } else {
         existing.items.push(orderItem);
@@ -931,6 +1043,9 @@ export function buildOnlineImportPreview(
         hold_detected_stage: '',
         check_reason: '',
         cancel_reason: cancelReason,
+        pending_reason: '',
+        pending_at: '',
+        pending_by: '',
         daily_seq_date: '',
         daily_seq_no: null,
         batch_id: '',
@@ -1109,7 +1224,7 @@ export function buildOnlineImportPreview(
           courier_group: updated.courier_group,
           tracking_no: updated.tracking_no,
           urgent: true,
-          detail: `TAHAN dari tahap "${existing.wms_status}" · ${reason}`,
+          detail: `On Hold dari tahap "${existing.wms_status}" · ${reason}`,
           order: updated,
         });
       } else {
@@ -1840,6 +1955,57 @@ export async function fetchOnlineImportJobs(forceRefresh = false): Promise<Onlin
   return inflightJobsPromise;
 }
 
+export function serializeOnlineOrderRow(order: OnlineOrder): Record<string, unknown> {
+  return {
+    id: order.id,
+    marketplace: order.marketplace || 'shopee',
+    order_source: order.order_source || 'excel_import',
+    order_no: order.order_no,
+    tracking_no: order.tracking_no || '',
+    courier_raw: order.courier_raw || '',
+    courier_name: order.courier_name || '',
+    courier_group: order.courier_group || 'LAINNYA',
+    service_tier: order.service_tier || 'reguler',
+    marketplace_status: order.marketplace_status || '',
+    wms_status: order.wms_status || 'new',
+    order_created_at: order.order_created_at || '',
+    paid_at: order.paid_at || '',
+    ship_by_deadline: order.ship_by_deadline || '',
+    shipping_arranged_at: order.shipping_arranged_at || '',
+    is_preorder: Boolean(order.is_preorder),
+    preorder_reason: order.preorder_reason || '',
+    has_resi_on_first_import: Boolean(order.has_resi_on_first_import),
+    urgent_resi_alert: Boolean(order.urgent_resi_alert),
+    is_manual_edited: Boolean(order.is_manual_edited),
+    manual_edit_logs: Array.isArray(order.manual_edit_logs) ? order.manual_edit_logs : [],
+    hold_reason: order.hold_reason || '',
+    hold_detected_stage: order.hold_detected_stage || '',
+    check_reason: order.check_reason || '',
+    cancel_reason: order.cancel_reason || '',
+    pending_reason: order.pending_reason || '',
+    pending_at: order.pending_at || '',
+    pending_by: order.pending_by || '',
+    daily_seq_date: order.daily_seq_date || '',
+    daily_seq_no: order.daily_seq_no ?? null,
+    batch_id: order.batch_id || '',
+    basket_code: order.basket_code || '',
+    buyer_username: order.buyer_username || '',
+    recipient_name: order.recipient_name || '',
+    recipient_phone: order.recipient_phone || '',
+    shipping_address: order.shipping_address || '',
+    city: order.city || '',
+    province: order.province || '',
+    buyer_note: order.buyer_note || '',
+    seller_note: order.seller_note || '',
+    items: Array.isArray(order.items) ? order.items : [],
+    last_import_mode: order.last_import_mode || '',
+    last_imported_at: order.last_imported_at || new Date().toISOString(),
+    imported_by: order.imported_by || '',
+    created_at: order.created_at || new Date().toISOString(),
+    updated_at: order.updated_at || new Date().toISOString(),
+  };
+}
+
 async function persistOrdersBatch(
   upsertList: OnlineOrder[],
   allMergedOrders: OnlineOrder[],
@@ -1852,7 +2018,7 @@ async function persistOrdersBatch(
       if (upsertList.length > 0) {
         const chunkSize = 100;
         for (let i = 0; i < upsertList.length; i += chunkSize) {
-          const chunk = upsertList.slice(i, i + chunkSize);
+          const chunk = upsertList.slice(i, i + chunkSize).map(serializeOnlineOrderRow);
           await fulfilmentSupabaseFetch('online_orders', 'POST', chunk, 'on_conflict=id', false);
         }
       }
@@ -2033,7 +2199,7 @@ export async function resolveCheckOrder(
     patch = {
       wms_status: 'hold',
       hold_detected_stage: target.hold_detected_stage || 'check',
-      hold_reason: target.check_reason || `Ditandai TAHAN oleh ${actor}`,
+      hold_reason: target.check_reason || `Ditandai On Hold oleh ${actor}`,
       check_reason: '',
     };
   } else if (resolution === 'mark_cancelled') {

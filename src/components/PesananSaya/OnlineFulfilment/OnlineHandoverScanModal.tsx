@@ -79,7 +79,7 @@ export const OnlineHandoverScanModal: React.FC<OnlineHandoverScanModalProps> = (
 
     if (match.wms_status === 'hold') {
       playErrorBeep();
-      setFeedback({ type: 'err', msg: `DITOLAK: Pesanan ${match.order_no} berstatus TAHAN (dibatalkan pembeli)!` });
+      setFeedback({ type: 'err', msg: `DITOLAK: Pesanan ${match.order_no} berstatus On Hold (dibatalkan pembeli)!` });
       return;
     }
 

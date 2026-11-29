@@ -38,6 +38,7 @@ import {
   OnlineImportPreview,
   OnlineArchiveCounts,
   ParsedShopeeWorkbookResult,
+  OrderFinancialSummary,
   CourierGroup,
   SkuAvailabilityInfo,
   PlannedOrderWithSeq,
@@ -68,12 +69,14 @@ import {
   computeOrderPickingProgress,
   buildPlannedCourierBlocks,
   generateOnlinePickingWaMessage,
+  getOrderFinancialSummary,
 } from '../../services/onlineFulfilmentService';
 import { OnlineImportPreviewModal } from './OnlineFulfilment/OnlineImportPreviewModal';
 import { OnlineFulfilmentSetupModal } from './OnlineFulfilment/OnlineFulfilmentSetupModal';
 import { OnlineImportHistoryModal } from './OnlineFulfilment/OnlineImportHistoryModal';
 import { OnlineProcessBatchModal } from './OnlineFulfilment/OnlineProcessBatchModal';
 import { OnlineHandoverScanModal } from './OnlineFulfilment/OnlineHandoverScanModal';
+import { OnlineReprintBatchModal } from './OnlineFulfilment/OnlineReprintBatchModal';
 
 interface ShopeeTabProps {
   session?: UserSession | null;
@@ -95,6 +98,13 @@ type StatusTabKey =
 
 type ViewMode = 'table' | 'card';
 type ResiFilter = 'ALL' | 'WITH_RESI' | 'NO_RESI';
+type DeadlineFilter = 'ALL' | 'OVERDUE' | 'URGENT_6H' | 'TODAY' | 'TOMORROW' | 'GT_24H';
+
+function formatRupiah(n?: number | null): string {
+  const num = Number(n || 0);
+  if (!Number.isFinite(num)) return 'Rp 0';
+  return 'Rp ' + Math.round(num).toLocaleString('id-ID');
+}
 
 type PrintPayload =
   | { type: 'checklist'; orders: PlannedOrderWithSeq[]; seqDate: string }
@@ -164,7 +174,7 @@ const STATUS_BADGE_MAP: Record<string, { label: string; cls: string }> = {
     cls: 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700',
   },
   hold: {
-    label: 'TAHAN',
+    label: 'On Hold',
     cls: 'bg-rose-600 text-white border-rose-600',
   },
   check: {
@@ -380,6 +390,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [courierGroupFilter, setCourierGroupFilter] = useState<'ALL' | CourierGroup>('ALL');
   const [resiFilter, setResiFilter] = useState<ResiFilter>('ALL');
+  const [deadlineFilter, setDeadlineFilter] = useState<DeadlineFilter>('ALL');
   const [seqDateFilter, setSeqDateFilter] = useState<string>('ALL');
   const [batchFilter, setBatchFilter] = useState<string>('ALL');
   const [onlyUnmappedSku, setOnlyUnmappedSku] = useState(false);
@@ -405,6 +416,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   const [showSetupModal, setShowSetupModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [processModalOrders, setProcessModalOrders] = useState<OnlineOrder[] | null>(null);
+  const [reprintModalMode, setReprintModalMode] = useState<'checklist' | 'picking_sj' | null>(null);
   const [showHandoverModal, setShowHandoverModal] = useState(false);
   const [detailOrder, setDetailOrder] = useState<OnlineOrder | null>(null);
   const [actionOrder, setActionOrder] = useState<OnlineOrder | null>(null);
@@ -415,6 +427,30 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   const [pendingReasonInput, setPendingReasonInput] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Tangkap shortcut dari Dashboard Alat Bantu Kerja -> Scan Serah Terima Kurir
+  useEffect(() => {
+    const checkPendingHandover = () => {
+      if (typeof window === 'undefined') return;
+      const pending = (window as any).__wms_pending_pesanan_target;
+      if (pending?.openHandoverScan) {
+        (window as any).__wms_pending_pesanan_target = { ...pending, openHandoverScan: false };
+        setActiveTab('sedang_diproses');
+        setShowHandoverModal(true);
+      }
+    };
+    checkPendingHandover();
+    const onOpenHandover = () => {
+      setActiveTab('sedang_diproses');
+      setShowHandoverModal(true);
+    };
+    window.addEventListener('wms_open_shopee_handover_scan', onOpenHandover);
+    window.addEventListener('wms_open_pesanan_target', checkPendingHandover);
+    return () => {
+      window.removeEventListener('wms_open_shopee_handover_scan', onOpenHandover);
+      window.removeEventListener('wms_open_pesanan_target', checkPendingHandover);
+    };
+  }, []);
 
   // Realtime countdown: update tiap 1 detik pada tab aktif agar batas kirim Instan/Same Day akurat real-time
   const isArchiveTab =
@@ -654,6 +690,20 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
       if (courierGroupFilter !== 'ALL' && o.courier_group !== courierGroupFilter) return false;
       if (resiFilter === 'WITH_RESI' && !o.tracking_no) return false;
       if (resiFilter === 'NO_RESI' && Boolean(o.tracking_no)) return false;
+      if (deadlineFilter !== 'ALL') {
+        const dlMs = parseDeadlineMs(o.ship_by_deadline);
+        if (dlMs === null) return false;
+        const diffMs = dlMs - nowMs;
+        const nowD = new Date(nowMs);
+        const startToday = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate()).getTime();
+        const startTomorrow = startToday + 86400 * 1000;
+        const startDayAfter = startTomorrow + 86400 * 1000;
+        if (deadlineFilter === 'OVERDUE' && diffMs > 0) return false;
+        if (deadlineFilter === 'URGENT_6H' && (diffMs <= 0 || diffMs > 6 * 3600 * 1000)) return false;
+        if (deadlineFilter === 'TODAY' && (dlMs < startToday || dlMs >= startTomorrow)) return false;
+        if (deadlineFilter === 'TOMORROW' && (dlMs < startTomorrow || dlMs >= startDayAfter)) return false;
+        if (deadlineFilter === 'GT_24H' && diffMs <= 24 * 3600 * 1000) return false;
+      }
       if (seqDateFilter !== 'ALL' && o.daily_seq_date !== seqDateFilter) return false;
       if (batchFilter !== 'ALL' && o.batch_id !== batchFilter) return false;
       if (
@@ -701,11 +751,13 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
     activeTab,
     courierGroupFilter,
     resiFilter,
+    deadlineFilter,
     seqDateFilter,
     batchFilter,
     onlyUnmappedSku,
     searchTerm,
     setup,
+    nowMs,
   ]);
 
   const displayedOrders =
@@ -722,6 +774,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   const activeFilterCount =
     (courierGroupFilter !== 'ALL' ? 1 : 0) +
     (resiFilter !== 'ALL' ? 1 : 0) +
+    (deadlineFilter !== 'ALL' ? 1 : 0) +
     (seqDateFilter !== 'ALL' ? 1 : 0) +
     (batchFilter !== 'ALL' ? 1 : 0) +
     (archiveDateFrom ? 1 : 0) +
@@ -788,7 +841,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
       if (summary.holdFromCancel > 0) {
         setActiveTab('tahan');
         onShowToast(
-          `Impor selesai · ${summary.holdFromCancel} pesanan dibatalkan masuk TAHAN!`,
+          `Impor selesai · ${summary.holdFromCancel} pesanan dibatalkan masuk On Hold!`,
           'warning'
         );
       } else {
@@ -1296,7 +1349,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
     { key: 'sedang_diproses', label: 'Sedang Diproses', count: tabCounts.counts.sedang_diproses },
     { key: 'menunggu_pickup', label: 'Menunggu Pickup/Drop', count: tabCounts.counts.menunggu_pickup },
     { key: 'pending', label: 'Pending', count: tabCounts.counts.pending },
-    { key: 'tahan', label: 'TAHAN', count: tabCounts.counts.tahan, urgent: tabCounts.counts.tahan > 0 },
+    { key: 'tahan', label: 'On Hold', count: tabCounts.counts.tahan, urgent: tabCounts.counts.tahan > 0 },
     { key: 'perlu_dicek', label: 'Perlu Dicek', count: tabCounts.counts.perlu_dicek },
     { key: 'selesai', label: 'Selesai', count: tabCounts.counts.selesai },
     { key: 'batal', label: 'Batal', count: tabCounts.counts.batal },
@@ -1304,7 +1357,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   ];
 
   return (
-    <div className="w-full max-w-[1600px] mx-auto px-0 sm:px-1 space-y-3">
+    <div className="w-full max-w-full mx-auto px-0 sm:px-1 space-y-3">
       <input
         ref={fileInputRef}
         type="file"
@@ -1419,13 +1472,13 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                     >
                       <Settings className="w-3.5 h-3.5" /> Pengaturan Fulfilment
                     </button>
-                    {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && filteredOrders.length > 0 && (
+                    {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && uniqueBatches.length > 0 && (
                       <>
                         <button
                           type="button"
                           onClick={() => {
                             setIsUtilityMenuOpen(false);
-                            handleReprintChecklistFromProcessing(filteredOrders);
+                            setReprintModalMode('checklist');
                           }}
                           className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
                         >
@@ -1435,7 +1488,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                           type="button"
                           onClick={() => {
                             setIsUtilityMenuOpen(false);
-                            handleReprintPickingFromProcessing(filteredOrders);
+                            setReprintModalMode('picking_sj');
                           }}
                           className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
                         >
@@ -1501,7 +1554,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             <div className="flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
               <span>
-                <b>{tabCounts.counts.tahan} pesanan berstatus TAHAN</b> (dibatalkan pembeli setelah diproses). Segera tarik & periksa paketnya!
+                <b>{tabCounts.counts.tahan} pesanan berstatus On Hold</b> (dibatalkan pembeli setelah diproses). Segera tarik & periksa paketnya!
               </span>
             </div>
             <span className="font-bold underline shrink-0">Lihat</span>
@@ -1646,6 +1699,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                 setSearchTerm('');
                 setCourierGroupFilter('ALL');
                 setResiFilter('ALL');
+                setDeadlineFilter('ALL');
                 setSeqDateFilter('ALL');
                 setBatchFilter('ALL');
                 setArchiveDateFrom('');
@@ -1695,6 +1749,22 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                 <option value="ALL">Semua</option>
                 <option value="WITH_RESI">Ada Resi</option>
                 <option value="NO_RESI">Belum Ada Resi</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Batas Kirim:</span>
+              <select
+                value={deadlineFilter}
+                onChange={(e) => setDeadlineFilter(e.target.value as DeadlineFilter)}
+                className="py-1 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+              >
+                <option value="ALL">Semua</option>
+                <option value="OVERDUE">Lewat Batas</option>
+                <option value="URGENT_6H">Mendesak (&lt; 6 Jam)</option>
+                <option value="TODAY">Hari Ini</option>
+                <option value="TOMORROW">Besok</option>
+                <option value="GT_24H">&gt; 24 Jam</option>
               </select>
             </div>
 
@@ -1838,17 +1908,11 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {filteredOrders.length > 0 && (
+              {uniqueBatches.length > 0 && (
                 <>
                   <button
                     type="button"
-                    onClick={() => {
-                      const targets =
-                        selectedIds.size > 0
-                          ? filteredOrders.filter((o) => selectedIds.has(o.id))
-                          : filteredOrders;
-                      handleReprintChecklistFromProcessing(targets);
-                    }}
+                    onClick={() => setReprintModalMode('checklist')}
                     className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 font-semibold flex items-center gap-1"
                   >
                     <Printer className="w-3.5 h-3.5" />
@@ -1856,13 +1920,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      const targets =
-                        selectedIds.size > 0
-                          ? filteredOrders.filter((o) => selectedIds.has(o.id))
-                          : filteredOrders;
-                      handleReprintPickingFromProcessing(targets);
-                    }}
+                    onClick={() => setReprintModalMode('picking_sj')}
                     className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 font-semibold flex items-center gap-1"
                   >
                     <Printer className="w-3.5 h-3.5" />
@@ -1916,28 +1974,28 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
           </div>
         ) : viewMode === 'table' ? (
           <>
-            {/* Desktop 11-Column Table (Pisah SKU, Nama Produk, Qty, Lokasi, Batas Kirim) */}
-            <div className="hidden md:block bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
-              <div className="w-full overflow-x-auto">
-                <table className="min-w-[1320px] w-full text-left border-collapse">
+            {/* Desktop 11-Column Fluid Auto-Scale Table (Border Tegas & Fit-to-Screen) */}
+            <div className="hidden md:block bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 overflow-hidden shadow-2xs">
+              <div className="w-full overflow-x-auto lg:overflow-x-visible">
+                <table className="w-full min-w-[1020px] lg:min-w-0 lg:table-fixed text-left border-collapse">
                   <thead>
-                    <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      <th className="py-2.5 px-3 w-[175px] sticky left-0 z-10 bg-slate-50 dark:bg-slate-800 border-r border-slate-200/80 dark:border-slate-700">
+                    <tr className="bg-slate-100 dark:bg-slate-800 border-b-2 border-slate-300 dark:border-slate-600 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                      <th className="py-2.5 px-2.5 w-[14%] sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
                         No
                       </th>
-                      <th className="py-2.5 px-2.5 w-[135px]">Opsi Pengiriman</th>
-                      <th className="py-2.5 px-2.5 w-[135px]">Batas Kirim</th>
-                      <th className="py-2.5 px-2.5 w-[155px]">Status & Resi</th>
-                      <th className="py-2.5 px-2.5 w-[125px]">Nama Cust</th>
-                      <th className="py-2.5 px-2.5 w-[195px]">No HP & Alamat</th>
-                      <th className="py-2.5 px-2.5 w-[130px]">SKU</th>
-                      <th className="py-2.5 px-2.5 min-w-[180px]">Nama Produk</th>
-                      <th className="py-2.5 px-2 w-[55px] text-center">Qty</th>
-                      <th className="py-2.5 px-2.5 w-[140px]">Lokasi</th>
-                      <th className="py-2.5 px-2.5 w-[75px] text-right">Aksi</th>
+                      <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-200 dark:border-slate-700">Opsi Pengiriman</th>
+                      <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-200 dark:border-slate-700">Batas Kirim</th>
+                      <th className="py-2.5 px-2 w-[11.5%] border-r border-slate-200 dark:border-slate-700">Status & Resi</th>
+                      <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200 dark:border-slate-700">Nama Cust</th>
+                      <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200 dark:border-slate-700">No HP</th>
+                      <th className="py-2.5 px-2 w-[10.5%] border-r border-slate-200 dark:border-slate-700">SKU</th>
+                      <th className="py-2.5 px-2 w-[13%] border-r border-slate-200 dark:border-slate-700">Nama Produk</th>
+                      <th className="py-2.5 px-1.5 w-[3.5%] text-center border-r border-slate-200 dark:border-slate-700">Qty</th>
+                      <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">Lokasi</th>
+                      <th className="py-2.5 px-2 w-[3.5%] text-right">Aksi</th>
                     </tr>
                   </thead>
-                  <tbody className="text-xs">
+                  <tbody className="text-[11.5px]">
                     {displayedOrders.map((order, orderIdx) => {
                       const badge = STATUS_BADGE_MAP[order.wms_status] || STATUS_BADGE_MAP.new;
                       const accent = COURIER_ACCENT[order.courier_group] || COURIER_ACCENT.LAINNYA;
@@ -1971,7 +2029,15 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                       const hiddenCount = order.items.length - visibleItems.length;
                       const rowSpanCount = visibleItems.length + (hasExpandRow ? 1 : 0);
                       const isFirstRowGroupBorder =
-                        orderIdx > 0 ? 'border-t-2 border-slate-200/90 dark:border-slate-800' : '';
+                        orderIdx > 0 ? 'border-t-2 border-slate-300 dark:border-slate-600' : '';
+                      const zebraBg =
+                        orderIdx % 2 === 1
+                          ? 'bg-slate-50/70 dark:bg-slate-800/30'
+                          : 'bg-white dark:bg-slate-900';
+                      const stickyZebraBg =
+                        orderIdx % 2 === 1
+                          ? 'bg-slate-50 dark:bg-slate-800'
+                          : 'bg-white dark:bg-slate-900';
 
                       return (
                         <React.Fragment key={order.id}>
@@ -1998,18 +2064,18 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                               <tr
                                 key={`${order.id}-item-${itemIdx}`}
                                 onClick={() => setDetailOrder(order)}
-                                className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 cursor-pointer transition-colors ${
-                                  itemIdx === 0 ? isFirstRowGroupBorder : 'border-t border-slate-100 dark:border-slate-800/60'
+                                className={`${zebraBg} hover:bg-indigo-50/40 dark:hover:bg-slate-800/70 cursor-pointer transition-colors ${
+                                  itemIdx === 0 ? isFirstRowGroupBorder : 'border-t border-slate-200 dark:border-slate-800'
                                 }`}
                               >
                                 {itemIdx === 0 && (
                                   <>
-                                    {/* 1. No + Tgl Proses + No. Pesanan (Sticky Left) */}
+                                    {/* 1. No + Tgl Proses + No. Pesanan (Sticky Left, Tanpa Bayar) */}
                                     <td
                                       rowSpan={rowSpanCount}
-                                      className={`py-2.5 px-3 align-top sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-100 dark:border-slate-800 ${accent.borderLeft}`}
+                                      className={`py-2.5 px-2.5 align-top sticky left-0 z-10 ${stickyZebraBg} border-r border-slate-300 dark:border-slate-700 ${accent.borderLeft}`}
                                     >
-                                      <div className="flex items-start gap-2">
+                                      <div className="flex items-start gap-1.5">
                                         {(activeTab === 'siap_diproses' ||
                                           activeTab === 'sedang_diproses' ||
                                           activeTab === 'menunggu_pickup') && (
@@ -2018,10 +2084,10 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                             checked={selectedIds.has(order.id)}
                                             onClick={(e) => e.stopPropagation()}
                                             onChange={() => toggleSelectOrder(order.id)}
-                                            className="mt-1 rounded border-slate-300 text-indigo-600"
+                                            className="mt-0.5 rounded border-slate-300 text-indigo-600 shrink-0"
                                           />
                                         )}
-                                        <div className="min-w-0">
+                                        <div className="min-w-0 flex-1">
                                           <div className="flex flex-wrap items-center gap-1">
                                             {displaySeq && (
                                               <span
@@ -2030,7 +2096,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                                     ? 'Estimasi nomor urut (dikunci saat proses)'
                                                     : `No. Urut permanen (${order.daily_seq_date || '-'})`
                                                 }
-                                                className={`px-1.5 py-0.5 rounded font-mono text-[11px] font-extrabold tabular-nums ${
+                                                className={`px-1.5 py-0.5 rounded font-mono text-[10.5px] font-extrabold tabular-nums ${
                                                   isEstimatedSeq
                                                     ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
                                                     : 'bg-indigo-600 text-white'
@@ -2040,22 +2106,19 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                               </span>
                                             )}
                                             {order.daily_seq_date && (
-                                              <span className="px-1.5 py-0.5 rounded font-mono text-[9.5px] font-semibold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                              <span className="px-1.5 py-0.5 rounded font-mono text-[9.5px] font-semibold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
                                                 {formatSeqDateShort(order.daily_seq_date)}
                                               </span>
                                             )}
                                           </div>
                                           <div
-                                            className="font-mono font-bold text-slate-900 dark:text-white truncate mt-1"
+                                            className="font-mono font-bold text-[11px] text-slate-900 dark:text-white break-all mt-1"
                                             title={order.order_no}
                                           >
                                             {order.order_no}
                                           </div>
-                                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                                            Bayar: {order.paid_at || order.order_created_at || '-'}
-                                          </div>
                                           {order.batch_id && (
-                                            <div className="font-mono text-[9.5px] text-indigo-600 dark:text-indigo-400 truncate mt-0.5">
+                                            <div className="font-mono text-[9px] text-indigo-600 dark:text-indigo-400 break-all mt-0.5">
                                               {order.batch_id}
                                             </div>
                                           )}
@@ -2069,26 +2132,26 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                     </td>
 
                                     {/* 2. Opsi Pengiriman */}
-                                    <td rowSpan={rowSpanCount} className="py-2.5 px-2.5 align-top">
+                                    <td rowSpan={rowSpanCount} className="py-2.5 px-2 align-top border-r border-slate-200 dark:border-slate-700/80">
                                       <span
-                                        className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${accent.badgeCls}`}
+                                        className={`inline-block px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${accent.badgeCls}`}
                                       >
                                         {COURIER_GROUP_LABELS[order.courier_group]}
                                       </span>
-                                      <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 mt-1">
+                                      <div className="text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 mt-1 break-words">
                                         {order.courier_name}
                                       </div>
                                     </td>
 
                                     {/* 3. Batas Kirim (Kolom Terpisah + Realtime Countdown) */}
-                                    <td rowSpan={rowSpanCount} className="py-2.5 px-2.5 align-top">
+                                    <td rowSpan={rowSpanCount} className="py-2.5 px-2 align-top border-r border-slate-200 dark:border-slate-700/80">
                                       {order.ship_by_deadline ? (
                                         <div className="space-y-1">
-                                          <div className="text-[10.5px] font-mono text-slate-700 dark:text-slate-200 font-semibold">
+                                          <div className="text-[10px] font-mono text-slate-700 dark:text-slate-200 font-semibold">
                                             {countdown.exactText}
                                           </div>
                                           <span
-                                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold border tabular-nums ${countdown.cls}`}
+                                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-bold border tabular-nums ${countdown.cls}`}
                                           >
                                             <Clock className="w-2.5 h-2.5 shrink-0" />
                                             {countdown.label}
@@ -2100,9 +2163,9 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                     </td>
 
                                     {/* 4. Status, Status Picking & Resi */}
-                                    <td rowSpan={rowSpanCount} className="py-2.5 px-2.5 align-top space-y-1">
+                                    <td rowSpan={rowSpanCount} className="py-2.5 px-2 align-top space-y-1 border-r border-slate-200 dark:border-slate-700/80">
                                       <span
-                                        className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${badge.cls}`}
+                                        className={`inline-block px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${badge.cls}`}
                                       >
                                         {badge.label}
                                       </span>
@@ -2116,7 +2179,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                         </div>
                                       )}
                                       <div
-                                        className="font-mono text-[10.5px] text-slate-700 dark:text-slate-200 truncate"
+                                        className="font-mono text-[10px] text-slate-700 dark:text-slate-200 break-all"
                                         title={order.tracking_no}
                                       >
                                         {order.tracking_no || 'Belum ada resi'}
@@ -2126,7 +2189,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                         order.cancel_reason ||
                                         order.pending_reason) && (
                                         <div
-                                          className="text-[10px] text-rose-600 dark:text-rose-400 line-clamp-2"
+                                          className="text-[9.5px] text-rose-600 dark:text-rose-400 line-clamp-2"
                                           title={
                                             order.hold_reason ||
                                             order.check_reason ||
@@ -2143,40 +2206,32 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                     </td>
 
                                     {/* 5. Nama Cust */}
-                                    <td rowSpan={rowSpanCount} className="py-2.5 px-2.5 align-top">
+                                    <td rowSpan={rowSpanCount} className="py-2.5 px-2 align-top border-r border-slate-200 dark:border-slate-700/80">
                                       <div
-                                        className="font-semibold text-slate-900 dark:text-white line-clamp-2"
+                                        className="font-semibold text-[11px] text-slate-900 dark:text-white line-clamp-2 break-words"
                                         title={order.recipient_name}
                                       >
                                         {order.recipient_name || '-'}
                                       </div>
                                       {order.buyer_username && (
-                                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                        <div className="text-[9.5px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                                           @{order.buyer_username}
                                         </div>
                                       )}
                                     </td>
 
-                                    {/* 6. No HP & Alamat */}
-                                    <td rowSpan={rowSpanCount} className="py-2.5 px-2.5 align-top">
-                                      <div className="font-mono text-[10.5px] font-semibold text-slate-700 dark:text-slate-200">
+                                    {/* 6. No HP (Hanya No HP — alamat lengkap ada di halaman Detail) */}
+                                    <td rowSpan={rowSpanCount} className="py-2.5 px-2 align-top border-r border-slate-200 dark:border-slate-700/80">
+                                      <div className="font-mono text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 break-all">
                                         {order.recipient_phone || '-'}
-                                      </div>
-                                      <div
-                                        className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5"
-                                        title={order.shipping_address || [order.city, order.province].filter(Boolean).join(', ')}
-                                      >
-                                        {order.shipping_address ||
-                                          [order.city, order.province].filter(Boolean).join(', ') ||
-                                          '-'}
                                       </div>
                                     </td>
                                   </>
                                 )}
 
                                 {/* 7. SKU (Kolom Terpisah) */}
-                                <td className="py-2 px-2.5 align-top">
-                                  <div className="font-mono text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                                <td className="py-2 px-2 align-top border-r border-slate-200 dark:border-slate-700/80">
+                                  <div className="font-mono text-[10.5px] font-bold text-slate-800 dark:text-slate-100 break-all">
                                     {it.sku}
                                   </div>
                                   <div className="flex flex-wrap gap-1 mt-0.5">
@@ -2199,8 +2254,8 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                 </td>
 
                                 {/* 8. Nama Produk (Kolom Terpisah) */}
-                                <td className="py-2 px-2.5 align-top">
-                                  <div className="font-semibold text-slate-800 dark:text-slate-100 leading-snug">
+                                <td className="py-2 px-2 align-top border-r border-slate-200 dark:border-slate-700/80">
+                                  <div className="font-semibold text-[11px] text-slate-800 dark:text-slate-100 leading-snug break-words">
                                     {it.nama_produk}
                                     {it.size && it.size !== '-' && (
                                       <span className="text-slate-500 dark:text-slate-400"> ({it.size})</span>
@@ -2233,12 +2288,12 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                 </td>
 
                                 {/* 9. Qty (Kolom Terpisah) */}
-                                <td className="py-2 px-2 align-top text-center font-extrabold text-slate-900 dark:text-white tabular-nums">
+                                <td className="py-2 px-1.5 align-top text-center font-extrabold text-slate-900 dark:text-white tabular-nums border-r border-slate-200 dark:border-slate-700/80">
                                   {it.qty}
                                 </td>
 
-                                {/* 10. Lokasi (Kolom Terpisah + Rekomendasi Stok Store) */}
-                                <td className="py-2 px-2.5 align-top">
+                                {/* 10. Lokasi (Kolom Terpisah + Bubble Lokasi Store seragam Warehouse) */}
+                                <td className="py-2 px-2 align-top border-r border-slate-200 dark:border-slate-700/80">
                                   {it.item_type === 'packaging' ? (
                                     <span className="font-mono text-slate-400">-</span>
                                   ) : (
@@ -2256,15 +2311,22 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                   {(itemPickProg?.status === 'short' || (whQty === 0 && it.item_type !== 'packaging')) &&
                                     avail?.storeStocks &&
                                     avail.storeStocks.length > 0 && (
-                                      <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 mt-1 leading-tight">
-                                        Store: {avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ')}
+                                      <div className="flex flex-wrap gap-1 mt-1">
+                                        {avail.storeStocks.map((s) => (
+                                          <span
+                                            key={s.store}
+                                            className="inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold border bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700"
+                                          >
+                                            {s.store} [{s.qty}]
+                                          </span>
+                                        ))}
                                       </div>
                                     )}
                                 </td>
 
                                 {/* 11. Aksi (Tanpa tombol Lihat Detail — klik baris membuka detail) */}
                                 {itemIdx === 0 && (
-                                  <td rowSpan={rowSpanCount} className="py-2.5 px-2.5 align-top text-right">
+                                  <td rowSpan={rowSpanCount} className="py-2.5 px-2 align-top text-right">
                                     <div className="inline-flex flex-col items-end gap-1">
                                       {renderPrimaryCta(order, true)}
                                       <button
@@ -2288,9 +2350,9 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                           {hasExpandRow && (
                             <tr
                               onClick={() => setDetailOrder(order)}
-                              className="border-t border-slate-100 dark:border-slate-800/60 bg-slate-50/40 dark:bg-slate-800/20 cursor-pointer"
+                              className={`${zebraBg} border-t border-slate-200 dark:border-slate-800 cursor-pointer`}
                             >
-                              <td colSpan={4} className="py-1 px-2.5">
+                              <td colSpan={4} className="py-1 px-2 border-r border-slate-200 dark:border-slate-700/80">
                                 <button
                                   type="button"
                                   onClick={(e) => toggleExpandItems(order.id, e)}
@@ -2618,6 +2680,21 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
         />
       )}
 
+      {/* Modal Cetak Ulang Ceklis / SJ Picking (Multi-Batch + Filter Tanggal) */}
+      {reprintModalMode && (
+        <OnlineReprintBatchModal
+          mode={reprintModalMode}
+          orders={orders}
+          onClose={() => setReprintModalMode(null)}
+          onConfirmPrint={(selectedOrders) => {
+            const mode = reprintModalMode;
+            setReprintModalMode(null);
+            if (mode === 'checklist') handleReprintChecklistFromProcessing(selectedOrders);
+            else handleReprintPickingFromProcessing(selectedOrders);
+          }}
+        />
+      )}
+
       {/* Modal Pratinjau Impor */}
       {pendingPreview && (
         <OnlineImportPreviewModal
@@ -2747,6 +2824,67 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                   )}
                 </div>
 
+                {(() => {
+                  const fin: OrderFinancialSummary | null = getOrderFinancialSummary(detailOrder);
+                  if (!fin) return null;
+                  return (
+                    <div className="p-3 rounded-xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 space-y-1.5">
+                      <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between gap-2">
+                        <span>Rincian Keuangan & Pembayaran</span>
+                        {fin.payment_method && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                            {fin.payment_method}
+                          </span>
+                        )}
+                      </div>
+                      <div className="space-y-1 text-[11px] pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Subtotal Produk</span>
+                          <span className="font-mono font-semibold">{formatRupiah(fin.subtotal_products)}</span>
+                        </div>
+                        {fin.total_discount > 0 && (
+                          <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                            <span>Total Diskon (Penjual {formatRupiah(fin.seller_discount)} / Shopee {formatRupiah(fin.shopee_discount)})</span>
+                            <span className="font-mono font-semibold">-{formatRupiah(fin.total_discount)}</span>
+                          </div>
+                        )}
+                        {fin.voucher_seller > 0 && (
+                          <div className="flex justify-between text-amber-700 dark:text-amber-300">
+                            <span>Voucher Penjual</span>
+                            <span className="font-mono">-{formatRupiah(fin.voucher_seller)}</span>
+                          </div>
+                        )}
+                        {fin.voucher_shopee > 0 && (
+                          <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                            <span>Voucher Shopee</span>
+                            <span className="font-mono">-{formatRupiah(fin.voucher_shopee)}</span>
+                          </div>
+                        )}
+                        {(fin.coin_discount > 0 || fin.credit_card_discount > 0) && (
+                          <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                            <span>Koin / Diskon Kartu</span>
+                            <span className="font-mono">-{formatRupiah(fin.coin_discount + fin.credit_card_discount)}</span>
+                          </div>
+                        )}
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Ongkir Dibayar Pembeli</span>
+                          <span className="font-mono">{formatRupiah(fin.shipping_paid_by_buyer)}</span>
+                        </div>
+                        {fin.shipping_discount_est > 0 && (
+                          <div className="flex justify-between text-slate-500">
+                            <span>Subsidi Ongkir</span>
+                            <span className="font-mono">-{formatRupiah(fin.shipping_discount_est)}</span>
+                          </div>
+                        )}
+                        <div className="flex justify-between pt-1.5 mt-1 border-t border-slate-200 dark:border-slate-700 font-extrabold text-slate-900 dark:text-white text-xs">
+                          <span>Total Pembayaran</span>
+                          <span className="font-mono">{formatRupiah(fin.total_payment)}</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {(detailOrder.hold_reason || detailOrder.check_reason || detailOrder.cancel_reason || detailOrder.pending_reason) && (
                   <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 space-y-1">
                     <div className="font-bold">Catatan Status Khusus</div>
@@ -2781,6 +2919,28 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                             {it.item_type !== 'packaging' && <span>· Rak {lok}</span>}
                             <span>· {it.check_mode === 'manual_check' ? 'Centang Manual' : 'Scan Barcode'}</span>
                           </div>
+                          {(typeof it.discounted_price === 'number' && it.discounted_price > 0) ||
+                          (typeof it.subtotal === 'number' && it.subtotal > 0) ? (
+                            <div className="flex flex-wrap items-center gap-2 mt-1 text-[10.5px] font-mono">
+                              {typeof it.original_price === 'number' &&
+                                typeof it.discounted_price === 'number' &&
+                                it.original_price > it.discounted_price && (
+                                  <span className="line-through text-slate-400">
+                                    {formatRupiah(it.original_price)}
+                                  </span>
+                                )}
+                              {typeof it.discounted_price === 'number' && it.discounted_price > 0 && (
+                                <span className="font-bold text-slate-700 dark:text-slate-200">
+                                  {formatRupiah(it.discounted_price)}
+                                </span>
+                              )}
+                              {typeof it.subtotal === 'number' && it.subtotal > 0 && (
+                                <span className="text-indigo-600 dark:text-indigo-400 font-bold">
+                                  Subtotal: {formatRupiah(it.subtotal)}
+                                </span>
+                              )}
+                            </div>
+                          ) : null}
                         </div>
                         <span className="font-extrabold text-sm tabular-nums shrink-0">×{it.qty}</span>
                       </div>
@@ -2990,8 +3150,8 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                     onClick={() => handleResolveCheck(actionOrder, 'mark_hold')}
                     className="w-full text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[48px]"
                   >
-                    <div className="font-bold text-rose-700 dark:text-rose-400">Tandai TAHAN (Paket Dibatalkan)</div>
-                    <div className="text-[11px] text-slate-500">Kunci pesanan di tab TAHAN supaya paket ditarik.</div>
+                    <div className="font-bold text-rose-700 dark:text-rose-400">Tandai On Hold (Paket Dibatalkan)</div>
+                    <div className="text-[11px] text-slate-500">Kunci pesanan di tab On Hold supaya paket ditarik.</div>
                   </button>
                   <button
                     type="button"

@@ -1,6 +1,6 @@
 ---
 name: wms-online-fulfilment-guardrails
-description: Guardrails, Dual-Client Supabase B architecture, 10-tab lifecycle, 11-column desktop table invariants, and regression checklist for Modul Fulfilment Pesanan Online (Jalur C) across onlineFulfilmentService.ts, ShopeeTab.tsx, OnlineProcessBatchModal.tsx, OnlineImportPreviewModal.tsx, and OnlineHandoverScanModal.tsx. Activate whenever touching online marketplace orders or fulfilment.
+description: Guardrails, Dual-Client Supabase B architecture, 10-tab lifecycle, 11-column desktop table invariants, and regression checklist for Modul Fulfilment Pesanan Online (Jalur C) across onlineFulfilmentService.ts, ShopeeTab.tsx, OnlineProcessBatchModal.tsx, OnlineImportPreviewModal.tsx, OnlineHandoverScanModal.tsx, and OnlineReprintBatchModal.tsx. Activate whenever touching online marketplace orders or fulfilment.
 ---
 
 # WMS Online Fulfilment Guardrails (Jalur C)
@@ -27,7 +27,7 @@ Panduan wajib untuk **SEMUA agen coding** yang menyentuh modul Fulfilment Pesana
 ## 2. Aturan Baku Alur Impor & Status (10 Tab)
 
 10 Tab Shopee (`StatusTabKey`):
-`Siap Diproses` (`new`) | `Pre-order` (`preorder`) | `Sedang Diproses` (`processing`, `packed`) | `Menunggu Pickup/Drop` (`ready_pickup`) | `Pending` (`pending`) | `TAHAN` (`hold`) | `Perlu Dicek` (`check`) | `Selesai` (`handed_over`) | `Batal` (`cancelled`) | `Pengembalian` (`returned`)
+`Siap Diproses` (`new`) | `Pre-order` (`preorder`) | `Sedang Diproses` (`processing`, `packed`) | `Menunggu Pickup/Drop` (`ready_pickup`) | `Pending` (`pending`) | `On Hold` (`hold`) | `Perlu Dicek` (`check`) | `Selesai` (`handed_over`) | `Batal` (`cancelled`) | `Pengembalian` (`returned`)
 
 ### Invarian Kritis Impor (`buildOnlineImportPreview`):
 1. **Semua Pesanan Baru `Perlu Dikirim` Wajib Masuk `Siap Diproses` (`new`) atau `Pre-order` (`preorder`)**:
@@ -38,9 +38,11 @@ Panduan wajib untuk **SEMUA agen coding** yang menyentuh modul Fulfilment Pesana
    - Pesanan lama di `processing` / `packed` tanpa resi di-`skip` saat re-impor `Perlu Dikirim` (tidak pernah digandakan/dikembalikan ke `new`).
    - Saat re-impor `Perlu Dikirim`, hanya pesanan **Instan / Same Day** yang **sudah melewati proses batch (`processing` / `packed`)** dan ber-resi yang otomatis maju ke `ready_pickup`.
    - Pesanan **Non-Instan/Sameday** (SPX Standard, JNE, Lainnya) tetap di `Sedang Diproses` sampai melewati **Scan Serah Terima Kurir (`handoverOrdersToReadyPickup` / Opsi A)**!
-4. **TAHAN & Pengembalian Anti-Lolos**:
-   - Order existing yang masuk status `batal` setelah pernah diproses gudang (`processing`, `packed`, `ready_pickup`, `pending`, `handed_over`, atau `check` ber-batch) wajib masuk **`hold` (`TAHAN`)**.
+4. **On Hold, Anti-PGRST102 Serialization & Pengembalian Anti-Lolos**:
+   - Order existing yang masuk status `batal` setelah pernah diproses gudang (`processing`, `packed`, `ready_pickup`, `pending`, `handed_over`, atau `check` ber-batch) wajib masuk **`hold` (`On Hold`)**.
    - Perubahan status ke `handed_over`, `cancelled`, `returned`, `hold`, atau `pending` wajib mempertahankan `daily_seq_no`, `daily_seq_date`, dan `batch_id`.
+   - **Anti-`PGRST102` Bulk Upsert**: Setiap array row sebelum di-`POST` ke `/online_orders?on_conflict=id` di `persistOrdersBatch` **WAJIB** melewati `serializeOnlineOrderRow(order)` (44 kolom seragam) agar campuran pesanan baru dan pesanan eksisting yang tidak punya field opsional (`pending_reason`/`pending_at`/`pending_by`) tidak memicu error `PGRST102 ("All object keys must match")`.
+   - **Rincian Keuangan Tanpa Migrasi**: Harga per item (`original_price`, `discounted_price`, `subtotal`) dan ringkasan pembayaran order (`order_financials`) disimpan di JSONB `items` (`getOrderFinancialSummary`) sehingga tidak memerlukan `ALTER TABLE` di Supabase B.
 
 ---
 
@@ -48,21 +50,24 @@ Panduan wajib untuk **SEMUA agen coding** yang menyentuh modul Fulfilment Pesana
 
 1. **Selalu Buat Tugas Picking di App (`OnlineProcessBatchModal.tsx` & `commitOnlineBatchPicking`)**:
    - Apa pun channel yang dipilih Admin (**App Tugas Picking**, **Grup WA**, atau **Print SJ Picking A4**), sistem **WAJIB tetap memanggil `createPickingSuratJalanSupabase`** sehingga setiap blok memiliki `invoice_picking` resmi, QR Code `#OUT [invoice_picking]`, dan status live `Picked` / `Sedang Dipick` / `Menunggu Pick` / `Kurang X`.
-2. **Pengaman Lembar Ceklis & Cetak Ulang**:
+2. **Pengaman Lembar Ceklis & Modal Cetak Ulang Multi-Batch (`OnlineReprintBatchModal.tsx`)**:
    - Jika admin memproses batch sebelum mencetak Lembar Ceklis A4, tampilkan peringatan konfirmasi di modal.
-   - Di tab `Sedang Diproses` & `Menunggu Pickup/Drop`, sediakan tombol langsung **`Cetak Ulang Ceklis`** dan **`Cetak Ulang SJ Picking`** serta filter `Batch` (`SHP-...`) & `Tgl Proses`.
-3. **Scan Serah Terima Kurir (Opsi A — Hibrid Sebelum Modul Packing CCTV)**:
+   - Di tab `Sedang Diproses` & `Menunggu Pickup/Drop`, tombol **`Cetak Ulang Ceklis`** dan **`Cetak Ulang SJ Picking`** membuka `OnlineReprintBatchModal` dengan filter tanggal (`Hari Ini`, `Kemarin`, `Semua Tanggal`, atau tanggal spesifik) + **multi-select checkboxes** batch (`SHP-...`) supaya admin dapat mencetak ulang 1 batch atau beberapa batch sekaligus.
+3. **Scan Serah Terima Kurir (Opsi A — Hibrid Sebelum Modul Packing CCTV + Pintasan Dashboard)**:
    - Operator scan barcode No. Resi / No. Pesanan di `OnlineHandoverScanModal` (menolak `hold`, `cancelled`, `returned`, `pending`, `handed_over`, duplikat) → pindah ke `ready_pickup` + cetak **Surat Jalan / Tanda Terima Paket Kurir A4**.
+   - Pintasan **`Scan Serah Terima Kurir`** juga tersedia di **Dashboard -> Alat Bantu Kerja (`DashboardWorkToolsGrid.tsx`)** dan otomatis membuka `PesananSayaView` -> `ShopeeTab` -> tab `Sedang Diproses` -> membuka `OnlineHandoverScanModal`.
    - Konsep lanjutan Modul Packing + Kamera CCTV (Opsi B) terdokumentasi di `docs/plans/PRD_PLAN_MODUL_PACKING_CCTV.md` (`⏳ PENDING REVIEW`).
 
 ---
 
 ## 4. Invarian UI Tabel 11 Kolom, Countdown & Egress Archive
 
-1. **Urutan 11 Kolom Desktop (`ShopeeTab.tsx`)**:
-   - `No` *(sticky kiri: `#No` + `Tgl Proses` (`daily_seq_date`) + `No. Pesanan` + `batch_id` + `Bayar`)* | `Opsi Pengiriman` | `Batas Kirim` | `Status & Resi` *(WMS badge + Status Picking badge + resi)* | `Nama Cust` | `No HP & Alamat` | `SKU` | `Nama Produk` | `Qty` | `Lokasi` | `Aksi` *(tanpa tombol `Lihat Detail` karena klik baris membuka Detail)*.
+1. **Urutan 11 Kolom Desktop Fluid Auto-Scale (`ShopeeTab.tsx`)**:
+   - `No` *(sticky kiri: `#No` + `Tgl Proses` (`daily_seq_date`) + `No. Pesanan` + `batch_id`, tanpa info Bayar)* | `Opsi Pengiriman` | `Batas Kirim` | `Status & Resi` *(WMS badge + Status Picking badge + resi)* | `Nama Cust` | `No HP` *(hanya No HP; alamat & metode bayar tampil lengkap di Modal Detail Pesanan)* | `SKU` | `Nama Produk` | `Qty` | `Lokasi` *(pill rak warehouse + pill store matching `LMP [2]`)* | `Aksi` *(tanpa tombol `Lihat Detail` karena klik baris membuka Detail)*.
+   - Tabel memakai container `w-full max-w-full` + `lg:table-fixed` dengan lebar kolom persentase (total `100%`) agar **auto-scale saat zoom-in/zoom-out** tanpa terpotong kanan, serta **border tegas (`border-r`, `border-t-2`, baris zebra bergantian)** agar pemisahan antar kolom dan antar pesanan multi-item sangat jelas.
    - Gunakan `rowSpan` untuk item pesanan agar kolom `SKU`, `Nama Produk`, `Qty`, `Lokasi` sejajar per baris item.
-2. **Realtime Countdown**:
+2. **Filter `Batas Kirim` & Realtime Countdown**:
+   - Tersedia filter `Batas Kirim` (`OVERDUE`, `URGENT_6H`, `TODAY`, `TOMORROW`, `GT_24H`) bersama filter Ekspedisi, Batch, Status Picking, & Tgl Proses.
    - Timer `1 detik` pada tab aktif untuk menampilkan detik (`Sisa 02j 14m 08d`) saat sisa waktu `< 6 jam`.
 3. **Egress & Skalabilitas Arsip**:
    - `fetchOnlineOrders` memisahkan query aktif vs arsip (1000 aktif + 200 arsip terbaru + count probes) & menjaga watermark gate dengan total DB count (`wm.totalCount`).

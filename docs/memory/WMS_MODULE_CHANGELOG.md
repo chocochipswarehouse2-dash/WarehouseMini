@@ -4,6 +4,18 @@
 
 ---
 
+## v2.42.2 — 29 November 2026
+**Modul**: Fulfilment Pesanan Online Shopee & Dashboard Work Tools (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineReprintBatchModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineImportPreviewModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineHandoverScanModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineFulfilmentSetupModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineImportHistoryModal.tsx`, `src/components/DashboardWorkToolsGrid.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Perbaikan Error Impor `Tab Perlu Dikirim` (`PGRST102`)**:
+  - Menambahkan `serializeOnlineOrderRow()` (44 kolom seragam) pada `persistOrdersBatch()` dan mengisi default `pending_reason`, `pending_at`, `pending_by` pada `buildBaseOrder()` sehingga campuran pesanan baru dan pesanan lama `Perlu Dicek` dalam 1 batch upsert tidak lagi gagal dengan `"All object keys must match"`.
+- **UI Tabel 11 Kolom Auto-Scale, Border Tegas & Ringkasan Bersih**:
+  - Menggunakan `lg:table-fixed` + `w-full max-w-full` agar tabel menyesuaikan layar saat zoom in/out tanpa terpotong kanan, mempertegas divider kolom (`border-r`) & batas antar-pesanan (`border-t-2` + baris zebra), memindahkan bubble stok Store (`LMP [2]`) bergaya pill konsisten dengan rak warehouse, menyederhanakan Kolom `No HP` (hanya nomor HP), serta memindahkan alamat & metode bayar ke Modal Detail Pesanan.
+- **Rincian Keuangan, Filter Batas Kirim, On Hold, Modal Cetak Ulang Multi-Batch & Pintasan Dashboard**:
+  - Mem-parsing kolom harga awal, harga diskon, total diskon penjual/Shopee, voucher, koin, diskon kartu kredit, ongkir, metode bayar, dan total pembayaran ke `items` JSONB (`getOrderFinancialSummary()`) dan menampilkannya pada kartu `Rincian Keuangan & Pembayaran` di Detail Pesanan.
+  - Menambahkan filter `Batas Kirim` (`OVERDUE`, `URGENT_6H`, `TODAY`, `TOMORROW`, `GT_24H`), mengubah seluruh label `TAHAN` menjadi **`On Hold`**, menghadirkan **`OnlineReprintBatchModal`** (filter tanggal + multi-pilih batch untuk Cetak Ulang Ceklis & SJ Picking), serta menambahkan pintasan **`Scan Serah Terima Kurir`** di Dashboard `Alat Bantu Kerja`.
+
+---
+
 ## v2.42.1 — 29 November 2026
 **Modul**: Fulfilment Pesanan Online Shopee (`src/components/PesananSaya/ShopeeTab.tsx`)
 - **Pemindahan Rekomendasi Stok Store ke Kolom `Lokasi`**: Menghapus info `Store: ...` dari kolom `Nama Produk` pada tabel desktop 11 kolom dan menempatkannya langsung di bawah badge rak pada kolom `Lokasi` (memperlebar kolom `Lokasi` menjadi `140px`).

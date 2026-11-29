@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.42.1",
-  "versionCode": 621,
+  "version": "v2.42.2",
+  "versionCode": 622,
   "buildDate": "29 November 2026",
-  "buildHash": "wms-261129-v621-0902",
-  "releaseTitle": "WMS v2.42.1 — Pindah Rekomendasi Stok Store ke Kolom Lokasi",
+  "buildHash": "wms-261129-v622-0955",
+  "releaseTitle": "WMS v2.42.2 — Fix Impor Perlu Dikirim (PGRST102), Tabel Fluid, Detail Keuangan & Modal Cetak Ulang Batch",
   "releaseNotes": [
     "Tag Scan WA pada SJ Picking A4 kini berupa QR Code siap scan + urutan kolom No",
     "SKU",
@@ -35,6 +35,25 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.42.1",
+    "versionCode": 621,
+    "buildDate": "29 November 2026",
+    "buildHash": "wms-261129-v621-0902",
+    "releaseTitle": "WMS v2.42.1 — Pindah Rekomendasi Stok Store ke Kolom Lokasi",
+    "releaseNotes": [
+      "Tag Scan WA pada SJ Picking A4 kini berupa QR Code siap scan + urutan kolom No",
+      "SKU",
+      "Lokasi",
+      "Nama Produk",
+      "Qty",
+      "Ceklis & sortir prioritas lokasi",
+      "Lembar Ceklis Admin A4 dipisah per blok ekspedisi dengan kolom SKU, Lokasi, dan Nama Produk terpisah",
+      "Pesanan Instan/Same Day ber-resi otomatis masuk tab Menunggu Pickup",
+      "Tab Pending manual dengan keterangan kendala + auto-pindah Selesai / notif TAHAN saat update impor"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.42.0",
     "versionCode": 620,
@@ -144,19 +163,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "27 November 2026",
     "buildHash": "wms-261127-v591-2101",
     "releaseTitle": "WMS v2.39.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Perbaikan bug localStorage penuh (QuotaExceededError) yang membuat scan >5 item gagal tersimpan diam-diam meski muncul notif berhasil",
-      "Perlindungan 3 lapis Outbox (In-Memory + Auto-Eviction localStorage + IndexedDB) & perbaikan race condition antrean simpan beruntun",
-      "Notifikasi Data Scan Tersimpan kini wajib terverifikasi masuk ke Supabase terlebih dahulu (anti false-positive) & dukungan ganti lokasi tag #IN X002 / #X002"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.39.0",
-    "versionCode": 590,
-    "buildDate": "27 November 2026",
-    "buildHash": "wms-261127-v590-2047",
-    "releaseTitle": "WMS v2.39.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Perbaikan bug localStorage penuh (QuotaExceededError) yang membuat scan >5 item gagal tersimpan diam-diam meski muncul notif berhasil",
       "Perlindungan 3 lapis Outbox (In-Memory + Auto-Eviction localStorage + IndexedDB) & perbaikan race condition antrean simpan beruntun",

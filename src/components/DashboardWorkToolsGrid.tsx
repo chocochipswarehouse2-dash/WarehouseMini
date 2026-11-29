@@ -462,6 +462,36 @@ export const DashboardWorkToolsGrid: React.FC<DashboardWorkToolsGridProps> = ({
         allowed: canOpenPacking,
         onTrigger: () => onNavigate('packing'),
       },
+      {
+        id: 'scan_serah_terima_kurir',
+        title: 'Scan Serah Terima Kurir',
+        shortTitle: 'Serah Kurir',
+        subtitle: 'Scan resi paket & cetak Surat Jalan Kurir',
+        category: 'inbound_outbound',
+        priority: true,
+        icon: ScanBarcode,
+        iconTint: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400',
+        keywords: 'scan serah terima kurir shopee resi surat jalan tanda terima handover',
+        allowed:
+          !isStore &&
+          (!session ||
+            userIsAdmin ||
+            hasPermission(session, 'tab_ops_pesanan_shopee') ||
+            canAccessPage(session, 'pesanan_saya')),
+        onTrigger: () => {
+          if (typeof window !== 'undefined') {
+            const target = {
+              tab: 'shopee',
+              subTab: 'shopee',
+              openHandoverScan: true,
+            };
+            (window as any).__wms_pending_pesanan_target = target;
+            window.dispatchEvent(new CustomEvent('wms_open_pesanan_target', { detail: target }));
+            window.dispatchEvent(new CustomEvent('wms_open_shopee_handover_scan'));
+          }
+          onNavigate('pesanan_saya', 'shopee');
+        },
+      },
 
       // === ORDER, QC & RESOLUSI ===
       {

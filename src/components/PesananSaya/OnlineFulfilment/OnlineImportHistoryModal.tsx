@@ -87,7 +87,7 @@ export const OnlineImportHistoryModal: React.FC<OnlineImportHistoryModalProps> =
                     )}
                     {(job.summary?.holdFromCancel || 0) > 0 && (
                       <span className="text-rose-700 dark:text-rose-400">
-                        · TAHAN: <b>{job.summary.holdFromCancel}</b>
+                        · On Hold: <b>{job.summary.holdFromCancel}</b>
                       </span>
                     )}
                     {(job.summary?.flaggedCheck || 0) > 0 && (

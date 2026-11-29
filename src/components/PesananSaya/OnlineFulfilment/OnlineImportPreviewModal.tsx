@@ -71,7 +71,7 @@ export const OnlineImportPreviewModal: React.FC<OnlineImportPreviewModalProps> =
   }> = [
     {
       key: 'holdFromCancel',
-      label: 'TAHAN (Batal)',
+      label: 'On Hold (Batal)',
       count: summary.holdFromCancel,
       tone: 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300',
       items: preview.holdFromCancel,
@@ -211,7 +211,7 @@ export const OnlineImportPreviewModal: React.FC<OnlineImportPreviewModalProps> =
                   {summary.holdFromCancel} pesanan yang sudah diproses dibatalkan pembeli
                 </div>
                 <div className="text-[11px] opacity-90 mt-0.5">
-                  Status otomatis diubah menjadi <b>TAHAN</b> agar tidak terkirim ke kurir.
+                  Status otomatis diubah menjadi <b>On Hold</b> agar tidak terkirim ke kurir.
                 </div>
               </div>
             </div>

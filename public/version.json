@@ -1,9 +1,9 @@
 {
-  "version": "v2.42.1",
-  "versionCode": 621,
+  "version": "v2.42.2",
+  "versionCode": 622,
   "buildDate": "29 November 2026",
-  "buildHash": "wms-261129-v621-0902",
-  "releaseTitle": "WMS v2.42.1 — Pindah Rekomendasi Stok Store ke Kolom Lokasi",
+  "buildHash": "wms-261129-v622-0955",
+  "releaseTitle": "WMS v2.42.2 — Fix Impor Perlu Dikirim (PGRST102), Tabel Fluid, Detail Keuangan & Modal Cetak Ulang Batch",
   "releaseNotes": [
     "Tag Scan WA pada SJ Picking A4 kini berupa QR Code siap scan + urutan kolom No",
     "SKU",

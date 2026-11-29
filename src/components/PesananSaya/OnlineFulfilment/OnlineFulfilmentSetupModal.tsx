@@ -519,7 +519,7 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
 
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
                 <h3 className="font-bold text-slate-900 dark:text-white">
-                  Batas Jeda Impor Terakhir (Menit) & Penerima WA Alert TAHAN
+                  Batas Jeda Impor Terakhir (Menit) & Penerima WA Alert On Hold
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {[
