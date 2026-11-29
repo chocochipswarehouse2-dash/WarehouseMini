@@ -20,6 +20,7 @@ import {
 interface OnlineImportPreviewModalProps {
   preview: OnlineImportPreview;
   saving: boolean;
+  marketplaceLabel?: string;
   archiveDaysLimit?: number | null;
   onChangeArchiveDaysLimit?: (days: number | null) => void;
   onClose: () => void;
@@ -39,6 +40,7 @@ type PreviewCategoryKey =
 export const OnlineImportPreviewModal: React.FC<OnlineImportPreviewModalProps> = ({
   preview,
   saving,
+  marketplaceLabel = 'Shopee',
   archiveDaysLimit = null,
   onChangeArchiveDaysLimit,
   onClose,
@@ -144,7 +146,7 @@ export const OnlineImportPreviewModal: React.FC<OnlineImportPreviewModalProps> =
             <div className="flex flex-wrap items-center gap-2">
               <FileSpreadsheet className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
               <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
-                Hasil Baca File Shopee
+                Hasil Baca File {marketplaceLabel}
               </h2>
               <span
                 className={`px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs font-bold border ${

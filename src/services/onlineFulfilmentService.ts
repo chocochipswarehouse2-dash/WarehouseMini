@@ -14,6 +14,7 @@ import { sendFonnteMessage, getFonnteConfig } from './whatsapp';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 import { lookupProductBySku } from '../utils/productLookup';
 
+export type OnlineMarketplace = 'shopee' | 'tiktok' | string;
 export type CourierGroup = 'INSTAN' | 'SAMEDAY' | 'JNE' | 'SPX_STANDARD' | 'LAINNYA';
 export type ServiceTier = 'instan' | 'sameday' | 'reguler';
 export type OnlineWmsStatus =
@@ -227,6 +228,7 @@ export interface OnlineFulfilmentSetup {
 
 export interface ParsedShopeeOrder {
   order_no: string;
+  order_source?: string;
   marketplace_status: string;
   normalized_status: NormalizedMarketplaceStatus;
   cancel_reason: string;
@@ -253,7 +255,7 @@ export interface ParsedShopeeOrder {
 }
 
 export interface ParsedShopeeWorkbookResult {
-  marketplace: 'shopee';
+  marketplace: OnlineMarketplace;
   sheetName: string;
   detectedMode: ShopeeImportMode;
   totalRows: number;
@@ -274,7 +276,7 @@ export interface PreviewOrderDiffItem {
 
 export interface OnlineImportPreview {
   fileName: string;
-  marketplace: 'shopee';
+  marketplace: OnlineMarketplace;
   detectedMode: ShopeeImportMode;
   totalRows: number;
   totalOrdersInFile: number;
@@ -478,25 +480,39 @@ export interface OnlineArchiveCounts {
   pengembalian: number;
 }
 
-let ordersMemoryCache: {
-  orders: OnlineOrder[];
-  storageMode: 'table' | 'system_docs';
-  watermark: string;
-  count: number;
-  archiveCounts?: OnlineArchiveCounts;
-  ts: number;
-} | null = null;
-let inflightOrdersPromise: Promise<{
-  orders: OnlineOrder[];
-  storageMode: 'table' | 'system_docs';
-  archiveCounts?: OnlineArchiveCounts;
-}> | null = null;
+function getIdbOrdersKey(marketplace: OnlineMarketplace = 'shopee'): string {
+  return marketplace === 'shopee' ? IDB_ORDERS_KEY : `${IDB_ORDERS_KEY}_${marketplace}`;
+}
+
+function getIdbJobsKey(marketplace: OnlineMarketplace = 'shopee'): string {
+  return marketplace === 'shopee' ? IDB_JOBS_KEY : `${IDB_JOBS_KEY}_${marketplace}`;
+}
+
+const ordersMemoryCacheMap = new Map<
+  string,
+  {
+    orders: OnlineOrder[];
+    storageMode: 'table' | 'system_docs';
+    watermark: string;
+    count: number;
+    archiveCounts?: OnlineArchiveCounts;
+    ts: number;
+  }
+>();
+const inflightOrdersPromiseMap = new Map<
+  string,
+  Promise<{
+    orders: OnlineOrder[];
+    storageMode: 'table' | 'system_docs';
+    archiveCounts?: OnlineArchiveCounts;
+  }>
+>();
 
 let setupMemoryCache: { setup: OnlineFulfilmentSetup; watermark: string; ts: number } | null = null;
 let inflightSetupPromise: Promise<OnlineFulfilmentSetup> | null = null;
 
-let jobsMemoryCache: { jobs: OnlineImportJob[]; ts: number } | null = null;
-let inflightJobsPromise: Promise<OnlineImportJob[]> | null = null;
+const jobsMemoryCacheMap = new Map<string, { jobs: OnlineImportJob[]; ts: number }>();
+const inflightJobsPromiseMap = new Map<string, Promise<OnlineImportJob[]>>();
 
 let tableModeKnown: 'table' | 'system_docs' | null = null;
 let setupTableModeKnown: 'table' | 'system_docs' | null = null;
@@ -515,9 +531,14 @@ function isMissingTableError(err: unknown): boolean {
   );
 }
 
-export function invalidateOnlineFulfilmentCache(): void {
-  ordersMemoryCache = null;
-  jobsMemoryCache = null;
+export function invalidateOnlineFulfilmentCache(marketplace?: OnlineMarketplace): void {
+  if (marketplace) {
+    ordersMemoryCacheMap.delete(marketplace);
+    jobsMemoryCacheMap.delete(marketplace);
+  } else {
+    ordersMemoryCacheMap.clear();
+    jobsMemoryCacheMap.clear();
+  }
 }
 
 export function invalidateOnlineSetupCache(): void {
@@ -598,6 +619,102 @@ export function normalizeShopeeStatus(raw: string): NormalizedMarketplaceStatus 
   return 'lainnya';
 }
 
+export function normalizeTikTokCourier(
+  deliveryOption: string,
+  shippingProvider: string
+): {
+  courierName: string;
+  courierGroup: CourierGroup;
+  serviceTier: ServiceTier;
+} {
+  const opt = String(deliveryOption || '').trim();
+  const prov = String(shippingProvider || '').trim();
+  const cleanProv = prov.replace(/-MP$/i, '').trim();
+  const combined = `${opt} ${prov}`.toLowerCase();
+
+  if (combined.includes('instan')) {
+    let courierName = 'Instan';
+    if (combined.includes('gojek') || combined.includes('gosend')) courierName = 'Gojek Instant';
+    else if (combined.includes('grab')) courierName = 'Grab Instant';
+    else if (combined.includes('blitz')) courierName = 'Blitz Instant';
+    else if (cleanProv) courierName = `${cleanProv} Instant`;
+    return { courierName, courierGroup: 'INSTAN', serviceTier: 'instan' };
+  }
+
+  if (
+    combined.includes('same day') ||
+    combined.includes('sameday') ||
+    combined.includes('hari yang sama')
+  ) {
+    let courierName = 'Same Day';
+    if (combined.includes('gojek') || combined.includes('gosend')) courierName = 'Gojek Same Day';
+    else if (combined.includes('grab')) courierName = 'Grab Same Day';
+    else if (combined.includes('anteraja')) courierName = 'Anteraja Same Day';
+    else if (cleanProv) courierName = `${cleanProv} Same Day`;
+    return { courierName, courierGroup: 'SAMEDAY', serviceTier: 'sameday' };
+  }
+
+  if (combined.includes('jne')) {
+    return { courierName: 'JNE', courierGroup: 'JNE', serviceTier: 'reguler' };
+  }
+
+  const optLower = opt.toLowerCase();
+  const serviceTag = optLower.includes('besok')
+    ? 'Besok Sampai'
+    : optLower.includes('hemat')
+      ? 'Hemat'
+      : optLower.includes('standar')
+        ? 'Standar'
+        : opt;
+
+  let courierName = cleanProv || opt || 'Lainnya';
+  if (cleanProv && serviceTag && cleanProv.toLowerCase() !== serviceTag.toLowerCase()) {
+    courierName = `${cleanProv} (${serviceTag})`;
+  } else if (!cleanProv && opt) {
+    courierName = optLower === 'pengiriman standar'
+      ? 'Pengiriman Standar'
+      : optLower === 'pengiriman besok sampai'
+        ? 'Besok Sampai'
+        : opt;
+  }
+
+  return { courierName, courierGroup: 'LAINNYA', serviceTier: 'reguler' };
+}
+
+export function normalizeTikTokStatus(
+  orderStatus: string,
+  orderSubstatus: string,
+  cancelReturnType: string
+): NormalizedMarketplaceStatus {
+  const cr = String(cancelReturnType || '').trim().toLowerCase();
+  if (cr.includes('return') || cr.includes('refund') || cr.includes('pengembalian')) {
+    return 'pengembalian';
+  }
+
+  const st = String(orderStatus || '').trim().toLowerCase();
+  const sub = String(orderSubstatus || '').trim().toLowerCase();
+  if (!st) return 'lainnya';
+
+  if (st.startsWith('perlu dikirim') || st.startsWith('to ship') || st.startsWith('awaiting')) {
+    return 'perlu_dikirim';
+  }
+  if (st.startsWith('dibatalkan') || st.startsWith('batal') || st.startsWith('cancel')) {
+    return 'batal';
+  }
+  if (st.startsWith('belum dibayar') || st.startsWith('belum bayar') || st.startsWith('unpaid')) {
+    return 'belum_bayar';
+  }
+  if (st.startsWith('dikirim') || st.startsWith('shipped') || st.startsWith('in transit')) {
+    if (sub.includes('selesai') || sub.includes('completed')) return 'selesai';
+    if (sub.includes('terkirim') || sub.includes('delivered')) return 'telah_dikirim';
+    return 'sedang_dikirim';
+  }
+  if (st.startsWith('selesai') || st.startsWith('completed')) {
+    return 'selesai';
+  }
+  return 'lainnya';
+}
+
 export function cleanMarketplaceProductTitle(title: string): string {
   const raw = String(title || '').trim();
   if (!raw) return '';
@@ -670,11 +787,11 @@ function getFieldValue(row: Record<string, unknown>, candidates: string[]): stri
       if (v) return v;
     }
   }
-  // Case-insensitive trimmed fallback
+  // Case-insensitive trimmed + BOM-stripped fallback
   const keys = Object.keys(row);
   for (const col of candidates) {
-    const target = col.trim().toLowerCase();
-    const matched = keys.find((k) => k.trim().toLowerCase() === target);
+    const target = col.replace(/^\uFEFF/, '').trim().toLowerCase();
+    const matched = keys.find((k) => k.replace(/^\uFEFF/, '').trim().toLowerCase() === target);
     if (matched) {
       const v = formatCellString(row[matched]);
       if (v) return v;
@@ -983,6 +1100,329 @@ export function parseShopeeArrayBuffer(
 }
 
 // =========================================================================
+// PARSER WORKBOOK / CSV TIKTOK SHOP & TOKOPEDIA
+// =========================================================================
+
+function parseWeightKg(raw: string): number {
+  const clean = String(raw || '').trim().replace(',', '.');
+  const num = Number(clean);
+  return Number.isFinite(num) && num > 0 ? num : 0;
+}
+
+export function parseTikTokWorkbook(
+  workbook: XLSX.WorkBook,
+  setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP,
+  productCatalog: ProductItem[] = []
+): ParsedShopeeWorkbookResult {
+  const targetSheetName = workbook.SheetNames[0];
+  if (!targetSheetName) {
+    throw new Error('File tidak memiliki sheet data pesanan.');
+  }
+
+  const sheet = workbook.Sheets[targetSheetName];
+  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: true });
+  if (!rawRows.length) {
+    return {
+      marketplace: 'tiktok',
+      sheetName: targetSheetName,
+      detectedMode: 'perlu_dikirim',
+      totalRows: 0,
+      orders: [],
+      hasCancelReasonColumn: false,
+    };
+  }
+
+  // Normalisasi nama kolom (hapus BOM \uFEFF dan spasi berlebih) sekali agar akses cepat
+  const rows: Array<Record<string, unknown>> = rawRows.map((r) => {
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(r)) {
+      const cleanKey = k.replace(/^\uFEFF/, '').trim();
+      clean[cleanKey] = v;
+    }
+    return clean;
+  });
+
+  const headers = Object.keys(rows[0]).map((h) => h.trim().toLowerCase());
+  const hasOrderIdCol = headers.includes('order id');
+  const hasOrderStatusCol = headers.includes('order status');
+  if (!hasOrderIdCol || !hasOrderStatusCol) {
+    throw new Error(
+      'Format file belum dikenali sebagai ekspor TikTok Shop / Tokopedia (kolom "Order ID" dan "Order Status" tidak ditemukan).'
+    );
+  }
+
+  const specialMap = new Map<string, SpecialItemRule>();
+  for (const rule of setup.specialItems || []) {
+    const k = String(rule.code || '').trim().toUpperCase();
+    if (k) specialMap.set(k, rule);
+  }
+  const preorderSkuSet = new Set(
+    (setup.preorderSkus || []).map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)
+  );
+
+  const grouped = new Map<string, ParsedShopeeOrder>();
+  const weightByOrder = new Map<string, number>();
+  let sawNonPerluDikirimAuditStatus = false;
+
+  for (const row of rows) {
+    const orderNo = getFieldValue(row, ['Order ID']).trim();
+    if (!orderNo) continue;
+
+    const rawOrderStatus = getFieldValue(row, ['Order Status']).trim();
+    const rawSubstatus = getFieldValue(row, ['Order Substatus']).trim();
+    const cancelReturnType = getFieldValue(row, ['Cancelation/Return Type']).trim();
+    const normalizedStatus = normalizeTikTokStatus(rawOrderStatus, rawSubstatus, cancelReturnType);
+
+    if (
+      normalizedStatus === 'batal' ||
+      normalizedStatus === 'pengembalian' ||
+      normalizedStatus === 'sedang_dikirim' ||
+      normalizedStatus === 'telah_dikirim' ||
+      normalizedStatus === 'selesai' ||
+      normalizedStatus === 'belum_bayar'
+    ) {
+      sawNonPerluDikirimAuditStatus = true;
+    }
+
+    const statusParts: string[] = [];
+    if (rawOrderStatus) statusParts.push(rawOrderStatus);
+    if (rawSubstatus && rawSubstatus.toLowerCase() !== rawOrderStatus.toLowerCase()) {
+      statusParts.push(`(${rawSubstatus})`);
+    }
+    let marketplaceStatusLabel = statusParts.join(' ') || rawOrderStatus;
+    if (cancelReturnType && normalizedStatus === 'pengembalian') {
+      marketplaceStatusLabel = `${marketplaceStatusLabel} · ${cancelReturnType}`;
+    }
+
+    const rawCancelReason = getFieldValue(row, ['Cancel Reason']).trim();
+    const cancelBy = getFieldValue(row, ['Cancel By']).trim();
+    const cancelReason = rawCancelReason
+      ? cancelBy
+        ? `${rawCancelReason} (${cancelBy})`
+        : rawCancelReason
+      : cancelBy
+        ? `Dibatalkan oleh ${cancelBy}`
+        : '';
+
+    const trackingNo = getFieldValue(row, ['Tracking ID']).trim();
+    const deliveryOption = getFieldValue(row, ['Delivery Option']).trim();
+    const shippingProvider = getFieldValue(row, ['Shipping Provider Name']).trim();
+    const courierRaw = [deliveryOption, shippingProvider].filter(Boolean).join(' - ');
+    const courier = normalizeTikTokCourier(deliveryOption, shippingProvider);
+
+    const createdAt = getFieldValue(row, ['Created Time']).trim();
+    const paidAt = getFieldValue(row, ['Paid Time']).trim();
+    const rtsTime = getFieldValue(row, ['RTS Time']).trim();
+
+    const purchaseChannel = getFieldValue(row, ['Purchase Channel']).trim();
+    const orderSource = purchaseChannel.toLowerCase().includes('tokopedia')
+      ? 'tokopedia'
+      : purchaseChannel.toLowerCase().includes('tiktok')
+        ? 'tiktok_app'
+        : 'tiktok_csv_import';
+
+    const skuRef = getFieldValue(row, ['Seller SKU', 'SKU ID']).trim();
+    const skuClean = skuRef.toUpperCase();
+    const rawProductName = getFieldValue(row, ['Product Name']).trim();
+    const variationRaw = getFieldValue(row, ['Variation']).trim();
+    const qtyRaw = Number(getFieldValue(row, ['Quantity']) || 1);
+    const qty = Number.isFinite(qtyRaw) && qtyRaw > 0 ? Math.round(qtyRaw) : 1;
+
+    const specialRule = skuClean ? specialMap.get(skuClean) : undefined;
+    const lookup = !specialRule && skuClean ? lookupProductBySku(skuClean, productCatalog) : null;
+
+    let itemType: 'sale' | 'gift' | 'packaging' = 'sale';
+    let checkMode: 'scan' | 'manual_check' = 'scan';
+    let officialName = cleanMarketplaceProductTitle(rawProductName) || skuClean || 'Produk Tanpa Nama';
+    let officialSize = variationRaw || '-';
+    let isMasterMapped = false;
+
+    if (specialRule) {
+      itemType = specialRule.itemType;
+      checkMode = specialRule.checkMode;
+      officialName = specialRule.label || officialName;
+      officialSize = '-';
+      const masterCheck = lookupProductBySku(skuClean, productCatalog);
+      if (masterCheck.found && itemType === 'gift') {
+        checkMode = 'scan';
+        officialName = masterCheck.nama_produk;
+        officialSize = masterCheck.size || '-';
+        isMasterMapped = true;
+      }
+    } else if (lookup && lookup.found) {
+      officialName = lookup.nama_produk;
+      officialSize = lookup.size || '-';
+      isMasterMapped = true;
+    }
+
+    const unitOrigPrice = parseIdrAmount(getFieldValue(row, ['SKU Unit Original Price']));
+    const skuSubtotalAfter = parseIdrAmount(getFieldValue(row, ['SKU Subtotal After Discount']));
+    const skuSellerDiscount = parseIdrAmount(getFieldValue(row, ['SKU Seller Discount']));
+    const skuPlatformDiscount = parseIdrAmount(getFieldValue(row, ['SKU Platform Discount']));
+    const discountedUnitPrice = qty > 0 && skuSubtotalAfter > 0 ? Math.round(skuSubtotalAfter / qty) : unitOrigPrice;
+
+    const orderItem: OnlineOrderItem = {
+      sku: skuClean || rawProductName.slice(0, 24).toUpperCase(),
+      sku_raw: skuRef,
+      nama_produk: officialName,
+      size: officialSize,
+      variation_raw: variationRaw,
+      qty,
+      item_type: itemType,
+      check_mode: checkMode,
+      is_master_mapped: isMasterMapped,
+      lokasi: lookup?.masterItem?.lokasi || '',
+      original_price: unitOrigPrice,
+      discounted_price: discountedUnitPrice,
+      subtotal: skuSubtotalAfter,
+      seller_discount: skuSellerDiscount,
+      shopee_discount: skuPlatformDiscount,
+    };
+
+    const rowWeightKg = parseWeightKg(getFieldValue(row, ['Weight(kg)']));
+    const prevWeight = weightByOrder.get(orderNo) || 0;
+    const nextWeight = prevWeight + rowWeightKg;
+    weightByOrder.set(orderNo, nextWeight);
+
+    const normalOrPreorder = getFieldValue(row, ['Normal or Pre-order']).trim().toLowerCase();
+    const isPoFlag = normalOrPreorder.includes('pre-order') || normalOrPreorder.includes('preorder');
+    const skuPreorder = Boolean(skuClean && preorderSkuSet.has(skuClean));
+
+    const existing = grouped.get(orderNo);
+    if (!existing) {
+      const preorderReasons: string[] = [];
+      if (isPoFlag) preorderReasons.push('Pre-order TikTok');
+      if (skuPreorder) preorderReasons.push(`SKU Pre-order (${skuClean})`);
+
+      const shipFeeAfter = parseIdrAmount(getFieldValue(row, ['Shipping Fee After Discount']));
+      const shipSellerDisc = parseIdrAmount(getFieldValue(row, ['Shipping Fee Seller Discount']));
+      const shipPlatformDisc = parseIdrAmount(getFieldValue(row, ['Shipping Fee Platform Discount']));
+      const payPlatformDisc = parseIdrAmount(getFieldValue(row, ['Payment platform discount']));
+      const orderAmount = parseIdrAmount(getFieldValue(row, ['Order Amount']));
+
+      const financials: OrderFinancialSummary = {
+        payment_method: getFieldValue(row, ['Payment Method']).trim(),
+        subtotal_products: skuSubtotalAfter,
+        total_discount: skuSellerDiscount + skuPlatformDiscount + payPlatformDisc,
+        seller_discount: skuSellerDiscount,
+        shopee_discount: skuPlatformDiscount,
+        voucher_seller: 0,
+        voucher_shopee: payPlatformDisc,
+        coin_discount: 0,
+        credit_card_discount: 0,
+        shipping_paid_by_buyer: shipFeeAfter,
+        shipping_discount_est: shipSellerDisc + shipPlatformDisc,
+        total_payment: orderAmount || skuSubtotalAfter + shipFeeAfter,
+        total_weight: nextWeight > 0 ? `${nextWeight.toFixed(2)} kg` : '',
+      };
+      orderItem.order_financials = financials;
+
+      const fullAddress = [
+        getFieldValue(row, ['Detail Address']).trim(),
+        getFieldValue(row, ['Additional address information']).trim(),
+        getFieldValue(row, ['Villages']).trim(),
+        getFieldValue(row, ['Districts']).trim(),
+        getFieldValue(row, ['Zipcode']).trim(),
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+      grouped.set(orderNo, {
+        order_no: orderNo,
+        order_source: orderSource,
+        marketplace_status: marketplaceStatusLabel,
+        normalized_status: normalizedStatus,
+        cancel_reason: cancelReason,
+        tracking_no: trackingNo,
+        courier_raw: courierRaw,
+        courier_name: courier.courierName,
+        courier_group: courier.courierGroup,
+        service_tier: courier.serviceTier,
+        order_created_at: createdAt,
+        paid_at: paidAt,
+        ship_by_deadline: '',
+        shipping_arranged_at: rtsTime,
+        buyer_username: getFieldValue(row, ['Buyer Username']).trim(),
+        recipient_name: getFieldValue(row, ['Recipient']).trim(),
+        recipient_phone: getFieldValue(row, ['Phone #']).trim(),
+        shipping_address: fullAddress,
+        city: getFieldValue(row, ['Regency and City']).trim(),
+        province: getFieldValue(row, ['Province']).trim(),
+        buyer_note: getFieldValue(row, ['Buyer Message']).trim(),
+        seller_note: getFieldValue(row, ['Seller Note']).trim(),
+        items: [orderItem],
+        is_preorder: isPoFlag || skuPreorder,
+        preorder_reason: preorderReasons.join(' · '),
+      });
+    } else {
+      const fin = existing.items[0]?.order_financials;
+      if (fin) {
+        fin.subtotal_products += skuSubtotalAfter;
+        fin.seller_discount += skuSellerDiscount;
+        fin.shopee_discount += skuPlatformDiscount;
+        fin.total_discount += skuSellerDiscount + skuPlatformDiscount;
+        const rowPay = parseIdrAmount(getFieldValue(row, ['Order Amount']));
+        if (rowPay > fin.total_payment) fin.total_payment = rowPay;
+        if (nextWeight > 0) fin.total_weight = `${nextWeight.toFixed(2)} kg`;
+      }
+      const sameIdx = existing.items.findIndex(
+        (it) => it.sku === orderItem.sku && it.item_type === orderItem.item_type
+      );
+      if (sameIdx >= 0) {
+        existing.items[sameIdx] = {
+          ...existing.items[sameIdx],
+          qty: existing.items[sameIdx].qty + orderItem.qty,
+          subtotal: (existing.items[sameIdx].subtotal || 0) + (orderItem.subtotal || 0),
+          seller_discount: (existing.items[sameIdx].seller_discount || 0) + (orderItem.seller_discount || 0),
+          shopee_discount: (existing.items[sameIdx].shopee_discount || 0) + (orderItem.shopee_discount || 0),
+        };
+      } else {
+        existing.items.push(orderItem);
+      }
+      if (!existing.tracking_no && trackingNo) existing.tracking_no = trackingNo;
+      if (!existing.cancel_reason && cancelReason) existing.cancel_reason = cancelReason;
+      if ((isPoFlag || skuPreorder) && !existing.is_preorder) {
+        existing.is_preorder = true;
+        existing.preorder_reason = isPoFlag ? 'Pre-order TikTok' : `SKU Pre-order (${skuClean})`;
+      }
+    }
+  }
+
+  const detectedMode: ShopeeImportMode = sawNonPerluDikirimAuditStatus ? 'semua_audit' : 'perlu_dikirim';
+
+  return {
+    marketplace: 'tiktok',
+    sheetName: targetSheetName,
+    detectedMode,
+    totalRows: rows.length,
+    orders: Array.from(grouped.values()),
+    hasCancelReasonColumn: detectedMode === 'semua_audit',
+  };
+}
+
+export function parseTikTokArrayBuffer(
+  buffer: ArrayBuffer | Uint8Array,
+  setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP,
+  productCatalog: ProductItem[] = [],
+  fileName = ''
+): ParsedShopeeWorkbookResult {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  const isZipOrOle =
+    (bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b) ||
+    (bytes.length >= 4 && bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0);
+  const isCsv = fileName.toLowerCase().endsWith('.csv') || !isZipOrOle;
+
+  if (isCsv) {
+    const decoded = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
+    const wb = XLSX.read(decoded, { type: 'string', raw: true });
+    return parseTikTokWorkbook(wb, setup, productCatalog);
+  }
+
+  const wb = XLSX.read(bytes, { type: 'array', raw: true });
+  return parseTikTokWorkbook(wb, setup, productCatalog);
+}
+
+// =========================================================================
 // RE-IMPORT DIFF ENGINE (DUAL-MODE + TAHAN + SMART MISSING CHECK)
 // =========================================================================
 
@@ -1006,13 +1446,15 @@ export function buildOnlineImportPreview(
   existingOrders: OnlineOrder[],
   options: { fileName: string; actor: string; nowIso?: string; archiveDaysLimit?: number | null }
 ): OnlineImportPreview {
+  const mp: OnlineMarketplace = parsed.marketplace || 'shopee';
+  const mpLabel = mp === 'tiktok' ? 'TikTok/Tokopedia' : 'Shopee';
   const nowIso = options.nowIso || new Date().toISOString();
   const nowMs = new Date(nowIso).getTime();
   const actor = options.actor || 'Admin';
   const archiveDaysLimit = options.archiveDaysLimit === undefined ? null : options.archiveDaysLimit;
   const existingMap = new Map<string, OnlineOrder>();
   for (const ord of existingOrders) {
-    if (ord.marketplace === 'shopee') {
+    if (ord.marketplace === mp) {
       existingMap.set(ord.order_no, ord);
     }
   }
@@ -1044,9 +1486,9 @@ export function buildOnlineImportPreview(
       if (urgentResiAlert) urgentResiCount++;
 
       const buildBaseOrder = (wmsStatus: OnlineWmsStatus, cancelReason = ''): OnlineOrder => ({
-        id: `shopee_${p.order_no}`,
-        marketplace: 'shopee',
-        order_source: 'excel_import',
+        id: `${mp}_${p.order_no}`,
+        marketplace: mp,
+        order_source: p.order_source || 'excel_import',
         order_no: p.order_no,
         tracking_no: p.tracking_no,
         courier_raw: p.courier_raw,
@@ -1150,7 +1592,7 @@ export function buildOnlineImportPreview(
       }
 
       if (p.normalized_status === 'batal') {
-        const reason = p.cancel_reason || 'Dibatalkan di Shopee';
+        const reason = p.cancel_reason || `Dibatalkan di ${mpLabel}`;
         const created = buildBaseOrder('cancelled', reason);
         ordersToUpsert.push(created);
         cancelledDirect.push({
@@ -1229,7 +1671,7 @@ export function buildOnlineImportPreview(
         (existing.wms_status === 'check' && Boolean(existing.batch_id || existing.daily_seq_no));
 
       if (wasInProgress) {
-        const reason = p.cancel_reason || 'Pesanan dibatalkan di Shopee saat sudah masuk proses gudang';
+        const reason = p.cancel_reason || `Pesanan dibatalkan di ${mpLabel} saat sudah masuk proses gudang`;
         const updated: OnlineOrder = {
           ...existing,
           marketplace_status: p.marketplace_status,
@@ -1329,7 +1771,7 @@ export function buildOnlineImportPreview(
         courier_name: updated.courier_name,
         courier_group: updated.courier_group,
         tracking_no: updated.tracking_no,
-        detail: `Status Shopee: ${p.marketplace_status}`,
+        detail: `Status ${mpLabel}: ${p.marketplace_status}`,
         order: updated,
       });
       continue;
@@ -1395,7 +1837,7 @@ export function buildOnlineImportPreview(
           {
             timestamp: nowIso,
             actor,
-            reason: 'Resi diperbarui otomatis saat impor Shopee',
+            reason: `Resi diperbarui otomatis saat impor ${mpLabel}`,
             field: 'tracking_no',
             old_value: prevResi,
             new_value: incomingResi,
@@ -1512,7 +1954,7 @@ export function buildOnlineImportPreview(
 
   return {
     fileName: options.fileName,
-    marketplace: 'shopee',
+    marketplace: mp,
     detectedMode: parsed.detectedMode,
     totalRows: parsed.totalRows,
     totalOrdersInFile: parsed.orders.length,
@@ -1534,7 +1976,7 @@ export function buildOnlineImportPreview(
 // SUPABASE PERSISTENCE (WITH WATERMARK GATE + INDEXEDDB + FALLBACK DOCS)
 // =========================================================================
 
-async function readIdbOrdersSnapshot(): Promise<{
+async function readIdbOrdersSnapshot(marketplace: OnlineMarketplace = 'shopee'): Promise<{
   orders: OnlineOrder[];
   watermark: string;
   count: number;
@@ -1546,7 +1988,7 @@ async function readIdbOrdersSnapshot(): Promise<{
       watermark: string;
       count: number;
       archiveCounts?: OnlineArchiveCounts;
-    }>(IDB_ORDERS_KEY);
+    }>(getIdbOrdersKey(marketplace));
     if (meta && Array.isArray(meta.orders)) return meta;
   } catch {}
   return null;
@@ -1556,10 +1998,11 @@ async function writeIdbOrdersSnapshot(
   orders: OnlineOrder[],
   watermark: string,
   totalDbCount?: number,
-  archiveCounts?: OnlineArchiveCounts
+  archiveCounts?: OnlineArchiveCounts,
+  marketplace: OnlineMarketplace = 'shopee'
 ): Promise<void> {
   try {
-    await setLocalDbMeta(IDB_ORDERS_KEY, {
+    await setLocalDbMeta(getIdbOrdersKey(marketplace), {
       orders,
       watermark,
       count: typeof totalDbCount === 'number' ? totalDbCount : orders.length,
@@ -1723,17 +2166,21 @@ export async function saveOnlineFulfilmentSetup(
 }
 
 export async function fetchOnlineOrders(
-  forceRefresh = false
+  forceRefresh = false,
+  marketplace: OnlineMarketplace = 'shopee'
 ): Promise<{ orders: OnlineOrder[]; storageMode: 'table' | 'system_docs'; archiveCounts?: OnlineArchiveCounts }> {
-  if (!forceRefresh && ordersMemoryCache && Date.now() - ordersMemoryCache.ts < SWR_TTL_MS) {
+  const mp = marketplace || 'shopee';
+  const memCache = ordersMemoryCacheMap.get(mp);
+  if (!forceRefresh && memCache && Date.now() - memCache.ts < SWR_TTL_MS) {
     return {
-      orders: ordersMemoryCache.orders,
-      storageMode: ordersMemoryCache.storageMode,
-      archiveCounts: ordersMemoryCache.archiveCounts,
+      orders: memCache.orders,
+      storageMode: memCache.storageMode,
+      archiveCounts: memCache.archiveCounts,
     };
   }
-  if (!forceRefresh && inflightOrdersPromise) {
-    return inflightOrdersPromise;
+  const inflight = inflightOrdersPromiseMap.get(mp);
+  if (!forceRefresh && inflight) {
+    return inflight;
   }
 
   const run = async (): Promise<{
@@ -1744,22 +2191,23 @@ export async function fetchOnlineOrders(
     if (forceRefresh) {
       tableModeKnown = null;
     }
-    const idbSnap = await readIdbOrdersSnapshot();
+    const idbSnap = await readIdbOrdersSnapshot(mp);
+    const mpFilter = `marketplace=eq.${encodeURIComponent(mp)}`;
 
     // 1. Coba tabel dedicated public.online_orders di Supabase B
     if (tableModeKnown !== 'system_docs') {
       try {
-        const wm = await fetchFulfilmentWatermark('online_orders', 'updated_at');
+        const wm = await fetchFulfilmentWatermark('online_orders', 'updated_at', mpFilter);
         if (!forceRefresh && idbSnap && wm && wm.totalCount === idbSnap.count && wm.latestMarker === idbSnap.watermark) {
           tableModeKnown = 'table';
-          ordersMemoryCache = {
+          ordersMemoryCacheMap.set(mp, {
             orders: idbSnap.orders,
             storageMode: 'table',
             watermark: wm.latestMarker,
             count: wm.totalCount,
             archiveCounts: idbSnap.archiveCounts,
             ts: Date.now(),
-          };
+          });
           return {
             orders: idbSnap.orders,
             storageMode: 'table',
@@ -1772,17 +2220,17 @@ export async function fetchOnlineOrders(
             'online_orders',
             'GET',
             null,
-            `select=${ORDERS_SELECT_COLS}&wms_status=in.(new,preorder,processing,packed,ready_pickup,pending,hold,check)&order=updated_at.desc&limit=1000`
+            `select=${ORDERS_SELECT_COLS}&${mpFilter}&wms_status=in.(new,preorder,processing,packed,ready_pickup,pending,hold,check)&order=updated_at.desc&limit=1000`
           ),
           fulfilmentSupabaseFetch<OnlineOrder[]>(
             'online_orders',
             'GET',
             null,
-            `select=${ORDERS_SELECT_COLS}&wms_status=in.(handed_over,cancelled,returned)&order=updated_at.desc&limit=200`
+            `select=${ORDERS_SELECT_COLS}&${mpFilter}&wms_status=in.(handed_over,cancelled,returned)&order=updated_at.desc&limit=200`
           ),
-          fetchFulfilmentWatermark('online_orders', 'updated_at', 'wms_status=eq.handed_over'),
-          fetchFulfilmentWatermark('online_orders', 'updated_at', 'wms_status=eq.cancelled'),
-          fetchFulfilmentWatermark('online_orders', 'updated_at', 'wms_status=eq.returned'),
+          fetchFulfilmentWatermark('online_orders', 'updated_at', `${mpFilter}&wms_status=eq.handed_over`),
+          fetchFulfilmentWatermark('online_orders', 'updated_at', `${mpFilter}&wms_status=eq.cancelled`),
+          fetchFulfilmentWatermark('online_orders', 'updated_at', `${mpFilter}&wms_status=eq.returned`),
         ]);
 
         const mergedMap = new Map<string, OnlineOrder>();
@@ -1810,15 +2258,15 @@ export async function fetchOnlineOrders(
         const totalDbCount = wm && wm.totalCount >= 0 ? wm.totalCount : list.length;
 
         tableModeKnown = 'table';
-        ordersMemoryCache = {
+        ordersMemoryCacheMap.set(mp, {
           orders: list,
           storageMode: 'table',
           watermark: latestWm,
           count: totalDbCount,
           archiveCounts,
           ts: Date.now(),
-        };
-        await writeIdbOrdersSnapshot(list, latestWm, totalDbCount, archiveCounts);
+        });
+        await writeIdbOrdersSnapshot(list, latestWm, totalDbCount, archiveCounts, mp);
         return { orders: list, storageMode: 'table', archiveCounts };
       } catch (err) {
         if (!isMissingTableError(err)) {
@@ -1844,13 +2292,13 @@ export async function fetchOnlineOrders(
           `section_id=eq.${encodeURIComponent(DOCS_SECTION_ORDERS)}`
         );
         if (wm && wm.latestMarker && wm.latestMarker === idbSnap.watermark) {
-          ordersMemoryCache = {
+          ordersMemoryCacheMap.set(mp, {
             orders: idbSnap.orders,
             storageMode: 'system_docs',
             watermark: wm.latestMarker,
             count: idbSnap.orders.length,
             ts: Date.now(),
-          };
+          });
           return { orders: idbSnap.orders, storageMode: 'system_docs' };
         }
       }
@@ -1860,17 +2308,19 @@ export async function fetchOnlineOrders(
       let wm = '';
       if (docs.length > 0 && docs[0].content) {
         const parsed = JSON.parse(docs[0].content);
-        if (Array.isArray(parsed)) list = parsed;
+        if (Array.isArray(parsed)) {
+          list = parsed.filter((o: OnlineOrder) => (o.marketplace || 'shopee') === mp);
+        }
         wm = docs[0].updated_at || '';
       }
-      ordersMemoryCache = {
+      ordersMemoryCacheMap.set(mp, {
         orders: list,
         storageMode: 'system_docs',
         watermark: wm,
         count: list.length,
         ts: Date.now(),
-      };
-      await writeIdbOrdersSnapshot(list, wm);
+      });
+      await writeIdbOrdersSnapshot(list, wm, list.length, undefined, mp);
       return { orders: list, storageMode: 'system_docs' };
     } catch (err) {
       console.warn('[OnlineFulfilment] Fallback ke cache lokal IndexedDB:', err);
@@ -1881,10 +2331,11 @@ export async function fetchOnlineOrders(
     }
   };
 
-  inflightOrdersPromise = run().finally(() => {
-    inflightOrdersPromise = null;
+  const promise = run().finally(() => {
+    inflightOrdersPromiseMap.delete(mp);
   });
-  return inflightOrdersPromise;
+  inflightOrdersPromiseMap.set(mp, promise);
+  return promise;
 }
 
 export async function fetchOnlineArchivePage(params: {
@@ -1964,33 +2415,40 @@ export async function fetchOnlineArchivePage(params: {
   }
 }
 
-export async function fetchOnlineImportJobs(forceRefresh = false): Promise<OnlineImportJob[]> {
-  if (!forceRefresh && jobsMemoryCache && Date.now() - jobsMemoryCache.ts < SWR_TTL_MS) {
-    return jobsMemoryCache.jobs;
+export async function fetchOnlineImportJobs(
+  forceRefresh = false,
+  marketplace: OnlineMarketplace = 'shopee'
+): Promise<OnlineImportJob[]> {
+  const mp = marketplace || 'shopee';
+  const memJobs = jobsMemoryCacheMap.get(mp);
+  if (!forceRefresh && memJobs && Date.now() - memJobs.ts < SWR_TTL_MS) {
+    return memJobs.jobs;
   }
-  if (!forceRefresh && inflightJobsPromise) {
-    return inflightJobsPromise;
+  const inflight = inflightJobsPromiseMap.get(mp);
+  if (!forceRefresh && inflight) {
+    return inflight;
   }
 
   const run = async (): Promise<OnlineImportJob[]> => {
     if (forceRefresh) {
       tableModeKnown = null;
     }
+    const idbKey = getIdbJobsKey(mp);
     if (tableModeKnown !== 'system_docs') {
       try {
         const rows = await fulfilmentSupabaseFetch<OnlineImportJob[]>(
           'online_import_jobs',
           'GET',
           null,
-          `select=${JOBS_SELECT_COLS}&order=created_at.desc&limit=30`
+          `select=${JOBS_SELECT_COLS}&marketplace=eq.${encodeURIComponent(mp)}&order=created_at.desc&limit=30`
         );
         const list = Array.isArray(rows) ? rows : [];
-        jobsMemoryCache = { jobs: list, ts: Date.now() };
-        await setLocalDbMeta(IDB_JOBS_KEY, list);
+        jobsMemoryCacheMap.set(mp, { jobs: list, ts: Date.now() });
+        await setLocalDbMeta(idbKey, list);
         return list;
       } catch (err) {
         if (!isMissingTableError(err)) {
-          const idb = await getLocalDbMeta<OnlineImportJob[]>(IDB_JOBS_KEY);
+          const idb = await getLocalDbMeta<OnlineImportJob[]>(idbKey);
           if (Array.isArray(idb)) return idb;
           throw err;
         }
@@ -2003,21 +2461,24 @@ export async function fetchOnlineImportJobs(forceRefresh = false): Promise<Onlin
       let list: OnlineImportJob[] = [];
       if (docs.length > 0 && docs[0].content) {
         const parsed = JSON.parse(docs[0].content);
-        if (Array.isArray(parsed)) list = parsed;
+        if (Array.isArray(parsed)) {
+          list = parsed.filter((j: OnlineImportJob) => (j.marketplace || 'shopee') === mp);
+        }
       }
-      jobsMemoryCache = { jobs: list, ts: Date.now() };
-      await setLocalDbMeta(IDB_JOBS_KEY, list);
+      jobsMemoryCacheMap.set(mp, { jobs: list, ts: Date.now() });
+      await setLocalDbMeta(idbKey, list);
       return list;
     } catch {
-      const idb = await getLocalDbMeta<OnlineImportJob[]>(IDB_JOBS_KEY);
+      const idb = await getLocalDbMeta<OnlineImportJob[]>(idbKey);
       return Array.isArray(idb) ? idb : [];
     }
   };
 
-  inflightJobsPromise = run().finally(() => {
-    inflightJobsPromise = null;
+  const promise = run().finally(() => {
+    inflightJobsPromiseMap.delete(mp);
   });
-  return inflightJobsPromise;
+  inflightJobsPromiseMap.set(mp, promise);
+  return promise;
 }
 
 export function serializeOnlineOrderRow(order: OnlineOrder): Record<string, unknown> {
@@ -2077,6 +2538,8 @@ async function persistOrdersBatch(
   actor: string
 ): Promise<'table' | 'system_docs'> {
   const nowIso = new Date().toISOString();
+  const mp: OnlineMarketplace =
+    upsertList[0]?.marketplace || allMergedOrders[0]?.marketplace || 'shopee';
 
   if (tableModeKnown !== 'system_docs') {
     try {
@@ -2088,8 +2551,8 @@ async function persistOrdersBatch(
         }
       }
       tableModeKnown = 'table';
-      ordersMemoryCache = null;
-      await writeIdbOrdersSnapshot(allMergedOrders, nowIso);
+      ordersMemoryCacheMap.delete(mp);
+      await writeIdbOrdersSnapshot(allMergedOrders, nowIso, undefined, undefined, mp);
       return 'table';
     } catch (err) {
       if (!isMissingTableError(err)) throw err;
@@ -2097,28 +2560,41 @@ async function persistOrdersBatch(
     }
   }
 
+  let mergedAcrossMarketplaces = allMergedOrders;
+  try {
+    const docs = await getSystemDocs(DOCS_SECTION_ORDERS, true);
+    if (docs.length > 0 && docs[0].content) {
+      const existingAll = JSON.parse(docs[0].content);
+      if (Array.isArray(existingAll)) {
+        const otherOrders = existingAll.filter((o: OnlineOrder) => (o.marketplace || 'shopee') !== mp);
+        mergedAcrossMarketplaces = [...allMergedOrders, ...otherOrders];
+      }
+    }
+  } catch {}
+
   await saveSystemDoc({
     section_id: DOCS_SECTION_ORDERS,
-    content: JSON.stringify(allMergedOrders),
+    content: JSON.stringify(mergedAcrossMarketplaces),
     updated_by: actor || 'Admin',
     updated_at: nowIso,
   });
-  ordersMemoryCache = {
+  ordersMemoryCacheMap.set(mp, {
     orders: allMergedOrders,
     storageMode: 'system_docs',
     watermark: nowIso,
     count: allMergedOrders.length,
     ts: Date.now(),
-  };
-  await writeIdbOrdersSnapshot(allMergedOrders, nowIso);
+  });
+  await writeIdbOrdersSnapshot(allMergedOrders, nowIso, allMergedOrders.length, undefined, mp);
   return 'system_docs';
 }
 
 async function persistImportJob(job: OnlineImportJob): Promise<void> {
+  const mp: OnlineMarketplace = job.marketplace || 'shopee';
   if (tableModeKnown !== 'system_docs') {
     try {
       await fulfilmentSupabaseFetch('online_import_jobs', 'POST', [job], 'on_conflict=id', false);
-      jobsMemoryCache = null;
+      jobsMemoryCacheMap.delete(mp);
       return;
     } catch (err) {
       if (!isMissingTableError(err)) throw err;
@@ -2126,7 +2602,7 @@ async function persistImportJob(job: OnlineImportJob): Promise<void> {
     }
   }
 
-  const prev = await fetchOnlineImportJobs(true).catch(() => []);
+  const prev = await fetchOnlineImportJobs(true, mp).catch(() => []);
   const next = [job, ...prev].slice(0, 40);
   await saveSystemDoc({
     section_id: DOCS_SECTION_IMPORT_JOBS,
@@ -2134,8 +2610,8 @@ async function persistImportJob(job: OnlineImportJob): Promise<void> {
     updated_by: job.imported_by || 'Admin',
     updated_at: job.created_at,
   });
-  jobsMemoryCache = { jobs: next, ts: Date.now() };
-  await setLocalDbMeta(IDB_JOBS_KEY, next);
+  jobsMemoryCacheMap.set(mp, { jobs: next, ts: Date.now() });
+  await setLocalDbMeta(getIdbJobsKey(mp), next);
 }
 
 export async function commitOnlineImportPreview(
@@ -2178,18 +2654,22 @@ export async function patchOnlineOrderFields(
   const nowIso = new Date().toISOString();
   const nextPatch = { ...patch, updated_at: nowIso };
   const nextAll = allOrders.map((o) => (o.id === orderId ? { ...o, ...nextPatch } : o));
+  const targetOrd = nextAll.find((o) => o.id === orderId);
+  const mp: OnlineMarketplace = targetOrd?.marketplace || nextAll[0]?.marketplace || 'shopee';
 
   if (tableModeKnown !== 'system_docs') {
     try {
       await fulfilmentSupabaseFetch('online_orders', 'PATCH', nextPatch, `id=eq.${encodeURIComponent(orderId)}`, false);
-      ordersMemoryCache = {
+      const prevCache = ordersMemoryCacheMap.get(mp);
+      ordersMemoryCacheMap.set(mp, {
         orders: nextAll,
         storageMode: 'table',
         watermark: nowIso,
-        count: nextAll.length,
+        count: prevCache?.count ?? nextAll.length,
+        archiveCounts: prevCache?.archiveCounts,
         ts: Date.now(),
-      };
-      await writeIdbOrdersSnapshot(nextAll, nowIso);
+      });
+      await writeIdbOrdersSnapshot(nextAll, nowIso, prevCache?.count, prevCache?.archiveCounts, mp);
       return nextAll;
     } catch (err) {
       if (!isMissingTableError(err)) throw err;
@@ -2437,7 +2917,8 @@ export function buildPlannedCourierBlocks(
   selectedOrders: OnlineOrder[],
   allOrders: OnlineOrder[],
   seqDate: string,
-  setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP
+  setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP,
+  marketplace: OnlineMarketplace = 'shopee'
 ): { plannedOrders: PlannedOrderWithSeq[]; blocks: PlannedCourierBlock[]; seqStart: number; seqEnd: number } {
   const sorted = sortOnlineOrdersForProcessing(selectedOrders, setup);
   const seqStart = getNextDailySeqStart(allOrders, seqDate);
@@ -2456,6 +2937,7 @@ export function buildPlannedCourierBlocks(
 
   const orderedGroups = setup.courierGroupOrder || DEFAULT_ONLINE_FULFILMENT_SETUP.courierGroupOrder;
   const dateCompact = seqDate.replace(/-/g, '').slice(2); // YYMMDD
+  const batchPrefix = marketplace === 'tiktok' ? 'TTK' : 'SHP';
   let batchIdx = getNextBatchIndexForDate(allOrders, seqDate);
   const blocks: PlannedCourierBlock[] = [];
 
@@ -2463,7 +2945,7 @@ export function buildPlannedCourierBlocks(
     const list = byGroup.get(group);
     if (!list || list.length === 0) continue;
 
-    const batchNoSj = `SHP-${dateCompact}-B${batchIdx}-${group}`;
+    const batchNoSj = `${batchPrefix}-${dateCompact}-B${batchIdx}-${group}`;
     batchIdx += 1;
 
     const itemMap = new Map<string, PlannedPickingAggregateItem>();
@@ -2623,10 +3105,12 @@ export function sortPickingItemsByLocationPriority<T extends { sku: string }>(
 export function generateOnlinePickingWaMessage(
   block: PlannedCourierBlock,
   stockMap: Map<string, SkuAvailabilityInfo>,
-  invoicePicking?: string
+  invoicePicking?: string,
+  marketplace: OnlineMarketplace = 'shopee'
 ): string {
+  const mpTitle = marketplace === 'tiktok' ? 'TIKTOK/TOKOPEDIA' : 'SHOPEE';
   const lines: string[] = [];
-  lines.push(`📦 *TUGAS PICKING SHOPEE — ${block.label.toUpperCase()}*`);
+  lines.push(`📦 *TUGAS PICKING ${mpTitle} — ${block.label.toUpperCase()}*`);
   lines.push(`Kode Batch: *${block.batchNoSj}*`);
   lines.push(`No. Urut: *#${block.seqStart} – #${block.seqEnd}* (${block.totalOrders} pesanan · ${block.totalPickQty} pcs)`);
   if (invoicePicking) {
@@ -2677,6 +3161,7 @@ export async function commitOnlineBatchPicking(params: {
   sendToApp: boolean;
   sendWaFonnte: boolean;
   waGroupTarget?: string;
+  marketplace?: OnlineMarketplace;
 }): Promise<{
   updatedOrders: OnlineOrder[];
   createdBatches: Array<{
@@ -2691,6 +3176,8 @@ export async function commitOnlineBatchPicking(params: {
   }>;
 }> {
   const { blocks, stockMap, allOrders, actor, sendToApp, sendWaFonnte, waGroupTarget } = params;
+  const mp: OnlineMarketplace = params.marketplace || allOrders[0]?.marketplace || 'shopee';
+  const mpLabel = mp === 'tiktok' ? 'TikTok/Tokped' : 'Shopee';
   const createdBatches: Array<{
     batchNoSj: string;
     courierGroup: CourierGroup;
@@ -2726,13 +3213,13 @@ export async function commitOnlineBatchPicking(params: {
 
       const appRes = await createPickingSuratJalanSupabase(
         block.batchNoSj,
-        `Shopee - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
+        `${mpLabel} - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
         pickingPayload
       );
       invoicePicking = appRes.invoice_picking;
     }
 
-    const waText = generateOnlinePickingWaMessage(block, stockMap, invoicePicking);
+    const waText = generateOnlinePickingWaMessage(block, stockMap, invoicePicking, mp);
     let waSent = false;
     let waError: string | undefined;
 

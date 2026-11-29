@@ -4,11 +4,13 @@ import { OnlineImportJob } from '../../../services/onlineFulfilmentService';
 
 interface OnlineImportHistoryModalProps {
   jobs: OnlineImportJob[];
+  marketplaceLabel?: string;
   onClose: () => void;
 }
 
 export const OnlineImportHistoryModal: React.FC<OnlineImportHistoryModalProps> = ({
   jobs,
+  marketplaceLabel = 'Shopee',
   onClose,
 }) => {
   return (
@@ -23,7 +25,7 @@ export const OnlineImportHistoryModal: React.FC<OnlineImportHistoryModalProps> =
             <History className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
             <div>
               <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
-                Riwayat Impor Shopee
+                Riwayat Impor {marketplaceLabel}
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Catatan waktu impor terakhir untuk memantau keterlambatan deteksi pembatalan.
@@ -42,7 +44,7 @@ export const OnlineImportHistoryModal: React.FC<OnlineImportHistoryModalProps> =
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           {jobs.length === 0 ? (
             <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400">
-              Belum ada riwayat impor Shopee.
+              Belum ada riwayat impor {marketplaceLabel}.
             </div>
           ) : (
             <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
@@ -52,7 +54,7 @@ export const OnlineImportHistoryModal: React.FC<OnlineImportHistoryModalProps> =
                     <div className="flex items-center gap-1.5 min-w-0">
                       <FileSpreadsheet className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                        {job.file_name || 'File Shopee'}
+                        {job.file_name || `File ${marketplaceLabel}`}
                       </span>
                       <span
                         className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${

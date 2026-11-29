@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   OnlineOrder,
+  OnlineMarketplace,
   OnlineFulfilmentSetup,
   SkuAvailabilityInfo,
   PlannedCourierBlock,
@@ -37,6 +38,7 @@ interface OnlineProcessBatchModalProps {
   stockMap: Map<string, SkuAvailabilityInfo>;
   loadingStock: boolean;
   actor: string;
+  marketplace?: OnlineMarketplace;
   onClose: () => void;
   onPrintChecklist: (plannedOrders: PlannedOrderWithSeq[], seqDate: string) => void;
   onPrintPickingSj: (
@@ -78,6 +80,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
   stockMap,
   loadingStock,
   actor,
+  marketplace = 'shopee',
   onClose,
   onPrintChecklist,
   onPrintPickingSj,
@@ -97,8 +100,8 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
   const fonnteCfg = useMemo(() => getFonnteConfig(), []);
 
   const planned = useMemo(
-    () => buildPlannedCourierBlocks(selectedOrders, allOrders, seqDate, setup),
-    [selectedOrders, allOrders, seqDate, setup]
+    () => buildPlannedCourierBlocks(selectedOrders, allOrders, seqDate, setup, marketplace),
+    [selectedOrders, allOrders, seqDate, setup, marketplace]
   );
 
   // Hitung item yang stok gudangnya kurang dari total kebutuhan di batch
@@ -134,7 +137,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
   }, [planned.blocks, stockMap]);
 
   const handleCopyWa = (block: PlannedCourierBlock) => {
-    const txt = generateOnlinePickingWaMessage(block, stockMap);
+    const txt = generateOnlinePickingWaMessage(block, stockMap, undefined, marketplace);
     navigator.clipboard.writeText(txt);
     setCopiedBatch(block.batchNoSj);
     onShowToast(`Teks WA ${block.label} disalin`, 'info');
@@ -161,6 +164,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
         sendToApp,
         sendWaFonnte,
         waGroupTarget: fonnteCfg.groupTarget,
+        marketplace,
       });
 
       if (channel === 'print') {

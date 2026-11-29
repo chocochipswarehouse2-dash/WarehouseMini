@@ -4,6 +4,17 @@
 
 ---
 
+## v2.43.0 — 29 November 2026
+**Modul**: Fulfilment Pesanan Online TikTok & Tokopedia Terpisah (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/PesananSayaView.tsx`, `src/components/PesananSaya/OnlineFulfilment/*`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Tab Fulfilment TikTok & Tokopedia Terpisah (Zero Regression pada Shopee)**:
+  - Menambahkan `TikTokTab.tsx` yang mengadopsi penuh tampilan 10-tab, tabel 11-kolom fluid desktop, mode Kartu & Compact List mobile, serta 5 format cetak `ShopeeTab.tsx` secara terpisah tanpa menyentuh `ShopeeTab.tsx`.
+  - Mengaktifkan tab **`TikTok & Tokopedia`** di `PesananSayaView.tsx` (menghapus status `Coming Soon`), lengkap dengan badge channel **`TikTok`** vs **`Tokopedia`**, filter Channel, filter ekspedisi relevan (`INSTAN`, `SAMEDAY`, `JNE`, `LAINNYA`), serta fallback tampilan `Waktu Bayar` / `Waktu Order` saat kolom batas kirim kosong.
+- **Parser CSV/Excel TikTok & Tokopedia + Isolasi Multi-Marketplace**:
+  - Menambahkan `parseTikTokArrayBuffer`, `parseTikTokWorkbook`, `normalizeTikTokCourier`, dan `normalizeTikTokStatus` di `onlineFulfilmentService.ts` dengan penanganan UTF-8 BOM, trailing `\t`, `Order ID` 18-digit utuh via `raw: true`, deteksi `Return/Refund` pada `Cancelation/Return Type` meski `Order Status = 'Selesai'`, serta pemetaan `Purchase Channel` ke `order_source` (`tokopedia` / `tiktok_app`).
+  - Mengisolasi cache memori, in-flight promises, kunci IndexedDB, filter query `marketplace=eq.<mp>`, serta prefix batch picking (`SHP-` vs **`TTK-`**) per `marketplace`, dengan prop opsional `marketplace` / `marketplaceLabel` pada 4 modal bersama (`OnlineImportPreviewModal`, `OnlineImportHistoryModal`, `OnlineHandoverScanModal`, `OnlineProcessBatchModal`).
+
+---
+
 ## v2.42.5 — 29 November 2026
 **Modul**: Fulfilment Pesanan Online Shopee (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/ShopeeTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
 - **Auto-Update Perubahan Resi (Tidak Lagi Dilempar ke `Perlu Dicek`)**:

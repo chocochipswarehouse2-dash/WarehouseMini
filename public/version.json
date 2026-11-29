@@ -1,9 +1,9 @@
 {
-  "version": "v2.42.5",
-  "versionCode": 625,
+  "version": "v2.43.0",
+  "versionCode": 630,
   "buildDate": "29 November 2026",
-  "buildHash": "wms-261129-v625-1130",
-  "releaseTitle": "WMS v2.42.5 — Auto-Update Perubahan Resi & Kolom Tabel Kontekstual per Fase Tab",
+  "buildHash": "wms-261129-v630-1231",
+  "releaseTitle": "WMS v2.43.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan parser khusus import JNECorporated (tabel HTML 35 kolom export portal JNE, Order Id ke deskripsi, Tanggal Kiriman DD-MMM-YYYY, Kota Penerima, dan proteksi leading zero 0191)",
     "Mengisolasi logika parser JNEmember dan JNECorporated agar import JNEmember tetap aman",

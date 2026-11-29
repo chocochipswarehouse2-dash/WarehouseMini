@@ -72,6 +72,22 @@ Panduan wajib untuk **SEMUA agen coding** yang menyentuh modul Fulfilment Pesana
    - Tersedia filter `Batas Kirim` (`OVERDUE`, `URGENT_6H`, `TODAY`, `TOMORROW`, `GT_24H`) bersama filter Ekspedisi, Batch, Status Picking, & Tgl Proses.
    - Timer `1 detik` pada tab aktif untuk menampilkan detik (`Sisa 02j 14m 08d`) saat sisa waktu `< 6 jam`.
 3. **Egress & Skalabilitas Arsip**:
-   - `fetchOnlineOrders` memisahkan query aktif vs arsip (1000 aktif + 200 arsip terbaru + count probes) & menjaga watermark gate dengan total DB count (`wm.totalCount`).
-   - Tab `Selesai`, `Batal`, & `Pengembalian` menggunakan paginasi server `fetchOnlineArchivePage` (`50` baris/halaman + filter tanggal/search/Tgl Proses).
-   - Semua kode modul Shopee wajib menggunakan terminologi Indonesia natural (`.agents/skills/wms-antislop-copy/SKILL.md`).
+   - `fetchOnlineOrders` memisahkan query aktif vs arsip (1000 aktif + 200 arsip terbaru + count probes) yang wajib terfilter per `marketplace` (`marketplace=eq.${mp}`), serta menjaga watermark gate dengan total DB count (`wm.totalCount`) per marketplace.
+   - Tab `Selesai`, `Batal`, & `Pengembalian` menggunakan paginasi server `fetchOnlineArchivePage` (`50` baris/halaman + filter tanggal/search/Tgl Proses) per `marketplace`.
+   - Semua kode modul Shopee & TikTok wajib menggunakan terminologi Indonesia natural (`.agents/skills/wms-antislop-copy/SKILL.md`).
+
+---
+
+## 5. Isolasi Multi-Marketplace & Parser TikTok / Tokopedia (`TikTokTab.tsx`)
+
+1. **Pemisahan Tab & Nol Regresi Shopee**:
+   - Modul TikTok & Tokopedia berdiri terpisah di `src/components/PesananSaya/TikTokTab.tsx` (`marketplace = 'tiktok'`) dan `ShopeeTab.tsx` (`marketplace = 'shopee'`) tidak boleh terganggu saat mengubah parser/tampilan TikTok.
+   - Cache in-memory (`ordersMemoryCacheMap`, `jobsMemoryCacheMap`), in-flight promises, kunci IndexedDB (`getIdbOrdersKey(mp)` / `getIdbJobsKey(mp)`), serta watermark & query Supabase B (`marketplace=eq.<mp>`) wajib terisolasi per `marketplace`.
+   - Prefix batch picking dibedakan: `SHP-...` untuk Shopee dan **`TTK-...`** untuk TikTok & Tokopedia (`buildPlannedCourierBlocks(..., 'tiktok')`).
+   - Modal bersama (`OnlineImportPreviewModal`, `OnlineImportHistoryModal`, `OnlineHandoverScanModal`, `OnlineProcessBatchModal`) menerima prop opsional `marketplace` / `marketplaceLabel` dengan default `'shopee'` / `'Shopee'`.
+2. **Invarian Parser CSV/Excel TikTok & Tokopedia (`parseTikTokArrayBuffer` / `parseTikTokWorkbook`)**:
+   - **UTF-8 BOM, Trailing Tab (`\t`) & 18-Digit `Order ID`**: File CSV TikTok memakai UTF-8 BOM (`\uFEFF`) dan trailing `\t` pada `Order ID`, `SKU ID`, `Tracking ID`, dan kolom tanggal. Wajib membaca CSV dengan `TextDecoder('utf-8')`, hapus `\uFEFF`, dan `XLSX.read(text, { type: 'string', raw: true })` agar `Order ID` 18-digit (`587442289786652446`) tidak terkonversi jadi float & kehilangan digit terakhir.
+   - **Deteksi Mode Impor**: Karena file `Untuk Dikirim` dan `Semua pesanan` TikTok sama-sama memiliki 65 kolom (termasuk `Cancel Reason`), deteksi mode wajib didasarkan pada keberadaan status non-`Perlu dikirim` (`sawNonPerluDikirimAuditStatus`), bukan keberadaan header kolom batal.
+   - **Retur pada Status `Selesai`**: TikTok sering menandai pengembalian dengan `Order Status = 'Selesai'` dan `Cancelation/Return Type = 'Return/Refund'`. `normalizeTikTokStatus` wajib mengecek `Cancelation/Return Type` terlebih dahulu agar retur selalu masuk `Pengembalian` (`returned`), tidak bocor ke `Selesai`.
+   - **Channel `TikTok` vs `Tokopedia`**: `Purchase Channel` dipetakan ke `order_source` (`'tokopedia'` vs `'tiktok_app'`) untuk badge & filter channel di `TikTokTab.tsx`, sedangkan `id` tetap `${marketplace}_${order_no}` (`tiktok_<Order ID>`).
+   - **Kolom `Batas Kirim`**: Ekspor CSV TikTok tidak menyediakan kolom deadline pengiriman, sehingga jika `ship_by_deadline` kosong, kolom ketiga tabel menampilkan `Waktu Bayar` / `Waktu Order` tanpa mengarang tenggat palsu.

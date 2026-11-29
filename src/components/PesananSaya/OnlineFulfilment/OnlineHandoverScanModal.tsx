@@ -6,6 +6,7 @@ import { playSuccessBeep, playErrorBeep } from '../../../services/audio';
 interface OnlineHandoverScanModalProps {
   allOrders: OnlineOrder[];
   saving: boolean;
+  marketplaceLabel?: string;
   onClose: () => void;
   onConfirmHandover: (scannedOrders: OnlineOrder[]) => Promise<void>;
 }
@@ -13,6 +14,7 @@ interface OnlineHandoverScanModalProps {
 export const OnlineHandoverScanModal: React.FC<OnlineHandoverScanModalProps> = ({
   allOrders,
   saving,
+  marketplaceLabel = 'Shopee',
   onClose,
   onConfirmHandover,
 }) => {
@@ -67,7 +69,7 @@ export const OnlineHandoverScanModal: React.FC<OnlineHandoverScanModalProps> = (
 
     if (!match) {
       playErrorBeep();
-      setFeedback({ type: 'err', msg: `Barcode "${raw}" tidak ditemukan pada daftar pesanan Shopee.` });
+      setFeedback({ type: 'err', msg: `Barcode "${raw}" tidak ditemukan pada daftar pesanan ${marketplaceLabel}.` });
       return;
     }
 
