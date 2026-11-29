@@ -470,85 +470,85 @@ export const INITIAL_STORE_FAQS: StoreFaqItem[] = [
     id: 'faq-two-step-print-diproses',
     category: 'manual_shipment',
     is_pinned: true,
-    question: 'Kapan pesanan Manual Shipment / Alter berpindah dari tab "Pesanan Baru" ke "Sedang Diproses", dan bagaimana cara menggunakan fitur bantu Picking WA Grup (Fonnte) atau cetak massal?',
-    answer: 'Pesanan hanya berpindah dari tab "Pesanan Baru" ke "Sedang Diproses" setelah Admin Gudang menyelesaikan 2 tahapan cetak: (1) Cetak Picking List (A4) DAN (2) Cetak Label Paket (A6). Fitur "Picking WA Grup (Fonnte)" merupakan fitur pembantu khusus Admin/Superadmin yang mengirimkan HANYA item fulfillment Marketplace / Gudang beserta lokasi raknya ke grup WA tim picker (item fulfillment Store dikoordinasikan lewat Live Chat WMS), dan tidak menggantikan syarat cetak Picking A4 & Label A6.',
+    question: 'Bagaimana mekanisme penguncian No. Urut Pesanan (#1, #2, ...), perpindahan dari tab "Baru" ke "Diproses", serta pencetakan Lembar Ceklis Admin A4 dan SJ Picking ber-QR #OUT pada Manual Shipment?',
+    answer: 'Pesanan di tab "Baru" menampilkan estimasi No. Urut Harian (#1, #2, ...) dan berpindah ke tab "Diproses" saat Admin Gudang memproses batch melalui tombol "Proses Batch, Ceklis & Kirim Picking" (atau setelah Cetak Picking List & Label Paket A6). Proses Batch mengunci #No. Urut Harian resmi (#1..#N) beserta kode Batch (MS-YYMMDD-Bxx-...), menyediakan "Lembar Ceklis Admin A4" (memuat seluruh item Gudang + item Store + catatan Alterasi), serta mengirim item fulfillment Gudang/Marketplace ke Tugas Picking dengan 3 pilihan metode: (1) App Tugas Picking (default paperless), (2) Grup WA + App Tugas Picking, atau (3) Print SJ Picking A4 ber-QR #OUT + App Tugas Picking.',
     target_audience: 'all',
 
     // PERSPEKTIF ADMIN GUDANG
-    answer_admin: 'Sebagai Admin Gudang / Superadmin, syarat memindahkan pesanan dari tab "Pesanan Baru" ke "Sedang Diproses" tetap wajib menyelesaikan 2 tahapan cetak fisik: (1) Klik "Cetak Picking List (A4)" (lembar ceklis pengambilan barang), dan (2) Klik "Cetak Label Paket (A6)". Selain itu, tersedia tombol pembantu khusus Admin "📲 Picking WA Grup (Fonnte)" yang secara khusus memfilter dan mengirim item fulfillment Marketplace / Gudang beserta lokasi raknya langsung ke Grup WhatsApp tim picker gudang.',
+    answer_admin: 'Sebagai Admin Gudang / Superadmin, alur pemrosesan Manual Shipment kini seragam dengan Marketplace Fulfilment. Di tab "Baru", centang pesanan (atau langsung klik "Proses Batch, Ceklis & Kirim Picking") untuk membuka modal Proses Batch. Di Langkah 1 Anda dapat mencetak "Lembar Ceklis Admin A4" (berurutan #1..#N mencakup item Gudang, item Store, dan instruksi Alterasi). Di Langkah 2 Anda memilih metode pengiriman Tugas Picking ke tim gudang (khusus item fulfillment Gudang/Marketplace): "App Tugas Picking" (default paperless), "Grup WA + App", atau "Print SJ + App" (opsional cetak fisik SJ Picking A4 lengkap dengan QR Code #OUT [invoice_picking]). Tersedia juga tombol "Cetak Ulang Ceklis" dan "Cetak Ulang SJ Picking" multi-batch di tab Diproses / Selesai / Semua.',
     action_steps_admin: [
-      { step: 1, title: 'Cek Indikator Status Cetak (2 Tahap Wajib)', desc: 'Setiap pesanan menampilkan status "Picking List (A4)" dan "Cetak Label (A6)". Keduanya wajib dicetak agar pesanan berpindah ke tab "Sedang Diproses".' },
-      { step: 2, title: 'Fitur Pembantu: Kirim Picking Marketplace ke WA Grup', desc: 'Gunakan tombol "📲 Picking WA Grup (Fonnte)" sebagai fitur pembantu untuk mengirim rincian SKU, Qty, dan Lokasi Rak Gudang (khusus item Marketplace / Gudang; item Store otomatis ditangani via Live Chat WMS).' },
-      { step: 3, title: 'Cetak Picking List (A4) & Label Paket (A6) Massal', desc: 'Gunakan bar "Filter Cepat Cetak" (Belum Cetak Picking / Belum Cetak Label) lalu klik "⚡ Cetak Picking Massal" dan "⚡ Cetak Label Massal".' },
-      { step: 4, title: 'Otomatis Pindah ke "Sedang Diproses"', desc: 'Begitu kedua dokumen (Picking List A4 ✓ dan Label Paket A6 ✓) selesai dicetak, status pesanan otomatis berubah menjadi "Diproses" dan berpindah ke tab "Sedang Diproses".' }
+      { step: 1, title: 'Pilih Pesanan di Tab "Baru" & Klik Proses Batch', desc: 'Pada tab "Baru", setiap pesanan menampilkan estimasi #No. Urut Harian (#1, #2, ...). Klik tombol "Proses Batch, Ceklis & Kirim Picking" untuk mengunci nomor urut resmi dan kode Batch (MS-...).' },
+      { step: 2, title: 'Langkah 1: Cetak Lembar Ceklis Admin A4', desc: 'Di dalam modal Proses Batch, klik "Cetak Lembar Ceklis A4" per grup kurir atau "Cetak Semua Ceklis A4". Dokumen ini memuat seluruh produk pesanan (Gudang & Store) untuk verifikasi QC/Packing.' },
+      { step: 3, title: 'Langkah 2: Kirim Tugas Picking (Paperless / WA / Print SJ QR #OUT)', desc: 'Pilih metode distribusi picking item Gudang/Marketplace: "App Tugas Picking" (default tanpa kertas), "Grup WA + App Tugas Picking", atau "Print SJ + App Tugas Picking" (cetak SJ Picking A4 ber-QR #OUT).' },
+      { step: 4, title: 'Cetak Label Paket A6 & Cetak Ulang Multi-Batch', desc: 'Cetak Label Paket A6 (100x150mm) untuk ditempel di paket. Jika perlu mencetak ulang dokumen batch sebelumnya, gunakan tombol "Cetak Ulang Ceklis" atau "Cetak Ulang SJ Picking".' }
     ],
     button_badges_admin: [
-      { label: '⚡ Cetak Picking Massal', color: 'indigo', icon: 'FileText' },
-      { label: '⚡ Cetak Label Massal', color: 'amber', icon: 'Printer' },
-      { label: '📲 Picking WA Grup (Marketplace)', color: 'emerald', icon: 'Send' },
-      { label: 'Label OK', color: 'emerald', icon: 'CheckCircle2' }
+      { label: 'Proses Batch, Ceklis & Kirim Picking', color: 'indigo', icon: 'Layers' },
+      { label: 'Cetak Lembar Ceklis A4', color: 'indigo', icon: 'Printer' },
+      { label: 'Print SJ + App Tugas Picking (QR #OUT)', color: 'emerald', icon: 'QrCode' },
+      { label: 'Cetak Ulang Ceklis / SJ Picking', color: 'slate', icon: 'FileText' }
     ],
-    admin_notes: '💡 Fitur "📲 Picking WA Grup (Fonnte)" hanya tampil di akun Admin/Superadmin dan otomatis memfilter hanya item Marketplace/Gudang agar tim picker tidak bingung dengan item Store.',
+    admin_notes: '💡 Hanya item dengan fulfillment Gudang / Marketplace yang masuk ke Tugas Picking & SJ Picking A4 ber-QR #OUT. Item dari Store tetap tampil di tabel dan Lembar Ceklis Admin A4 sebagai panduan penerimaan barang toko di WH.',
 
     // PERSPEKTIF TIM STORE / OUTLET
-    answer_store: 'Tim Store dapat memantau progres penyiapan pesanan di Gudang Pusat melalui indikator badge pada kartu/tabel pesanan. Pesanan yang baru Anda submit akan berada di tab "Pesanan Baru" sampai Admin Gudang menyelesaikan kedua tahapan cetak internal gudang: Cetak Picking List (A4) dan Cetak Label Paket (A6). Tim Store hanya perlu mencetak "SJ Struk Rangkap 2" apabila mengirimkan fisik barang dari toko ke gudang.',
+    answer_store: 'Tim Store dapat memantau progres penyiapan pesanan di Gudang Pusat melalui nomor urut harian (#1, #2, ...), kode Batch (MS-...), dan indikator status pada tabel/kartu pesanan. Pesanan yang baru Anda submit berada di tab "Baru" dan otomatis berpindah ke tab "Diproses" setelah Admin Gudang memproses batch picking atau mencetak dokumen gudang. Tim Store cukup mencetak "SJ Struk Rangkap 2" dan klik "Kirim ke Gudang" apabila mengirimkan fisik barang dari toko ke gudang.',
     action_steps_store: [
-      { step: 1, title: 'Pantau Indikator di Pesanan', desc: 'Pada tab Rekap Pesanan Toko, Anda dapat melihat progres status pesanan Anda (view-only untuk Store).' },
-      { step: 2, title: 'Pindah ke "Sedang Diproses" Setelah 2 Tahap Cetak Gudang', desc: 'Setelah Admin Gudang mencetak Picking List (A4) dan Label Paket (A6), pesanan Anda akan otomatis berpindah ke tab "Sedang Diproses".' },
-      { step: 3, title: 'Cetak SJ Struk (Khusus Kirim Barang Toko ke WH)', desc: 'Jika pesanan menggunakan stok fisik dari toko Anda, klik tombol "SJ Struk" / "Kirim" untuk mencetak struk tanda terima pengantaran ke gudang.' }
+      { step: 1, title: 'Pantau #No. Urut & Status Pesanan (View-Only)', desc: 'Pada tab Rekap Pesanan, Anda dapat melihat #No. Urut Harian, status tahapan (Baru / Diproses / Selesai), serta progres penerimaan barang toko di Gudang.' },
+      { step: 2, title: 'Otomatis Pindah ke Tab "Diproses"', desc: 'Saat Admin Gudang memproses batch pesanan Anda ke antrean picking gudang, status pesanan otomatis berpindah ke tab "Diproses".' },
+      { step: 3, title: 'Cetak SJ Struk & Konfirmasi Kirim ke Gudang (Khusus Barang Toko)', desc: 'Jika pesanan menggunakan stok fisik dari toko Anda, cetak "SJ Struk" untuk pengantaran ke gudang dan klik "Kirim ke Gudang" saat barang dikirim.' }
     ],
     button_badges_store: [
-      { label: 'Belum Label (View Only)', color: 'slate', icon: 'Clock' },
-      { label: 'Label OK', color: 'emerald', icon: 'CheckCircle2' },
+      { label: '#No. Urut Harian (View Only)', color: 'indigo', icon: 'Hash' },
+      { label: 'Diproses Gudang', color: 'blue', icon: 'Clock' },
       { label: 'SJ Struk (Khusus Store)', color: 'amber', icon: 'Printer' }
     ],
-    store_notes: 'ℹ️ Jika pesanan masih berada di tab "Pesanan Baru" meskipun sudah terlihat "Picking OK", artinya Admin Gudang sedang menyiapkan barang dan segera mencetak Label Paket A6-nya.',
+    store_notes: 'ℹ️ Tombol pemrosesan batch, cetak ceklis admin, dan SJ picking gudang dikelola khusus oleh Admin Gudang. Tim Store hanya perlu fokus pada pengiriman fisik barang toko (jika ada) dan pemantauan resi.',
 
-    keywords: ['belum cetak label', 'cetak label massal', 'picking list', 'picking wa grup', 'fonnte', 'lembar ceklis', 'pesanan baru', 'sedang diproses', '2 klik', 'indikator label', 'filter label'],
-    view_count: 135
+    keywords: ['proses batch', 'no urut', 'daily seq', 'lembar ceklis a4', 'sj picking', 'qr out', 'tugas picking', 'cetak ulang ceklis', 'cetak ulang sj', 'belum cetak label', 'cetak label massal', 'picking list', 'picking wa grup', 'fonnte', 'pesanan baru', 'sedang diproses'],
+    view_count: 155
   },
 
   {
     id: 'faq-custom-sort-rekap-pesanan',
     category: 'manual_shipment',
     is_pinned: true,
-    question: 'Bagaimana cara mengubah opsi tampilan (Tabel & Kartu), menggunakan menu Aksi, dan mengurutkan daftar pesanan di Rekap Manual Shipment & Alter?',
-    answer: 'Di pojok kanan atas Rekap Pesanan tersedia 2 opsi tampilan yang rapi di desktop maupun HP: "Tabel" (tabel terstruktur di desktop & daftar ringkas pas layar di HP) dan "Kartu" (kartu aplikasi yang bersih). Setiap pesanan dilengkapi 1 tombol aksi utama sesuai tahap serta tombol "Aksi (⋯)" yang mengelompokkan seluruh menu cetak, resi, komunikasi, dan pengelolaan dengan rapi.',
+    question: 'Bagaimana cara menggunakan tampilan Tabel 12-Kolom gaya Marketplace, Filter Opsi Pengiriman, dan menu Aksi di Rekap Manual Shipment & Alter?',
+    answer: 'Rekap Manual Shipment kini menggunakan tata letak Tabel 12-Kolom dan panel Filter seragam dengan Marketplace Fulfilment (lengkap dengan pill Opsi Pengiriman: Semua, Instan, Same Day, JNE, Kirim Store, Lainnya, serta filter Store, Resi, SJ DealPOS, Tgl Proses, dan Batch). Di pojok kanan atas tersedia 2 opsi tampilan: "Tabel" (tabel 12-kolom per baris SKU di desktop & daftar ringkas pas layar di HP) dan "Kartu".',
     target_audience: 'all',
 
     // PERSPEKTIF ADMIN GUDANG
-    answer_admin: 'Sebagai Admin Gudang / CS, Anda dapat beralih cepat antara tampilan "Tabel" (default desktop) dan "Kartu" (default HP) di pojok kanan atas Rekap Pesanan. Untuk pesanan yang menunggu barang dari Store, tombol utama otomatis menampilkan "Reminder Store" (kirim chat pengingat ber-tombol konfirmasi ke Live Chat Store) atau "Terima WH" (jika Store sudah kirim). Seluruh aksi lainnya (Cetak Picking, Label A6, Picking WA Grup, SJ DealPOS, Input Resi, Jadwal Store, Chat Toko, Edit, Batalkan) tersusun rapi dalam 1 menu "⋯".',
+    answer_admin: 'Sebagai Admin Gudang / CS, tampilan Tabel Desktop menampilkan 12 kolom terstruktur ala Marketplace: (1) No & #Urut Harian sticky kiri, (2) No. Pesanan, Store & Batch, (3) Opsi Pengiriman, (4) Waktu & Target Alterasi, (5) Status, Live Picking, Resi & SJ DealPOS, (6) Nama Cust, (7) No HP, (8) SKU & status picking per item, (9) Nama Produk (Master Produk), badge Alterasi & tombol Sold Out, (10) Qty, (11) Lokasi Rak Gudang live atau status Terima WH Store, serta (12) Aksi (1 tombol utama kontekstual + menu "⋯"). Panel Filter mendukung filter cepat Opsi Pengiriman, Store, Resi, SJ DealPOS, Tgl Proses (#Urut), dan Batch.',
     action_steps_admin: [
-      { step: 1, title: 'Pilih Mode Tampilan [Tabel] atau [Kartu]', desc: 'Klik switcher "Tabel | Kartu" di pojok kanan atas Rekap Pesanan. Menu utilitas (Export CSV, Muat Ulang Penuh, Slide SOP) tersimpan rapi di tombol titik tiga (⋯) di sebelahnya.' },
-      { step: 2, title: 'Gunakan Tombol Aksi Utama & Menu [⋯] per Pesanan', desc: 'Klik tombol aksi utama sesuai tahap (misal Reminder Store, Terima WH, Cetak Picking, Label A6, atau Input Resi), atau klik tombol "⋯" (Aksi) untuk membuka semua opsi.' },
-      { step: 3, title: 'Urutkan Antrean via Dropdown Urutkan atau Header Tabel', desc: 'Pilih urutan (Terlama/FIFO, Store A-Z, Kurir A-Z, Belum Cetak Dulu, atau Target Alter Terdekat) melalui dropdown di samping kolom pencarian, atau klik judul kolom pada mode Tabel.' },
-      { step: 4, title: 'Klik [Reset] untuk Kembali ke Default', desc: 'Klik tombol "Reset" saat filter aktif untuk mengembalikan daftar ke urutan default (Terbaru).' }
+      { step: 1, title: 'Pilih Tab Status (Baru / Diproses / Selesai / Batal / Semua)', desc: 'Gunakan 5 pill tab tahapan di bagian atas untuk memantau antrean pesanan baru maupun batch yang sedang diproses.' },
+      { step: 2, title: 'Gunakan Panel Filter Gaya Marketplace', desc: 'Klik tombol "Filter" untuk menyaring berdasarkan pill Opsi Pengiriman (Instan / Same Day / JNE / Kirim Store / Lainnya), Store Pengirim, Status Resi, SJ DealPOS, Tgl Proses, Kode Batch, atau Status Stok.' },
+      { step: 3, title: 'Pantau Lokasi Rak Live & Status Picking di Tabel 12-Kolom', desc: 'Setiap baris SKU menampilkan lokasi rak gudang live (mis. A001 [5]) atau tombol "Terima WH" untuk item Store, beserta badge progres Tugas Picking secara realtime.' },
+      { step: 4, title: 'Gunakan Tombol Aksi Utama & Menu [⋯]', desc: 'Klik tombol aksi utama di kolom kanan (Reminder Store, Terima WH, Proses Batch, Label A6, atau Input Resi), atau klik "⋯" untuk membuka seluruh opsi cetak dan pengelolaan.' }
     ],
     button_badges_admin: [
       { label: 'Tabel | Kartu', color: 'indigo', icon: 'Table' },
+      { label: 'Filter (Kurir / Batch / Tgl Proses)', color: 'blue', icon: 'Filter' },
       { label: 'Aksi (⋯)', color: 'slate', icon: 'MoreHorizontal' },
-      { label: 'Filter', color: 'blue', icon: 'Filter' },
       { label: 'Reset', color: 'rose', icon: 'RefreshCw' }
     ],
-    admin_notes: '💡 Urutan yang Anda pilih otomatis berlaku saat Export CSV (di menu ⋯ header) maupun Cetak Massal.',
+    admin_notes: '💡 Pesanan dengan lebih dari 2 SKU otomatis diringkas rapi dan dapat dibuka langsung di dalam tabel dengan klik tombol "+N produk lainnya".',
 
     // PERSPEKTIF TIM STORE / OUTLET
-    answer_store: 'Tim Store dapat memilih tampilan "Kartu" (nyaman di HP seperti aplikasi seluler) atau "Tabel" (daftar ringkas pas layar HP tanpa geser kiri-kanan) di pojok kanan atas Rekap Pesanan. Ketuk baris/nama customer untuk melihat detail lengkap, gunakan tombol utama (seperti "Kirim ke Gudang" atau "WA Customer"), atau ketuk tombol "Aksi (⋯)" untuk cetak SJ Struk, Chat Gudang, atau mengajukan pembatalan ke Admin.',
+    answer_store: 'Tim Store dapat memilih tampilan "Kartu" (nyaman di HP) atau "Tabel" (tabel 12-kolom di komputer & daftar ringkas pas layar di HP tanpa geser kiri-kanan) di pojok kanan atas Rekap Pesanan. Gunakan tombol Filter untuk menyaring pesanan berdasarkan Opsi Pengiriman (Instan, Same Day, JNE, Kirim Store), status Resi, atau tanggal pesanan, serta ketuk tombol utama ("Kirim ke Gudang" / "WA Customer") atau tombol "Aksi (⋯)" untuk cetak SJ Struk, Chat Gudang, atau mengajukan pembatalan ke Admin.',
     action_steps_store: [
-      { step: 1, title: 'Buka Tab Rekap Pesanan', desc: 'Masuk ke menu Pesanan Saya ➔ Store ➔ klik tab "Rekap Pesanan".' },
+      { step: 1, title: 'Buka Tab Rekap Pesanan & Pilih Tab Status', desc: 'Masuk ke menu Pesanan Saya ➔ Store ➔ pilih tab status (Baru, Diproses, Selesai, Batal, atau Semua).' },
       { step: 2, title: 'Pilih Mode [Kartu] atau [Tabel]', desc: 'Gunakan tombol "Tabel | Kartu" di pojok kanan atas sesuai kenyamanan layar HP atau komputer Anda.' },
-      { step: 3, title: 'Gunakan Tombol Utama & Menu [Aksi ⋯]', desc: 'Ketuk tombol aksi utama pada kartu/baris pesanan, atau ketuk ikon "⋯" (Aksi) untuk membuka menu cetak SJ Struk, Chat Gudang, Notif Store, atau Ajukan Pembatalan ke Admin.' },
-      { step: 4, title: 'Cari & Urutkan Pesanan', desc: 'Gunakan kolom pencarian, dropdown Urutkan, atau tombol Filter untuk menemukan pesanan tertentu dengan cepat.' }
+      { step: 3, title: 'Saring dengan Filter Opsi Pengiriman & Pencarian', desc: 'Buka panel "Filter" untuk menyaring cepat pesanan Instan, Same Day, JNE, atau Kirim Store, maupun mencari berdasarkan nama customer, SKU, dan nomor resi.' },
+      { step: 4, title: 'Gunakan Tombol Utama & Menu [Aksi ⋯]', desc: 'Ketuk tombol aksi utama pada baris/kartu pesanan, atau ketuk ikon "⋯" untuk cetak SJ Struk, Chat Gudang, atau Ajukan Pembatalan ke Admin.' }
     ],
     button_badges_store: [
       { label: 'Tabel | Kartu', color: 'indigo', icon: 'LayoutGrid' },
-      { label: 'Aksi (⋯)', color: 'slate', icon: 'MoreHorizontal' },
-      { label: 'Filter', color: 'blue', icon: 'Filter' }
+      { label: 'Filter', color: 'blue', icon: 'Filter' },
+      { label: 'Aksi (⋯)', color: 'slate', icon: 'MoreHorizontal' }
     ],
-    store_notes: 'ℹ️ Di tampilan HP, mode Tabel dirancang pas lebar layar tanpa geser samping — cukup ketuk baris pesanan untuk membuka detail lengkap.',
+    store_notes: 'ℹ️ Di tampilan HP, mode Tabel tetap dirancang pas lebar layar tanpa geser samping — cukup ketuk baris pesanan untuk membuka detail lengkap.',
 
-    keywords: ['sort', 'urutkan', 'sorting', 'terlama', 'terbaru', 'fifo', 'urut toko', 'per toko', 'urut customer', 'urut kurir', 'rekap pesanan', 'rekap retur', 'tabel', 'kartu', 'aksi'],
-    view_count: 95
+    keywords: ['sort', 'urutkan', 'sorting', 'terlama', 'terbaru', 'fifo', 'urut toko', 'per toko', 'urut customer', 'urut kurir', 'rekap pesanan', 'rekap retur', 'tabel', 'kartu', 'aksi', '12 kolom', 'filter kurir', 'batch'],
+    view_count: 115
   },
 
   {

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowUpDown,
   Ban,
@@ -9,26 +9,62 @@ import {
   Clock,
   Copy,
   Eye,
-  FileCheck,
   FileText,
   MessageCircle,
   MoreHorizontal,
   Package,
   PackageCheck,
   Printer,
-  RotateCcw,
   Scissors,
   Store,
   Truck,
   AlertOctagon,
   BellRing,
   Loader2,
+  MapPin,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
-import { ManualShipmentItem, ManualShipmentOrder, ProductItem } from '../../types';
-import { OutletItem, getValidPersonPicName } from '../../services/gasManualShipment';
+import { ManualShipmentItem, ManualShipmentOrder, ManualCourierGroup, ProductItem } from '../../types';
+import {
+  OutletContactInfo,
+  getValidPersonPicName,
+  MANUAL_COURIER_GROUP_LABELS,
+  classifyManualCourierGroup,
+  ManualSkuAvailabilityInfo,
+  ManualPickingProgressResult,
+  isMarketplaceFulfillmentItem,
+} from '../../services/gasManualShipment';
 import { hasRealAlterItems, hasValidArData, isRealAlterItem } from '../../utils/alterationUtils';
 import { lookupProductBySku } from '../../utils/productLookup';
 import { isCorruptedColorCodeSize } from '../../utils/sortUtils';
+
+const COURIER_BADGE_CLASSES: Record<ManualCourierGroup, string> = {
+  INSTAN:
+    'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
+  SAMEDAY:
+    'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
+  JNE: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800',
+  STORE:
+    'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800',
+  LAINNYA:
+    'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+};
+
+const COURIER_LEFT_BORDER_CLASSES: Record<ManualCourierGroup, string> = {
+  INSTAN: 'border-l-4 border-l-rose-500',
+  SAMEDAY: 'border-l-4 border-l-amber-500',
+  JNE: 'border-l-4 border-l-sky-500',
+  STORE: 'border-l-4 border-l-purple-500',
+  LAINNYA: 'border-l-4 border-l-slate-400',
+};
+
+function formatShortSeqDate(ymd?: string): string {
+  if (!ymd || ymd.length < 10) return '';
+  const parts = ymd.slice(0, 10).split('-');
+  if (parts.length !== 3) return ymd;
+  return `${parts[2]}/${parts[1]}`;
+}
 
 export interface RekapOrderViewsProps {
   viewMode: 'table' | 'card';
@@ -49,11 +85,15 @@ export interface RekapOrderViewsProps {
   onToggleSelectOrder: (key: string) => void;
   getOrderKey: (o: ManualShipmentOrder) => string;
   productCatalog: ProductItem[];
-  outlets: OutletItem[];
+  outlets: Array<{ id?: string; nama: string; kode?: string; no_wa?: string }>;
   copiedSj: string | null;
   copiedResi: string | null;
   onCopySj: (sj: string) => void;
   onCopyResi: (orderNo: string, resi: string) => void;
+  // Batch sequence & live stock/picking maps
+  seqEstimateMap: Map<string, number>;
+  stockMap: Map<string, ManualSkuAvailabilityInfo>;
+  pickingProgress: ManualPickingProgressResult;
   // Predicates & metadata helpers
   getOrderStatusBadgeInfo: (o: ManualShipmentOrder) => { label: string; badgeClass: string };
   isOrderIncomingFulfillment: (o: ManualShipmentOrder) => boolean;
@@ -73,6 +113,8 @@ export interface RekapOrderViewsProps {
   onKirimKeGudang: (o: ManualShipmentOrder) => void;
   onReceiveAllStoreItems?: (o: ManualShipmentOrder) => void;
   onSendStoreReminder?: (o: ManualShipmentOrder) => void;
+  onProcessSingleOrderBatch?: (o: ManualShipmentOrder) => void;
+  onProcessSingleOrder?: (o: ManualShipmentOrder) => void;
   onPrintLabel: (o: ManualShipmentOrder) => void;
   onPrintPicking: (o: ManualShipmentOrder) => void;
   onPrintSjStruk: (o: ManualShipmentOrder) => void;
@@ -118,6 +160,9 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   copiedResi,
   onCopySj,
   onCopyResi,
+  seqEstimateMap,
+  stockMap,
+  pickingProgress,
   getOrderStatusBadgeInfo,
   isOrderIncomingFulfillment,
   isStoreFulfilledItem,
@@ -135,6 +180,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   onKirimKeGudang,
   onReceiveAllStoreItems,
   onSendStoreReminder,
+  onProcessSingleOrderBatch,
   onPrintLabel,
   onPrintPicking,
   onPrintSjStruk,
@@ -146,6 +192,18 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   onMarkItemSold,
   onRestoreSoldItem,
 }) => {
+  const [expandedOrderKeys, setExpandedOrderKeys] = useState<Set<string>>(new Set());
+
+  const toggleExpandItems = (key: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setExpandedOrderKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
   const resolveItemDisplay = (it: ManualShipmentItem) => {
     const cleanSku = String(it.sku || '').trim().toUpperCase();
     const master = cleanSku ? lookupProductBySku(cleanSku, productCatalog, it.nama_produk, it.size) : null;
@@ -175,12 +233,13 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
     return { mktItems, sjList, missingCount };
   };
 
-  // Single clear contextual primary CTA per order — eliminates scattered buttons!
+  // Single clear contextual primary CTA per order
   const getPrimaryAction = (order: ManualShipmentOrder): PrimaryActionMeta => {
     const orderKey = getOrderKey(order);
     const isSendingReminder = sendingReminderOrderKey === orderKey;
     const hasPendingStore = Boolean(hasPendingStoreFulfillment?.(order));
     const sentToWh = isOrderSentToWarehouse(order);
+    const hasBatchOrPicking = Boolean(order.batch_id || order.daily_seq_no || order.is_picking_printed);
 
     if (order.status !== 'batal') {
       // STRICT ROLE: "Kirim ke Gudang" HANYA untuk Store (bukan Admin)
@@ -220,13 +279,14 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
         }
       }
       if (!isStoreUser) {
-        if (!order.is_picking_printed) {
+        if (!hasBatchOrPicking) {
           return {
-            label: 'Cetak Picking',
-            shortLabel: 'Picking',
+            label: 'Proses Batch',
+            shortLabel: 'Proses Batch',
             icon: <FileText className="w-3.5 h-3.5 shrink-0" />,
             variant: 'primary',
-            onClick: () => onPrintPicking(order),
+            onClick: () =>
+              onProcessSingleOrderBatch ? onProcessSingleOrderBatch(order) : onPrintPicking(order),
           };
         }
         if (!order.is_label_printed) {
@@ -241,7 +301,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
         if (userIsAdmin && !order.no_resi && !isKirimKeStore(order)) {
           return {
             label: 'Input Resi',
-            shortLabel: 'Resi',
+            shortLabel: 'Input Resi',
             icon: <Truck className="w-3.5 h-3.5 shrink-0" />,
             variant: 'primary',
             onClick: () => onInputResi(order),
@@ -295,6 +355,40 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
     return 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700';
   };
 
+  const renderOrderPickingBadge = (order: ManualShipmentOrder) => {
+    if (order.status === 'batal') return null;
+    const key = String(order.no_pesanan || order.id || '').trim();
+    const prog = pickingProgress.orderStatusMap.get(key);
+    if (!prog || prog.status === 'store_only' || prog.status === 'untracked') return null;
+
+    if (prog.status === 'picked') {
+      return (
+        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700 inline-block">
+          ✓ Picked Lengkap
+        </span>
+      );
+    }
+    if (prog.status === 'short') {
+      return (
+        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-600 text-white border border-rose-600 inline-block">
+          Short Pick (Kurang {prog.shortQty})
+        </span>
+      );
+    }
+    if (prog.status === 'picking') {
+      return (
+        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700 inline-block">
+          Dipick ({prog.pickedQty}/{prog.requiredQty})
+        </span>
+      );
+    }
+    return (
+      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 inline-block">
+        Picking: Menunggu
+      </span>
+    );
+  };
+
   const renderEmptyState = () => (
     <div className="px-4 py-12 text-center bg-white dark:bg-slate-900">
       <div className="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center mx-auto mb-3 text-slate-400">
@@ -336,7 +430,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   );
 
   // =========================================================================
-  // VIEW MODE 1: TABEL (Desktop Executive Table + Mobile Native Compact List)
+  // VIEW MODE 1: TABEL (12-Column Marketplace Style on Desktop + Mobile Compact)
   // =========================================================================
   if (viewMode === 'table') {
     if (filteredOrders.length === 0) {
@@ -347,7 +441,6 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
       <div className="bg-white dark:bg-slate-900">
         {/* MOBILE NATIVE COMPACT LIST-TABLE (< 768px) — ZERO HORIZONTAL SCROLL */}
         <div className="md:hidden divide-y divide-slate-200/80 dark:divide-slate-800">
-          {/* Sticky-style Mobile List Header */}
           {canAction && (
             <div className="px-2.5 py-2 bg-slate-50/90 dark:bg-slate-800/50 flex items-center justify-between text-[11px]">
               <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
@@ -376,6 +469,8 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
             const firstItemName = firstItem ? resolveItemDisplay(firstItem).effectiveName : '-';
             const extraItemsCount = Math.max(0, (order.items || []).length - 1);
             const hasAlter = hasRealAlterItems(order);
+            const seqNo = order.daily_seq_no || seqEstimateMap.get(key);
+            const courierGroup = classifyManualCourierGroup(order);
             const needKirimWh =
               isStoreUser &&
               order.status !== 'batal' &&
@@ -395,8 +490,8 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                 key={key}
                 onClick={() => onOpenDetail(order)}
                 className={`px-2.5 py-2.5 flex items-start gap-2 transition-colors active:bg-slate-100/80 dark:active:bg-slate-800/70 cursor-pointer ${
-                  isSelected ? 'bg-indigo-50/50 dark:bg-indigo-950/25' : ''
-                }`}
+                  COURIER_LEFT_BORDER_CLASSES[courierGroup]
+                } ${isSelected ? 'bg-indigo-50/50 dark:bg-indigo-950/25' : ''}`}
               >
                 {canAction && (
                   <div
@@ -413,11 +508,24 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                 )}
 
                 <div className="flex-1 min-w-0 space-y-1">
-                  {/* Line 1: Customer Name + Status */}
+                  {/* Line 1: Seq No + Customer Name + Status */}
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] font-bold text-slate-900 dark:text-white truncate">
-                      {order.nama_tujuan || '-'}
-                    </span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {seqNo && (
+                        <span
+                          className={`px-1.5 py-0.2 rounded font-mono text-[10px] font-extrabold shrink-0 ${
+                            order.daily_seq_no
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          #{seqNo}
+                        </span>
+                      )}
+                      <span className="text-[13px] font-bold text-slate-900 dark:text-white truncate">
+                        {order.nama_tujuan || '-'}
+                      </span>
+                    </div>
                     <span
                       className={`px-1.5 py-0.5 text-[9.5px] font-bold rounded-md border shrink-0 ${badgeInfo.badgeClass}`}
                     >
@@ -425,11 +533,19 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                     </span>
                   </div>
 
-                  {/* Line 2: Order ID · Store · Pcs · Kurir */}
+                  {/* Line 2: Order ID · Batch · Store · Pcs · Kurir */}
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 flex-wrap leading-tight">
                     <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
                       #{order.no_pesanan}
                     </span>
+                    {order.batch_id && (
+                      <>
+                        <span>·</span>
+                        <span className="font-mono text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
+                          {order.batch_id}
+                        </span>
+                      </>
+                    )}
                     <span>·</span>
                     <span className="truncate max-w-[115px] font-medium text-slate-700 dark:text-slate-300">
                       {order.nama_pengirim || '-'}
@@ -453,6 +569,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                       {extraItemsCount > 0 ? ` +${extraItemsCount} item` : ''}
                     </p>
                     <div className="flex items-center gap-1 shrink-0">
+                      {renderOrderPickingBadge(order)}
                       {hasAlter && (
                         <span className="text-[9.5px] font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 px-1.5 py-0.5 rounded">
                           Alter
@@ -487,7 +604,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                   </div>
                 </div>
 
-                {/* Right 44x44px Touch Action Trigger */}
+                {/* Right 40x40px Touch Action Trigger */}
                 <button
                   type="button"
                   onClick={(e) => {
@@ -504,27 +621,29 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
           })}
         </div>
 
-        {/* DESKTOP EXECUTIVE TABLE (>= 768px) — CLEAN 6-COLUMN PROPORTIONS */}
+        {/* DESKTOP 12-COLUMN MARKETPLACE-STYLE FLUID TABLE (>= 768px) */}
         <div className="hidden md:block w-full overflow-x-auto">
-          <table className="w-full min-w-[880px] text-left border-collapse lg:table-fixed">
+          <table className="w-full min-w-[1100px] lg:table-fixed text-left border-collapse">
             <thead>
-              <tr className="bg-slate-50/90 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                {canAction && (
-                  <th scope="col" className="py-3 px-3 w-10 text-center">
-                    <input
-                      type="checkbox"
-                      ref={(el) => {
-                        if (el) el.indeterminate = isSomeFilteredSelected;
-                      }}
-                      className="rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5 cursor-pointer"
-                      onChange={onToggleSelectAllFiltered}
-                      checked={isAllFilteredSelected}
-                      title={isAllFilteredSelected ? 'Batalkan semua pilihan' : 'Pilih semua'}
-                    />
-                  </th>
-                )}
+              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <th className="py-2.5 px-2 w-[5.5%] sticky left-0 z-10 bg-slate-50 dark:bg-slate-800 border-r border-slate-200/80 dark:border-slate-800">
+                  <div className="flex items-center gap-1.5">
+                    {canAction && (
+                      <input
+                        type="checkbox"
+                        ref={(el) => {
+                          if (el) el.indeterminate = isSomeFilteredSelected;
+                        }}
+                        checked={isAllFilteredSelected}
+                        onChange={onToggleSelectAllFiltered}
+                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                        title={isAllFilteredSelected ? 'Batalkan semua pilihan' : 'Pilih semua'}
+                      />
+                    )}
+                    <span>No</span>
+                  </div>
+                </th>
                 <th
-                  scope="col"
                   onClick={() =>
                     onChangeSortBy((prev) =>
                       prev === 'newest'
@@ -536,84 +655,84 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                         : 'newest'
                     )
                   }
-                  className="py-3 px-3 lg:w-[20%] cursor-pointer hover:text-indigo-600 dark:hover:text-indigo-400 select-none transition-colors"
+                  className="py-2.5 px-2 w-[10%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
                 >
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span>Pesanan &amp; Store</span>
-                    <ArrowUpDown
-                      className={`w-3 h-3 shrink-0 ${
-                        ['newest', 'oldest', 'store_asc', 'store_desc'].includes(sortBy)
-                          ? 'text-indigo-600 dark:text-indigo-400'
-                          : 'opacity-40'
-                      }`}
-                    />
+                  <div className="flex items-center gap-1">
+                    <span>No. Pesanan &amp; Store</span>
+                    <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
                   </div>
                 </th>
                 <th
-                  scope="col"
+                  onClick={() => onChangeSortBy((prev) => (prev === 'courier_asc' ? 'newest' : 'courier_asc'))}
+                  className="py-2.5 px-2 w-[8%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                >
+                  <div className="flex items-center gap-1">
+                    <span>Opsi Pengiriman</span>
+                    <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
+                  </div>
+                </th>
+                <th
                   onClick={() =>
-                    onChangeSortBy((prev) =>
-                      prev === 'customer_asc'
-                        ? 'customer_desc'
-                        : prev === 'customer_desc'
-                        ? 'courier_asc'
-                        : 'customer_asc'
-                    )
+                    onChangeSortBy((prev) => (prev === 'target_alter_asc' ? 'newest' : 'target_alter_asc'))
                   }
-                  className="py-3 px-3 lg:w-[17%] cursor-pointer hover:text-indigo-600 dark:hover:text-indigo-400 select-none transition-colors"
+                  className="py-2.5 px-2 w-[8.5%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
                 >
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span>Customer &amp; Kurir</span>
-                    <ArrowUpDown
-                      className={`w-3 h-3 shrink-0 ${
-                        ['customer_asc', 'customer_desc', 'courier_asc'].includes(sortBy)
-                          ? 'text-indigo-600 dark:text-indigo-400'
-                          : 'opacity-40'
-                      }`}
-                    />
+                  <div className="flex items-center gap-1">
+                    <span>Waktu &amp; Target</span>
+                    <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
                   </div>
                 </th>
                 <th
-                  scope="col"
-                  onClick={() => onChangeSortBy((prev) => (prev === 'qty_desc' ? 'qty_asc' : 'qty_desc'))}
-                  className="py-3 px-3 lg:w-[27%] cursor-pointer hover:text-indigo-600 dark:hover:text-indigo-400 select-none transition-colors"
-                >
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span>Produk</span>
-                    <ArrowUpDown
-                      className={`w-3 h-3 shrink-0 ${
-                        ['qty_desc', 'qty_asc'].includes(sortBy)
-                          ? 'text-indigo-600 dark:text-indigo-400'
-                          : 'opacity-40'
-                      }`}
-                    />
-                  </div>
-                </th>
-                <th
-                  scope="col"
                   onClick={() =>
                     onChangeSortBy((prev) => (prev === 'unprinted_first' ? 'newest' : 'unprinted_first'))
                   }
-                  className="py-3 px-3 lg:w-[20%] cursor-pointer hover:text-indigo-600 dark:hover:text-indigo-400 select-none transition-colors"
+                  className="py-2.5 px-2 w-[11.5%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
                 >
-                  <div className="flex items-center gap-1 whitespace-nowrap">
-                    <span>Dokumen &amp; Resi</span>
-                    <ArrowUpDown
-                      className={`w-3 h-3 shrink-0 ${
-                        sortBy === 'unprinted_first' ? 'text-indigo-600 dark:text-indigo-400' : 'opacity-40'
-                      }`}
-                    />
+                  <div className="flex items-center gap-1">
+                    <span>Status &amp; Dokumen</span>
+                    <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
                   </div>
                 </th>
-                <th scope="col" className="py-3 px-3 text-right lg:w-[16%] whitespace-nowrap">
-                  Aksi
+                <th
+                  onClick={() =>
+                    onChangeSortBy((prev) => (prev === 'customer_asc' ? 'customer_desc' : 'customer_asc'))
+                  }
+                  className="py-2.5 px-2 w-[8%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                >
+                  <div className="flex items-center gap-1">
+                    <span>Nama Cust</span>
+                    <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
+                  </div>
                 </th>
+                <th className="py-2.5 px-2 w-[8%] border-r border-slate-200/80 dark:border-slate-800">
+                  No HP
+                </th>
+                <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200/80 dark:border-slate-800">
+                  SKU
+                </th>
+                <th className="py-2.5 px-2 w-[12.5%] border-r border-slate-200/80 dark:border-slate-800">
+                  Nama Produk
+                </th>
+                <th
+                  onClick={() => onChangeSortBy((prev) => (prev === 'qty_desc' ? 'qty_asc' : 'qty_desc'))}
+                  className="py-2.5 px-1.5 w-[3.5%] text-center border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                >
+                  Qty
+                </th>
+                <th className="py-2.5 px-2 w-[7.5%] border-r border-slate-200/80 dark:border-slate-800">
+                  Lokasi
+                </th>
+                <th className="py-2.5 px-2 w-[8.5%] text-right">Aksi</th>
               </tr>
             </thead>
 
-            <tbody className="divide-y divide-slate-200/75 dark:divide-slate-800 text-xs bg-white dark:bg-slate-900">
-              {filteredOrders.map((order) => {
+            <tbody className="text-xs">
+              {filteredOrders.map((order, orderIdx) => {
                 const key = getOrderKey(order);
+                const checked = selectedOrders.has(key);
+                const seqNo = order.daily_seq_no || seqEstimateMap.get(key);
+                const courierGroup = classifyManualCourierGroup(order);
+                const courierLabel = MANUAL_COURIER_GROUP_LABELS[courierGroup] || 'Lainnya';
                 const badgeInfo = getOrderStatusBadgeInfo(order);
                 const pic = getValidPersonPicName(
                   order.pic_store ||
@@ -628,462 +747,635 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                   !/^MS[A-Z0-9]*-[A-Z0-9]{4,6}$/i.test(order.no_transaksi_customer);
                 const { mktItems, sjList, missingCount } = getOrderMktSjMeta(order);
                 const primaryAction = getPrimaryAction(order);
-                const isSelected = selectedOrders.has(key);
                 const hasAlter = hasRealAlterItems(order);
                 const alterPhotoCount = (order.items || []).reduce(
                   (acc, it) => acc + (it.foto_urls?.length || 0),
                   0
                 );
 
-                return (
-                  <tr
-                    key={key}
-                    className={`transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/35 ${
-                      isSelected ? 'bg-indigo-50/40 dark:bg-indigo-950/20' : ''
-                    }`}
-                  >
-                    {canAction && (
-                      <td className="py-3.5 px-3 w-10 text-center align-top">
-                        <input
-                          type="checkbox"
-                          className="rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5 cursor-pointer mt-0.5"
-                          checked={isSelected}
-                          onChange={() => onToggleSelectOrder(key)}
-                        />
-                      </td>
-                    )}
+                const rawItems = Array.isArray(order.items) && order.items.length > 0 ? order.items : [];
+                const isExpanded = expandedOrderKeys.has(key);
+                const visibleItems: Array<{ it: ManualShipmentItem; idx: number }> = (
+                  isExpanded ? rawItems : rawItems.slice(0, 3)
+                ).map((it, idx) => ({ it, idx }));
+                const hiddenCount = Math.max(0, rawItems.length - visibleItems.length);
+                const rowSpanCount = Math.max(1, visibleItems.length);
 
-                    {/* Col 1: Pesanan & Store (Clean typography, zero boxed clutter) */}
-                    <td className="py-3.5 px-3 align-top">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <button
-                            type="button"
-                            onClick={() => onOpenDetail(order)}
-                            className="font-mono text-xs font-extrabold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer tracking-tight"
+                const isEvenOrder = orderIdx % 2 === 1;
+                const orderStripeBg = checked
+                  ? 'bg-indigo-50/50 dark:bg-indigo-950/30'
+                  : isEvenOrder
+                    ? 'bg-slate-50/70 dark:bg-slate-800/25'
+                    : 'bg-white dark:bg-slate-900';
+                const stickyNoBg = checked
+                  ? 'bg-indigo-50 dark:bg-indigo-950'
+                  : isEvenOrder
+                    ? 'bg-slate-50 dark:bg-slate-800'
+                    : 'bg-white dark:bg-slate-900';
+
+                const orderKeyForPicking = String(order.no_pesanan || order.id || '').trim();
+                const orderCreatedStr = order.created_at
+                  ? new Date(order.created_at).toLocaleString('id-ID', {
+                      day: '2-digit',
+                      month: 'short',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : '-';
+                const targetAlterDate = order.alteration_repair_data?.perkiraan_selesai || order.perkiraan_selesai || '';
+
+                const rowsToRender =
+                  visibleItems.length > 0
+                    ? visibleItems
+                    : [{ it: { sku: '-', nama_produk: '-', size: '-', qty: 1 } as ManualShipmentItem, idx: 0 }];
+
+                return rowsToRender.map(({ it, idx }, rowIdx) => {
+                  const isFirstRow = rowIdx === 0;
+                  const isLastRow = rowIdx === rowSpanCount - 1;
+                  const { effectiveName, effectiveSize } = resolveItemDisplay(it);
+                  const cleanSku = String(it.sku || '').trim().toUpperCase();
+                  const isStoreItem = isStoreFulfilledItem(order, it);
+                  const isReceived = isStoreItemReceived(order, it);
+                  const avail = !isStoreItem && cleanSku ? stockMap.get(cleanSku) : undefined;
+                  const lokasiLabel =
+                    avail?.primaryLokasi && avail.primaryLokasi !== '-'
+                      ? avail.primaryLokasi
+                      : it.lokasi || '-';
+                  const whQty = avail?.warehouseTotalQty;
+
+                  const pickKey = `${orderKeyForPicking}::${idx}::${it.sku}`;
+                  const pickProg = !isStoreItem ? pickingProgress.itemStatusMap.get(pickKey) : undefined;
+
+                  const alterText =
+                    it.alteration_detail ||
+                    it.repair_detail ||
+                    (hasValidArData(order.alteration_repair_data)
+                      ? order.alteration_repair_data?.alteration_detail ||
+                        order.alteration_repair_data?.repair_detail
+                      : '');
+
+                  const rowBorderClass = isFirstRow
+                    ? 'border-t-2 border-t-slate-300 dark:border-t-slate-700'
+                    : 'border-t border-t-slate-100 dark:border-t-slate-800/80';
+
+                  return (
+                    <tr
+                      key={`${key}-item-${idx}`}
+                      className={`align-top transition-colors hover:bg-indigo-50/30 dark:hover:bg-slate-800/50 ${rowBorderClass} ${orderStripeBg}`}
+                    >
+                      {isFirstRow && (
+                        <>
+                          {/* 1. No (Sticky left + Courier accent border + #SeqNo + Date) */}
+                          <td
+                            rowSpan={rowSpanCount}
+                            className={`py-2.5 px-2 sticky left-0 z-10 border-r border-slate-200/80 dark:border-slate-800 ${COURIER_LEFT_BORDER_CLASSES[courierGroup]} ${stickyNoBg}`}
                           >
-                            #{order.no_pesanan}
-                          </button>
-                          <span
-                            className={`px-1.5 py-0.5 text-[10px] font-bold rounded-md border ${badgeInfo.badgeClass}`}
-                          >
-                            {badgeInfo.label}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-1 text-[11px] text-slate-700 dark:text-slate-200 font-semibold">
-                          <span className="truncate">{order.nama_pengirim || '-'}</span>
-                          <span className="text-slate-300 dark:text-slate-600">·</span>
-                          <span className="font-normal text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
-                            {new Date(order.created_at || '').toLocaleDateString('id-ID', {
-                              day: 'numeric',
-                              month: 'short',
-                            })}
-                          </span>
-                        </div>
-
-                        <div className="text-[10.5px] text-slate-500 dark:text-slate-400 space-y-0.5">
-                          <div className="truncate">
-                            PIC:{' '}
-                            <span
-                              className={
-                                pic
-                                  ? 'font-medium text-slate-700 dark:text-slate-300'
-                                  : 'italic text-amber-600 dark:text-amber-400'
-                              }
-                            >
-                              {pic || 'Belum diisi'}
-                            </span>
-                          </div>
-                          {showRef && (
-                            <div className="font-mono text-[10px] truncate" title={order.no_transaksi_customer}>
-                              Ref: {order.no_transaksi_customer}
+                            <div className="flex flex-col items-start gap-1">
+                              {canAction && (
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => onToggleSelectOrder(key)}
+                                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                />
+                              )}
+                              {seqNo ? (
+                                <span
+                                  title={
+                                    order.daily_seq_no
+                                      ? `Nomor urut harian #${seqNo} (${order.daily_seq_date || ''})`
+                                      : `Estimasi nomor urut #${seqNo} bila diproses sekarang`
+                                  }
+                                  className={`px-1.5 py-0.5 rounded font-mono text-[11px] font-extrabold ${
+                                    order.daily_seq_no
+                                      ? 'bg-indigo-600 text-white'
+                                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700'
+                                  }`}
+                                >
+                                  #{seqNo}
+                                </span>
+                              ) : (
+                                <span className="font-mono text-[11px] text-slate-400">#{orderIdx + 1}</span>
+                              )}
+                              {order.daily_seq_date && (
+                                <span
+                                  title={`Tanggal proses urutan: ${order.daily_seq_date}`}
+                                  className="px-1 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono text-[9.5px] font-semibold"
+                                >
+                                  {formatShortSeqDate(order.daily_seq_date)}
+                                </span>
+                              )}
                             </div>
-                          )}
-                          {order.no_transaksi_pengirim && order.no_transaksi_pengirim.length > 0 && (
-                            <div
-                              className="font-mono text-[10px] truncate"
-                              title={order.no_transaksi_pengirim.join(', ')}
-                            >
-                              DPOS: {order.no_transaksi_pengirim.join(', ')}
-                            </div>
-                          )}
-                        </div>
+                          </td>
 
-                        {isOrderIncomingFulfillment(order) && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-orange-700 dark:text-orange-300 bg-orange-50 dark:bg-orange-950/50 px-1.5 py-0.5 rounded border border-orange-200 dark:border-orange-800">
-                            <Truck className="w-2.5 h-2.5" />
-                            <span>Fulfillment Anda</span>
-                          </span>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* Col 2: Customer & Kurir */}
-                    <td className="py-3.5 px-3 align-top">
-                      <div className="space-y-1">
-                        <button
-                          type="button"
-                          onClick={() => onOpenDetail(order)}
-                          className="text-xs font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 text-left truncate block w-full cursor-pointer"
-                          title={order.nama_tujuan || '-'}
-                        >
-                          {order.nama_tujuan || '-'}
-                        </button>
-                        {order.no_telp_tujuan && (
-                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                            {order.no_telp_tujuan}
-                          </div>
-                        )}
-                        <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                          <Truck className="w-3 h-3 text-slate-400 shrink-0" />
-                          <span className="truncate">{order.jasa_kirim || '-'}</span>
-                        </div>
-                        {order.alamat_tujuan && (
-                          <p
-                            className="text-[10.5px] text-slate-400 dark:text-slate-500 line-clamp-2 leading-snug"
-                            title={order.alamat_tujuan}
+                          {/* 2. No. Pesanan & Store */}
+                          <td
+                            rowSpan={rowSpanCount}
+                            className="py-2.5 px-2 border-r border-slate-200/80 dark:border-slate-800"
                           >
-                            {order.alamat_tujuan}
-                          </p>
-                        )}
-                      </div>
-                    </td>
+                            <div className="space-y-1">
+                              <button
+                                type="button"
+                                onClick={() => onOpenDetail(order)}
+                                className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 text-left break-all cursor-pointer"
+                              >
+                                #{order.no_pesanan}
+                              </button>
 
-                    {/* Col 3: Produk (Clean hairline list, zero outer colored boxes) */}
-                    <td className="py-3.5 px-3 align-top">
-                      <div className="space-y-1.5">
-                        <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                          {(order.items || []).map((it, idx) => {
-                            const { effectiveName, effectiveSize } = resolveItemDisplay(it);
-                            const isStoreItem = isStoreFulfilledItem(order, it);
-                            const isReceived = isStoreItemReceived(order, it);
-                            const alterText =
-                              it.alteration_detail ||
-                              it.repair_detail ||
-                              (hasValidArData(order.alteration_repair_data)
-                                ? order.alteration_repair_data?.alteration_detail ||
-                                  order.alteration_repair_data?.repair_detail
-                                : '');
-
-                            return (
-                              <div key={it.id || idx} className="py-1.5 first:pt-0 last:pb-0 space-y-0.5">
-                                <div className="flex items-start justify-between gap-2">
-                                  <span
-                                    className={`text-[11.5px] font-semibold leading-snug line-clamp-1 ${
-                                      it.item_status === 'sold_out'
-                                        ? 'line-through text-slate-400 dark:text-slate-500'
-                                        : 'text-slate-800 dark:text-slate-100'
-                                    }`}
-                                    title={effectiveName}
-                                  >
-                                    {effectiveName}
-                                    {effectiveSize && effectiveSize !== 'ALL' && effectiveSize !== '-'
-                                      ? ` (${effectiveSize})`
-                                      : ''}
-                                  </span>
-                                  <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-slate-200 shrink-0 tabular-nums">
-                                    ×{it.qty}
-                                  </span>
+                              {order.batch_id && (
+                                <div className="font-mono text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold break-all">
+                                  {order.batch_id}
                                 </div>
+                              )}
 
-                                <div className="flex items-center justify-between gap-2 text-[10.5px]">
-                                  <div className="flex items-center gap-1.5 min-w-0 text-slate-500 dark:text-slate-400">
-                                    <span className="font-mono text-indigo-600/90 dark:text-indigo-400 truncate">
-                                      {it.sku}
+                              <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate">
+                                {order.nama_pengirim || '-'}
+                              </div>
+
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                PIC:{' '}
+                                <span
+                                  className={
+                                    pic
+                                      ? 'font-medium text-slate-700 dark:text-slate-300'
+                                      : 'italic text-amber-600 dark:text-amber-400'
+                                  }
+                                >
+                                  {pic || 'Belum diisi'}
+                                </span>
+                              </div>
+
+                              {showRef && (
+                                <div
+                                  className="font-mono text-[9.5px] text-slate-500 truncate"
+                                  title={order.no_transaksi_customer}
+                                >
+                                  Ref: {order.no_transaksi_customer}
+                                </div>
+                              )}
+
+                              {order.no_transaksi_pengirim && order.no_transaksi_pengirim.length > 0 && (
+                                <div
+                                  className="font-mono text-[9.5px] text-slate-500 truncate"
+                                  title={order.no_transaksi_pengirim.join(', ')}
+                                >
+                                  DPOS: {order.no_transaksi_pengirim.join(', ')}
+                                </div>
+                              )}
+
+                              {isOrderIncomingFulfillment(order) && (
+                                <span className="inline-flex items-center gap-1 text-[9.5px] font-bold text-orange-700 dark:text-orange-300 bg-orange-50 dark:bg-orange-950/50 px-1.5 py-0.5 rounded border border-orange-200 dark:border-orange-800">
+                                  <Truck className="w-2.5 h-2.5" />
+                                  <span>Fulfillment Anda</span>
+                                </span>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* 3. Opsi Pengiriman */}
+                          <td
+                            rowSpan={rowSpanCount}
+                            className="py-2.5 px-2 border-r border-slate-200/80 dark:border-slate-800"
+                          >
+                            <div className="space-y-1">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold border ${COURIER_BADGE_CLASSES[courierGroup]}`}
+                              >
+                                {courierLabel}
+                              </span>
+                              <div className="text-[11px] font-medium text-slate-700 dark:text-slate-200 leading-tight break-words">
+                                {order.jasa_kirim || '-'}
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* 4. Waktu & Target */}
+                          <td
+                            rowSpan={rowSpanCount}
+                            className="py-2.5 px-2 font-mono text-[10.5px] text-slate-700 dark:text-slate-300 border-r border-slate-200/80 dark:border-slate-800"
+                          >
+                            <div className="space-y-1">
+                              <div>{orderCreatedStr}</div>
+                              {targetAlterDate && (
+                                <div className="inline-block px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800 text-[9.5px] font-sans font-bold">
+                                  Target Alter: {targetAlterDate}
+                                </div>
+                              )}
+                              {order.tgl_jadwal_kirim_store && (
+                                <div className="inline-block px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800 text-[9.5px] font-sans font-bold">
+                                  Jadwal Store: {order.tgl_jadwal_kirim_store}
+                                </div>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* 5. Status, Picking & Dokumen (Resi / SJ DealPOS) */}
+                          <td
+                            rowSpan={rowSpanCount}
+                            className="py-2.5 px-2 border-r border-slate-200/80 dark:border-slate-800"
+                          >
+                            <div className="space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${badgeInfo.badgeClass}`}
+                                >
+                                  {badgeInfo.label}
+                                </span>
+                                {renderOrderPickingBadge(order)}
+                              </div>
+
+                              {/* Resi or Jadwal Kirim Store */}
+                              {isKirimKeStore(order) ? (
+                                <div className="text-[10.5px]">
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span className="text-[9.5px] font-semibold uppercase text-slate-400">
+                                      Jadwal Store
                                     </span>
-                                    <span>·</span>
-                                    <span className="truncate">
-                                      {it.fulfillment ||
-                                        (order.no_pesanan?.startsWith('AR-') ? 'Warehouse' : 'Marketplace')}
-                                    </span>
+                                    {userIsAdmin && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenJadwal(order)}
+                                        className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                                      >
+                                        {order.tgl_jadwal_kirim_store ? 'Ubah' : '+ Atur'}
+                                      </button>
+                                    )}
                                   </div>
-
-                                  {/* Subtle contextual item status / quick toggle */}
-                                  {it.item_status === 'sold_out' ? (
-                                    <div className="flex items-center gap-1.5 shrink-0">
-                                      <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400">
-                                        Sold Out
+                                  {order.tgl_jadwal_kirim_store ? (
+                                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                      {order.tgl_jadwal_kirim_store}
+                                    </span>
+                                  ) : (
+                                    <span className="text-amber-600 dark:text-amber-400">Belum diatur</span>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="text-[10.5px]">
+                                  {order.no_resi ? (
+                                    <div className="flex items-center gap-1 font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                                      <span className="truncate" title={order.no_resi}>
+                                        {order.no_resi}
                                       </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => onCopyResi(order.no_pesanan || '', order.no_resi || '')}
+                                        className="text-slate-400 hover:text-emerald-600 p-0.5 cursor-pointer shrink-0"
+                                        title="Salin No. Resi"
+                                      >
+                                        {copiedResi === order.no_pesanan ? (
+                                          <Check className="w-3 h-3 text-emerald-600" />
+                                        ) : (
+                                          <Copy className="w-3 h-3" />
+                                        )}
+                                      </button>
                                       {userIsAdmin && (
                                         <button
                                           type="button"
-                                          onClick={() => onRestoreSoldItem(order, it)}
-                                          className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                                          onClick={() => onInputResi(order)}
+                                          className="text-[9.5px] font-sans font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer ml-0.5"
                                         >
-                                          Pulihkan
+                                          Ubah
                                         </button>
                                       )}
                                     </div>
-                                  ) : order.status !== 'batal' && isStoreItem ? (
-                                    isReceived ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (userIsAdmin && !isOrderSelesai(order)) {
-                                            onToggleStoreItemReceived(order, it, idx, false);
-                                          }
-                                        }}
-                                        className={`text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-0.5 shrink-0 ${
-                                          userIsAdmin && !isOrderSelesai(order)
-                                            ? 'cursor-pointer hover:underline'
-                                            : 'cursor-default'
-                                        }`}
-                                      >
-                                        <CheckCircle2 className="w-3 h-3" />
-                                        <span>Diterima WH</span>
-                                      </button>
-                                    ) : userIsAdmin ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => onToggleStoreItemReceived(order, it, idx, true)}
-                                        className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
-                                      >
-                                        <PackageCheck className="w-3 h-3" />
-                                        <span>Tandai Terima</span>
-                                      </button>
-                                    ) : (
-                                      <span className="text-[10px] text-amber-600 dark:text-amber-400 shrink-0">
-                                        Menunggu WH
-                                      </span>
-                                    )
-                                  ) : userIsAdmin && order.status !== 'batal' && !isOrderSelesai(order) ? (
+                                  ) : (
+                                    <div className="flex items-center justify-between gap-1">
+                                      <span className="text-slate-400">Belum ada resi</span>
+                                      {userIsAdmin && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onInputResi(order)}
+                                          className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                                        >
+                                          + Input Resi
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* SJ DealPOS */}
+                              <div className="pt-1 border-t border-slate-100 dark:border-slate-800/80 text-[10.5px]">
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-[9.5px] font-semibold uppercase text-slate-400">
+                                    SJ DealPOS
+                                  </span>
+                                  {userIsAdmin && mktItems.length > 0 && (
                                     <button
                                       type="button"
-                                      onClick={() => onMarkItemSold(order, it)}
-                                      className="text-[10px] font-medium text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors shrink-0 cursor-pointer"
-                                      title="Tandai stok Marketplace ini kosong / sold"
+                                      onClick={() => onInputSjDealpos(order, sjList[0] || '')}
+                                      className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
                                     >
-                                      Tandai Sold
+                                      {sjList.length > 0 ? 'Edit' : '+ Input'}
                                     </button>
-                                  ) : null}
+                                  )}
                                 </div>
-
-                                {(isRealAlterItem(it) || alterText) && (
-                                  <div className="flex items-center gap-1 text-[10px] text-rose-600 dark:text-rose-400 font-medium">
-                                    <Scissors className="w-2.5 h-2.5 shrink-0" />
-                                    <span className="truncate" title={alterText || 'Perlu Alterasi'}>
-                                      {alterText || 'Perlu Alterasi'}
-                                    </span>
+                                {mktItems.length === 0 ? (
+                                  <span className="text-[10px] text-slate-500">Fulfillment Store</span>
+                                ) : sjList.length > 0 ? (
+                                  <div className="space-y-0.5">
+                                    {sjList.map((sj) => (
+                                      <div
+                                        key={sj}
+                                        className="flex items-center gap-1 font-mono text-[10.5px] font-bold text-slate-700 dark:text-slate-200"
+                                      >
+                                        <span className="truncate" title={sj}>
+                                          {sj}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => onCopySj(sj)}
+                                          className="text-slate-400 hover:text-indigo-600 p-0.5 cursor-pointer shrink-0"
+                                          title="Salin No. SJ DealPOS"
+                                        >
+                                          {copiedSj === sj ? (
+                                            <Check className="w-3 h-3 text-emerald-600" />
+                                          ) : (
+                                            <Copy className="w-3 h-3" />
+                                          )}
+                                        </button>
+                                      </div>
+                                    ))}
                                   </div>
+                                ) : (
+                                  <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                                    Butuh SJ ({missingCount})
+                                  </span>
                                 )}
                               </div>
-                            );
-                          })}
-                        </div>
 
-                        {hasAlter && alterPhotoCount > 0 && (
-                          <div className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
-                            <Camera className="w-3 h-3" />
-                            <span>{alterPhotoCount} foto alterasi terlampir</span>
-                          </div>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* Col 4: Dokumen & Resi (Unified clean 3-line summary, zero button clutter) */}
-                    <td className="py-3.5 px-3 align-top">
-                      <div className="space-y-2 text-[11px]">
-                        {/* Row A: SJ DealPOS */}
-                        <div className="space-y-0.5">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-[10px] uppercase tracking-wide font-semibold text-slate-400 dark:text-slate-500">
-                              SJ DealPOS
-                            </span>
-                            {userIsAdmin && mktItems.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => onInputSjDealpos(order, sjList[0] || '')}
-                                className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                              >
-                                {sjList.length > 0 ? 'Edit' : '+ Input'}
-                              </button>
-                            )}
-                          </div>
-                          {mktItems.length === 0 ? (
-                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                              Fulfillment Store
-                            </span>
-                          ) : sjList.length > 0 ? (
-                            <div className="space-y-0.5">
-                              {sjList.map((sj) => (
-                                <div key={sj} className="flex items-center gap-1 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                                  <span className="truncate" title={sj}>
-                                    {sj}
+                              {/* Print progress indicator */}
+                              {!isStoreUser && (
+                                <div className="flex items-center gap-1.5 text-[9.5px] font-semibold text-slate-400">
+                                  <span className={order.is_picking_printed ? 'text-emerald-600 dark:text-emerald-400' : ''}>
+                                    Pick {order.is_picking_printed ? '✓' : '–'}
                                   </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => onCopySj(sj)}
-                                    className="text-slate-400 hover:text-emerald-600 p-0.5 cursor-pointer shrink-0"
-                                    title="Salin No. SJ"
-                                  >
-                                    {copiedSj === sj ? (
-                                      <Check className="w-3 h-3 text-emerald-600" />
-                                    ) : (
-                                      <Copy className="w-3 h-3" />
-                                    )}
-                                  </button>
+                                  <span>·</span>
+                                  <span className={order.is_label_printed ? 'text-emerald-600 dark:text-emerald-400' : ''}>
+                                    Label {order.is_label_printed ? '✓' : '–'}
+                                  </span>
                                 </div>
-                              ))}
+                              )}
                             </div>
-                          ) : (
-                            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                              Butuh SJ ({missingCount})
-                            </span>
-                          )}
-                        </div>
+                          </td>
 
-                        {/* Row B: Resi or Jadwal Kirim Store */}
-                        <div className="space-y-0.5 pt-1.5 border-t border-slate-100 dark:border-slate-800">
-                          {isKirimKeStore(order) ? (
-                            <>
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="text-[10px] uppercase tracking-wide font-semibold text-slate-400 dark:text-slate-500">
-                                  Jadwal Store
-                                </span>
-                                {userIsAdmin && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenJadwal(order)}
-                                    className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                                  >
-                                    {order.tgl_jadwal_kirim_store ? 'Ubah' : '+ Atur'}
-                                  </button>
-                                )}
-                              </div>
-                              {order.tgl_jadwal_kirim_store ? (
-                                <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                                  {new Date(order.tgl_jadwal_kirim_store).toLocaleDateString('id-ID', {
-                                    day: 'numeric',
-                                    month: 'short',
-                                    year: 'numeric',
-                                  })}
-                                </div>
-                              ) : (
-                                <span className="text-[11px] text-amber-600 dark:text-amber-400">
-                                  Belum dijadwalkan
-                                </span>
-                              )}
-                            </>
-                          ) : (
-                            <>
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="text-[10px] uppercase tracking-wide font-semibold text-slate-400 dark:text-slate-500">
-                                  No. Resi
-                                </span>
-                                {userIsAdmin && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onInputResi(order)}
-                                    className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                                  >
-                                    {order.no_resi ? 'Ubah' : '+ Input'}
-                                  </button>
-                                )}
-                              </div>
-                              {order.no_resi ? (
-                                <div className="flex items-center gap-1 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                                  <span className="truncate" title={order.no_resi}>
-                                    {order.no_resi}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => onCopyResi(order.no_pesanan || '', order.no_resi || '')}
-                                    className="text-slate-400 hover:text-emerald-600 p-0.5 cursor-pointer shrink-0"
-                                    title="Salin No. Resi"
-                                  >
-                                    {copiedResi === order.no_pesanan ? (
-                                      <Check className="w-3 h-3 text-emerald-600" />
-                                    ) : (
-                                      <Copy className="w-3 h-3" />
-                                    )}
-                                  </button>
-                                </div>
-                              ) : (
-                                <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                                  Menunggu Resi
-                                </span>
-                              )}
-                            </>
-                          )}
-                        </div>
-
-                        {/* Row C: Print Progress Indicator (Admin/Gudang only) */}
-                        {!isStoreUser && (
-                          <div className="flex items-center gap-2 pt-1 text-[10px] font-semibold">
-                            <span
-                              className={
-                                order.is_picking_printed
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : 'text-slate-400 dark:text-slate-500'
-                              }
-                            >
-                              Pick {order.is_picking_printed ? '✓' : '–'}
-                            </span>
-                            <span className="text-slate-300 dark:text-slate-700">·</span>
-                            <span
-                              className={
-                                order.is_label_printed
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : 'text-slate-400 dark:text-slate-500'
-                              }
-                            >
-                              Label {order.is_label_printed ? '✓' : '–'}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* Col 5: Aksi — Clean, predictable action cluster (max 1 solid primary + neutral secondary) */}
-                    <td className="py-3.5 px-3 align-top text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          disabled={primaryAction.disabled}
-                          onClick={primaryAction.onClick}
-                          className={`h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap ${getPrimaryBtnClass(
-                            primaryAction.variant
-                          )}`}
-                        >
-                          {primaryAction.icon}
-                          <span>{primaryAction.shortLabel}</span>
-                        </button>
-                        {!isStoreUser &&
-                          userIsAdmin &&
-                          order.status !== 'batal' &&
-                          Boolean(hasPendingStoreFulfillment?.(order)) &&
-                          !isOrderSentToWarehouse(order) &&
-                          onReceiveAllStoreItems && (
+                          {/* 6. Nama Cust */}
+                          <td
+                            rowSpan={rowSpanCount}
+                            className="py-2.5 px-2 border-r border-slate-200/80 dark:border-slate-800"
+                          >
                             <button
                               type="button"
-                              onClick={() => onReceiveAllStoreItems(order)}
-                              className="h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-700 dark:hover:text-emerald-300 hover:border-emerald-300 text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-                              title="Tandai seluruh item fulfillment store sudah diterima fisik di Gudang"
+                              onClick={() => onOpenDetail(order)}
+                              className="font-semibold text-slate-800 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 text-left break-words cursor-pointer"
                             >
-                              <PackageCheck className="w-3.5 h-3.5 shrink-0" />
-                              <span>Terima</span>
+                              {order.nama_tujuan || '-'}
                             </button>
-                          )}
-                        <button
-                          type="button"
-                          onClick={() => onOpenActionSheet(order)}
-                          className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                          title="Semua aksi (Cetak, Resi, Chat, Edit, Batal)"
-                          aria-label={`Menu aksi pesanan ${order.no_pesanan}`}
-                        >
-                          <MoreHorizontal className="w-4 h-4" />
-                        </button>
-                      </div>
-                      {isOrderSentToWarehouse(order) && (
-                        <div className="mt-1.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center justify-end gap-1">
-                          <CheckCircle2 className="w-3 h-3" />
-                          <span>Terkirim ke WH</span>
-                        </div>
+                          </td>
+
+                          {/* 7. No HP */}
+                          <td
+                            rowSpan={rowSpanCount}
+                            className="py-2.5 px-2 font-mono text-[10.5px] text-slate-600 dark:text-slate-400 border-r border-slate-200/80 dark:border-slate-800 break-all"
+                          >
+                            {order.no_telp_tujuan || '-'}
+                          </td>
+                        </>
                       )}
-                    </td>
-                  </tr>
-                );
+
+                      {/* 8. SKU (Per Item Row) */}
+                      <td className="py-2 px-2 font-mono text-[11px] font-bold text-slate-800 dark:text-slate-200 border-r border-slate-200/80 dark:border-slate-800 break-all">
+                        <div>{it.sku || '-'}</div>
+                        <div className="flex flex-wrap gap-1 mt-0.5 font-sans">
+                          {pickProg?.status === 'picked' && (
+                            <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700">
+                              ✓ Picked
+                            </span>
+                          )}
+                          {pickProg?.status === 'picking' && (
+                            <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-amber-50 text-amber-800 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700">
+                              Dipick ({pickProg.pickedQty}/{pickProg.requiredQty})
+                            </span>
+                          )}
+                          {pickProg?.status === 'short' && (
+                            <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-rose-600 text-white">
+                              Kurang {pickProg.shortQty}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* 9. Nama Produk (Per Item Row) */}
+                      <td className="py-2 px-2 text-slate-800 dark:text-slate-100 border-r border-slate-200/80 dark:border-slate-800">
+                        <div className="flex items-start justify-between gap-1.5">
+                          <div className="font-medium leading-snug break-words">
+                            <span className={it.item_status === 'sold_out' ? 'line-through text-slate-400' : ''}>
+                              {effectiveName}
+                            </span>
+                            {effectiveSize && effectiveSize !== 'ALL' && effectiveSize !== '-' && (
+                              <span className="text-slate-500 dark:text-slate-400"> ({effectiveSize})</span>
+                            )}
+                          </div>
+
+                          {/* Sold Out badge / action */}
+                          {it.item_status === 'sold_out' ? (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span className="text-[9.5px] font-bold text-rose-600 dark:text-rose-400">
+                                Sold Out
+                              </span>
+                              {userIsAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => onRestoreSoldItem(order, it)}
+                                  className="text-[9.5px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                                >
+                                  Pulihkan
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            userIsAdmin &&
+                            !isStoreItem &&
+                            order.status !== 'batal' &&
+                            !isOrderSelesai(order) && (
+                              <button
+                                type="button"
+                                onClick={() => onMarkItemSold(order, it)}
+                                className="text-[9.5px] font-medium text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 shrink-0 cursor-pointer"
+                                title="Tandai stok item ini kosong / sold"
+                              >
+                                Sold
+                              </button>
+                            )
+                          )}
+                        </div>
+
+                        {(isRealAlterItem(it) || alterText) && (
+                          <div className="mt-0.5 flex items-center gap-1 text-[10px] text-rose-600 dark:text-rose-400 font-medium">
+                            <Scissors className="w-2.5 h-2.5 shrink-0" />
+                            <span className="truncate" title={alterText || 'Perlu Alterasi'}>
+                              {alterText || 'Perlu Alterasi'}
+                            </span>
+                          </div>
+                        )}
+
+                        {isLastRow && hasAlter && alterPhotoCount > 0 && (
+                          <div className="mt-1 inline-flex items-center gap-1 text-[9.5px] font-medium text-emerald-700 dark:text-emerald-400">
+                            <Camera className="w-2.5 h-2.5" />
+                            <span>{alterPhotoCount} foto alterasi</span>
+                          </div>
+                        )}
+
+                        {isLastRow && rawItems.length > 3 && (
+                          <button
+                            type="button"
+                            onClick={(e) => toggleExpandItems(key, e)}
+                            className="mt-1 inline-flex items-center gap-1 text-[10.5px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer block"
+                          >
+                            {isExpanded ? (
+                              <>
+                                <ChevronUp className="w-3 h-3" /> Sembunyikan item
+                              </>
+                            ) : (
+                              <>
+                                <ChevronDown className="w-3 h-3" /> +{hiddenCount} produk lainnya
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </td>
+
+                      {/* 10. Qty (Per Item Row) */}
+                      <td className="py-2 px-1.5 text-center font-extrabold text-slate-900 dark:text-white tabular-nums border-r border-slate-200/80 dark:border-slate-800">
+                        ×{it.qty}
+                      </td>
+
+                      {/* 11. Lokasi Rak / Store Fulfillment (Per Item Row) */}
+                      <td className="py-2 px-2 border-r border-slate-200/80 dark:border-slate-800">
+                        {isStoreItem ? (
+                          <div className="space-y-1">
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800">
+                              <Store className="w-2.5 h-2.5 shrink-0" />
+                              {it.fulfillment || 'Store'}
+                            </span>
+                            {order.status !== 'batal' && (
+                              <div>
+                                {isReceived ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (userIsAdmin && !isOrderSelesai(order)) {
+                                        onToggleStoreItemReceived(order, it, idx, false);
+                                      }
+                                    }}
+                                    className={`text-[9.5px] font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-0.5 ${
+                                      userIsAdmin && !isOrderSelesai(order)
+                                        ? 'cursor-pointer hover:underline'
+                                        : 'cursor-default'
+                                    }`}
+                                  >
+                                    <CheckCircle2 className="w-2.5 h-2.5" />
+                                    <span>Diterima WH</span>
+                                  </button>
+                                ) : userIsAdmin ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onToggleStoreItemReceived(order, it, idx, true)}
+                                    className="text-[9.5px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                                  >
+                                    <PackageCheck className="w-2.5 h-2.5" />
+                                    <span>Terima WH</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-[9.5px] text-amber-600 dark:text-amber-400">
+                                    Menunggu WH
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div>
+                            <span
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                                whQty === 0
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                                  : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              <MapPin className="w-2.5 h-2.5 shrink-0" />
+                              {lokasiLabel}
+                              {typeof whQty === 'number' ? ` [${whQty}]` : ''}
+                            </span>
+                            {(pickProg?.status === 'short' || whQty === 0) &&
+                              avail?.storeStocks &&
+                              avail.storeStocks.length > 0 && (
+                                <div className="text-[9.5px] font-semibold text-amber-700 dark:text-amber-300 mt-0.5">
+                                  Store: {avail.storeStocks.map((s) => `${s.store}[${s.qty}]`).join(' · ')}
+                                </div>
+                              )}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* 12. Aksi (Merged per Order) */}
+                      {isFirstRow && (
+                        <td rowSpan={rowSpanCount} className="py-2.5 px-2 text-right">
+                          <div className="flex flex-col items-end gap-1 max-w-full">
+                            <button
+                              type="button"
+                              disabled={primaryAction.disabled}
+                              onClick={primaryAction.onClick}
+                              className={`w-full max-w-full py-1 px-1.5 rounded-lg text-[10.5px] leading-tight font-bold text-center whitespace-normal break-words inline-flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-60 ${getPrimaryBtnClass(
+                                primaryAction.variant
+                              )}`}
+                            >
+                              {primaryAction.icon}
+                              <span>{primaryAction.shortLabel}</span>
+                            </button>
+
+                            <div className="flex items-center justify-end gap-1">
+                              {!isStoreUser &&
+                                userIsAdmin &&
+                                order.status !== 'batal' &&
+                                Boolean(hasPendingStoreFulfillment?.(order)) &&
+                                !isOrderSentToWarehouse(order) &&
+                                onReceiveAllStoreItems && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onReceiveAllStoreItems(order)}
+                                    className="h-7 px-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold inline-flex items-center gap-0.5 transition-colors cursor-pointer"
+                                    title="Tandai seluruh item fulfillment store sudah diterima fisik di Gudang"
+                                  >
+                                    <PackageCheck className="w-3 h-3 shrink-0" />
+                                    <span>Terima</span>
+                                  </button>
+                                )}
+
+                              <button
+                                type="button"
+                                onClick={() => onOpenActionSheet(order)}
+                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                                title="Semua aksi (Cetak, Resi, Chat, Edit, Batal)"
+                                aria-label={`Menu aksi pesanan ${order.no_pesanan}`}
+                              >
+                                <MoreHorizontal className="w-4 h-4" />
+                              </button>
+                            </div>
+
+                            {isOrderSentToWarehouse(order) && (
+                              <div className="text-[9.5px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center justify-end gap-0.5">
+                                <CheckCircle2 className="w-2.5 h-2.5" />
+                                <span>Terkirim WH</span>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                });
               })}
             </tbody>
           </table>
@@ -1105,6 +1397,9 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
         {filteredOrders.map((order) => {
           const key = getOrderKey(order);
           const badgeInfo = getOrderStatusBadgeInfo(order);
+          const seqNo = order.daily_seq_no || seqEstimateMap.get(key);
+          const courierGroup = classifyManualCourierGroup(order);
+          const courierLabel = MANUAL_COURIER_GROUP_LABELS[courierGroup] || 'Lainnya';
           const totalPcs = (order.items || []).reduce((acc, it) => acc + (Number(it.qty) || 0), 0);
           const { mktItems, sjList, missingCount } = getOrderMktSjMeta(order);
           const primaryAction = getPrimaryAction(order);
@@ -1121,12 +1416,14 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
             <div
               key={key}
               className={`bg-white dark:bg-slate-900 rounded-2xl border transition-colors flex flex-col overflow-hidden ${
+                COURIER_LEFT_BORDER_CLASSES[courierGroup]
+              } ${
                 isSelected
                   ? 'border-indigo-400 dark:border-indigo-600 ring-1 ring-indigo-500/20'
                   : 'border-slate-200/90 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
               }`}
             >
-              {/* 1. Card Header: Order ID + Date | Status */}
+              {/* 1. Card Header: Seq No + Order ID + Date | Status */}
               <div className="px-3.5 py-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   {canAction && (
@@ -1137,6 +1434,17 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                       className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
                     />
                   )}
+                  {seqNo && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-mono text-xs font-extrabold shrink-0 ${
+                        order.daily_seq_no
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      #{seqNo}
+                    </span>
+                  )}
                   <div className="min-w-0">
                     <button
                       type="button"
@@ -1145,17 +1453,27 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                     >
                       #{order.no_pesanan}
                     </button>
-                    <span className="text-[10.5px] text-slate-400 dark:text-slate-500 tabular-nums">
-                      {new Date(order.created_at || '').toLocaleDateString('id-ID', {
-                        day: 'numeric',
-                        month: 'short',
-                        year: 'numeric',
-                      })}
-                    </span>
+                    <div className="flex items-center gap-1 text-[10.5px] text-slate-400 dark:text-slate-500 tabular-nums">
+                      <span>
+                        {new Date(order.created_at || '').toLocaleDateString('id-ID', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </span>
+                      {order.batch_id && (
+                        <>
+                          <span>·</span>
+                          <span className="font-mono text-indigo-600 dark:text-indigo-400 font-semibold truncate">
+                            {order.batch_id}
+                          </span>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
                   {isOrderIncomingFulfillment(order) && (
                     <span className="px-1.5 py-0.5 rounded-md bg-orange-50 dark:bg-orange-950/60 border border-orange-200 dark:border-orange-800 text-orange-700 dark:text-orange-300 text-[9.5px] font-bold">
                       Ambil Toko
@@ -1169,7 +1487,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                 </div>
               </div>
 
-              {/* 2. Customer & Store Route (Clean unboxed hierarchy) */}
+              {/* 2. Customer & Store Route */}
               <div
                 onClick={() => onOpenDetail(order)}
                 className="px-3.5 py-2.5 border-b border-slate-100 dark:border-slate-800 cursor-pointer hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors"
@@ -1185,32 +1503,48 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                       </p>
                     )}
                   </div>
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md shrink-0 max-w-[130px] truncate">
-                    <Truck className="w-3 h-3 text-slate-400 shrink-0" />
-                    <span className="truncate">{order.jasa_kirim || '-'}</span>
-                  </span>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold border ${COURIER_BADGE_CLASSES[courierGroup]}`}
+                    >
+                      {courierLabel}
+                    </span>
+                    <span className="text-[10.5px] font-medium text-slate-600 dark:text-slate-300 max-w-[130px] truncate">
+                      {order.jasa_kirim || '-'}
+                    </span>
+                  </div>
                 </div>
 
-                <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  <Store className="w-3 h-3 text-slate-400 shrink-0" />
-                  <span className="font-medium text-slate-700 dark:text-slate-300 truncate">
-                    {order.nama_pengirim || '-'}
-                  </span>
-                  {pic && (
-                    <>
-                      <span>·</span>
-                      <span className="truncate">PIC: {pic}</span>
-                    </>
-                  )}
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="flex items-center gap-1.5 min-w-0 truncate">
+                    <Store className="w-3 h-3 text-slate-400 shrink-0" />
+                    <span className="font-medium text-slate-700 dark:text-slate-300 truncate">
+                      {order.nama_pengirim || '-'}
+                    </span>
+                    {pic && (
+                      <>
+                        <span>·</span>
+                        <span className="truncate">PIC: {pic}</span>
+                      </>
+                    )}
+                  </div>
+                  {renderOrderPickingBadge(order)}
                 </div>
               </div>
 
-              {/* 3. Product Items (Hairline separated, single surface) */}
+              {/* 3. Product Items */}
               <div className="px-3.5 py-2.5 flex-1 divide-y divide-slate-100 dark:divide-slate-800">
                 {(order.items || []).map((it, idx) => {
                   const { effectiveName, effectiveSize } = resolveItemDisplay(it);
+                  const cleanSku = String(it.sku || '').trim().toUpperCase();
                   const isStoreItem = isStoreFulfilledItem(order, it);
                   const isReceived = isStoreItemReceived(order, it);
+                  const avail = !isStoreItem && cleanSku ? stockMap.get(cleanSku) : undefined;
+                  const lokasiLabel =
+                    avail?.primaryLokasi && avail.primaryLokasi !== '-'
+                      ? avail.primaryLokasi
+                      : it.lokasi || '-';
+                  const whQty = avail?.warehouseTotalQty;
                   const alterText =
                     it.alteration_detail ||
                     it.repair_detail ||
@@ -1240,15 +1574,22 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                       </div>
 
                       <div className="flex items-center justify-between gap-2 text-[10.5px]">
-                        <div className="flex items-center gap-1.5 min-w-0 text-slate-500 dark:text-slate-400">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-wrap text-slate-500 dark:text-slate-400">
                           <span className="font-mono text-indigo-600/90 dark:text-indigo-400 truncate">
                             {it.sku}
                           </span>
-                          <span>·</span>
-                          <span className="truncate">
-                            {it.fulfillment ||
-                              (order.no_pesanan?.startsWith('AR-') ? 'Warehouse' : 'Marketplace')}
-                          </span>
+                          {!isStoreItem && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold border bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
+                              <MapPin className="w-2.5 h-2.5 shrink-0" />
+                              {lokasiLabel}
+                              {typeof whQty === 'number' ? ` [${whQty}]` : ''}
+                            </span>
+                          )}
+                          {isStoreItem && (
+                            <span className="px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold border bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800">
+                              {it.fulfillment}
+                            </span>
+                          )}
                         </div>
 
                         {it.item_status === 'sold_out' ? (
@@ -1277,7 +1618,9 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                 }
                               }}
                               className={`font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-0.5 shrink-0 ${
-                                userIsAdmin && !isOrderSelesai(order) ? 'cursor-pointer hover:underline' : 'cursor-default'
+                                userIsAdmin && !isOrderSelesai(order)
+                                  ? 'cursor-pointer hover:underline'
+                                  : 'cursor-default'
                               }`}
                             >
                               <CheckCircle2 className="w-3 h-3" />
@@ -1323,7 +1666,6 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
 
               {/* 4. Compact 2-Column Document Strip (SJ DealPOS | Resi or Jadwal) */}
               <div className="grid grid-cols-2 divide-x divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 text-[11px]">
-                {/* SJ DealPOS */}
                 <div className="px-3 py-2 min-w-0">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[9.5px] uppercase tracking-wide font-semibold text-slate-400">
@@ -1364,7 +1706,6 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                   )}
                 </div>
 
-                {/* Resi / Jadwal Store */}
                 <div className="px-3 py-2 min-w-0">
                   {isKirimKeStore(order) ? (
                     <>
@@ -1433,38 +1774,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                 </div>
               </div>
 
-              {/* Subtle print progress strip for Admin/Warehouse */}
-              {!isStoreUser && (
-                <div className="px-3.5 py-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10.5px] text-slate-500 dark:text-slate-400">
-                  <div className="flex items-center gap-3">
-                    <span
-                      className={
-                        order.is_picking_printed
-                          ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                          : ''
-                      }
-                    >
-                      Picking {order.is_picking_printed ? '✓' : 'Belum'}
-                    </span>
-                    <span
-                      className={
-                        order.is_label_printed
-                          ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                          : ''
-                      }
-                    >
-                      Label A6 {order.is_label_printed ? '✓' : 'Belum'}
-                    </span>
-                  </div>
-                  {isOrderSentToWarehouse(order) && (
-                    <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                      Kirim WH ✓
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* 5. Native App Footer: Primary CTA + Contextual Neutral Secondary + Aksi Sheet */}
+              {/* 5. Native App Footer */}
               <div className="px-3 py-2.5 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-2">
                 <button
                   type="button"
@@ -1486,7 +1796,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                     <button
                       type="button"
                       onClick={() => onReceiveAllStoreItems(order)}
-                      className="h-10 sm:h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-700 dark:hover:text-emerald-300 hover:border-emerald-300 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                      className="h-10 sm:h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-700 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0"
                       title="Tandai seluruh item fulfillment store sudah diterima fisik di Gudang"
                     >
                       <PackageCheck className="w-3.5 h-3.5 shrink-0" />

@@ -588,6 +588,7 @@ export interface ManualShipmentItem {
   foto_urls?: string[];
 }
 
+export type ManualCourierGroup = 'INSTAN' | 'SAMEDAY' | 'JNE' | 'STORE' | 'LAINNYA';
 export type StoreOrderType = 'manual_shipment' | 'alteration_repair';
 export type AlterationLayananType = 'alteration' | 'repair' | 'both';
 export type AlterationSourceType = 'store' | 'warehouse';
@@ -719,6 +720,12 @@ export interface ManualShipmentOrder {
   is_label_printed?: boolean;
   tgl_cetak_picking?: string;
   tgl_cetak_label?: string;
+  // Batch Processing & Daily Sequence Numbering (Seragam Marketplace Fulfilment)
+  daily_seq_no?: number;
+  daily_seq_date?: string;
+  batch_id?: string;
+  picking_invoice?: string;
+  courier_group?: ManualCourierGroup;
   // Audit trail histori perubahan, pembatalan & pembaruan stok sold
   history_logs?: ManualShipmentHistoryLog[];
 }

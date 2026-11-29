@@ -1,4 +1,11 @@
-import { ManualShipmentOrder, ManualShipmentHistoryLog, ManualShipmentItem, ProductItem } from '../types';
+import {
+  ManualShipmentOrder,
+  ManualShipmentHistoryLog,
+  ManualShipmentItem,
+  ManualCourierGroup,
+  ProductItem,
+  PickingListItem,
+} from '../types';
 import {
   supabaseFetch,
   fetchSupabaseWatermark,
@@ -6,13 +13,15 @@ import {
   fetchStockForSkus,
   isWarehouseLocation,
   getPickingPriority,
+  getAreaFromLokasi,
   invalidatePickingListCache,
   StockRealtimeItem,
 } from './supabase';
-import { hasValidArData, orderNeedsResi } from '../utils/alterationUtils';
+import { hasValidArData, orderNeedsResi, isKirimKeStoreOrder } from '../utils/alterationUtils';
 import { globalRealtimeStore } from './store';
 import { lookupProductBySku } from '../utils/productLookup';
 import { getStoreCode } from '../utils/transactionGenerator';
+import { getFonnteConfig, sendFonnteMessage } from './whatsapp';
 
 export const DEFAULT_MANUAL_SHIPMENT_GAS_URL = '';
 
@@ -863,7 +872,7 @@ export async function submitManualShipment(payload: ManualShipmentOrder): Promis
       } catch {}
     }
 
-    // 3. Format JSON notes_paket jika ada store_metadata (jadwal kirim store & status cetak)
+    // 3. Format JSON notes_paket jika ada store_metadata (jadwal kirim store, status cetak & batch sequence)
     const storeMeta: any = {};
     if (payload.tgl_jadwal_kirim_store) storeMeta.tgl_jadwal_kirim_store = payload.tgl_jadwal_kirim_store;
     if (payload.catatan_jadwal_store) storeMeta.catatan_jadwal_store = payload.catatan_jadwal_store;
@@ -872,6 +881,12 @@ export async function submitManualShipment(payload: ManualShipmentOrder): Promis
     if (payload.is_label_printed) storeMeta.is_label_printed = payload.is_label_printed;
     if (payload.tgl_cetak_picking) storeMeta.tgl_cetak_picking = payload.tgl_cetak_picking;
     if (payload.tgl_cetak_label) storeMeta.tgl_cetak_label = payload.tgl_cetak_label;
+    if (typeof payload.daily_seq_no === 'number' && payload.daily_seq_no > 0) {
+      storeMeta.daily_seq_no = payload.daily_seq_no;
+    }
+    if (payload.daily_seq_date) storeMeta.daily_seq_date = payload.daily_seq_date;
+    if (payload.batch_id) storeMeta.batch_id = payload.batch_id;
+    if (payload.picking_invoice) storeMeta.picking_invoice = payload.picking_invoice;
 
     if (Object.keys(storeMeta).length > 0) {
       try {
@@ -929,6 +944,11 @@ export async function submitManualShipment(payload: ManualShipmentOrder): Promis
     delete submitPayload.is_label_printed;
     delete submitPayload.tgl_cetak_picking;
     delete submitPayload.tgl_cetak_label;
+    delete submitPayload.daily_seq_no;
+    delete submitPayload.daily_seq_date;
+    delete submitPayload.batch_id;
+    delete submitPayload.picking_invoice;
+    delete submitPayload.courier_group;
 
     if (submitPayload.pic_store !== undefined && submitPayload.pic_store !== null) {
       submitPayload.pic_store = String(submitPayload.pic_store).trim();
@@ -1112,6 +1132,16 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
   const isPickingPrinted = !!(store_metadata?.is_picking_printed || (item as any).is_picking_printed);
   const isLabelPrinted = !!(store_metadata?.is_label_printed || (item as any).is_label_printed);
   const bothPrinted = isPickingPrinted && isLabelPrinted;
+  const parsedDailySeqNo =
+    typeof store_metadata?.daily_seq_no === 'number'
+      ? store_metadata.daily_seq_no
+      : typeof (item as any).daily_seq_no === 'number'
+        ? (item as any).daily_seq_no
+        : undefined;
+  const parsedDailySeqDate = String(store_metadata?.daily_seq_date || (item as any).daily_seq_date || '').trim();
+  const parsedBatchId = String(store_metadata?.batch_id || (item as any).batch_id || '').trim();
+  const parsedPickingInvoice = String(store_metadata?.picking_invoice || (item as any).picking_invoice || '').trim();
+  const hasBatchProcessed = Boolean(parsedBatchId || (parsedDailySeqNo && parsedDailySeqNo > 0));
 
   const rawOrderStatus = String(item.status || '').toLowerCase().trim();
   const needsResi = orderNeedsResi({
@@ -1139,7 +1169,7 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
   if (rawOrderStatus !== 'batal') {
     if (isOrderShippedOrDone) {
       normalizedStatus = rawOrderStatus === 'selesai' ? 'selesai' : 'dikirim';
-    } else if (bothPrinted || isFlowAktif || isOrderWarehouseReceived) {
+    } else if (hasBatchProcessed || rawOrderStatus === 'diproses' || bothPrinted || isFlowAktif || isOrderWarehouseReceived) {
       normalizedStatus = 'diproses';
     } else if (rawOrderStatus === 'dikirim' || rawOrderStatus === 'selesai') {
       normalizedStatus = 'diterima';
@@ -1266,6 +1296,15 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
     is_label_printed: isLabelPrinted,
     tgl_cetak_picking: store_metadata?.tgl_cetak_picking || (item as any).tgl_cetak_picking || '',
     tgl_cetak_label: store_metadata?.tgl_cetak_label || (item as any).tgl_cetak_label || '',
+    daily_seq_no: parsedDailySeqNo,
+    daily_seq_date: parsedDailySeqDate || undefined,
+    batch_id: parsedBatchId || undefined,
+    picking_invoice: parsedPickingInvoice || undefined,
+    courier_group: classifyManualCourierGroup({
+      ...item,
+      tujuan_pengiriman: tujuanPengiriman,
+      alteration_repair_data,
+    }),
   } as ManualShipmentOrder;
 }
 
@@ -1480,7 +1519,7 @@ export function serializeNotesPaketWithMetadata(payload: ManualShipmentOrder): s
     } catch {}
   }
 
-  // 3. Format JSON notes_paket jika ada store_metadata (jadwal kirim store & status cetak)
+  // 3. Format JSON notes_paket jika ada store_metadata (jadwal kirim store, status cetak & batch sequence)
   const storeMeta: any = {};
   if (payload.tgl_jadwal_kirim_store) storeMeta.tgl_jadwal_kirim_store = payload.tgl_jadwal_kirim_store;
   if (payload.catatan_jadwal_store) storeMeta.catatan_jadwal_store = payload.catatan_jadwal_store;
@@ -1489,6 +1528,12 @@ export function serializeNotesPaketWithMetadata(payload: ManualShipmentOrder): s
   if (payload.is_label_printed !== undefined) storeMeta.is_label_printed = payload.is_label_printed;
   if (payload.tgl_cetak_picking) storeMeta.tgl_cetak_picking = payload.tgl_cetak_picking;
   if (payload.tgl_cetak_label) storeMeta.tgl_cetak_label = payload.tgl_cetak_label;
+  if (typeof payload.daily_seq_no === 'number' && payload.daily_seq_no > 0) {
+    storeMeta.daily_seq_no = payload.daily_seq_no;
+  }
+  if (payload.daily_seq_date) storeMeta.daily_seq_date = payload.daily_seq_date;
+  if (payload.batch_id) storeMeta.batch_id = payload.batch_id;
+  if (payload.picking_invoice) storeMeta.picking_invoice = payload.picking_invoice;
 
   if (Object.keys(storeMeta).length > 0) {
     try {
@@ -1530,7 +1575,12 @@ export async function editManualShipment(payload: ManualShipmentOrder): Promise<
         orderNeedsResi(payload) &&
         !(payload.no_resi && String(payload.no_resi).trim())
       ) {
-        patchPayload.status = payload.is_picking_printed && payload.is_label_printed ? 'diproses' : 'diterima';
+        patchPayload.status =
+          payload.batch_id ||
+          payload.daily_seq_no ||
+          (payload.is_picking_printed && payload.is_label_printed)
+            ? 'diproses'
+            : 'diterima';
       }
     }
 
@@ -1561,6 +1611,11 @@ export async function editManualShipment(payload: ManualShipmentOrder): Promise<
     delete patchPayload.is_label_printed;
     delete patchPayload.tgl_cetak_picking;
     delete patchPayload.tgl_cetak_label;
+    delete patchPayload.daily_seq_no;
+    delete patchPayload.daily_seq_date;
+    delete patchPayload.batch_id;
+    delete patchPayload.picking_invoice;
+    delete patchPayload.courier_group;
 
     if (patchPayload.pic_store !== undefined && patchPayload.pic_store !== null) {
       patchPayload.pic_store = String(patchPayload.pic_store).trim();
@@ -1659,9 +1714,10 @@ export async function updateOrderPrintStatus(
             : !!(targetOrder.tgl_jadwal_kirim_store && targetOrder.tgl_jadwal_kirim_store.trim()) ||
               currentStatus === 'dikirim' ||
               currentStatus === 'selesai';
+          const hasBatchProcessed = Boolean(targetOrder.batch_id || targetOrder.daily_seq_no);
           let nextStatus: ManualShipmentOrder['status'] = targetOrder.status;
           if (currentStatus !== 'batal' && !isAlreadyShipped) {
-            if (bothPrinted || isFlowAktif) {
+            if (hasBatchProcessed || currentStatus === 'diproses' || bothPrinted || isFlowAktif) {
               nextStatus = 'diproses';
             } else {
               nextStatus = 'diterima';
@@ -2397,4 +2453,844 @@ export async function syncAutoPickingTaskForManualOrder(
     };
   }
 }
+
+// =========================================================================
+// MANUAL SHIPMENT — BATCH PROCESSING, DAILY SEQUENCE (#1..#N) & LIVE PICKING
+// =========================================================================
+
+export const MANUAL_COURIER_GROUP_LABELS: Record<ManualCourierGroup, string> = {
+  INSTAN: 'Instan',
+  SAMEDAY: 'Same Day',
+  JNE: 'JNE',
+  STORE: 'Kirim Store',
+  LAINNYA: 'Lainnya',
+};
+
+export const MANUAL_COURIER_GROUP_ORDER: ManualCourierGroup[] = [
+  'INSTAN',
+  'SAMEDAY',
+  'JNE',
+  'STORE',
+  'LAINNYA',
+];
+
+export function classifyManualCourierGroup(order: Partial<ManualShipmentOrder> | any): ManualCourierGroup {
+  if (!order) return 'LAINNYA';
+  if (order.courier_group && MANUAL_COURIER_GROUP_ORDER.includes(order.courier_group)) {
+    return order.courier_group;
+  }
+  const jk = String(order.jasa_kirim || '').trim().toLowerCase();
+  if (jk.includes('instan') || jk.includes('gojek') || jk.includes('gosend') || jk.includes('grab') || jk.includes('lalamove')) {
+    if (jk.includes('same day') || jk.includes('sameday')) return 'SAMEDAY';
+    return 'INSTAN';
+  }
+  if (jk.includes('same day') || jk.includes('sameday') || jk.includes('paxel')) {
+    return 'SAMEDAY';
+  }
+  if (jk.includes('jne')) {
+    return 'JNE';
+  }
+  if (isKirimKeStoreOrder(order as ManualShipmentOrder) || jk.includes('store') || jk.includes('toko')) {
+    return 'STORE';
+  }
+  return 'LAINNYA';
+}
+
+export interface ManualPlannedOrderWithSeq {
+  order: ManualShipmentOrder;
+  seqNo: number;
+  seqDate: string;
+  courierGroup?: ManualCourierGroup;
+  batchId?: string;
+}
+
+export interface ManualPlannedPickingAggregateItem {
+  sku: string;
+  nama_produk: string;
+  size: string;
+  qty_req: number;
+  orderSeqNos: number[];
+  orderNos: string[];
+}
+
+export interface ManualPlannedCourierBlock {
+  courierGroup: ManualCourierGroup;
+  label: string;
+  batchNoSj: string;
+  plannedInvoice?: string;
+  seqDate: string;
+  seqStart: number;
+  seqEnd: number;
+  plannedOrders: ManualPlannedOrderWithSeq[];
+  pickingItems: ManualPlannedPickingAggregateItem[];
+  totalOrders: number;
+  totalPickQty: number;
+}
+
+export interface ManualSkuAvailabilityInfo {
+  sku: string;
+  warehouseTotalQty: number;
+  primaryLokasi: string;
+  locations: Array<{ lokasi: string; qty: number; area: string; priority: number }>;
+  storeStocks: Array<{ store: string; qty: number }>;
+}
+
+export type ManualItemPickingLiveStatus = 'waiting' | 'picked' | 'picking' | 'short' | 'store' | 'untracked';
+
+export interface ManualItemPickingProgress {
+  status: ManualItemPickingLiveStatus;
+  pickedQty: number;
+  requiredQty: number;
+  shortQty: number;
+  invoicePicking?: string;
+  pickerName?: string;
+  lokasiPicked?: string;
+}
+
+export interface ManualPickingProgressResult {
+  itemStatusMap: Map<string, ManualItemPickingProgress>;
+  orderStatusMap: Map<
+    string,
+    {
+      status: 'picked' | 'picking' | 'short' | 'waiting' | 'store_only' | 'untracked';
+      pickedQty: number;
+      requiredQty: number;
+      shortQty: number;
+      invoicePicking?: string;
+    }
+  >;
+  batchMetaMap: Map<string, { invoicePicking: string; isCompleted: boolean; totalReq: number; totalPicked: number }>;
+}
+
+function formatLocalYmd(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function getManualDefaultSeqDate(
+  closingHour = '19:00',
+  now: Date = new Date()
+): { todayStr: string; tomorrowStr: string; isAfterClosing: boolean; recommendedDate: string } {
+  const todayStr = formatLocalYmd(now);
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const tomorrowStr = formatLocalYmd(tomorrow);
+
+  const [hhRaw, mmRaw] = String(closingHour || '19:00').split(':');
+  const closeMinutes = (Number(hhRaw) || 19) * 60 + (Number(mmRaw) || 0);
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const isAfterClosing = nowMinutes >= closeMinutes;
+
+  return {
+    todayStr,
+    tomorrowStr,
+    isAfterClosing,
+    recommendedDate: isAfterClosing ? tomorrowStr : todayStr,
+  };
+}
+
+export function sortManualOrdersForProcessing(orders: ManualShipmentOrder[]): ManualShipmentOrder[] {
+  const priorityMap = new Map<ManualCourierGroup, number>();
+  MANUAL_COURIER_GROUP_ORDER.forEach((g, idx) => priorityMap.set(g, idx));
+
+  return [...orders].sort((a, b) => {
+    const ga = classifyManualCourierGroup(a);
+    const gb = classifyManualCourierGroup(b);
+    const pa = priorityMap.get(ga) ?? 99;
+    const pb = priorityMap.get(gb) ?? 99;
+    if (pa !== pb) return pa - pb;
+
+    const ta = a.created_at ? new Date(a.created_at).getTime() : Number.MAX_SAFE_INTEGER;
+    const tb = b.created_at ? new Date(b.created_at).getTime() : Number.MAX_SAFE_INTEGER;
+    const validTa = Number.isNaN(ta) ? Number.MAX_SAFE_INTEGER : ta;
+    const validTb = Number.isNaN(tb) ? Number.MAX_SAFE_INTEGER : tb;
+    if (validTa !== validTb) return validTa - validTb;
+
+    return String(a.no_pesanan || '').localeCompare(String(b.no_pesanan || ''));
+  });
+}
+
+export function getNextManualDailySeqStart(allOrders: ManualShipmentOrder[], seqDate: string): number {
+  let maxSeq = 0;
+  for (const o of allOrders) {
+    if (o.daily_seq_date === seqDate && typeof o.daily_seq_no === 'number' && o.daily_seq_no > maxSeq) {
+      maxSeq = o.daily_seq_no;
+    }
+  }
+  return maxSeq + 1;
+}
+
+export function getNextManualBatchIndexForDate(allOrders: ManualShipmentOrder[], seqDate: string): number {
+  const existingBatches = new Set<string>();
+  for (const o of allOrders) {
+    if (o.daily_seq_date === seqDate && o.batch_id) {
+      existingBatches.add(o.batch_id);
+    }
+  }
+  return existingBatches.size + 1;
+}
+
+export function buildManualPlannedCourierBlocks(
+  selectedOrders: ManualShipmentOrder[],
+  allOrders: ManualShipmentOrder[],
+  seqDate: string,
+  productCatalog: ProductItem[] = []
+): {
+  plannedOrders: ManualPlannedOrderWithSeq[];
+  blocks: ManualPlannedCourierBlock[];
+  seqStart: number;
+  seqEnd: number;
+} {
+  const sorted = sortManualOrdersForProcessing(selectedOrders);
+  const seqStart = getNextManualDailySeqStart(allOrders, seqDate);
+  const plannedOrders: ManualPlannedOrderWithSeq[] = sorted.map((order, idx) => ({
+    order,
+    seqNo: seqStart + idx,
+    seqDate,
+  }));
+
+  const byGroup = new Map<ManualCourierGroup, ManualPlannedOrderWithSeq[]>();
+  for (const entry of plannedOrders) {
+    const g = classifyManualCourierGroup(entry.order);
+    if (!byGroup.has(g)) byGroup.set(g, []);
+    byGroup.get(g)!.push(entry);
+  }
+
+  const dateCompact = seqDate.replace(/-/g, '').slice(2); // YYMMDD
+  let batchIdx = getNextManualBatchIndexForDate(allOrders, seqDate);
+  const blocks: ManualPlannedCourierBlock[] = [];
+
+  for (const group of MANUAL_COURIER_GROUP_ORDER) {
+    const list = byGroup.get(group);
+    if (!list || list.length === 0) continue;
+
+    const batchNoSj = `MS-${dateCompact}-B${batchIdx}-${group}`;
+    batchIdx += 1;
+
+    const itemMap = new Map<string, ManualPlannedPickingAggregateItem>();
+    for (const entry of list) {
+      const orderNo = String(entry.order.no_pesanan || entry.order.no_transaksi_customer || '-').trim();
+      for (const it of entry.order.items || []) {
+        // HANYA item fulfillment Gudang / Marketplace / Warehouse yang masuk ke SJ Picking & Tugas Picking!
+        if (!isMarketplaceFulfillmentItem(it)) continue;
+
+        const cleanSku = String(it.sku || '').trim().toUpperCase();
+        if (!cleanSku) continue;
+        const qty = Math.max(1, Number(it.qty) || 1);
+        const master = lookupProductBySku(cleanSku, productCatalog, it.nama_produk, it.size);
+        const officialName = master && master.found ? master.nama_produk : String(it.nama_produk || cleanSku);
+        const officialSize = master && master.found && master.size ? master.size : String(it.size || '-');
+
+        const existing = itemMap.get(cleanSku);
+        if (existing) {
+          existing.qty_req += qty;
+          if (!existing.orderSeqNos.includes(entry.seqNo)) existing.orderSeqNos.push(entry.seqNo);
+          if (!existing.orderNos.includes(orderNo)) existing.orderNos.push(orderNo);
+        } else {
+          itemMap.set(cleanSku, {
+            sku: cleanSku,
+            nama_produk: officialName,
+            size: officialSize,
+            qty_req: qty,
+            orderSeqNos: [entry.seqNo],
+            orderNos: [orderNo],
+          });
+        }
+      }
+    }
+
+    const pickingItems = Array.from(itemMap.values());
+    blocks.push({
+      courierGroup: group,
+      label: MANUAL_COURIER_GROUP_LABELS[group],
+      batchNoSj,
+      seqDate,
+      seqStart: list[0].seqNo,
+      seqEnd: list[list.length - 1].seqNo,
+      plannedOrders: list,
+      pickingItems,
+      totalOrders: list.length,
+      totalPickQty: pickingItems.reduce((s, it) => s + it.qty_req, 0),
+    });
+  }
+
+  return {
+    plannedOrders,
+    blocks,
+    seqStart,
+    seqEnd: plannedOrders.length > 0 ? plannedOrders[plannedOrders.length - 1].seqNo : seqStart,
+  };
+}
+
+export async function fetchManualLiveAvailability(
+  orders: ManualShipmentOrder[],
+  productCatalog: ProductItem[] = []
+): Promise<Map<string, ManualSkuAvailabilityInfo>> {
+  const result = new Map<string, ManualSkuAvailabilityInfo>();
+  const skuSet = new Set<string>();
+  for (const ord of orders) {
+    for (const it of ord.items || []) {
+      const clean = String(it.sku || '').trim().toUpperCase();
+      if (clean && clean !== 'NON-SKU' && clean !== 'ALTER-REPAIR') skuSet.add(clean);
+    }
+  }
+  const uniqueSkus = Array.from(skuSet);
+  if (uniqueSkus.length === 0) return result;
+
+  let stockRows: StockRealtimeItem[] = [];
+  try {
+    stockRows = await fetchStockForSkus(uniqueSkus);
+  } catch (err) {
+    console.warn('[ManualShipment] Gagal memuat lokasi rak live (fail-safe):', err);
+  }
+
+  const bySkuLocs = new Map<string, Array<{ lokasi: string; qty: number; area: string; priority: number }>>();
+  for (const row of stockRows) {
+    const sku = String(row.sku || '').trim().toUpperCase();
+    const lok = String(row.lokasi || '').trim().toUpperCase();
+    const qty = Number(row.sisa_stok) || 0;
+    if (!sku || !lok || qty <= 0) continue;
+    const priority = getPickingPriority(lok, row.area);
+    const area = getAreaFromLokasi(lok, row.area);
+    // Rule 7: Kecualikan Perbaikan & Anomali dari picking otomatis
+    if (priority > 3 || area === 'Perbaikan' || area === 'Anomali') continue;
+
+    if (!bySkuLocs.has(sku)) bySkuLocs.set(sku, []);
+    bySkuLocs.get(sku)!.push({ lokasi: lok, qty, area, priority });
+  }
+
+  const defaultStores = ['MKG', 'BTS', 'CPJ', 'PIM', 'LMP', 'NSJ', 'GST', 'LVT', 'LWS', 'PHB', 'TP', 'PMS', 'CWS'];
+
+  for (const sku of uniqueSkus) {
+    const locs = (bySkuLocs.get(sku) || []).sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      if (b.qty !== a.qty) return b.qty - a.qty;
+      return a.lokasi.localeCompare(b.lokasi);
+    });
+
+    const lookup = lookupProductBySku(sku, productCatalog);
+    const masterAny = lookup.masterItem as any;
+    const bMap = masterAny?.b && typeof masterAny.b === 'object' ? masterAny.b : {};
+    const dpMap = masterAny?.dealpos_channels && typeof masterAny.dealpos_channels === 'object' ? masterAny.dealpos_channels : {};
+    const dpCabang = dpMap?.cabang && typeof dpMap.cabang === 'object' ? dpMap.cabang : {};
+    const dpB = dpMap?.b && typeof dpMap.b === 'object' ? dpMap.b : {};
+
+    const storeStocks: Array<{ store: string; qty: number }> = [];
+    for (const storeCode of defaultStores) {
+      const qty = Number(bMap[storeCode] ?? dpMap[storeCode] ?? dpCabang[storeCode] ?? dpB[storeCode] ?? 0) || 0;
+      if (qty >= 1) {
+        storeStocks.push({ store: storeCode, qty });
+        if (storeStocks.length >= 3) break;
+      }
+    }
+
+    const fallbackLoc = lookup.masterItem?.lokasi ? String(lookup.masterItem.lokasi).trim().toUpperCase() : '';
+    result.set(sku, {
+      sku,
+      warehouseTotalQty: locs.reduce((s, l) => s + l.qty, 0),
+      primaryLokasi: locs[0]?.lokasi || fallbackLoc || '-',
+      locations: locs,
+      storeStocks,
+    });
+  }
+
+  return result;
+}
+
+export function sortManualPickingItemsByLocation<T extends { sku: string }>(
+  items: T[],
+  getLokasi: (item: T) => string
+): T[] {
+  return [...items].sort((a, b) => {
+    const la = String(getLokasi(a) || '').trim().toUpperCase() || '-';
+    const lb = String(getLokasi(b) || '').trim().toUpperCase() || '-';
+    const getRank = (lok: string) => {
+      if (!lok || lok === '-' || lok === '--' || lok === 'KOSONG') return 99;
+      const area = getAreaFromLokasi(lok);
+      if (area === 'Perbaikan' || area === 'Anomali') return 90;
+      return getPickingPriority(lok, area);
+    };
+    const pa = getRank(la);
+    const pb = getRank(lb);
+    if (pa !== pb) return pa - pb;
+    if (la !== lb) return la.localeCompare(lb, undefined, { numeric: true, sensitivity: 'base' });
+    return String(a.sku || '').localeCompare(String(b.sku || ''));
+  });
+}
+
+export function generateManualPickingWaMessage(
+  block: ManualPlannedCourierBlock,
+  stockMap: Map<string, ManualSkuAvailabilityInfo>,
+  invoicePicking?: string
+): string {
+  const lines: string[] = [];
+  lines.push(`📦 *TUGAS PICKING MANUAL SHIPMENT — ${block.label.toUpperCase()}*`);
+  lines.push(`Kode Batch: *${block.batchNoSj}*`);
+  lines.push(`No. Urut: *#${block.seqStart} – #${block.seqEnd}* (${block.totalOrders} pesanan · ${block.totalPickQty} pcs Gudang)`);
+  if (invoicePicking) {
+    lines.push(`Tag Scan WA: \`#OUT ${invoicePicking}\``);
+  }
+  lines.push('');
+
+  if (block.pickingItems.length === 0) {
+    lines.push('_Semua item pada batch ini dipenuhi dari Store Cabang (tidak ada pengambilan rak Gudang)._');
+    return lines.join('\n');
+  }
+
+  const itemsWithLoc = sortManualPickingItemsByLocation(
+    block.pickingItems.map((it) => {
+      const avail = stockMap.get(it.sku);
+      return {
+        ...it,
+        lokasi: avail?.primaryLokasi || '-',
+        whQty: avail?.warehouseTotalQty ?? 0,
+        storeStocks: avail?.storeStocks || [],
+      };
+    }),
+    (it) => it.lokasi
+  );
+
+  const byLoc = new Map<string, typeof itemsWithLoc>();
+  for (const it of itemsWithLoc) {
+    const key = it.lokasi || '-';
+    if (!byLoc.has(key)) byLoc.set(key, []);
+    byLoc.get(key)!.push(it);
+  }
+
+  for (const [loc, list] of byLoc.entries()) {
+    lines.push(`📍 *Rak ${loc}*`);
+    for (const it of list) {
+      const seqLabel = it.orderSeqNos.map((n) => `#${n}`).join(', ');
+      lines.push(`• *${it.sku}* — ${it.nama_produk} (${it.size}) × *${it.qty_req} pcs* [${seqLabel}]`);
+      if (it.whQty < it.qty_req && it.storeStocks.length > 0) {
+        const stTxt = it.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ');
+        lines.push(`  _⚠️ Stok gudang ${it.whQty} pcs · Store: ${stTxt}_`);
+      }
+    }
+  }
+
+  return lines.join('\n');
+}
+
+export async function commitManualBatchPicking(params: {
+  blocks: ManualPlannedCourierBlock[];
+  stockMap: Map<string, ManualSkuAvailabilityInfo>;
+  actor: string;
+  sendWaFonnte: boolean;
+  waGroupTarget?: string;
+}): Promise<{
+  updatedOrders: ManualShipmentOrder[];
+  createdBatches: Array<{
+    batchNoSj: string;
+    courierGroup: ManualCourierGroup;
+    seqStart: number;
+    seqEnd: number;
+    invoicePicking?: string;
+    waText: string;
+    waSent: boolean;
+    waError?: string;
+  }>;
+}> {
+  const { blocks, stockMap, actor, sendWaFonnte, waGroupTarget } = params;
+  const nowIso = new Date().toISOString();
+  const createdBatches: Array<{
+    batchNoSj: string;
+    courierGroup: ManualCourierGroup;
+    seqStart: number;
+    seqEnd: number;
+    invoicePicking?: string;
+    waText: string;
+    waSent: boolean;
+    waError?: string;
+  }> = [];
+
+  const updatedOrders: ManualShipmentOrder[] = [];
+
+  for (const block of blocks) {
+    let invoicePicking: string | undefined;
+
+    // Bersihkan tugas picking single-order yang masih PENDING (belum dipick) agar tidak duplikat dengan batch baru
+    await Promise.all(
+      block.plannedOrders.map(async (entry) => {
+        if (entry.order.no_pesanan) {
+          await removePendingAutoPickingTask(entry.order.no_pesanan).catch(() => {});
+        }
+      })
+    );
+
+    // WAJIB buat tugas picking di App Tugas Picking (picking_list) untuk item Gudang/Marketplace
+    if (block.pickingItems.length > 0) {
+      const pickingPayload = sortManualPickingItemsByLocation(
+        block.pickingItems.map((it) => {
+          const avail = stockMap.get(it.sku);
+          return {
+            sku: it.sku,
+            nama_produk: it.nama_produk,
+            size: it.size || '-',
+            lokasi: avail?.primaryLokasi || '-',
+            qty_req: it.qty_req,
+          };
+        }),
+        (it) => it.lokasi
+      );
+
+      const appRes = await createPickingSuratJalanSupabase(
+        block.batchNoSj,
+        `Manual Shipment - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
+        pickingPayload
+      );
+      invoicePicking = appRes.invoice_picking;
+    }
+
+    const waText = generateManualPickingWaMessage(block, stockMap, invoicePicking);
+    let waSent = false;
+    let waError: string | undefined;
+
+    if (sendWaFonnte && block.pickingItems.length > 0) {
+      const target = (waGroupTarget || getFonnteConfig().groupTarget || '').trim();
+      if (target) {
+        try {
+          const waRes = await sendFonnteMessage(target, waText);
+          waSent = waRes.success;
+          if (!waRes.success) waError = waRes.message;
+        } catch (err: any) {
+          waError = err?.message || 'Gagal kirim WhatsApp';
+        }
+      } else {
+        waError = 'Target grup WhatsApp belum diatur';
+      }
+    }
+
+    createdBatches.push({
+      batchNoSj: block.batchNoSj,
+      courierGroup: block.courierGroup,
+      seqStart: block.seqStart,
+      seqEnd: block.seqEnd,
+      invoicePicking,
+      waText,
+      waSent,
+      waError,
+    });
+
+    // Update setiap order di dalam blok ini secara paralel per chunk 5
+    const chunkSize = 5;
+    for (let i = 0; i < block.plannedOrders.length; i += chunkSize) {
+      const chunk = block.plannedOrders.slice(i, i + chunkSize);
+      const chunkUpdated = await Promise.all(
+        chunk.map(async (entry) => {
+          const ord = entry.order;
+          const enrichedItems = (ord.items || []).map((it) => {
+            if (!isMarketplaceFulfillmentItem(it)) return it;
+            const avail = stockMap.get(String(it.sku || '').trim().toUpperCase());
+            return avail && avail.primaryLokasi && avail.primaryLokasi !== '-'
+              ? { ...it, lokasi: avail.primaryLokasi }
+              : it;
+          });
+
+          const prevLogs = Array.isArray(ord.history_logs) ? ord.history_logs : [];
+          const batchLog: ManualShipmentHistoryLog = {
+            id: `log-batch-${Date.now()}-${entry.seqNo}`,
+            timestamp: nowIso,
+            actor: actor || 'Admin Gudang',
+            action: 'edited',
+            note: `Diproses dalam Batch ${block.batchNoSj} dengan No. Urut Harian #${entry.seqNo} (${entry.seqDate})${
+              invoicePicking ? ` · Picking: ${invoicePicking}` : ''
+            }.`,
+          };
+
+          const needsResi = orderNeedsResi(ord);
+          const hasResi = Boolean(ord.no_resi && String(ord.no_resi).trim());
+          const hasJadwal = Boolean(ord.tgl_jadwal_kirim_store && String(ord.tgl_jadwal_kirim_store).trim());
+          const isDone = needsResi ? hasResi : hasJadwal || ord.status === 'dikirim' || ord.status === 'selesai';
+
+          const nextOrder: ManualShipmentOrder = {
+            ...ord,
+            status: ord.status === 'batal' ? 'batal' : isDone ? 'dikirim' : 'diproses',
+            daily_seq_no: entry.seqNo,
+            daily_seq_date: entry.seqDate,
+            batch_id: block.batchNoSj,
+            picking_invoice: invoicePicking || ord.picking_invoice || undefined,
+            courier_group: block.courierGroup,
+            is_picking_printed: true,
+            tgl_cetak_picking: ord.tgl_cetak_picking || nowIso,
+            items: enrichedItems,
+            history_logs: [batchLog, ...prevLogs],
+          };
+
+          await editManualShipment(nextOrder);
+          return nextOrder;
+        })
+      );
+      updatedOrders.push(...chunkUpdated);
+    }
+  }
+
+  invalidateManualShipmentsCache();
+  return { updatedOrders, createdBatches };
+}
+
+export async function fetchManualPickingProgress(
+  orders: ManualShipmentOrder[]
+): Promise<ManualPickingProgressResult> {
+  const itemStatusMap = new Map<string, ManualItemPickingProgress>();
+  const orderStatusMap = new Map<
+    string,
+    {
+      status: 'picked' | 'picking' | 'short' | 'waiting' | 'store_only' | 'untracked';
+      pickedQty: number;
+      requiredQty: number;
+      shortQty: number;
+      invoicePicking?: string;
+    }
+  >();
+  const batchMetaMap = new Map<
+    string,
+    { invoicePicking: string; isCompleted: boolean; totalReq: number; totalPicked: number }
+  >();
+
+  // Kumpulkan baik batch_id (MS-YYMMDD-B1-...) maupun no_pesanan (untuk order individual yang dibuat sebelum batch)
+  const sjCandidates = new Set<string>();
+  for (const ord of orders) {
+    if (ord.status === 'batal') continue;
+    if (ord.batch_id) sjCandidates.add(String(ord.batch_id).trim().toUpperCase());
+    if (ord.no_pesanan) sjCandidates.add(String(ord.no_pesanan).trim().toUpperCase());
+  }
+
+  const cleanIds = Array.from(sjCandidates).filter(Boolean);
+  if (cleanIds.length === 0) {
+    return { itemStatusMap, orderStatusMap, batchMetaMap };
+  }
+
+  const pickingRows: PickingListItem[] = [];
+  const CHUNK_SIZE = 40;
+  for (let i = 0; i < cleanIds.length; i += CHUNK_SIZE) {
+    const chunk = cleanIds.slice(i, i + CHUNK_SIZE);
+    const inClause = chunk.map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
+    try {
+      const rows = await supabaseFetch<PickingListItem[]>(
+        'picking_list',
+        'GET',
+        null,
+        `select=id,invoice_picking,no_sj,sku,qty_req,qty_picked,status,lokasi,lokasi_picked,picker_name,is_kosong&no_sj=in.(${encodeURIComponent(inClause)})&limit=1000`
+      );
+      if (Array.isArray(rows)) pickingRows.push(...rows);
+    } catch (err) {
+      console.warn('[ManualShipment] Gagal memuat status live Tugas Picking:', err);
+    }
+  }
+
+  if (pickingRows.length === 0) {
+    return { itemStatusMap, orderStatusMap, batchMetaMap };
+  }
+
+  const rowsBySj = new Map<string, PickingListItem[]>();
+  for (const row of pickingRows) {
+    const sj = String(row.no_sj || '').trim().toUpperCase();
+    if (!sj) continue;
+    if (!rowsBySj.has(sj)) rowsBySj.set(sj, []);
+    rowsBySj.get(sj)!.push(row);
+  }
+
+  const remainingBySjSku = new Map<
+    string,
+    {
+      remainingPicked: number;
+      isCompleted: boolean;
+      isKosong: boolean;
+      invoicePicking: string;
+      pickerName: string;
+      lokasiPicked: string;
+    }
+  >();
+
+  for (const [sj, rows] of rowsBySj.entries()) {
+    const isCompleted = rows.length > 0 && rows.every((r) => r.status === 'SELESAI');
+    const invoicePicking = rows.find((r) => r.invoice_picking)?.invoice_picking || '';
+    const totalReq = rows.reduce((s, r) => s + (Number(r.qty_req) || 0), 0);
+    const totalPicked = rows.reduce((s, r) => s + (Number(r.qty_picked) || 0), 0);
+    batchMetaMap.set(sj, { invoicePicking, isCompleted, totalReq, totalPicked });
+
+    for (const r of rows) {
+      const sku = String(r.sku || '').trim().toUpperCase();
+      const key = `${sj}::${sku}`;
+      const prev = remainingBySjSku.get(key);
+      const picked = Number(r.qty_picked) || 0;
+      const kosong = Boolean(r.is_kosong) || (isCompleted && picked < (Number(r.qty_req) || 0));
+      if (prev) {
+        prev.remainingPicked += picked;
+        prev.isCompleted = prev.isCompleted && r.status === 'SELESAI';
+        prev.isKosong = prev.isKosong || kosong;
+        if (!prev.pickerName && r.picker_name) prev.pickerName = r.picker_name;
+        if (!prev.lokasiPicked && (r.lokasi_picked || r.lokasi)) prev.lokasiPicked = r.lokasi_picked || r.lokasi;
+      } else {
+        remainingBySjSku.set(key, {
+          remainingPicked: picked,
+          isCompleted: r.status === 'SELESAI',
+          isKosong: kosong,
+          invoicePicking: r.invoice_picking || invoicePicking,
+          pickerName: r.picker_name || '',
+          lokasiPicked: r.lokasi_picked || r.lokasi || '',
+        });
+      }
+    }
+  }
+
+  const sortedOrders = [...orders].sort((a, b) => {
+    const sa = a.daily_seq_no ?? Number.MAX_SAFE_INTEGER;
+    const sb = b.daily_seq_no ?? Number.MAX_SAFE_INTEGER;
+    if (sa !== sb) return sa - sb;
+    return String(a.no_pesanan || '').localeCompare(String(b.no_pesanan || ''));
+  });
+
+  for (const order of sortedOrders) {
+    const orderKey = String(order.no_pesanan || order.id || '').trim();
+    const batchSj = String(order.batch_id || '').trim().toUpperCase();
+    const singleSj = String(order.no_pesanan || '').trim().toUpperCase();
+    const activeSj = batchSj && rowsBySj.has(batchSj) ? batchSj : singleSj && rowsBySj.has(singleSj) ? singleSj : '';
+
+    let orderReqTotal = 0;
+    let orderPickedTotal = 0;
+    let orderShortTotal = 0;
+    let hasWarehouseItem = false;
+    let hasTrackedWarehouseItem = false;
+    let orderInvoicePicking: string | undefined;
+
+    (order.items || []).forEach((item, idx) => {
+      const itemMapKey = `${orderKey}::${idx}::${item.sku}`;
+      const qty = Math.max(1, Number(item.qty) || 1);
+
+      if (!isMarketplaceFulfillmentItem(item)) {
+        itemStatusMap.set(itemMapKey, {
+          status: 'store',
+          pickedQty: 0,
+          requiredQty: qty,
+          shortQty: 0,
+        });
+        return;
+      }
+
+      hasWarehouseItem = true;
+      orderReqTotal += qty;
+
+      if (!activeSj) {
+        itemStatusMap.set(itemMapKey, {
+          status: 'untracked',
+          pickedQty: 0,
+          requiredQty: qty,
+          shortQty: 0,
+        });
+        return;
+      }
+
+      const sku = String(item.sku || '').trim().toUpperCase();
+      const pool = remainingBySjSku.get(`${activeSj}::${sku}`);
+      if (!pool) {
+        itemStatusMap.set(itemMapKey, {
+          status: 'untracked',
+          pickedQty: 0,
+          requiredQty: qty,
+          shortQty: 0,
+        });
+        return;
+      }
+
+      hasTrackedWarehouseItem = true;
+      if (pool.invoicePicking) orderInvoicePicking = pool.invoicePicking;
+
+      const allocated = Math.min(qty, Math.max(0, pool.remainingPicked));
+      pool.remainingPicked = Math.max(0, pool.remainingPicked - allocated);
+      const sjDone = batchMetaMap.get(activeSj)?.isCompleted || pool.isCompleted;
+
+      orderPickedTotal += allocated;
+
+      if (allocated >= qty) {
+        itemStatusMap.set(itemMapKey, {
+          status: 'picked',
+          pickedQty: allocated,
+          requiredQty: qty,
+          shortQty: 0,
+          invoicePicking: pool.invoicePicking,
+          pickerName: pool.pickerName,
+          lokasiPicked: pool.lokasiPicked,
+        });
+      } else if (sjDone || pool.isKosong) {
+        const shortQty = qty - allocated;
+        orderShortTotal += shortQty;
+        itemStatusMap.set(itemMapKey, {
+          status: 'short',
+          pickedQty: allocated,
+          requiredQty: qty,
+          shortQty,
+          invoicePicking: pool.invoicePicking,
+          pickerName: pool.pickerName,
+          lokasiPicked: pool.lokasiPicked,
+        });
+      } else {
+        itemStatusMap.set(itemMapKey, {
+          status: allocated === 0 ? 'waiting' : 'picking',
+          pickedQty: allocated,
+          requiredQty: qty,
+          shortQty: qty - allocated,
+          invoicePicking: pool.invoicePicking,
+          pickerName: pool.pickerName,
+          lokasiPicked: pool.lokasiPicked,
+        });
+      }
+    });
+
+    if (orderKey) {
+      if (!hasWarehouseItem) {
+        orderStatusMap.set(orderKey, {
+          status: 'store_only',
+          pickedQty: 0,
+          requiredQty: 0,
+          shortQty: 0,
+        });
+      } else if (!hasTrackedWarehouseItem) {
+        orderStatusMap.set(orderKey, {
+          status: 'untracked',
+          pickedQty: 0,
+          requiredQty: orderReqTotal,
+          shortQty: 0,
+        });
+      } else if (orderPickedTotal >= orderReqTotal && orderReqTotal > 0) {
+        orderStatusMap.set(orderKey, {
+          status: 'picked',
+          pickedQty: orderPickedTotal,
+          requiredQty: orderReqTotal,
+          shortQty: 0,
+          invoicePicking: orderInvoicePicking,
+        });
+      } else if (orderShortTotal > 0) {
+        orderStatusMap.set(orderKey, {
+          status: 'short',
+          pickedQty: orderPickedTotal,
+          requiredQty: orderReqTotal,
+          shortQty: orderShortTotal,
+          invoicePicking: orderInvoicePicking,
+        });
+      } else if (orderPickedTotal > 0) {
+        orderStatusMap.set(orderKey, {
+          status: 'picking',
+          pickedQty: orderPickedTotal,
+          requiredQty: orderReqTotal,
+          shortQty: orderReqTotal - orderPickedTotal,
+          invoicePicking: orderInvoicePicking,
+        });
+      } else {
+        orderStatusMap.set(orderKey, {
+          status: 'waiting',
+          pickedQty: 0,
+          requiredQty: orderReqTotal,
+          shortQty: orderReqTotal,
+          invoicePicking: orderInvoicePicking,
+        });
+      }
+    }
+  }
+
+  return { itemStatusMap, orderStatusMap, batchMetaMap };
+}
+
 

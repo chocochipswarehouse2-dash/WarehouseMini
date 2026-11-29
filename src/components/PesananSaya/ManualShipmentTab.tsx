@@ -10,10 +10,12 @@ import { OrderActionSheet } from './OrderActionSheet';
 import { OrderDetailModal } from './OrderDetailModal';
 import { RekapOrderViews } from './RekapOrderViews';
 import { RekapToolbar } from './RekapToolbar';
+import { ManualProcessBatchModal } from './ManualProcessBatchModal';
+import { ManualReprintBatchModal, ManualReprintDocType } from './ManualReprintBatchModal';
 import { compressImage } from '../../utils/imageCompressor';
 import { uploadImageToGdrive } from '../../services/gdriveUpload';
 import { triggerOrderEmailNotifications } from '../../services/emailService';
-import { ProductItem, UserSession, ManualShipmentOrder, ManualShipmentItem } from '../../types';
+import { ProductItem, UserSession, ManualShipmentOrder, ManualShipmentItem, ManualCourierGroup } from '../../types';
 import { hasPermission, isSuperadmin } from '../../services/permissions';
 import { PhysicalScanInput } from '../PhysicalScanInput';
 import { AlterationRepairTab } from './AlterationRepairTab';
@@ -56,6 +58,19 @@ import {
   isMarketplaceFulfillmentItem,
   syncAutoPickingTaskForManualOrder,
   removePendingAutoPickingTask,
+  MANUAL_COURIER_GROUP_LABELS,
+  classifyManualCourierGroup,
+  getManualDefaultSeqDate,
+  sortManualOrdersForProcessing,
+  getNextManualDailySeqStart,
+  buildManualPlannedCourierBlocks,
+  fetchManualLiveAvailability,
+  fetchManualPickingProgress,
+  sortManualPickingItemsByLocation,
+  ManualSkuAvailabilityInfo,
+  ManualPickingProgressResult,
+  ManualPlannedOrderWithSeq,
+  ManualPlannedCourierBlock,
 } from '../../services/gasManualShipment';
 import { clearDeltaSyncCache } from '../../services/gasSync';
 import { sendFonnteMessage, getFonnteConfig } from '../../services/whatsapp';
@@ -160,7 +175,7 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
     }
     return userIsAdmin ? 'rekap' : 'form';
   });
-  const [filterOrderType, setFilterOrderType] = useState<'all' | 'manual_shipment' | 'manual_with_alter' | 'alteration_repair'>('all');
+  const [filterOrderType, setFilterOrderType] = useState<'all' | 'manual_shipment' | 'manual_pure' | 'manual_with_alter' | 'alteration_repair'>('all');
   const [filterAlterStatus, setFilterAlterStatus] = useState<'all' | 'manual_with_alter' | 'all_alter' | 'no_alter'>('all');
   const [isBulkResiModalOpen, setIsBulkResiModalOpen] = useState(false);
   const [isBulkSjModalOpen, setIsBulkSjModalOpen] = useState(false);
@@ -352,6 +367,18 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
   const [isFilterExpanded, setIsFilterExpanded] = useState<boolean>(false);
   const [filterSoldStatus, setFilterSoldStatus] = useState<'all' | 'has_sold'>('all');
   const [filterJasaKirim, setFilterJasaKirim] = useState<string>('all');
+  const [filterCourierGroup, setFilterCourierGroup] = useState<'ALL' | ManualCourierGroup>('ALL');
+  const [filterResi, setFilterResi] = useState<'all' | 'HAS_RESI' | 'NO_RESI'>('all');
+  const [filterSeqDate, setFilterSeqDate] = useState<string>('ALL');
+  const [filterBatchId, setFilterBatchId] = useState<string>('ALL');
+  const [stockMap, setStockMap] = useState<Map<string, ManualSkuAvailabilityInfo>>(new Map());
+  const [pickingProgress, setPickingProgress] = useState<ManualPickingProgressResult>({
+    itemStatusMap: new Map(),
+    orderStatusMap: new Map(),
+    batchMetaMap: new Map(),
+  });
+  const [processBatchOrders, setProcessBatchOrders] = useState<ManualShipmentOrder[] | null>(null);
+  const [reprintModalMode, setReprintModalMode] = useState<ManualReprintDocType | null>(null);
   const [filterStartDate, setFilterStartDate] = useState<string>('');
   const [filterEndDate, setFilterEndDate] = useState<string>('');
   const [sortBy, setSortBy] = useState<
@@ -853,11 +880,15 @@ _WMS Warehouse System_`;
   };
   const [spkPaperSize, setSpkPaperSize] = useState<'100x150' | 'A4'>('100x150');
   const [printPayload, setPrintPayload] = useState<{
-    mode: 'LABEL' | 'PICKING' | 'ALTER_WORK_ORDER';
+    mode: 'LABEL' | 'PICKING' | 'ALTER_WORK_ORDER' | 'CHECKLIST_A4' | 'PICKING_SJ_A4';
     orders: ManualShipmentOrder[];
     qrMap: Record<string, string>;
     timestamp: number;
     spkPaperSize?: '100x150' | 'A4';
+    plannedOrders?: ManualPlannedOrderWithSeq[];
+    seqDate?: string;
+    blocks?: ManualPlannedCourierBlock[];
+    invoiceMap?: Map<string, string>;
   } | null>(null);
 
   // Auto-trigger window.print saat payload cetak siap
@@ -873,6 +904,40 @@ _WMS Warehouse System_`;
     }, 500);
     return () => clearTimeout(timer);
   }, [printPayload?.timestamp]);
+
+  // Refresh live stock availability & picking progress whenever orders change or picking_list updates
+  useEffect(() => {
+    if (orders.length === 0) return;
+    let isMounted = true;
+    fetchManualLiveAvailability(orders, productCatalog)
+      .then((m) => {
+        if (isMounted) setStockMap(m);
+      })
+      .catch(() => {});
+    fetchManualPickingProgress(orders)
+      .then((p) => {
+        if (isMounted) setPickingProgress(p);
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, [orders, productCatalog]);
+
+  useEffect(() => {
+    const refreshPickingOnly = () => {
+      if (orders.length === 0) return;
+      fetchManualPickingProgress(orders)
+        .then((p) => setPickingProgress(p))
+        .catch(() => {});
+    };
+    window.addEventListener('picking_list_updated', refreshPickingOnly);
+    window.addEventListener('wms_picking_list_updated', refreshPickingOnly);
+    return () => {
+      window.removeEventListener('picking_list_updated', refreshPickingOnly);
+      window.removeEventListener('wms_picking_list_updated', refreshPickingOnly);
+    };
+  }, [orders]);
 
   // Form State - langsung terisi Order ID Manual Shipment unik anti-collision
   const [pengirim, setPengirim] = useState('');
@@ -4116,18 +4181,20 @@ _WMS Warehouse System_`;
   };
 
   // Helper: Tahap Sedang Diproses
-  // ATURAN WAJIB 2 KLIK ADMIN: Pindah dari Pesanan Baru ke Sedang Diproses HARUS melalui 2 klik:
-  // 1. Cetak Picking List (lembar ceklis) AND 2. Cetak Label Paket
-  // Jika baru 1 tahapan cetak (hanya picking list saja atau hanya label paket saja), tetap di Pesanan Baru.
+  // Pindah dari Pesanan Baru ke Sedang Diproses saat:
+  // 1. Diproses lewat Proses Batch Marketplace-style (batch_id / daily_seq_no terkunci atau status === 'diproses')
+  // 2. Atau Cetak Picking List & Cetak Label Paket keduanya sudah dicetak
+  // 3. Atau flow pengerjaan alterasi sudah aktif
   const isOrderSedangDiproses = (order: ManualShipmentOrder): boolean => {
     if (order.status === 'batal') return false;
     if (isOrderSelesai(order)) return false;
 
+    const hasBatchProcessed = Boolean(order.batch_id || order.daily_seq_no || order.status === 'diproses');
     const hasBothPrinted = !!(order.is_picking_printed && order.is_label_printed);
     const flowStr = (order.alteration_repair_data?.status_flow || '').toLowerCase();
     const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStr);
 
-    return hasBothPrinted || isFlowAktif;
+    return hasBatchProcessed || hasBothPrinted || isFlowAktif;
   };
 
   // Helper: Tahap Pesanan Baru
@@ -4875,6 +4942,25 @@ _WMS Warehouse System_`;
     );
   };
 
+  // Daftar unik tanggal proses (daily_seq_date) & batch_id untuk dropdown filter Marketplace-style
+  const uniqueSeqDates = useMemo(() => {
+    const s = new Set<string>();
+    scopedOrders.forEach((o) => {
+      if (o.daily_seq_date) s.add(o.daily_seq_date);
+    });
+    return Array.from(s).sort().reverse();
+  }, [scopedOrders]);
+
+  const uniqueBatches = useMemo(() => {
+    const s = new Set<string>();
+    scopedOrders.forEach((o) => {
+      if (!o.batch_id) return;
+      if (filterSeqDate !== 'ALL' && o.daily_seq_date !== filterSeqDate) return;
+      s.add(o.batch_id);
+    });
+    return Array.from(s).sort().reverse();
+  }, [scopedOrders, filterSeqDate]);
+
   const filteredOrders = useMemo(() => {
     let result = scopedOrders;
 
@@ -4894,6 +4980,28 @@ _WMS Warehouse System_`;
       result = result.filter(o => isOrderOutgoingStore(o));
     } else if (filterStoreDirection === 'incoming') {
       result = result.filter(o => isOrderIncomingFulfillment(o));
+    }
+
+    // Filter Kelompok Opsi Pengiriman (INSTAN, SAMEDAY, JNE, STORE, LAINNYA)
+    if (filterCourierGroup !== 'ALL') {
+      result = result.filter(o => (o.courier_group || classifyManualCourierGroup(o)) === filterCourierGroup);
+    }
+
+    // Filter Resi (HAS_RESI / NO_RESI)
+    if (filterResi === 'HAS_RESI') {
+      result = result.filter(o => Boolean((o.no_resi || '').trim()));
+    } else if (filterResi === 'NO_RESI') {
+      result = result.filter(o => o.status !== 'batal' && !((o.no_resi || '').trim()));
+    }
+
+    // Filter Tanggal Urut Proses (daily_seq_date)
+    if (filterSeqDate !== 'ALL') {
+      result = result.filter(o => o.daily_seq_date === filterSeqDate);
+    }
+
+    // Filter Batch ID (batch_id)
+    if (filterBatchId !== 'ALL') {
+      result = result.filter(o => o.batch_id === filterBatchId);
     }
 
     // Filter Jenis Pesanan (Manual Shipment vs Alteration & Repair vs Manual With Alter)
@@ -5007,10 +5115,14 @@ _WMS Warehouse System_`;
       result = result.filter(o => !!(o.is_picking_printed && o.is_label_printed));
     }
 
-    // Search filter
+    // Search filter (termasuk pencarian #NoUrut seperti #1, #12 dan Batch ID MS-...)
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase().trim();
+      const seqNumQuery = q.startsWith('#') ? Number(q.slice(1)) : NaN;
       result = result.filter(o => 
+        (!isNaN(seqNumQuery) && seqNumQuery > 0 && Number(o.daily_seq_no) === seqNumQuery) ||
+        (o.batch_id && o.batch_id.toLowerCase().includes(q)) ||
+        (o.picking_invoice && o.picking_invoice.toLowerCase().includes(q)) ||
         (o.no_pesanan && o.no_pesanan.toLowerCase().includes(q)) ||
         (o.no_transaksi_customer && o.no_transaksi_customer.toLowerCase().includes(q)) ||
         (o.jasa_kirim && o.jasa_kirim.toLowerCase().includes(q)) ||
@@ -5024,6 +5136,11 @@ _WMS Warehouse System_`;
     }
 
     // Custom Sorting (Terbaru, Terlama/FIFO, Per Toko, Customer, Ekspedisi, Qty, Prioritas Cetak, Target Alter)
+    // Di tab 'baru' dengan sort default 'newest', urutkan sesuai prioritas kurir + FIFO seperti Marketplace agar estimasi #1, #2, #3 berurutan rapi!
+    if (stageTab === 'baru' && sortBy === 'newest') {
+      return sortManualOrdersForProcessing(result);
+    }
+
     const getOrderTimestamp = (o: ManualShipmentOrder): number => {
       const raw = o.created_at || (o as any).tanggal || '';
       if (!raw) return 0;
@@ -5099,8 +5216,13 @@ _WMS Warehouse System_`;
           return targetA !== targetB ? targetA - targetB : timeA - timeB;
         }
         case 'newest':
-        default:
+        default: {
+          // Jika di tab Diproses dan tanggal urut sama, tampilkan berdasarkan #SeqNo jika ada
+          if (stageTab === 'diproses' && a.daily_seq_date && a.daily_seq_date === b.daily_seq_date && a.daily_seq_no && b.daily_seq_no) {
+            return Number(a.daily_seq_no) - Number(b.daily_seq_no);
+          }
           return timeB - timeA;
+        }
       }
     });
 
@@ -5109,6 +5231,10 @@ _WMS Warehouse System_`;
     scopedOrders,
     stageTab,
     searchTerm,
+    filterCourierGroup,
+    filterResi,
+    filterSeqDate,
+    filterBatchId,
     filterJasaKirim,
     filterStatus,
     filterStartDate,
@@ -5121,6 +5247,22 @@ _WMS Warehouse System_`;
     filterStoreDirection,
     sortBy,
   ]);
+
+  // Estimasi Nomor Urut Harian (#1, #2, ...) untuk pesanan di tab Baru (seperti Marketplace)
+  const seqEstimateMap = useMemo(() => {
+    const map = new Map<string, number>();
+    if (stageTab !== 'baru') return map;
+    const todayDate = getManualDefaultSeqDate().recommendedDate;
+    const startSeq = getNextManualDailySeqStart(orders, todayDate);
+    const orderedBaru = sortManualOrdersForProcessing(filteredOrders);
+    orderedBaru.forEach((o, idx) => {
+      const k = getOrderKey(o);
+      if (k) {
+        map.set(k, o.daily_seq_no && o.daily_seq_no > 0 ? o.daily_seq_no : startSeq + idx);
+      }
+    });
+    return map;
+  }, [stageTab, filteredOrders, orders]);
 
   // Multi-choice Helper: Hitung pesanan terpilih dalam filter saat ini
   const selectedInFilteredCount = useMemo(() => {
@@ -5168,6 +5310,147 @@ _WMS Warehouse System_`;
     setSelectedOrders(newSet);
   };
 
+  // Handler Buka Modal Proses Batch Marketplace-Style
+  const handleOpenProcessBatchModal = (singleOrder?: ManualShipmentOrder) => {
+    if (!userIsAdmin || isStoreUser) {
+      onShowToast('Akses ditolak: Hanya Admin Gudang / Superadmin yang dapat memproses batch pesanan.', 'error');
+      return;
+    }
+    if (singleOrder) {
+      setProcessBatchOrders([singleOrder]);
+      return;
+    }
+    const selectedList = filteredOrders.filter((o) => {
+      const k = getOrderKey(o);
+      return k && selectedOrders.has(k);
+    });
+    const targetList = selectedList.length > 0 ? selectedList : filteredOrders.filter((o) => o.status !== 'batal');
+    if (targetList.length === 0) {
+      onShowToast('Tidak ada pesanan aktif untuk diproses batch.', 'warning');
+      return;
+    }
+    setProcessBatchOrders(targetList);
+  };
+
+  // Format Cetak A4 #1: Lembar Ceklis Admin A4 (Urut #1..#N per Kurir, mencakup Item Gudang + Item Store + Alterasi)
+  const handlePrintChecklistA4 = (
+    plannedOrders: ManualPlannedOrderWithSeq[],
+    seqDate: string
+  ) => {
+    if (!plannedOrders || plannedOrders.length === 0) {
+      onShowToast('Tidak ada pesanan untuk dicetak di Lembar Ceklis Admin A4.', 'warning');
+      return;
+    }
+    setPrintPayload({
+      mode: 'CHECKLIST_A4',
+      orders: plannedOrders.map((p) => p.order),
+      plannedOrders,
+      seqDate,
+      qrMap: {},
+      timestamp: Date.now(),
+    });
+    onShowToast(`Menyiapkan cetak Lembar Ceklis Admin A4 (${plannedOrders.length} pesanan)...`, 'info');
+  };
+
+  // Format Cetak A4 #2 (Opsional): Surat Jalan (SJ) Picking List A4 ber-QR #OUT [invoice_picking]
+  const handlePrintPickingSjA4 = async (
+    blocks: ManualPlannedCourierBlock[],
+    invoiceMap?: Map<string, string>
+  ) => {
+    const validBlocks = (blocks || []).filter((b) => b.pickingItems.length > 0);
+    if (validBlocks.length === 0) {
+      onShowToast('Tidak ada item fulfillment Gudang/Marketplace untuk dicetak pada SJ Picking A4.', 'info');
+      return;
+    }
+
+    const qrMap: Record<string, string> = {};
+    for (const block of validBlocks) {
+      const invCode =
+        invoiceMap?.get(block.courierGroup) ||
+        invoiceMap?.get(block.batchNoSj) ||
+        block.plannedInvoice ||
+        block.batchNoSj;
+      const qrText = `#OUT ${invCode}`;
+      try {
+        qrMap[block.courierGroup] = await QRCode.toDataURL(qrText, {
+          width: 160,
+          margin: 1,
+          color: { dark: '#000000', light: '#ffffff' },
+        });
+      } catch (err) {
+        console.warn('Gagal membuat QR SJ Picking:', err);
+      }
+    }
+
+    const allOrdersInBlocks: ManualShipmentOrder[] = [];
+    validBlocks.forEach((b) => {
+      b.plannedOrders.forEach((p) => allOrdersInBlocks.push(p.order));
+    });
+
+    setPrintPayload({
+      mode: 'PICKING_SJ_A4',
+      orders: allOrdersInBlocks,
+      blocks: validBlocks,
+      invoiceMap,
+      qrMap,
+      timestamp: Date.now(),
+    });
+    onShowToast(`Menyiapkan cetak SJ Picking A4 ber-QR #OUT (${validBlocks.length} blok kurir)...`, 'success');
+  };
+
+  // Handler Cetak Ulang Multi-Batch dari ManualReprintBatchModal
+  const handleReprintFromModal = async (
+    targetOrders: ManualShipmentOrder[],
+    mode: ManualReprintDocType
+  ) => {
+    if (!targetOrders || targetOrders.length === 0) {
+      onShowToast('Pilih minimal 1 batch untuk dicetak ulang.', 'warning');
+      return;
+    }
+    const seqDate =
+      targetOrders.find((o) => o.daily_seq_date)?.daily_seq_date ||
+      getManualDefaultSeqDate().recommendedDate;
+
+    const sorted = sortManualOrdersForProcessing(targetOrders);
+    sorted.sort((a, b) => (Number(a.daily_seq_no) || 9999) - (Number(b.daily_seq_no) || 9999));
+
+    const plannedOrders: ManualPlannedOrderWithSeq[] = sorted.map((order, idx) => ({
+      order,
+      seqNo: order.daily_seq_no && order.daily_seq_no > 0 ? order.daily_seq_no : idx + 1,
+      seqDate: order.daily_seq_date || seqDate,
+      courierGroup: order.courier_group || classifyManualCourierGroup(order),
+      batchId: order.batch_id || 'MS-REPRINT',
+    }));
+
+    if (mode === 'checklist') {
+      handlePrintChecklistA4(plannedOrders, seqDate);
+      return;
+    }
+
+    // Mode picking_sj: bangun blok per batch_id / courierGroup lengkap dengan invoice_picking asli
+    const plan = buildManualPlannedCourierBlocks(
+      sorted,
+      orders,
+      seqDate,
+      productCatalog
+    );
+    const blocks = plan.blocks.map((b) => {
+      const existingBatchId =
+        b.plannedOrders.find((p) => p.order.batch_id)?.order.batch_id || b.batchNoSj;
+      const existingInvoice =
+        b.plannedOrders.find((p) => p.order.picking_invoice)?.order.picking_invoice ||
+        pickingProgress.batchMetaMap.get(existingBatchId.toUpperCase())?.invoicePicking ||
+        existingBatchId;
+      return {
+        ...b,
+        batchNoSj: existingBatchId,
+        plannedInvoice: existingInvoice,
+      };
+    });
+
+    await handlePrintPickingSjA4(blocks);
+  };
+
   const handlePrintBatchSjStruk = (targetOrder?: ManualShipmentOrder) => {
     if (targetOrder) {
       setSjAlterModalOrders([targetOrder]);
@@ -5206,7 +5489,10 @@ _WMS Warehouse System_`;
     // SKU | Nama produk | size | qty
     const headers = [
       'Order ID',
-      'Tanggal',
+      'No Urut Harian',
+      'Tgl Proses',
+      'Batch ID',
+      'Tanggal Order',
       'Pengirim',
       'PIC Store',
       'No Telp Pengirim',
@@ -5248,6 +5534,9 @@ _WMS Warehouse System_`;
 
       const baseOrderCols = [
         o.no_pesanan || '',
+        o.daily_seq_no ? `#${o.daily_seq_no}` : '',
+        o.daily_seq_date || '',
+        o.batch_id || '',
         orderDate,
         o.nama_pengirim || '',
         o.pic_store || '',
@@ -5278,7 +5567,7 @@ _WMS Warehouse System_`;
             size,
             it.qty || 1,
             it.fulfillment || '',
-          it.no_sj_dealpos || '',
+            it.no_sj_dealpos || '',
           ];
 
           rows.push(rowCols.map(escapeCsv).join(','));
@@ -5286,6 +5575,7 @@ _WMS Warehouse System_`;
       } else {
         const rowCols = [
           ...baseOrderCols,
+          '',
           '',
           '',
           '',
@@ -5347,6 +5637,8 @@ _WMS Warehouse System_`;
         ? filteredOrders.length
         : filteredOrders.filter((o) => !o.is_picking_printed).length || filteredOrders.length;
 
+    const nextSeqEstimate = getNextManualDailySeqStart(orders, getManualDefaultSeqDate().recommendedDate);
+
     return (
       <div className="bg-white dark:bg-slate-900 rounded-xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col h-full min-h-[560px] transition-colors">
         <RekapToolbar
@@ -5382,6 +5674,20 @@ _WMS Warehouse System_`;
           onSetFilterOrderType={setFilterOrderType}
           filterPrintStatus={filterPrintStatus}
           onSetFilterPrintStatus={setFilterPrintStatus}
+          filterCourierGroup={filterCourierGroup}
+          onSetFilterCourierGroup={setFilterCourierGroup}
+          filterResi={filterResi}
+          onSetFilterResi={setFilterResi}
+          filterSeqDate={filterSeqDate}
+          onSetFilterSeqDate={(val) => {
+            setFilterSeqDate(val);
+            setFilterBatchId("ALL");
+          }}
+          filterBatchId={filterBatchId}
+          onSetFilterBatchId={setFilterBatchId}
+          uniqueSeqDates={uniqueSeqDates}
+          uniqueBatches={uniqueBatches}
+          nextSeqEstimate={nextSeqEstimate}
           searchTerm={searchTerm}
           onSetSearchTerm={setSearchTerm}
           sortBy={sortBy}
@@ -5395,7 +5701,7 @@ _WMS Warehouse System_`;
           filterStatus={filterStatus}
           onSetFilterStatus={setFilterStatus}
           filterAlterStatus={filterAlterStatus}
-          onSetFilterAlterStatus={setFilterAlterStatus}
+          onSetFilterAlterStatus={(val) => setFilterAlterStatus(val as any)}
           filterDealposSj={filterDealposSj}
           onSetFilterDealposSj={setFilterDealposSj}
           filterSoldStatus={filterSoldStatus}
@@ -5408,6 +5714,10 @@ _WMS Warehouse System_`;
             setSearchTerm("");
             setSortBy("newest");
             setFilterStore("all");
+            setFilterCourierGroup("ALL");
+            setFilterResi("all");
+            setFilterSeqDate("ALL");
+            setFilterBatchId("ALL");
             setFilterJasaKirim("all");
             setFilterStatus("all");
             setFilterAlterStatus("all");
@@ -5438,6 +5748,9 @@ _WMS Warehouse System_`;
                 : filteredOrders.filter((o) => !o.is_picking_printed);
             handleSendPickingWaGroup(targetList.length > 0 ? targetList : filteredOrders);
           }}
+          onOpenProcessBatchModal={() => handleOpenProcessBatchModal()}
+          onOpenReprintChecklistModal={() => setReprintModalMode("checklist")}
+          onOpenReprintPickingSjModal={() => setReprintModalMode("picking_sj")}
           selectedCount={selectedOrders.size}
           selectedAlterCount={selectedAlterOrders.length}
           isAllFilteredSelected={isAllFilteredSelected}
@@ -5472,6 +5785,10 @@ _WMS Warehouse System_`;
             getOrderKey={getOrderKey}
             productCatalog={productCatalog}
             outlets={outlets}
+            stockMap={stockMap}
+            pickingProgress={pickingProgress}
+            seqEstimateMap={seqEstimateMap}
+            onProcessSingleOrderBatch={(o) => handleOpenProcessBatchModal(o)}
             copiedSj={copiedSj}
             copiedResi={copiedResi}
             onCopySj={(sj) => {
@@ -5989,6 +6306,10 @@ _WMS Warehouse System_`;
                   ? `Siap Cetak Label A6 (${printPayload.orders.length} Paket)`
                   : printPayload.mode === 'ALTER_WORK_ORDER'
                   ? `Siap Cetak SPK Penjahit (${printPayload.orders.length} Pesanan)`
+                  : printPayload.mode === 'CHECKLIST_A4'
+                  ? `Siap Cetak Lembar Ceklis Admin A4 (${printPayload.plannedOrders?.length || printPayload.orders.length} Pesanan)`
+                  : printPayload.mode === 'PICKING_SJ_A4'
+                  ? `Siap Cetak SJ Picking A4 ber-QR #OUT (${printPayload.blocks?.length || 1} Blok Kurir)`
                   : `Siap Cetak Picking List (${printPayload.orders.length} Pesanan)`}
               </div>
               <div className="text-[10px] text-slate-300 truncate">
@@ -6647,6 +6968,319 @@ _WMS Warehouse System_`;
                 </div>
               );
             })
+          ) : printPayload.mode === 'CHECKLIST_A4' ? (
+            // Format A4 #1: LEMBAR CEKLIS PESANAN ADMIN (Urut #1..#N per Kurir, mencakup Item Gudang + Item Store + Alterasi)
+            (() => {
+              const plannedList = printPayload.plannedOrders || [];
+              const seqDateStr = printPayload.seqDate || getManualDefaultSeqDate().recommendedDate;
+              const todayStr = new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+              const operatorName = session?.name || getUserPersonName(session?.username) || 'Admin Gudang';
+
+              // Kelompokkan per courierGroup agar rapi seperti Marketplace
+              const grouped = new Map<ManualCourierGroup, ManualPlannedOrderWithSeq[]>();
+              plannedList.forEach((p) => {
+                const g = p.courierGroup || classifyManualCourierGroup(p.order);
+                if (!grouped.has(g)) grouped.set(g, []);
+                grouped.get(g)!.push(p);
+              });
+
+              const totalOrders = plannedList.length;
+              const totalPcs = plannedList.reduce((acc, p) => {
+                const items = ensureOrderItems(p.order).filter(
+                  (it) => it.item_status !== 'sold_out' && it.item_status !== 'cancelled'
+                );
+                return acc + items.reduce((s, it) => s + (Number(it.qty) || 1), 0);
+              }, 0);
+
+              return (
+                <div className="bg-white w-full text-black p-2 max-w-[850px] mx-auto text-[9.5px]">
+                  {/* Header Lembar Ceklis Admin A4 */}
+                  <div className="border-b-2 border-black pb-2 mb-3 flex justify-between items-start">
+                    <div>
+                      <h1 className="text-base font-black tracking-tight uppercase">
+                        LEMBAR CEKLIS PESANAN MANUAL SHIPMENT (ADMIN &amp; QC PACKING)
+                      </h1>
+                      <div className="text-[10px] text-gray-700 mt-0.5">
+                        Format A4 #1 • Urut berdasarkan <b>#No. Urut Harian ({seqDateStr})</b> • Mencakup Item Gudang &amp; Item Store
+                      </div>
+                    </div>
+                    <div className="text-right text-[9.5px] font-mono">
+                      <div><b>Tgl Urut:</b> {seqDateStr}</div>
+                      <div><b>Tgl Cetak:</b> {todayStr}</div>
+                      <div><b>Operator:</b> {operatorName}</div>
+                    </div>
+                  </div>
+
+                  {/* Ringkasan */}
+                  <div className="flex justify-between items-center text-[10px] mb-3 bg-gray-100 p-2 border border-gray-300 rounded font-mono">
+                    <div><b>Total Pesanan:</b> {totalOrders} Pesanan</div>
+                    <div><b>Total Fisik:</b> {totalPcs} Pcs</div>
+                    <div><b>Rentang #Urut:</b> #{plannedList[0]?.seqNo || 1} – #{plannedList[plannedList.length - 1]?.seqNo || totalOrders}</div>
+                    <div><b>Paraf Admin QC:</b> ________________</div>
+                  </div>
+
+                  {Array.from(grouped.entries()).map(([group, groupOrders], gIdx) => {
+                    const batchIds = Array.from(
+                      new Set(groupOrders.map((p) => p.batchId || p.order.batch_id).filter(Boolean))
+                    ).join(', ');
+                    return (
+                      <div key={group} className={gIdx > 0 ? 'mt-4' : ''}>
+                        <div className="bg-black text-white px-2.5 py-1 text-[10px] font-black uppercase flex justify-between items-center">
+                          <span>
+                            KELOMPOK PENGIRIMAN: {MANUAL_COURIER_GROUP_LABELS[group]} ({groupOrders.length} PESANAN)
+                          </span>
+                          <span className="font-mono text-[9.5px]">
+                            BATCH: {batchIds || '-'} • #{groupOrders[0]?.seqNo}–#{groupOrders[groupOrders.length - 1]?.seqNo}
+                          </span>
+                        </div>
+
+                        <table className="w-full border-collapse text-[9px]">
+                          <thead>
+                            <tr className="bg-gray-200">
+                              <th className="border border-black p-1 text-center font-black w-[6%]">#Urut</th>
+                              <th className="border border-black p-1 text-left font-black w-[16%]">No. Pesanan &amp; Store</th>
+                              <th className="border border-black p-1 text-left font-black w-[13%]">Kurir / Resi / SJ</th>
+                              <th className="border border-black p-1 text-left font-black w-[14%]">Customer</th>
+                              <th className="border border-black p-1 text-left font-black w-[13%]">SKU</th>
+                              <th className="border border-black p-1 text-left font-black w-[22%]">Nama Produk &amp; Size</th>
+                              <th className="border border-black p-1 text-center font-black w-[4%]">Qty</th>
+                              <th className="border border-black p-1 text-center font-black w-[8%]">Sumber / Rak</th>
+                              <th className="border border-black p-1 text-center font-black w-[4%]">Cek</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {groupOrders.map((planned) => {
+                              const order = planned.order;
+                              const items = ensureOrderItems(order);
+                              const rowCount = Math.max(1, items.length);
+                              const existingSj = items.map((it) => getValidItemSjDealpos(order, it)).find(Boolean) || '';
+
+                              return items.map((item, itemIdx) => {
+                                const cleanSku = (item.sku || '').trim().toUpperCase();
+                                const lookup = lookupProductBySku(cleanSku, productCatalog, item.nama_produk, item.size);
+                                const cleanName = lookup && lookup.found ? lookup.nama_produk : item.nama_produk || cleanSku;
+                                const cleanSize =
+                                  lookup && lookup.found
+                                    ? lookup.size || '-'
+                                    : !isCorruptedColorCodeSize(cleanSku, item.size) && item.size && item.size !== 'Default'
+                                    ? item.size
+                                    : '-';
+                                const isSold = item.item_status === 'sold_out' || item.item_status === 'cancelled';
+                                const isStore = isStoreFulfilledItem(order, item);
+                                const avail = stockMap.get(cleanSku);
+
+                                return (
+                                  <tr key={`${order.no_pesanan}-${itemIdx}`} className={isSold ? 'opacity-50 line-through' : ''}>
+                                    {itemIdx === 0 && (
+                                      <>
+                                        <td rowSpan={rowCount} className="border border-black p-1 text-center align-top font-mono font-black text-[11px] bg-gray-50">
+                                          #{planned.seqNo}
+                                        </td>
+                                        <td rowSpan={rowCount} className="border border-black p-1 align-top">
+                                          <div className="font-mono font-black text-[9.5px]">{order.no_pesanan}</div>
+                                          <div className="font-bold text-[8.5px] text-gray-800">{order.nama_pengirim}</div>
+                                          {order.pic_store && <div className="text-[8px] text-gray-600">PIC: {order.pic_store}</div>}
+                                        </td>
+                                        <td rowSpan={rowCount} className="border border-black p-1 align-top">
+                                          <div className="font-bold text-[8.5px]">{order.jasa_kirim || '-'}</div>
+                                          {order.no_resi && <div className="font-mono text-[8px]">Resi: {order.no_resi}</div>}
+                                          {existingSj && <div className="font-mono text-[8px]">SJ: {existingSj}</div>}
+                                        </td>
+                                        <td rowSpan={rowCount} className="border border-black p-1 align-top">
+                                          <div className="font-bold text-[9px]">{order.nama_tujuan}</div>
+                                          {order.no_telp_tujuan && <div className="font-mono text-[8px] text-gray-700">{order.no_telp_tujuan}</div>}
+                                        </td>
+                                      </>
+                                    )}
+                                    <td className="border border-black p-1 align-top font-mono font-bold text-[8.5px]">
+                                      {cleanSku || '-'}
+                                    </td>
+                                    <td className="border border-black p-1 align-top">
+                                      <div className="font-semibold text-[8.5px] leading-snug">
+                                        {cleanName} {cleanSize && cleanSize !== '-' ? `(${cleanSize})` : ''}
+                                      </div>
+                                      {isRealAlterItem(item) && (
+                                        <div className="text-[8px] font-bold text-rose-800 mt-0.5">
+                                          ✂️ Alter [{item.id_form_alter || 'ALT'}]: {item.alteration_detail || '-'}
+                                        </div>
+                                      )}
+                                      {isSold && <div className="text-[8px] font-black text-red-700">[SOLD OUT]</div>}
+                                    </td>
+                                    <td className="border border-black p-1 text-center align-top font-mono font-black text-[10px]">
+                                      {isSold ? 0 : item.qty || 1}
+                                    </td>
+                                    <td className="border border-black p-1 text-center align-top font-mono text-[8.5px]">
+                                      {isStore ? (
+                                        <div>
+                                          <div className="font-black text-blue-900 uppercase">
+                                            STORE: {getStoreCode(item.fulfillment || '') || item.fulfillment}
+                                          </div>
+                                          <div className="text-[7.5px]">
+                                            {isStoreItemReceived(order, item) ? '✓ Terima WH' : '⏳ Kirim WH'}
+                                          </div>
+                                        </div>
+                                      ) : avail && avail.locations.length > 0 ? (
+                                        <div className="font-black">
+                                          {avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')}
+                                        </div>
+                                      ) : (
+                                        <div>{item.lokasi || '-'}</div>
+                                      )}
+                                    </td>
+                                    <td className="border border-black p-1 text-center align-middle">
+                                      <div className="w-3.5 h-3.5 border border-black mx-auto" />
+                                    </td>
+                                  </tr>
+                                );
+                              });
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()
+          ) : printPayload.mode === 'PICKING_SJ_A4' ? (
+            // Format A4 #2 (Opsional): SURAT JALAN (SJ) PICKING LIST GUDANG ber-QR #OUT [invoice_picking]
+            // Hanya memuat item fulfillment Gudang/Marketplace yang diurutkan per Lokasi Rak Prioritas (A001 -> D100 -> Kolian -> Blok F)
+            (printPayload.blocks || []).map((block, bIdx) => {
+              const invCode =
+                printPayload.invoiceMap?.get(block.courierGroup) ||
+                printPayload.invoiceMap?.get(block.batchNoSj) ||
+                block.plannedInvoice ||
+                block.batchNoSj;
+              const qrDataUrl = printPayload.qrMap[block.courierGroup] || '';
+              const todayStr = new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+              const operatorName = session?.name || getUserPersonName(session?.username) || 'Admin Gudang';
+              const sortedItems = sortManualPickingItemsByLocation(
+                block.pickingItems,
+                (it) => stockMap.get(it.sku)?.primaryLokasi || '-'
+              );
+              const totalPcs = sortedItems.reduce((s, it) => s + it.qty_req, 0);
+
+              return (
+                <div
+                  key={`${block.batchNoSj}-${bIdx}`}
+                  className="page-break bg-white w-full text-black p-2 max-w-[850px] mx-auto text-[9.5px]"
+                  style={{
+                    pageBreakAfter: bIdx < (printPayload.blocks?.length || 1) - 1 ? 'always' : 'auto',
+                    breakAfter: bIdx < (printPayload.blocks?.length || 1) - 1 ? 'page' : 'auto',
+                  }}
+                >
+                  {/* Header SJ Picking dengan QR #OUT [invoice_picking] */}
+                  <div className="border-b-2 border-black pb-2 mb-3 flex justify-between items-start gap-4">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="bg-black text-white px-2 py-0.5 text-[10px] font-black uppercase">
+                          SURAT JALAN (SJ) PICKING GUDANG
+                        </span>
+                        <span className="font-mono font-black text-xs border border-black px-2 py-0.5">
+                          {MANUAL_COURIER_GROUP_LABELS[block.courierGroup]}
+                        </span>
+                      </div>
+                      <h1 className="text-base font-black tracking-tight uppercase mt-1 font-mono">
+                        INVOICE PICKING: {invCode}
+                      </h1>
+                      <div className="text-[9.5px] text-gray-700 mt-0.5">
+                        Batch: <b className="font-mono">{block.batchNoSj}</b> • No. Urut Pesanan:{' '}
+                        <b className="font-mono">
+                          #{block.seqStart}
+                          {block.seqEnd !== block.seqStart ? `–#${block.seqEnd}` : ''}
+                        </b>{' '}
+                        • Tgl Cetak: {todayStr}
+                      </div>
+                      <div className="text-[9px] text-gray-600 mt-0.5">
+                        *Hanya mencantumkan item fulfillment <b>Gudang / Marketplace</b> (diurutkan per Lokasi Rak Prioritas). Scan QR di kanan atas untuk korelasi <b>#OUT {invCode}</b>.
+                      </div>
+                    </div>
+
+                    {/* QR Box #OUT [invoice_picking] */}
+                    <div className="border-2 border-black p-1.5 flex flex-col items-center justify-center shrink-0 bg-white w-[125px]">
+                      {qrDataUrl && (
+                        <img
+                          src={qrDataUrl}
+                          alt={`#OUT ${invCode}`}
+                          className="w-[84px] h-[84px] object-contain block"
+                        />
+                      )}
+                      <div className="text-[8.5px] font-mono font-black text-center mt-1 leading-tight break-all">
+                        #OUT {invCode}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Summary Info */}
+                  <div className="flex justify-between items-center text-[10px] mb-2.5 bg-gray-100 p-2 border border-gray-300 rounded font-mono">
+                    <div><b>Pesanan Gudang:</b> {block.plannedOrders.length} Order</div>
+                    <div><b>Total SKU Unik:</b> {sortedItems.length} SKU</div>
+                    <div><b>Total Picking:</b> {totalPcs} Pcs</div>
+                    <div><b>Admin:</b> {operatorName}</div>
+                    <div><b>Picker:</b> ________________</div>
+                  </div>
+
+                  {/* Tabel Picking Teragregasi per Lokasi Rak */}
+                  <table className="w-full border-collapse text-[9.5px]">
+                    <thead>
+                      <tr className="bg-gray-200">
+                        <th className="border border-black p-1.5 text-center font-black w-[5%]">No</th>
+                        <th className="border border-black p-1.5 text-left font-black w-[20%]">Lokasi Rak (Stok)</th>
+                        <th className="border border-black p-1.5 text-left font-black w-[16%]">SKU</th>
+                        <th className="border border-black p-1.5 text-left font-black w-[28%]">Nama Produk &amp; Size</th>
+                        <th className="border border-black p-1.5 text-center font-black w-[7%]">Qty</th>
+                        <th className="border border-black p-1.5 text-left font-black w-[18%]">Ref #Urut &amp; Order</th>
+                        <th className="border border-black p-1.5 text-center font-black w-[6%]">Pick</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sortedItems.map((it, idx) => {
+                        const avail = stockMap.get(it.sku);
+                        const lokasiString =
+                          avail && avail.locations.length > 0
+                            ? avail.locations.map((l) => `${l.lokasi} [${l.qty}]`).join(', ')
+                            : avail?.primaryLokasi || 'KOSONG';
+                        return (
+                          <tr key={`${it.sku}-${idx}`}>
+                            <td className="border border-black p-1.5 text-center font-mono font-bold">
+                              {idx + 1}
+                            </td>
+                            <td className="border border-black p-1.5 font-mono font-black text-[10px] bg-gray-50">
+                              {lokasiString}
+                            </td>
+                            <td className="border border-black p-1.5 font-mono font-black text-[10px]">
+                              {it.sku}
+                            </td>
+                            <td className="border border-black p-1.5">
+                              <div className="font-bold text-[9.5px] leading-snug">{it.nama_produk}</div>
+                              {it.size && it.size !== '-' && (
+                                <div className="text-[8.5px] text-gray-700 font-mono">Size: <b>{it.size}</b></div>
+                              )}
+                            </td>
+                            <td className="border border-black p-1.5 text-center font-mono font-black text-xs">
+                              {it.qty_req}
+                            </td>
+                            <td className="border border-black p-1.5 font-mono text-[8.5px]">
+                              <div className="font-black">
+                                {it.orderSeqNos.map((n) => `#${n}`).join(', ')}
+                              </div>
+                              {it.orderNos.length > 0 && (
+                                <div className="text-[8px] text-gray-600 truncate">
+                                  {it.orderNos.join(', ')}
+                                </div>
+                              )}
+                            </td>
+                            <td className="border border-black p-1.5 text-center align-middle">
+                              <div className="w-4 h-4 border border-black mx-auto" />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })
           ) : (
             // Massal Multi-Order Picking List Mode (Shopee Tabular Style)
             (() => {
@@ -6804,6 +7438,42 @@ _WMS Warehouse System_`;
           )}
         </div>
         </>
+      )}
+
+      {/* Modal Proses Batch, Lembar Ceklis Admin A4 & Kirim Tugas Picking (Marketplace-Style) */}
+      {processBatchOrders && (
+        <ManualProcessBatchModal
+          onClose={() => setProcessBatchOrders(null)}
+          selectedOrders={processBatchOrders}
+          allOrders={orders}
+          stockMap={stockMap}
+          productCatalog={productCatalog}
+          actor={session?.name || getUserPersonName(session?.username) || session?.username || 'Admin Gudang'}
+          onShowToast={onShowToast}
+          onPrintChecklist={(plannedOrders, seqDate) => handlePrintChecklistA4(plannedOrders, seqDate)}
+          onPrintPickingSj={(blocks, invoiceMap) => {
+            void handlePrintPickingSjA4(blocks, invoiceMap);
+          }}
+          onCommitted={async () => {
+            setSelectedOrders(new Set());
+            await loadOrders(true);
+            setStageTab('diproses');
+          }}
+        />
+      )}
+
+      {/* Modal Cetak Ulang Multi-Batch (Lembar Ceklis Admin A4 & SJ Picking A4 ber-QR #OUT) */}
+      {reprintModalMode && (
+        <ManualReprintBatchModal
+          mode={reprintModalMode}
+          orders={scopedOrders}
+          onClose={() => setReprintModalMode(null)}
+          onConfirmPrint={(targetOrders) => {
+            const modeToRun = reprintModalMode;
+            setReprintModalMode(null);
+            void handleReprintFromModal(targetOrders, modeToRun);
+          }}
+        />
       )}
 
 

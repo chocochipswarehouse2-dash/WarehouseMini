@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.44.3",
-  "versionCode": 643,
+  "version": "v2.45.0",
+  "versionCode": 650,
   "buildDate": "29 November 2026",
-  "buildHash": "wms-261129-v643-1831",
-  "releaseTitle": "WMS v2.44.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261129-v650-1245",
+  "releaseTitle": "WMS v2.45.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
     "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",
@@ -29,6 +29,19 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.44.3",
+    "versionCode": 643,
+    "buildDate": "29 November 2026",
+    "buildHash": "wms-261129-v643-1831",
+    "releaseTitle": "WMS v2.44.3 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
+      "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",
+      "Pesan kiriman sendiri maupun notifikasi sistem keluar (konfirmasi pesanan, update resi, jadwal kirim, reminder) tidak lagi dihitung belum dibaca atau memunculkan bubble chat"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.44.2",
     "versionCode": 642,
@@ -113,19 +126,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "29 November 2026",
     "buildHash": "wms-261129-v630-1231",
     "releaseTitle": "WMS v2.43.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan parser khusus import JNECorporated (tabel HTML 35 kolom export portal JNE, Order Id ke deskripsi, Tanggal Kiriman DD-MMM-YYYY, Kota Penerima, dan proteksi leading zero 0191)",
-      "Mengisolasi logika parser JNEmember dan JNECorporated agar import JNEmember tetap aman",
-      "Menambahkan dukungan format tanggal bernama bulan dan leading zero 0191 pada backend GAS JNE"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.42.5",
-    "versionCode": 625,
-    "buildDate": "29 November 2026",
-    "buildHash": "wms-261129-v625-1130",
-    "releaseTitle": "WMS v2.42.5 — Auto-Update Perubahan Resi & Kolom Tabel Kontekstual per Fase Tab",
     "releaseNotes": [
       "Menambahkan parser khusus import JNECorporated (tabel HTML 35 kolom export portal JNE, Order Id ke deskripsi, Tanggal Kiriman DD-MMM-YYYY, Kota Penerima, dan proteksi leading zero 0191)",
       "Mengisolasi logika parser JNEmember dan JNECorporated agar import JNEmember tetap aman",

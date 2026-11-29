@@ -4,6 +4,18 @@
 
 ---
 
+## v2.45.0 — 29 November 2026
+**Modul**: Pesanan Saya — Rekap Manual Shipment & Alter (`src/types.ts`, `src/services/gasManualShipment.ts`, `src/components/PesananSaya/RekapToolbar.tsx`, `src/components/PesananSaya/RekapOrderViews.tsx`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/components/PesananSaya/ManualProcessBatchModal.tsx`, `src/components/PesananSaya/ManualReprintBatchModal.tsx`, `src/data/initialStoreFaq.ts`, `.agents/skills/wms-table-card-split-views/SKILL.md`)
+- **Penyelarasan Penuh Tabel 12-Kolom, Filter & Alur Kerja Manual Shipment dengan Marketplace Fulfilment**:
+  - **Tabel Desktop 12-Kolom `rowSpan` Per-SKU (`RekapOrderViews.tsx`)**: Mengadopsi struktur tabel Marketplace (`No & #Urut Harian` sticky kiri ber-aksen warna grup kurir | `No. Pesanan, Store & Batch` | `Opsi Pengiriman` | `Waktu & Target` | `Status, Live Picking, Resi & SJ DealPOS` | `Nama Cust` | `No HP` | `SKU & status picking item` | `Nama Produk (Master Produk), Alterasi & Sold Out` | `Qty` | `Lokasi Rak Gudang Live / Terima WH Store` | `Aksi`) dengan tetap mempertahankan seluruh fitur unik Manual Shipment (Store Pengirim & PIC, SJ DealPOS, konfirmasi Terima WH / Kirim ke Gudang role-aware, SPK Alterasi, Label A6, SJ Struk Thermal).
+  - **5 Tab Status & Panel Filter Gaya Marketplace (`RekapToolbar.tsx`)**: Menyediakan 5 pill tab (`Baru`, `Diproses`, `Selesai`, `Batal`, `Semua`) dengan panel filter kolapsibel bergaya Marketplace (pill `Opsi Pengiriman`: `Semua`/`Instan`/`Same Day`/`JNE`/`Kirim Store`/`Lainnya`, filter `Store`, `Resi`, `SJ DealPOS`, `Tgl Proses`, `Batch`, `Jenis`, `Cetak`, `Stok`, `Kurir Spesifik`, `Urutkan`, dan rentang tanggal).
+  - **Metode `#No. Urut Pesanan Harian (#1, #2, ...)` & Proses Batch (`ManualProcessBatchModal.tsx` & `gasManualShipment.ts`)**: Menampilkan estimasi `#No. Urut` di tab `Baru`, lalu saat Admin klik **`Proses Batch, Ceklis & Kirim Picking`** sistem mengunci `daily_seq_no` (`#1..#N`), `daily_seq_date`, dan `batch_id` (`MS-YYMMDD-Bxx-...`) di `[STORE_METADATA]`, memindahkan pesanan dari `Baru` ke `Diproses`, serta mengintegrasikan pembuatan tugas di `picking_list`.
+  - **Pemisahan Item Gudang vs Store & 2 Format Dokumen A4 (`CHECKLIST_A4` & `PICKING_SJ_A4`)**:
+    - **Format A4 #1 (`Lembar Ceklis Admin A4`)**: Dicetak di Langkah 1 modal Proses Batch (atau via **`Cetak Ulang Ceklis`** multi-batch di `ManualReprintBatchModal.tsx`), diurutkan berdasarkan `#Urut Pesanan (#1..#N)` dan menampilkan seluruh item pesanan (baik item Gudang/Marketplace maupun item Store beserta catatan Alterasi) untuk tim Admin/QC.
+    - **Format A4 #2 Opsional (`SJ Picking List A4 ber-QR #OUT`) & 3 Metode Distribusi Picking**: Hanya memasukkan item dengan fulfillment **Gudang / Marketplace** ke tugas `picking_list`. Di Langkah 2 modal Proses Batch, Admin dapat memilih **`App Tugas Picking` (Default Paperless)**, **`Grup WA + App Tugas Picking`**, atau **`Print SJ + App Tugas Picking` (Opsional cetak fisik SJ Picking A4 ber-QR `#OUT [invoice_picking]` yang diurutkan menurut prioritas lokasi rak gudang)**.
+
+---
+
 ## v2.44.3 — 29 November 2026
 **Modul**: Fulfilment Pesanan Online Website & WooCommerce (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Pindah Status Manual (Force Move)**:

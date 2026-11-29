@@ -42,23 +42,32 @@ const [viewMode, setViewMode] = useState<'table' | 'card'>(() => {
 ## 2. Mode 1: Versi Tabel (`viewMode === 'table'`) — Dual-Mode Desktop & Mobile
 
 ### A. Desktop Executive Table (`hidden md:block`)
-1. **Maksimal 5–6 Kolom Proporsional (`lg:table-fixed w-full`)**:
-   - Checkbox (`w-10`)
-   - Col 1 (`Pesanan & Store`): `lg:w-[20%]` — `#no_pesanan` (mono), 1 status badge, Store · Tanggal, PIC · Ref/DPOS (tipografi bersih, **TANPA kotak abu-abu bersarang**).
-   - Col 2 (`Customer & Kurir`): `lg:w-[17%]` — Nama Customer, No. Telp (mono), Kurir, alamat clamped 2 baris.
-   - Col 3 (`Produk`): `lg:w-[27%]` — Daftar item dengan pembatas hairline `divide-y` (Nama, Size, `×qty`, SKU, fulfillment, catatan alter).
-   - Col 4 (`Dokumen & Resi`): `lg:w-[20%]` — Ringkasan 2–3 baris rapi (`SJ DealPOS`, `Resi / Jadwal`, `Pick ✓ · Label ✓`).
-   - Col 5 (`Aksi`): `lg:w-[16%] text-right` — **Hanya 2 kontrol seragam**: `1 Primary Contextual CTA` + tombol `⋯` pembuka **Action Sheet Terkelompok** (DILARANG menaruh `<select>` mentah atau menebar tombol aksi di banyak kolom!).
+1. **2 Pola Tabel Desktop Standar (`min-w-[1100px] lg:table-fixed w-full`)**:
+   - **Pola 1 — Marketplace & Manual Shipment 12-Kolom Per-Item `rowSpan` (`OnlineMarketplaceTab`, `ShopeeTab`, `TikTokTab`, `RekapOrderViews` Manual Shipment)**:
+     - Col 1 (`No` sticky left `w-11 lg:w-[4.5%]`): Checkbox, `#daily_seq_no` (`#1`, `#2`, ... atau estimasi di tab Baru), `daily_seq_date`, border kiri warna grup kurir (`border-l-4`).
+     - Col 2 (`No. Pesanan & Store` `lg:w-[11.5%]`): `#no_pesanan` (mono), Store badge, `batch_id` (`MS-...`/`SHP-...`), PIC & Ref.
+     - Col 3 (`Opsi Pengiriman` `lg:w-[8.5%]`): Pill grup kurir (`INSTAN`/`SAMEDAY`/`JNE`/`STORE`/`LAINNYA`), nama jasa kirim, jadwal kirim store.
+     - Col 4 (`Waktu & Target` `lg:w-[8%]`): Tanggal order, target selesai alterasi, total Pcs.
+     - Col 5 (`Status & Dokumen` `lg:w-[12.5%]`): Stage badge, Live Picking progress badge (`Picking Selesai ✓`/`Sedang Dipicking`/`Antrean Picking`), Resi + tombol inline `Input Resi`/`Ubah`, SJ DealPOS + `+ Input`, indikator `Pick ✓` & `Label ✓`.
+     - Col 6 (`Nama Cust` `lg:w-[8%]`): Nama penerima + tombol buka detail.
+     - Col 7 (`No HP` `lg:w-[7.5%]`): Nomor telepon (`font-mono`).
+     - Col 8 (`SKU` per-item row `lg:w-[9.5%]`): `item.sku` (`font-mono`), fulfillment pill (`Gudang` vs `Store`), & status picking per-item.
+     - Col 9 (`Nama Produk` per-item row `lg:w-[13%]`): Nama & Size resmi (`lookupProductBySku`), badge detail Alterasi/SPK, toggle Sold Out, serta tombol `+N produk lainnya` jika pesanan memiliki `> 2` SKU.
+     - Col 10 (`Qty` per-item row `lg:w-[3.5%]`): Jumlah pcs per baris SKU.
+     - Col 11 (`Lokasi` per-item row `lg:w-[7%]`): Pill lokasi rak live (`A001 [5]`) untuk item Gudang/Marketplace, atau kode Store + tombol `Terima WH`/`Sudah WH` untuk item Store.
+     - Col 12 (`Aksi` `lg:w-[6.5%]`): **Hanya 2 kontrol seragam**: `1 Primary Contextual CTA` + tombol `⋯` pembuka **Action Sheet Terkelompok**.
+   - **Pola 2 — Compact 5–6 Kolom Proporsional (Modul Rekap Umum)**:
+     - Checkbox (`w-10`), Col 1 (`Pesanan & Store`), Col 2 (`Customer & Kurir`), Col 3 (`Produk`), Col 4 (`Dokumen & Resi`), Col 5 (`Aksi` `1 Primary CTA + ⋯`).
 2. **Anti-Table-Clipping Guardrail (WAJIB agar kolom kanan tidak pernah terpotong)**:
    - Wrapper tabel di dalam container `rounded-2xl border overflow-hidden` **WAJIB `w-full overflow-x-auto`** (DILARANG memakai `lg:overflow-x-visible`, karena saat zoom-in atau lebar layar sempit `overflow-hidden` pada parent akan memotong kolom kanan).
-   - Pada `lg:table-fixed`, kolom `Aksi` yang menampung `Primary CTA + ⋯` wajib dialokasikan minimal `w-[8%]`–`w-[16%]` (tidak boleh `< 8%`), dan tombol CTA compact wajib memakai `w-full max-w-full whitespace-normal leading-tight` dengan label ringkas 1–2 kata (`title` berisi label lengkap).
+   - Pada `lg:table-fixed`, tombol CTA compact di kolom `Aksi` wajib memakai `w-full max-w-full whitespace-normal leading-tight` dengan label ringkas 1–2 kata (`title` berisi label lengkap).
 
 ### B. Mobile Native Compact List-Table (`md:hidden`) — ZERO Horizontal Scroll
 - Di layar HP (`< 768px`), mode `Tabel` **WAJIB** tampil sebagai daftar ringkas pas 100% lebar layar (`divide-y bg-white dark:bg-slate-900`) tanpa scroll horizontal:
   - Ketuk baris langsung membuka modal Detail Lengkap.
-  - Baris 1: Nama Customer (bold) + 1 status badge ringkas.
-  - Baris 2: `#no_pesanan` (mono) · Store · Total Pcs · Kurir.
-  - Baris 3: Item pertama (`+N item`) + indikator status mikro (`Alter`, `Resi ✓`, `SJ ✓`).
+  - Baris 1: `#daily_seq_no` + Nama Customer (bold) + 1 status badge ringkas.
+  - Baris 2: `#no_pesanan` (mono) · `batch_id` · Store · Total Pcs · Kurir.
+  - Baris 3: Item pertama (`+N item`) + pill lokasi rak / indikator status mikro (`Alter`, `Picking`, `Resi ✓`, `SJ ✓`).
   - Sisi kanan: Tombol `⋯` (`w-10 h-10`) membuka **Native Slide-Up Bottom Action Sheet**.
 
 ---

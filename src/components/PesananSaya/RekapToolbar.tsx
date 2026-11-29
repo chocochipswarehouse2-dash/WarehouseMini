@@ -1,30 +1,57 @@
-import React, { useRef, useEffect } from 'react';
+import React from 'react';
 import {
-  ArrowUpDown,
-  Ban,
-  Building2,
-  CheckCircle2,
-  ChevronDown,
-  Clock,
-  Download,
-  FileText,
-  Filter,
-  LayoutGrid,
-  Loader2,
-  MoreHorizontal,
-  Package,
-  Printer,
   RefreshCw,
+  MoreHorizontal,
+  Barcode,
+  FileSpreadsheet,
+  Presentation,
+  Download,
   RotateCcw,
-  Scissors,
-  Search,
+  LayoutList,
+  LayoutGrid,
   Send,
-  Sparkles,
-  Table,
   Truck,
+  Search,
   X,
+  ArrowUpDown,
+  Filter,
+  Printer,
+  FileText,
+  Scissors,
+  CheckSquare,
+  Square,
+  SlidersHorizontal,
 } from 'lucide-react';
-import { OutletItem } from '../../services/gasManualShipment';
+import { ManualCourierGroup } from '../../types';
+import { MANUAL_COURIER_GROUP_LABELS, MANUAL_COURIER_GROUP_ORDER } from '../../services/gasManualShipment';
+import { OutletContactInfo } from '../../services/gasManualShipment';
+
+export type RekapStageTab = 'baru' | 'diproses' | 'selesai' | 'batal' | 'semua';
+export type RekapStoreDirection = 'all' | 'outgoing' | 'incoming';
+export type RekapOrderTypeFilter = 'all' | 'manual_shipment' | 'manual_pure' | 'manual_with_alter' | 'alteration_repair';
+export type RekapPrintStatusFilter =
+  | 'all'
+  | 'unprinted_label'
+  | 'printed_label'
+  | 'unprinted_picking'
+  | 'printed_picking'
+  | 'incomplete_print'
+  | 'complete_print';
+export type RekapDealposSjFilter = 'all' | 'need_sj' | 'has_sj';
+export type RekapSoldStatusFilter = 'all' | 'has_sold';
+export type RekapResiFilter = 'all' | 'HAS_RESI' | 'NO_RESI';
+export type RekapSortBy =
+  | 'newest'
+  | 'oldest'
+  | 'store_asc'
+  | 'store_desc'
+  | 'customer_asc'
+  | 'customer_desc'
+  | 'courier_asc'
+  | 'qty_desc'
+  | 'qty_asc'
+  | 'unprinted_first'
+  | 'target_alter_asc';
 
 export interface RekapToolbarProps {
   viewMode: 'table' | 'card';
@@ -35,8 +62,9 @@ export interface RekapToolbarProps {
   loading: boolean;
   userIsAdmin: boolean;
   isStoreUser: boolean;
-  userAssignedStore: string;
-  // Counts
+  userAssignedStore?: string | null;
+
+  // Stage & counts
   countBaru: number;
   countDiproses: number;
   countSelesai: number;
@@ -52,55 +80,75 @@ export interface RekapToolbarProps {
   printedLabelCount: number;
   pendingSjCount: number;
   unprintedPickingFilteredCount: number;
-  // Filter states
-  stageTab: string;
-  onSetStageTab: (tab: any) => void;
-  filterStoreDirection: 'all' | 'outgoing' | 'incoming';
-  onSelectStoreDirection: (dir: 'all' | 'outgoing' | 'incoming') => void;
-  filterOrderType: string;
-  onSetFilterOrderType: (t: any) => void;
-  filterPrintStatus: string;
-  onSetFilterPrintStatus: (p: any) => void;
+
+  // Active stage & filters
+  stageTab: RekapStageTab;
+  onSetStageTab: (tab: RekapStageTab) => void;
+  filterStoreDirection: RekapStoreDirection;
+  onSelectStoreDirection: (dir: RekapStoreDirection) => void;
+  filterOrderType: RekapOrderTypeFilter;
+  onSetFilterOrderType: (val: RekapOrderTypeFilter) => void;
+  filterPrintStatus: RekapPrintStatusFilter;
+  onSetFilterPrintStatus: (val: RekapPrintStatusFilter) => void;
   searchTerm: string;
-  onSetSearchTerm: (s: string) => void;
-  sortBy: string;
-  onSetSortBy: (s: any) => void;
+  onSetSearchTerm: (val: string) => void;
+  sortBy: RekapSortBy;
+  onSetSortBy: (val: RekapSortBy) => void;
   isFilterExpanded: boolean;
   onToggleFilterExpanded: () => void;
   filterStore: string;
-  onSetFilterStore: (s: string) => void;
+  onSetFilterStore: (val: string) => void;
   filterJasaKirim: string;
-  onSetFilterJasaKirim: (s: string) => void;
+  onSetFilterJasaKirim: (val: string) => void;
+  filterCourierGroup: 'ALL' | ManualCourierGroup;
+  onSetFilterCourierGroup: (val: 'ALL' | ManualCourierGroup) => void;
+  filterResi: RekapResiFilter;
+  onSetFilterResi: (val: RekapResiFilter) => void;
+  filterSeqDate: string;
+  onSetFilterSeqDate: (val: string) => void;
+  uniqueSeqDates: string[];
+  filterBatchId: string;
+  onSetFilterBatchId: (val: string) => void;
+  uniqueBatches: string[];
+  nextSeqEstimate: number;
   filterStatus: string;
-  onSetFilterStatus: (s: string) => void;
+  onSetFilterStatus: (val: string) => void;
   filterAlterStatus: string;
-  onSetFilterAlterStatus: (s: any) => void;
-  filterDealposSj: string;
-  onSetFilterDealposSj: (s: any) => void;
-  filterSoldStatus: string;
-  onSetFilterSoldStatus: (s: any) => void;
+  onSetFilterAlterStatus: (val: string) => void;
+  filterDealposSj: RekapDealposSjFilter;
+  onSetFilterDealposSj: (val: RekapDealposSjFilter) => void;
+  filterSoldStatus: RekapSoldStatusFilter;
+  onSetFilterSoldStatus: (val: RekapSoldStatusFilter) => void;
   filterStartDate: string;
-  onSetFilterStartDate: (s: string) => void;
+  onSetFilterStartDate: (val: string) => void;
   filterEndDate: string;
-  onSetFilterEndDate: (s: string) => void;
+  onSetFilterEndDate: (val: string) => void;
   onResetAllFilters: () => void;
-  outlets: OutletItem[];
+
+  // Lists
+  outlets: Array<{ id?: string; nama: string; kode?: string; no_wa?: string }>;
   jasaKirimList: string[];
-  // Utility menu
+
+  // Utility menu & modal triggers
   isUtilsMenuOpen: boolean;
-  onSetUtilsMenuOpen: (v: boolean) => void;
+  onSetUtilsMenuOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
   onOpenBulkResi: () => void;
   onOpenBulkSj: () => void;
   onOpenSopPresentation: () => void;
   onExportCsv: () => void;
   onRefreshDelta: () => void;
   onForceReload: () => void;
-  // Quick print mass actions
+
+  // Batch & Quick Print / Process Actions
   isSendingPickingWa: boolean;
+  onOpenProcessBatchModal: () => void;
+  onOpenReprintChecklistModal: () => void;
+  onOpenReprintPickingSjModal: () => void;
   onQuickPrintMassLabel: () => void;
   onQuickPrintMassPicking: () => void;
   onQuickSendPickingWaGroup: () => void;
-  // Selection / Batch bar
+
+  // Selection state
   selectedCount: number;
   selectedAlterCount: number;
   isAllFilteredSelected: boolean;
@@ -136,9 +184,7 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
   unassignedResiCount,
   unprintedLabelCount,
   unprintedPickingCount,
-  printedLabelCount,
   pendingSjCount,
-  unprintedPickingFilteredCount,
   stageTab,
   onSetStageTab,
   filterStoreDirection,
@@ -157,6 +203,17 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
   onSetFilterStore,
   filterJasaKirim,
   onSetFilterJasaKirim,
+  filterCourierGroup,
+  onSetFilterCourierGroup,
+  filterResi,
+  onSetFilterResi,
+  filterSeqDate,
+  onSetFilterSeqDate,
+  uniqueSeqDates,
+  filterBatchId,
+  onSetFilterBatchId,
+  uniqueBatches,
+  nextSeqEstimate,
   filterStatus,
   onSetFilterStatus,
   filterAlterStatus,
@@ -181,749 +238,737 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
   onRefreshDelta,
   onForceReload,
   isSendingPickingWa,
+  onOpenProcessBatchModal,
+  onOpenReprintChecklistModal,
+  onOpenReprintPickingSjModal,
   onQuickPrintMassLabel,
-  onQuickPrintMassPicking,
   onQuickSendPickingWaGroup,
   selectedCount,
   selectedAlterCount,
   isAllFilteredSelected,
-  isSomeFilteredSelected,
   onToggleSelectAllFiltered,
   onUnselectAll,
   onBatchPrintSjStruk,
-  onBatchPrintPicking,
   onBatchSendPickingWaGroup,
   onBatchPrintLabel,
   onBatchPrintAlterSpk,
 }) => {
-  const utilsRef = useRef<HTMLDivElement>(null);
+  const activeFilterCount =
+    (filterCourierGroup !== 'ALL' ? 1 : 0) +
+    (filterResi !== 'all' ? 1 : 0) +
+    (filterSeqDate !== 'ALL' ? 1 : 0) +
+    (filterBatchId !== 'ALL' ? 1 : 0) +
+    (filterOrderType !== 'all' ? 1 : 0) +
+    (filterPrintStatus !== 'all' ? 1 : 0) +
+    (filterStore !== 'all' ? 1 : 0) +
+    (filterJasaKirim !== 'all' ? 1 : 0) +
+    (filterStatus !== 'all' ? 1 : 0) +
+    (filterAlterStatus !== 'all' ? 1 : 0) +
+    (filterDealposSj !== 'all' ? 1 : 0) +
+    (filterSoldStatus !== 'all' ? 1 : 0) +
+    (filterStartDate ? 1 : 0) +
+    (filterEndDate ? 1 : 0);
 
-  useEffect(() => {
-    if (!isUtilsMenuOpen) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (utilsRef.current && !utilsRef.current.contains(e.target as Node)) {
-        onSetUtilsMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, [isUtilsMenuOpen, onSetUtilsMenuOpen]);
+  const hasAnyFilterOrSort = Boolean(searchTerm) || sortBy !== 'newest' || activeFilterCount > 0;
 
-  const activeFilterCount = [
-    filterStore !== 'all',
-    filterJasaKirim !== 'all',
-    filterStatus !== 'all',
-    filterAlterStatus !== 'all',
-    filterOrderType !== 'all',
-    filterDealposSj !== 'all',
-    filterSoldStatus !== 'all',
-    filterPrintStatus !== 'all',
-    filterStartDate !== '',
-    filterEndDate !== '',
-  ].filter(Boolean).length;
-
-  const hasAnyActiveFilterOrSort =
-    Boolean(searchTerm) || sortBy !== 'newest' || activeFilterCount > 0;
+  const statusTabs: Array<{ key: RekapStageTab; label: string; count: number }> = [
+    { key: 'baru', label: 'Baru', count: countBaru },
+    { key: 'diproses', label: 'Diproses', count: countDiproses },
+    { key: 'selesai', label: 'Selesai', count: countSelesai },
+    { key: 'batal', label: 'Batal', count: countBatal },
+    { key: 'semua', label: 'Semua', count: directionScopedOrdersCount },
+  ];
 
   return (
-    <div className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-      {/* ROW 1: Clean Title + Consolidated Right Controls (Max 1 Primary CTA + View Switcher) */}
-      <div className="px-3 sm:px-4 pt-3 pb-2.5 flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-baseline gap-2 min-w-0">
-          <h2 className="text-[15px] sm:text-base font-bold text-slate-900 dark:text-white tracking-tight truncate">
-            Rekap Pesanan
-          </h2>
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-            {filteredOrdersCount} pesanan
-          </span>
+    <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 p-3 sm:p-4 space-y-3 transition-colors">
+      {/* 1. HEADER BAR: Title + Count + Quick Actions + View Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-[15px] sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
+              Rekap Pesanan Manual Shipment
+            </h2>
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+              {filteredOrdersCount.toLocaleString('id-ID')}
+              {filteredOrdersCount !== scopedOrdersCount ? ` / ${scopedOrdersCount.toLocaleString('id-ID')}` : ''}{' '}
+              pesanan
+            </span>
+            {!userIsAdmin && userAssignedStore && (
+              <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
+                Store: {userAssignedStore}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            <span>
+              Alur proses seragam Marketplace: Kunci <b>#Urut Harian</b> · <b>Lembar Ceklis Admin A4</b> ·{' '}
+              <b>Tugas Picking &amp; SJ Picking QR #OUT</b>
+            </span>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Admin Secondary Action: Input SJ DealPOS Massal (Neutral Outline — Anti-Pelangi) */}
-          {userIsAdmin && (
+          {!isStoreUser && filteredOrdersCount > 0 && (
             <button
               type="button"
-              onClick={onOpenBulkSj}
-              className="h-9 sm:h-8 px-2.5 sm:px-3 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-              title="Input No. SJ DealPOS Massal untuk produk fulfillment Marketplace (Tabel & CSV)"
+              onClick={onQuickPrintMassLabel}
+              className="py-1.5 px-3 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 flex items-center gap-1.5 h-9 cursor-pointer"
+              title="Cetak Label Pengiriman A6 (100×150mm)"
             >
-              <FileText className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-              <span className="hidden sm:inline">SJ Massal</span>
-              <span className="sm:hidden">SJ</span>
-              {pendingSjCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 text-[10px] font-mono font-bold tabular-nums">
-                  {pendingSjCount}
+              <Printer className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <span className="hidden sm:inline">Label A6</span>
+              {unprintedLabelCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold font-mono tabular-nums">
+                  {unprintedLabelCount}
                 </span>
               )}
             </button>
           )}
 
-          {/* Single Primary Action (Admin: Update Resi Massal) */}
-          {userIsAdmin && (
-            <button
-              type="button"
-              onClick={onOpenBulkResi}
-              className="h-9 sm:h-8 px-2.5 sm:px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-              title="Update No. Resi Massal via Tabel atau Import CSV"
-            >
-              <Truck className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">Resi Massal</span>
-              <span className="sm:hidden">Resi</span>
-              {unassignedResiCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded bg-white/20 text-white text-[10px] font-mono font-bold tabular-nums">
-                  {unassignedResiCount}
-                </span>
-              )}
-            </button>
-          )}
-
-          {/* Neutral Refresh Button */}
           <button
             type="button"
             onClick={onRefreshDelta}
-            className="h-9 w-9 sm:h-8 sm:w-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            title="Refresh data terbaru"
-            aria-label="Refresh data"
+            disabled={loading}
+            title="Sinkronkan data cloud & status picking"
+            className="p-2 h-9 w-9 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 flex items-center justify-center cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-indigo-600' : ''}`} />
           </button>
 
-          {/* Consolidated Utility Menu (Export CSV, Muat Ulang Penuh, Slide SOP) */}
-          <div className="relative" ref={utilsRef}>
+          {/* Overflow Utility Menu (⋯) */}
+          <div className="relative">
             <button
               type="button"
-              onClick={() => onSetUtilsMenuOpen(!isUtilsMenuOpen)}
-              className="h-9 w-9 sm:h-8 sm:w-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
-              title="Menu Utilitas (Export CSV, Muat Ulang Penuh, SOP)"
+              onClick={() => onSetUtilsMenuOpen((prev) => !prev)}
+              className="p-2 h-9 w-9 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 flex items-center justify-center cursor-pointer relative"
               aria-label="Menu utilitas"
             >
               <MoreHorizontal className="w-4 h-4" />
+              {userIsAdmin && (unassignedResiCount > 0 || pendingSjCount > 0) && (
+                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-indigo-600 ring-2 ring-white dark:ring-slate-900" />
+              )}
             </button>
 
             {isUtilsMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-56 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-40 animate-in fade-in zoom-in-95 duration-150">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSetUtilsMenuOpen(false);
-                    onExportCsv();
-                  }}
-                  className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <div>
-                    <div>Export CSV Database</div>
-                    <div className="text-[10px] font-normal text-slate-400">
-                      Unduh rekap sesuai filter aktif
-                    </div>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSetUtilsMenuOpen(false);
-                    onForceReload();
-                  }}
-                  className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                  <div>
-                    <div>Muat Ulang Penuh</div>
-                    <div className="text-[10px] font-normal text-slate-400">
-                      Reset cache lokal &amp; sinkron ulang
-                    </div>
-                  </div>
-                </button>
-                {userIsAdmin && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => onSetUtilsMenuOpen(false)} />
+                <div className="absolute right-0 mt-1.5 w-60 z-40 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg py-1 text-xs">
+                  {userIsAdmin && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSetUtilsMenuOpen(false);
+                          onOpenBulkResi();
+                        }}
+                        className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2 font-medium">
+                          <Barcode className="w-3.5 h-3.5 text-slate-400" />
+                          <span>Input / Ubah Resi Massal</span>
+                        </span>
+                        {unassignedResiCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-bold font-mono">
+                            {unassignedResiCount}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSetUtilsMenuOpen(false);
+                          onOpenBulkSj();
+                        }}
+                        className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2 font-medium">
+                          <FileSpreadsheet className="w-3.5 h-3.5 text-slate-400" />
+                          <span>Input SJ DealPOS Massal</span>
+                        </span>
+                        {pendingSjCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 text-[10px] font-bold font-mono">
+                            {pendingSjCount}
+                          </span>
+                        )}
+                      </button>
+
+                      {uniqueBatches.length > 0 && (
+                        <>
+                          <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSetUtilsMenuOpen(false);
+                              onOpenReprintChecklistModal();
+                            }}
+                            className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5 text-slate-400" />
+                            <span>Cetak Ulang Ceklis A4</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSetUtilsMenuOpen(false);
+                              onOpenReprintPickingSjModal();
+                            }}
+                            className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5 text-slate-400" />
+                            <span>Cetak Ulang SJ Picking A4</span>
+                          </button>
+                        </>
+                      )}
+
+                      <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                    </>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
                       onSetUtilsMenuOpen(false);
                       onOpenSopPresentation();
                     }}
-                    className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 border-t border-slate-100 dark:border-slate-800 mt-1 pt-2 cursor-pointer"
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                    <div>
-                      <div>Slide Presentasi SOP</div>
-                      <div className="text-[10px] font-normal text-slate-400">
-                        Panduan alur Manual &amp; Alter
-                      </div>
-                    </div>
+                    <Presentation className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Panduan SOP &amp; Alur Kerja</span>
                   </button>
-                )}
-              </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSetUtilsMenuOpen(false);
+                      onExportCsv();
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Export Data CSV</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSetUtilsMenuOpen(false);
+                      onForceReload();
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Muat Ulang Penuh</span>
+                  </button>
+                </div>
+              </>
             )}
           </div>
 
-          {/* 2-Option Segmented View Switcher ONLY: Tabel | Kartu */}
-          <div className="inline-flex p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800">
+          {/* 2-Mode Toggle: Tabel & Kartu */}
+          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 h-9">
             <button
               type="button"
               onClick={() => onSetViewMode('table')}
-              className={`h-8 sm:h-7 px-2.5 rounded-md text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+              className={`px-2.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
                 viewMode === 'table'
-                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400'
               }`}
               title="Tampilan Tabel"
             >
-              <Table className="w-3.5 h-3.5" />
-              <span>Tabel</span>
+              <LayoutList className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Tabel</span>
             </button>
             <button
               type="button"
               onClick={() => onSetViewMode('card')}
-              className={`h-8 sm:h-7 px-2.5 rounded-md text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+              className={`px-2.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
                 viewMode === 'card'
-                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-2xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400'
               }`}
               title="Tampilan Kartu"
             >
               <LayoutGrid className="w-3.5 h-3.5" />
-              <span>Kartu</span>
+              <span className="hidden sm:inline">Kartu</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Store Direction Strip (Store accounts only) */}
-      {isStoreUser && userAssignedStore && (
-        <div className="px-3 sm:px-4 pb-2 flex items-center gap-2 overflow-x-auto no-scrollbar whitespace-nowrap">
-          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 inline-flex items-center gap-1 shrink-0">
-            <Building2 className="w-3.5 h-3.5 text-amber-600" />
-            <span>{userAssignedStore}:</span>
-          </span>
-          <div className="inline-flex p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold gap-0.5">
-            <button
-              type="button"
-              onClick={() => onSelectStoreDirection('all')}
-              className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                filterStoreDirection === 'all'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              Semua ({scopedOrdersCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectStoreDirection('outgoing')}
-              className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                filterStoreDirection === 'outgoing'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              Toko Ini ({countOutgoing})
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectStoreDirection('incoming')}
-              className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer inline-flex items-center gap-1 ${
-                filterStoreDirection === 'incoming'
-                  ? 'bg-orange-600 text-white shadow-2xs'
-                  : 'text-orange-700 dark:text-orange-300'
-              }`}
-            >
-              <Truck className="w-3 h-3" />
-              <span>Ambil Toko Lain ({countIncoming})</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ROW 2: Stage Tabs (Horizontal swipe on mobile) + Sub-type Filter (Desktop) */}
-      <div className="px-3 sm:px-4 pb-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar whitespace-nowrap min-w-0 max-w-full -mx-1 px-1">
+      {/* 2. STORE DIRECTION FILTER (Khusus Akun Store) */}
+      {isStoreUser && (
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           {[
-            { id: 'baru', label: 'Baru', count: countBaru, icon: Clock, active: 'bg-amber-500 text-white' },
-            { id: 'diproses', label: 'Diproses', count: countDiproses, icon: Package, active: 'bg-indigo-600 text-white' },
-            { id: 'selesai', label: 'Selesai', count: countSelesai, icon: CheckCircle2, active: 'bg-emerald-600 text-white' },
-            { id: 'batal', label: 'Batal', count: countBatal, icon: Ban, active: 'bg-rose-600 text-white' },
-            { id: 'semua', label: 'Semua', count: directionScopedOrdersCount, icon: null, active: 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900' },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const isActive = stageTab === tab.id;
+            { id: 'all' as const, label: 'Semua', count: scopedOrdersCount },
+            { id: 'outgoing' as const, label: 'Pesanan Toko Saya', count: countOutgoing, icon: Send },
+            { id: 'incoming' as const, label: 'Fulfillment dari Toko Saya', count: countIncoming, icon: Truck },
+          ].map((dir) => {
+            const active = filterStoreDirection === dir.id;
+            const Icon = dir.icon;
             return (
               <button
-                key={tab.id}
+                key={dir.id}
                 type="button"
-                onClick={() => {
-                  onSetStageTab(tab.id);
-                  onSetFilterPrintStatus('all');
-                }}
-                className={`h-8 px-2.5 sm:px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
-                  isActive
-                    ? tab.active
-                    : 'bg-slate-100/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
+                onClick={() => onSelectStoreDirection(dir.id)}
+                className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer shrink-0 border ${
+                  active
+                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-indigo-600 dark:border-indigo-600'
+                    : 'bg-slate-50 text-slate-700 border-slate-200/80 hover:bg-slate-100 dark:bg-slate-800/70 dark:text-slate-300 dark:border-slate-700'
                 }`}
               >
-                {Icon && <Icon className="w-3.5 h-3.5 shrink-0" />}
-                <span>{tab.label}</span>
+                {Icon && <Icon className="w-3 h-3 shrink-0" />}
+                <span>{dir.label}</span>
                 <span
-                  className={`font-mono text-[10px] px-1.5 py-0.2 rounded tabular-nums ${
-                    isActive
-                      ? 'bg-black/15 text-current'
-                      : 'bg-white/80 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300'
+                  className={`px-1.5 py-0.2 rounded text-[10px] font-mono tabular-nums ${
+                    active ? 'bg-white/20 text-white' : 'bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
                   }`}
                 >
-                  {tab.count}
+                  {dir.count}
                 </span>
               </button>
             );
           })}
         </div>
+      )}
 
-        {/* Sub-Type Segmented Filter (Desktop inline; mobile accessible in Filter drawer) */}
-        <div className="hidden lg:inline-flex p-0.5 bg-slate-100/90 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 rounded-lg text-[11px] font-semibold shrink-0">
-          {[
-            { id: 'all', label: 'Semua Jenis' },
-            { id: 'manual_shipment', label: `Manual (${totalManualPureCount})` },
-            { id: 'manual_with_alter', label: `+ Alter (${totalManualWithAlterCount})` },
-            { id: 'alteration_repair', label: `AR (${totalArCount})` },
-          ].map((opt) => {
-            const isActive = filterOrderType === opt.id && filterAlterStatus === 'all';
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  onSetFilterOrderType(opt.id);
-                  onSetFilterAlterStatus('all');
-                }}
-                className={`px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                  isActive
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold shadow-2xs'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+      {/* 3. STAGE PILL TABS (Marketplace Fulfilment Style) */}
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        {statusTabs.map((tab) => {
+          const active = stageTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => onSetStageTab(tab.key)}
+              className={`py-1.5 px-3 rounded-lg text-xs font-bold whitespace-nowrap flex items-center gap-1.5 transition-colors shrink-0 border cursor-pointer ${
+                active
+                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-indigo-600 dark:border-indigo-600'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 dark:bg-slate-800/70 dark:text-slate-300 dark:border-slate-700'
+              }`}
+            >
+              <span>{tab.label}</span>
+              <span
+                className={`px-1.5 py-0.2 rounded text-[10px] font-mono tabular-nums ${
+                  active
+                    ? 'bg-white/20 text-white'
+                    : 'bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
                 }`}
               >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
+                {tab.count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* ROW 3: Search + Sort + Filter Toggle (Unified Single Row) */}
-      <div className="px-3 sm:px-4 pb-2.5 flex items-center gap-1.5 sm:gap-2">
-        <div className="relative flex-1 min-w-0">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => onSetSearchTerm(e.target.value)}
-            placeholder="Cari #order, customer, resi, SKU..."
-            className="w-full h-9 sm:h-8 pl-8 pr-7 text-xs bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white placeholder-slate-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
-          />
-          {searchTerm && (
+      {/* 4. SEARCH & COLLAPSIBLE FILTER TRIGGER */}
+      <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => onSetSearchTerm(e.target.value)}
+              placeholder="Cari No. Pesanan, #Urut, Batch, Resi, Penerima, Store, SKU, SJ DealPOS..."
+              className="w-full pl-8 pr-7 py-1.5 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => onSetSearchTerm('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label="Hapus pencarian"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onToggleFilterExpanded}
+            className={`h-9 px-3 rounded-lg text-xs font-bold border flex items-center gap-1.5 transition-colors cursor-pointer ${
+              isFilterExpanded || activeFilterCount > 0
+                ? 'bg-indigo-50 text-indigo-700 border-indigo-300 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-700'
+                : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Filter</span>
+            {activeFilterCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-indigo-600 text-white">
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
+
+          {hasAnyFilterOrSort && (
             <button
               type="button"
-              onClick={() => onSetSearchTerm('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-              aria-label="Hapus pencarian"
+              onClick={onResetAllFilters}
+              className="h-9 px-2.5 rounded-lg text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
             >
-              <X className="w-3.5 h-3.5" />
+              Reset
             </button>
           )}
         </div>
 
-        {/* Compact Sort Dropdown */}
-        <div className="h-9 sm:h-8 flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 shrink-0">
-          <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <select
-            value={sortBy}
-            onChange={(e) => onSetSortBy(e.target.value)}
-            className={`text-xs bg-transparent focus:outline-none cursor-pointer max-w-[105px] sm:max-w-[165px] ${
-              sortBy !== 'newest'
-                ? 'font-bold text-indigo-600 dark:text-indigo-400'
-                : 'font-medium text-slate-700 dark:text-slate-200'
-            }`}
-            aria-label="Urutkan pesanan"
-          >
-            <option value="newest">Terbaru</option>
-            <option value="oldest">Terlama (FIFO)</option>
-            <option value="store_asc">Store (A-Z)</option>
-            <option value="store_desc">Store (Z-A)</option>
-            <option value="customer_asc">Customer (A-Z)</option>
-            <option value="customer_desc">Customer (Z-A)</option>
-            <option value="courier_asc">Kurir (A-Z)</option>
-            <option value="qty_desc">Qty Terbanyak</option>
-            <option value="qty_asc">Qty Tersedikit</option>
-            <option value="unprinted_first">Belum Cetak Dulu</option>
-            <option value="target_alter_asc">Target Alter Terdekat</option>
-          </select>
-        </div>
+        {/* COLLAPSIBLE MARKETPLACE-STYLE FILTER PANEL */}
+        {isFilterExpanded && (
+          <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-2.5">
+            {/* Row 1: Opsi Pengiriman Pills + Store + Resi + SJ DealPOS */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1 flex items-center gap-1 shrink-0">
+                  <Filter className="w-3 h-3" /> Opsi Pengiriman:
+                </span>
+                {(['ALL', ...MANUAL_COURIER_GROUP_ORDER] as const).map((g) => {
+                  const active = filterCourierGroup === g;
+                  const label = g === 'ALL' ? 'Semua' : MANUAL_COURIER_GROUP_LABELS[g];
+                  return (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => onSetFilterCourierGroup(g)}
+                      className={`py-1 px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap border transition-colors shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
 
-        {/* Filter Toggle */}
-        <button
-          type="button"
-          onClick={onToggleFilterExpanded}
-          className={`h-9 sm:h-8 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
-            isFilterExpanded || activeFilterCount > 0
-              ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300'
-              : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
-          }`}
-        >
-          <Filter className="w-3.5 h-3.5 shrink-0" />
-          <span className="hidden sm:inline">Filter</span>
-          {activeFilterCount > 0 && (
-            <span className="w-4 h-4 rounded-full bg-indigo-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-              {activeFilterCount}
-            </span>
-          )}
-          <ChevronDown
-            className={`w-3.5 h-3.5 transition-transform ${isFilterExpanded ? 'rotate-180' : ''}`}
-          />
-        </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {userIsAdmin && (
+                  <select
+                    value={filterStore}
+                    onChange={(e) => onSetFilterStore(e.target.value)}
+                    className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    <option value="all">Store: Semua</option>
+                    {outlets.map((o) => (
+                      <option key={o.id || o.kode || o.nama} value={o.nama}>
+                        Store: {o.nama}
+                      </option>
+                    ))}
+                  </select>
+                )}
 
-        {hasAnyActiveFilterOrSort && (
-          <button
-            type="button"
-            onClick={onResetAllFilters}
-            className="h-9 sm:h-8 px-2.5 rounded-lg border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
-            title="Reset semua filter"
-          >
-            <X className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Reset</span>
-          </button>
+                <select
+                  value={filterResi}
+                  onChange={(e) => onSetFilterResi(e.target.value as RekapResiFilter)}
+                  className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  <option value="all">Resi: Semua</option>
+                  <option value="HAS_RESI">Sudah Ada Resi</option>
+                  <option value="NO_RESI">Belum Ada Resi</option>
+                </select>
+
+                <select
+                  value={filterDealposSj}
+                  onChange={(e) => onSetFilterDealposSj(e.target.value as RekapDealposSjFilter)}
+                  className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  <option value="all">SJ DealPOS: Semua</option>
+                  <option value="need_sj">Butuh SJ DealPOS ({pendingSjCount})</option>
+                  <option value="has_sj">Sudah Ada SJ DealPOS</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Row 2: Tgl Proses, Batch, Jenis Pesanan, Status Cetak, Kurir Detail, Urutkan, Rentang Tanggal */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/60">
+              {uniqueSeqDates.length > 0 && (
+                <select
+                  value={filterSeqDate}
+                  onChange={(e) => onSetFilterSeqDate(e.target.value)}
+                  className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 font-mono"
+                >
+                  <option value="ALL">Tgl Proses: Semua</option>
+                  {uniqueSeqDates.map((d) => (
+                    <option key={d} value={d}>
+                      Tgl Proses: {d}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {uniqueBatches.length > 0 && (
+                <select
+                  value={filterBatchId}
+                  onChange={(e) => onSetFilterBatchId(e.target.value)}
+                  className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 font-mono"
+                >
+                  <option value="ALL">Batch: Semua ({uniqueBatches.length})</option>
+                  {uniqueBatches.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <select
+                value={filterOrderType}
+                onChange={(e) => onSetFilterOrderType(e.target.value as RekapOrderTypeFilter)}
+                className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+              >
+                <option value="all">Jenis: Semua</option>
+                <option value="manual_shipment">Kirim Reguler ({totalManualPureCount})</option>
+                <option value="manual_with_alter">Kirim + Alter ({totalManualWithAlterCount})</option>
+                <option value="alteration_repair">Khusus Alter/Repair ({totalArCount})</option>
+              </select>
+
+              <select
+                value={filterPrintStatus}
+                onChange={(e) => onSetFilterPrintStatus(e.target.value as RekapPrintStatusFilter)}
+                className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+              >
+                <option value="all">Cetak: Semua</option>
+                <option value="unprinted_label">Belum Cetak Label ({unprintedLabelCount})</option>
+                <option value="unprinted_picking">Belum Cetak Picking ({unprintedPickingCount})</option>
+                <option value="incomplete_print">Belum Lengkap 2 Cetak</option>
+                <option value="complete_print">Sudah Lengkap 2 Cetak</option>
+              </select>
+
+              <select
+                value={filterSoldStatus}
+                onChange={(e) => onSetFilterSoldStatus(e.target.value as RekapSoldStatusFilter)}
+                className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+              >
+                <option value="all">Stok: Semua</option>
+                <option value="has_sold">Ada Item Sold Out</option>
+              </select>
+
+              <select
+                value={filterJasaKirim}
+                onChange={(e) => onSetFilterJasaKirim(e.target.value)}
+                className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+              >
+                <option value="all">Kurir Spesifik: Semua</option>
+                {jasaKirimList.map((jk) => (
+                  <option key={jk} value={jk}>
+                    {jk}
+                  </option>
+                ))}
+              </select>
+
+              <div className="relative">
+                <ArrowUpDown className="w-3 h-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <select
+                  value={sortBy}
+                  onChange={(e) => onSetSortBy(e.target.value as RekapSortBy)}
+                  className="h-8 pl-7 pr-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  <option value="newest">Urut: Terbaru</option>
+                  <option value="oldest">Urut: Terlama (FIFO)</option>
+                  <option value="unprinted_first">Urut: Belum Cetak</option>
+                  <option value="courier_asc">Urut: Ekspedisi (A-Z)</option>
+                  <option value="store_asc">Urut: Store (A-Z)</option>
+                  <option value="customer_asc">Urut: Customer (A-Z)</option>
+                  <option value="qty_desc">Urut: Qty Terbanyak</option>
+                  <option value="target_alter_asc">Urut: Target Alter</option>
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <span className="font-semibold text-slate-500 dark:text-slate-400">Tgl Order:</span>
+                <input
+                  type="date"
+                  value={filterStartDate}
+                  onChange={(e) => onSetFilterStartDate(e.target.value)}
+                  className="h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-mono text-slate-700 dark:text-slate-200"
+                />
+                <span className="text-slate-400">–</span>
+                <input
+                  type="date"
+                  value={filterEndDate}
+                  onChange={(e) => onSetFilterEndDate(e.target.value)}
+                  className="h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-mono text-slate-700 dark:text-slate-200"
+                />
+              </div>
+            </div>
+          </div>
         )}
       </div>
 
-      {/* Quick Print Filter Strip — Admin & Warehouse ONLY (Hidden from Store users) */}
-      {!isStoreUser && (
-        <div className="px-3 sm:px-4 pb-2.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar whitespace-nowrap">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 mr-0.5 hidden sm:inline">
-              Cetak:
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                onSetFilterPrintStatus(filterPrintStatus === 'unprinted_picking' ? 'all' : 'unprinted_picking')
-              }
-              className={`h-7 px-2.5 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
-                filterPrintStatus === 'unprinted_picking'
-                  ? 'bg-indigo-600 text-white border-indigo-600'
-                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <FileText className="w-3 h-3" />
-              <span>Belum Picking</span>
-              <span className="font-mono text-[10px] opacity-80 tabular-nums">{unprintedPickingCount}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                onSetFilterPrintStatus(filterPrintStatus === 'unprinted_label' ? 'all' : 'unprinted_label')
-              }
-              className={`h-7 px-2.5 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
-                filterPrintStatus === 'unprinted_label'
-                  ? 'bg-amber-500 text-white border-amber-500'
-                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <Printer className="w-3 h-3" />
-              <span>Belum Label</span>
-              <span className="font-mono text-[10px] opacity-80 tabular-nums">{unprintedLabelCount}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                onSetFilterPrintStatus(filterPrintStatus === 'printed_label' ? 'all' : 'printed_label')
-              }
-              className={`h-7 px-2.5 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
-                filterPrintStatus === 'printed_label'
-                  ? 'bg-emerald-600 text-white border-emerald-600'
-                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <CheckCircle2 className="w-3 h-3" />
-              <span>Sudah Label ({printedLabelCount})</span>
-            </button>
-          </div>
-
-          {/* Contextual Mass Action when quick print filter is active */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            {filterPrintStatus === 'unprinted_label' && filteredOrdersCount > 0 && (
+      {/* 5. MARKETPLACE-STYLE CONTEXTUAL BATCH ACTION BAR */}
+      {((!isStoreUser && (stageTab === 'baru' || stageTab === 'diproses' || selectedCount > 0)) ||
+        (isStoreUser && selectedCount > 0)) &&
+        filteredOrdersCount > 0 && (
+          <div className="rounded-xl border border-indigo-200 dark:border-indigo-900/70 bg-indigo-50/70 dark:bg-indigo-950/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={onQuickPrintMassLabel}
-                className="h-7 px-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                onClick={onToggleSelectAllFiltered}
+                className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100 hover:text-indigo-600 cursor-pointer"
               >
-                <Printer className="w-3 h-3" />
-                <span>Cetak Label ({filteredOrdersCount})</span>
+                {isAllFilteredSelected ? (
+                  <CheckSquare className="w-4 h-4 text-indigo-600" />
+                ) : (
+                  <Square className="w-4 h-4 text-slate-400" />
+                )}
+                <span>
+                  {selectedCount > 0 ? `${selectedCount} dipilih` : `Pilih Semua (${filteredOrdersCount})`}
+                </span>
               </button>
-            )}
-            {filterPrintStatus === 'unprinted_picking' && filteredOrdersCount > 0 && (
-              <button
-                type="button"
-                onClick={onQuickPrintMassPicking}
-                className="h-7 px-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <FileText className="w-3 h-3" />
-                <span>Cetak Picking ({filteredOrdersCount})</span>
-              </button>
-            )}
-            {userIsAdmin &&
-              (filterPrintStatus === 'unprinted_picking' || stageTab === 'baru') &&
-              filteredOrdersCount > 0 && (
+
+              {selectedCount > 0 && (
                 <button
                   type="button"
-                  disabled={isSendingPickingWa}
-                  onClick={onQuickSendPickingWaGroup}
-                  className="h-7 px-2.5 bg-white dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  onClick={onUnselectAll}
+                  className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white underline cursor-pointer"
                 >
-                  {isSendingPickingWa ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                  ) : (
-                    <Send className="w-3 h-3" />
-                  )}
-                  <span>WA Picking ({unprintedPickingFilteredCount})</span>
+                  Batal Pilih
                 </button>
               )}
-          </div>
-        </div>
-      )}
 
-      {/* Collapsible Advanced Filters Drawer */}
-      {isFilterExpanded && (
-        <div className="px-3 sm:px-4 pb-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 animate-in fade-in duration-150">
-          <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Jenis Pesanan</label>
-            <select
-              value={filterOrderType}
-              onChange={(e) => {
-                onSetFilterOrderType(e.target.value);
-                onSetFilterAlterStatus('all');
-              }}
-              className="h-8 px-2 text-xs rounded-lg border bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white"
-            >
-              <option value="all">Semua Jenis</option>
-              <option value="manual_shipment">Manual ({totalManualPureCount})</option>
-              <option value="manual_with_alter">Manual + Alter ({totalManualWithAlterCount})</option>
-              <option value="alteration_repair">AR Standalone ({totalArCount})</option>
-            </select>
-          </div>
+              {stageTab === 'baru' && !isStoreUser && (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 hidden md:inline">
+                  · Urutan: <b>Ekspedisi → Waktu Order → No. Pesanan</b> (mulai{' '}
+                  <b className="font-mono text-indigo-600 dark:text-indigo-400">#{nextSeqEstimate}</b>)
+                </span>
+              )}
 
-          <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Store</label>
-            <select
-              value={filterStore}
-              onChange={(e) => onSetFilterStore(e.target.value)}
-              className="h-8 px-2 text-xs rounded-lg border bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white truncate"
-            >
-              <option value="all">Semua Store</option>
-              {outlets.map((o, idx) => (
-                <option key={idx} value={o.nama}>
-                  {o.nama}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Jasa Kirim</label>
-            <select
-              value={filterJasaKirim}
-              onChange={(e) => onSetFilterJasaKirim(e.target.value)}
-              className="h-8 px-2 text-xs rounded-lg border bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white truncate"
-            >
-              <option value="all">Semua Kurir</option>
-              {jasaKirimList.map((jk, idx) => (
-                <option key={idx} value={jk}>
-                  {jk}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Status</label>
-            <select
-              value={filterStatus}
-              onChange={(e) => onSetFilterStatus(e.target.value)}
-              className="h-8 px-2 text-xs rounded-lg border bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white"
-            >
-              <option value="all">Semua Status</option>
-              <option value="pending">Pending</option>
-              <option value="diterima">Diterima</option>
-              <option value="diproses">Diproses</option>
-              <option value="dikirim">Dikirim</option>
-              <option value="batal">Batal</option>
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Alteration</label>
-            <select
-              value={filterAlterStatus}
-              onChange={(e) => onSetFilterAlterStatus(e.target.value)}
-              className="h-8 px-2 text-xs rounded-lg border bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white"
-            >
-              <option value="all">Semua Kondisi</option>
-              <option value="manual_with_alter">Manual + Alter ({totalManualWithAlterCount})</option>
-              <option value="all_alter">Semua Alter ({totalManualWithAlterCount + totalArCount})</option>
-              <option value="no_alter">Tanpa Alter</option>
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">SJ DealPOS</label>
-            <select
-              value={filterDealposSj}
-              onChange={(e) => onSetFilterDealposSj(e.target.value)}
-              className="h-8 px-2 text-xs rounded-lg border bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white"
-            >
-              <option value="all">Semua SJ</option>
-              <option value="need_sj">Butuh SJ {pendingSjCount > 0 ? `(${pendingSjCount})` : ''}</option>
-              <option value="has_sj">Ada SJ</option>
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Stok &amp; Cetak</label>
-            <select
-              value={filterSoldStatus !== 'all' ? 'has_sold' : filterPrintStatus}
-              onChange={(e) => {
-                if (e.target.value === 'has_sold') {
-                  onSetFilterSoldStatus('has_sold');
-                  onSetFilterPrintStatus('all');
-                } else {
-                  onSetFilterSoldStatus('all');
-                  onSetFilterPrintStatus(e.target.value);
-                }
-              }}
-              className="h-8 px-2 text-xs rounded-lg border bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white"
-            >
-              <option value="all">Semua Kondisi</option>
-              <option value="has_sold">Ada Item Sold Out</option>
-              <option value="unprinted_label">Belum Cetak Label ({unprintedLabelCount})</option>
-              <option value="unprinted_picking">Belum Cetak Picking ({unprintedPickingCount})</option>
-              <option value="incomplete_print">Belum Lengkap 2 Cetak</option>
-              <option value="complete_print">Lengkap 2 Cetak</option>
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1 col-span-2 sm:col-span-1">
-            <label className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Rentang Tanggal</label>
-            <div className="flex items-center gap-1">
-              <input
-                type="date"
-                value={filterStartDate}
-                onChange={(e) => onSetFilterStartDate(e.target.value)}
-                className="h-8 px-1.5 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white rounded-lg w-full"
-              />
-              <span className="text-xs text-slate-400">-</span>
-              <input
-                type="date"
-                value={filterEndDate}
-                onChange={(e) => onSetFilterEndDate(e.target.value)}
-                className="h-8 px-1.5 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white rounded-lg w-full"
-              />
+              {stageTab !== 'baru' && !isStoreUser && uniqueBatches.length > 0 && (
+                <select
+                  value={filterBatchId}
+                  onChange={(e) => onSetFilterBatchId(e.target.value)}
+                  className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-mono"
+                >
+                  <option value="ALL">Semua Batch ({uniqueBatches.length})</option>
+                  {uniqueBatches.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
-          </div>
-        </div>
-      )}
 
-      {/* Contextual Batch Selection Strip (Clean & Calm — expands only when orders are selected, or slim select-all in Card mode) */}
-      {(selectedCount > 0 || viewMode === 'card') && (
-        <div
-          className={`px-3 sm:px-4 py-2 border-t flex items-center justify-between gap-2 flex-wrap ${
-            selectedCount > 0
-              ? 'bg-indigo-50/80 dark:bg-indigo-950/35 border-indigo-200/80 dark:border-indigo-900/60'
-              : 'bg-slate-50/70 dark:bg-slate-800/30 border-slate-100 dark:border-slate-800'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                ref={(el) => {
-                  if (el) el.indeterminate = isSomeFilteredSelected;
-                }}
-                checked={isAllFilteredSelected}
-                onChange={onToggleSelectAllFiltered}
-                className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-              />
-              <span>
-                {selectedCount > 0 ? `${selectedCount} pesanan dipilih` : `Pilih semua (${filteredOrdersCount})`}
-              </span>
-            </label>
-            {selectedCount > 0 && (
-              <button
-                type="button"
-                onClick={onUnselectAll}
-                className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 dark:text-slate-400 cursor-pointer"
-              >
-                Batal
-              </button>
-            )}
-          </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Actions for Store User when rows selected */}
+              {isStoreUser && selectedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={onBatchPrintSjStruk}
+                  className="py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak SJ Struk ({selectedCount})</span>
+                </button>
+              )}
 
-          {selectedCount > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap">
-              <button
-                type="button"
-                onClick={onBatchPrintSjStruk}
-                className="h-8 px-2.5 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-              >
-                <Printer className="w-3.5 h-3.5 text-amber-600" />
-                <span>SJ Struk ({selectedCount})</span>
-              </button>
-
+              {/* Actions for Admin / Gudang */}
               {!isStoreUser && (
                 <>
-                  <button
-                    type="button"
-                    onClick={onBatchPrintPicking}
-                    className="h-8 px-2.5 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                  >
-                    <FileText className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>Picking ({selectedCount})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onBatchPrintLabel}
-                    className="h-8 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>Label A6 ({selectedCount})</span>
-                  </button>
-                  {userIsAdmin && (
-                    <button
-                      type="button"
-                      disabled={isSendingPickingWa}
-                      onClick={onBatchSendPickingWaGroup}
-                      className="h-8 px-2.5 bg-white dark:bg-slate-800 hover:bg-emerald-50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
-                    >
-                      {isSendingPickingWa ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Send className="w-3.5 h-3.5" />
+                  {selectedCount > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={onBatchPrintSjStruk}
+                        className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1 cursor-pointer"
+                        title="Cetak Surat Jalan Struk Thermal Rangkap 2"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-slate-400" />
+                        <span>SJ Struk ({selectedCount})</span>
+                      </button>
+
+                      {selectedAlterCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={onBatchPrintAlterSpk}
+                          className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Scissors className="w-3.5 h-3.5 text-rose-500" />
+                          <span>SPK ({selectedAlterCount})</span>
+                        </button>
                       )}
-                      <span>WA Grup ({selectedCount})</span>
-                    </button>
+                    </>
                   )}
-                  {selectedAlterCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={onBatchPrintAlterSpk}
-                      className="h-8 px-2.5 bg-white dark:bg-slate-800 hover:bg-rose-50 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                    >
-                      <Scissors className="w-3.5 h-3.5" />
-                      <span>SPK ({selectedAlterCount})</span>
-                    </button>
+
+                  {stageTab === 'baru' ? (
+                    <>
+                      {selectedCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={onBatchPrintLabel}
+                          className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5 text-slate-400" />
+                          <span>Label A6 ({selectedCount})</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={onOpenProcessBatchModal}
+                        className="py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>
+                          {selectedCount > 0
+                            ? `Cetak Ceklis & Kirim Picking (${selectedCount})`
+                            : `Proses Batch, Ceklis & Kirim Picking (${filteredOrdersCount})`}
+                        </span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={onOpenReprintChecklistModal}
+                        className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Cetak Ulang Ceklis</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={onOpenReprintPickingSjModal}
+                        className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Cetak Ulang SJ Picking</span>
+                      </button>
+
+                      {userIsAdmin && (
+                        <button
+                          type="button"
+                          onClick={selectedCount > 0 ? onBatchSendPickingWaGroup : onQuickSendPickingWaGroup}
+                          disabled={isSendingPickingWa}
+                          className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          <Send className="w-3.5 h-3.5 text-slate-400" />
+                          <span>{isSendingPickingWa ? 'Mengirim...' : 'WA Grup'}</span>
+                        </button>
+                      )}
+
+                      {selectedCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={onBatchPrintLabel}
+                          className="py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>Cetak Label A6 ({selectedCount})</span>
+                        </button>
+                      )}
+                    </>
                   )}
                 </>
               )}
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
     </div>
   );
 };
