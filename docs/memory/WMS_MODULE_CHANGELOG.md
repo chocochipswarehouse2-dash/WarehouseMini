@@ -4,6 +4,16 @@
 
 ---
 
+## v2.42.3 — 29 November 2026
+**Modul**: Fulfilment Pesanan Online Shopee & Guardrails Tabel UI/UX (`src/components/PesananSaya/ShopeeTab.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Fix Kolom `Aksi` Tabel Desktop Shopee Terpotong**:
+  - Menghapus `lg:overflow-x-visible` pada wrapper tabel sehingga kembali patuh memakai `w-full overflow-x-auto` (`min-w-[1040px] lg:table-fixed`), mencegah parent card `overflow-hidden` memotong sisi kanan saat viewport sempit atau zoom-in.
+  - Mere-proporsi lebar 11 kolom (`No 13%`, `Opsi Pengiriman 8.5%`, `Batas Kirim 9.5%`, `Status & Resi 11%`, `Nama Cust 8%`, `No HP 8%`, `SKU 9.5%`, `Nama Produk 13%`, `Qty 3.5%`, `Lokasi 7.5%`, **`Aksi 8.5%`** = 100%).
+  - Memastikan `renderPrimaryCta(..., true)` memakai `w-full max-w-full whitespace-normal leading-tight` dengan label ringkas (`Aktifkan`, `Tarik Paket`, `Lepas PO`, `Terkirim`) + `title` deskriptif di cell `w-full min-w-0` agar tombol tidak pernah terpotong di tab `Pending`, `On Hold`, `Pre-order`, maupun `Perlu Dicek`.
+- **Penguatan Guardrail Skill UI/UX**: Mengunci aturan **Anti-Table-Clipping Guardrail** (`w-full overflow-x-auto` + kolom `Aksi >= 8%` + CTA compact `w-full max-w-full`) di `.agents/skills/wms-table-card-split-views/SKILL.md` dan `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`.
+
+---
+
 ## v2.42.2 — 29 November 2026
 **Modul**: Fulfilment Pesanan Online Shopee & Dashboard Work Tools (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineReprintBatchModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineImportPreviewModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineHandoverScanModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineFulfilmentSetupModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineImportHistoryModal.tsx`, `src/components/DashboardWorkToolsGrid.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Perbaikan Error Impor `Tab Perlu Dikirim` (`PGRST102`)**:

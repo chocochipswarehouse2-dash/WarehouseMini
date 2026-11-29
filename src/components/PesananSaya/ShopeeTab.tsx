@@ -1277,7 +1277,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
 
   const renderPrimaryCta = (order: OnlineOrder, compact = false) => {
     const cls = compact
-      ? 'py-1.5 px-2.5 rounded-lg text-xs font-semibold'
+      ? 'w-full max-w-full py-1 px-1.5 rounded-lg text-[10.5px] leading-tight font-bold text-center whitespace-normal break-words'
       : 'flex-1 h-10 sm:h-9 px-3 rounded-xl text-xs font-bold';
 
     if (order.wms_status === 'hold') {
@@ -1289,9 +1289,10 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             handleConfirmHoldPulled(order);
           }}
           disabled={processingAction}
+          title="Konfirmasi Paket Sudah Ditarik"
           className={`${cls} bg-rose-600 hover:bg-rose-700 text-white`}
         >
-          Konfirmasi Ditarik
+          {compact ? 'Tarik Paket' : 'Konfirmasi Ditarik'}
         </button>
       );
     }
@@ -1304,9 +1305,10 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             handleReleasePreorder(order);
           }}
           disabled={processingAction}
+          title="Lepas Pre-order ke Siap Diproses"
           className={`${cls} bg-indigo-600 hover:bg-indigo-700 text-white`}
         >
-          Lepas ke Siap Proses
+          {compact ? 'Lepas PO' : 'Lepas ke Siap Proses'}
         </button>
       );
     }
@@ -1319,9 +1321,10 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             handleResolveCheck(order, 'mark_handed_over');
           }}
           disabled={processingAction}
+          title="Tandai Sudah Dikirim ke Kurir"
           className={`${cls} bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50`}
         >
-          Tandai Terkirim
+          {compact ? 'Terkirim' : 'Tandai Terkirim'}
         </button>
       );
     }
@@ -1334,9 +1337,10 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             handleRestoreFromPending(order);
           }}
           disabled={processingAction}
+          title="Selesai Pending / Aktifkan Kembali"
           className={`${cls} bg-indigo-600 hover:bg-indigo-700 text-white`}
         >
-          Aktifkan Kembali
+          {compact ? 'Aktifkan' : 'Aktifkan Kembali'}
         </button>
       );
     }
@@ -1976,23 +1980,23 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
           <>
             {/* Desktop 11-Column Fluid Auto-Scale Table (Border Tegas & Fit-to-Screen) */}
             <div className="hidden md:block bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 overflow-hidden shadow-2xs">
-              <div className="w-full overflow-x-auto lg:overflow-x-visible">
-                <table className="w-full min-w-[1020px] lg:min-w-0 lg:table-fixed text-left border-collapse">
+              <div className="w-full overflow-x-auto">
+                <table className="w-full min-w-[1040px] lg:table-fixed text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-100 dark:bg-slate-800 border-b-2 border-slate-300 dark:border-slate-600 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                      <th className="py-2.5 px-2.5 w-[14%] sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
+                      <th className="py-2.5 px-2.5 w-[13%] sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
                         No
                       </th>
-                      <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-200 dark:border-slate-700">Opsi Pengiriman</th>
+                      <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200 dark:border-slate-700">Opsi Pengiriman</th>
                       <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-200 dark:border-slate-700">Batas Kirim</th>
-                      <th className="py-2.5 px-2 w-[11.5%] border-r border-slate-200 dark:border-slate-700">Status & Resi</th>
-                      <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200 dark:border-slate-700">Nama Cust</th>
-                      <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200 dark:border-slate-700">No HP</th>
-                      <th className="py-2.5 px-2 w-[10.5%] border-r border-slate-200 dark:border-slate-700">SKU</th>
+                      <th className="py-2.5 px-2 w-[11%] border-r border-slate-200 dark:border-slate-700">Status & Resi</th>
+                      <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">Nama Cust</th>
+                      <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">No HP</th>
+                      <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-200 dark:border-slate-700">SKU</th>
                       <th className="py-2.5 px-2 w-[13%] border-r border-slate-200 dark:border-slate-700">Nama Produk</th>
                       <th className="py-2.5 px-1.5 w-[3.5%] text-center border-r border-slate-200 dark:border-slate-700">Qty</th>
-                      <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">Lokasi</th>
-                      <th className="py-2.5 px-2 w-[3.5%] text-right">Aksi</th>
+                      <th className="py-2.5 px-2 w-[7.5%] border-r border-slate-200 dark:border-slate-700">Lokasi</th>
+                      <th className="py-2.5 px-2 w-[8.5%] text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="text-[11.5px]">
@@ -2326,8 +2330,8 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
 
                                 {/* 11. Aksi (Tanpa tombol Lihat Detail — klik baris membuka detail) */}
                                 {itemIdx === 0 && (
-                                  <td rowSpan={rowSpanCount} className="py-2.5 px-2 align-top text-right">
-                                    <div className="inline-flex flex-col items-end gap-1">
+                                  <td rowSpan={rowSpanCount} className="py-2.5 px-1.5 align-top text-right">
+                                    <div className="flex flex-col items-end gap-1 w-full min-w-0">
                                       {renderPrimaryCta(order, true)}
                                       <button
                                         type="button"

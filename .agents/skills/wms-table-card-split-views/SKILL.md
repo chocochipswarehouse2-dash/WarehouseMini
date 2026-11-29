@@ -49,6 +49,9 @@ const [viewMode, setViewMode] = useState<'table' | 'card'>(() => {
    - Col 3 (`Produk`): `lg:w-[27%]` — Daftar item dengan pembatas hairline `divide-y` (Nama, Size, `×qty`, SKU, fulfillment, catatan alter).
    - Col 4 (`Dokumen & Resi`): `lg:w-[20%]` — Ringkasan 2–3 baris rapi (`SJ DealPOS`, `Resi / Jadwal`, `Pick ✓ · Label ✓`).
    - Col 5 (`Aksi`): `lg:w-[16%] text-right` — **Hanya 2 kontrol seragam**: `1 Primary Contextual CTA` + tombol `⋯` pembuka **Action Sheet Terkelompok** (DILARANG menaruh `<select>` mentah atau menebar tombol aksi di banyak kolom!).
+2. **Anti-Table-Clipping Guardrail (WAJIB agar kolom kanan tidak pernah terpotong)**:
+   - Wrapper tabel di dalam container `rounded-2xl border overflow-hidden` **WAJIB `w-full overflow-x-auto`** (DILARANG memakai `lg:overflow-x-visible`, karena saat zoom-in atau lebar layar sempit `overflow-hidden` pada parent akan memotong kolom kanan).
+   - Pada `lg:table-fixed`, kolom `Aksi` yang menampung `Primary CTA + ⋯` wajib dialokasikan minimal `w-[8%]`–`w-[16%]` (tidak boleh `< 8%`), dan tombol CTA compact wajib memakai `w-full max-w-full whitespace-normal leading-tight` dengan label ringkas 1–2 kata (`title` berisi label lengkap).
 
 ### B. Mobile Native Compact List-Table (`md:hidden`) — ZERO Horizontal Scroll
 - Di layar HP (`< 768px`), mode `Tabel` **WAJIB** tampil sebagai daftar ringkas pas 100% lebar layar (`divide-y bg-white dark:bg-slate-900`) tanpa scroll horizontal:
