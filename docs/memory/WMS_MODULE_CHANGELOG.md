@@ -4,6 +4,12 @@
 
 ---
 
+## v2.42.1 — 29 November 2026
+**Modul**: Fulfilment Pesanan Online Shopee (`src/components/PesananSaya/ShopeeTab.tsx`)
+- **Pemindahan Rekomendasi Stok Store ke Kolom `Lokasi`**: Menghapus info `Store: ...` dari kolom `Nama Produk` pada tabel desktop 11 kolom dan menempatkannya langsung di bawah badge rak pada kolom `Lokasi` (memperlebar kolom `Lokasi` menjadi `140px`).
+
+---
+
 ## v2.42.0 — 29 November 2026
 **Modul**: Fulfilment Pesanan Online Shopee — Revisi 10 Poin Alur Trial, Scan Serah Terima Kurir (Opsi A) & Tabel 11 Kolom (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineProcessBatchModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineImportPreviewModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineHandoverScanModal.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`, `docs/plans/PRD_PLAN_MODUL_PACKING_CCTV.md`)
 - **Wajib Lewat `Siap Diproses` & Selalu Buat Tugas Picking di App**:

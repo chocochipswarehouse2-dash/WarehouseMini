@@ -1933,7 +1933,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                       <th className="py-2.5 px-2.5 w-[130px]">SKU</th>
                       <th className="py-2.5 px-2.5 min-w-[180px]">Nama Produk</th>
                       <th className="py-2.5 px-2 w-[55px] text-center">Qty</th>
-                      <th className="py-2.5 px-2.5 w-[105px]">Lokasi</th>
+                      <th className="py-2.5 px-2.5 w-[140px]">Lokasi</th>
                       <th className="py-2.5 px-2.5 w-[75px] text-right">Aksi</th>
                     </tr>
                   </thead>
@@ -2230,13 +2230,6 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                       )}
                                     </div>
                                   )}
-                                  {(itemPickProg?.status === 'short' || (whQty === 0 && it.item_type !== 'packaging')) &&
-                                    avail?.storeStocks &&
-                                    avail.storeStocks.length > 0 && (
-                                      <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 mt-0.5">
-                                        Store: {avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ')}
-                                      </div>
-                                    )}
                                 </td>
 
                                 {/* 9. Qty (Kolom Terpisah) */}
@@ -2244,7 +2237,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                   {it.qty}
                                 </td>
 
-                                {/* 10. Lokasi (Kolom Terpisah) */}
+                                {/* 10. Lokasi (Kolom Terpisah + Rekomendasi Stok Store) */}
                                 <td className="py-2 px-2.5 align-top">
                                   {it.item_type === 'packaging' ? (
                                     <span className="font-mono text-slate-400">-</span>
@@ -2260,6 +2253,13 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                       {typeof whQty === 'number' ? ` [${whQty}]` : ''}
                                     </span>
                                   )}
+                                  {(itemPickProg?.status === 'short' || (whQty === 0 && it.item_type !== 'packaging')) &&
+                                    avail?.storeStocks &&
+                                    avail.storeStocks.length > 0 && (
+                                      <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 mt-1 leading-tight">
+                                        Store: {avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ')}
+                                      </div>
+                                    )}
                                 </td>
 
                                 {/* 11. Aksi (Tanpa tombol Lihat Detail — klik baris membuka detail) */}
