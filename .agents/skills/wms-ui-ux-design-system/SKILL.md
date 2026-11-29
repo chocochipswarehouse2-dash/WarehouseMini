@@ -114,3 +114,8 @@ Maintain strict typographic hierarchy so high-density warehouse data remains eff
    - Never allow a random middle column to absorb 80% of the screen width creating an unsightly visual void.
 2. **Text Scanning Line-Length Guard**:
    - High-density data cells (SKU, Product, Operator, Lokasi) must have maximum column constraints with `truncate` or `line-clamp-1` to maintain visual rhythmic balance across columns.
+3. **HARD CONSTRAINT — Zero Inter-Column Bleed & Button Clipping (`table-fixed`)**:
+   - Because CSS `table-layout: fixed` defaults `<td>` to `overflow: visible`, EVERY `lg:table-fixed` table MUST include `[&_th]:overflow-hidden [&_td]:overflow-hidden` and verify that all column widths sum to **exact `100%`**.
+   - **NEVER** hardcode fixed pixel widths like `max-w-[95px]` inside percentage-width cells (they bleed across borders whenever the column shrinks below that pixel value). ALWAYS use container-relative clamping: `inline-flex max-w-full min-w-0 items-center gap-1` on the badge/button wrapper and `truncate min-w-0` on the inner text span (with `title` tooltip).
+   - Reserve at least `w-[9%]–w-[9.5%]` for `Aksi` columns (with `min-w-[980px]` table width so 1280px laptops with open sidebars never crop the rightmost `Aksi` column) and `flex-1 min-w-0` + `w-7 h-7 shrink-0` for multi-button rows.
+

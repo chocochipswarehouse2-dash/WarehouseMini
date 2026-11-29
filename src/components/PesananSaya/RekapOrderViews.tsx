@@ -624,11 +624,11 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
 
         {/* DESKTOP 12-COLUMN MARKETPLACE-STYLE FLUID TABLE (>= 768px) */}
         <div className="hidden md:block w-full overflow-x-auto">
-          <table className="w-full min-w-[1100px] lg:table-fixed text-left border-collapse">
+          <table className="w-full min-w-[980px] lg:table-fixed text-left border-collapse [&_th]:overflow-hidden [&_td]:overflow-hidden">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 px-2 w-[5.5%] sticky left-0 z-10 bg-slate-50 dark:bg-slate-800 border-r border-slate-200/80 dark:border-slate-800">
-                  <div className="flex items-center gap-1.5">
+                <th className="py-2.5 px-2 w-[5%] sticky left-0 z-10 bg-slate-50 dark:bg-slate-800 border-r border-slate-200/80 dark:border-slate-800">
+                  <div className="flex items-center gap-1 min-w-0">
                     {canAction && (
                       <input
                         type="checkbox"
@@ -637,11 +637,11 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                         }}
                         checked={isAllFilteredSelected}
                         onChange={onToggleSelectAllFiltered}
-                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
                         title={isAllFilteredSelected ? 'Batalkan semua pilihan' : 'Pilih semua'}
                       />
                     )}
-                    <span>No</span>
+                    <span className="truncate">No</span>
                   </div>
                 </th>
                 <th
@@ -656,19 +656,19 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                         : 'newest'
                     )
                   }
-                  className="py-2.5 px-2 w-[10%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[10.5%]' : 'w-[12.5%]'} border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none`}
                 >
-                  <div className="flex items-center gap-1">
-                    <span>No. Pesanan &amp; Store</span>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="truncate">No. Pesanan &amp; Store</span>
                     <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
                   </div>
                 </th>
                 <th
                   onClick={() => onChangeSortBy((prev) => (prev === 'courier_asc' ? 'newest' : 'courier_asc'))}
-                  className="py-2.5 px-2 w-[8%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                  className="py-2.5 px-2 w-[7.5%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
                 >
-                  <div className="flex items-center gap-1">
-                    <span>Opsi Pengiriman</span>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="truncate">Pengiriman</span>
                     <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
                   </div>
                 </th>
@@ -676,10 +676,10 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                   onClick={() =>
                     onChangeSortBy((prev) => (prev === 'target_alter_asc' ? 'newest' : 'target_alter_asc'))
                   }
-                  className="py-2.5 px-2 w-[8.5%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                  className="py-2.5 px-2 w-[7.5%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
                 >
-                  <div className="flex items-center gap-1">
-                    <span>Waktu &amp; Target</span>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="truncate">Waktu</span>
                     <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
                   </div>
                 </th>
@@ -687,10 +687,10 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                   onClick={() =>
                     onChangeSortBy((prev) => (prev === 'unprinted_first' ? 'newest' : 'unprinted_first'))
                   }
-                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[11.5%]' : 'w-[14.5%]'} border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none`}
+                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[11.5%]' : 'w-[15%]'} border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none`}
                 >
-                  <div className="flex items-center gap-1">
-                    <span>Status &amp; Dokumen</span>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="truncate">Status &amp; Dokumen</span>
                     <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
                   </div>
                 </th>
@@ -698,34 +698,34 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                   onClick={() =>
                     onChangeSortBy((prev) => (prev === 'customer_asc' ? 'customer_desc' : 'customer_asc'))
                   }
-                  className="py-2.5 px-2 w-[8%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                  className="py-2.5 px-2 w-[7.5%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
                 >
-                  <div className="flex items-center gap-1">
-                    <span>Nama Cust</span>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="truncate">Nama Cust</span>
                     <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
                   </div>
                 </th>
+                <th className="py-2.5 px-2 w-[7%] border-r border-slate-200/80 dark:border-slate-800">
+                  <span className="block truncate">No HP</span>
+                </th>
                 <th className="py-2.5 px-2 w-[8%] border-r border-slate-200/80 dark:border-slate-800">
-                  No HP
+                  <span className="block truncate">SKU</span>
                 </th>
-                <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200/80 dark:border-slate-800">
-                  SKU
-                </th>
-                <th className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[12.5%]' : 'w-[18%]'} border-r border-slate-200/80 dark:border-slate-800`}>
-                  Nama Produk
+                <th className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[12%]' : 'w-[17%]'} border-r border-slate-200/80 dark:border-slate-800`}>
+                  <span className="block truncate">Nama Produk</span>
                 </th>
                 <th
                   onClick={() => onChangeSortBy((prev) => (prev === 'qty_desc' ? 'qty_asc' : 'qty_desc'))}
-                  className="py-2.5 px-1.5 w-[3.5%] text-center border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                  className="py-2.5 px-1 w-[3.5%] text-center border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
                 >
                   Qty
                 </th>
                 {showLokasiColumn && (
-                  <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200/80 dark:border-slate-800">
-                    Sumber &amp; Lokasi
+                  <th className="py-2.5 px-2 w-[10.5%] border-r border-slate-200/80 dark:border-slate-800">
+                    <span className="block truncate">Sumber &amp; Lokasi</span>
                   </th>
                 )}
-                <th className="py-2.5 px-2 w-[7.5%] text-right">Aksi</th>
+                <th className="py-2.5 px-2 w-[9.5%] text-right">Aksi</th>
               </tr>
             </thead>
 
@@ -901,29 +901,29 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                               </div>
 
                               {/* Indikator Sumber Barang Pesanan (Full Gudang/MKT vs Full Store vs Split Campuran) */}
-                              <div>
+                              <div className="min-w-0 max-w-full">
                                 {mktItemsCount > 0 && storeItemsCount > 0 ? (
                                   <span
                                     title={`Pesanan Campuran: ${mktItemsCount} SKU diambil dari Rak Gudang/Marketplace + ${storeItemsCount} SKU dikirim fisik dari Store`}
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-amber-50 text-amber-800 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700"
+                                    className="inline-flex max-w-full min-w-0 items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-amber-50 text-amber-800 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700"
                                   >
-                                    <span>Split: {mktItemsCount} MKT + {storeItemsCount} Store</span>
+                                    <span className="truncate">Split: {mktItemsCount} MKT + {storeItemsCount} Store</span>
                                   </span>
                                 ) : storeItemsCount > 0 ? (
                                   <span
                                     title="Semua produk pesanan ini dikirim fisik dari Store Cabang ke Gudang"
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800"
+                                    className="inline-flex max-w-full min-w-0 items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800"
                                   >
                                     <Store className="w-2.5 h-2.5 shrink-0" />
-                                    <span>Fulfil Store ({storeItemsCount})</span>
+                                    <span className="truncate">Fulfil Store ({storeItemsCount})</span>
                                   </span>
                                 ) : (
                                   <span
                                     title="Semua produk pesanan ini diambil langsung dari Rak Gudang / Marketplace"
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800"
+                                    className="inline-flex max-w-full min-w-0 items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800"
                                   >
                                     <Package className="w-2.5 h-2.5 shrink-0" />
-                                    <span>Fulfil Gudang/MKT ({mktItemsCount || rawItems.length})</span>
+                                    <span className="truncate">Fulfil Gudang/MKT ({mktItemsCount || rawItems.length})</span>
                                   </span>
                                 )}
                               </div>
@@ -1289,18 +1289,18 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
 
                       {/* 11. Sumber & Lokasi Rak / Store Fulfillment (Disembunyikan di tab Selesai/Terkirim & Batal) */}
                       {showLokasiColumn && (
-                        <td className="py-2 px-2 border-r border-slate-200/80 dark:border-slate-800">
+                        <td className="py-2 px-2 border-r border-slate-200/80 dark:border-slate-800 overflow-hidden">
                           {isStoreItem ? (
-                            <div className="space-y-1">
+                            <div className="space-y-1 min-w-0 max-w-full">
                               <span
                                 title={`Produk ini dikirim fisik dari toko: ${it.fulfillment || order.nama_pengirim || 'Store'}`}
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold border bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800"
+                                className="inline-flex max-w-full min-w-0 items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold border bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800"
                               >
                                 <Store className="w-2.5 h-2.5 shrink-0" />
-                                <span className="truncate max-w-[95px]">STORE: {it.fulfillment || 'Toko'}</span>
+                                <span className="truncate min-w-0">STORE: {it.fulfillment || 'Toko'}</span>
                               </span>
                               {order.status !== 'batal' && (
-                                <div>
+                                <div className="min-w-0 max-w-full">
                                   {isReceived ? (
                                     <button
                                       type="button"
@@ -1309,26 +1309,26 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                           onToggleStoreItemReceived(order, it, idx, false);
                                         }
                                       }}
-                                      className={`text-[9.5px] font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-0.5 ${
+                                      className={`max-w-full min-w-0 text-[9.5px] font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-0.5 ${
                                         userIsAdmin && !isOrderSelesai(order)
                                           ? 'cursor-pointer hover:underline'
                                           : 'cursor-default'
                                       }`}
                                     >
-                                      <CheckCircle2 className="w-2.5 h-2.5" />
-                                      <span>Diterima WH ✓</span>
+                                      <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                                      <span className="truncate">Diterima WH ✓</span>
                                     </button>
                                   ) : userIsAdmin ? (
                                     <button
                                       type="button"
                                       onClick={() => onToggleStoreItemReceived(order, it, idx, true)}
-                                      className="text-[9.5px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                                      className="max-w-full min-w-0 text-[9.5px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
                                     >
-                                      <PackageCheck className="w-2.5 h-2.5" />
-                                      <span>Klik Terima WH</span>
+                                      <PackageCheck className="w-2.5 h-2.5 shrink-0" />
+                                      <span className="truncate">Klik Terima WH</span>
                                     </button>
                                   ) : (
-                                    <span className="text-[9.5px] font-medium text-amber-600 dark:text-amber-400">
+                                    <span className="block truncate text-[9.5px] font-medium text-amber-600 dark:text-amber-400">
                                       Kirim dari Toko
                                     </span>
                                   )}
@@ -1336,33 +1336,36 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                               )}
                             </div>
                           ) : (
-                            <div className="space-y-1">
+                            <div className="space-y-1 min-w-0 max-w-full">
                               <span
                                 title="Produk ini diambil dari stok Rak Gudang / Marketplace (masuk Tugas Picking & SJ Picking)"
-                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold border bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800"
+                                className="inline-flex max-w-full min-w-0 items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold border bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800"
                               >
                                 <Package className="w-2.5 h-2.5 shrink-0" />
-                                <span>GUDANG / MKT</span>
+                                <span className="truncate min-w-0">GUDANG / MKT</span>
                               </span>
                               {order.status !== 'batal' && !isOrderSelesai(order) && (
                                 <>
-                                  <div>
+                                  <div className="min-w-0 max-w-full">
                                     <span
-                                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                                      title={`Rak ${lokasiLabel}${typeof whQty === 'number' ? ` (Stok ${whQty})` : ''}`}
+                                      className={`inline-flex max-w-full min-w-0 items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
                                         whQty === 0
                                           ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
                                           : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
                                       }`}
                                     >
                                       <MapPin className="w-2.5 h-2.5 shrink-0" />
-                                      <span>Rak {lokasiLabel}</span>
-                                      {typeof whQty === 'number' ? ` [${whQty}]` : ''}
+                                      <span className="truncate min-w-0">
+                                        Rak {lokasiLabel}
+                                        {typeof whQty === 'number' ? ` [${whQty}]` : ''}
+                                      </span>
                                     </span>
                                   </div>
                                   {(pickProg?.status === 'short' || whQty === 0) &&
                                     avail?.storeStocks &&
                                     avail.storeStocks.length > 0 && (
-                                      <div className="text-[9.5px] font-semibold text-amber-700 dark:text-amber-300 mt-0.5">
+                                      <div className="text-[9.5px] font-semibold text-amber-700 dark:text-amber-300 mt-0.5 break-words leading-tight">
                                         Stok Toko: {avail.storeStocks.map((s) => `${s.store}[${s.qty}]`).join(' · ')}
                                       </div>
                                     )}
@@ -1373,23 +1376,24 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                         </td>
                       )}
 
-                      {/* 12. Aksi (Merged per Order) */}
+                      {/* 12. Aksi (Merged per Order — Strict Container-Bound Buttons) */}
                       {isFirstRow && (
-                        <td rowSpan={rowSpanCount} className="py-2.5 px-2 text-right">
-                          <div className="flex flex-col items-end gap-1 max-w-full">
+                        <td rowSpan={rowSpanCount} className="py-2.5 px-2 text-right overflow-hidden">
+                          <div className="flex flex-col items-end gap-1 w-full max-w-full min-w-0">
                             <button
                               type="button"
                               disabled={primaryAction.disabled}
                               onClick={primaryAction.onClick}
-                              className={`w-full max-w-full py-1 px-1.5 rounded-lg text-[10.5px] leading-tight font-bold text-center whitespace-normal break-words inline-flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-60 ${getPrimaryBtnClass(
+                              title={primaryAction.label}
+                              className={`w-full max-w-full min-w-0 py-1.5 px-1.5 rounded-lg text-[10.5px] leading-tight font-bold text-center inline-flex items-center justify-center gap-1 overflow-hidden transition-colors cursor-pointer disabled:opacity-60 ${getPrimaryBtnClass(
                                 primaryAction.variant
                               )}`}
                             >
                               {primaryAction.icon}
-                              <span>{primaryAction.shortLabel}</span>
+                              <span className="truncate min-w-0">{primaryAction.shortLabel}</span>
                             </button>
 
-                            <div className="flex items-center justify-end gap-1">
+                            <div className="flex items-center justify-end gap-1 w-full max-w-full min-w-0">
                               {!isStoreUser &&
                                 userIsAdmin &&
                                 order.status !== 'batal' &&
@@ -1399,18 +1403,18 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => onReceiveAllStoreItems(order)}
-                                    className="h-7 px-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold inline-flex items-center gap-0.5 transition-colors cursor-pointer"
+                                    className="flex-1 min-w-0 h-7 px-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 hover:text-emerald-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold inline-flex items-center justify-center gap-0.5 overflow-hidden transition-colors cursor-pointer"
                                     title="Tandai seluruh item fulfillment store sudah diterima fisik di Gudang"
                                   >
                                     <PackageCheck className="w-3 h-3 shrink-0" />
-                                    <span>Terima</span>
+                                    <span className="truncate">Terima</span>
                                   </button>
                                 )}
 
                               <button
                                 type="button"
                                 onClick={() => onOpenActionSheet(order)}
-                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                                className="w-7 h-7 shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center justify-center cursor-pointer"
                                 title="Semua aksi (Cetak, Resi, Chat, Edit, Batal)"
                                 aria-label={`Menu aksi pesanan ${order.no_pesanan}`}
                               >
@@ -1419,9 +1423,9 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                             </div>
 
                             {isOrderSentToWarehouse(order) && (
-                              <div className="text-[9.5px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center justify-end gap-0.5">
-                                <CheckCircle2 className="w-2.5 h-2.5" />
-                                <span>Terkirim WH</span>
+                              <div className="max-w-full min-w-0 text-[9.5px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center justify-end gap-0.5">
+                                <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                                <span className="truncate">Terkirim WH</span>
                               </div>
                             )}
                           </div>

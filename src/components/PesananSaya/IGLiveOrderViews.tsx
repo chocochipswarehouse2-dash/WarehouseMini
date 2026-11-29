@@ -488,11 +488,11 @@ export const IGLiveOrderViews: React.FC<IGLiveOrderViewsProps> = ({
 
         {/* DESKTOP 12-COLUMN MARKETPLACE-STYLE FLUID TABLE (>= 768px) */}
         <div className="hidden md:block w-full overflow-x-auto">
-          <table className="w-full min-w-[1100px] lg:table-fixed text-left border-collapse">
+          <table className="w-full min-w-[980px] lg:table-fixed text-left border-collapse [&_th]:overflow-hidden [&_td]:overflow-hidden">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 px-2 w-[5.5%] sticky left-0 z-10 bg-slate-50 dark:bg-slate-800 border-r border-slate-200/80 dark:border-slate-800">
-                  <div className="flex items-center gap-1.5">
+                <th className="py-2.5 px-2 w-[5%] sticky left-0 z-10 bg-slate-50 dark:bg-slate-800 border-r border-slate-200/80 dark:border-slate-800">
+                  <div className="flex items-center gap-1 min-w-0">
                     <input
                       type="checkbox"
                       ref={(el) => {
@@ -500,78 +500,70 @@ export const IGLiveOrderViews: React.FC<IGLiveOrderViewsProps> = ({
                       }}
                       checked={isAllFilteredSelected}
                       onChange={onToggleSelectAllFiltered}
-                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
                       title={isAllFilteredSelected ? 'Batalkan semua pilihan' : 'Pilih semua'}
                     />
-                    <span>No</span>
+                    <span className="truncate">No</span>
                   </div>
                 </th>
                 <th
                   onClick={() => onChangeSortBy((prev) => (prev === 'newest' ? 'oldest' : 'newest'))}
-                  className="py-2.5 px-2 w-[10.5%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                  className="py-2.5 px-2 w-[11%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
                 >
-                  <div className="flex items-center gap-1">
-                    <span>No. Pesanan &amp; IG</span>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="truncate">No. Pesanan &amp; IG</span>
                     <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
                   </div>
                 </th>
                 <th
-                  onClick={() => onChangeSortBy((prev) => (prev === 'courier_asc' ? 'newest' : 'courier_asc'))}
-                  className="py-2.5 px-2 w-[9.5%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                  onClick={() => onChangeSortBy((prev) => (prev === 'courier' ? 'newest' : 'courier'))}
+                  className="py-2.5 px-2 w-[9%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
                 >
-                  <div className="flex items-center gap-1">
-                    <span>Opsi Pengiriman</span>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="truncate">Pengiriman</span>
                     <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
                   </div>
                 </th>
-                <th className="py-2.5 px-2 w-[7.5%] border-r border-slate-200/80 dark:border-slate-800">
-                  Waktu Order
-                </th>
-                <th
-                  onClick={() =>
-                    onChangeSortBy((prev) => (prev === 'unprinted_first' ? 'newest' : 'unprinted_first'))
-                  }
-                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[12.5%]' : 'w-[15.5%]'} border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none`}
-                >
-                  <div className="flex items-center gap-1">
-                    <span>Status &amp; Resi</span>
-                    <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
-                  </div>
+                <th className="py-2.5 px-2 w-[7%] border-r border-slate-200/80 dark:border-slate-800">
+                  <span className="block truncate">Waktu</span>
                 </th>
                 <th
                   onClick={() =>
-                    onChangeSortBy((prev) => (prev === 'customer_asc' ? 'customer_desc' : 'customer_asc'))
+                    onChangeSortBy((prev) => (prev === 'seq_asc' ? 'newest' : 'seq_asc'))
                   }
-                  className="py-2.5 px-2 w-[8%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[12%]' : 'w-[15%]'} border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none`}
                 >
-                  <div className="flex items-center gap-1">
-                    <span>Nama Cust</span>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span className="truncate">Status &amp; Resi</span>
                     <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
                   </div>
                 </th>
-                <th className="py-2.5 px-2 w-[7.5%] border-r border-slate-200/80 dark:border-slate-800">
-                  No HP
+                <th className="py-2.5 px-2 w-[8%] border-r border-slate-200/80 dark:border-slate-800">
+                  <span className="block truncate">Nama Cust</span>
+                </th>
+                <th className="py-2.5 px-2 w-[7%] border-r border-slate-200/80 dark:border-slate-800">
+                  <span className="block truncate">No HP</span>
                 </th>
                 <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200/80 dark:border-slate-800">
-                  SKU
+                  <span className="block truncate">SKU</span>
                 </th>
                 <th
-                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[12.5%]' : 'w-[17%]'} border-r border-slate-200/80 dark:border-slate-800`}
+                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[12%]' : 'w-[17%]'} border-r border-slate-200/80 dark:border-slate-800`}
                 >
-                  Nama Produk
+                  <span className="block truncate">Nama Produk</span>
                 </th>
                 <th
-                  onClick={() => onChangeSortBy((prev) => (prev === 'qty_desc' ? 'qty_asc' : 'qty_desc'))}
-                  className="py-2.5 px-1.5 w-[3.5%] text-center border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                  onClick={() => onChangeSortBy((prev) => (prev === 'qty_desc' ? 'seq_asc' : 'qty_desc'))}
+                  className="py-2.5 px-1 w-[3.5%] text-center border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
                 >
                   Qty
                 </th>
                 {showLokasiColumn && (
-                  <th className="py-2.5 px-2 w-[7.5%] border-r border-slate-200/80 dark:border-slate-800">
-                    Lokasi
+                  <th className="py-2.5 px-2 w-[8%] border-r border-slate-200/80 dark:border-slate-800">
+                    <span className="block truncate">Lokasi</span>
                   </th>
                 )}
-                <th className="py-2.5 px-2 w-[7%] text-right">Aksi</th>
+                <th className="py-2.5 px-2 w-[9%] text-right">Aksi</th>
               </tr>
             </thead>
 
@@ -916,24 +908,27 @@ export const IGLiveOrderViews: React.FC<IGLiveOrderViewsProps> = ({
 
                       {/* 11. Lokasi Rak (Otomatis disembunyikan pada tab Selesai/Batal & pesanan selesai/batal) */}
                       {showLokasiColumn && (
-                        <td className="py-2 px-2 border-r border-slate-200/80 dark:border-slate-800">
+                        <td className="py-2 px-2 border-r border-slate-200/80 dark:border-slate-800 overflow-hidden">
                           {!finishedOrCancelled ? (
-                            <div className="space-y-1">
+                            <div className="space-y-1 min-w-0 max-w-full">
                               <span
-                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                                title={`Rak ${lokasiLabel}${typeof whQty === 'number' ? ` (Stok ${whQty})` : ''}`}
+                                className={`inline-flex max-w-full min-w-0 items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
                                   whQty === 0
                                     ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
                                     : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
                                 }`}
                               >
                                 <MapPin className="w-2.5 h-2.5 shrink-0" />
-                                <span>{lokasiLabel}</span>
-                                {typeof whQty === 'number' ? ` [${whQty}]` : ''}
+                                <span className="truncate min-w-0">
+                                  {lokasiLabel}
+                                  {typeof whQty === 'number' ? ` [${whQty}]` : ''}
+                                </span>
                               </span>
                               {(pickProg?.status === 'short' || whQty === 0) &&
                                 avail?.storeStocks &&
                                 avail.storeStocks.length > 0 && (
-                                  <div className="text-[9.5px] font-semibold text-amber-700 dark:text-amber-300">
+                                  <div className="text-[9.5px] font-semibold text-amber-700 dark:text-amber-300 break-words leading-tight">
                                     Store: {avail.storeStocks.map((s) => `${s.store}[${s.qty}]`).join(' · ')}
                                   </div>
                                 )}
@@ -944,25 +939,26 @@ export const IGLiveOrderViews: React.FC<IGLiveOrderViewsProps> = ({
                         </td>
                       )}
 
-                      {/* 12. Aksi (Merged per Order) */}
+                      {/* 12. Aksi (Merged per Order — Strict Container-Bound Buttons) */}
                       {isFirstRow && (
-                        <td rowSpan={rowSpanCount} className="py-2.5 px-2 text-right">
-                          <div className="flex flex-col items-end gap-1 max-w-full">
+                        <td rowSpan={rowSpanCount} className="py-2.5 px-2 text-right overflow-hidden">
+                          <div className="flex flex-col items-end gap-1 w-full max-w-full min-w-0">
                             <button
                               type="button"
                               onClick={primaryAction.onClick}
-                              className={`w-full max-w-full py-1 px-1.5 rounded-lg text-[10.5px] leading-tight font-bold text-center whitespace-normal break-words inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${getPrimaryBtnClass(
+                              title={primaryAction.label}
+                              className={`w-full max-w-full min-w-0 py-1.5 px-1.5 rounded-lg text-[10.5px] leading-tight font-bold text-center inline-flex items-center justify-center gap-1 overflow-hidden transition-colors cursor-pointer ${getPrimaryBtnClass(
                                 primaryAction.variant
                               )}`}
                             >
                               {primaryAction.icon}
-                              <span>{primaryAction.shortLabel}</span>
+                              <span className="truncate min-w-0">{primaryAction.shortLabel}</span>
                             </button>
 
                             <button
                               type="button"
                               onClick={() => onOpenActionSheet(order)}
-                              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+                              className="w-7 h-7 shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center justify-center cursor-pointer"
                               title="Semua aksi (Detail, Label A6, Resi, Edit, Status, Batal, Hapus)"
                               aria-label={`Menu aksi pesanan ${order.no_pesanan}`}
                             >

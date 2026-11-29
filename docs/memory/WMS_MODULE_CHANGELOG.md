@@ -4,6 +4,15 @@
 
 ---
 
+## v2.46.1 — 29 November 2026
+**Modul**: UI/UX Table Layout & Containment (`src/components/PesananSaya/RekapOrderViews.tsx`, `src/components/PesananSaya/IGLiveOrderViews.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`, `.agents/skills/wms-ui-ux-design-system/SKILL.md`)
+- **Perbaikan Overlap Badge `Sumber & Lokasi` dan Terpotongnya Kolom `Aksi` di Tabel Desktop**:
+  - Menambahkan isolasi sel ketat `[&_th]:overflow-hidden [&_td]:overflow-hidden` pada tabel `lg:table-fixed` di Manual/Alter (`RekapOrderViews.tsx`) dan IG Live (`IGLiveOrderViews.tsx`), serta mengganti `truncate max-w-[95px]` kaku menjadi pembatasan relatif kontainer (`inline-flex max-w-full min-w-0` + `truncate min-w-0`) agar pill `STORE: ...` dan `GUDANG / MKT` tidak pernah menabrak kolom `Aksi`.
+  - Menyeimbangkan ulang proporsi 12 kolom (tepat `100%`) dengan memperluas kolom `Sumber & Lokasi` (`w-[10.5%]`), kolom `Aksi` (`w-[9.5%]` / `w-[9%]`), serta menyesuaikan `min-w-[980px]` agar tabel 12-kolom muat utuh di layar laptop desktop tanpa memotong tombol `Reminder`, `Terima`, maupun `⋯`.
+- **Upgrade Permanen Skill Tampilan**: Menanamkan **Zero Inter-Column Bleed & Cell Containment Contract** di `.agents/skills/wms-table-card-split-views/SKILL.md` dan `.agents/skills/wms-ui-ux-design-system/SKILL.md`.
+
+---
+
 ## v2.46.0 — 29 November 2026
 **Modul**: Pesanan Saya — Manual/Alter (`src/components/PesananSaya/RekapOrderViews.tsx`) & IG Live (`src/services/igLiveService.ts`, `src/components/PesananSaya/IGLiveTab.tsx`, `src/components/PesananSaya/IGLiveOrderViews.tsx`, `src/components/PesananSaya/IgLiveProcessBatchModal.tsx`, `src/components/PesananSaya/IgLiveReprintBatchModal.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`)
 - **Penyembunyian Lokasi Rak Otomatis di Tab `Selesai` & `Batal` (Manual/Alter & IG Live)**:

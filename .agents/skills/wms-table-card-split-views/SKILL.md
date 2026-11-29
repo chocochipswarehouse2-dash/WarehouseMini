@@ -58,9 +58,13 @@ const [viewMode, setViewMode] = useState<'table' | 'card'>(() => {
      - Col 12 (`Aksi` `lg:w-[6.5%]`): **Hanya 2 kontrol seragam**: `1 Primary Contextual CTA` + tombol `⋯` pembuka **Action Sheet Terkelompok**.
    - **Pola 2 — Compact 5–6 Kolom Proporsional (Modul Rekap Umum)**:
      - Checkbox (`w-10`), Col 1 (`Pesanan & Store`), Col 2 (`Customer & Kurir`), Col 3 (`Produk`), Col 4 (`Dokumen & Resi`), Col 5 (`Aksi` `1 Primary CTA + ⋯`).
-2. **Anti-Table-Clipping Guardrail (WAJIB agar kolom kanan tidak pernah terpotong)**:
-   - Wrapper tabel di dalam container `rounded-2xl border overflow-hidden` **WAJIB `w-full overflow-x-auto`** (DILARANG memakai `lg:overflow-x-visible`, karena saat zoom-in atau lebar layar sempit `overflow-hidden` pada parent akan memotong kolom kanan).
-   - Pada `lg:table-fixed`, tombol CTA compact di kolom `Aksi` wajib memakai `w-full max-w-full whitespace-normal leading-tight` dengan label ringkas 1–2 kata (`title` berisi label lengkap).
+2. **Anti-Table-Clipping & Zero Inter-Column Bleed Contract (WAJIB untuk semua `table-fixed`)**:
+   - **Wrapper & Table Containment**: Wrapper di dalam container `rounded-2xl border overflow-hidden` **WAJIB `w-full overflow-x-auto`** (DILARANG `lg:overflow-x-visible`), dan `<table className="w-full min-w-[980px] lg:table-fixed text-left border-collapse [&_th]:overflow-hidden [&_td]:overflow-hidden">` **WAJIB** menerapkan `overflow-hidden` pada setiap `th`/`td` agar tidak ada badge atau tombol yang pernah tembus/menimpa kolom sebelahnya!
+   - **DILARANG Hardcode `max-w-[...px]` pada Badge di Dalam `table-fixed`**: Jangan pernah memakai `truncate max-w-[95px]` atau `max-w-[120px]` pada span teks di dalam sel persentase (`w-[8.5%]` bisa lebih sempit dari `95px` + ikon + padding -> badge menabrak kolom `Aksi`!). **Pola Benar**: Pembungkus pill wajib `inline-flex max-w-full min-w-0 items-center gap-1` dan teks di dalamnya `truncate min-w-0` (disertai `title={fullText}`).
+   - **Proporsi Minimum Kolom Padat (Total Persentase = Tepat 100%)**:
+     - `min-w-[980px]` (bukan `1100px+`) agar laptop `1280px` dengan sidebar terbuka (~`1000px` area konten) dapat menampilkan seluruh 12 kolom secara utuh tanpa memotong kolom `Aksi`.
+     - Kolom `Sumber & Lokasi` (jika berisi pill `STORE:` / `GUDANG / MKT`): minimal **`w-[10%]–w-[10.5%]`** (`Lokasi` polos minimal `w-[8%]`).
+     - Kolom `Aksi`: minimal **`w-[9%]–w-[9.5%]`** (jangan `w-[6.5%]–w-[7.5%]`!). Tombol utama wajib `w-full max-w-full min-w-0 overflow-hidden` dengan `<span className="truncate min-w-0">`, dan jika ada baris 2 berisi tombol sekunder + `⋯`, gunakan `w-full max-w-full flex items-center gap-1` dengan tombol sekunder `flex-1 min-w-0 overflow-hidden` + `⋯` ukuran tetap `w-7 h-7 shrink-0`.
 
 ### B. Mobile Native Compact List-Table (`md:hidden`) — ZERO Horizontal Scroll
 - Di layar HP (`< 768px`), mode `Tabel` **WAJIB** tampil sebagai daftar ringkas pas 100% lebar layar (`divide-y bg-white dark:bg-slate-900`) tanpa scroll horizontal:
