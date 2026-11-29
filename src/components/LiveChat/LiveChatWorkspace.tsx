@@ -1100,9 +1100,7 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
                 {filteredRooms.map((room) => {
                   const meta = getRoomDisplayMeta(room);
                   const isSelected = activeRoom?.id === room.id;
-                  const unreadCount =
-                    room.unread_counts?.[myUsername] ||
-                    (Array.isArray(room.unread_by) && room.unread_by.includes(myUsername) ? 1 : 0);
+                  const unreadCount = liveChatManager.getRoomUnreadCount(room);
                   const isProtectedOpsGroup = isProtectedStoreOpsGroup(room);
                   const canDeleteThisRoom =
                     !isProtectedOpsGroup &&

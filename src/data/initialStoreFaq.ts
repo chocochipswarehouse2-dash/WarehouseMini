@@ -517,7 +517,7 @@ export const INITIAL_STORE_FAQS: StoreFaqItem[] = [
     target_audience: 'all',
 
     // PERSPEKTIF ADMIN GUDANG
-    answer_admin: 'Sebagai Admin Gudang / CS, Anda dapat beralih cepat antara tampilan "Tabel" (default desktop) dan "Kartu" (default HP) di pojok kanan atas Rekap Pesanan. Untuk pesanan yang menunggu barang dari Store, tombol utama otomatis menampilkan "Reminder Store" (kirim chat pengingat ber-tombol konfirmasi ke Live Chat Store) atau "Terima WH" (jika Store sudah kirim). Seluruh aksi lainnya (Cetak Picking, Label A6, Picking WA Grup, SJ DealPOS, Input Resi, Jadwal Store, Edit, Batalkan) tersusun rapi dalam 1 menu "⋯".',
+    answer_admin: 'Sebagai Admin Gudang / CS, Anda dapat beralih cepat antara tampilan "Tabel" (default desktop) dan "Kartu" (default HP) di pojok kanan atas Rekap Pesanan. Untuk pesanan yang menunggu barang dari Store, tombol utama otomatis menampilkan "Reminder Store" (kirim chat pengingat ber-tombol konfirmasi ke Live Chat Store) atau "Terima WH" (jika Store sudah kirim). Seluruh aksi lainnya (Cetak Picking, Label A6, Picking WA Grup, SJ DealPOS, Input Resi, Jadwal Store, Chat Toko, Edit, Batalkan) tersusun rapi dalam 1 menu "⋯".',
     action_steps_admin: [
       { step: 1, title: 'Pilih Mode Tampilan [Tabel] atau [Kartu]', desc: 'Klik switcher "Tabel | Kartu" di pojok kanan atas Rekap Pesanan. Menu utilitas (Export CSV, Muat Ulang Penuh, Slide SOP) tersimpan rapi di tombol titik tiga (⋯) di sebelahnya.' },
       { step: 2, title: 'Gunakan Tombol Aksi Utama & Menu [⋯] per Pesanan', desc: 'Klik tombol aksi utama sesuai tahap (misal Reminder Store, Terima WH, Cetak Picking, Label A6, atau Input Resi), atau klik tombol "⋯" (Aksi) untuk membuka semua opsi.' },

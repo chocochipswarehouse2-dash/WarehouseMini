@@ -4,6 +4,17 @@
 
 ---
 
+## v2.44.2 — 29 November 2026
+**Modul**: Pesanan Saya (`OrderActionSheet.tsx`, `initialStoreFaq.ts`) & Live Chat (`LiveChatFloatingWidget.tsx`, `LiveChatWorkspace.tsx`, `liveChatService.ts`, `.agents/skills/wms-live-chat-guardrails/SKILL.md`)
+- **Label & Tujuan Obrolan Pesanan Role-Aware (`Chat Toko` vs `Chat Gudang`)**:
+  - Memperbaiki label aksi di `OrderActionSheet.tsx` agar tampilan **Admin / Warehouse / CS** menampilkan **`Chat Toko / Tanya Pesanan`** (lengkap dengan nama toko pesanan pada deskripsi), sedangkan tampilan **Store** tetap menampilkan **`Chat Gudang / Tanya Pesanan`**.
+  - Memperbaiki `liveChatManager.openOrderChat` di `src/services/liveChatService.ts` agar seluruh akun non-Store (`!isStoreAccountSession`) otomatis diarahkan ke akun **Store** terkait via `resolveStoreAccountForGroup` (mendukung prefix `MS`, `AL`, `ALT`, `RTR` serta alias kode toko), dan menyinkronkan panduan peran Admin di `src/data/initialStoreFaq.ts`.
+- **Tombol Tutup (`×`) Langsung di Bubble Chat & Anti-Bubble Pesan Kiriman Sendiri / Notif Sistem Keluar**:
+  - Menambahkan tombol **`×`** pada floating bubble Live Chat di `LiveChatFloatingWidget.tsx` (inline di sisi kanan pada Desktop, serta pojok kiri atas dengan area ketuk luas pada Mobile) agar bubble dapat ditutup tanpa membuka chat; status penutupan tersimpan per `roomId:lastMessageId` di `sessionStorage` dan otomatis muncul lagi hanya jika ada pesan baru masuk.
+  - Memperbaiki `sendSystemGroupMessage`, `sendMessage`, `handleIncomingMessage`, `shouldNotifyUserForStoreOpsMessage`, serta menambahkan helper terpusat `getRoomUnreadCount` (dipakai bersama oleh `LiveChatFloatingWidget` & `LiveChatWorkspace`) agar pesan kiriman diri sendiri maupun notifikasi sistem keluar (konfirmasi pesanan, update resi, jadwal kirim, reminder) tidak menambah unread count maupun memunculkan bubble pada akun pengirim dan rekan sesama sisi Warehouse/Admin.
+
+---
+
 ## v2.44.1 — 29 November 2026
 **Modul**: Fulfilment Pesanan Online Website & WooCommerce (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Input & Ubah No. Resi Manual (Satuan & Massal)**:

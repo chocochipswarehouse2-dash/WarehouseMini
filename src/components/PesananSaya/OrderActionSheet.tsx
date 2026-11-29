@@ -333,8 +333,12 @@ export const OrderActionSheet: React.FC<OrderActionSheetProps> = ({
   }
   commItems.push({
     id: 'chat_warehouse',
-    label: 'Chat Gudang / Tanya Pesanan',
-    description: 'Buka obrolan Live Chat WMS terkait pesanan ini',
+    label: isStoreUser ? 'Chat Gudang / Tanya Pesanan' : 'Chat Toko / Tanya Pesanan',
+    description: isStoreUser
+      ? 'Buka obrolan Live Chat WMS dengan gudang terkait pesanan ini'
+      : order.nama_pengirim
+      ? `Buka obrolan Live Chat WMS dengan ${order.nama_pengirim} terkait pesanan ini`
+      : 'Buka obrolan Live Chat WMS dengan toko terkait pesanan ini',
     icon: <MessageSquare className="w-4 h-4" />,
     onClick: () => runAndClose(() => onChatWarehouse(order)),
   });

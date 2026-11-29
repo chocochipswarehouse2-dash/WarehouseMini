@@ -210,29 +210,38 @@ export function shouldNotifyUserForStoreOpsMessage(
   room: ChatRoom,
   senderUsername: string,
   recipientUsername: string,
-  recipientSession?: UserSession | null
+  recipientSession?: UserSession | null,
+  senderSession?: UserSession | null
 ): boolean {
-  if (!isProtectedStoreOpsGroup(room)) {
-    return true;
-  }
   const senderLower = String(senderUsername || '').trim().toLowerCase();
   const recipientLower = String(recipientUsername || '').trim().toLowerCase();
 
+  // Pesan yang dikirim oleh diri sendiri TIDAK pernah memunculkan notifikasi / unread / bubble
+  if (senderLower && recipientLower && senderLower === recipientLower) {
+    return false;
+  }
+
+  if (!isProtectedStoreOpsGroup(room)) {
+    return true;
+  }
+
+  const isKnownWarehouseUsername = (u: string): boolean =>
+    WAREHOUSE_OPS_CORE_ACCOUNTS.includes(u as any) ||
+    u === 'warehouse' ||
+    u === 'chocoadm' ||
+    u === 'admwh' ||
+    u.startsWith('chococs');
+
   const isSenderWarehouse =
-    WAREHOUSE_OPS_CORE_ACCOUNTS.includes(senderLower as any) ||
-    senderLower === 'warehouse' ||
-    senderLower === 'chocoadm' ||
-    senderLower === 'admwh';
+    isKnownWarehouseUsername(senderLower) ||
+    (senderSession ? !isStoreAccountSession(senderSession) : false);
 
   const isRecipientWarehouse =
-    WAREHOUSE_OPS_CORE_ACCOUNTS.includes(recipientLower as any) ||
-    recipientLower === 'warehouse' ||
-    recipientLower === 'chocoadm' ||
-    recipientLower === 'admwh' ||
+    isKnownWarehouseUsername(recipientLower) ||
     (recipientSession ? !isStoreAccountSession(recipientSession) : false);
 
-  // Jika pengirim berasal dari sisi Warehouse/Admin WH dan penerimanya juga akun Warehouse/Admin WH,
-  // skip notifikasi (Warehouse/Admin WH tidak perlu notif sendiri / sesama admin untuk pesan keluar ke Store)
+  // Jika pengirim berasal dari sisi Warehouse/Admin WH/CS dan penerimanya juga akun Warehouse/Admin WH/CS,
+  // skip notifikasi & unread (Warehouse/Admin tidak perlu bubble/notif atas pesan keluar ke Store)
   if (isSenderWarehouse && isRecipientWarehouse) {
     return false;
   }
@@ -864,6 +873,30 @@ class LiveChatManager {
     this.listeners.forEach((fn) => fn(snap));
   }
 
+  public getRoomUnreadCount(room: ChatRoom, username?: string): number {
+    const me = String(username || this.currentSession?.username || '').trim().toLowerCase();
+    if (!me || !this.isUserInRoom(room, me)) return 0;
+
+    const lastSender = String(room.last_message_sender || '').trim().toLowerCase();
+    // Pesan terakhir dikirim oleh diri sendiri -> tidak dihitung unread / tidak memunculkan bubble
+    if (lastSender && lastSender === me) {
+      return 0;
+    }
+    // Grup Store Ops ([MS & Alter]): pesan keluar dari sisi Warehouse/Admin ke Store tidak dihitung unread bagi akun Warehouse/Admin
+    if (lastSender && !shouldNotifyUserForStoreOpsMessage(room, lastSender, me, this.currentSession)) {
+      return 0;
+    }
+
+    const count = room.unread_counts?.[me];
+    if (typeof count === 'number' && count > 0) {
+      return count;
+    }
+    if (Array.isArray(room.unread_by) && room.unread_by.some((u) => String(u || '').toLowerCase() === me)) {
+      return 1;
+    }
+    return 0;
+  }
+
   private recalculateUnreadCount() {
     const me = String(this.currentSession?.username || '').trim().toLowerCase();
     if (!me) {
@@ -872,13 +905,7 @@ class LiveChatManager {
     }
     let total = 0;
     for (const r of this.state.rooms) {
-      if (!this.isUserInRoom(r, me)) continue;
-      const count = r.unread_counts?.[me];
-      if (typeof count === 'number' && count > 0) {
-        total += count;
-      } else if (Array.isArray(r.unread_by) && r.unread_by.includes(me)) {
-        total += 1;
-      }
+      total += this.getRoomUnreadCount(r, me);
     }
     this.state.totalUnreadCount = total;
     this.syncAppBadge(total);
@@ -932,8 +959,8 @@ class LiveChatManager {
   }
 
   /**
-   * Shopee-Style "Tanya Pesanan / Chat ke Gudang":
-   * Opens direct chat with Warehouse (or Store) and attaches order context
+   * Shopee-Style "Chat Toko / Chat Gudang (Tanya Pesanan)":
+   * Opens direct chat with Store (for Admin/Warehouse/CS) or Warehouse (for Store) and attaches order context
    */
   public async openOrderChat(orderData: ChatOrderContext): Promise<void> {
     if (!this.currentSession?.username) {
@@ -945,28 +972,42 @@ class LiveChatManager {
     }
 
     const me = this.currentSession.username.trim().toLowerCase();
-    const isWarehouseSide = me === 'warehouse' || me === 'admwh' || me === 'chocoadm';
+    const isWarehouseSide =
+      me === 'warehouse' ||
+      me === 'admwh' ||
+      me === 'chocoadm' ||
+      !isStoreAccountSession(this.currentSession);
 
     let targetProfile: ChatParticipantProfile | undefined;
 
     if (isWarehouseSide) {
       const storeHint = String(orderData.store_name || '').trim().toLowerCase();
-      // Extract store code from order_id e.g. MSSPM-261101-TP7A -> spm -> chocospm
-      const codeMatch = String(orderData.order_id || '').match(/^MS([A-Z]{2,6})[-_]/i);
+      // Extract store code from order_id e.g. MSGAIA-261126-V9R6 -> gaia -> chocogaia
+      const codeMatch = String(orderData.order_id || '').match(/^(?:MS|ALT|AL|RTR)([A-Z]{2,6})[-_]/i);
       const storeCode = codeMatch ? codeMatch[1].toLowerCase() : '';
       const candidateUsername = storeCode ? `choco${storeCode}` : '';
 
-      targetProfile = this.state.allUsersDirectory.find((u) => {
-        const uLower = u.username.toLowerCase();
-        if (uLower === me) return false;
-        if (candidateUsername && uLower === candidateUsername) return true;
-        if (storeHint) {
-          if (uLower === storeHint || uLower === storeHint.replace(/\s+/g, '_')) return true;
-          if (u.name.toLowerCase() === storeHint || u.name.toLowerCase().includes(storeHint)) return true;
-          if (u.store_name && u.store_name.toLowerCase() === storeHint) return true;
-        }
-        return false;
-      });
+      const resolvedStore = await this.resolveStoreAccountForGroup(
+        orderData.store_name || storeCode,
+        storeCode || undefined
+      );
+      if (resolvedStore?.storeProfile && resolvedStore.storeProfile.username.toLowerCase() !== me) {
+        targetProfile = resolvedStore.storeProfile;
+      }
+
+      if (!targetProfile) {
+        targetProfile = this.state.allUsersDirectory.find((u) => {
+          const uLower = u.username.toLowerCase();
+          if (uLower === me) return false;
+          if (candidateUsername && uLower === candidateUsername) return true;
+          if (storeHint) {
+            if (uLower === storeHint || uLower === storeHint.replace(/\s+/g, '_')) return true;
+            if (u.name.toLowerCase() === storeHint || u.name.toLowerCase().includes(storeHint)) return true;
+            if (u.store_name && u.store_name.toLowerCase() === storeHint) return true;
+          }
+          return false;
+        });
+      }
 
       if (!targetProfile && candidateUsername && candidateUsername !== me) {
         targetProfile = {
@@ -2605,18 +2646,31 @@ class LiveChatManager {
         .map((l) => l.trim())
         .find((l) => l && !/^[-─]+$/.test(l)) || `Update Pesanan #${params.orderContext?.order_id || ''}`;
 
-    const recipientParticipants = senderInRoom
-      ? room.participants.filter((p) => p.toLowerCase() !== me)
-      : [...room.participants];
+    const notifiableRecipients = room.participants
+      .map((p) => p.toLowerCase())
+      .filter((pLower) => {
+        if (pLower === me) return false;
+        return shouldNotifyUserForStoreOpsMessage(room, me, pLower, null, this.currentSession);
+      });
+
+    const suppressedParticipants = new Set<string>(
+      room.participants
+        .map((p) => p.toLowerCase())
+        .filter((pLower) => pLower === me || !notifiableRecipients.includes(pLower))
+    );
+    suppressedParticipants.add(me);
 
     const nextUnreadCounts: Record<string, number> = { ...(room.unread_counts || {}) };
-    if (senderInRoom) {
-      nextUnreadCounts[me] = 0;
-    }
-    for (const p of recipientParticipants) {
-      const pLower = p.toLowerCase();
+    suppressedParticipants.forEach((pLower) => {
+      nextUnreadCounts[pLower] = 0;
+    });
+    for (const pLower of notifiableRecipients) {
       nextUnreadCounts[pLower] = (Number(nextUnreadCounts[pLower]) || 0) + 1;
     }
+
+    const baseUnreadBy = (room.unread_by || [])
+      .map((u) => String(u || '').toLowerCase())
+      .filter((u) => u && !suppressedParticipants.has(u));
 
     const updatedRoom: ChatRoom = {
       ...room,
@@ -2626,7 +2680,7 @@ class LiveChatManager {
       last_message_sender: me,
       last_message_sender_name: actorLabel,
       last_message_at: now,
-      unread_by: Array.from(new Set([...(room.unread_by || []), ...recipientParticipants.map((p) => p.toLowerCase())])),
+      unread_by: Array.from(new Set([...baseUnreadBy, ...notifiableRecipients])),
       unread_counts: nextUnreadCounts,
     };
 
@@ -3170,12 +3224,28 @@ class LiveChatManager {
       ? `📦 Diskusi Pesanan #${attachedOrder.order_id}`
       : `🏷️ Tag ${params.contextTags?.[0]?.code || ''}`;
 
-    const otherParticipants = room.participants.filter((p) => p.toLowerCase() !== me);
+    const otherParticipants = room.participants
+      .map((p) => p.toLowerCase())
+      .filter((p) => p !== me);
+    const notifiableOthers = otherParticipants.filter((pLower) =>
+      shouldNotifyUserForStoreOpsMessage(room, me, pLower, null, this.currentSession)
+    );
+    const suppressedInSend = new Set<string>(
+      otherParticipants.filter((pLower) => !notifiableOthers.includes(pLower))
+    );
+    suppressedInSend.add(me);
+
     const nextUnreadCounts: Record<string, number> = { ...(room.unread_counts || {}) };
-    nextUnreadCounts[me] = 0;
-    for (const p of otherParticipants) {
-      nextUnreadCounts[p] = (Number(nextUnreadCounts[p]) || 0) + 1;
+    suppressedInSend.forEach((pLower) => {
+      nextUnreadCounts[pLower] = 0;
+    });
+    for (const pLower of notifiableOthers) {
+      nextUnreadCounts[pLower] = (Number(nextUnreadCounts[pLower]) || 0) + 1;
     }
+
+    const baseUnreadBy = (room.unread_by || [])
+      .map((u) => String(u || '').toLowerCase())
+      .filter((u) => u && !suppressedInSend.has(u));
 
     const updatedRoom: ChatRoom = {
       ...room,
@@ -3185,7 +3255,7 @@ class LiveChatManager {
       last_message_sender: me,
       last_message_sender_name: myName,
       last_message_at: now,
-      unread_by: Array.from(new Set([...(room.unread_by || []), ...otherParticipants])),
+      unread_by: Array.from(new Set([...baseUnreadBy, ...notifiableOthers])),
       unread_counts: nextUnreadCounts,
     };
 
@@ -3789,7 +3859,25 @@ class LiveChatManager {
           ((window as any).__wms_active_page === 'live_chat' ||
             window.location.pathname.includes('live-chat'))));
 
+    const allowOpsNotify = shouldNotifyUserForStoreOpsMessage(
+      room,
+      message.sender_username,
+      me,
+      this.currentSession
+    );
+
     let finalRoom = room;
+    if (message.sender_username.toLowerCase() === me || !allowOpsNotify) {
+      finalRoom = {
+        ...room,
+        unread_by: (room.unread_by || []).filter((u) => String(u || '').toLowerCase() !== me),
+        unread_counts: {
+          ...(room.unread_counts || {}),
+          [me]: 0,
+        },
+      };
+    }
+
     if (isCurrentlyViewingRoom && message.sender_username.toLowerCase() !== me) {
       // Auto mark as read immediately!
       await this.markRoomAsRead(room.id);
@@ -3806,15 +3894,6 @@ class LiveChatManager {
 
     // Always notify UI listeners so active chat room re-renders with new message (text/photo) instantly
     this.notify();
-
-    // Trigger audio, toast & system notification if sent by someone else, not actively viewing,
-    // and passes the Store Ops role-aware notification check (Warehouse/Admin WH don't receive notif for messages sent by Warehouse/Admin WH to Store)
-    const allowOpsNotify = shouldNotifyUserForStoreOpsMessage(
-      finalRoom,
-      message.sender_username,
-      me,
-      this.currentSession
-    );
 
     if (
       !alreadyExists &&
