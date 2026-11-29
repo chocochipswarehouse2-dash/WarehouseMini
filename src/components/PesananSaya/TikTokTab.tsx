@@ -68,6 +68,7 @@ import {
   fetchPickingRowsForOnlineBatches,
   computeOrderPickingProgress,
   buildPlannedCourierBlocks,
+  getTikTokDeliveryBlockInfo,
   generateOnlinePickingWaMessage,
   getOrderFinancialSummary,
   getLatestResiChange,
@@ -1181,7 +1182,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       const pickingItems = Array.from(itemMap.values());
       blocks.push({
         courierGroup: group,
-        label: COURIER_GROUP_LABELS[group],
+        label: getTikTokDeliveryBlockInfo(sorted[0]).label,
         batchNoSj,
         seqDate,
         seqStart: sorted[0].daily_seq_no || 1,
@@ -3428,19 +3429,24 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       {/* PRINT TEMPLATES A4: (1) LEMBAR CEKLIS ADMIN & (2) SJ PICKING RAK  */}
       {/* ================================================================= */}
       {printPayload?.type === 'checklist' && (() => {
-        const groupedByCourier = new Map<CourierGroup, PlannedOrderWithSeq[]>();
+        const groupedByOption = new Map<
+          string,
+          { label: string; rank: number; list: PlannedOrderWithSeq[] }
+        >();
         for (const entry of printPayload.orders) {
-          const g = entry.order.courier_group;
-          if (!groupedByCourier.has(g)) groupedByCourier.set(g, []);
-          groupedByCourier.get(g)!.push(entry);
+          const info = getTikTokDeliveryBlockInfo(entry.order);
+          if (!groupedByOption.has(info.key)) {
+            groupedByOption.set(info.key, { label: info.label, rank: info.rank, list: [] });
+          }
+          groupedByOption.get(info.key)!.list.push(entry);
         }
-        const orderedGroups = (setup.courierGroupOrder || DEFAULT_ONLINE_FULFILMENT_SETUP.courierGroupOrder)
-          .filter((g) => groupedByCourier.has(g));
-        const blocksToPrint = orderedGroups.map((g) => ({
-          group: g,
-          label: COURIER_GROUP_LABELS[g],
-          list: [...(groupedByCourier.get(g) || [])].sort((a, b) => a.seqNo - b.seqNo),
-        }));
+        const blocksToPrint = Array.from(groupedByOption.entries())
+          .sort((a, b) => a[1].rank - b[1].rank)
+          .map(([key, val]) => ({
+            group: key,
+            label: val.label,
+            list: [...val.list].sort((a, b) => a.seqNo - b.seqNo),
+          }));
 
         return (
           <div className="hidden print:block bg-white text-black">

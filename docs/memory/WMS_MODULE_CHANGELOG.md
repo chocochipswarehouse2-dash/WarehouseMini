@@ -4,6 +4,13 @@
 
 ---
 
+## v2.43.2 — 29 November 2026
+**Modul**: Fulfilment Pesanan Online TikTok & Tokopedia (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/TikTokTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Pemisahan Blok Batch, Lembar Ceklis & SJ Picking per Opsi Pengiriman TikTok**:
+  - Menambahkan `getTikTokDeliveryBlockInfo()` agar `buildPlannedCourierBlocks(..., 'tiktok')`, Lembar Ceklis Admin, dan Cetak Ulang SJ Picking di `TikTokTab.tsx` memisahkan `Besok Sampai` (`TTK-...-BESOK`), `Pengiriman Standar` (`TTK-...-STANDAR`), dan `Hemat` (`TTK-...-HEMAT`) menjadi blok & halaman cetak terpisah seperti Shopee (bukan tergabung dalam 1 blok `LAINNYA`), tanpa mengubah `ShopeeTab.tsx`.
+
+---
+
 ## v2.43.1 — 29 November 2026
 **Modul**: Fulfilment Pesanan Online TikTok & Tokopedia (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/TikTokTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Sortir Sub-Layanan per Blok Ekspedisi (Khusus TikTok)**:

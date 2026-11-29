@@ -2871,6 +2871,34 @@ export function getDefaultSeqDate(
   };
 }
 
+export function getTikTokDeliveryBlockInfo(order: OnlineOrder): {
+  key: string;
+  label: string;
+  rank: number;
+  batchCode: string;
+} {
+  if (order.courier_group === 'INSTAN') {
+    return { key: 'INSTAN', label: 'Instan', rank: 0, batchCode: 'INSTAN' };
+  }
+  if (order.courier_group === 'SAMEDAY') {
+    return { key: 'SAMEDAY', label: 'Same Day', rank: 1, batchCode: 'SAMEDAY' };
+  }
+  if (order.courier_group === 'JNE') {
+    return { key: 'JNE', label: 'JNE', rank: 2, batchCode: 'JNE' };
+  }
+  const combined = `${order.courier_name || ''} ${order.courier_raw || ''}`.toLowerCase();
+  if (combined.includes('besok')) {
+    return { key: 'BESOK_SAMPAI', label: 'Besok Sampai', rank: 3, batchCode: 'BESOK' };
+  }
+  if (combined.includes('standar')) {
+    return { key: 'STANDAR', label: 'Pengiriman Standar', rank: 4, batchCode: 'STANDAR' };
+  }
+  if (combined.includes('hemat')) {
+    return { key: 'HEMAT', label: 'Hemat', rank: 5, batchCode: 'HEMAT' };
+  }
+  return { key: 'LAINNYA', label: 'Lainnya', rank: 6, batchCode: 'LAINNYA' };
+}
+
 function getServiceRank(courierName: string): number {
   const n = String(courierName || '').toLowerCase();
   if (n.includes('besok')) return 0;
@@ -2959,6 +2987,77 @@ export function buildPlannedCourierBlocks(
   const batchPrefix = marketplace === 'tiktok' ? 'TTK' : 'SHP';
   let batchIdx = getNextBatchIndexForDate(allOrders, seqDate);
   const blocks: PlannedCourierBlock[] = [];
+
+  if (marketplace === 'tiktok') {
+    const byTikTokBlock = new Map<
+      string,
+      { info: ReturnType<typeof getTikTokDeliveryBlockInfo>; list: PlannedOrderWithSeq[] }
+    >();
+    for (const entry of plannedOrders) {
+      const info = getTikTokDeliveryBlockInfo(entry.order);
+      if (!byTikTokBlock.has(info.key)) {
+        byTikTokBlock.set(info.key, { info, list: [] });
+      }
+      byTikTokBlock.get(info.key)!.list.push(entry);
+    }
+
+    const sortedTikTokGroups = Array.from(byTikTokBlock.values()).sort(
+      (a, b) => a.info.rank - b.info.rank
+    );
+
+    for (const { info, list } of sortedTikTokGroups) {
+      if (!list.length) continue;
+      const batchNoSj = `${batchPrefix}-${dateCompact}-B${batchIdx}-${info.batchCode}`;
+      batchIdx += 1;
+
+      const itemMap = new Map<string, PlannedPickingAggregateItem>();
+      for (const entry of list) {
+        for (const it of entry.order.items) {
+          if (it.item_type === 'packaging') continue;
+          if (it.item_type === 'gift' && it.check_mode === 'manual_check') continue;
+
+          const cleanSku = String(it.sku || '').trim().toUpperCase();
+          if (!cleanSku) continue;
+          const existing = itemMap.get(cleanSku);
+          if (existing) {
+            existing.qty_req += it.qty;
+            if (!existing.orderSeqNos.includes(entry.seqNo)) existing.orderSeqNos.push(entry.seqNo);
+            if (!existing.orderNos.includes(entry.order.order_no)) existing.orderNos.push(entry.order.order_no);
+          } else {
+            itemMap.set(cleanSku, {
+              sku: cleanSku,
+              nama_produk: it.nama_produk,
+              size: it.size || '-',
+              qty_req: it.qty,
+              orderSeqNos: [entry.seqNo],
+              orderNos: [entry.order.order_no],
+            });
+          }
+        }
+      }
+
+      const pickingItems = Array.from(itemMap.values());
+      blocks.push({
+        courierGroup: list[0].order.courier_group,
+        label: info.label,
+        batchNoSj,
+        seqDate,
+        seqStart: list[0].seqNo,
+        seqEnd: list[list.length - 1].seqNo,
+        plannedOrders: list,
+        pickingItems,
+        totalOrders: list.length,
+        totalPickQty: pickingItems.reduce((s, it) => s + it.qty_req, 0),
+      });
+    }
+
+    return {
+      plannedOrders,
+      blocks,
+      seqStart,
+      seqEnd: plannedOrders.length > 0 ? plannedOrders[plannedOrders.length - 1].seqNo : seqStart,
+    };
+  }
 
   for (const group of orderedGroups) {
     const list = byGroup.get(group);
