@@ -237,6 +237,7 @@ export interface OnlineFulfilmentSetup {
   };
   waAlertPhones: string[];
   templates: ImportTemplateConfig[];
+  wooDefaultCourier?: string;
   updated_at?: string;
 }
 
@@ -337,6 +338,7 @@ export const DEFAULT_ONLINE_FULFILMENT_SETUP: OnlineFulfilmentSetup = {
     instantBlockMin: 60,
   },
   waAlertPhones: [],
+  wooDefaultCourier: 'JNE REG',
   templates: [
     {
       id: 'shopee_default_v1',
@@ -1505,10 +1507,11 @@ export function normalizeWebsiteCourier(raw: string): {
   }
   if (lower.includes('jne')) {
     let courierName = 'JNE Reguler';
-    if (lower.includes('yes')) courierName = 'JNE YES';
+    if (lower === 'jne reg') courierName = 'JNE REG';
+    else if (lower.includes('yes')) courierName = 'JNE YES';
     else if (lower.includes('oke')) courierName = 'JNE OKE';
     else if (lower.includes('jtr') || lower.includes('trucking')) courierName = 'JNE JTR';
-    else if (lower.includes('reg')) courierName = 'JNE Regular';
+    else if (lower.includes('reg')) courierName = s.trim() || 'JNE Regular';
     return { courierName, courierGroup: 'JNE', serviceTier: 'reguler' };
   }
   if (lower.includes('sicepat')) {
@@ -2023,7 +2026,11 @@ export function parseWooCommerceWorkbook(
     if (!existing) {
       const orderDate = getFieldValue(row, ['Order Date']).trim();
       const courierRaw = getFieldValue(row, ['Shipping Method Title']).trim();
-      const courier = normalizeWooCourier(courierRaw);
+      const defaultWooCourier =
+        setup.wooDefaultCourier === undefined
+          ? 'JNE REG'
+          : String(setup.wooDefaultCourier || '').trim();
+      const courier = normalizeWooCourier(defaultWooCourier || courierRaw);
       const trackingNo = getFieldValue(row, ['Tracking Number', 'Resi']).trim();
 
       const shipFirst = getFieldValue(row, ['First Name (Shipping)']).trim();
@@ -4397,4 +4404,118 @@ export async function restoreOrderFromPending(
     allOrders,
     actor
   );
+}
+
+export async function updateOnlineOrderTrackingNo(
+  orderId: string,
+  newTrackingNo: string,
+  allOrders: OnlineOrder[],
+  actor: string
+): Promise<OnlineOrder[]> {
+  const target = allOrders.find((o) => o.id === orderId);
+  if (!target) return allOrders;
+
+  const prevResi = String(target.tracking_no || '').trim();
+  const nextResi = String(newTrackingNo || '').trim();
+  if (prevResi === nextResi) return allOrders;
+
+  const nowIso = new Date().toISOString();
+  const prevLogs = Array.isArray(target.manual_edit_logs) ? target.manual_edit_logs : [];
+  const nextLogs: ManualEditLog[] = [
+    ...prevLogs,
+    {
+      timestamp: nowIso,
+      actor: actor || 'Admin',
+      reason: prevResi ? 'Ubah No. Resi manual' : 'Input No. Resi manual',
+      field: 'tracking_no',
+      old_value: prevResi,
+      new_value: nextResi,
+    },
+  ];
+
+  return patchOnlineOrderFields(
+    orderId,
+    {
+      tracking_no: nextResi,
+      is_manual_edited: true,
+      manual_edit_logs: nextLogs,
+    },
+    allOrders,
+    actor
+  );
+}
+
+export async function bulkUpdateOnlineOrderTrackingNos(
+  entries: Array<{ orderNo: string; trackingNo: string }>,
+  allOrders: OnlineOrder[],
+  marketplace: OnlineMarketplace,
+  actor: string
+): Promise<{
+  updatedOrders: OnlineOrder[];
+  matchedCount: number;
+  unchangedCount: number;
+  notFoundOrderNos: string[];
+}> {
+  const byOrderNo = new Map<string, OnlineOrder>();
+  for (const o of allOrders) {
+    if (o.marketplace === marketplace) {
+      byOrderNo.set(String(o.order_no || '').trim().toUpperCase(), o);
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const changedById = new Map<string, OnlineOrder>();
+  const notFoundOrderNos: string[] = [];
+  let matchedCount = 0;
+  let unchangedCount = 0;
+
+  for (const entry of entries) {
+    const cleanOrderNo = String(entry.orderNo || '').trim();
+    const cleanResi = String(entry.trackingNo || '').trim();
+    if (!cleanOrderNo || !cleanResi) continue;
+
+    const target = byOrderNo.get(cleanOrderNo.toUpperCase());
+    if (!target) {
+      notFoundOrderNos.push(cleanOrderNo);
+      continue;
+    }
+
+    const base = changedById.get(target.id) || target;
+    const prevResi = String(base.tracking_no || '').trim();
+    if (prevResi === cleanResi) {
+      unchangedCount += 1;
+      continue;
+    }
+
+    const prevLogs = Array.isArray(base.manual_edit_logs) ? base.manual_edit_logs : [];
+    const updated: OnlineOrder = {
+      ...base,
+      tracking_no: cleanResi,
+      is_manual_edited: true,
+      manual_edit_logs: [
+        ...prevLogs,
+        {
+          timestamp: nowIso,
+          actor: actor || 'Admin',
+          reason: prevResi ? 'Ubah No. Resi massal' : 'Input No. Resi massal',
+          field: 'tracking_no',
+          old_value: prevResi,
+          new_value: cleanResi,
+        },
+      ],
+      updated_at: nowIso,
+    };
+    changedById.set(target.id, updated);
+    matchedCount += 1;
+  }
+
+  const changedList = Array.from(changedById.values());
+  if (changedList.length === 0) {
+    return { updatedOrders: allOrders, matchedCount: 0, unchangedCount, notFoundOrderNos };
+  }
+
+  const updatedOrders = allOrders.map((o) => changedById.get(o.id) || o);
+  await persistOrdersBatch(changedList, updatedOrders, marketplace);
+
+  return { updatedOrders, matchedCount, unchangedCount, notFoundOrderNos };
 }

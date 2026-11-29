@@ -4,6 +4,18 @@
 
 ---
 
+## v2.44.1 — 29 November 2026
+**Modul**: Fulfilment Pesanan Online Website & WooCommerce (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Input & Ubah No. Resi Manual (Satuan & Massal)**:
+  - Menambahkan `updateOnlineOrderTrackingNo()` dan `bulkUpdateOnlineOrderTrackingNos()` di `onlineFulfilmentService.ts` dengan pencatatan riwayat perubahan resi ke `manual_edit_logs`.
+  - Menambahkan tombol **`Input Resi` / `Ubah`** langsung di kolom `Status & Resi` tabel, Card View, Detail Pesanan modal, Action Sheet mobile, serta menu **`Input / Ubah Resi Massal`** (tempel daftar `No. Pesanan` + `No. Resi`) di `OnlineMarketplaceTab.tsx`.
+- **Pemisahan Kolom `No` & `No. Pesanan`**:
+  - Memisahkan kolom `No` (sticky kiri: checkbox, `#No`, `Tgl Proses`) dan kolom `No. Pesanan` (`order_no`, `batch_id`, badge `Resi Mendesak`) menjadi 2 kolom terpisah pada tabel desktop Website & WooCommerce.
+- **Default Opsi Pengiriman WooCommerce `JNE REG` + Opsi Ubah Default**:
+  - Menetapkan default opsi pengiriman impor WooCommerce menjadi **`JNE REG`** (`setup.wooDefaultCourier`, dengan nilai asli CSV tetap tersimpan di `courier_raw`) dan menambahkan pengaturan **Opsi Pengiriman Default (WooCommerce)** di `OnlineFulfilmentSetupModal.tsx` agar bisa diubah kapan saja.
+
+---
+
 ## v2.44.0 — 29 November 2026
 **Modul**: Fulfilment Pesanan Online Website & WooCommerce (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `src/components/PesananSaya/WebsiteTab.tsx`, `src/components/PesananSaya/WooCommerceTab.tsx`, `src/components/PesananSaya/PesananSayaView.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
 - **Parser Ekspor Website (HTML `.xls` / Excel / CSV) & WooCommerce (CSV / Excel)**:

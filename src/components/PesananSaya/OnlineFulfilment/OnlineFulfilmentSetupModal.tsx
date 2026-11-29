@@ -249,6 +249,52 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
                   Pesanan yang diproses lewat jam closing default masuk nomor urut besok, namun siapa pun tetap bisa memilih memproses untuk hari ini tanpa persetujuan khusus.
                 </div>
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <div>
+                  <label className="block font-bold text-slate-800 dark:text-slate-100 mb-1">
+                    Opsi Pengiriman Default (WooCommerce)
+                  </label>
+                  <select
+                    value={
+                      ['JNE REG', 'JNE YES', 'JNE OKE', 'SiCepat REG', 'Instan', 'Same Day', 'Tim Express', ''].includes(
+                        draft.wooDefaultCourier === undefined ? 'JNE REG' : draft.wooDefaultCourier
+                      )
+                        ? (draft.wooDefaultCourier === undefined ? 'JNE REG' : draft.wooDefaultCourier)
+                        : '__CUSTOM__'
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__CUSTOM__') {
+                        setDraft({ ...draft, wooDefaultCourier: draft.wooDefaultCourier || 'JNE REG' });
+                      } else {
+                        setDraft({ ...draft, wooDefaultCourier: val });
+                      }
+                    }}
+                    className="w-full py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                  >
+                    <option value="JNE REG">JNE REG (Default)</option>
+                    <option value="JNE YES">JNE YES</option>
+                    <option value="JNE OKE">JNE OKE</option>
+                    <option value="SiCepat REG">SiCepat REG</option>
+                    <option value="Instan">Instan</option>
+                    <option value="Same Day">Same Day</option>
+                    <option value="Tim Express">Tim Express</option>
+                    <option value="">Ikuti Kolom Ekspedisi di File CSV</option>
+                    <option value="__CUSTOM__">Ketik Manual...</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={draft.wooDefaultCourier === undefined ? 'JNE REG' : draft.wooDefaultCourier}
+                    onChange={(e) => setDraft({ ...draft, wooDefaultCourier: e.target.value })}
+                    placeholder="Contoh: JNE REG (kosongkan untuk ikut file CSV)"
+                    className="mt-1.5 w-full py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                  />
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 text-[11px] text-slate-600 dark:text-slate-300">
+                  Saat mengimpor file WooCommerce, sistem otomatis memakai opsi pengiriman default ini (bawaan: <b>JNE REG</b>) kecuali dikosongkan untuk mengikuti kolom ekspedisi dari CSV.
+                </div>
+              </div>
             </>
           )}
 
