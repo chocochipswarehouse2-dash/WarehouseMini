@@ -103,7 +103,34 @@ type ResiFilter = 'ALL' | 'WITH_RESI' | 'NO_RESI';
 type DeadlineFilter = 'ALL' | 'OVERDUE' | 'URGENT_6H' | 'TODAY' | 'TOMORROW' | 'GT_24H';
 type ChannelFilter = 'ALL' | 'tiktok_app' | 'tokopedia';
 
-const TIKTOK_COURIER_GROUPS: CourierGroup[] = ['INSTAN', 'SAMEDAY', 'JNE', 'LAINNYA'];
+type TikTokDeliveryOptionKey =
+  | 'INSTAN'
+  | 'SAMEDAY'
+  | 'JNE'
+  | 'BESOK_SAMPAI'
+  | 'STANDAR'
+  | 'HEMAT'
+  | 'LAINNYA';
+
+const TIKTOK_DELIVERY_OPTIONS: Array<{ key: TikTokDeliveryOptionKey; label: string }> = [
+  { key: 'INSTAN', label: 'Instan' },
+  { key: 'SAMEDAY', label: 'Same Day' },
+  { key: 'JNE', label: 'JNE' },
+  { key: 'BESOK_SAMPAI', label: 'Besok Sampai' },
+  { key: 'STANDAR', label: 'Pengiriman Standar' },
+  { key: 'HEMAT', label: 'Hemat' },
+  { key: 'LAINNYA', label: 'Lainnya' },
+];
+
+const TIKTOK_OPTION_LABELS: Record<TikTokDeliveryOptionKey, string> = {
+  INSTAN: 'Instan',
+  SAMEDAY: 'Same Day',
+  JNE: 'JNE',
+  BESOK_SAMPAI: 'Besok Sampai',
+  STANDAR: 'Pengiriman Standar',
+  HEMAT: 'Hemat',
+  LAINNYA: 'Lainnya',
+};
 
 function renderChannelBadge(orderSource?: string) {
   const isTokped = String(orderSource || '').toLowerCase() === 'tokopedia';
@@ -163,6 +190,39 @@ const COURIER_ACCENT: Record<
       'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
   },
 };
+
+const TIKTOK_OPTION_ACCENT: Record<
+  string,
+  { borderLeft: string; badgeCls: string }
+> = {
+  INSTAN: COURIER_ACCENT.INSTAN,
+  SAMEDAY: COURIER_ACCENT.SAMEDAY,
+  JNE: COURIER_ACCENT.JNE,
+  BESOK_SAMPAI: {
+    borderLeft: 'border-l-4 border-l-sky-500',
+    badgeCls:
+      'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800',
+  },
+  STANDAR: {
+    borderLeft: 'border-l-4 border-l-indigo-500',
+    badgeCls:
+      'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800',
+  },
+  HEMAT: {
+    borderLeft: 'border-l-4 border-l-teal-500',
+    badgeCls:
+      'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/60 dark:text-teal-300 dark:border-teal-800',
+  },
+  LAINNYA: COURIER_ACCENT.LAINNYA,
+};
+
+function getTikTokOptionAccent(order: OnlineOrder) {
+  const info = getTikTokDeliveryBlockInfo(order);
+  return {
+    info,
+    accent: TIKTOK_OPTION_ACCENT[info.key] || COURIER_ACCENT.LAINNYA,
+  };
+}
 
 const STATUS_BADGE_MAP: Record<string, { label: string; cls: string }> = {
   new: {
@@ -420,7 +480,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
   );
   const [activeTab, setActiveTab] = useState<StatusTabKey>('siap_diproses');
   const [searchTerm, setSearchTerm] = useState('');
-  const [courierGroupFilter, setCourierGroupFilter] = useState<'ALL' | CourierGroup>('ALL');
+  const [courierGroupFilter, setCourierGroupFilter] = useState<'ALL' | TikTokDeliveryOptionKey>('ALL');
   const [channelFilter, setChannelFilter] = useState<ChannelFilter>('ALL');
   const [resiFilter, setResiFilter] = useState<ResiFilter>('ALL');
   const [deadlineFilter, setDeadlineFilter] = useState<DeadlineFilter>('ALL');
@@ -592,10 +652,18 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
     const timer = setTimeout(async () => {
       setArchiveLoading(true);
       try {
+        const serverCourierGroup =
+          courierGroupFilter === 'ALL'
+            ? 'ALL'
+            : courierGroupFilter === 'INSTAN' ||
+                courierGroupFilter === 'SAMEDAY' ||
+                courierGroupFilter === 'JNE'
+              ? courierGroupFilter
+              : 'LAINNYA';
         const res = await fetchOnlineArchivePage({
           status: statusVal,
           marketplace: 'tiktok',
-          courierGroup: courierGroupFilter,
+          courierGroup: serverCourierGroup,
           seqDate: seqDateFilter,
           dateFrom: archiveDateFrom || undefined,
           dateTo: archiveDateTo || undefined,
@@ -728,7 +796,9 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       if (activeTab === 'batal' && o.wms_status !== 'cancelled') return false;
       if (activeTab === 'pengembalian' && o.wms_status !== 'returned') return false;
 
-      if (courierGroupFilter !== 'ALL' && o.courier_group !== courierGroupFilter) return false;
+      if (courierGroupFilter !== 'ALL' && getTikTokDeliveryBlockInfo(o).key !== courierGroupFilter) {
+        return false;
+      }
       if (channelFilter === 'tokopedia' && o.order_source !== 'tokopedia') return false;
       if (channelFilter === 'tiktok_app' && o.order_source === 'tokopedia') return false;
       if (resiFilter === 'WITH_RESI' && !o.tracking_no) return false;
@@ -1782,22 +1852,36 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
         {isFilterOpen && (
           <div className="p-3 rounded-xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 flex flex-wrap items-center gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Blok Ekspedisi:</span>
-              {(['ALL', ...setup.courierGroupOrder.filter((g) => TIKTOK_COURIER_GROUPS.includes(g))] as Array<'ALL' | CourierGroup>).map((g) => (
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Opsi Pengiriman:</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCourierGroupFilter('ALL');
+                  setArchivePage(1);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                  courierGroupFilter === 'ALL'
+                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900'
+                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                Semua
+              </button>
+              {TIKTOK_DELIVERY_OPTIONS.map((opt) => (
                 <button
-                  key={g}
+                  key={opt.key}
                   type="button"
                   onClick={() => {
-                    setCourierGroupFilter(g);
+                    setCourierGroupFilter(opt.key);
                     setArchivePage(1);
                   }}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
-                    courierGroupFilter === g
+                    courierGroupFilter === opt.key
                       ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900'
                       : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                   }`}
                 >
-                  {g === 'ALL' ? 'Semua' : COURIER_GROUP_LABELS[g]}
+                  {opt.label}
                 </button>
               ))}
             </div>
@@ -2101,7 +2185,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                   <tbody className="text-[11.5px]">
                     {displayedOrders.map((order, orderIdx) => {
                       const badge = STATUS_BADGE_MAP[order.wms_status] || STATUS_BADGE_MAP.new;
-                      const accent = COURIER_ACCENT[order.courier_group] || COURIER_ACCENT.LAINNYA;
+                      const { info: optInfo, accent } = getTikTokOptionAccent(order);
                       const displaySeq =
                         order.daily_seq_no ||
                         (activeTab === 'siap_diproses' ? seqEstimateMap.map.get(order.id) : undefined);
@@ -2241,11 +2325,14 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                                       <span
                                         className={`inline-block px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${accent.badgeCls}`}
                                       >
-                                        {COURIER_GROUP_LABELS[order.courier_group]}
+                                        {optInfo.label}
                                       </span>
-                                      <div className="text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 mt-1 break-words">
-                                        {order.courier_name}
-                                      </div>
+                                      {order.courier_name &&
+                                        order.courier_name.toLowerCase() !== optInfo.label.toLowerCase() && (
+                                          <div className="text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 mt-1 break-words">
+                                            {order.courier_name}
+                                          </div>
+                                        )}
                                     </td>
 
                                     {/* 3. Batas Kirim / Waktu Order (Hanya tab kerja gudang) */}
@@ -2547,7 +2634,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
             <div className="md:hidden bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
               {displayedOrders.map((order) => {
                 const badge = STATUS_BADGE_MAP[order.wms_status] || STATUS_BADGE_MAP.new;
-                const accent = COURIER_ACCENT[order.courier_group] || COURIER_ACCENT.LAINNYA;
+                const { info: optInfo, accent } = getTikTokOptionAccent(order);
                 const displaySeq =
                   order.daily_seq_no ||
                   (activeTab === 'siap_diproses' ? seqEstimateMap.map.get(order.id) : undefined);
@@ -2586,7 +2673,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                       <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
                         {renderChannelBadge(order.order_source)}
                         <span className={`px-1.5 py-0.2 rounded-full font-bold border ${accent.badgeCls}`}>
-                          {COURIER_GROUP_LABELS[order.courier_group]}
+                          {optInfo.label}
                         </span>
                         {pickSummaryBadge && (
                           <span className={`px-1.5 py-0.2 rounded-full font-bold border ${pickSummaryBadge.cls}`}>
@@ -2638,7 +2725,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-2.5 sm:gap-4">
             {displayedOrders.map((order) => {
               const badge = STATUS_BADGE_MAP[order.wms_status] || STATUS_BADGE_MAP.new;
-              const accent = COURIER_ACCENT[order.courier_group] || COURIER_ACCENT.LAINNYA;
+              const { info: optInfo, accent } = getTikTokOptionAccent(order);
               const displaySeq =
                 order.daily_seq_no ||
                 (activeTab === 'siap_diproses' ? seqEstimateMap.map.get(order.id) : undefined);
@@ -2712,7 +2799,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                         {order.recipient_name || order.buyer_username || '-'}
                       </span>
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${accent.badgeCls}`}>
-                        {COURIER_GROUP_LABELS[order.courier_group]}
+                        {optInfo.label}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
@@ -3018,7 +3105,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                     <Truck className="w-3.5 h-3.5 text-slate-400" /> Kurir, Batch & Resi
                   </div>
                   <div>
-                    Blok: <b>{COURIER_GROUP_LABELS[detailOrder.courier_group]}</b> · {detailOrder.courier_name}
+                    Blok: <b>{getTikTokDeliveryBlockInfo(detailOrder).label}</b> · {detailOrder.courier_name}
                   </div>
                   {detailOrder.batch_id && (
                     <div className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400">
@@ -3783,7 +3870,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
               </div>
             </div>
             <div className="text-right text-[10px] font-mono">
-              Blok: {courierGroupFilter === 'ALL' ? 'Semua' : COURIER_GROUP_LABELS[courierGroupFilter]}
+              Opsi: {courierGroupFilter === 'ALL' ? 'Semua' : TIKTOK_OPTION_LABELS[courierGroupFilter]}
             </div>
           </div>
           <table className="w-full border-collapse text-[9.5px]">
@@ -3811,7 +3898,11 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                           {order.tracking_no && <div className="text-[8.5px]">{order.tracking_no}</div>}
                         </td>
                         <td rowSpan={order.items.length} className="border border-black p-1">
-                          {COURIER_GROUP_LABELS[order.courier_group]} · {order.courier_name}
+                          {getTikTokDeliveryBlockInfo(order).label}
+                          {order.courier_name &&
+                          order.courier_name.toLowerCase() !== getTikTokDeliveryBlockInfo(order).label.toLowerCase()
+                            ? ` · ${order.courier_name}`
+                            : ''}
                         </td>
                         <td rowSpan={order.items.length} className="border border-black p-1">
                           {order.recipient_name}

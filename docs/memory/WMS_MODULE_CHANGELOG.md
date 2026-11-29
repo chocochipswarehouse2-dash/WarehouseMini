@@ -4,6 +4,13 @@
 
 ---
 
+## v2.43.3 — 29 November 2026
+**Modul**: Fulfilment Pesanan Online TikTok & Tokopedia (`src/components/PesananSaya/TikTokTab.tsx`)
+- **Label & Filter Opsi Pengiriman Nyata (Tidak Lagi Menampilkan Badge `Lainnya`)**:
+  - Mengganti badge tabel, kartu, daftar mobile, detail pesanan, cetak ringkasan, dan bar filter `Opsi Pengiriman` di `TikTokTab.tsx` agar menampilkan opsi pengiriman sebenarnya (`Instan`, `Same Day`, `JNE`, `Besok Sampai`, `Pengiriman Standar`, `Hemat`), dan `Lainnya` hanya tampil untuk ekspedisi di luar daftar tersebut.
+
+---
+
 ## v2.43.2 — 29 November 2026
 **Modul**: Fulfilment Pesanan Online TikTok & Tokopedia (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/TikTokTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Pemisahan Blok Batch, Lembar Ceklis & SJ Picking per Opsi Pengiriman TikTok**:

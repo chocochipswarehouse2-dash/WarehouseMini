@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.43.2",
-  "versionCode": 632,
+  "version": "v2.43.3",
+  "versionCode": 633,
   "buildDate": "29 November 2026",
-  "buildHash": "wms-261129-v632-1349",
-  "releaseTitle": "WMS v2.43.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261129-v633-1401",
+  "releaseTitle": "WMS v2.43.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan parser khusus import JNECorporated (tabel HTML 35 kolom export portal JNE, Order Id ke deskripsi, Tanggal Kiriman DD-MMM-YYYY, Kota Penerima, dan proteksi leading zero 0191)",
     "Mengisolasi logika parser JNEmember dan JNECorporated agar import JNEmember tetap aman",
@@ -29,6 +29,19 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.43.2",
+    "versionCode": 632,
+    "buildDate": "29 November 2026",
+    "buildHash": "wms-261129-v632-1349",
+    "releaseTitle": "WMS v2.43.2 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan parser khusus import JNECorporated (tabel HTML 35 kolom export portal JNE, Order Id ke deskripsi, Tanggal Kiriman DD-MMM-YYYY, Kota Penerima, dan proteksi leading zero 0191)",
+      "Mengisolasi logika parser JNEmember dan JNECorporated agar import JNEmember tetap aman",
+      "Menambahkan dukungan format tanggal bernama bulan dan leading zero 0191 pada backend GAS JNE"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.43.1",
     "versionCode": 631,
@@ -125,25 +138,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "29 November 2026",
     "buildHash": "wms-261129-v621-0902",
     "releaseTitle": "WMS v2.42.1 — Pindah Rekomendasi Stok Store ke Kolom Lokasi",
-    "releaseNotes": [
-      "Tag Scan WA pada SJ Picking A4 kini berupa QR Code siap scan + urutan kolom No",
-      "SKU",
-      "Lokasi",
-      "Nama Produk",
-      "Qty",
-      "Ceklis & sortir prioritas lokasi",
-      "Lembar Ceklis Admin A4 dipisah per blok ekspedisi dengan kolom SKU, Lokasi, dan Nama Produk terpisah",
-      "Pesanan Instan/Same Day ber-resi otomatis masuk tab Menunggu Pickup",
-      "Tab Pending manual dengan keterangan kendala + auto-pindah Selesai / notif TAHAN saat update impor"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.42.0",
-    "versionCode": 620,
-    "buildDate": "29 November 2026",
-    "buildHash": "wms-261129-v620-0848",
-    "releaseTitle": "WMS v2.42.0 — Revisi Alur Fulfilment Online, Scan Serah Terima Kurir & Tabel 11 Kolom",
     "releaseNotes": [
       "Tag Scan WA pada SJ Picking A4 kini berupa QR Code siap scan + urutan kolom No",
       "SKU",
