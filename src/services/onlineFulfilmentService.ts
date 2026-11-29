@@ -82,8 +82,34 @@ export interface ManualEditLog {
   timestamp: string;
   actor: string;
   reason: string;
-  old_items: OnlineOrderItem[];
-  new_items: OnlineOrderItem[];
+  field?: 'items' | 'tracking_no' | string;
+  old_value?: string;
+  new_value?: string;
+  old_items?: OnlineOrderItem[];
+  new_items?: OnlineOrderItem[];
+}
+
+export function getLatestResiChange(
+  order: OnlineOrder
+): { oldValue: string; newValue: string; editedAt: string } | null {
+  const logs = Array.isArray(order.manual_edit_logs) ? order.manual_edit_logs : [];
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const entry = logs[i];
+    if (
+      entry &&
+      entry.field === 'tracking_no' &&
+      entry.old_value &&
+      entry.new_value &&
+      entry.old_value !== entry.new_value
+    ) {
+      return {
+        oldValue: entry.old_value,
+        newValue: entry.new_value,
+        editedAt: entry.timestamp || '',
+      };
+    }
+  }
+  return null;
 }
 
 export interface OnlineOrder {
@@ -1346,11 +1372,44 @@ export function buildOnlineImportPreview(
           order: updated,
         });
       } else if (prevResi && incomingResi && prevResi !== incomingResi) {
-        const reason = `Resi berubah (${prevResi} → ${incomingResi})`;
+        // Perubahan resi (mis. Instan/Same Day request pickup ulang atau ganti driver):
+        // Otomatis perbarui resi pada tab asalnya tanpa memindahkannya ke "Perlu Dicek".
+        const isResiCheckLegacy =
+          existing.wms_status === 'check' &&
+          (existing.check_reason || '').toLowerCase().startsWith('resi berubah');
+        const nextStatus: OnlineWmsStatus =
+          existing.wms_status === 'hold'
+            ? 'hold'
+            : isResiCheckLegacy
+              ? existing.batch_id
+                ? isInstantOrSameday
+                  ? 'ready_pickup'
+                  : 'processing'
+                : 'new'
+              : isInstantOrSameday && hasPassedBatchProcess
+                ? 'ready_pickup'
+                : existing.wms_status;
+        const prevLogs = Array.isArray(existing.manual_edit_logs) ? existing.manual_edit_logs : [];
+        const nextLogs: ManualEditLog[] = [
+          ...prevLogs,
+          {
+            timestamp: nowIso,
+            actor,
+            reason: 'Resi diperbarui otomatis saat impor Shopee',
+            field: 'tracking_no',
+            old_value: prevResi,
+            new_value: incomingResi,
+            old_items: [],
+            new_items: [],
+          },
+        ];
         const updated: OnlineOrder = {
           ...existing,
-          wms_status: existing.wms_status === 'hold' ? 'hold' : 'check',
-          check_reason: reason,
+          tracking_no: incomingResi,
+          shipping_arranged_at: p.shipping_arranged_at || existing.shipping_arranged_at,
+          wms_status: nextStatus,
+          check_reason: isResiCheckLegacy && nextStatus !== 'check' ? '' : existing.check_reason,
+          manual_edit_logs: nextLogs,
           marketplace_status: p.marketplace_status,
           last_import_mode: parsed.detectedMode,
           last_imported_at: nowIso,
@@ -1358,13 +1417,19 @@ export function buildOnlineImportPreview(
           updated_at: nowIso,
         };
         ordersToUpsert.push(updated);
-        flaggedCheck.push({
+        const detail =
+          nextStatus === 'ready_pickup' && existing.wms_status === 'ready_pickup'
+            ? `Resi diperbarui (${prevResi} → ${incomingResi}) · Cek ganti label fisik bila sudah dicetak`
+            : nextStatus === 'ready_pickup' && existing.wms_status !== 'ready_pickup'
+              ? `Resi diperbarui (${prevResi} → ${incomingResi}) · Pindah ke Menunggu Pickup/Drop`
+              : `Resi diperbarui (${prevResi} → ${incomingResi})`;
+        resiUpdated.push({
           order_no: updated.order_no,
           recipient_name: updated.recipient_name,
           courier_name: updated.courier_name,
           courier_group: updated.courier_group,
-          tracking_no: prevResi,
-          detail: reason,
+          tracking_no: incomingResi,
+          detail,
           order: updated,
         });
       } else if ((prevResi || incomingResi) && isInstantOrSameday && hasPassedBatchProcess) {

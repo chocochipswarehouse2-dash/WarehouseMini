@@ -70,6 +70,7 @@ import {
   buildPlannedCourierBlocks,
   generateOnlinePickingWaMessage,
   getOrderFinancialSummary,
+  getLatestResiChange,
 } from '../../services/onlineFulfilmentService';
 import { OnlineImportPreviewModal } from './OnlineFulfilment/OnlineImportPreviewModal';
 import { OnlineFulfilmentSetupModal } from './OnlineFulfilment/OnlineFulfilmentSetupModal';
@@ -240,6 +241,18 @@ function formatSeqDateShort(ymd: string): string {
   const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
   if (Number.isNaN(d.getTime())) return ymd;
   return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
+}
+
+function formatShortTimestamp(raw?: string): string {
+  if (!raw) return '-';
+  const ms = parseDeadlineMs(raw);
+  if (ms === null) return raw;
+  return new Date(ms).toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 function getOrderPickingBadge(
@@ -455,6 +468,13 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   // Realtime countdown: update tiap 1 detik pada tab aktif agar batas kirim Instan/Same Day akurat real-time
   const isArchiveTab =
     activeTab === 'selesai' || activeTab === 'batal' || activeTab === 'pengembalian';
+  const isPostWarehouseTab =
+    activeTab === 'menunggu_pickup' ||
+    activeTab === 'selesai' ||
+    activeTab === 'batal' ||
+    activeTab === 'pengembalian';
+  const showDeadlineCol = !isPostWarehouseTab;
+  const showLokasiCol = !isPostWarehouseTab;
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), isArchiveTab ? 30000 : 1000);
@@ -690,7 +710,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
       if (courierGroupFilter !== 'ALL' && o.courier_group !== courierGroupFilter) return false;
       if (resiFilter === 'WITH_RESI' && !o.tracking_no) return false;
       if (resiFilter === 'NO_RESI' && Boolean(o.tracking_no)) return false;
-      if (deadlineFilter !== 'ALL') {
+      if (showDeadlineCol && deadlineFilter !== 'ALL') {
         const dlMs = parseDeadlineMs(o.ship_by_deadline);
         if (dlMs === null) return false;
         const diffMs = dlMs - nowMs;
@@ -774,7 +794,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   const activeFilterCount =
     (courierGroupFilter !== 'ALL' ? 1 : 0) +
     (resiFilter !== 'ALL' ? 1 : 0) +
-    (deadlineFilter !== 'ALL' ? 1 : 0) +
+    (showDeadlineCol && deadlineFilter !== 'ALL' ? 1 : 0) +
     (seqDateFilter !== 'ALL' ? 1 : 0) +
     (batchFilter !== 'ALL' ? 1 : 0) +
     (archiveDateFrom ? 1 : 0) +
@@ -1151,7 +1171,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
     triggerPrint({ type: 'picking_sj', blocks, invoiceMap: invMap });
   };
 
-  const renderItemRows = (order: OnlineOrder) => {
+  const renderItemRows = (order: OnlineOrder, hideLokasi = false) => {
     const isExpanded = expandedOrderIds.has(order.id);
     const visibleItems = isExpanded ? order.items : order.items.slice(0, 3);
     const hiddenCount = order.items.length - visibleItems.length;
@@ -1191,7 +1211,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                   {it.sku}
                 </span>
 
-                {it.item_type !== 'packaging' && (
+                {!hideLokasi && it.item_type !== 'packaging' && (
                   <span
                     className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold border ${
                       whQty === 0
@@ -1243,7 +1263,8 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                 )}
               </div>
 
-              {(pickProg?.status === 'short' || (whQty === 0 && it.item_type !== 'packaging')) &&
+              {!hideLokasi &&
+                (pickProg?.status === 'short' || (whQty === 0 && it.item_type !== 'packaging')) &&
                 avail?.storeStocks &&
                 avail.storeStocks.length > 0 && (
                   <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 mt-0.5">
@@ -1576,7 +1597,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                 <div className="flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                   <span>
-                    <b>{tabCounts.counts.perlu_dicek} pesanan Perlu Dicek</b> (hilang dari Tab Perlu Dikirim / resi berubah)
+                    <b>{tabCounts.counts.perlu_dicek} pesanan Perlu Dicek</b> (hilang dari Tab Perlu Dikirim — cek apakah batal atau sudah dikirim)
                   </span>
                 </div>
                 <span className="font-bold underline shrink-0">Cek</span>
@@ -1647,6 +1668,14 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                   setActiveTab(t.key);
                   setSelectedIds(new Set());
                   setArchivePage(1);
+                  if (
+                    t.key === 'menunggu_pickup' ||
+                    t.key === 'selesai' ||
+                    t.key === 'batal' ||
+                    t.key === 'pengembalian'
+                  ) {
+                    setDeadlineFilter('ALL');
+                  }
                 }}
                 className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 border transition-colors flex items-center gap-1.5 ${
                   isActive
@@ -1756,21 +1785,23 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
               </select>
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Batas Kirim:</span>
-              <select
-                value={deadlineFilter}
-                onChange={(e) => setDeadlineFilter(e.target.value as DeadlineFilter)}
-                className="py-1 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-              >
-                <option value="ALL">Semua</option>
-                <option value="OVERDUE">Lewat Batas</option>
-                <option value="URGENT_6H">Mendesak (&lt; 6 Jam)</option>
-                <option value="TODAY">Hari Ini</option>
-                <option value="TOMORROW">Besok</option>
-                <option value="GT_24H">&gt; 24 Jam</option>
-              </select>
-            </div>
+            {showDeadlineCol && (
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Batas Kirim:</span>
+                <select
+                  value={deadlineFilter}
+                  onChange={(e) => setDeadlineFilter(e.target.value as DeadlineFilter)}
+                  className="py-1 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                >
+                  <option value="ALL">Semua</option>
+                  <option value="OVERDUE">Lewat Batas</option>
+                  <option value="URGENT_6H">Mendesak (&lt; 6 Jam)</option>
+                  <option value="TODAY">Hari Ini</option>
+                  <option value="TOMORROW">Besok</option>
+                  <option value="GT_24H">&gt; 24 Jam</option>
+                </select>
+              </div>
+            )}
 
             {uniqueSeqDates.length > 0 && (
               <div className="flex items-center gap-2">
@@ -1983,21 +2014,46 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
               <div className="w-full overflow-x-auto">
                 <table className="w-full min-w-[1040px] lg:table-fixed text-left border-collapse">
                   <thead>
-                    <tr className="bg-slate-100 dark:bg-slate-800 border-b-2 border-slate-300 dark:border-slate-600 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                      <th className="py-2.5 px-2.5 w-[13%] sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
-                        No
-                      </th>
-                      <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200 dark:border-slate-700">Opsi Pengiriman</th>
-                      <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-200 dark:border-slate-700">Batas Kirim</th>
-                      <th className="py-2.5 px-2 w-[11%] border-r border-slate-200 dark:border-slate-700">Status & Resi</th>
-                      <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">Nama Cust</th>
-                      <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">No HP</th>
-                      <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-200 dark:border-slate-700">SKU</th>
-                      <th className="py-2.5 px-2 w-[13%] border-r border-slate-200 dark:border-slate-700">Nama Produk</th>
-                      <th className="py-2.5 px-1.5 w-[3.5%] text-center border-r border-slate-200 dark:border-slate-700">Qty</th>
-                      <th className="py-2.5 px-2 w-[7.5%] border-r border-slate-200 dark:border-slate-700">Lokasi</th>
-                      <th className="py-2.5 px-2 w-[8.5%] text-right">Aksi</th>
-                    </tr>
+                    {!isPostWarehouseTab ? (
+                      <tr className="bg-slate-100 dark:bg-slate-800 border-b-2 border-slate-300 dark:border-slate-600 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                        <th className="py-2.5 px-2.5 w-[13%] sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
+                          No
+                        </th>
+                        <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200 dark:border-slate-700">Opsi Pengiriman</th>
+                        <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-200 dark:border-slate-700">Batas Kirim</th>
+                        <th className="py-2.5 px-2 w-[11%] border-r border-slate-200 dark:border-slate-700">Status & Resi</th>
+                        <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">Nama Cust</th>
+                        <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">No HP</th>
+                        <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-200 dark:border-slate-700">SKU</th>
+                        <th className="py-2.5 px-2 w-[13%] border-r border-slate-200 dark:border-slate-700">Nama Produk</th>
+                        <th className="py-2.5 px-1.5 w-[3.5%] text-center border-r border-slate-200 dark:border-slate-700">Qty</th>
+                        <th className="py-2.5 px-2 w-[7.5%] border-r border-slate-200 dark:border-slate-700">Lokasi</th>
+                        <th className="py-2.5 px-2 w-[8.5%] text-right">Aksi</th>
+                      </tr>
+                    ) : (
+                      <tr className="bg-slate-100 dark:bg-slate-800 border-b-2 border-slate-300 dark:border-slate-600 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                        <th className="py-2.5 px-2.5 w-[13.5%] sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
+                          No
+                        </th>
+                        <th className="py-2.5 px-2 w-[9%] border-r border-slate-200 dark:border-slate-700">Opsi Pengiriman</th>
+                        <th className="py-2.5 px-2 w-[13%] border-r border-slate-200 dark:border-slate-700">Status & Resi</th>
+                        <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-200 dark:border-slate-700">Nama Cust</th>
+                        <th className="py-2.5 px-2 w-[9%] border-r border-slate-200 dark:border-slate-700">No HP</th>
+                        <th className="py-2.5 px-2 w-[10.5%] border-r border-slate-200 dark:border-slate-700">SKU</th>
+                        <th className="py-2.5 px-2 w-[15%] border-r border-slate-200 dark:border-slate-700">Nama Produk</th>
+                        <th className="py-2.5 px-1.5 w-[4%] text-center border-r border-slate-200 dark:border-slate-700">Qty</th>
+                        <th className="py-2.5 px-2 w-[11%] border-r border-slate-200 dark:border-slate-700">
+                          {activeTab === 'menunggu_pickup'
+                            ? 'Waktu Siap'
+                            : activeTab === 'selesai'
+                              ? 'Waktu Update'
+                              : activeTab === 'batal'
+                                ? 'Alasan Batal'
+                                : 'Info Pengembalian'}
+                        </th>
+                        <th className="py-2.5 px-2 w-[5.5%] text-right">Aksi</th>
+                      </tr>
+                    )}
                   </thead>
                   <tbody className="text-[11.5px]">
                     {displayedOrders.map((order, orderIdx) => {
@@ -2009,6 +2065,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                       const isEstimatedSeq = !order.daily_seq_no && Boolean(displaySeq);
                       const countdown = getDeadlineCountdown(order.ship_by_deadline, order.service_tier, nowMs);
                       const pickSummaryBadge = getOrderPickingBadge(order, pickingProgress);
+                      const resiChange = getLatestResiChange(order);
                       const isExpanded = expandedOrderIds.has(order.id);
                       const visibleItems =
                         order.items.length === 0
@@ -2147,24 +2204,26 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                       </div>
                                     </td>
 
-                                    {/* 3. Batas Kirim (Kolom Terpisah + Realtime Countdown) */}
-                                    <td rowSpan={rowSpanCount} className="py-2.5 px-2 align-top border-r border-slate-200 dark:border-slate-700/80">
-                                      {order.ship_by_deadline ? (
-                                        <div className="space-y-1">
-                                          <div className="text-[10px] font-mono text-slate-700 dark:text-slate-200 font-semibold">
-                                            {countdown.exactText}
+                                    {/* 3. Batas Kirim (Hanya tab kerja gudang) */}
+                                    {showDeadlineCol && (
+                                      <td rowSpan={rowSpanCount} className="py-2.5 px-2 align-top border-r border-slate-200 dark:border-slate-700/80">
+                                        {order.ship_by_deadline ? (
+                                          <div className="space-y-1">
+                                            <div className="text-[10px] font-mono text-slate-700 dark:text-slate-200 font-semibold">
+                                              {countdown.exactText}
+                                            </div>
+                                            <span
+                                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-bold border tabular-nums ${countdown.cls}`}
+                                            >
+                                              <Clock className="w-2.5 h-2.5 shrink-0" />
+                                              {countdown.label}
+                                            </span>
                                           </div>
-                                          <span
-                                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-bold border tabular-nums ${countdown.cls}`}
-                                          >
-                                            <Clock className="w-2.5 h-2.5 shrink-0" />
-                                            {countdown.label}
-                                          </span>
-                                        </div>
-                                      ) : (
-                                        <span className="text-slate-400">-</span>
-                                      )}
-                                    </td>
+                                        ) : (
+                                          <span className="text-slate-400">-</span>
+                                        )}
+                                      </td>
+                                    )}
 
                                     {/* 4. Status, Status Picking & Resi */}
                                     <td rowSpan={rowSpanCount} className="py-2.5 px-2 align-top space-y-1 border-r border-slate-200 dark:border-slate-700/80">
@@ -2188,22 +2247,30 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                       >
                                         {order.tracking_no || 'Belum ada resi'}
                                       </div>
+                                      {resiChange && (
+                                        <div
+                                          className="text-[9px] font-mono text-amber-700 dark:text-amber-300 bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded px-1 py-0.5 break-all"
+                                          title={`Resi lama: ${resiChange.oldValue} → Baru: ${resiChange.newValue}`}
+                                        >
+                                          Resi baru (lama: {resiChange.oldValue})
+                                        </div>
+                                      )}
                                       {(order.hold_reason ||
                                         order.check_reason ||
-                                        order.cancel_reason ||
+                                        (activeTab !== 'batal' && activeTab !== 'pengembalian' ? order.cancel_reason : '') ||
                                         order.pending_reason) && (
                                         <div
                                           className="text-[9.5px] text-rose-600 dark:text-rose-400 line-clamp-2"
                                           title={
                                             order.hold_reason ||
                                             order.check_reason ||
-                                            order.cancel_reason ||
+                                            (activeTab !== 'batal' && activeTab !== 'pengembalian' ? order.cancel_reason : '') ||
                                             order.pending_reason
                                           }
                                         >
                                           {order.hold_reason ||
                                             order.check_reason ||
-                                            order.cancel_reason ||
+                                            (activeTab !== 'batal' && activeTab !== 'pengembalian' ? order.cancel_reason : '') ||
                                             order.pending_reason}
                                         </div>
                                       )}
@@ -2296,37 +2363,81 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                   {it.qty}
                                 </td>
 
-                                {/* 10. Lokasi (Kolom Terpisah + Bubble Lokasi Store seragam Warehouse) */}
-                                <td className="py-2 px-2 align-top border-r border-slate-200 dark:border-slate-700/80">
-                                  {it.item_type === 'packaging' ? (
-                                    <span className="font-mono text-slate-400">-</span>
-                                  ) : (
-                                    <span
-                                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
-                                        whQty === 0
-                                          ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
-                                          : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
-                                      }`}
-                                    >
-                                      {lokasiLabel}
-                                      {typeof whQty === 'number' ? ` [${whQty}]` : ''}
-                                    </span>
-                                  )}
-                                  {(itemPickProg?.status === 'short' || (whQty === 0 && it.item_type !== 'packaging')) &&
-                                    avail?.storeStocks &&
-                                    avail.storeStocks.length > 0 && (
-                                      <div className="flex flex-wrap gap-1 mt-1">
-                                        {avail.storeStocks.map((s) => (
-                                          <span
-                                            key={s.store}
-                                            className="inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold border bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700"
-                                          >
-                                            {s.store} [{s.qty}]
-                                          </span>
-                                        ))}
+                                {/* 10. Lokasi (Hanya tab kerja gudang) */}
+                                {showLokasiCol && (
+                                  <td className="py-2 px-2 align-top border-r border-slate-200 dark:border-slate-700/80">
+                                    {it.item_type === 'packaging' ? (
+                                      <span className="font-mono text-slate-400">-</span>
+                                    ) : (
+                                      <span
+                                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                                          whQty === 0
+                                            ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                                            : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
+                                        }`}
+                                      >
+                                        {lokasiLabel}
+                                        {typeof whQty === 'number' ? ` [${whQty}]` : ''}
+                                      </span>
+                                    )}
+                                    {(itemPickProg?.status === 'short' || (whQty === 0 && it.item_type !== 'packaging')) &&
+                                      avail?.storeStocks &&
+                                      avail.storeStocks.length > 0 && (
+                                        <div className="flex flex-wrap gap-1 mt-1">
+                                          {avail.storeStocks.map((s) => (
+                                            <span
+                                              key={s.store}
+                                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold border bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700"
+                                            >
+                                              {s.store} [{s.qty}]
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
+                                  </td>
+                                )}
+
+                                {/* Kolom Kontekstual Post-Gudang (Waktu Siap / Waktu Update / Alasan Batal / Info Pengembalian) */}
+                                {isPostWarehouseTab && itemIdx === 0 && (
+                                  <td rowSpan={rowSpanCount} className="py-2.5 px-2 align-top border-r border-slate-200 dark:border-slate-700/80">
+                                    {activeTab === 'menunggu_pickup' && (
+                                      <div className="space-y-0.5">
+                                        <div className="font-mono text-[10px] font-semibold text-slate-700 dark:text-slate-200">
+                                          {formatShortTimestamp(order.shipping_arranged_at || order.updated_at)}
+                                        </div>
+                                        <div className="text-[9.5px] text-slate-500 dark:text-slate-400">
+                                          Siap serah kurir
+                                        </div>
                                       </div>
                                     )}
-                                </td>
+                                    {activeTab === 'selesai' && (
+                                      <div className="space-y-0.5">
+                                        <div className="font-mono text-[10px] font-semibold text-slate-700 dark:text-slate-200">
+                                          {formatShortTimestamp(order.updated_at)}
+                                        </div>
+                                        <div className="text-[9.5px] text-emerald-700 dark:text-emerald-400">
+                                          {order.marketplace_status || 'Selesai'}
+                                        </div>
+                                      </div>
+                                    )}
+                                    {activeTab === 'batal' && (
+                                      <div
+                                        className="text-[10.5px] text-rose-700 dark:text-rose-300 leading-snug break-words line-clamp-3"
+                                        title={order.cancel_reason || order.hold_reason || 'Dibatalkan di Shopee'}
+                                      >
+                                        {order.cancel_reason || order.hold_reason || 'Dibatalkan di Shopee'}
+                                      </div>
+                                    )}
+                                    {activeTab === 'pengembalian' && (
+                                      <div
+                                        className="text-[10.5px] text-amber-800 dark:text-amber-300 leading-snug break-words line-clamp-3"
+                                        title={order.cancel_reason || order.marketplace_status || 'Pengembalian barang'}
+                                      >
+                                        {order.cancel_reason || order.marketplace_status || 'Pengembalian barang'}
+                                      </div>
+                                    )}
+                                  </td>
+                                )}
 
                                 {/* 11. Aksi (Tanpa tombol Lihat Detail — klik baris membuka detail) */}
                                 {itemIdx === 0 && (
@@ -2356,7 +2467,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                               onClick={() => setDetailOrder(order)}
                               className={`${zebraBg} border-t border-slate-200 dark:border-slate-800 cursor-pointer`}
                             >
-                              <td colSpan={4} className="py-1 px-2 border-r border-slate-200 dark:border-slate-700/80">
+                              <td colSpan={showLokasiCol ? 4 : 3} className="py-1 px-2 border-r border-slate-200 dark:border-slate-700/80">
                                 <button
                                   type="button"
                                   onClick={(e) => toggleExpandItems(order.id, e)}
@@ -2393,6 +2504,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                   (activeTab === 'siap_diproses' ? seqEstimateMap.map.get(order.id) : undefined);
                 const countdown = getDeadlineCountdown(order.ship_by_deadline, order.service_tier, nowMs);
                 const pickSummaryBadge = getOrderPickingBadge(order, pickingProgress);
+                const resiChange = getLatestResiChange(order);
 
                 return (
                   <div
@@ -2432,20 +2544,28 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                           </span>
                         )}
                         <span className="font-mono text-slate-500">{order.order_no}</span>
-                        {order.ship_by_deadline && (
+                        {showDeadlineCol && order.ship_by_deadline && (
                           <span className={`px-1.5 py-0.2 rounded font-mono font-bold border tabular-nums ${countdown.cls}`}>
                             {countdown.label}
                           </span>
                         )}
+                        {resiChange && (
+                          <span className="px-1.5 py-0.2 rounded font-mono text-[9.5px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800">
+                            Resi diperbarui
+                          </span>
+                        )}
                       </div>
 
-                      {(order.hold_reason || order.check_reason || order.pending_reason) && (
+                      {(order.hold_reason ||
+                        order.check_reason ||
+                        order.pending_reason ||
+                        ((activeTab === 'batal' || activeTab === 'pengembalian') && order.cancel_reason)) && (
                         <div className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
-                          {order.hold_reason || order.check_reason || order.pending_reason}
+                          {order.hold_reason || order.check_reason || order.pending_reason || order.cancel_reason}
                         </div>
                       )}
 
-                      {renderItemRows(order)}
+                      {renderItemRows(order, isPostWarehouseTab)}
                     </div>
                     <button
                       type="button"
@@ -2555,8 +2675,8 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                     )}
                   </div>
 
-                  {/* 3. Daftar Barang Lengkap + Lokasi Rak + Status Live */}
-                  <div className="px-3.5 py-2.5 flex-1">{renderItemRows(order)}</div>
+                  {/* 3. Daftar Barang Lengkap */}
+                  <div className="px-3.5 py-2.5 flex-1">{renderItemRows(order, isPostWarehouseTab)}</div>
 
                   {/* 4. Strip Dokumen 2 Kolom */}
                   <div className="grid grid-cols-2 divide-x divide-slate-100 dark:divide-slate-800 text-[11px]">
@@ -2571,12 +2691,52 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                       <div className="font-mono font-semibold text-slate-800 dark:text-slate-100 truncate">
                         {order.tracking_no || 'Belum ada'}
                       </div>
+                      {(() => {
+                        const rc = getLatestResiChange(order);
+                        return rc ? (
+                          <div className="text-[9px] font-mono text-amber-700 dark:text-amber-300 truncate">
+                            Lama: {rc.oldValue}
+                          </div>
+                        ) : null;
+                      })()}
                     </div>
                     <div className="px-3.5 py-2">
-                      <div className="text-[10px] text-slate-400">Batas Kirim</div>
-                      <div className={`inline-block mt-0.5 px-1.5 py-0.2 rounded font-mono text-[10px] font-bold border tabular-nums ${countdown.cls}`}>
-                        {countdown.label}
-                      </div>
+                      {showDeadlineCol ? (
+                        <>
+                          <div className="text-[10px] text-slate-400">Batas Kirim</div>
+                          <div className={`inline-block mt-0.5 px-1.5 py-0.2 rounded font-mono text-[10px] font-bold border tabular-nums ${countdown.cls}`}>
+                            {countdown.label}
+                          </div>
+                        </>
+                      ) : activeTab === 'menunggu_pickup' ? (
+                        <>
+                          <div className="text-[10px] text-slate-400">Waktu Siap</div>
+                          <div className="font-mono text-[10.5px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                            {formatShortTimestamp(order.shipping_arranged_at || order.updated_at)}
+                          </div>
+                        </>
+                      ) : activeTab === 'selesai' ? (
+                        <>
+                          <div className="text-[10px] text-slate-400">Waktu Update</div>
+                          <div className="font-mono text-[10.5px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                            {formatShortTimestamp(order.updated_at)}
+                          </div>
+                        </>
+                      ) : activeTab === 'batal' ? (
+                        <>
+                          <div className="text-[10px] text-slate-400">Alasan Batal</div>
+                          <div className="text-[10.5px] text-rose-700 dark:text-rose-300 truncate" title={order.cancel_reason || order.hold_reason || ''}>
+                            {order.cancel_reason || order.hold_reason || 'Dibatalkan'}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-[10px] text-slate-400">Info Pengembalian</div>
+                          <div className="text-[10.5px] text-amber-800 dark:text-amber-300 truncate" title={order.cancel_reason || order.marketplace_status || ''}>
+                            {order.cancel_reason || order.marketplace_status || 'Pengembalian'}
+                          </div>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -2821,6 +2981,15 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                       </button>
                     )}
                   </div>
+                  {(() => {
+                    const rc = getLatestResiChange(detailOrder);
+                    if (!rc) return null;
+                    return (
+                      <div className="text-[11px] font-mono text-amber-700 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1 break-all">
+                        Riwayat resi: diperbarui dari {rc.oldValue} → {rc.newValue}
+                      </div>
+                    );
+                  })()}
                   {detailOrder.buyer_note && (
                     <div className="text-[11px] text-amber-700 dark:text-amber-300">
                       Catatan Pembeli: {detailOrder.buyer_note}

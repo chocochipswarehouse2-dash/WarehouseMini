@@ -15,26 +15,52 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.42.3",
-  "versionCode": 623,
+  "version": "v2.42.5",
+  "versionCode": 625,
   "buildDate": "29 November 2026",
-  "buildHash": "wms-261129-v623-1107",
-  "releaseTitle": "WMS v2.42.3 — Fix Kolom Aksi Tabel Shopee Terpotong & Guardrail Anti-Clipping",
+  "buildHash": "wms-261129-v625-1130",
+  "releaseTitle": "WMS v2.42.5 — Auto-Update Perubahan Resi & Kolom Tabel Kontekstual per Fase Tab",
   "releaseNotes": [
-    "Tag Scan WA pada SJ Picking A4 kini berupa QR Code siap scan + urutan kolom No",
-    "SKU",
-    "Lokasi",
-    "Nama Produk",
-    "Qty",
-    "Ceklis & sortir prioritas lokasi",
-    "Lembar Ceklis Admin A4 dipisah per blok ekspedisi dengan kolom SKU, Lokasi, dan Nama Produk terpisah",
-    "Pesanan Instan/Same Day ber-resi otomatis masuk tab Menunggu Pickup",
-    "Tab Pending manual dengan keterangan kendala + auto-pindah Selesai / notif TAHAN saat update impor"
+    "Menambahkan parser khusus import JNECorporated (tabel HTML 35 kolom export portal JNE, Order Id ke deskripsi, Tanggal Kiriman DD-MMM-YYYY, Kota Penerima, dan proteksi leading zero 0191)",
+    "Mengisolasi logika parser JNEmember dan JNECorporated agar import JNEmember tetap aman",
+    "Menambahkan dukungan format tanggal bernama bulan dan leading zero 0191 pada backend GAS JNE"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.42.4",
+    "versionCode": 624,
+    "buildDate": "29 November 2026",
+    "buildHash": "wms-261129-v624-1129",
+    "releaseTitle": "WMS v2.42.4 — Parser Import Khusus JNECorporated",
+    "releaseNotes": [
+      "Menambahkan parser khusus import JNECorporated (tabel HTML 35 kolom export portal JNE, Order Id ke deskripsi, Tanggal Kiriman DD-MMM-YYYY, Kota Penerima, dan proteksi leading zero 0191)",
+      "Mengisolasi logika parser JNEmember dan JNECorporated agar import JNEmember tetap aman",
+      "Menambahkan dukungan format tanggal bernama bulan dan leading zero 0191 pada backend GAS JNE"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
+  {
+    "version": "v2.42.3",
+    "versionCode": 623,
+    "buildDate": "29 November 2026",
+    "buildHash": "wms-261129-v623-1107",
+    "releaseTitle": "WMS v2.42.3 — Fix Kolom Aksi Tabel Shopee Terpotong & Guardrail Anti-Clipping",
+    "releaseNotes": [
+      "Tag Scan WA pada SJ Picking A4 kini berupa QR Code siap scan + urutan kolom No",
+      "SKU",
+      "Lokasi",
+      "Nama Produk",
+      "Qty",
+      "Ceklis & sortir prioritas lokasi",
+      "Lembar Ceklis Admin A4 dipisah per blok ekspedisi dengan kolom SKU, Lokasi, dan Nama Produk terpisah",
+      "Pesanan Instan/Same Day ber-resi otomatis masuk tab Menunggu Pickup",
+      "Tab Pending manual dengan keterangan kendala + auto-pindah Selesai / notif TAHAN saat update impor"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.42.2",
     "versionCode": 622,
@@ -146,33 +172,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Lembar Ceklis Admin A4 dipisah per blok ekspedisi dengan kolom SKU, Lokasi, dan Nama Produk terpisah",
       "Pesanan Instan/Same Day ber-resi otomatis masuk tab Menunggu Pickup",
       "Tab Pending manual dengan keterangan kendala + auto-pindah Selesai / notif TAHAN saat update impor"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.41.0",
-    "versionCode": 610,
-    "buildDate": "28 November 2026",
-    "buildHash": "wms-261128-v610-2210",
-    "releaseTitle": "WMS v2.41.0 — Fulfilment Shopee Fase 2 (Nomor Urut, Ceklis & Live Picking)",
-    "releaseNotes": [
-      "Sortir 3 tingkat & Nomor Urut Harian per blok ekspedisi",
-      "Modal terpadu Cetak Lembar Ceklis A4 + Kirim Tugas Picking (App/WA/Print SJ A4) dengan auto-pindah ke Sedang Diproses",
-      "Koneksi live badge Picked & Ringkasan Short Pick + info stok store maks 3",
-      "Countdown batas kirim, lokasi rak live inline, aksen warna ekspedisi, pisah tab Selesai & Batal, & fix auto-update impor"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.40.0",
-    "versionCode": 600,
-    "buildDate": "28 November 2026",
-    "buildHash": "wms-261128-v600-1257",
-    "releaseTitle": "WMS v2.40.0 — Fulfilment Pesanan Online (Jalur C Fase 1)",
-    "releaseNotes": [
-      "Impor Shopee Dual-Mode (Tab Perlu Dikirim cepat & Tab Semua audit batal ke TAHAN)",
-      "Pengaman pesanan hilang (Perlu Dicek), deteksi Pre-order & item hadiah/kemasan non-SKU",
-      "Sinkronisasi cloud multi-user + IndexedDB cache & watermark gate + Pengaturan Fulfilment"
     ],
     "minSupportedVersion": "v2.0.0"
   }

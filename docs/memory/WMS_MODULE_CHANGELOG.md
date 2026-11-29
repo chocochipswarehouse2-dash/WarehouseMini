@@ -4,6 +4,26 @@
 
 ---
 
+## v2.42.5 — 29 November 2026
+**Modul**: Fulfilment Pesanan Online Shopee (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/ShopeeTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Auto-Update Perubahan Resi (Tidak Lagi Dilempar ke `Perlu Dicek`)**:
+  - Ketika ekspor `Tab Perlu Dikirim` membawa resi baru yang berbeda dari sebelumnya (misalnya Instan/Same Day request pickup ulang atau ganti driver), `buildOnlineImportPreview()` langsung memperbarui `tracking_no` di tab asalnya, mencatat riwayat di `manual_edit_logs` (`getLatestResiChange()`), menampilkan badge `Resi baru (lama: ...)` di tabel/kartu/detail modal, serta memulihkan otomatis order lama yang sempat masuk `Perlu Dicek` akibat perubahan resi.
+- **Instrumen Kolom Kontekstual per Fase Tab**:
+  - Fase kerja gudang (`Siap Diproses`, `Pre-order`, `Sedang Diproses`, `Pending`, `On Hold`, `Perlu Dicek`) tetap memakai **11 kolom** (dengan `Batas Kirim` & `Lokasi`).
+  - Fase post-gudang (`Menunggu Pickup/Drop`, `Selesai`, `Batal`, `Pengembalian`) kini memakai **10 kolom tanpa `Lokasi` & `Batas Kirim`**, diganti kolom kontekstual yang relevan (`Waktu Siap`, `Waktu Update`, `Alasan Batal`, `Info Pengembalian`) serta `colSpan={showLokasiCol ? 4 : 3}` pada baris ekspansi item. Penyesuaian selaras juga diterapkan pada filter `Batas Kirim`, Mobile Compact List, dan Card View.
+
+---
+
+## v2.42.4 — 29 November 2026
+**Modul**: Rekap Tagihan JNE — Parser Khusus Import `JNECorporated` (`src/services/jneRekapParser.ts`, `src/components/JneRekapView.tsx`, `gas/jne_tagihan_backend.js`, `.agents/skills/wms-jne-rekap-guardrails/SKILL.md`)
+- **Parser Khusus `JNECorporated` (Terisolasi Ketat dari `JNEmember`)**:
+  - Memisahkan `extractCorporateRecordsFromMatrix` dari `extractMemberRecordsFromMatrix` agar seluruh logika import `JNEmember` tidak tersentuh (sekalian memperbaiki pencocokan `\bpengirim\b` di `JNEmember` agar `Deskripsi pengiriman` tidak salah terbaca sebagai pengirim).
+  - Menambahkan pembacaan tabel HTML verbatim (`isHtmlTableBuffer` + `parseHtmlTableMatrices`) untuk file export portal JNE Corporate (`.xls` / `.html` 35 kolom maupun tempel HTML) sehingga resi 16 digit seperti `0191260023772206` tidak berubah menjadi notasi ilmiah `1.9126E+14` ataupun kehilangan angka `0` di depan.
+  - Memetakan tepat kolom export portal JNE Corporate (`No Resi` tanpa tertabrak `Kode Kota Pengirim Booking Cnote`, `Order Id` -> `deskripsi`, `Tanggal Kiriman` -> `tanggal` dengan dukungan format `28-NOV-2026 20:02`, `Nama Penerima`, `Alamat Penerima`, `Kota Penerima` -> `alamat_tujuan`, `Service`, `Ongkir`, `Nominal Asuransi`) serta fallback copy-paste baris `JNECorporate` tanpa header.
+  - Memperluas pemulihan leading zero untuk prefix `0191...` (`^191\d{12,13}$`) dan dukungan tanggal bernama bulan (`28-NOV-2026`) di frontend maupun `gas/jne_tagihan_backend.js`, serta dukungan file `.html`/`.htm` di modal upload `JneRekapView.tsx`.
+
+---
+
 ## v2.42.3 — 29 November 2026
 **Modul**: Fulfilment Pesanan Online Shopee & Guardrails Tabel UI/UX (`src/components/PesananSaya/ShopeeTab.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Fix Kolom `Aksi` Tabel Desktop Shopee Terpotong**:
