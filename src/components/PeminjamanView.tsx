@@ -4480,7 +4480,7 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
                     </button>
 
                     {showEditProductDropdown && (
-                      <div className="absolute right-0 top-9 w-72 sm:w-80 bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-20 p-2.5 space-y-2">
+                      <div className="absolute right-0 top-9 w-[min(calc(100vw-2.5rem),20rem)] bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-20 p-2.5 space-y-2">
                         <div className="relative">
                           <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                           <input

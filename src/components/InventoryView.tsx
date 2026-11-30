@@ -242,11 +242,14 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
     return () => window.removeEventListener('wms_open_lokasi_export_modal', handleEvent);
   }, [handleOpenLokasiExport]);
 
-  // Auto-heal: verify if productCatalog has dealpos_channels, if not, trigger fresh sync from Supabase
+  // Auto-heal: verify if productCatalog has dealpos_channels, if not, trigger fresh sync from Supabase (at most once per mount)
+  const hasAutoHealedDealposRef = useRef(false);
   useEffect(() => {
+    if (hasAutoHealedDealposRef.current) return;
     if (productCatalog && productCatalog.length > 0 && onRefreshCatalog) {
       const hasDp = productCatalog.some((it) => it.dealpos_channels && Object.keys(it.dealpos_channels).length > 0);
       if (!hasDp) {
+        hasAutoHealedDealposRef.current = true;
         onRefreshCatalog(true);
       }
     }

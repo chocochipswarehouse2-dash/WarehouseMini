@@ -907,16 +907,76 @@ _WMS Warehouse System_`;
     return () => clearTimeout(timer);
   }, [printPayload?.timestamp]);
 
-  // Refresh live stock availability & picking progress whenever orders change or picking_list updates
+  // Keep latest orders & productCatalog in refs so live stock/picking fetches NEVER loop on catalog patches
+  const ordersRef = useRef<ManualShipmentOrder[]>(orders);
+  const productCatalogRef = useRef<ProductItem[]>(productCatalog);
+  const lastFetchedStockSigRef = useRef<string>('');
+  const lastFetchedPickingSigRef = useRef<string>('');
+
   useEffect(() => {
-    if (orders.length === 0) return;
+    ordersRef.current = orders;
+  }, [orders]);
+
+  useEffect(() => {
+    productCatalogRef.current = productCatalog;
+  }, [productCatalog]);
+
+  // Memoized active-only signatures (kecualikan pesanan dikirim/selesai/batal)
+  const activeStockSkuSig = useMemo(() => {
+    const skuSet = new Set<string>();
+    for (const ord of orders) {
+      if (ord.status === 'dikirim' || ord.status === 'selesai' || ord.status === 'batal') continue;
+      for (const it of ord.items || []) {
+        if (!isMarketplaceFulfillmentItem(it)) continue;
+        const clean = String(it.sku || '').trim().toUpperCase();
+        if (clean && clean !== 'NON-SKU' && clean !== 'ALTER-REPAIR') skuSet.add(clean);
+      }
+    }
+    return Array.from(skuSet).sort().join('|');
+  }, [orders]);
+
+  const activePickingSjSig = useMemo(() => {
+    const sjSet = new Set<string>();
+    for (const ord of orders) {
+      if (ord.status === 'dikirim' || ord.status === 'selesai' || ord.status === 'batal') continue;
+      if (ord.batch_id) sjSet.add(String(ord.batch_id).trim().toUpperCase());
+      if (ord.no_pesanan) sjSet.add(String(ord.no_pesanan).trim().toUpperCase());
+    }
+    return Array.from(sjSet).sort().join('|');
+  }, [orders]);
+
+  // Refresh live stock availability ONLY when active warehouse SKUs actually change
+  useEffect(() => {
+    if (!activeStockSkuSig) {
+      lastFetchedStockSigRef.current = '';
+      setStockMap(new Map());
+      return;
+    }
+    if (activeStockSkuSig === lastFetchedStockSigRef.current) return;
+    lastFetchedStockSigRef.current = activeStockSkuSig;
+
     let isMounted = true;
-    fetchManualLiveAvailability(orders, productCatalog)
+    fetchManualLiveAvailability(ordersRef.current, productCatalogRef.current)
       .then((m) => {
         if (isMounted) setStockMap(m);
       })
       .catch(() => {});
-    fetchManualPickingProgress(orders)
+    return () => {
+      isMounted = false;
+    };
+  }, [activeStockSkuSig]);
+
+  // Refresh live picking progress ONLY when active order/batch SJ list actually changes
+  useEffect(() => {
+    if (!activePickingSjSig) {
+      lastFetchedPickingSigRef.current = '';
+      return;
+    }
+    if (activePickingSjSig === lastFetchedPickingSigRef.current) return;
+    lastFetchedPickingSigRef.current = activePickingSjSig;
+
+    let isMounted = true;
+    fetchManualPickingProgress(ordersRef.current)
       .then((p) => {
         if (isMounted) setPickingProgress(p);
       })
@@ -924,22 +984,28 @@ _WMS Warehouse System_`;
     return () => {
       isMounted = false;
     };
-  }, [orders, productCatalog]);
+  }, [activePickingSjSig]);
 
   useEffect(() => {
+    let pickDebounceTimer: ReturnType<typeof setTimeout> | null = null;
     const refreshPickingOnly = () => {
-      if (orders.length === 0) return;
-      fetchManualPickingProgress(orders)
-        .then((p) => setPickingProgress(p))
-        .catch(() => {});
+      if (ordersRef.current.length === 0) return;
+      if (pickDebounceTimer) clearTimeout(pickDebounceTimer);
+      pickDebounceTimer = setTimeout(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        fetchManualPickingProgress(ordersRef.current)
+          .then((p) => setPickingProgress(p))
+          .catch(() => {});
+      }, 600);
     };
     window.addEventListener('picking_list_updated', refreshPickingOnly);
     window.addEventListener('wms_picking_list_updated', refreshPickingOnly);
     return () => {
+      if (pickDebounceTimer) clearTimeout(pickDebounceTimer);
       window.removeEventListener('picking_list_updated', refreshPickingOnly);
       window.removeEventListener('wms_picking_list_updated', refreshPickingOnly);
     };
-  }, [orders]);
+  }, []);
 
   // Form State - langsung terisi Order ID Manual Shipment unik anti-collision
   const [pengirim, setPengirim] = useState('');
@@ -1062,11 +1128,13 @@ _WMS Warehouse System_`;
 
     let debounceTimer: any = null;
     const unsubscribe = globalRealtimeStore.subscribe('manual_shipment', () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         invalidateManualShipmentsCache();
-        loadOrders(true);
-      }, 600);
+        loadOrders(false);
+      }, 1500);
     });
 
     const applyManualShipmentDraft = (draft: any) => {
@@ -1225,12 +1293,11 @@ _WMS Warehouse System_`;
         return cleanOrder;
       });
       const reversed = [...cleaned].reverse();
+      if (forceRefresh) {
+        lastFetchedStockSigRef.current = '';
+        lastFetchedPickingSigRef.current = '';
+      }
       setOrders(reversed);
-
-      // Enrich location rack data asynchronously from Supabase stok_real_fisik and product catalog
-      enrichOrdersWithLocations(reversed).then(enriched => {
-        setOrders(enriched);
-      }).catch(err => console.warn('Async location enrichment failed:', err));
 
       // Pastikan nomor transaksi customer di form tidak bentrok dengan order yang baru di-load dari server
       setTransCustomer(current => {
@@ -2587,9 +2654,10 @@ _WMS Warehouse System_`;
     targetOrders.forEach(o => {
       const items = ensureOrderItems(o);
       items.forEach(it => {
+        if (!isMarketplaceFulfillmentItem(it)) return;
         if (it.sku) {
           const cleanSku = it.sku.trim().toUpperCase();
-          if (cleanSku) allSkus.push(cleanSku);
+          if (cleanSku && cleanSku !== 'NON-SKU' && cleanSku !== 'ALTER-REPAIR') allSkus.push(cleanSku);
         }
       });
     });
@@ -5944,13 +6012,13 @@ _WMS Warehouse System_`;
   return (
     <>
     <div className="w-full max-w-full p-0 animate-in fade-in duration-300 print:hidden">
-      {/* Tab Navigation - Horizontal swipe on mobile, clean toolbar on desktop */}
+      {/* Tab Navigation - All 3 tabs visible on mobile (zero cut-off), clean inline toolbar on desktop */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2.5 sm:mb-3.5">
-        <div className="flex items-center p-1 bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80 rounded-xl shadow-2xs overflow-x-auto no-scrollbar whitespace-nowrap">
+        <div className="grid grid-cols-3 sm:inline-flex items-center p-1 bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80 rounded-xl shadow-2xs gap-1">
           <button
             type="button"
             id="tab-manual-form"
-            className={`py-2 sm:py-1.5 px-3 sm:px-3.5 text-xs sm:text-sm font-semibold rounded-lg transition-all duration-150 flex items-center gap-1.5 sm:gap-2 cursor-pointer shrink-0 ${
+            className={`py-2 sm:py-1.5 px-2 sm:px-3.5 text-xs sm:text-sm font-semibold rounded-lg transition-all duration-150 flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer min-w-0 ${
               activeTab === 'form'
                 ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs font-bold'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -5961,13 +6029,14 @@ _WMS Warehouse System_`;
             }}
           >
             <Package className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-            <span>{editingOrder ? 'Edit Pesanan' : 'Manual Shipment'}</span>
+            <span className="truncate sm:hidden">{editingOrder ? 'Edit' : 'Form'}</span>
+            <span className="hidden sm:inline whitespace-nowrap">{editingOrder ? 'Edit Pesanan' : 'Manual Shipment'}</span>
           </button>
 
           <button
             type="button"
             id="tab-manual-alteration"
-            className={`py-2 sm:py-1.5 px-3 sm:px-3.5 text-xs sm:text-sm font-semibold rounded-lg transition-all duration-150 flex items-center gap-1.5 sm:gap-2 cursor-pointer shrink-0 ${
+            className={`py-2 sm:py-1.5 px-2 sm:px-3.5 text-xs sm:text-sm font-semibold rounded-lg transition-all duration-150 flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer min-w-0 ${
               activeTab === 'alteration_repair'
                 ? 'bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 shadow-xs font-bold'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -5977,13 +6046,14 @@ _WMS Warehouse System_`;
             }}
           >
             <Scissors className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-rose-500" />
-            <span>Alteration &amp; Repair</span>
+            <span className="truncate sm:hidden">Alterasi</span>
+            <span className="hidden sm:inline whitespace-nowrap">Alteration &amp; Repair</span>
           </button>
 
           <button
             type="button"
             id="tab-manual-rekap"
-            className={`py-2 sm:py-1.5 px-3 sm:px-3.5 text-xs sm:text-sm font-semibold rounded-lg transition-all duration-150 flex items-center gap-1.5 sm:gap-2 cursor-pointer shrink-0 ${
+            className={`py-2 sm:py-1.5 px-2 sm:px-3.5 text-xs sm:text-sm font-semibold rounded-lg transition-all duration-150 flex items-center justify-center gap-1 sm:gap-2 cursor-pointer min-w-0 ${
               activeTab === 'rekap'
                 ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs font-bold'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -5994,14 +6064,15 @@ _WMS Warehouse System_`;
             }}
           >
             <History className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-            <span>Rekap Pesanan</span>
-            <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-300 tabular-nums">
+            <span className="truncate sm:hidden">Rekap</span>
+            <span className="hidden sm:inline whitespace-nowrap">Rekap Pesanan</span>
+            <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-300 tabular-nums shrink-0">
               {scopedOrders.length}
             </span>
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+        <div className="flex items-center justify-end sm:justify-start gap-1.5 sm:gap-2 flex-wrap">
           {pengirim && (
             <div className="hidden md:flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800">
               <Store className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
@@ -6015,7 +6086,7 @@ _WMS Warehouse System_`;
             type="button"
             id="btn-store-help-flow"
             onClick={() => setIsStoreHelpOpen(true)}
-            className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors flex items-center gap-1.5 cursor-pointer"
+            className="h-8 sm:h-auto px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors flex items-center gap-1.5 cursor-pointer"
             title="Pusat Bantuan Flow & FAQ Pesanan Store (Tanya Jawab & Panduan Solusi)"
           >
             <HelpCircle className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
@@ -6028,7 +6099,7 @@ _WMS Warehouse System_`;
               type="button"
               id="btn-superadmin-hub"
               onClick={() => setIsSuperadminHubOpen(true)}
-              className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors flex items-center gap-1.5 cursor-pointer"
+              className="h-8 sm:h-auto px-2.5 py-1 sm:py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors flex items-center gap-1.5 cursor-pointer"
               title="Hub Superadmin: Kelola Pertanyaan Store, Salin Prompt ke AI Developer & Kelola FAQ"
             >
               <ShieldAlert className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />

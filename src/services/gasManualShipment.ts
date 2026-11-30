@@ -2730,7 +2730,9 @@ export async function fetchManualLiveAvailability(
   const result = new Map<string, ManualSkuAvailabilityInfo>();
   const skuSet = new Set<string>();
   for (const ord of orders) {
+    if (ord.status === 'dikirim' || ord.status === 'selesai' || ord.status === 'batal') continue;
     for (const it of ord.items || []) {
+      if (!isMarketplaceFulfillmentItem(it)) continue;
       const clean = String(it.sku || '').trim().toUpperCase();
       if (clean && clean !== 'NON-SKU' && clean !== 'ALTER-REPAIR') skuSet.add(clean);
     }
@@ -3052,7 +3054,7 @@ export async function fetchManualPickingProgress(
   // Kumpulkan baik batch_id (MS-YYMMDD-B1-...) maupun no_pesanan (untuk order individual yang dibuat sebelum batch)
   const sjCandidates = new Set<string>();
   for (const ord of orders) {
-    if (ord.status === 'batal') continue;
+    if (ord.status === 'dikirim' || ord.status === 'selesai' || ord.status === 'batal') continue;
     if (ord.batch_id) sjCandidates.add(String(ord.batch_id).trim().toUpperCase());
     if (ord.no_pesanan) sjCandidates.add(String(ord.no_pesanan).trim().toUpperCase());
   }

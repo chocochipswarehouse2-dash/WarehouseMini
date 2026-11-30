@@ -1,7 +1,7 @@
 {
   "name": "warehouse-mini",
   "private": true,
-  "version": "2.48.2",
+  "version": "2.48.4",
   "description": "Chocochips Warehouse",
   "type": "module",
   "scripts": {

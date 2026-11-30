@@ -31,6 +31,7 @@ import {
 import QRCode from 'qrcode';
 import { UserSession, ProductItem } from '../../../types';
 import { StickyTableScrollContainer } from '../StickyTableScrollContainer';
+import { ResponsiveMenuPopover } from '../../common/ResponsiveMenuPopover';
 import { isSuperadmin } from '../../../services/permissions';
 import { playSuccessBeep, playErrorBeep } from '../../../services/audio';
 import {
@@ -456,6 +457,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   const [onlyUnmappedSku, setOnlyUnmappedSku] = useState(false);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [isUtilityMenuOpen, setIsUtilityMenuOpen] = useState(false);
+  const utilityBtnRef = useRef<HTMLButtonElement>(null);
 
   const [archiveRows, setArchiveRows] = useState<OnlineOrder[]>([]);
   const [archiveTotal, setArchiveTotal] = useState<number>(0);
@@ -1617,9 +1619,9 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
 
       {/* Header Toolbar */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3 sm:p-4 shadow-2xs space-y-3 print:hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-[15px] sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
                 {meta.title}
               </h2>
@@ -1631,7 +1633,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                 pesanan
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            <div className={`${lastJob ? 'flex' : 'hidden sm:flex'} flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5`}>
               {lastJob ? (
                 <>
                   <span>
@@ -1668,145 +1670,154 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="py-1.5 px-3 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs flex items-center gap-1.5 h-9"
-            >
-              <Upload className="w-3.5 h-3.5 shrink-0" />
-              <span>Impor Excel/CSV</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => loadAll(true)}
-              disabled={refreshing}
-              title="Sinkronkan data cloud & status picking"
-              className="p-2 h-9 w-9 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 flex items-center justify-center"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${refreshing || loadingStock ? 'animate-spin' : ''}`} />
-            </button>
-
-            <div className="relative">
+          <div className="w-full sm:w-auto flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
-                onClick={() => setIsUtilityMenuOpen((v) => !v)}
-                className="p-2 h-9 w-9 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 flex items-center justify-center"
-                aria-label="Menu utilitas"
+                onClick={() => fileInputRef.current?.click()}
+                className="py-1.5 px-3 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs flex items-center gap-1.5 h-9 whitespace-nowrap cursor-pointer"
               >
-                <MoreHorizontal className="w-4 h-4" />
+                <Upload className="w-3.5 h-3.5 shrink-0" />
+                <span>Impor Excel/CSV</span>
               </button>
-              {isUtilityMenuOpen && (
-                <>
-                  <div className="fixed inset-0 z-30" onClick={() => setIsUtilityMenuOpen(false)} />
-                  <div className="absolute right-0 mt-1.5 w-56 z-40 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg py-1 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsUtilityMenuOpen(false);
-                        setBulkResiText('');
-                        setShowBulkResiModal(true);
-                      }}
-                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
-                    >
-                      <Pencil className="w-3.5 h-3.5" /> Input / Ubah Resi Massal
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsUtilityMenuOpen(false);
-                        setShowHistoryModal(true);
-                      }}
-                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
-                    >
-                      <History className="w-3.5 h-3.5" /> Riwayat Impor ({importJobs.length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsUtilityMenuOpen(false);
-                        setShowSetupModal(true);
-                      }}
-                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
-                    >
-                      <Settings className="w-3.5 h-3.5" /> Pengaturan Fulfilment
-                    </button>
-                    {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && uniqueBatches.length > 0 && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsUtilityMenuOpen(false);
-                            setReprintModalMode('checklist');
-                          }}
-                          className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
-                        >
-                          <Printer className="w-3.5 h-3.5" /> Cetak Ulang Ceklis A4
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsUtilityMenuOpen(false);
-                            setReprintModalMode('picking_sj');
-                          }}
-                          className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
-                        >
-                          <Printer className="w-3.5 h-3.5" /> Cetak Ulang SJ Picking A4
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsUtilityMenuOpen(false);
-                            setReprintModalMode('label_a6');
-                          }}
-                          className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
-                        >
-                          <Tag className="w-3.5 h-3.5" /> Cetak Label A6 (Pilih Batch)
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsUtilityMenuOpen(false);
-                        const targets =
-                          selectedIds.size > 0
-                            ? filteredOrders.filter((o) => selectedIds.has(o.id))
-                            : filteredOrders;
-                        handlePrintLabelA6Orders(targets);
-                      }}
-                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
-                    >
-                      <Tag className="w-3.5 h-3.5" />{' '}
-                      {selectedIds.size > 0
-                        ? `Cetak Label A6 (${selectedIds.size} Dipilih)`
-                        : 'Cetak Label A6 (Tab Ini)'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsUtilityMenuOpen(false);
-                        if (filteredOrders.length === 0) {
-                          onShowToast('Tidak ada pesanan tampil untuk dicetak', 'warning');
-                          return;
-                        }
-                        triggerPrint({ type: 'summary', orders: filteredOrders });
-                      }}
-                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
-                    >
-                      <Printer className="w-3.5 h-3.5" /> Cetak Ringkasan Tab Ini
-                    </button>
-                  </div>
-                </>
-              )}
+
+              <button
+                type="button"
+                onClick={() => loadAll(true)}
+                disabled={refreshing}
+                title="Sinkronkan data cloud & status picking"
+                aria-label="Sinkronkan data"
+                className="p-2 h-9 w-9 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing || loadingStock ? 'animate-spin' : ''}`} />
+              </button>
+
+              <div className="relative">
+                <button
+                  ref={utilityBtnRef}
+                  type="button"
+                  onClick={() => setIsUtilityMenuOpen((v) => !v)}
+                  className="p-2 h-9 w-9 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 flex items-center justify-center shrink-0 cursor-pointer"
+                  aria-label="Menu utilitas"
+                  aria-expanded={isUtilityMenuOpen}
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </button>
+                <ResponsiveMenuPopover
+                  isOpen={isUtilityMenuOpen}
+                  onClose={() => setIsUtilityMenuOpen(false)}
+                  triggerRef={utilityBtnRef}
+                  title={`Utilitas ${meta.label}`}
+                  subtitle="Resi massal, riwayat impor & cetak dokumen"
+                  desktopWidth={240}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUtilityMenuOpen(false);
+                      setBulkResiText('');
+                      setShowBulkResiModal(true);
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5 shrink-0" /> Input / Ubah Resi Massal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUtilityMenuOpen(false);
+                      setShowHistoryModal(true);
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <History className="w-3.5 h-3.5 shrink-0" /> Riwayat Impor ({importJobs.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUtilityMenuOpen(false);
+                      setShowSetupModal(true);
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <Settings className="w-3.5 h-3.5 shrink-0" /> Pengaturan Fulfilment
+                  </button>
+                  {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && uniqueBatches.length > 0 && (
+                    <>
+                      <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUtilityMenuOpen(false);
+                          setReprintModalMode('checklist');
+                        }}
+                        className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5 shrink-0" /> Cetak Ulang Ceklis A4
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUtilityMenuOpen(false);
+                          setReprintModalMode('picking_sj');
+                        }}
+                        className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5 shrink-0" /> Cetak Ulang SJ Picking A4
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUtilityMenuOpen(false);
+                          setReprintModalMode('label_a6');
+                        }}
+                        className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        <Tag className="w-3.5 h-3.5 shrink-0" /> Cetak Label A6 (Pilih Batch)
+                      </button>
+                    </>
+                  )}
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUtilityMenuOpen(false);
+                      const targets =
+                        selectedIds.size > 0
+                          ? filteredOrders.filter((o) => selectedIds.has(o.id))
+                          : filteredOrders;
+                      handlePrintLabelA6Orders(targets);
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <Tag className="w-3.5 h-3.5 shrink-0" />{' '}
+                    {selectedIds.size > 0
+                      ? `Cetak Label A6 (${selectedIds.size} Dipilih)`
+                      : 'Cetak Label A6 (Tab Ini)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUtilityMenuOpen(false);
+                      if (filteredOrders.length === 0) {
+                        onShowToast('Tidak ada pesanan tampil untuk dicetak', 'warning');
+                        return;
+                      }
+                      triggerPrint({ type: 'summary', orders: filteredOrders });
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5 shrink-0" /> Cetak Ringkasan Tab Ini
+                  </button>
+                </ResponsiveMenuPopover>
+              </div>
             </div>
 
-            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 h-9">
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 h-9 shrink-0">
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
-                className={`px-2.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors ${
+                className={`px-2.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
                   viewMode === 'table'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
                     : 'text-slate-500 dark:text-slate-400'
@@ -1818,7 +1829,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
               <button
                 type="button"
                 onClick={() => setViewMode('card')}
-                className={`px-2.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors ${
+                className={`px-2.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
                   viewMode === 'card'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
                     : 'text-slate-500 dark:text-slate-400'

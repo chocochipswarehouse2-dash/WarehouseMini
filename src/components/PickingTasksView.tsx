@@ -1000,7 +1000,9 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
       }
       const currentActive = activeSJRef.current;
       if (currentActive && currentActive.no_sj) {
-        scheduleRealtimeSjRefresh(currentActive.no_sj, 50);
+        if (tickCount % 3 === 0) {
+          scheduleRealtimeSjRefresh(currentActive.no_sj, 50);
+        }
       } else if (tickCount % 4 === 0) {
         try {
           const [activeProbe, latestProbe] = await Promise.all([

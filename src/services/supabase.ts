@@ -1249,40 +1249,172 @@ export async function fetchStockForLocations(locations: string[]): Promise<Stock
   return [];
 }
 
+const STOCK_FOR_SKUS_TTL_MS = 15_000;
+const stockForSkusShortCache = new Map<string, { ts: number; rows: StockRealtimeItem[] }>();
+const inflightStockForSkusMap = new Map<string, Promise<StockRealtimeItem[]>>();
+
+export function clearStockForSkusCache(): void {
+  stockForSkusShortCache.clear();
+}
+
 /**
  * Fetch real-time system stock by SKUs across all warehouse locations.
  * Always prioritizes live Supabase `stok_real_fisik` so Picking Lists never show stale/purged racks
  * (e.g. A009 instead of A013) or miss newly stocked Kolian (R, V, Z) racks.
+ * Guarded by 15s short-TTL cache + in-flight deduplication + change-gated catalog dispatch
+ * to prevent PostgREST egress amplification.
  */
 export async function fetchStockForSkus(skus: string[]): Promise<StockRealtimeItem[]> {
   if (!skus || !skus.length) return [];
-  const cleanSkus = Array.from(new Set(skus.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)));
+  const cleanSkus = Array.from(new Set(skus.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))).sort();
   if (cleanSkus.length === 0) return [];
-  const cleanSkuSet = new Set(cleanSkus);
 
-  const matchedItems: StockRealtimeItem[] = [];
-  const fetchedOnlineSkus = new Set<string>();
+  const cacheKey = cleanSkus.join('|');
+  const cached = stockForSkusShortCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < STOCK_FOR_SKUS_TTL_MS) {
+    return cached.rows.slice();
+  }
 
-  // 1. Authoritative Live Fetch from Supabase PostgREST `stok_real_fisik` in chunks
-  const CHUNK_SIZE = 80;
-  for (let i = 0; i < cleanSkus.length; i += CHUNK_SIZE) {
-    const chunk = cleanSkus.slice(i, i + CHUNK_SIZE);
-    const formattedSkus = chunk.map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
-    const queryParams = `sku=in.(${encodeURIComponent(formattedSkus)})&select=sku,nama_produk,size,lokasi,area,sisa_stok,updated_at`;
+  const inflight = inflightStockForSkusMap.get(cacheKey);
+  if (inflight) {
+    return inflight.then((rows) => rows.slice());
+  }
 
-    try {
-      const rows = await supabaseFetch<StockRealtimeItem[]>(
-        'stok_real_fisik',
-        'GET',
-        null,
-        queryParams
-      );
-      if (Array.isArray(rows)) {
-        chunk.forEach((s) => fetchedOnlineSkus.add(s));
-        rows.forEach((r) => {
+  const task = (async (): Promise<StockRealtimeItem[]> => {
+    const cleanSkuSet = new Set(cleanSkus);
+    const matchedItems: StockRealtimeItem[] = [];
+    const fetchedOnlineSkus = new Set<string>();
+
+    // 1. Authoritative Live Fetch from Supabase PostgREST `stok_real_fisik` in chunks
+    const CHUNK_SIZE = 80;
+    for (let i = 0; i < cleanSkus.length; i += CHUNK_SIZE) {
+      const chunk = cleanSkus.slice(i, i + CHUNK_SIZE);
+      const formattedSkus = chunk.map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
+      const queryParams = `sku=in.(${encodeURIComponent(formattedSkus)})&select=sku,nama_produk,size,lokasi,area,sisa_stok,updated_at`;
+
+      try {
+        const rows = await supabaseFetch<StockRealtimeItem[]>(
+          'stok_real_fisik',
+          'GET',
+          null,
+          queryParams
+        );
+        if (Array.isArray(rows)) {
+          chunk.forEach((s) => fetchedOnlineSkus.add(s));
+          rows.forEach((r) => {
+            const clean = String(r.sku || '').trim().toUpperCase();
+            const lok = String(r.lokasi || '').trim();
+            if (cleanSkuSet.has(clean) && lok && lok !== '-' && lok !== 'KOSONG') {
+              matchedItems.push({
+                ...r,
+                sku: clean,
+                lokasi: lok,
+                area: getAreaFromLokasi(lok, r.area),
+                sisa_stok: Number(r.sisa_stok) || 0,
+              });
+            }
+          });
+        }
+      } catch (err) {
+        console.warn('Error fetching live realtime stock chunk by SKUs from Supabase:', err);
+      }
+    }
+
+    // Update in-memory cache AND self-heal IndexedDB ONLY when locations actually changed
+    if (fetchedOnlineSkus.size > 0) {
+      if (memoryStokFisikCache && memoryStokFisikCache.length > 0) {
+        memoryStokFisikCache = [
+          ...memoryStokFisikCache.filter((r) => !fetchedOnlineSkus.has(String(r.sku || '').trim().toUpperCase())),
+          ...matchedItems.filter((r) => Number(r.sisa_stok) !== 0),
+        ];
+      }
+
+      const onlineSkuList = Array.from(fetchedOnlineSkus);
+      let changedSkuList: string[] = onlineSkuList;
+
+      // Update memoryProductCache in-place for fetchedOnlineSkus and detect real diffs
+      if (memoryProductCache && memoryProductCache.length > 0) {
+        const stockBySku = new Map<string, StockRealtimeItem[]>();
+        onlineSkuList.forEach((s) => stockBySku.set(s, []));
+        matchedItems.forEach((r) => {
+          const clean = String(r.sku || '').trim().toUpperCase();
+          if (stockBySku.has(clean)) stockBySku.get(clean)!.push(r);
+        });
+
+        const mutatedSkus: string[] = [];
+        for (const prod of memoryProductCache) {
+          const clean = String(prod.k || (prod as any).sku || '').trim().toUpperCase();
+          if (!fetchedOnlineSkus.has(clean)) continue;
+          const rows = stockBySku.get(clean) || [];
+          const locMap = new Map<string, { lokasi: string; qty: number; area: string }>();
+          rows.forEach((r) => {
+            const loc = String(r.lokasi || '').trim().toUpperCase();
+            const qty = Number(r.sisa_stok) || 0;
+            const area = getAreaFromLokasi(loc, r.area);
+            if (loc && loc !== '-' && loc !== 'KOSONG' && qty > 0 && isWarehouseLocation(loc, area)) {
+              const prev = locMap.get(loc);
+              if (prev) prev.qty += qty;
+              else locMap.set(loc, { lokasi: loc, qty, area });
+            }
+          });
+          const sortedLocs = Array.from(locMap.values()).sort((a, b) => {
+            const pA = getPickingPriority(a.lokasi, a.area);
+            const pB = getPickingPriority(b.lokasi, b.area);
+            if (pA !== pB) return pA - pB;
+            if (b.qty !== a.qty) return b.qty - a.qty;
+            return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
+          });
+          const nextLocList = sortedLocs.map((l) => ({ lokasi: l.lokasi, qty: l.qty }));
+          const nextLokasi = sortedLocs.map((l) => l.lokasi).join(', ');
+          const prevLokasi = String(prod.lokasi || '');
+          const prevLocSig = Array.isArray(prod.locList)
+            ? prod.locList
+                .map((l) => (typeof l === 'string' ? `${l}:0` : `${l.lokasi}:${l.qty ?? 0}`))
+                .join('|')
+            : '';
+          const nextLocSig = nextLocList.map((l) => `${l.lokasi}:${l.qty}`).join('|');
+
+          if (prevLokasi !== nextLokasi || prevLocSig !== nextLocSig) {
+            prod.locList = nextLocList;
+            prod.lokasi = nextLokasi;
+            mutatedSkus.push(clean);
+          }
+        }
+        changedSkuList = mutatedSkus;
+      }
+
+      if (changedSkuList.length > 0) {
+        const changedSet = new Set(changedSkuList);
+        const changedStocks = matchedItems.filter((r) => changedSet.has(String(r.sku || '').trim().toUpperCase()));
+
+        // Self-heal IndexedDB (`products` & `inventory_stocks`) ONLY for changed SKUs
+        patchProductStockLocationsInLocalDb(changedSkuList, changedStocks).catch(() => {});
+
+        // Notify App state ONLY when at least one SKU's locations actually changed
+        if (typeof window !== 'undefined') {
+          try {
+            window.dispatchEvent(
+              new CustomEvent('wms_sku_locations_patched', {
+                detail: { skus: changedSkuList, stocks: changedStocks },
+              })
+            );
+          } catch {}
+        }
+      }
+
+      if (stockForSkusShortCache.size > 40) {
+        stockForSkusShortCache.clear();
+      }
+      stockForSkusShortCache.set(cacheKey, { ts: Date.now(), rows: matchedItems });
+    }
+
+    // 2. Offline Fallback ONLY for SKUs whose live Supabase request failed
+    if (fetchedOnlineSkus.size < cleanSkuSet.size) {
+      const addOfflineFallback = (items: StockRealtimeItem[]) => {
+        items.forEach((r) => {
           const clean = String(r.sku || '').trim().toUpperCase();
           const lok = String(r.lokasi || '').trim();
-          if (cleanSkuSet.has(clean) && lok && lok !== '-' && lok !== 'KOSONG') {
+          if (cleanSkuSet.has(clean) && !fetchedOnlineSkus.has(clean) && lok && lok !== '-' && lok !== 'KOSONG') {
             matchedItems.push({
               ...r,
               sku: clean,
@@ -1292,104 +1424,30 @@ export async function fetchStockForSkus(skus: string[]): Promise<StockRealtimeIt
             });
           }
         });
-      }
-    } catch (err) {
-      console.warn('Error fetching live realtime stock chunk by SKUs from Supabase:', err);
-    }
-  }
+      };
 
-  // Update in-memory cache AND self-heal IndexedDB for all SKUs that were successfully queried online
-  if (fetchedOnlineSkus.size > 0) {
-    if (memoryStokFisikCache && memoryStokFisikCache.length > 0) {
-      memoryStokFisikCache = [
-        ...memoryStokFisikCache.filter((r) => !fetchedOnlineSkus.has(String(r.sku || '').trim().toUpperCase())),
-        ...matchedItems.filter((r) => Number(r.sisa_stok) !== 0),
-      ];
-    }
-
-    // Update memoryProductCache in-place for fetchedOnlineSkus
-    const onlineSkuList = Array.from(fetchedOnlineSkus);
-    if (memoryProductCache && memoryProductCache.length > 0) {
-      const stockBySku = new Map<string, StockRealtimeItem[]>();
-      onlineSkuList.forEach((s) => stockBySku.set(s, []));
-      matchedItems.forEach((r) => {
-        const clean = String(r.sku || '').trim().toUpperCase();
-        if (stockBySku.has(clean)) stockBySku.get(clean)!.push(r);
-      });
-
-      for (const prod of memoryProductCache) {
-        const clean = String(prod.k || (prod as any).sku || '').trim().toUpperCase();
-        if (!fetchedOnlineSkus.has(clean)) continue;
-        const rows = stockBySku.get(clean) || [];
-        const locMap = new Map<string, { lokasi: string; qty: number; area: string }>();
-        rows.forEach((r) => {
-          const loc = String(r.lokasi || '').trim().toUpperCase();
-          const qty = Number(r.sisa_stok) || 0;
-          const area = getAreaFromLokasi(loc, r.area);
-          if (loc && loc !== '-' && loc !== 'KOSONG' && qty > 0 && isWarehouseLocation(loc, area)) {
-            const prev = locMap.get(loc);
-            if (prev) prev.qty += qty;
-            else locMap.set(loc, { lokasi: loc, qty, area });
+      if (memoryStokFisikCache && memoryStokFisikCache.length > 0) {
+        addOfflineFallback(memoryStokFisikCache);
+      } else {
+        try {
+          const localStocks = await getAllInventoryStocksFromLocalDb();
+          if (localStocks && localStocks.length > 0) {
+            addOfflineFallback(localStocks);
           }
-        });
-        const sortedLocs = Array.from(locMap.values()).sort((a, b) => {
-          const pA = getPickingPriority(a.lokasi, a.area);
-          const pB = getPickingPriority(b.lokasi, b.area);
-          if (pA !== pB) return pA - pB;
-          if (b.qty !== a.qty) return b.qty - a.qty;
-          return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
-        });
-        prod.locList = sortedLocs.map((l) => ({ lokasi: l.lokasi, qty: l.qty }));
-        prod.lokasi = sortedLocs.map((l) => l.lokasi).join(', ');
+        } catch {}
       }
     }
 
-    // Self-heal IndexedDB (`products` & `inventory_stocks`) for these SKUs in background
-    patchProductStockLocationsInLocalDb(onlineSkuList, matchedItems).catch(() => {});
+    return matchedItems;
+  })();
 
-    // Notify App state so `productDatabase` in memory is also immediately updated
-    if (typeof window !== 'undefined') {
-      try {
-        window.dispatchEvent(
-          new CustomEvent('wms_sku_locations_patched', {
-            detail: { skus: onlineSkuList, stocks: matchedItems },
-          })
-        );
-      } catch {}
-    }
+  inflightStockForSkusMap.set(cacheKey, task);
+  try {
+    const res = await task;
+    return res.slice();
+  } finally {
+    inflightStockForSkusMap.delete(cacheKey);
   }
-
-  // 2. Offline Fallback ONLY for SKUs whose live Supabase request failed
-  if (fetchedOnlineSkus.size < cleanSkuSet.size) {
-    const addOfflineFallback = (items: StockRealtimeItem[]) => {
-      items.forEach((r) => {
-        const clean = String(r.sku || '').trim().toUpperCase();
-        const lok = String(r.lokasi || '').trim();
-        if (cleanSkuSet.has(clean) && !fetchedOnlineSkus.has(clean) && lok && lok !== '-' && lok !== 'KOSONG') {
-          matchedItems.push({
-            ...r,
-            sku: clean,
-            lokasi: lok,
-            area: getAreaFromLokasi(lok, r.area),
-            sisa_stok: Number(r.sisa_stok) || 0,
-          });
-        }
-      });
-    };
-
-    if (memoryStokFisikCache && memoryStokFisikCache.length > 0) {
-      addOfflineFallback(memoryStokFisikCache);
-    } else {
-      try {
-        const localStocks = await getAllInventoryStocksFromLocalDb();
-        if (localStocks && localStocks.length > 0) {
-          addOfflineFallback(localStocks);
-        }
-      } catch {}
-    }
-  }
-
-  return matchedItems;
 }
 
 /**
@@ -3145,6 +3203,7 @@ export function getMemoryStokFisikCache(): StockRealtimeItem[] | null {
 export function invalidateStokFisikCache(): void {
   memoryStokFisikCache = null;
   memoryStokFisikLastFetch = 0;
+  stockForSkusShortCache.clear();
 }
 
 export function setMemoryStokFisikCache(data: StockRealtimeItem[]): void {

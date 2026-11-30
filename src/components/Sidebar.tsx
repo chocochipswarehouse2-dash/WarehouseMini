@@ -338,7 +338,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       id: 'loading_dock' as ActivePage,
       label: 'Loading Dock',
-      shortLabel: 'Loading Dock',
+      shortLabel: 'Loading',
       icon: Truck,
       description: 'Penerimaan, Pengiriman, TO & Picking',
       access: canLoadingDock,

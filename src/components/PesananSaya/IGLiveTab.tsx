@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { NumberInput } from '../common/NumberInput';
+import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
 import {
   Search,
   Filter,
@@ -140,7 +141,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
   const [isFilterExpanded, setIsFilterExpanded] = useState<boolean>(false);
   const [isMobileFilterOpen, setIsMobileFilterOpen] = useState<boolean>(false);
   const [isUtilsMenuOpen, setIsUtilsMenuOpen] = useState<boolean>(false);
-  const utilsMenuRef = useRef<HTMLDivElement>(null);
+  const utilsBtnRef = useRef<HTMLButtonElement>(null);
 
   // Selection
   const [selectedOrderIds, setSelectedOrderIds] = useState<Set<string>>(new Set());
@@ -197,17 +198,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     saveStoredIgLiveOrders(updatedOrders);
   }, []);
 
-  // Close utility menu on outside click
-  useEffect(() => {
-    if (!isUtilsMenuOpen) return;
-    const handleClick = (e: MouseEvent) => {
-      if (utilsMenuRef.current && !utilsMenuRef.current.contains(e.target as Node)) {
-        setIsUtilsMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, [isUtilsMenuOpen]);
+  // ResponsiveMenuPopover handles outside clicks and Escape key automatically
 
   // Auto-trigger window.print when print payload ready
   useEffect(() => {
@@ -295,9 +286,15 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     return Array.from(skuSet).sort().join('|');
   }, [orders]);
 
+  const productCatalogRef = useRef(productCatalog);
+  useEffect(() => {
+    productCatalogRef.current = productCatalog;
+  }, [productCatalog]);
+
   const batchIdsSignature = useMemo(() => {
     const set = new Set<string>();
     for (const o of orders) {
+      if (isIgLiveFinishedOrCancelled(o)) continue;
       if (o.batch_id) set.add(o.batch_id);
       if (o.picking_invoice) set.add(o.picking_invoice);
     }
@@ -324,7 +321,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
             fetchLiveWarehouseAndStoreAvailability(
               [{ items: skus.map((sku) => ({ sku })) } as any],
               DEFAULT_ONLINE_FULFILMENT_SETUP,
-              productCatalog
+              productCatalogRef.current
             ).then((map) => {
               setStockMap(map);
             })
@@ -345,7 +342,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
         setIsRefreshingLive(false);
       }
     },
-    [activeSkusSignature, batchIdsSignature, productCatalog]
+    [activeSkusSignature, batchIdsSignature]
   );
 
   useEffect(() => {
@@ -1425,90 +1422,98 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                 </button>
               )}
 
-              {/* Overflow Utility Dropdown (⋯) */}
-              <div className="relative" ref={utilsMenuRef}>
+              {/* Overflow Utility Dropdown (⋯) — Native Bottom Sheet on Mobile, Viewport-Clamped Popover on Desktop */}
+              <div className="relative">
                 <button
+                  ref={utilsBtnRef}
                   type="button"
                   onClick={() => setIsUtilsMenuOpen((v) => !v)}
                   className="h-8.5 w-8.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
                   title="Menu Lainnya"
+                  aria-label="Menu utilitas IG Live"
+                  aria-expanded={isUtilsMenuOpen}
                 >
                   <MoreHorizontal className="w-4 h-4" />
                 </button>
 
-                {isUtilsMenuOpen && (
-                  <div className="absolute right-0 mt-1.5 w-60 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl py-1.5 z-40">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsUtilsMenuOpen(false);
-                        handleOpenAddModal();
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5 text-indigo-600" />
-                      <span>Tambah Pesanan Manual</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsUtilsMenuOpen(false);
-                        setIsImportModalOpen(true);
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <Upload className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Import Pesanan dari Sheet</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsUtilsMenuOpen(false);
-                        setIsBulkUpdateResiModalOpen(true);
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Update No. Resi Massal</span>
-                    </button>
-                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsUtilsMenuOpen(false);
-                        setReprintModalMode('checklist');
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Cetak Ulang Ceklis Admin A4</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsUtilsMenuOpen(false);
-                        setReprintModalMode('picking_sj');
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <Printer className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Cetak Ulang SJ Picking ber-QR</span>
-                    </button>
-                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsUtilsMenuOpen(false);
-                        refreshLiveStockAndPicking(true);
-                        onShowToast('Memperbarui stok rak & progres picking terbaru...', 'info');
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${isRefreshingLive ? 'animate-spin' : ''}`} />
-                      <span>Segarkan Stok &amp; Progres Picking</span>
-                    </button>
-                  </div>
-                )}
+                <ResponsiveMenuPopover
+                  isOpen={isUtilsMenuOpen}
+                  onClose={() => setIsUtilsMenuOpen(false)}
+                  triggerRef={utilsBtnRef}
+                  title="Utilitas IG Live"
+                  subtitle="Tambah pesanan, import, resi & cetak ulang"
+                  desktopWidth={248}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUtilsMenuOpen(false);
+                      handleOpenAddModal();
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <span>Tambah Pesanan Manual</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUtilsMenuOpen(false);
+                      setIsImportModalOpen(true);
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span>Import Pesanan dari Sheet</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUtilsMenuOpen(false);
+                      setIsBulkUpdateResiModalOpen(true);
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span>Update No. Resi Massal</span>
+                  </button>
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUtilsMenuOpen(false);
+                      setReprintModalMode('checklist');
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span>Cetak Ulang Ceklis Admin A4</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUtilsMenuOpen(false);
+                      setReprintModalMode('picking_sj');
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span>Cetak Ulang SJ Picking ber-QR</span>
+                  </button>
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUtilsMenuOpen(false);
+                      refreshLiveStockAndPicking(true);
+                      onShowToast('Memperbarui stok rak & progres picking terbaru...', 'info');
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-slate-500 shrink-0 ${isRefreshingLive ? 'animate-spin' : ''}`} />
+                    <span>Segarkan Stok &amp; Progres Picking</span>
+                  </button>
+                </ResponsiveMenuPopover>
               </div>
             </div>
           </div>

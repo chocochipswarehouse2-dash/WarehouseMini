@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { NumberInput } from './common/NumberInput';
+import { ResponsiveMenuPopover } from './common/ResponsiveMenuPopover';
 import { 
   Calendar, Briefcase, Plus, X, UploadCloud, FileText, Image as ImageIcon, 
   CheckCircle2, ChevronLeft, ChevronRight, Clock, MapPin, User, Tag, 
@@ -657,9 +658,6 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ session, onShowToast, in
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (viewDropdownRef.current && !viewDropdownRef.current.contains(e.target as Node)) {
-        setViewDropdownOpen(false);
-      }
       if (createDropdownRef.current && !createDropdownRef.current.contains(e.target as Node)) {
         setCreateDropdownOpen(false);
       }
@@ -2360,46 +2358,54 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ session, onShowToast, in
                     <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                   </button>
 
-                  {viewDropdownOpen && (
-                    <div className="absolute right-0 top-full mt-1.5 w-36 bg-white dark:bg-[#1a2332] rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 py-1.5 z-50 animate-in fade-in zoom-in-95 duration-100">
-                      <button
-                        onClick={() => { setCalendarView('day'); setViewDropdownOpen(false); }}
-                        className={`w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center justify-between cursor-pointer ${
-                          calendarView === 'day' ? 'bg-primary-50 dark:bg-primary-950/40 text-primary-600 dark:text-primary-400 font-bold' : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <span>Hari</span>
-                        <span className="text-[10px] text-slate-400 font-mono">D</span>
-                      </button>
-                      <button
-                        onClick={() => { setCalendarView('week'); setViewDropdownOpen(false); }}
-                        className={`w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center justify-between cursor-pointer ${
-                          calendarView === 'week' ? 'bg-primary-50 dark:bg-primary-950/40 text-primary-600 dark:text-primary-400 font-bold' : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <span>Minggu</span>
-                        <span className="text-[10px] text-slate-400 font-mono">W</span>
-                      </button>
-                      <button
-                        onClick={() => { setCalendarView('month'); setViewDropdownOpen(false); }}
-                        className={`w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center justify-between cursor-pointer ${
-                          calendarView === 'month' ? 'bg-primary-50 dark:bg-primary-950/40 text-primary-600 dark:text-primary-400 font-bold' : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <span>Bulan</span>
-                        <span className="text-[10px] text-slate-400 font-mono">M</span>
-                      </button>
-                      <button
-                        onClick={() => { setCalendarView('agenda'); setViewDropdownOpen(false); }}
-                        className={`w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center justify-between cursor-pointer ${
-                          calendarView === 'agenda' ? 'bg-primary-50 dark:bg-primary-950/40 text-primary-600 dark:text-primary-400 font-bold' : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <span>Jadwal</span>
-                        <span className="text-[10px] text-slate-400 font-mono">A</span>
-                      </button>
-                    </div>
-                  )}
+                  <ResponsiveMenuPopover
+                    isOpen={viewDropdownOpen}
+                    onClose={() => setViewDropdownOpen(false)}
+                    triggerRef={viewDropdownRef}
+                    title="Tampilan Kalender"
+                    desktopWidth={160}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => { setCalendarView('day'); setViewDropdownOpen(false); }}
+                      className={`w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center justify-between cursor-pointer ${
+                        calendarView === 'day' ? 'bg-primary-50 dark:bg-primary-950/40 text-primary-600 dark:text-primary-400 font-bold' : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span>Hari</span>
+                      <span className="text-[10px] text-slate-400 font-mono">D</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setCalendarView('week'); setViewDropdownOpen(false); }}
+                      className={`w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center justify-between cursor-pointer ${
+                        calendarView === 'week' ? 'bg-primary-50 dark:bg-primary-950/40 text-primary-600 dark:text-primary-400 font-bold' : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span>Minggu</span>
+                      <span className="text-[10px] text-slate-400 font-mono">W</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setCalendarView('month'); setViewDropdownOpen(false); }}
+                      className={`w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center justify-between cursor-pointer ${
+                        calendarView === 'month' ? 'bg-primary-50 dark:bg-primary-950/40 text-primary-600 dark:text-primary-400 font-bold' : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span>Bulan</span>
+                      <span className="text-[10px] text-slate-400 font-mono">M</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setCalendarView('agenda'); setViewDropdownOpen(false); }}
+                      className={`w-full px-3 py-1.5 text-left text-xs font-semibold flex items-center justify-between cursor-pointer ${
+                        calendarView === 'agenda' ? 'bg-primary-50 dark:bg-primary-950/40 text-primary-600 dark:text-primary-400 font-bold' : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <span>Jadwal</span>
+                      <span className="text-[10px] text-slate-400 font-mono">A</span>
+                    </button>
+                  </ResponsiveMenuPopover>
                 </div>
               </div>
             </div>

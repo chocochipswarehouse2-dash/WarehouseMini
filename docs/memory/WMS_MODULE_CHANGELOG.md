@@ -4,6 +4,36 @@
 
 ---
 
+## v2.48.4 — 30 November 2026
+**Modul**: Optimasi Darurat Supabase PostgREST Egress (`ManualShipmentTab.tsx`, `App.tsx`, `src/services/supabase.ts`, `src/services/gasManualShipment.ts`, `src/services/pickingSync.ts`, `IGLiveTab.tsx`, `InventoryView.tsx`, `PickingTasksView.tsx`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`)
+- **Memutus Infinite PostgREST Loop Penyebab Lonjakan 3.836 GB/Hari (99.7% PostgREST)**:
+  - Menemukan dan menutup loop tanpa henti sejak `v2.45.0` antara `ManualShipmentTab.tsx` (`useEffect([orders, productCatalog])` -> `fetchManualLiveAvailability` / `fetchStockForSkus`) -> event `wms_sku_locations_patched` -> `App.tsx` (`handleSkuPatched` yang sebelumnya selalu membuat referensi array `productDatabase` baru walau data rak identik).
+  - Menambahkan perbandingan diff `lokasi` + `locList` di `App.tsx` (`handleSkuPatched`) dan `src/services/supabase.ts` (`fetchStockForSkus`) sehingga event & mutasi state/IndexedDB hanya berjalan ketika rak/qty benar-benar berubah, disertai **short-TTL cache 15 detik** & **in-flight deduplication** pada `fetchStockForSkus`.
+- **Pembatasan Scope Order Aktif & Penghapusan Fetch Ganda**:
+  - Memisahkan `productCatalog` ke `useRef` + signature memoized khusus pesanan aktif pada `ManualShipmentTab.tsx` dan `IGLiveTab.tsx`, serta menyaring `fetchManualLiveAvailability` & `fetchManualPickingProgress` (`gasManualShipment.ts`) agar mengecualikan pesanan berstatus `dikirim`, `selesai`, dan `batal`.
+  - Menghapus pemanggilan ganda `enrichOrdersWithLocations` di dalam `loadOrders()` dan men-debounce listener realtime `manual_shipment` (1.5 detik, dilewati saat tab tersembunyi).
+- **Redaman Kebocoran Sekunder (`pickingSync`, `InventoryView`, `PickingTasksView`)**:
+  - Menambahkan debounce burst 1.5 detik + cooldown 20 detik per invoice + skip background tab pada `src/services/pickingSync.ts` agar scan WA `#OUT` multi-baris tidak membanjiri query `picking_list` & `log_produk`.
+  - Menambahkan once-guard `hasAutoHealedDealposRef` pada efek auto-heal `dealpos_channels` di `InventoryView.tsx` agar tidak pernah memicu full-sync `master_produk` berulang kali, serta melonggarkan fallback poll SJ aktif di `PickingTasksView.tsx` dari 15 detik menjadi 45 detik (Realtime Broadcast & `postgres_changes` tetap instan).
+
+---
+
+## v2.48.3 — 30 November 2026
+**Modul**: UI/UX Desktop & Mobile Native Menyeluruh (`ResponsiveMenuPopover.tsx`, `RekapToolbar.tsx`, `ManualShipmentTab.tsx`, `RekapOrderViews.tsx`, `Sidebar.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`, `JneRekapView.tsx`, `PeminjamanView.tsx`, `AgendaView.tsx`, `.agents/skills/wms-responsive-desktop-mobile/SKILL.md`)
+- **Komponen Portal Anti-Terpotong `ResponsiveMenuPopover.tsx` (Mobile Bottom Sheet + Desktop Viewport-Clamped Popover)**:
+  - Mengganti pola dropdown raw `absolute right-0 w-56/w-60` yang sebelumnya terpotong keluar tepi kiri layar HP pada 7 modul (`RekapToolbar`, `ShopeeTab`, `TikTokTab`, `OnlineMarketplaceTab`, `IGLiveTab`, `JneRekapView`, `AgendaView`) dengan `ResponsiveMenuPopover` berbasis `createPortal`.
+  - Di **HP Seluler (`< 640px`)** tampil sebagai **Native Slide-Up Bottom Sheet** berjarak sentuh lega (`min-h-[46px]`) + `safe-area-inset-bottom`, sedangkan di **Desktop (`>= 640px`)** terhitung dinamis via `getBoundingClientRect()` dengan clamp horizontal `12px` dan auto-flip vertikal.
+  - Membatasi lebar popover `Tambah Barang` pada `PeminjamanView.tsx` agar aman di layar sempit (`w-[min(calc(100vw-2.5rem),20rem)]`).
+- **Native Mobile Filter Bottom Sheet & Keseimbangan Header Toolbar**:
+  - Memisahkan filter `RekapToolbar.tsx` menjadi panel inline khusus Desktop (`hidden sm:block`) dan **Slide-Up Filter Bottom Sheet** khusus Mobile (`sm:hidden` via portal) lengkap dengan pill grup ekspedisi, dropdown 2 kolom, rentang tanggal, serta bar aksi sticky `Reset` & `Tampilkan N Pesanan`.
+  - Menyeimbangkan baris tombol aksi header pada mobile (`w-full sm:w-auto flex items-center justify-between sm:justify-end`) sehingga tombol `[Tabel | Kartu]` menempel rapi di sisi kanan, serta menyembunyikan subjudul instruksional panjang 3 baris / petunjuk `Ctrl+V` di layar HP agar daftar pesanan langsung tampil lega.
+- **Anti-Terpotong Sub-Tab, Bottom Navigation & Kebersihan Kartu Mobile**:
+  - Menata 3 sub-tab `ManualShipmentTab.tsx` menjadi `grid grid-cols-3 sm:inline-flex` dengan label ringkas mobile (`Form`/`Edit`, `Alterasi`, `Rekap`) agar tidak lagi terpotong `Rek...`.
+  - Memperpendek `shortLabel` menu `Loading Dock` di `Sidebar.tsx` menjadi `'Loading'` agar bilah navigasi bawah HP tidak terpotong `Loading Do...`.
+  - Merapikan label rak kosong di `RekapOrderViews.tsx` dari `Rak - (Belum Ada Rak/Habis) [0]` menjadi badge bersih `Belum Ada Rak` dan memperbesar area sentuh checkbox kartu mobile.
+
+---
+
 ## v2.48.2 — 30 November 2026
 **Modul**: Pesanan Saya — Alamat Multi-Kolom Website & Deduplikasi Alamat Label A6 (`src/services/onlineFulfilmentService.ts`, `OnlineLabelA6PrintArea.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Dukungan Penggabungan Kolom Alamat Lengkap Ekspor Website (`parseWebsiteMatrix`)**:

@@ -1684,7 +1684,6 @@ export default function App() {
         const next = prev.map((prod) => {
           const clean = String(prod.k || (prod as any).sku || '').trim().toUpperCase();
           if (!skuSet.has(clean)) return prod;
-          mutated = true;
           const rows = stockBySku.get(clean) || [];
           const locMap = new Map<string, { lokasi: string; qty: number; area: string }>();
           rows.forEach((r) => {
@@ -1704,10 +1703,25 @@ export default function App() {
             if (b.qty !== a.qty) return b.qty - a.qty;
             return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
           });
+          const nextLocList = sortedLocs.map((l) => ({ lokasi: l.lokasi, qty: l.qty }));
+          const nextLokasi = sortedLocs.map((l) => l.lokasi).join(', ');
+          const prevLokasi = String(prod.lokasi || '');
+          const prevLocSig = Array.isArray(prod.locList)
+            ? prod.locList
+                .map((l) => (typeof l === 'string' ? `${l}:0` : `${l.lokasi}:${l.qty ?? 0}`))
+                .join('|')
+            : '';
+          const nextLocSig = nextLocList.map((l) => `${l.lokasi}:${l.qty}`).join('|');
+
+          if (prevLokasi === nextLokasi && prevLocSig === nextLocSig) {
+            return prod;
+          }
+
+          mutated = true;
           return {
             ...prod,
-            locList: sortedLocs.map((l) => ({ lokasi: l.lokasi, qty: l.qty })),
-            lokasi: sortedLocs.map((l) => l.lokasi).join(', '),
+            locList: nextLocList,
+            lokasi: nextLokasi,
           };
         });
         return mutated ? next : prev;

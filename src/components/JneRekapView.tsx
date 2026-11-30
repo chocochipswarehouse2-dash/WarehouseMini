@@ -32,6 +32,7 @@ import {
 import { UserSession } from '../types';
 import { canManageJneRekap } from '../services/permissions';
 import { AppActionSheet, AppActionGroup } from './common/AppActionSheet';
+import { ResponsiveMenuPopover } from './common/ResponsiveMenuPopover';
 import {
   JneDetectedRecord,
   JneDeskripsiCategory,
@@ -363,17 +364,7 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
     }
   }, [editingResi]);
 
-  // Close utility popover on outside click
-  useEffect(() => {
-    if (!isUtilityMenuOpen) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (utilityMenuRef.current && !utilityMenuRef.current.contains(e.target as Node)) {
-        setIsUtilityMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, [isUtilityMenuOpen]);
+  // ResponsiveMenuPopover handles outside clicks and Escape key automatically
 
   // Process uploaded or pasted files into preview table
   const handleProcessFiles = useCallback(
@@ -1219,7 +1210,7 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                 {syncSource === 'gviz' ? ' (Mode Baca Langsung)' : ''}
               </span>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
+            <p className="hidden sm:block text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
               Sinkron otomatis dengan Google Sheets <b>{activeConfig.label}</b> — klik deskripsi untuk mengisi langsung, atau tekan{' '}
               <kbd className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px] border border-slate-200 dark:border-slate-700">
                 Ctrl+V
@@ -1229,45 +1220,55 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
           </div>
 
           {/* Kanan: 1 Primary CTA + Refresh + Utility `⋯` + 2-Mode Switcher */}
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setAddModalTab('import');
-                setIsAddModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs transition-colors cursor-pointer min-h-[38px] sm:min-h-0"
-            >
-              <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span>Tambah / Import</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleRefreshFromGsheet(false)}
-              disabled={isLoading}
-              title={`Muat ulang data terbaru dari ${activeConfig.label}`}
-              className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 shadow-2xs transition-colors cursor-pointer disabled:opacity-50 min-h-[38px] sm:min-h-0"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 shrink-0 ${isLoading ? 'animate-spin text-indigo-600' : ''}`}
-              />
-              <span className="hidden sm:inline">{isLoading ? 'Memuat...' : 'Sinkron'}</span>
-            </button>
-
-            {/* Menu Utilitas `⋯` */}
-            <div className="relative" ref={utilityMenuRef}>
+          <div className="w-full sm:w-auto flex items-center justify-between sm:justify-end gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
-                onClick={() => setIsUtilityMenuOpen((v) => !v)}
-                title="Menu Ekspor & Pengaturan"
-                className="inline-flex items-center justify-center w-9 h-9 sm:w-8 sm:h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 shadow-2xs cursor-pointer"
+                onClick={() => {
+                  setAddModalTab('import');
+                  setIsAddModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs transition-colors cursor-pointer min-h-[38px] sm:min-h-0 whitespace-nowrap"
               >
-                <MoreHorizontal className="w-4 h-4" />
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>Tambah / Import</span>
               </button>
 
-              {isUtilityMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-56 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl py-1.5 z-40">
+              <button
+                type="button"
+                onClick={() => handleRefreshFromGsheet(false)}
+                disabled={isLoading}
+                title={`Muat ulang data terbaru dari ${activeConfig.label}`}
+                aria-label="Sinkronkan data"
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 shadow-2xs transition-colors cursor-pointer disabled:opacity-50 min-h-[38px] sm:min-h-0 shrink-0"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 shrink-0 ${isLoading ? 'animate-spin text-indigo-600' : ''}`}
+                />
+                <span className="hidden sm:inline">{isLoading ? 'Memuat...' : 'Sinkron'}</span>
+              </button>
+
+              {/* Menu Utilitas `⋯` */}
+              <div className="relative" ref={utilityMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setIsUtilityMenuOpen((v) => !v)}
+                  title="Menu Ekspor & Pengaturan"
+                  aria-label="Menu utilitas JNE"
+                  aria-expanded={isUtilityMenuOpen}
+                  className="inline-flex items-center justify-center w-9 h-9 sm:w-8 sm:h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 shadow-2xs cursor-pointer shrink-0"
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </button>
+
+                <ResponsiveMenuPopover
+                  isOpen={isUtilityMenuOpen}
+                  onClose={() => setIsUtilityMenuOpen(false)}
+                  triggerRef={utilityMenuRef}
+                  title="Utilitas Tagihan JNE"
+                  subtitle="Ekspor, muat ulang & pengaturan Google Sheets"
+                  desktopWidth={236}
+                >
                   <button
                     type="button"
                     onClick={() => {
@@ -1285,7 +1286,7 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                     disabled={filteredRecords.length === 0}
                     className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 disabled:opacity-40 cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5 text-emerald-600" />
+                    <Download className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span>Export Excel (.xlsx)</span>
                   </button>
                   <button
@@ -1305,7 +1306,7 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                     disabled={filteredRecords.length === 0}
                     className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 disabled:opacity-40 cursor-pointer"
                   >
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600" />
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                     <span>Export CSV (.csv)</span>
                   </button>
                   <button
@@ -1317,7 +1318,7 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                     disabled={isLoading}
                     className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 disabled:opacity-40 cursor-pointer"
                   >
-                    <RefreshCw className="w-3.5 h-3.5 text-slate-500" />
+                    <RefreshCw className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                     <span>Muat Ulang Penuh</span>
                   </button>
                   <a
@@ -1327,7 +1328,7 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                     onClick={() => setIsUtilityMenuOpen(false)}
                     className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5"
                   >
-                    <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
+                    <ExternalLink className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                     <span>Buka Google Sheets {activeConfig.label}</span>
                   </a>
                   {canManage && (
@@ -1342,17 +1343,17 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                         }}
                         className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
                       >
-                        <Settings className="w-3.5 h-3.5 text-slate-500" />
+                        <Settings className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                         <span>Pengaturan Koneksi GAS</span>
                       </button>
                     </>
                   )}
-                </div>
-              )}
+                </ResponsiveMenuPopover>
+              </div>
             </div>
 
             {/* Segmented Switcher 2 Mode (`Tabel | Kartu`) */}
-            <div className="inline-flex p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800">
+            <div className="inline-flex p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800 shrink-0">
               <button
                 type="button"
                 onClick={() => handleSetViewMode('table')}
@@ -1363,7 +1364,7 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                 }`}
               >
                 <TableIcon className="w-3.5 h-3.5 shrink-0" />
-                <span>Tabel</span>
+                <span className="hidden sm:inline">Tabel</span>
               </button>
               <button
                 type="button"
@@ -1375,7 +1376,7 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-                <span>Kartu</span>
+                <span className="hidden sm:inline">Kartu</span>
               </button>
             </div>
           </div>

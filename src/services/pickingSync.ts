@@ -14,12 +14,17 @@ function cleanOperatorName(raw?: string): string {
 
 const inFlightInvoices = new Set<string>();
 const alertedInvoices = new Set<string>();
+const recentlySyncedInvoices = new Map<string, number>();
+const pendingSyncTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+const PICKING_SYNC_DEBOUNCE_MS = 1500;
+const PICKING_SYNC_COOLDOWN_MS = 20_000;
 
 /**
  * Client-side realtime fallback untuk sinkronisasi scan WA / Web `#OUT [invoice_picking]` -> `picking_list`.
  * - Menyelaraskan SELURUH baris dalam 1 `invoice_picking` (bukan hanya 1 SKU)
- * - Menghitung qty_picked aktual per SKU + ringkasan rak + nama picker aktual dari `log_produk`
- * - Otomatis memindahkan status ke `SELESAI` (termasuk kondisi kurang/sebagian agar tetap bisa diklik `Lanjutkan Sisa`)
+ * - Debounce 1.5 detik + cooldown 20 detik per invoice agar burst INSERT 30+ baris dari 1 scan WA
+ *   hanya memicu maksimal 1 pengecekan per tab aktif (dan di-skip di background tab).
  * - Idempoten: jika GAS server-side sudah memperbarui baris ke status & qty yang sama, tidak melakukan PATCH ulang.
  */
 export async function processPickingSync(logEntry: any) {
@@ -31,9 +36,35 @@ export async function processPickingSync(logEntry: any) {
   if (!['OUT', 'ADJ_OUT', 'IN', 'ADJ_IN'].includes(logType)) {
     return;
   }
+  if (typeof document !== 'undefined' && document.hidden) {
+    return;
+  }
   if (inFlightInvoices.has(rawInvoice)) {
     return;
   }
+  const lastSyncedAt = recentlySyncedInvoices.get(rawInvoice);
+  if (lastSyncedAt && Date.now() - lastSyncedAt < PICKING_SYNC_COOLDOWN_MS) {
+    return;
+  }
+
+  const existingTimer = pendingSyncTimers.get(rawInvoice);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+  }
+
+  pendingSyncTimers.set(
+    rawInvoice,
+    setTimeout(() => {
+      pendingSyncTimers.delete(rawInvoice);
+      void executePickingSync(rawInvoice, logEntry);
+    }, PICKING_SYNC_DEBOUNCE_MS)
+  );
+}
+
+async function executePickingSync(rawInvoice: string, logEntry: any) {
+  if (inFlightInvoices.has(rawInvoice)) return;
+  const lastSyncedAt = recentlySyncedInvoices.get(rawInvoice);
+  if (lastSyncedAt && Date.now() - lastSyncedAt < PICKING_SYNC_COOLDOWN_MS) return;
 
   inFlightInvoices.add(rawInvoice);
   try {
@@ -202,5 +233,9 @@ export async function processPickingSync(logEntry: any) {
     console.error('[PickingSync] Error processing log entry:', err);
   } finally {
     inFlightInvoices.delete(rawInvoice);
+    if (recentlySyncedInvoices.size > 100) {
+      recentlySyncedInvoices.clear();
+    }
+    recentlySyncedInvoices.set(rawInvoice, Date.now());
   }
 }

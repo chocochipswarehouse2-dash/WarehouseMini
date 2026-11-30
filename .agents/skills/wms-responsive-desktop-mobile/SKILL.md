@@ -106,3 +106,24 @@ Use Tailwind CSS responsive prefixes consistently across all components:
 3. **New Page Registration Standard**:
    - Any new page or module added to `App.tsx` MUST be registered inside the centralized `renderPageContent(pageId)` helper and `PAGE_META_MAP` so it works seamlessly in single-page mode on Mobile and Multi-Tab / Slide-Over Drawer mode on Desktop.
 
+---
+
+## 8. Viewport-Safe Overflow Menus, Mobile Filter Bottom Sheets & Anti-Clipping Standards (HARD CONSTRAINT)
+
+1. **DILARANG RAW `absolute right-0 w-56/w-60` PADA TOOLBAR YANG MEMBUNGKUS (`flex-wrap`)**:
+   - **Root Cause Bug**: Pada toolbar dengan `flex-wrap`, baris tombol aksi di Desktop (`>= 640px`) berada di sisi kanan sehingga `absolute right-0` aman terbuka ke kiri. Namun di HP Seluler (`< 640px`), baris aksi turun ke baris ke-2 di sisi **KIRI** layar (`x ~ 16px`), sehingga `absolute right-0 w-60` **terpotong keluar dari tepi kiri layar HP** (teks terpotong seperti `ah Resi`, `DealPOS Massal`).
+   - **Standar Wajib (`src/components/common/ResponsiveMenuPopover.tsx`)**:
+     - Semua menu utilitas (`⋯` / `MoreHorizontal`), dropdown aksi sekunder, atau pemilih tampilan (seperti di `RekapToolbar`, `ShopeeTab`, `TikTokTab`, `OnlineMarketplaceTab`, `IGLiveTab`, `JneRekapView`, `AgendaView`) **WAJIB** menggunakan komponen portal `<ResponsiveMenuPopover>`.
+     - **Mobile (`< 640px`)**: Otomatis merender **Native Slide-Up Bottom Sheet** (`rounded-t-3xl`, drag handle, judul + tombol tutup, target sentuh `min-h-[46px]`, `pb-[calc(1rem+env(safe-area-inset-bottom))]`) melalui `createPortal(..., document.body)` — 100% kebal terpotong layar dan tidak terpengaruh `overflow-hidden`/`overflow-x-clip` parent.
+     - **Desktop (`>= 640px`)**: Mengukur `triggerRef.current.getBoundingClientRect()` via `useLayoutEffect`, membatasi posisi horizontal (`clamp`) minimal `12px` dari tepi kiri & kanan viewport, serta auto-flip ke atas jika ruang bawah tidak mencukupi.
+     - **Anti-Konflik Click-Outside**: Saat memigrasikan menu ke `<ResponsiveMenuPopover>`, hapus listener `document.addEventListener('mousedown', ...)` lama pada container parent agar klik tombol di dalam portal tidak dianggap klik di luar.
+2. **Penyeimbangan Baris Aksi Mobile (`w-full sm:w-auto justify-between sm:justify-end`)**:
+   - Di mobile (`< 640px`), jangan biarkan tombol aksi utama & switcher `[Tabel | Kartu]` mengumpul di kiri dan menyisakan ruang kosong di kanan. Gunakan `w-full sm:w-auto flex items-center justify-between sm:justify-end gap-1.5` agar tombol aksi di kiri dan switcher tampilan `[Tabel | Kartu]` menempel rapi di tepi kanan.
+   - Sembunyikan subjudul instruksional panjang 2–3 baris atau petunjuk shortcut keyboard (`Ctrl+V`) pada mobile (`hidden sm:flex` / `hidden sm:block`) agar daftar pesanan langsung tampil di atas lipatan layar (*above the fold*).
+3. **Filter Sekunder Mobile Wajib Slide-Up Bottom Sheet**:
+   - Modul dengan lebih dari 4 dropdown filter (seperti `RekapToolbar` Manual Shipment) WAJIB merender panel filter inline khusus Desktop (`hidden sm:block`) dan **Slide-Up Bottom Sheet** khusus Mobile (`sm:hidden fixed inset-0`, portal ke `document.body`) lengkap dengan tombol sticky `Reset` & `Tampilkan N Pesanan`.
+4. **Anti-Potong Label Sub-Tab & Bottom Navigation Mobile**:
+   - Untuk 3 sub-tab sejajar (seperti `ManualShipmentTab`), gunakan `grid grid-cols-3 sm:inline-flex` dengan label ringkas di mobile (`Form`, `Alterasi`, `Rekap`) dan label penuh di desktop (`sm:inline`) agar ketiga tab terlihat utuh tanpa terpotong `Rek...`.
+   - Pada Mobile Bottom Navigation (`Sidebar.tsx`), pastikan `shortLabel` setiap item maksimal 1 kata ringkas (`<= 9` karakter, mis. `'Loading'` bukan `'Loading Dock'`) agar tidak terpotong elipsis `Loading Do...`.
+
+

@@ -7,6 +7,7 @@
 ## Ringkasan Arsitektur Inti
 
 - **Frontend**: React 19 + TypeScript + Vite + Tailwind CSS v4 + PWA (`vite-plugin-pwa` Zero-Reload Background Update).
+- **UI/UX Desktop vs Mobile Native**: Guardrail `.agents/skills/wms-responsive-desktop-mobile/SKILL.md`. Menu utilitas/overflow lintas modul wajib memakai portal **`src/components/common/ResponsiveMenuPopover.tsx`** (Native Slide-Up Bottom Sheet di `< 640px`, viewport-clamped popover di `>= 640px`; dilarang raw `absolute right-0` di toolbar `flex-wrap`), filter sekunder mobile via Slide-Up Bottom Sheet, dan desktop-only Multi-Tab Keep-Alive (`>= 1024px`).
 - **Database Utama**: Supabase PostgreSQL (`src/services/supabase.ts` + SWR cache + **Watermark Gate ~150B** via `fetchSupabaseWatermark` + IndexedDB `src/services/localDb.ts` untuk 29.000+ Master Produk & `pengecekan_sj` delta sync agar PostgREST egress minimal; lihat `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`).
 - **Penyimpanan Foto & Email/Sheet**: Google Apps Script (`gas/`) -> Google Drive + Google Sheets + `MailApp`.
 - **Server Proxy AI & Push**: `api/ai.js` (`@google/genai` server-side `gemini-3.1-flash-lite` & `gemini-4-hydrogen`, SSE streaming) dan `server.ts`.

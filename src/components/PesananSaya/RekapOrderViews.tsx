@@ -1349,7 +1349,11 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                 <>
                                   <div className="min-w-0 max-w-full">
                                     <span
-                                      title={`Rak ${lokasiLabel}${typeof whQty === 'number' ? ` (Stok ${whQty})` : ''}`}
+                                      title={
+                                        !lokasiLabel || lokasiLabel === '-' || lokasiLabel.toLowerCase().includes('belum ada rak')
+                                          ? `Belum Ada Rak${typeof whQty === 'number' ? ` (Stok ${whQty})` : ''}`
+                                          : `Rak ${lokasiLabel}${typeof whQty === 'number' ? ` (Stok ${whQty})` : ''}`
+                                      }
                                       className={`inline-flex max-w-full min-w-0 items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
                                         whQty === 0
                                           ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
@@ -1358,7 +1362,9 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                     >
                                       <MapPin className="w-2.5 h-2.5 shrink-0" />
                                       <span className="truncate min-w-0">
-                                        Rak {lokasiLabel}
+                                        {!lokasiLabel || lokasiLabel === '-' || lokasiLabel.toLowerCase().includes('belum ada rak')
+                                          ? 'Belum Ada Rak'
+                                          : `Rak ${lokasiLabel}`}
                                         {typeof whQty === 'number' ? ` [${whQty}]` : ''}
                                       </span>
                                     </span>
@@ -1486,12 +1492,14 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
               <div className="px-3.5 py-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   {canAction && (
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => onToggleSelectOrder(key)}
-                      className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
-                    />
+                    <label className="p-1.5 -m-1.5 flex items-center justify-center cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => onToggleSelectOrder(key)}
+                        className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                      />
+                    </label>
                   )}
                   {seqNo && (
                     <span
@@ -1644,9 +1652,19 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                 <span>GUDANG/MKT</span>
                               </span>
                               {showLokasiColumn && order.status !== 'batal' && !isOrderSelesai(order) && (
-                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold border bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
+                                <span
+                                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold border ${
+                                    whQty === 0
+                                      ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                                      : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
+                                  }`}
+                                >
                                   <MapPin className="w-2.5 h-2.5 shrink-0" />
-                                  <span>Rak {lokasiLabel}</span>
+                                  <span>
+                                    {!lokasiLabel || lokasiLabel === '-' || lokasiLabel.toLowerCase().includes('belum ada rak')
+                                      ? 'Belum Ada Rak'
+                                      : `Rak ${lokasiLabel}`}
+                                  </span>
                                   {typeof whQty === 'number' ? ` [${whQty}]` : ''}
                                 </span>
                               )}
