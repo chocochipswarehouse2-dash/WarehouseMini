@@ -7,7 +7,7 @@ import {
 } from '../../../services/onlineFulfilmentService';
 
 interface OnlineReprintBatchModalProps {
-  mode: 'checklist' | 'picking_sj';
+  mode: 'checklist' | 'picking_sj' | 'label_a6';
   orders: OnlineOrder[];
   onClose: () => void;
   onConfirmPrint: (selectedOrders: OnlineOrder[]) => void;
@@ -152,7 +152,11 @@ export const OnlineReprintBatchModal: React.FC<OnlineReprintBatchModalProps> = (
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
-                {mode === 'checklist' ? 'Pilih Batch — Cetak Ulang Lembar Ceklis' : 'Pilih Batch — Cetak Ulang SJ Picking'}
+                {mode === 'checklist'
+                  ? 'Pilih Batch — Cetak Ulang Lembar Ceklis'
+                  : mode === 'label_a6'
+                    ? 'Pilih Batch — Cetak Label Paket A6'
+                    : 'Pilih Batch — Cetak Ulang SJ Picking'}
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                 Bisa memilih 1 atau beberapa batch sekaligus berdasarkan tanggal proses.
@@ -290,7 +294,9 @@ export const OnlineReprintBatchModal: React.FC<OnlineReprintBatchModalProps> = (
             <Printer className="w-3.5 h-3.5" />
             {mode === 'checklist'
               ? `Cetak Ceklis (${selectedBatchCount} Batch · ${selectedOrders.length} Pesanan)`
-              : `Cetak SJ Picking (${selectedBatchCount} Batch · ${selectedOrders.length} Pesanan)`}
+              : mode === 'label_a6'
+                ? `Cetak Label A6 (${selectedBatchCount} Batch · ${selectedOrders.length} Paket)`
+                : `Cetak SJ Picking (${selectedBatchCount} Batch · ${selectedOrders.length} Pesanan)`}
           </button>
         </div>
       </div>

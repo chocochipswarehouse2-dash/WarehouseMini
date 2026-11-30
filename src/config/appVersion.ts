@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.47.0",
-  "versionCode": 670,
+  "version": "v2.48.0",
+  "versionCode": 680,
   "buildDate": "30 November 2026",
-  "buildHash": "wms-261130-v670-0310",
-  "releaseTitle": "WMS v2.47.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261130-v680-0544",
+  "releaseTitle": "WMS v2.48.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
     "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",
@@ -29,6 +29,19 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.47.0",
+    "versionCode": 670,
+    "buildDate": "30 November 2026",
+    "buildHash": "wms-261130-v670-0310",
+    "releaseTitle": "WMS v2.47.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
+      "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",
+      "Pesan kiriman sendiri maupun notifikasi sistem keluar (konfirmasi pesanan, update resi, jadwal kirim, reminder) tidak lagi dihitung belum dibaca atau memunculkan bubble chat"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.46.6",
     "versionCode": 666,
@@ -113,19 +126,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "29 November 2026",
     "buildHash": "wms-261129-v660-1410",
     "releaseTitle": "WMS v2.46.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
-      "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",
-      "Pesan kiriman sendiri maupun notifikasi sistem keluar (konfirmasi pesanan, update resi, jadwal kirim, reminder) tidak lagi dihitung belum dibaca atau memunculkan bubble chat"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.45.2",
-    "versionCode": 652,
-    "buildDate": "29 November 2026",
-    "buildHash": "wms-261129-v652-1344",
-    "releaseTitle": "WMS v2.45.2 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
       "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",

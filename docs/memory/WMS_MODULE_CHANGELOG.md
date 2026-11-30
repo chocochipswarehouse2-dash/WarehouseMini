@@ -4,6 +4,19 @@
 
 ---
 
+## v2.48.0 — 30 November 2026
+**Modul**: Pesanan Saya — Cetak Label Pengiriman Paket Thermal A6 Semua Marketplace (`OnlineLabelA6PrintArea.tsx`, `OnlineReprintBatchModal.tsx`, `OnlineProcessBatchModal.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `src/index.css`, `.agents/skills/wms-print-receipt-documents/SKILL.md`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Modul Cetak Label Pengiriman Paket Thermal A6 (`100mm x 150mm`) untuk Semua Marketplace**:
+  - Membangun komponen terpadu `OnlineLabelA6PrintArea.tsx` (`#online-label-a6-print-area`) dengan `@page { size: 100mm 150mm; margin: 0mm; }` dan struktur 4 zona standar WMS (logo + `#daily_seq_no` + badge sumber `SHOPEE`/`TIKTOK`/`TOKOPEDIA`/`WEBSITE`/`WOOCOMMERCE` + ekspedisi; data Penerima, Pengirim, & QR Code lokal `QRCode.toDataURL(tracking_no || order_no)`; banner dokumentasi unboxing; serta tabel item resolusi Master Produk `lookupProductBySku` lengkap dengan tag `[HADIAH]` / `[KEMASAN]` & total pcs).
+  - Mengintegrasikan tombol cetak Label A6 ke **Shopee** (`ShopeeTab.tsx`), **TikTok & Tokopedia** (`TikTokTab.tsx`), serta **Website & WooCommerce** (`OnlineMarketplaceTab.tsx`) dari seluruh titik kerja:
+    - Tab **`Siap Diproses`** (`Label A6 (N)` sesuai pesanan terpilih/tersaring),
+    - Tab **`Sedang Diproses`** & **`Menunggu Pickup/Drop`** (`Cetak Label A6` per pilihan batch via `OnlineReprintBatchModal` mode `'label_a6'` + `Label A6 (N)` dari checkbox pesanan),
+    - Step 1 **`OnlineProcessBatchModal`** (tombol outline `Label A6` sebelum/bersamaan pembuatan Tugas Picking),
+    - **Menu Utilitas** (`Cetak Label A6 (Pilih Batch)` & `Cetak Label A6 (Dipilih / Tab Ini)`),
+    - **Modal Detail Pesanan** (tombol `Label A6`) dan **Action Sheet Mobile** (`Cetak Label Paket A6 (100×150mm)`).
+
+---
+
 ## v2.47.0 — 29 November 2026
 **Modul**: Cetak Dokumen Picking A4, Tugas Picking, Pesanan Saya & Webhook WA 24/7 (`gas/fonnte_handler.js`, `src/services/pickingSync.ts`, `src/services/supabase.ts`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`, `ManualShipmentTab.tsx`, `DistribusiPickingModal.tsx`, `FulfillmentRefillModal.tsx`, `PeminjamanView.tsx`, `PickingTasksView.tsx`, `ReturBarangTab.tsx`, `.agents/skills/wms-print-receipt-documents/SKILL.md`, `.agents/skills/wms-picking-completion-sync-guardrails/SKILL.md`)
 - **Standarisasi Universal QR Code `#OUT [invoice_picking]` (Standar Shopee) di Seluruh SJ Picking A4**:

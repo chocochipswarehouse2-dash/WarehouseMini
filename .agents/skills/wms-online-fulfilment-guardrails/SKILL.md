@@ -1,11 +1,11 @@
 ---
 name: wms-online-fulfilment-guardrails
-description: Guardrails, Dual-Client Supabase B architecture, 10-tab lifecycle, 11-column desktop table invariants, and regression checklist for Modul Fulfilment Pesanan Online (Jalur C) across onlineFulfilmentService.ts, ShopeeTab.tsx, OnlineProcessBatchModal.tsx, OnlineImportPreviewModal.tsx, OnlineHandoverScanModal.tsx, and OnlineReprintBatchModal.tsx. Activate whenever touching online marketplace orders or fulfilment.
+description: Guardrails, Dual-Client Supabase B architecture, 10-tab lifecycle, 11-column desktop table invariants, Format 4 Thermal A6 shipping labels, and regression checklist for Modul Fulfilment Pesanan Online (Jalur C) across onlineFulfilmentService.ts, ShopeeTab.tsx, TikTokTab.tsx, OnlineMarketplaceTab.tsx, OnlineProcessBatchModal.tsx, OnlineImportPreviewModal.tsx, OnlineHandoverScanModal.tsx, OnlineReprintBatchModal.tsx, and OnlineLabelA6PrintArea.tsx. Activate whenever touching online marketplace orders or fulfilment.
 ---
 
 # WMS Online Fulfilment Guardrails (Jalur C)
 
-Panduan wajib untuk **SEMUA agen coding** yang menyentuh modul Fulfilment Pesanan Online (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/*`, `tools/sql/fulfilment_online_jalur_c.sql`).
+Panduan wajib untuk **SEMUA agen coding** yang menyentuh modul Fulfilment Pesanan Online (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/*`, `tools/sql/fulfilment_online_jalur_c.sql`).
 
 ---
 
@@ -52,9 +52,10 @@ Panduan wajib untuk **SEMUA agen coding** yang menyentuh modul Fulfilment Pesana
 
 1. **Selalu Buat Tugas Picking di App (`OnlineProcessBatchModal.tsx` & `commitOnlineBatchPicking`)**:
    - Apa pun channel yang dipilih Admin (**App Tugas Picking**, **Grup WA**, atau **Print SJ Picking A4**), sistem **WAJIB tetap memanggil `createPickingSuratJalanSupabase`** sehingga setiap blok memiliki `invoice_picking` resmi, QR Code `#OUT [invoice_picking]`, dan status live `Picked` / `Sedang Dipick` / `Menunggu Pick` / `Kurang X`.
-2. **Pengaman Lembar Ceklis & Modal Cetak Ulang Multi-Batch (`OnlineReprintBatchModal.tsx`)**:
+2. **Pengaman Lembar Ceklis, Modal Cetak Ulang Multi-Batch & Cetak Label Paket Thermal A6 (`OnlineReprintBatchModal.tsx`, `OnlineLabelA6PrintArea.tsx`)**:
    - Jika admin memproses batch sebelum mencetak Lembar Ceklis A4, tampilkan peringatan konfirmasi di modal.
-   - Di tab `Sedang Diproses` & `Menunggu Pickup/Drop`, tombol **`Cetak Ulang Ceklis`** dan **`Cetak Ulang SJ Picking`** membuka `OnlineReprintBatchModal` dengan filter tanggal (`Hari Ini`, `Kemarin`, `Semua Tanggal`, atau tanggal spesifik) + **multi-select checkboxes** batch (`SHP-...`) supaya admin dapat mencetak ulang 1 batch atau beberapa batch sekaligus.
+   - Di tab `Sedang Diproses` & `Menunggu Pickup/Drop`, tombol **`Cetak Ulang Ceklis`**, **`Cetak Ulang SJ Picking`**, dan **`Cetak Label A6`** membuka `OnlineReprintBatchModal` (`mode = 'checklist' | 'picking_sj' | 'label_a6'`) dengan filter tanggal (`Hari Ini`, `Kemarin`, `Semua Tanggal`, atau tanggal spesifik) + **multi-select checkboxes** batch (`SHP-...` / `TTK-...` / `WEB-...` / `WOO-...`) supaya admin dapat mencetak ulang 1 batch atau beberapa batch sekaligus.
+   - **Modul Cetak Label Pengiriman Paket Thermal A6 (`100mm x 150mm`, `OnlineLabelA6PrintArea.tsx`, `#online-label-a6-print-area`)**: tersedia seragam di seluruh marketplace aktif (**Shopee**, **TikTok & Tokopedia**, **Website**, dan **WooCommerce**) melalui bar `Siap Diproses` (`Label A6 (N)`), bar `Sedang Diproses` & `Menunggu Pickup/Drop` (`Cetak Label A6` per batch + `Label A6 (N)` tercentang), Step 1 `OnlineProcessBatchModal`, Menu Utilitas, Footer Modal Detail Pesanan (`Label A6`), dan Action Sheet Mobile (`Cetak Label Paket A6 (100×150mm)`), memakai QR lokal `QRCode.toDataURL(tracking_no || order_no)` + lookup SKU Master Produk.
 3. **Scan Serah Terima Kurir (Opsi A — Hibrid Sebelum Modul Packing CCTV + Pintasan Dashboard)**:
    - Operator scan barcode No. Resi / No. Pesanan di `OnlineHandoverScanModal` (menolak `hold`, `cancelled`, `returned`, `pending`, `handed_over`, duplikat) → pindah ke `ready_pickup` + cetak **Surat Jalan / Tanda Terima Paket Kurir A4**.
    - Pintasan **`Scan Serah Terima Kurir`** juga tersedia di **Dashboard -> Alat Bantu Kerja (`DashboardWorkToolsGrid.tsx`)** dan otomatis membuka `PesananSayaView` -> `ShopeeTab` -> tab `Sedang Diproses` -> membuka `OnlineHandoverScanModal`.

@@ -79,6 +79,7 @@ import { OnlineImportHistoryModal } from './OnlineFulfilment/OnlineImportHistory
 import { OnlineProcessBatchModal } from './OnlineFulfilment/OnlineProcessBatchModal';
 import { OnlineHandoverScanModal } from './OnlineFulfilment/OnlineHandoverScanModal';
 import { OnlineReprintBatchModal } from './OnlineFulfilment/OnlineReprintBatchModal';
+import { OnlineLabelA6PrintArea } from './OnlineFulfilment/OnlineLabelA6PrintArea';
 
 interface ShopeeTabProps {
   session?: UserSession | null;
@@ -112,6 +113,7 @@ type PrintPayload =
   | { type: 'checklist'; orders: PlannedOrderWithSeq[]; seqDate: string }
   | { type: 'picking_sj'; blocks: PlannedCourierBlock[]; invoiceMap?: Map<string, string> }
   | { type: 'handover_sj'; orders: OnlineOrder[]; handoverNo: string; handoverAt: string; actor: string }
+  | { type: 'label_a6'; orders: OnlineOrder[] }
   | { type: 'summary'; orders: OnlineOrder[] }
   | null;
 
@@ -430,7 +432,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   const [showSetupModal, setShowSetupModal] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [processModalOrders, setProcessModalOrders] = useState<OnlineOrder[] | null>(null);
-  const [reprintModalMode, setReprintModalMode] = useState<'checklist' | 'picking_sj' | null>(null);
+  const [reprintModalMode, setReprintModalMode] = useState<'checklist' | 'picking_sj' | 'label_a6' | null>(null);
   const [showHandoverModal, setShowHandoverModal] = useState(false);
   const [detailOrder, setDetailOrder] = useState<OnlineOrder | null>(null);
   const [actionOrder, setActionOrder] = useState<OnlineOrder | null>(null);
@@ -943,6 +945,24 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
         })
       );
       setPrintQrMap(nextQrMap);
+    } else if (payload?.type === 'label_a6') {
+      const nextQrMap: Record<string, string> = {};
+      await Promise.all(
+        payload.orders.map(async (ord) => {
+          const code = ord.tracking_no || ord.order_no;
+          if (!code) return;
+          try {
+            const url = await QRCode.toDataURL(code, {
+              margin: 1,
+              width: 120,
+              errorCorrectionLevel: 'M',
+            });
+            if (ord.id) nextQrMap[ord.id] = url;
+            if (ord.order_no) nextQrMap[ord.order_no] = url;
+          } catch {}
+        })
+      );
+      setPrintQrMap(nextQrMap);
     } else {
       setPrintQrMap({});
     }
@@ -1170,6 +1190,17 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
       });
     }
     triggerPrint({ type: 'picking_sj', blocks, invoiceMap: invMap });
+  };
+
+  const handlePrintLabelA6Orders = (targetOrders: OnlineOrder[]) => {
+    if (!targetOrders || targetOrders.length === 0) {
+      onShowToast('Tidak ada pesanan untuk dicetak Label A6', 'warning');
+      return;
+    }
+    const sorted = [...targetOrders].sort(
+      (a, b) => (a.daily_seq_no || 999999) - (b.daily_seq_no || 999999)
+    );
+    triggerPrint({ type: 'label_a6', orders: sorted });
   };
 
   const renderItemRows = (order: OnlineOrder, hideLokasi = false) => {
@@ -1520,8 +1551,35 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                         >
                           <Printer className="w-3.5 h-3.5" /> Cetak Ulang SJ Picking A4
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsUtilityMenuOpen(false);
+                            setReprintModalMode('label_a6');
+                          }}
+                          className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                        >
+                          <Tag className="w-3.5 h-3.5" /> Cetak Label A6 (Pilih Batch)
+                        </button>
                       </>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUtilityMenuOpen(false);
+                        const targets =
+                          selectedIds.size > 0
+                            ? filteredOrders.filter((o) => selectedIds.has(o.id))
+                            : filteredOrders;
+                        handlePrintLabelA6Orders(targets);
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                    >
+                      <Tag className="w-3.5 h-3.5" />{' '}
+                      {selectedIds.size > 0
+                        ? `Cetak Label A6 (${selectedIds.size} Dipilih)`
+                        : 'Cetak Label A6 (Tab Ini)'}
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -1898,19 +1956,37 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={handleOpenProcessModal}
-              className="py-1.5 px-3.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs flex items-center gap-1.5"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>
-                {selectedIds.size > 0
-                  ? `Cetak Ceklis & Kirim Picking (${selectedIds.size})`
-                  : `Proses Semua, Ceklis & Kirim Picking (${filteredOrders.length})`}
-              </span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  handlePrintLabelA6Orders(
+                    selectedIds.size > 0
+                      ? filteredOrders.filter((o) => selectedIds.has(o.id))
+                      : filteredOrders
+                  )
+                }
+                className="py-1.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
+              >
+                <Tag className="w-3.5 h-3.5" />
+                <span>
+                  Label A6 ({selectedIds.size > 0 ? selectedIds.size : filteredOrders.length})
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenProcessModal}
+                className="py-1.5 px-3.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs flex items-center gap-1.5"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>
+                  {selectedIds.size > 0
+                    ? `Cetak Ceklis & Kirim Picking (${selectedIds.size})`
+                    : `Proses Semua, Ceklis & Kirim Picking (${filteredOrders.length})`}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1962,17 +2038,37 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                     <Printer className="w-3.5 h-3.5" />
                     Cetak Ulang SJ Picking
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setReprintModalMode('label_a6')}
+                    className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 font-semibold flex items-center gap-1"
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    Cetak Label A6
+                  </button>
                 </>
               )}
 
               {selectedIds.size > 0 && (
-                <button
-                  type="button"
-                  onClick={() => handleOpenPendingModal(filteredOrders.filter((o) => selectedIds.has(o.id)))}
-                  className="py-1.5 px-2.5 rounded-lg border border-orange-300 bg-orange-50 hover:bg-orange-100 text-orange-800 dark:border-orange-800 dark:bg-orange-950/60 dark:text-orange-200 font-bold"
-                >
-                  Pindahkan ke Pending ({selectedIds.size})
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handlePrintLabelA6Orders(filteredOrders.filter((o) => selectedIds.has(o.id)))
+                    }
+                    className="py-1.5 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1"
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    Label A6 ({selectedIds.size})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenPendingModal(filteredOrders.filter((o) => selectedIds.has(o.id)))}
+                    className="py-1.5 px-2.5 rounded-lg border border-orange-300 bg-orange-50 hover:bg-orange-100 text-orange-800 dark:border-orange-800 dark:bg-orange-950/60 dark:text-orange-200 font-bold"
+                  >
+                    Pindahkan ke Pending ({selectedIds.size})
+                  </button>
+                </>
               )}
 
               {activeTab === 'sedang_diproses' && (
@@ -2807,6 +2903,9 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
           onPrintChecklist={(plannedOrders, seqDate) =>
             triggerPrint({ type: 'checklist', orders: plannedOrders, seqDate })
           }
+          onPrintLabelA6={(plannedOrders) =>
+            handlePrintLabelA6Orders(plannedOrders.map((p) => p.order))
+          }
           onPrintPickingSj={(blocks, _sMap, invoiceMap) =>
             triggerPrint({ type: 'picking_sj', blocks, invoiceMap })
           }
@@ -2848,7 +2947,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
         />
       )}
 
-      {/* Modal Cetak Ulang Ceklis / SJ Picking (Multi-Batch + Filter Tanggal) */}
+      {/* Modal Cetak Ulang Ceklis / SJ Picking / Label A6 (Multi-Batch + Filter Tanggal) */}
       {reprintModalMode && (
         <OnlineReprintBatchModal
           mode={reprintModalMode}
@@ -2858,6 +2957,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             const mode = reprintModalMode;
             setReprintModalMode(null);
             if (mode === 'checklist') handleReprintChecklistFromProcessing(selectedOrders);
+            else if (mode === 'label_a6') handlePrintLabelA6Orders(selectedOrders);
             else handleReprintPickingFromProcessing(selectedOrders);
           }}
         />
@@ -3127,8 +3227,15 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
               </div>
             </div>
 
-            <div className="px-4 sm:px-6 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3">
+            <div className="px-4 sm:px-6 py-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3">
               {renderPrimaryCta(detailOrder, false)}
+              <button
+                type="button"
+                onClick={() => handlePrintLabelA6Orders([detailOrder])}
+                className="h-10 sm:h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0 flex items-center gap-1"
+              >
+                <Tag className="w-3.5 h-3.5" /> Label A6
+              </button>
               <button
                 type="button"
                 onClick={() => copyText(detailOrder.order_no, 'No. Pesanan')}
@@ -3175,6 +3282,21 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             </div>
 
             <div className="p-3 space-y-2 text-xs max-h-[70vh] overflow-y-auto pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = actionOrder;
+                  setActionOrder(null);
+                  handlePrintLabelA6Orders([target]);
+                }}
+                className="w-full text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[48px]"
+              >
+                <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  Cetak Label Paket A6 (100×150mm)
+                </div>
+                <div className="text-[11px] text-slate-500">Cetak stiker label pengiriman untuk pesanan ini.</div>
+              </button>
               {actionOrder.wms_status === 'new' && (
                 <button
                   type="button"
@@ -3793,6 +3915,14 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             </tbody>
           </table>
         </div>
+      )}
+      {printPayload?.type === 'label_a6' && (
+        <OnlineLabelA6PrintArea
+          orders={printPayload.orders}
+          qrMap={printQrMap}
+          productCatalog={productCatalog}
+          onClose={() => setPrintPayload(null)}
+        />
       )}
     </div>
   );

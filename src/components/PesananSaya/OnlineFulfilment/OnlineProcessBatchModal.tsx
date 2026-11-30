@@ -14,6 +14,7 @@ import {
   Loader2,
   ArrowRight,
   MapPin,
+  Tag,
 } from 'lucide-react';
 import {
   OnlineOrder,
@@ -41,6 +42,7 @@ interface OnlineProcessBatchModalProps {
   marketplace?: OnlineMarketplace;
   onClose: () => void;
   onPrintChecklist: (plannedOrders: PlannedOrderWithSeq[], seqDate: string) => void;
+  onPrintLabelA6?: (plannedOrders: PlannedOrderWithSeq[]) => void;
   onPrintPickingSj: (
     blocks: PlannedCourierBlock[],
     stockMap: Map<string, SkuAvailabilityInfo>,
@@ -83,6 +85,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
   marketplace = 'shopee',
   onClose,
   onPrintChecklist,
+  onPrintLabelA6,
   onPrintPickingSj,
   onCompleted,
   onShowToast,
@@ -300,18 +303,30 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
                 Berisi No. Urut #{planned.seqStart}–#{planned.seqEnd}, No. Pesanan, semua barang, hadiah, & kemasan untuk diceklis admin.
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setChecklistPrinted(true);
-                setShowChecklistWarning(false);
-                onPrintChecklist(planned.plannedOrders, seqDate);
-              }}
-              className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 shrink-0"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              Cetak Lembar Ceklis A4
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onPrintLabelA6 && (
+                <button
+                  type="button"
+                  onClick={() => onPrintLabelA6(planned.plannedOrders)}
+                  className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 shrink-0"
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                  Label A6
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setChecklistPrinted(true);
+                  setShowChecklistWarning(false);
+                  onPrintChecklist(planned.plannedOrders, seqDate);
+                }}
+                className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 shrink-0"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Cetak Lembar Ceklis A4
+              </button>
+            </div>
           </div>
 
           {/* Tahap 2: Pilih Metode Kirim Tugas Picking */}

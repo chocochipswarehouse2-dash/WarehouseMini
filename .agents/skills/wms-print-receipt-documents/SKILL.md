@@ -5,7 +5,7 @@ description: Unified operational document, print layout, thermal receipt, and Wh
 
 # WMS Operational Documents, Print & Picking WA Unified Standard
 
-All 5 operational outputs in WMS Inventory (**Picking List / SJ Cetak A4**, **Picking List WA Grup**, **Picking List Tugas Picking**, **Label Pengiriman Paket A6**, and **Cetak Ukuran Struk Kasir 58mm/80mm**) MUST follow a single unified data-enrichment, sorting, and visual layout standard across all modules (`ManualShipmentTab`, `AlterationRepairTab`, `ReturBarangTab`, `IGLiveTab`, `SuratJalanPeminjamanView`, and `PickingTasksView`).
+All 5 operational outputs in WMS Inventory (**Picking List / SJ Cetak A4**, **Picking List WA Grup**, **Picking List Tugas Picking**, **Label Pengiriman Paket A6**, and **Cetak Ukuran Struk Kasir 58mm/80mm**) MUST follow a single unified data-enrichment, sorting, and visual layout standard across all modules (`ManualShipmentTab`, `AlterationRepairTab`, `ReturBarangTab`, `IGLiveTab`, `ShopeeTab`, `TikTokTab`, `OnlineMarketplaceTab`, `SuratJalanPeminjamanView`, and `PickingTasksView`).
 
 ---
 
@@ -13,10 +13,10 @@ All 5 operational outputs in WMS Inventory (**Picking List / SJ Cetak A4**, **Pi
 
 | No | Format Name | Media / Dimensions | Primary Modules | Core Purpose |
 | :---: | :--- | :--- | :--- | :--- |
-| **1** | **Picking List / SJ Cetak A4** | `A4 Portrait` (`210mm x 297mm`, margin `4mm 6mm`) | Manual Shipment, Retur Barang (`RTR-`), IG Live, SPS, Tugas Picking | Physical multi-order or single-SJ rack checklist for warehouse pickers & QC |
+| **1** | **Picking List / SJ Cetak A4** | `A4 Portrait` (`210mm x 297mm`, margin `4mm 6mm`) | Manual Shipment, Retur Barang (`RTR-`), IG Live, SPS, Tugas Picking, Marketplace | Physical multi-order or single-SJ rack checklist for warehouse pickers & QC |
 | **2** | **Picking List WA Grup** | WhatsApp Monospace + Tree Format via Fonnte API | Manual Shipment, Retur Barang, SPS (`generatePeminjamanGroupMessage`), Refill (`generateRefillPickingGroupMessage`) | Instant mobile picking broadcast to Warehouse WhatsApp Group |
 | **3** | **Picking List Tugas Picking** | Interactive Web / Scanner View + Print (`PickingTasksView.tsx`) | Refill Store, SPS Peminjaman, Shopee / Marketplace Queue | Real-time queue synced with `#OUT [invoice_picking]` WA/Scanner mutations |
-| **4** | **Label Pengiriman Paket A6** | `100mm x 150mm` (`h-[148mm] max-h-[148mm]`) Thermal Sticker | Manual Shipment, Retur Barang (`RTR-`), IG Live | Outer parcel shipping sticker with QR, Courier, Recipient/Sender, and Item Table |
+| **4** | **Label Pengiriman Paket A6** | `100mm x 150mm` (`h-[148mm] max-h-[148mm]`) Thermal Sticker | Manual Shipment, Retur Barang (`RTR-`), IG Live, **Semua Marketplace (`ShopeeTab`, `TikTokTab`, `OnlineMarketplaceTab` -> Website & WooCommerce via `OnlineLabelA6PrintArea.tsx`)** | Outer parcel shipping sticker with local QR (`tracking_no \|\| order_no`), Courier, Source Badge, `#daily_seq_no`, Recipient/Sender, and Item Table |
 | **5** | **Cetak Ukuran Struk Kasir** | `58mm/60mm` (Mini POS 6cm) & `80mm` (Standard POS 8cm) Roll | `SuratJalanAlterReceiptModal`, `AlterationRepairReceiptModal`, Thermal Picking | Rangkap 2 physical handover receipt (Store $\leftrightarrow$ Warehouse / Penjahit) |
 
 ---
@@ -86,14 +86,15 @@ Before rendering any of the 5 formats, the data pipeline MUST enforce the exact 
 ### Format 4: Label Pengiriman Paket Thermal A6 (`100mm x 150mm`)
 - **Print Container**:
   - `@page { size: 100mm 150mm; margin: 0mm; }`
+  - Isolated print root: `#manual-shipment-print-area` / `#iglive-print-area` / `#online-label-a6-print-area` (`OnlineLabelA6PrintArea.tsx` untuk **Shopee**, **TikTok & Tokopedia**, **Website**, & **WooCommerce**).
   - Outer frame: `w-[100mm] h-[148mm] max-h-[148mm] border-[2px] border-black p-2.5 box-border bg-white text-black flex flex-col justify-between overflow-hidden`.
 - **4-Zone Vertical Architecture**:
-  1. **Zone 1 — Top Brand & Courier Bar**: `CHOCOCHIPS` logo (`h-[24px]`) on the left + bold uppercase `jasa_kirim` (`18px`) on the right, separated by `border-b-[2px] border-black`.
+  1. **Zone 1 — Top Brand, Source & Courier Bar**: `CHOCOCHIPS` logo (`/logo.svg`, `h-[24px]`) + `#daily_seq_no` + badge kanal sumber (`SHOPEE` / `TIKTOK` / `TOKOPEDIA` / `WEBSITE` / `WOOCOMMERCE`) di kiri + bold uppercase `jasa_kirim` (`courier_raw` / `courier_group`) di kanan, separated by `border-b-[2px] border-black`.
   2. **Zone 2 — Recipient, Sender & QR Split Box**:
-     - Left column (`flex-1 pr-2.5`): **Kepada / Penerima** (`18px` bold name, `14px` mono phone, `13px` address, `NOTE`) stacked above `border-t border-dashed border-black` **Dari / Pengirim** (`CHOCOCHIPS - [Store]`, PIC, Telp).
-     - Right column (`w-[110px] border-l-[1.5px] border-black`): Centered **QR Code** (`75x75px`) of `no_pesanan`, followed by `ID: [no_pesanan]` and `Ref: [no_transaksi_customer]`.
+     - Left column (`flex-1 pr-2.5`): **Kepada / Penerima** (`18px` bold name, `14px` mono phone, `13px` address, `NOTE`) stacked above `border-t border-dashed border-black` **Dari / Pengirim** (`CHOCOCHIPS`, PIC, Telp / Store).
+     - Right column (`w-[110px] border-l-[1.5px] border-black`): Centered **QR Code lokal** (`QRCode.toDataURL` dari `tracking_no || order_no` / `no_pesanan`, **dilarang** `api.qrserver.com`), diikuti `Resi` / `ID` (`font-mono`).
   3. **Zone 3 — Unboxing Warning Banner**: Full-width centered notice (`MOHON LAKUKAN DOKUMENTASI SAAT MEMBUKA PAKET`).
-  4. **Zone 4 — Compact Product Table**: Columns `No.`, `Nama Produk`, `Size`, `SKU`, `Qty`, and bottom `Total Item` row.
+  4. **Zone 4 — Compact Product Table**: Columns `No.`, `Nama Produk` (resolve via `lookupProductBySku` + tag `[HADIAH]` / `[KEMASAN]`), `Size`, `SKU`, `Qty`, dan baris bawah `Total Item` (mengecualikan item kemasan kecuali order hanya berisi kemasan).
 
 ### Format 5: Cetak Ukuran Struk Kasir Thermal (`58mm/60mm` & `80mm` Roll)
 - **Configurable Thermal Width & Font**:
