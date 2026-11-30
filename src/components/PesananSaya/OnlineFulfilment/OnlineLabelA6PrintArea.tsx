@@ -3,6 +3,7 @@ import { Printer, X } from 'lucide-react';
 import { ProductItem } from '../../../types';
 import {
   OnlineOrder,
+  OnlineMarketplace,
   COURIER_GROUP_LABELS,
 } from '../../../services/onlineFulfilmentService';
 import { lookupProductBySku } from '../../../utils/productLookup';
@@ -11,22 +12,41 @@ interface OnlineLabelA6PrintAreaProps {
   orders: OnlineOrder[];
   qrMap: Record<string, string>;
   productCatalog?: ProductItem[];
+  marketplace?: OnlineMarketplace;
   onClose?: () => void;
 }
 
-function getSourceDisplayLabel(order: OnlineOrder): string {
-  const src = String(order.order_source || order.marketplace || '').trim().toLowerCase();
-  if (src === 'tokopedia') return 'TOKOPEDIA';
-  if (src === 'tiktok' || src === 'tiktok_app') return 'TIKTOK';
-  if (src === 'website') return 'WEBSITE';
-  if (src === 'woocommerce') return 'WOOCOMMERCE';
+function getSourceDisplayLabel(order: OnlineOrder, fallbackMarketplace?: OnlineMarketplace): string {
+  const src = String(order.order_source || '').trim().toLowerCase();
+  const mp = String(order.marketplace || fallbackMarketplace || '').trim().toLowerCase();
+  if (src === 'tokopedia' || src.includes('tokopedia')) return 'TOKOPEDIA';
+  if (mp === 'tiktok' || src === 'tiktok' || src === 'tiktok_app' || src.includes('tiktok')) return 'TIKTOK';
+  if (mp === 'website' || src.includes('website')) return 'WEBSITE';
+  if (mp === 'woocommerce' || src.includes('woocommerce') || src.startsWith('woo')) return 'WOOCOMMERCE';
+  if (mp === 'shopee' || src.includes('shopee')) return 'SHOPEE';
+  if (mp) return mp.toUpperCase();
   return 'SHOPEE';
+}
+
+function formatLabelAddress(order: OnlineOrder): string {
+  const rawAddr = String(order.shipping_address || '').trim();
+  const parts: string[] = rawAddr ? [rawAddr] : [];
+  const lowerAddr = rawAddr.toLowerCase();
+  for (const extra of [order.city, order.province]) {
+    const clean = String(extra || '').trim();
+    if (!clean) continue;
+    if (lowerAddr.includes(clean.toLowerCase())) continue;
+    if (parts.some((p) => p.toLowerCase().includes(clean.toLowerCase()))) continue;
+    parts.push(clean);
+  }
+  return parts.join(', ');
 }
 
 export const OnlineLabelA6PrintArea: React.FC<OnlineLabelA6PrintAreaProps> = ({
   orders,
   qrMap,
   productCatalog = [],
+  marketplace,
   onClose,
 }) => {
   if (!orders || orders.length === 0) return null;
@@ -105,13 +125,10 @@ export const OnlineLabelA6PrintArea: React.FC<OnlineLabelA6PrintAreaProps> = ({
       <div id="online-label-a6-print-area" className="hidden print:block bg-white w-full text-black p-0 m-0">
         {orders.map((order, oIdx) => {
           const qrDataUrl = qrMap[order.id] || qrMap[order.order_no] || '';
-          const sourceLabel = getSourceDisplayLabel(order);
+          const sourceLabel = getSourceDisplayLabel(order, marketplace);
           const courierLabel =
             (order.courier_name || COURIER_GROUP_LABELS[order.courier_group] || 'PENGIRIMAN PAKET').toUpperCase();
-          const fullAddress = [order.shipping_address, order.city, order.province]
-            .map((v) => String(v || '').trim())
-            .filter(Boolean)
-            .join(', ');
+          const fullAddress = formatLabelAddress(order);
           const activeItems = (order.items || []).filter((it) => it.item_type !== 'packaging');
           const itemsForTable = order.items && order.items.length > 0 ? order.items : [];
           const totalQty =

@@ -4250,6 +4250,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
           orders={printPayload.orders}
           qrMap={printQrMap}
           productCatalog={productCatalog}
+          marketplace={marketplace}
           onClose={() => setPrintPayload(null)}
         />
       )}

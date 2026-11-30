@@ -1640,20 +1640,23 @@ export function parseWebsiteMatrix(
   }
 
   const headerCols = matrix[headerIdx].map((c) => String(c || '').trim().toLowerCase());
-  const findCol = (candidates: string[]) =>
-    headerCols.findIndex((h) => candidates.some((cand) => h === cand || h.includes(cand)));
+  const findCol = (candidates: string[], excludeTerms: string[] = []) =>
+    headerCols.findIndex((h) => {
+      if (excludeTerms.some((ex) => h.includes(ex))) return false;
+      return candidates.some((cand) => h === cand || h.includes(cand));
+    });
 
   const idxOrderId = findCol(['order id', 'no. pesanan', 'order_id']);
   const idxOrderDate = findCol(['order date', 'tanggal']);
   const idxShippingMethod = findCol(['shipping method', 'kurir', 'ekspedisi']);
   const idxResi = findCol(['resi', 'no resi', 'tracking']);
-  const idxCustomer = findCol(['customer', 'nama penerima', 'penerima']);
+  const idxCustomer = findCol(['customer', 'nama penerima', 'penerima'], ['note', 'catatan']);
   const idxPhone = findCol(['phone', 'no hp', 'telp']);
-  const idxItem = findCol(['item', 'nama produk', 'produk']);
+  const idxItem = findCol(['item', 'nama produk', 'produk'], ['item cancel']);
   const idxSku = findCol(['sku']);
   const idxQty = findCol(['quantity', 'qty']);
   const idxPrice = findCol(['price', 'harga']);
-  const idxDiscount = findCol(['discount', 'diskon']);
+  const idxDiscount = findCol(['discount', 'diskon'], ['cc discount']);
   const idxLoyalty = findCol(['loyalty points']);
   const idxCcDisc = findCol(['cc discount']);
   const idxShipCharge = findCol(['shipping charge', 'ongkir']);
@@ -1662,7 +1665,29 @@ export function parseWebsiteMatrix(
   const idxCreditStore = findCol(['credit store']);
   const idxItemCancel = findCol(['item cancel']);
   const idxTotal = findCol(['total']);
-  const idxCity = findCol(['city', 'kota']);
+  const idxAddress1 = findCol(
+    ['shipping address', 'alamat pengiriman', 'alamat lengkap', 'full address', 'street address', 'address 1', 'address1', 'address line 1', 'alamat', 'address'],
+    ['ip address', 'email address', 'billing address', 'address 2', 'address2']
+  );
+  const idxAddress2 = findCol(['address 2', 'address2', 'address line 2', 'alamat 2', 'detail alamat']);
+  const idxSubdistrict = findCol(['subdistrict', 'sub district', 'kelurahan', 'desa']);
+  const idxDistrict = findCol(['district', 'kecamatan'], ['subdistrict', 'sub district']);
+  const idxCity = findCol(['city', 'kota', 'kabupaten']);
+  const idxProvince = findCol(['province', 'provinsi', 'state']);
+  const idxPostcode = findCol(['postal code', 'postcode', 'kode pos', 'kodepos', 'zip code', 'zip']);
+  const idxNote = findCol(['buyer note', 'customer note', 'order note', 'catatan pembeli', 'catatan', 'note']);
+
+  const mergeAddressParts = (parts: Array<string | undefined>): string => {
+    const out: string[] = [];
+    for (const raw of parts) {
+      const clean = String(raw || '').trim();
+      if (!clean) continue;
+      const lower = clean.toLowerCase();
+      if (out.some((p) => p.toLowerCase() === lower || p.toLowerCase().includes(lower))) continue;
+      out.push(clean);
+    }
+    return out.join(', ');
+  };
 
   if (idxOrderId < 0 || (idxSku < 0 && idxItem < 0)) {
     throw new Error(
@@ -1763,12 +1788,29 @@ export function parseWebsiteMatrix(
     const rowCreditStore = parseIdrAmount(cell(r, idxCreditStore));
     const rowItemCancel = parseIdrAmount(cell(r, idxItemCancel));
     const rowTotal = parseIdrAmount(cell(r, idxTotal));
+    const rowAddress1 = cell(r, idxAddress1);
+    const rowAddress2 = cell(r, idxAddress2);
+    const rowSubdistrict = cell(r, idxSubdistrict);
+    const rowDistrict = cell(r, idxDistrict);
     const rowCity = cell(r, idxCity);
+    const rowProvince = cell(r, idxProvince);
+    const rowPostcode = cell(r, idxPostcode);
+    const rowNote = cell(r, idxNote);
+    const rowFullAddress = mergeAddressParts([
+      rowAddress1,
+      rowAddress2,
+      rowSubdistrict,
+      rowDistrict,
+      rowCity,
+      rowProvince,
+      rowPostcode,
+    ]);
     const hasTrailingOrderSummary =
       cell(r, idxTotal) !== '' ||
       cell(r, idxShipCharge) !== '' ||
       cell(r, idxDiscount) !== '' ||
-      rowCity !== '';
+      rowCity !== '' ||
+      rowFullAddress !== '';
 
     const skuPreorder = Boolean(skuClean && preorderSkuSet.has(skuClean));
     const existing = grouped.get(orderNo);
@@ -1820,10 +1862,10 @@ export function parseWebsiteMatrix(
         buyer_username: customerName,
         recipient_name: customerName,
         recipient_phone: phone,
-        shipping_address: rowCity,
+        shipping_address: rowFullAddress || rowCity,
         city: rowCity,
-        province: '',
-        buyer_note: '',
+        province: rowProvince,
+        buyer_note: rowNote,
         seller_note: '',
         items: [orderItem],
         is_preorder: skuPreorder,
@@ -1862,9 +1904,22 @@ export function parseWebsiteMatrix(
         }
       }
 
-      if (rowCity) {
-        existing.city = rowCity;
-        if (!existing.shipping_address) existing.shipping_address = rowCity;
+      if (rowCity) existing.city = rowCity;
+      if (rowProvince) existing.province = rowProvince;
+      if (rowNote && !existing.buyer_note) existing.buyer_note = rowNote;
+      if (rowFullAddress) {
+        existing.shipping_address = mergeAddressParts([
+          existing.shipping_address,
+          rowAddress1,
+          rowAddress2,
+          rowSubdistrict,
+          rowDistrict,
+          rowCity,
+          rowProvince,
+          rowPostcode,
+        ]);
+      } else if (rowCity && !existing.shipping_address) {
+        existing.shipping_address = rowCity;
       }
       if (rowItemCancel > 0 && rowTotal <= 0 && cell(r, idxTotal) !== '') {
         existing.normalized_status = 'batal';

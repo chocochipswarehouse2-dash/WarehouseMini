@@ -4,6 +4,23 @@
 
 ---
 
+## v2.48.2 — 30 November 2026
+**Modul**: Pesanan Saya — Alamat Multi-Kolom Website & Deduplikasi Alamat Label A6 (`src/services/onlineFulfilmentService.ts`, `OnlineLabelA6PrintArea.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Dukungan Penggabungan Kolom Alamat Lengkap Ekspor Website (`parseWebsiteMatrix`)**:
+  - Memperluas `parseWebsiteMatrix` agar membaca dan menggabungkan seluruh kolom alamat yang tersedia di file ekspor Website (`Address 1` / `Shipping Address` / `Alamat`, `Address 2`, `Subdistrict`/`Kelurahan`, `District`/`Kecamatan`, `City`/`Kota`, `Province`/`Provinsi`, `Postal Code`/`Kode Pos`, serta `Note`), sekaligus mengecualikan `IP Address` / `Email Address` agar tidak pernah terbaca sebagai alamat pengiriman.
+- **Deduplikasi Alamat Label A6 (`formatLabelAddress`)**:
+  - Memperbaiki render alamat di `OnlineLabelA6PrintArea.tsx` agar `city` dan `province` tidak digandakan ketika `shipping_address` sudah memuat kota/provinsi tersebut (seperti `Kab. Kubu Raya, Kab. Kubu Raya` pada Website atau `Kota Pontianak, Kalimantan Barat` ganda pada WooCommerce).
+
+---
+
+## v2.48.1 — 30 November 2026
+**Modul**: Pesanan Saya — Perbaikan Label Sumber Kanal di Label Paket A6 (`OnlineLabelA6PrintArea.tsx`, `OnlineMarketplaceTab.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `.agents/skills/wms-print-receipt-documents/SKILL.md`)
+- **Perbaikan Badge & Pengirim `WOOCOMMERCE` / `WEBSITE` yang Sempat Tercetak `SHOPEE`**:
+  - Memperbaiki fungsi `getSourceDisplayLabel` di `OnlineLabelA6PrintArea.tsx` yang sebelumnya hanya mencocokkan nilai persis `order.order_source === 'woocommerce'` / `'website'` sementara nilai asli di database adalah `'woocommerce_export'` / `'website_export'`, sehingga jatuh ke fallback `'SHOPEE'`.
+  - Memprioritaskan pengecekan `'tokopedia'`, lalu `order.marketplace` (ditambah prop fallback eksplisit `marketplace` dari `OnlineMarketplaceTab`, `ShopeeTab`, dan `TikTokTab`) serta pencocokan substring `order_source`, sehingga badge header dan bagian **`DARI / PENGIRIM`** akurat menampilkan `CHOCOCHIPS — WOOCOMMERCE`, `CHOCOCHIPS — WEBSITE`, `CHOCOCHIPS — TIKTOK`, `CHOCOCHIPS — TOKOPEDIA`, atau `CHOCOCHIPS — SHOPEE`.
+
+---
+
 ## v2.48.0 — 30 November 2026
 **Modul**: Pesanan Saya — Cetak Label Pengiriman Paket Thermal A6 Semua Marketplace (`OnlineLabelA6PrintArea.tsx`, `OnlineReprintBatchModal.tsx`, `OnlineProcessBatchModal.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `src/index.css`, `.agents/skills/wms-print-receipt-documents/SKILL.md`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Modul Cetak Label Pengiriman Paket Thermal A6 (`100mm x 150mm`) untuk Semua Marketplace**:

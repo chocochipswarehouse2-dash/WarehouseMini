@@ -3921,6 +3921,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
           orders={printPayload.orders}
           qrMap={printQrMap}
           productCatalog={productCatalog}
+          marketplace="shopee"
           onClose={() => setPrintPayload(null)}
         />
       )}

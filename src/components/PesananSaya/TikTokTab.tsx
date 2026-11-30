@@ -4072,6 +4072,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
           orders={printPayload.orders}
           qrMap={printQrMap}
           productCatalog={productCatalog}
+          marketplace="tiktok"
           onClose={() => setPrintPayload(null)}
         />
       )}
