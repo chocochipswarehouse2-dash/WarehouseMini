@@ -4,6 +4,14 @@
 
 ---
 
+## v2.46.3 — 29 November 2026
+**Modul**: Pesanan Saya — Seluruh Tampilan Tabel Desktop (`ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `RekapOrderViews.tsx`, `IGLiveOrderViews.tsx`, `DistribusiStoreTab.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`)
+- **Sticky Table Header Menyeluruh Selaras Tabel Stok Produk (`InventoryList.tsx`)**:
+  - Menerapkan kontainer scroll terpadu `max-h-[calc(100vh-225px)] overflow-auto relative` dan `<thead className="sticky top-0 z-20 ...">` berlatar belakang solid/opaque + garis bawah inset tajam pada seluruh tabel desktop di modul **Pesanan Saya**: **Store / Manual & Alter** (`RekapOrderViews`), **Shopee** (`ShopeeTab`), **TikTok & Tokopedia** (`TikTokTab`), **Website & WooCommerce** (`OnlineMarketplaceTab`), **IG Live** (`IGLiveOrderViews`), serta 2 tabel komparasi **Distribusi Store** (`DistribusiStoreTab`).
+  - Menyelaraskan hierarki z-index (`<td>` sticky kiri `z-10` < `<thead>` `z-20` < `<th>` pojok kiri atas `sticky left-0 top-0 z-30`) agar header tidak pernah tertimpa kolom kiri maupun tembus saat scroll vertikal/horizontal.
+
+---
+
 ## v2.46.2 — 29 November 2026
 **Modul**: Pesanan Saya — Fulfilment Shopee (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/ShopeeTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Perbaikan Klasifikasi Status Masa Garansi Pengembalian Shopee (`normalizeShopeeStatus`)**:

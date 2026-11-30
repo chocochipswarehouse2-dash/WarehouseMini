@@ -487,11 +487,11 @@ export const IGLiveOrderViews: React.FC<IGLiveOrderViewsProps> = ({
         </div>
 
         {/* DESKTOP 12-COLUMN MARKETPLACE-STYLE FLUID TABLE (>= 768px) */}
-        <div className="hidden md:block w-full overflow-x-auto">
+        <div className="hidden md:block w-full max-h-[calc(100vh-225px)] overflow-auto relative">
           <table className="w-full min-w-[980px] lg:table-fixed text-left border-collapse [&_th]:overflow-hidden [&_td]:overflow-hidden">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/60 text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                <th className="py-2.5 px-2 w-[5%] sticky left-0 z-10 bg-slate-50 dark:bg-slate-800 border-r border-slate-200/80 dark:border-slate-800">
+            <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-slate-800 shadow-xs [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-2px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-2px_0_0_rgba(71,85,105,1)]">
+              <tr className="border-b-2 border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 text-[10.5px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                <th className="py-2.5 px-2 w-[5%] sticky left-0 top-0 z-30 bg-slate-100 dark:bg-slate-800 border-r border-slate-200/80 dark:border-slate-700">
                   <div className="flex items-center gap-1 min-w-0">
                     <input
                       type="checkbox"

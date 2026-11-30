@@ -65,6 +65,10 @@ const [viewMode, setViewMode] = useState<'table' | 'card'>(() => {
      - `min-w-[980px]` (bukan `1100px+`) agar laptop `1280px` dengan sidebar terbuka (~`1000px` area konten) dapat menampilkan seluruh 12 kolom secara utuh tanpa memotong kolom `Aksi`.
      - Kolom `Sumber & Lokasi` (jika berisi pill `STORE:` / `GUDANG / MKT`): minimal **`w-[10%]–w-[10.5%]`** (`Lokasi` polos minimal `w-[8%]`).
      - Kolom `Aksi`: minimal **`w-[9%]–w-[9.5%]`** (jangan `w-[6.5%]–w-[7.5%]`!). Tombol utama wajib `w-full max-w-full min-w-0 overflow-hidden` dengan `<span className="truncate min-w-0">`, dan jika ada baris 2 berisi tombol sekunder + `⋯`, gunakan `w-full max-w-full flex items-center gap-1` dengan tombol sekunder `flex-1 min-w-0 overflow-hidden` + `⋯` ukuran tetap `w-7 h-7 shrink-0`.
+3. **Sticky Table Header Standard (Selaras Tabel Stok Produk / `InventoryList.tsx`)**:
+   - Pembungkus scroll tabel desktop **WAJIB** menggunakan `max-h-[calc(100vh-225px)] overflow-auto relative` (bukan sekadar `overflow-x-auto`) agar scroll vertikal dan horizontal berada pada 1 container yang sama tanpa ruang kosong berlebih saat baris sedikit.
+   - `<thead className="sticky top-0 z-20 bg-slate-100 dark:bg-slate-800 shadow-xs [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-2px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-2px_0_0_rgba(71,85,105,1)]">` wajib memakai latar belakang **solid/opaque** (bukan `/60` atau `/90` transparan) agar teks baris tidak tembus saat di-scroll, dan inset bottom shadow agar garis bawah header tetap tajam pada `border-collapse`.
+   - Hierarki z-index wajib ketat: sel sticky kiri `<td>` di `z-10`, `<thead>` di `z-20`, dan `<th>` pojok kiri atas (`No`) di `sticky left-0 top-0 z-30`.
 
 ### B. Mobile Native Compact List-Table (`md:hidden`) — ZERO Horizontal Scroll
 - Di layar HP (`< 768px`), mode `Tabel` **WAJIB** tampil sebagai daftar ringkas pas 100% lebar layar (`divide-y bg-white dark:bg-slate-900`) tanpa scroll horizontal:

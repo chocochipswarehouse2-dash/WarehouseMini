@@ -2237,12 +2237,12 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
           <>
             {/* Desktop 11-Column Fluid Auto-Scale Table (Border Tegas & Fit-to-Screen) */}
             <div className="hidden md:block bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 overflow-hidden shadow-2xs">
-              <div className="w-full overflow-x-auto">
+              <div className="w-full max-h-[calc(100vh-225px)] overflow-auto relative">
                 <table className="w-full min-w-[1040px] lg:table-fixed text-left border-collapse">
-                  <thead>
+                  <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-slate-800 shadow-xs [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-2px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-2px_0_0_rgba(71,85,105,1)]">
                     {!isPostWarehouseTab ? (
                       <tr className="bg-slate-100 dark:bg-slate-800 border-b-2 border-slate-300 dark:border-slate-600 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                        <th className="py-2.5 px-2 w-[5.5%] sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
+                        <th className="py-2.5 px-2 w-[5.5%] sticky left-0 top-0 z-30 bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
                           No
                         </th>
                         <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200 dark:border-slate-700">No. Pesanan</th>
@@ -2259,7 +2259,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                       </tr>
                     ) : (
                       <tr className="bg-slate-100 dark:bg-slate-800 border-b-2 border-slate-300 dark:border-slate-600 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                        <th className="py-2.5 px-2 w-[5.5%] sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
+                        <th className="py-2.5 px-2 w-[5.5%] sticky left-0 top-0 z-30 bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
                           No
                         </th>
                         <th className="py-2.5 px-2 w-[9%] border-r border-slate-200 dark:border-slate-700">No. Pesanan</th>
