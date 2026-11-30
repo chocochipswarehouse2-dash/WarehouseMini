@@ -639,4 +639,26 @@ html.dark .dark\:border-\[\#0f1523\] {
   min-width: 820px;
 }
 
+/* Bulletproof Sticky Table Header (Chrome, Edge, Firefox, Safari macOS & iOS) */
+.wms-sticky-table-scroll {
+  overflow: auto;
+  position: relative;
+  -webkit-overflow-scrolling: touch;
+}
+
+.wms-sticky-table-scroll table > thead > tr > th {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background-clip: padding-box;
+}
+
+.wms-sticky-table-scroll table > thead > tr > th.wms-sticky-corner {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 30;
+}
+
+
 

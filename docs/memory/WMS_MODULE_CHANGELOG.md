@@ -4,6 +4,14 @@
 
 ---
 
+## v2.46.4 — 29 November 2026
+**Modul**: Pesanan Saya & Pusat Resolusi (`src/components/PesananSaya/StickyTableScrollContainer.tsx`, `src/index.css`, `PesananSayaView.tsx`, `ManualShipmentTab.tsx`, `RekapOrderViews.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveOrderViews.tsx`, `DistribusiStoreTab.tsx`, `ReturBarangTab.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`)
+- **Perbaikan Tuntas Sticky Table Header Auto-Fit Viewport & Cross-Browser (Zero Double-Scroll)**:
+  - Mengatasi penyebab utama header tabel tidak menempel saat scroll: tinggi tetap `max-h-[calc(100vh-225px)]` lebih tinggi dari ruang viewport tersisa di bawah toolbar Pesanan Saya (`~340–420px`) sehingga jendela luar ikut ter-scroll membawa header keluar layar, ditambah `overflow-auto` bersarang di `ManualShipmentTab` serta ketergantungan `thead.sticky` yang konflik dengan `th.sticky left-0` di Chrome/Safari.
+  - Membangun kontainer universal **`StickyTableScrollContainer`** dengan pengukuran tinggi otomatis terhadap viewport (`viewportH - docTop - bottomReserve` via `useLayoutEffect` + `ResizeObserver`), aturan CSS `.wms-sticky-table-scroll table > thead > tr > th` (`position: sticky; top: 0; z-index: 20`) dan `.wms-sticky-corner` (`left: 0; z-index: 30`), menghapus `overflow-auto` bersarang di `ManualShipmentTab`, serta menerapkannya ke seluruh tabel **Store/Manual & Alter**, **Shopee**, **TikTok & Tokopedia**, **Website & WooCommerce**, **IG Live**, **Distribusi Store**, dan **Retur Barang**.
+
+---
+
 ## v2.46.3 — 29 November 2026
 **Modul**: Pesanan Saya — Seluruh Tampilan Tabel Desktop (`ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `RekapOrderViews.tsx`, `IGLiveOrderViews.tsx`, `DistribusiStoreTab.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`)
 - **Sticky Table Header Menyeluruh Selaras Tabel Stok Produk (`InventoryList.tsx`)**:

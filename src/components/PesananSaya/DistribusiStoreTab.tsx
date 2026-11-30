@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { NumberInput } from '../common/NumberInput';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import {
   Upload, RefreshCw, Send, ChevronDown, ChevronUp, CheckCircle2,
   AlertTriangle, Package, FileText, Trash2, ClipboardCheck, X,
@@ -3133,9 +3134,9 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                   </div>
 
                   {/* TAMPILAN TABLET / DESKTOP: TABEL LENGKAP */}
-                  <div className="hidden sm:block max-h-[calc(100vh-260px)] overflow-auto relative">
+                  <StickyTableScrollContainer className="hidden sm:block" bottomReserve={24}>
                     <table className="w-full text-xs border-collapse">
-                      <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-slate-800 shadow-xs [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-1px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-1px_0_0_rgba(71,85,105,1)]">
+                      <thead className="bg-slate-100 dark:bg-slate-800 [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-1px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-1px_0_0_rgba(71,85,105,1)]">
                         <tr className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-b border-slate-300 dark:border-slate-700 uppercase tracking-wider text-[10px]">
                           <th className="text-left px-3.5 py-3 font-extrabold min-w-[220px]">Nama Produk &amp; Size</th>
                           <th className="text-left px-3 py-3 font-extrabold min-w-[140px]">SKU</th>
@@ -3235,7 +3236,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                         })}
                       </tbody>
                     </table>
-                  </div>
+                  </StickyTableScrollContainer>
                 </div>
 
                 {/* CATATAN TAMBAHAN (OPSIONAL) */}
@@ -4729,9 +4730,9 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                           </div>
 
                           {/* DESKTOP TABLE KOMPARASI LENGKAP */}
-                          <div className="hidden sm:block max-h-[60vh] overflow-auto relative">
+                          <StickyTableScrollContainer className="hidden sm:block" bottomReserve={24} maxHeightCapPx={520}>
                             <table className="w-full text-xs border-collapse">
-                              <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-slate-800 shadow-xs [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-1px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-1px_0_0_rgba(71,85,105,1)]">
+                              <thead className="bg-slate-100 dark:bg-slate-800 [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-1px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-1px_0_0_rgba(71,85,105,1)]">
                                 <tr className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-b border-slate-300 dark:border-slate-700 uppercase tracking-wider text-[10px]">
                                   <th className="text-left px-3 py-2 font-extrabold min-w-[220px]">Nama Produk &amp; Size</th>
                                   <th className="text-left px-3 py-2 font-extrabold min-w-[130px]">SKU</th>
@@ -4829,7 +4830,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                                 )}
                               </tbody>
                             </table>
-                          </div>
+                          </StickyTableScrollContainer>
                         </div>
                       )}
                     </div>

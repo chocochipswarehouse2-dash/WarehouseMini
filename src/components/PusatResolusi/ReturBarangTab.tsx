@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { NumberInput } from '../common/NumberInput';
+import { StickyTableScrollContainer } from '../PesananSaya/StickyTableScrollContainer';
 import {
   RefreshCcw,
   Plus,
@@ -2583,10 +2584,10 @@ _Pusat Resolusi WMS Chocochips_`;
             </div>
           ) : (
             <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
-              <div className="overflow-x-auto">
+              <StickyTableScrollContainer bottomReserve={24}>
                 <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <thead className="bg-slate-100 dark:bg-slate-800 [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-2px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-2px_0_0_rgba(71,85,105,1)]">
+                    <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                       <th className="p-3 w-8 text-center">#</th>
                       <th
                         onClick={() => setSortBy(prev => prev === 'newest' ? 'oldest' : prev === 'oldest' ? 'outlet_asc' : prev === 'outlet_asc' ? 'outlet_desc' : 'newest')}
@@ -3039,7 +3040,7 @@ _Pusat Resolusi WMS Chocochips_`;
                     })}
                   </tbody>
                 </table>
-              </div>
+              </StickyTableScrollContainer>
             </div>
           )}
         </div>

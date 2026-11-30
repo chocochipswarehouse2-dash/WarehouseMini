@@ -5640,7 +5640,7 @@ _WMS Warehouse System_`;
     const nextSeqEstimate = getNextManualDailySeqStart(orders, getManualDefaultSeqDate().recommendedDate);
 
     return (
-      <div className="bg-white dark:bg-slate-900 rounded-xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col h-full min-h-[560px] transition-colors">
+      <div className="bg-white dark:bg-slate-900 rounded-xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col min-h-[320px] transition-colors">
         <RekapToolbar
           viewMode={viewMode}
           onSetViewMode={handleSetViewMode}
@@ -5764,7 +5764,7 @@ _WMS Warehouse System_`;
           onBatchPrintAlterSpk={() => handlePrintAlterWorkOrder(selectedAlterOrders)}
         />
 
-        <div className="flex-1 overflow-auto bg-slate-50/50 dark:bg-slate-900/50">
+        <div className="flex-1 min-w-0 bg-slate-50/50 dark:bg-slate-900/50">
           <RekapOrderViews
             viewMode={viewMode}
             filteredOrders={filteredOrders}

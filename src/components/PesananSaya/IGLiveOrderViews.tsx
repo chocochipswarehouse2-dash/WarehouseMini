@@ -25,6 +25,7 @@ import {
   classifyIgLiveCourierGroup,
 } from '../../services/igLiveService';
 import { lookupProductBySku } from '../../utils/productLookup';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 
 const COURIER_BADGE_CLASSES: Record<IGLiveCourierGroup, string> = {
   INSTAN:
@@ -487,11 +488,11 @@ export const IGLiveOrderViews: React.FC<IGLiveOrderViewsProps> = ({
         </div>
 
         {/* DESKTOP 12-COLUMN MARKETPLACE-STYLE FLUID TABLE (>= 768px) */}
-        <div className="hidden md:block w-full max-h-[calc(100vh-225px)] overflow-auto relative">
+        <StickyTableScrollContainer className="hidden md:block" bottomReserve={24}>
           <table className="w-full min-w-[980px] lg:table-fixed text-left border-collapse [&_th]:overflow-hidden [&_td]:overflow-hidden">
-            <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-slate-800 shadow-xs [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-2px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-2px_0_0_rgba(71,85,105,1)]">
+            <thead className="bg-slate-100 dark:bg-slate-800 [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-2px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-2px_0_0_rgba(71,85,105,1)]">
               <tr className="border-b-2 border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 text-[10.5px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                <th className="py-2.5 px-2 w-[5%] sticky left-0 top-0 z-30 bg-slate-100 dark:bg-slate-800 border-r border-slate-200/80 dark:border-slate-700">
+                <th className="wms-sticky-corner py-2.5 px-2 w-[5%] bg-slate-100 dark:bg-slate-800 border-r border-slate-200/80 dark:border-slate-700">
                   <div className="flex items-center gap-1 min-w-0">
                     <input
                       type="checkbox"
@@ -973,7 +974,7 @@ export const IGLiveOrderViews: React.FC<IGLiveOrderViewsProps> = ({
               })}
             </tbody>
           </table>
-        </div>
+        </StickyTableScrollContainer>
       </div>
     );
   }

@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { UserSession, ProductItem } from '../../types';
+import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { isSuperadmin } from '../../services/permissions';
 import { playSuccessBeep, playErrorBeep } from '../../services/audio';
 import {
@@ -2138,12 +2139,12 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
           <>
             {/* Desktop 11-Column Fluid Auto-Scale Table (Border Tegas & Fit-to-Screen) */}
             <div className="hidden md:block bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 overflow-hidden shadow-2xs">
-              <div className="w-full max-h-[calc(100vh-225px)] overflow-auto relative">
+              <StickyTableScrollContainer bottomReserve={isArchiveTab ? 76 : 24}>
                 <table className="w-full min-w-[1040px] lg:table-fixed text-left border-collapse">
-                  <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-slate-800 shadow-xs [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-2px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-2px_0_0_rgba(71,85,105,1)]">
+                  <thead className="bg-slate-100 dark:bg-slate-800 [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-2px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-2px_0_0_rgba(71,85,105,1)]">
                     {!isPostWarehouseTab ? (
                       <tr className="bg-slate-100 dark:bg-slate-800 border-b-2 border-slate-300 dark:border-slate-600 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                        <th className="py-2.5 px-2.5 w-[13%] sticky left-0 top-0 z-30 bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
+                        <th className="wms-sticky-corner py-2.5 px-2.5 w-[13%] bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
                           No
                         </th>
                         <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200 dark:border-slate-700">Opsi Pengiriman</th>
@@ -2159,7 +2160,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                       </tr>
                     ) : (
                       <tr className="bg-slate-100 dark:bg-slate-800 border-b-2 border-slate-300 dark:border-slate-600 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                        <th className="py-2.5 px-2.5 w-[13.5%] sticky left-0 top-0 z-30 bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
+                        <th className="wms-sticky-corner py-2.5 px-2.5 w-[13.5%] bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
                           No
                         </th>
                         <th className="py-2.5 px-2 w-[9%] border-r border-slate-200 dark:border-slate-700">Opsi Pengiriman</th>
@@ -2627,7 +2628,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                     })}
                   </tbody>
                 </table>
-              </div>
+              </StickyTableScrollContainer>
             </div>
 
             {/* Mobile Compact List-Table (Zero Horizontal Scroll) */}
