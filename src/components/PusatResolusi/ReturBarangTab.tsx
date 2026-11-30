@@ -52,6 +52,7 @@ import {
   fetchStockForSkus,
   StockRealtimeItem,
   searchActiveProductsLive,
+  ensurePickingInvoiceForSjSupabase,
 } from '../../services/supabase';
 import { lookupProductBySku } from '../../utils/productLookup';
 import { isCorruptedColorCodeSize } from '../../utils/sortUtils';
@@ -298,6 +299,8 @@ export default function ReturBarangTab({
     mode: 'LABEL' | 'PICKING_LIST';
     orders: ReturBarangOrder[];
     qrMap: Record<string, string>;
+    pickingInvoice?: string;
+    pickingQrDataUrl?: string;
     timestamp: number;
   } | null>(null);
 
@@ -1155,10 +1158,64 @@ export default function ReturBarangTab({
       const updatedMap = new Map(updatedList.map(u => [u.no_retur, u]));
       setOrders(prev => prev.map(o => updatedMap.get(o.no_retur) || o));
 
+      // Resolusi Invoice Picking & QR #OUT standar Shopee (terhubung ke Tugas Picking & scan WA)
+      let pickingInvoice = '';
+      let pickingQrDataUrl = '';
+      try {
+        const aggMap = new Map<string, { sku: string; nama_produk: string; size?: string; lokasi?: string; qty_req: number }>();
+        updatedList.forEach((ord) => {
+          (ord.produk_pengganti || []).forEach((it) => {
+            const sku = String(it.sku || '').trim().toUpperCase();
+            const qty = Number(it.qty) || 0;
+            if (!sku || qty <= 0) return;
+            const prev = aggMap.get(sku);
+            if (prev) {
+              prev.qty_req += qty;
+            } else {
+              aggMap.set(sku, {
+                sku,
+                nama_produk: it.nama_produk || sku,
+                size: it.size || '-',
+                lokasi: it.lokasi || '-',
+                qty_req: qty,
+              });
+            }
+          });
+        });
+
+        const aggItems = Array.from(aggMap.values());
+        if (aggItems.length > 0) {
+          const dateCode = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+          const noSj =
+            updatedList.length === 1
+              ? String(updatedList[0].no_retur || '').trim().toUpperCase()
+              : `RTR-BATCH-${dateCode}-${updatedList.length}`;
+          const ensured = await ensurePickingInvoiceForSjSupabase(
+            noSj,
+            updatedList.length === 1
+              ? `Retur Barang • ${updatedList[0].nama_customer || updatedList[0].no_retur}`
+              : `Retur Barang (${updatedList.length} Tiket)`,
+            aggItems
+          );
+          pickingInvoice = ensured.invoice_picking || '';
+          if (pickingInvoice) {
+            pickingQrDataUrl = await QRCode.toDataURL(`#OUT ${pickingInvoice}`, {
+              width: 140,
+              margin: 1,
+              errorCorrectionLevel: 'M',
+            });
+          }
+        }
+      } catch (qrErr) {
+        console.warn('Gagal menghasilkan QR #OUT Retur Barang:', qrErr);
+      }
+
       setPrintPayload({
         mode: 'PICKING_LIST',
         orders: updatedList,
         qrMap: {},
+        pickingInvoice: pickingInvoice || undefined,
+        pickingQrDataUrl: pickingQrDataUrl || undefined,
         timestamp: Date.now(),
       });
       onNotify(`Menyiapkan Cetak Picking List untuk ${updatedList.length} pesanan retur (Status -> Diproses)`, 'success');
@@ -2583,7 +2640,7 @@ _Pusat Resolusi WMS Chocochips_`;
               </p>
             </div>
           ) : (
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-x-clip shadow-2xs">
               <StickyTableScrollContainer bottomReserve={24}>
                 <table className="w-full text-left border-collapse">
                   <thead className="bg-slate-100 dark:bg-slate-800 [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-2px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-2px_0_0_rgba(71,85,105,1)]">
@@ -3935,23 +3992,47 @@ _Pusat Resolusi WMS Chocochips_`;
                 return (
                   <div className="bg-white w-full text-black p-2 max-w-[850px] mx-auto text-[9.5px]">
                     <div className="border-b-2 border-black pb-2 mb-3">
-                      <div className="flex justify-between items-start">
-                        <div>
+                      <div className="flex justify-between items-start gap-4">
+                        <div className="flex-1">
                           <h1 className="text-base font-black tracking-tight uppercase">
                             SURAT JALAN & PICKING LIST RETUR BARANG (PRODUK PENGGANTI)
                           </h1>
+                          {printPayload.pickingInvoice && (
+                            <div className="text-xs font-black font-mono mt-0.5">
+                              INVOICE PICKING: {printPayload.pickingInvoice}
+                            </div>
+                          )}
                           <div className="text-[10px] text-gray-700 mt-0.5">
-                            Pusat Resolusi WMS • Format A4 Portrait
+                            Pusat Resolusi WMS • Format A4 Portrait • Tgl Cetak: {todayStr}
                           </div>
+                          {printPayload.pickingInvoice && (
+                            <div className="text-[8.5px] text-gray-600 mt-0.5">
+                              Scan QR di kanan atas saat input scan keluar via WA (<b>#OUT {printPayload.pickingInvoice}</b>) agar Tugas Picking otomatis selesai.
+                            </div>
+                          )}
                         </div>
-                        <div className="text-right text-[10px] font-mono">
-                          <div>
-                            <b>Tgl Cetak:</b> {todayStr}
+                        {printPayload.pickingQrDataUrl && printPayload.pickingInvoice ? (
+                          <div className="border-2 border-black p-1.5 flex flex-col items-center justify-center shrink-0 bg-white w-[125px]">
+                            <img
+                              src={printPayload.pickingQrDataUrl}
+                              alt={`#OUT ${printPayload.pickingInvoice}`}
+                              className="w-[84px] h-[84px] object-contain block"
+                            />
+                            <div className="text-[7.5px] font-bold uppercase text-gray-600 mt-0.5">Scan WA:</div>
+                            <div className="text-[8.5px] font-mono font-black text-center leading-tight break-all">
+                              #OUT {printPayload.pickingInvoice}
+                            </div>
                           </div>
-                          <div>
-                            <b>Modul:</b> Retur Barang
+                        ) : (
+                          <div className="text-right text-[10px] font-mono">
+                            <div>
+                              <b>Tgl Cetak:</b> {todayStr}
+                            </div>
+                            <div>
+                              <b>Modul:</b> Retur Barang
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
                     </div>
 

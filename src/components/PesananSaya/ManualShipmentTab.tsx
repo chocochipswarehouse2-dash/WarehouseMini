@@ -74,7 +74,7 @@ import {
 } from '../../services/gasManualShipment';
 import { clearDeltaSyncCache } from '../../services/gasSync';
 import { sendFonnteMessage, getFonnteConfig } from '../../services/whatsapp';
-import { supabaseFetch, fetchStockForSkus, isWarehouseLocation, getPickingPriority, StockRealtimeItem, searchActiveProductsLive, fetchMasterProductsFromSupabase } from '../../services/supabase';
+import { supabaseFetch, fetchStockForSkus, isWarehouseLocation, getPickingPriority, StockRealtimeItem, searchActiveProductsLive, fetchMasterProductsFromSupabase, ensurePickingInvoiceForSjSupabase } from '../../services/supabase';
 import QRCode from 'qrcode';
 import {
   generateCustomerTransactionNumber,
@@ -889,6 +889,8 @@ _WMS Warehouse System_`;
     seqDate?: string;
     blocks?: ManualPlannedCourierBlock[];
     invoiceMap?: Map<string, string>;
+    pickingInvoice?: string;
+    pickingQrDataUrl?: string;
   } | null>(null);
 
   // Auto-trigger window.print saat payload cetak siap
@@ -2828,11 +2830,83 @@ _WMS Warehouse System_`;
 
     updateOrderPrintStatus(orderIds, 'picking').catch(err => console.warn('Async print status error:', err));
 
+    // Resolusi Invoice Picking & QR #OUT standar Shopee (terhubung otomatis ke Tugas Picking & scan WA)
+    let pickingInvoice = '';
+    let pickingQrDataUrl = '';
+    try {
+      const whAggMap = new Map<string, { sku: string; nama_produk: string; size?: string; lokasi?: string; qty_req: number }>();
+      let existingInvFromMeta = '';
+      const batchIds = new Set<string>();
+
+      enrichedOrders.forEach((ord) => {
+        if (ord.batch_id) batchIds.add(String(ord.batch_id).trim().toUpperCase());
+        const items = ensureOrderItems(ord);
+        items.forEach((it) => {
+          const metaInv = String((it as any)?._ms_meta?.picking_invoice || '').trim().toUpperCase();
+          if (metaInv.startsWith('WA') && !existingInvFromMeta) existingInvFromMeta = metaInv;
+          if ((it as any).is_sold_out) return;
+          const ful = (it.fulfillment || (it as any).toko_asal || (it as any).store_name || '').trim().toLowerCase();
+          const isStore = Boolean(ful && !ful.includes('marketplace') && !ful.includes('gudang') && !ful.includes('warehouse'));
+          if (isStore) return;
+          const sku = String(it.sku || '').trim().toUpperCase();
+          const qty = Number(it.qty) || 0;
+          if (!sku || qty <= 0) return;
+          const prev = whAggMap.get(sku);
+          if (prev) {
+            prev.qty_req += qty;
+          } else {
+            whAggMap.set(sku, {
+              sku,
+              nama_produk: it.nama_produk || sku,
+              size: it.size || '-',
+              lokasi: it.lokasi || stockMap.get(sku)?.primaryLokasi || '-',
+              qty_req: qty,
+            });
+          }
+        });
+      });
+
+      const whItems = Array.from(whAggMap.values());
+      if (whItems.length > 0) {
+        if (existingInvFromMeta) {
+          pickingInvoice = existingInvFromMeta;
+        } else {
+          const uniformBatch = batchIds.size === 1 ? Array.from(batchIds)[0] : '';
+          const dateCode = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+          const resolvedNoSj =
+            uniformBatch ||
+            (enrichedOrders.length === 1
+              ? String(enrichedOrders[0].no_pesanan || '').trim().toUpperCase()
+              : `MNS-PRINT-${dateCode}-${enrichedOrders.length}`);
+          const ensured = await ensurePickingInvoiceForSjSupabase(
+            resolvedNoSj,
+            enrichedOrders.length === 1
+              ? `Manual Shipment • ${enrichedOrders[0].nama_tujuan || enrichedOrders[0].no_pesanan}`
+              : `Manual Shipment (${enrichedOrders.length} Order)`,
+            whItems
+          );
+          pickingInvoice = ensured.invoice_picking || '';
+        }
+
+        if (pickingInvoice) {
+          pickingQrDataUrl = await QRCode.toDataURL(`#OUT ${pickingInvoice}`, {
+            width: 140,
+            margin: 1,
+            errorCorrectionLevel: 'M',
+          });
+        }
+      }
+    } catch (qrErr) {
+      console.warn('Gagal menghasilkan QR #OUT Manual Shipment:', qrErr);
+    }
+
     // Set payload cetak in-page (100% didukung di HP dan desktop)
     setPrintPayload({
       mode: 'PICKING',
       orders: enrichedOrders,
       qrMap: {},
+      pickingInvoice: pickingInvoice || undefined,
+      pickingQrDataUrl: pickingQrDataUrl || undefined,
       timestamp: Date.now(),
     });
     
@@ -5640,7 +5714,7 @@ _WMS Warehouse System_`;
     const nextSeqEstimate = getNextManualDailySeqStart(orders, getManualDefaultSeqDate().recommendedDate);
 
     return (
-      <div className="bg-white dark:bg-slate-900 rounded-xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col min-h-[320px] transition-colors">
+      <div className="bg-white dark:bg-slate-900 rounded-xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 overflow-x-clip flex flex-col min-h-[320px] transition-colors">
         <RekapToolbar
           viewMode={viewMode}
           onSetViewMode={handleSetViewMode}
@@ -7119,13 +7193,29 @@ _WMS Warehouse System_`;
                                             {isStoreItemReceived(order, item) ? '✓ Terima WH' : '⏳ Kirim WH'}
                                           </div>
                                         </div>
-                                      ) : avail && avail.locations.length > 0 ? (
-                                        <div className="font-black">
-                                          {avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')}
-                                        </div>
-                                      ) : (
-                                        <div>{item.lokasi || '-'}</div>
-                                      )}
+                                      ) : (() => {
+                                        const reqQty = isSold ? 0 : (Number(item.qty) || 1);
+                                        const storeFallback =
+                                          !isSold && avail && avail.warehouseTotalQty < reqQty && avail.storeStocks.length > 0
+                                            ? `Store: ${avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')}`
+                                            : '';
+                                        return (
+                                          <>
+                                            {avail && avail.locations.length > 0 ? (
+                                              <div className="font-black">
+                                                {avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')}
+                                              </div>
+                                            ) : (
+                                              <div>{item.lokasi || '-'}</div>
+                                            )}
+                                            {storeFallback && (
+                                              <div className="text-[7.5px] font-bold text-gray-700 mt-0.5 leading-tight">
+                                                {storeFallback}
+                                              </div>
+                                            )}
+                                          </>
+                                        );
+                                      })()}
                                     </td>
                                     <td className="border border-black p-1 text-center align-middle">
                                       <div className="w-3.5 h-3.5 border border-black mx-auto" />
@@ -7240,13 +7330,22 @@ _WMS Warehouse System_`;
                           avail && avail.locations.length > 0
                             ? avail.locations.map((l) => `${l.lokasi} [${l.qty}]`).join(', ')
                             : avail?.primaryLokasi || 'KOSONG';
+                        const storeFallback =
+                          avail && avail.warehouseTotalQty < it.qty_req && avail.storeStocks.length > 0
+                            ? `Store: ${avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')}`
+                            : '';
                         return (
                           <tr key={`${it.sku}-${idx}`}>
                             <td className="border border-black p-1.5 text-center font-mono font-bold">
                               {idx + 1}
                             </td>
                             <td className="border border-black p-1.5 font-mono font-black text-[10px] bg-gray-50">
-                              {lokasiString}
+                              <div>{lokasiString}</div>
+                              {storeFallback && (
+                                <div className="text-[8px] font-bold text-gray-700 mt-0.5 leading-tight">
+                                  {storeFallback}
+                                </div>
+                              )}
                             </td>
                             <td className="border border-black p-1.5 font-mono font-black text-[10px]">
                               {it.sku}
@@ -7294,21 +7393,45 @@ _WMS Warehouse System_`;
 
               return (
                 <div className="bg-white w-full text-black p-2 max-w-[850px] mx-auto text-[9.5px]">
-                  {/* Print Header */}
+                  {/* Print Header dengan QR #OUT [invoice_picking] Standar Shopee */}
                   <div className="border-b-2 border-black pb-2 mb-3">
-                    <div className="flex justify-between items-start">
-                      <div>
+                    <div className="flex justify-between items-start gap-4">
+                      <div className="flex-1">
                         <h1 className="text-base font-black tracking-tight uppercase">
                           SURAT JALAN & PICKING LIST MANUAL SHIPMENT
                         </h1>
+                        {printPayload.pickingInvoice && (
+                          <div className="text-xs font-black font-mono mt-0.5">
+                            INVOICE PICKING: {printPayload.pickingInvoice}
+                          </div>
+                        )}
                         <div className="text-[10px] text-gray-700 mt-0.5">
-                          WMS Warehouse Management System • Format A4 Portrait
+                          WMS Warehouse Management System • Format A4 Portrait • Tgl Cetak: {todayStr}
                         </div>
+                        {printPayload.pickingInvoice && (
+                          <div className="text-[8.5px] text-gray-600 mt-0.5">
+                            Scan QR di kanan atas saat input scan keluar via WA (<b>#OUT {printPayload.pickingInvoice}</b>) agar Tugas Picking otomatis selesai.
+                          </div>
+                        )}
                       </div>
-                      <div className="text-right text-[10px] font-mono">
-                        <div><b>Tgl Cetak:</b> {todayStr}</div>
-                        <div><b>Filter:</b> Manual Shipment</div>
-                      </div>
+                      {printPayload.pickingQrDataUrl && printPayload.pickingInvoice ? (
+                        <div className="border-2 border-black p-1.5 flex flex-col items-center justify-center shrink-0 bg-white w-[125px]">
+                          <img
+                            src={printPayload.pickingQrDataUrl}
+                            alt={`#OUT ${printPayload.pickingInvoice}`}
+                            className="w-[84px] h-[84px] object-contain block"
+                          />
+                          <div className="text-[7.5px] font-bold uppercase text-gray-600 mt-0.5">Scan WA:</div>
+                          <div className="text-[8.5px] font-mono font-black text-center leading-tight break-all">
+                            #OUT {printPayload.pickingInvoice}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="text-right text-[10px] font-mono">
+                          <div><b>Tgl Cetak:</b> {todayStr}</div>
+                          <div><b>Filter:</b> Manual Shipment</div>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -7385,7 +7508,23 @@ _WMS Warehouse System_`;
                                     </span>
                                   );
                                 }
-                                return item.lokasi || '-';
+                                const cleanSku = String(item.sku || '').trim().toUpperCase();
+                                const avail = stockMap.get(cleanSku);
+                                const reqQty = Number(item.qty) || 1;
+                                const storeFallback =
+                                  avail && avail.warehouseTotalQty < reqQty && avail.storeStocks.length > 0
+                                    ? `Store: ${avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')}`
+                                    : '';
+                                return (
+                                  <>
+                                    <div>{item.lokasi || (avail && avail.locations.length > 0 ? avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ') : '-')}</div>
+                                    {storeFallback && (
+                                      <div className="text-[7.5px] font-bold text-gray-700 mt-0.5 leading-tight">
+                                        {storeFallback}
+                                      </div>
+                                    )}
+                                  </>
+                                );
                               })()}
                             </td>
 

@@ -24,8 +24,9 @@ import {
   MessageSquare,
   Copy,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { ProductItem, PickingListItem, StockRealtimeItem } from '../types';
-import { createPickingSuratJalanSupabase, isWarehouseLocation, getPickingPriority, fetchStockForSkus } from '../services/supabase';
+import { createPickingSuratJalanSupabase, ensurePickingInvoiceForSjSupabase, isWarehouseLocation, getPickingPriority, fetchStockForSkus } from '../services/supabase';
 import { generateRefillPickingGroupMessage, sendFonnteMessage, getFonnteConfig, getWhatsAppWebUrl } from '../services/whatsapp';
 
 interface ParsedSJItem {
@@ -511,14 +512,45 @@ export const FulfillmentRefillModal: React.FC<FulfillmentRefillModalProps> = ({
     }
   };
 
-  // Print HTML Builder (matches buildPrintHtml from GAS)
-  const buildPrintHtml = (groups: ParsedSJGroup[]): string => {
+  // Print HTML Builder (Standar QR Code #OUT [invoice_picking] Shopee)
+  const buildPrintHtml = async (groups: ParsedSJGroup[]): Promise<string> => {
+    const resolvedGroups = await Promise.all(
+      groups.map(async (g) => {
+        let invCode = '';
+        try {
+          const ensured = await ensurePickingInvoiceForSjSupabase(
+            g.noSJ,
+            g.tujuan || 'Store',
+            g.items.map((it) => ({
+              sku: it.sku,
+              nama_produk: it.nama || it.sku,
+              size: it.size || '-',
+              lokasi: it.lokasi || '-',
+              qty_req: Number(it.qty) || 1,
+            }))
+          );
+          invCode = ensured.invoice_picking || '';
+        } catch (err) {
+          console.warn('Gagal memastikan invoice_picking Refill CSV:', err);
+        }
+        const qrPayload = invCode ? `#OUT ${invCode}` : `#OUT ${g.noSJ}`;
+        let qrDataUrl = '';
+        try {
+          qrDataUrl = await QRCode.toDataURL(qrPayload, {
+            width: 140,
+            margin: 1,
+            errorCorrectionLevel: 'M',
+          });
+        } catch (err) {
+          console.warn('Gagal membuat QR lokal Refill CSV:', err);
+        }
+        return { g, invCode, qrPayload, qrDataUrl };
+      })
+    );
+
     let pagesHtml = '';
 
-    groups.forEach((g) => {
-      const qrText = encodeURIComponent(`${g.tujuan}+${g.noSJ}`);
-      const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=90x90&data=${qrText}`;
-
+    resolvedGroups.forEach(({ g, invCode, qrPayload, qrDataUrl }) => {
       let rowsHtml = '';
       g.items.forEach((it, idx) => {
         const cleanSku = it.sku.toUpperCase().trim();
@@ -550,23 +582,27 @@ export const FulfillmentRefillModal: React.FC<FulfillmentRefillModalProps> = ({
 
       pagesHtml += `
         <div style="page-break-after: always; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; max-width: 800px; margin: 0 auto;">
-          <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px;">
-            <div>
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; gap: 12px;">
+            <div style="flex: 1;">
               <div style="font-size: 18px; font-weight: 900; letter-spacing: 0.5px; color: var(--theme-500); display: flex; align-items: center; gap: 8px;">
                 <img src="/logo.svg" alt="" referrerPolicy="no-referrer" style="height: 20px; object-fit: contain;" onerror="this.style.display='none'" />
                 WMS
               </div>
               <div style="font-size: 14px; font-weight: 800; margin-top: 2px;">SURAT JALAN PICKING REFILL</div>
-              <div style="font-size: 11px; color: #64748b; margin-top: 4px;">Tanggal: <b>${g.date}</b> • Dicetak oleh: <b>${currentUser}</b></div>
-            </div>
-            <div style="text-align: right; display: flex; align-items: flex-start; gap: 12px; justify-content: flex-end;">
-              <div>
-                <div style="font-size: 18px; font-weight: 900; font-family: monospace; color: #0f172a; border: 1.5px solid #0f172a; padding: 4px 10px; border-radius: 6px; display: inline-block;">
-                  ${g.noSJ}
-                </div>
-                <div style="font-size: 12px; font-weight: 700; color: #334155; margin-top: 4px;">Tujuan: <span style="color: var(--theme-500);">${g.tujuan}</span></div>
+              <div style="font-size: 12px; font-weight: 900; font-family: monospace; color: #0f172a; margin-top: 4px;">
+                NO. SJ: ${g.noSJ} ${invCode ? `• INVOICE PICKING: ${invCode}` : ''}
               </div>
-              <img src="${qrUrl}" width="60" height="60" alt="QR" style="display:block; border: 1px solid #cbd5e1; border-radius: 4px;" />
+              <div style="font-size: 11px; color: #334155; margin-top: 3px;">
+                Tujuan: <b style="color: #0f172a;">${g.tujuan}</b> • Tanggal: <b>${g.date}</b> • Admin: <b>${currentUser}</b>
+              </div>
+              <div style="font-size: 10px; color: #475569; margin-top: 3px;">
+                Scan QR kanan atas saat kirim scan keluar via WA (<b>${qrPayload}</b>) agar Tugas Picking otomatis selesai.
+              </div>
+            </div>
+            <div style="border: 2px solid #0f172a; padding: 6px; width: 132px; text-align: center; background: #fff; flex-shrink: 0;">
+              ${qrDataUrl ? `<img src="${qrDataUrl}" width="84" height="84" alt="${qrPayload}" style="display:block; margin: 0 auto;" />` : ''}
+              <div style="font-size: 8px; font-weight: 700; color: #475569; text-transform: uppercase; margin-top: 3px;">Scan WA:</div>
+              <div style="font-family: monospace; font-size: 8.5px; font-weight: 900; color: #0f172a; word-break: break-all; line-height: 1.2;">${qrPayload}</div>
             </div>
           </div>
 
@@ -626,13 +662,20 @@ export const FulfillmentRefillModal: React.FC<FulfillmentRefillModalProps> = ({
   };
 
   // Open PDF / Print Window
-  const handlePrintGroups = (groupsToPrint: ParsedSJGroup[]) => {
+  const handlePrintGroups = async (groupsToPrint: ParsedSJGroup[]) => {
     if (groupsToPrint.length === 0) {
       onNotify('Tidak ada data Surat Jalan untuk dicetak.', 'error');
       return;
     }
-    const html = buildPrintHtml(groupsToPrint);
     const printWindow = window.open('', '_blank');
+    if (printWindow) {
+      printWindow.document.open();
+      printWindow.document.write(
+        '<!DOCTYPE html><html><head><title>Menyiapkan Surat Jalan...</title></head><body style="font-family:sans-serif;padding:24px;color:#334155;">Menyiapkan Surat Jalan Refill &amp; QR Code #OUT...</body></html>'
+      );
+      printWindow.document.close();
+    }
+    const html = await buildPrintHtml(groupsToPrint);
     if (printWindow) {
       printWindow.document.open();
       printWindow.document.write(html);

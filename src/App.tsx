@@ -4837,7 +4837,10 @@ export default function App() {
         </div>
 
         {/* Sticky Mobile & Tablet Native App Top Bar (< 1024px) */}
-        <header className="lg:hidden sticky top-0 z-30 flex items-center justify-between gap-2 px-3 sm:px-4 h-[52px] bg-white/95 dark:bg-[#0e1525]/95 backdrop-blur-lg border-b border-slate-200/70 dark:border-slate-800/80 print:hidden">
+        <header
+          data-wms-sticky-topbar="true"
+          className="lg:hidden sticky top-0 z-30 flex items-center justify-between gap-2 px-3 sm:px-4 h-[52px] bg-white/95 dark:bg-[#0e1525]/95 backdrop-blur-lg border-b border-slate-200/70 dark:border-slate-800/80 print:hidden"
+        >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             {session ? (
               <button

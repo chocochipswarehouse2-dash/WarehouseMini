@@ -52,6 +52,7 @@ import {
 } from '../services/whatsapp';
 import { ProductItem, PeminjamanItemForm, PeminjamanRecord, ChannelStockItem, UserSession, PickingListItem, StockRealtimeItem } from '../types';
 import { showPushNotification } from '../services/pushNotification';
+import QRCode from 'qrcode';
 import {
   fetchPeminjamanFromSupabase,
   savePeminjamanToSupabase,
@@ -66,6 +67,7 @@ import {
   getPickingPriority,
   supabaseFetch,
   insertPickingListRowsToSupabase,
+  ensurePickingInvoiceForSjSupabase,
   isDummyProduct,
   fetchMasterProductsFromSupabase,
   searchActiveProductsLive,
@@ -1791,13 +1793,19 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
     }
   };
 
-  // Print Surat Jalan SPS (Dokumen serah terima ke PIC/Peminjam — tanpa kolom Lokasi Rak)
-  const handlePrintSJ = (record: PeminjamanRecord) => {
+  // Print Surat Jalan SPS (Standar QR Code #OUT [invoice_picking] Shopee -> auto-sync Tugas Picking saat scan WA)
+  const handlePrintSJ = async (record: PeminjamanRecord) => {
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
       onShowToast('Popup terblokir, izinkan popup browser untuk cetak PDF', 'warning');
       return;
     }
+
+    printWindow.document.open();
+    printWindow.document.write(
+      '<!DOCTYPE html><html><head><title>Menyiapkan SPS...</title></head><body style="font-family:sans-serif;padding:24px;color:#334155;">Menyiapkan Surat Peminjaman &amp; QR Code #OUT...</body></html>'
+    );
+    printWindow.document.close();
 
     const totalQty = (record.items || []).reduce((acc, it) => acc + (Number(it.qty) || 0), 0);
     const itemsRows = (record.items || [])
@@ -1814,9 +1822,37 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
       )
       .join('');
 
-    const qrText = encodeURIComponent(`#OUT "Peminjaman Invoice ${record.noPeminjaman}"`);
-    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=90x90&data=${qrText}`;
+    let invCode = '';
+    try {
+      const ensured = await ensurePickingInvoiceForSjSupabase(
+        record.noPeminjaman,
+        record.namaPeminjam || 'Peminjaman SPS',
+        (record.items || []).map((it) => ({
+          sku: it.sku,
+          nama_produk: it.produk || it.sku,
+          size: it.size || '-',
+          lokasi: it.lokasi || '-',
+          qty_req: Number(it.qty) || 1,
+        }))
+      );
+      invCode = ensured.invoice_picking || '';
+    } catch (err) {
+      console.warn('Gagal memastikan invoice_picking SPS:', err);
+    }
 
+    const qrPayload = invCode ? `#OUT ${invCode}` : `#OUT ${record.noPeminjaman}`;
+    let qrDataUrl = '';
+    try {
+      qrDataUrl = await QRCode.toDataURL(qrPayload, {
+        width: 140,
+        margin: 1,
+        errorCorrectionLevel: 'M',
+      });
+    } catch (err) {
+      console.warn('Gagal membuat QR lokal SPS:', err);
+    }
+
+    printWindow.document.open();
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
@@ -1825,9 +1861,10 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
         <style>
           @page { size: A4; margin: 15mm; }
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1e293b; padding: 20px; }
-          .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #10b981; padding-bottom: 12px; margin-bottom: 16px; }
+          .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; gap: 16px; }
           .logo-title { font-size: 20px; font-weight: 800; color: #0f172a; }
           .logo-sub { font-size: 11px; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+          .qr-box { border: 2px solid #0f172a; padding: 6px; width: 132px; text-align: center; background: #fff; flex-shrink: 0; }
           .info-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 13px; }
           .info-table td { padding: 4px 0; vertical-align: top; }
           .label { width: 160px; color: #64748b; font-weight: 600; }
@@ -1846,14 +1883,19 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
               <span>WMS</span>
             </div>
             <div class="logo-sub">Surat Peminjaman Sementara (SPS)</div>
+            ${invCode ? `<div style="font-family: monospace; font-size: 12px; font-weight: 800; color: #0f172a; margin-top: 6px;">INVOICE PICKING: ${invCode}</div>` : ''}
+            <div style="font-size: 10px; color: #475569; margin-top: 4px;">Scan QR kanan atas saat kirim scan keluar via WA (<b>${qrPayload}</b>) agar Tugas Picking otomatis selesai.</div>
           </div>
-          <div style="text-align:right;">
-            <img src="${qrUrl}" width="80" height="80" alt="QR Code" style="display:block; margin-left:auto;" />
+          <div class="qr-box">
+            ${qrDataUrl ? `<img src="${qrDataUrl}" width="84" height="84" alt="${qrPayload}" style="display:block; margin:0 auto;" />` : ''}
+            <div style="font-size:8px; font-weight:700; color:#475569; text-transform:uppercase; margin-top:3px;">Scan WA:</div>
+            <div style="font-family:monospace; font-size:8.5px; font-weight:900; color:#0f172a; word-break:break-all; line-height:1.2;">${qrPayload}</div>
           </div>
         </div>
 
         <table class="info-table">
           <tr><td class="label">No Peminjaman</td><td><b>${record.noPeminjaman}</b></td></tr>
+          ${invCode ? `<tr><td class="label">Invoice Picking</td><td><b style="font-family:monospace;">${invCode}</b></td></tr>` : ''}
           <tr><td class="label">Tanggal Pengajuan</td><td>${new Date(record.timestamp).toLocaleString('id-ID')}</td></tr>
           <tr><td class="label">Nama / PIC Peminjam</td><td><b>${record.namaPeminjam}</b></td></tr>
           <tr><td class="label">Keperluan</td><td>${record.keperluan}</td></tr>

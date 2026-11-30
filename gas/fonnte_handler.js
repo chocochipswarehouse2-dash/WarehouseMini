@@ -387,13 +387,24 @@ function handleWhatsAppScan(payload) {
     // Tulis ke log_produk Supabase (NOL KALKULASI DI GAS)
     supabaseApiFetch('log_produk', 'POST', logEntries);
     Logger.log('Insert log_produk success. Invoice=' + invoice + ', Items=' + logEntries.length);
+
+    // Sinkronisasi Otomatis 24/7 ke Tugas Picking (picking_list) berdasarkan invoice_picking yang cocok
+    var pickingSyncResult = null;
+    if (explicitInvoice && (typeFinal === TYPE_OUT || typeFinal === TYPE_ADJ_OUT || typeFinal === TYPE_IN || typeFinal === TYPE_ADJ_IN)) {
+      try {
+        pickingSyncResult = syncWaOutToPickingList(invoice, operator);
+      } catch (ePickSync) {
+        Logger.log('syncWaOutToPickingList warning: ' + ePickSync.toString());
+      }
+    }
     
     return jsonResponse({
       success: true,
       message: 'Scan berhasil dicatat ke log_produk.',
       invoice: invoice,
       type: typeFinal,
-      total_items: logEntries.length
+      total_items: logEntries.length,
+      picking_sync: pickingSyncResult
     });
     
   } catch (err) {
@@ -401,3 +412,139 @@ function handleWhatsAppScan(payload) {
     return jsonResponse({ success: false, error: err.toString() });
   }
 }
+
+/**
+ * Bersihkan nama operator WA ("Vina | 62812..." -> "Vina")
+ */
+function cleanWaOperatorName(rawOp) {
+  var s = String(rawOp || '').trim();
+  if (!s) return 'Picker WA';
+  if (s.indexOf('|') > -1) {
+    var left = s.split('|')[0].trim();
+    if (left) return left;
+  }
+  return s;
+}
+
+/**
+ * Sinkronisasi otomatis 24/7 saat operator submit scan WA #OUT [invoice_picking]:
+ * - Mencocokkan invoice WA persis terhadap picking_list.invoice_picking
+ * - Menghitung total qty_picked aktual per SKU dari seluruh log_produk ber-invoice sama
+ * - Memperbarui qty_picked, lokasi rak aktual, picker_name, dan status = 'SELESAI'
+ *   (termasuk kondisi kurang/sebagian agar tetap bisa diklik "Lanjutkan Sisa" di Tugas Picking)
+ */
+function syncWaOutToPickingList(invoice, rawOperator) {
+  var invClean = String(invoice || '').trim().toUpperCase();
+  if (!invClean) return null;
+
+  var pickingRows = supabaseApiFetch(
+    'picking_list?invoice_picking=ilike.' + encodeURIComponent(invClean) +
+    '&select=id,no_sj,sku,qty_req,qty_picked,status,lokasi,picker_name&limit=1000',
+    'GET'
+  );
+  if (!pickingRows || !pickingRows.length) {
+    return { matched: false, invoice: invClean };
+  }
+
+  var allLogs = supabaseApiFetch(
+    'log_produk?invoice=ilike.' + encodeURIComponent(invClean) +
+    '&select=type,sku,qty,lokasi,operator&limit=2000',
+    'GET'
+  );
+  if (!allLogs || !allLogs.length) {
+    return { matched: true, invoice: invClean, updated: 0 };
+  }
+
+  var qtyBySku = {};
+  var locMapBySku = {};
+  var pickerBySku = {};
+  var fallbackPicker = cleanWaOperatorName(rawOperator);
+
+  for (var i = 0; i < allLogs.length; i++) {
+    var row = allLogs[i];
+    if (!row || !row.sku) continue;
+    var sku = String(row.sku).trim().toUpperCase();
+    var t = String(row.type || '').trim().toUpperCase();
+    var q = Number(row.qty) || 0;
+    if (q <= 0) continue;
+
+    if (!qtyBySku[sku]) qtyBySku[sku] = 0;
+    if (!locMapBySku[sku]) locMapBySku[sku] = {};
+
+    var lok = String(row.lokasi || '').trim().toUpperCase();
+    if (t === 'OUT' || t === 'ADJ_OUT') {
+      qtyBySku[sku] += q;
+      if (lok && lok !== '-' && lok !== 'WAREHOUSE') {
+        locMapBySku[sku][lok] = (locMapBySku[sku][lok] || 0) + q;
+      }
+      if (row.operator) {
+        pickerBySku[sku] = cleanWaOperatorName(row.operator);
+      }
+    } else if (t === 'IN' || t === 'ADJ_IN') {
+      qtyBySku[sku] -= q;
+      if (lok && locMapBySku[sku][lok]) {
+        locMapBySku[sku][lok] = Math.max(0, locMapBySku[sku][lok] - q);
+      }
+    }
+  }
+
+  var updatedCount = 0;
+  var noSj = pickingRows[0].no_sj || '';
+
+  for (var j = 0; j < pickingRows.length; j++) {
+    var pRow = pickingRows[j];
+    var pSku = String(pRow.sku || '').trim().toUpperCase();
+    var pickedQty = Math.max(0, Number(qtyBySku[pSku]) || 0);
+
+    var lokSummary = pRow.lokasi || '-';
+    if (pickedQty > 0 && locMapBySku[pSku]) {
+      var locParts = [];
+      var locKeys = Object.keys(locMapBySku[pSku]);
+      for (var k = 0; k < locKeys.length; k++) {
+        var lk = locKeys[k];
+        var lq = Number(locMapBySku[pSku][lk]) || 0;
+        if (lq > 0) {
+          locParts.push(locKeys.length > 1 ? (lk + ' (' + lq + ')') : lk);
+        }
+      }
+      if (locParts.length > 0) {
+        lokSummary = locParts.join(', ');
+      }
+    }
+
+    var actualPicker = pickerBySku[pSku] || (pRow.picker_name ? String(pRow.picker_name).trim() : '') || fallbackPicker;
+
+    var patchBody = {
+      qty_picked: pickedQty,
+      status: 'SELESAI',
+      picker_name: actualPicker,
+      lokasi: lokSummary
+    };
+
+    try {
+      supabaseApiFetch('picking_list?id=eq.' + encodeURIComponent(String(pRow.id)), 'PATCH', patchBody);
+      updatedCount++;
+    } catch (ePatch) {
+      Logger.log('Patch picking_list id=' + pRow.id + ' gagal: ' + ePatch.toString());
+    }
+  }
+
+  // Safety sweep agar 0 baris tertinggal non-SELESAI pada invoice_picking ini
+  try {
+    supabaseApiFetch(
+      'picking_list?invoice_picking=ilike.' + encodeURIComponent(invClean) + '&status=neq.SELESAI',
+      'PATCH',
+      { status: 'SELESAI', picker_name: fallbackPicker }
+    );
+  } catch (eSweep) {}
+
+  Logger.log('syncWaOutToPickingList OK: invoice=' + invClean + ', no_sj=' + noSj + ', updated=' + updatedCount + '/' + pickingRows.length);
+  return {
+    matched: true,
+    invoice: invClean,
+    no_sj: noSj,
+    updated: updatedCount,
+    total_rows: pickingRows.length
+  };
+}
+

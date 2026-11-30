@@ -491,9 +491,9 @@ export const IGLiveOrderViews: React.FC<IGLiveOrderViewsProps> = ({
         <StickyTableScrollContainer className="hidden md:block" bottomReserve={24}>
           <table className="w-full min-w-[980px] lg:table-fixed text-left border-collapse [&_th]:overflow-hidden [&_td]:overflow-hidden">
             <thead className="bg-slate-100 dark:bg-slate-800 [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-2px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-2px_0_0_rgba(71,85,105,1)]">
-              <tr className="border-b-2 border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 text-[10.5px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                <th className="wms-sticky-corner py-2.5 px-2 w-[5%] bg-slate-100 dark:bg-slate-800 border-r border-slate-200/80 dark:border-slate-700">
-                  <div className="flex items-center gap-1 min-w-0">
+              <tr className="border-b-2 border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 text-[10px] font-extrabold uppercase tracking-wider leading-tight text-slate-600 dark:text-slate-300">
+                <th className="wms-sticky-corner py-2.5 px-2 w-[5%] bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
+                  <div className="flex items-center gap-1.5">
                     <input
                       type="checkbox"
                       ref={(el) => {
@@ -504,67 +504,67 @@ export const IGLiveOrderViews: React.FC<IGLiveOrderViewsProps> = ({
                       className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
                       title={isAllFilteredSelected ? 'Batalkan semua pilihan' : 'Pilih semua'}
                     />
-                    <span className="truncate">No</span>
+                    <span>No</span>
                   </div>
                 </th>
                 <th
                   onClick={() => onChangeSortBy((prev) => (prev === 'newest' ? 'oldest' : 'newest'))}
-                  className="py-2.5 px-2 w-[11%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                  className="py-2.5 px-2 w-[11%] border-r border-slate-200 dark:border-slate-700 cursor-pointer hover:text-indigo-600 select-none"
                 >
-                  <div className="flex items-center gap-1 min-w-0">
-                    <span className="truncate">No. Pesanan &amp; IG</span>
-                    <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
+                  <div className="flex items-center justify-between gap-1">
+                    <span>No. Pesanan &amp; IG</span>
+                    <ArrowUpDown className="w-2.5 h-2.5 shrink-0 opacity-45" />
                   </div>
                 </th>
                 <th
                   onClick={() => onChangeSortBy((prev) => (prev === 'courier' ? 'newest' : 'courier'))}
-                  className="py-2.5 px-2 w-[9%] border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                  className="py-2.5 px-2 w-[9%] border-r border-slate-200 dark:border-slate-700 cursor-pointer hover:text-indigo-600 select-none"
                 >
-                  <div className="flex items-center gap-1 min-w-0">
-                    <span className="truncate">Pengiriman</span>
-                    <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
+                  <div className="flex items-center justify-between gap-1">
+                    <span>Pengiriman</span>
+                    <ArrowUpDown className="w-2.5 h-2.5 shrink-0 opacity-45" />
                   </div>
                 </th>
-                <th className="py-2.5 px-2 w-[7%] border-r border-slate-200/80 dark:border-slate-800">
-                  <span className="block truncate">Waktu</span>
+                <th className="py-2.5 px-2 w-[7%] border-r border-slate-200 dark:border-slate-700">
+                  Waktu
                 </th>
                 <th
                   onClick={() =>
                     onChangeSortBy((prev) => (prev === 'seq_asc' ? 'newest' : 'seq_asc'))
                   }
-                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[12%]' : 'w-[15%]'} border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none`}
+                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[12%]' : 'w-[15%]'} border-r border-slate-200 dark:border-slate-700 cursor-pointer hover:text-indigo-600 select-none`}
                 >
-                  <div className="flex items-center gap-1 min-w-0">
-                    <span className="truncate">Status &amp; Resi</span>
-                    <ArrowUpDown className="w-3 h-3 shrink-0 opacity-60" />
+                  <div className="flex items-center justify-between gap-1">
+                    <span>Status &amp; Resi</span>
+                    <ArrowUpDown className="w-2.5 h-2.5 shrink-0 opacity-45" />
                   </div>
                 </th>
-                <th className="py-2.5 px-2 w-[8%] border-r border-slate-200/80 dark:border-slate-800">
-                  <span className="block truncate">Nama Cust</span>
+                <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">
+                  Nama Cust
                 </th>
-                <th className="py-2.5 px-2 w-[7%] border-r border-slate-200/80 dark:border-slate-800">
-                  <span className="block truncate">No HP</span>
+                <th className="py-2.5 px-2 w-[7%] border-r border-slate-200 dark:border-slate-700">
+                  No HP
                 </th>
-                <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200/80 dark:border-slate-800">
-                  <span className="block truncate">SKU</span>
+                <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200 dark:border-slate-700">
+                  SKU
                 </th>
                 <th
-                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[12%]' : 'w-[17%]'} border-r border-slate-200/80 dark:border-slate-800`}
+                  className={`py-2.5 px-2 ${showLokasiColumn ? 'w-[12%]' : 'w-[17%]'} border-r border-slate-200 dark:border-slate-700`}
                 >
-                  <span className="block truncate">Nama Produk</span>
+                  Nama Produk
                 </th>
                 <th
                   onClick={() => onChangeSortBy((prev) => (prev === 'qty_desc' ? 'seq_asc' : 'qty_desc'))}
-                  className="py-2.5 px-1 w-[3.5%] text-center border-r border-slate-200/80 dark:border-slate-800 cursor-pointer hover:text-indigo-600 select-none"
+                  className="py-2.5 px-1.5 w-[3.5%] text-center border-r border-slate-200 dark:border-slate-700 cursor-pointer hover:text-indigo-600 select-none"
                 >
                   Qty
                 </th>
                 {showLokasiColumn && (
-                  <th className="py-2.5 px-2 w-[8%] border-r border-slate-200/80 dark:border-slate-800">
-                    <span className="block truncate">Lokasi</span>
+                  <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">
+                    Lokasi
                   </th>
                 )}
-                <th className="py-2.5 px-2 w-[9%] text-right">Aksi</th>
+                <th className="py-2.5 pl-2 pr-3 w-[9%] text-right">Aksi</th>
               </tr>
             </thead>
 

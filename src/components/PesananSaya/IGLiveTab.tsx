@@ -1289,7 +1289,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     <div className="w-full max-w-full">
       <div className="print:hidden space-y-3">
         {/* Main Single-Elevation Workspace Container (Marketplace / Manual Shipment Standard) */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-x-clip">
           {/* 1. Stage Tabs Strip (5 Uniform Workflow Tabs — Horizontal Scrollable on Mobile) */}
           <div className="border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 pt-2.5 pb-0 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar -mx-1 px-1">
@@ -3086,13 +3086,29 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                                   <td className="border border-black p-1 text-center align-top font-mono text-[8.5px]">
                                     {hideLoc ? (
                                       '-'
-                                    ) : avail && avail.locations.length > 0 ? (
-                                      <span className="font-black">
-                                        {avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')}
-                                      </span>
-                                    ) : (
-                                      item.lokasi || '-'
-                                    )}
+                                    ) : (() => {
+                                      const reqQty = Number(item.qty) || 1;
+                                      const storeFallback =
+                                        avail && avail.warehouseTotalQty < reqQty && avail.storeStocks.length > 0
+                                          ? `Store: ${avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')}`
+                                          : '';
+                                      return (
+                                        <>
+                                          {avail && avail.locations.length > 0 ? (
+                                            <span className="font-black">
+                                              {avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')}
+                                            </span>
+                                          ) : (
+                                            <span>{item.lokasi || '-'}</span>
+                                          )}
+                                          {storeFallback && (
+                                            <div className="text-[7.5px] font-bold text-gray-700 mt-0.5 leading-tight">
+                                              {storeFallback}
+                                            </div>
+                                          )}
+                                        </>
+                                      );
+                                    })()}
                                   </td>
                                   <td className="border border-black p-1 text-center align-middle">
                                     <div className="w-3.5 h-3.5 border border-black mx-auto" />

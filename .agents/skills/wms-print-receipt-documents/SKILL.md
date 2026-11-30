@@ -48,8 +48,14 @@ Before rendering any of the 5 formats, the data pipeline MUST enforce the exact 
 - **Print CSS Isolation**:
   - `@page { size: A4 portrait; margin: 4mm 6mm; }`
   - High-contrast pure monochrome (`#000000` text and `1px solid #000` borders on `#ffffff` background).
-- **Header Block**:
-  - Title (`SURAT JALAN & PICKING LIST ...`), print timestamp (`id-ID`), operator name, and summary bar (`Total Pesanan`, `Total Barang (Pcs)`, `Petugas Picking`, `Petugas QC / Packing`).
+- **Header Block & Universal Shopee-Standard QR Code (`#OUT [invoice_picking]`)**:
+  - **MANDATORY ACROSS ALL SJ PICKING A4 DOCUMENTS** (Shopee, TikTok, Website/WooCommerce, IG Live, Manual Shipment Batch & Satuan/Massal, Refill/SJ Pengiriman di `DistribusiPickingModal` & `FulfillmentRefillModal`, SPS Peminjaman di `PeminjamanView`, Retur Barang di `ReturBarangTab`, dan tombol universal `Cetak SJ` di `PickingTasksView`):
+    - **WAJIB** menggunakan generator QR lokal (`QRCode.toDataURL` dari package `qrcode`) — **DILARANG** memakai URL eksternal `api.qrserver.com`.
+    - **WAJIB** menyamakan `invoice_picking` (`WA...`) dengan baris `picking_list` di Tugas Picking via `ensurePickingInvoiceForSjSupabase(no_sj, tujuan, items?)` sehingga tidak membuat duplikat tugas maupun mereset progres.
+    - **Payload QR & Label Kotak Standar**: Encode tepat `#OUT [invoice_picking]` di dalam kotak bingkai hitam kanan atas (`width: 125–132px`) dengan label `Scan WA:` + teks monospace `#OUT [invoice_picking]`, serta baris `INVOICE PICKING: [invoice_picking]` pada header kiri.
+    - Untuk fungsi print berbasis popup `window.open` yang `async`, **WAJIB** membuka `window.open('', '_blank')` secara sinkron SEBELUM `await` agar tidak pernah diblokir popup blocker browser.
+- **Stok Store Fallback Print Rule (WAJIB di SJ Picking A4 & Lembar Ceklis Admin A4)**:
+  - Pada seluruh kanal **Pesanan Saya** (`ShopeeTab`, `TikTokTab`, `OnlineMarketplaceTab`, `IGLiveTab`, `ManualShipmentTab`), apabila stok gudang untuk suatu SKU kosong atau kurang dari kebutuhan (`avail.warehouseTotalQty < qty`) sementara terdapat stok toko (`avail.storeStocks.length > 0`), kolom **Lokasi / Lokasi Rak** pada **BOTH** **Lembar Ceklis Admin A4** DAN **SJ Picking A4** wajib menampilkan baris sekunder `Store: BTS [1], CPJ [2], LVL [3]` di bawah info lokasi gudang (kecuali pada baris `STORE` fulfillment eksplisit atau item `SOLD OUT` / status selesai/batal).
 - **Standard Table Columns**:
   - `No` (`4%`) | `No. Pesanan & Resi / DealPOS` (`15%`, `font-mono`) | `Opsi Pengiriman` (`12%`) | `Nama Penerima & HP` (`15%`) | `Lokasi Rak / Store` (`10%`, bold `font-mono` shaded `bg-gray-50`) | `SKU & Nama Barang (+ Size & Flag Alterasi)` (`25%`) | `Qty` (`5%`, bold) | `Pick [ ]` (`4%`, physical checkbox `w-3.5 h-3.5 border border-black`) | `Catatan` (`10%`).
 
@@ -70,9 +76,10 @@ Before rendering any of the 5 formats, the data pipeline MUST enforce the exact 
   - Sending Picking WA Grup is an **Admin helper broadcast**; in `ManualShipmentTab`, it does **NOT** replace the mandatory 2-step physical print (`is_picking_printed` A4 + `is_label_printed` A6) required to transition an order from `Pesanan Baru` to `Sedang Diproses`.
 
 ### Format 3: Picking List Tugas Picking (`PickingTasksView.tsx`)
-- **Dual Identifier Standard (`no_sj` + `invoice_picking`)**:
+- **Dual Identifier Standard (`no_sj` + `invoice_picking`) & Universal `Cetak SJ`**:
   - Always display both **`no_sj`** (Business Document ID, e.g., `26.10.00010`) AND **`invoice_picking`** (Unique Queue Registration ID, e.g., `WA20261003IZZO`, plus its scannable QR Code).
   - **Hard Constraint**: `#OUT [invoice_picking]` WA scans and web scanner actions correlate strictly via `invoice_picking`.
+  - Tombol **`Cetak SJ`** tersedia di semua kartu antrean aktif (`!isDone`, bukan hanya `SPS`) dengan format seragam A4 ber-QR lokal `#OUT [invoice_picking]`.
 - **Full Location Visibility**:
   - Display ALL valid warehouse locations for each SKU simultaneously (grouped and badged by Priority 1 $\rightarrow$ Priority 2 $\rightarrow$ Priority 3 with live rack quantities) so the picker has immediate fallback visibility if Priority 1 rack stock is insufficient.
 

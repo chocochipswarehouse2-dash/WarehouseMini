@@ -4,6 +4,37 @@
 
 ---
 
+## v2.47.0 — 29 November 2026
+**Modul**: Cetak Dokumen Picking A4, Tugas Picking, Pesanan Saya & Webhook WA 24/7 (`gas/fonnte_handler.js`, `src/services/pickingSync.ts`, `src/services/supabase.ts`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`, `ManualShipmentTab.tsx`, `DistribusiPickingModal.tsx`, `FulfillmentRefillModal.tsx`, `PeminjamanView.tsx`, `PickingTasksView.tsx`, `ReturBarangTab.tsx`, `.agents/skills/wms-print-receipt-documents/SKILL.md`, `.agents/skills/wms-picking-completion-sync-guardrails/SKILL.md`)
+- **Standarisasi Universal QR Code `#OUT [invoice_picking]` (Standar Shopee) di Seluruh SJ Picking A4**:
+  - Menambahkan helper `ensurePickingInvoiceForSjSupabase` di `src/services/supabase.ts` agar setiap cetak SJ Picking A4 otomatis mengikat/memakai ulang `invoice_picking` (`WA...`) yang identik dengan baris `picking_list` di Tugas Picking tanpa membuat duplikat atau mereset progres.
+  - Menyatukan seluruh cetak SJ Picking A4 — **Refill / SJ Pengiriman** (`DistribusiPickingModal`, `FulfillmentRefillModal`), **SPS Peminjaman** (`PeminjamanView`), **Cetak SJ Universal di Tugas Picking** (kini tersedia untuk seluruh kartu tugas aktif `!isDone`, bukan hanya `SPS`), **Manual Shipment Satuan/Massal** (`ManualShipmentTab`), dan **Retur Barang** (`ReturBarangTab`) — memakai QR Code lokal (`QRCode.toDataURL`) berformat `#OUT [invoice_picking]` standar Shopee dan menghapus 100% sisa ketergantungan `api.qrserver.com`.
+- **Sinkronisasi Otomatis 24/7 Scan WA `#OUT [invoice_picking]` -> Tugas Picking `SELESAI`**:
+  - Menambahkan `syncWaOutToPickingList` di `gas/fonnte_handler.js` (berjalan 24/7 server-side walau browser WMS tertutup) serta menyelaraskan fallback realtime idempotent di `src/services/pickingSync.ts`.
+  - Saat operator scan QR `#OUT WA...` dan mengirim via WhatsApp, sistem otomatis mencocokkan `invoice_picking`, menjumlahkan `qty_picked`, merangkum lokasi rak aktual ke `lokasi`, mencatat `picker_name`, dan memindahkan Tugas Picking ke **`SELESAI`** (termasuk bila item kurang/sebagian agar tetap dapat diklik **`Lanjutkan Sisa`**).
+- **Cetak Lokasi Stok Store Fallback di SJ Picking A4 & Lembar Ceklis Admin A4**:
+  - Ketika stok gudang kosong atau kurang dari permintaan (`warehouseTotalQty < qty`) sementara stok toko tersedia, info `Store: BTS [1], CPJ [2], ...` kini otomatis ikut tercetak di bawah kolom Lokasi pada **SJ Picking A4** DAN **Lembar Ceklis Admin A4** di seluruh kanal Pesanan Saya (**Shopee**, **TikTok**, **Website/WooCommerce**, **IG Live**, dan **Manual Shipment**).
+
+---
+
+## v2.46.6 — 29 November 2026
+**Modul**: Pesanan Saya & Pusat Resolusi — Viewport-Sticky Table Header (`StickyTableScrollContainer.tsx`, `src/index.css`, `DesktopWorkspaceTabBar.tsx`, `App.tsx`, `ManualShipmentTab.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`, `DistribusiStoreTab.tsx`, `ReturBarangTab.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`)
+- **Perbaikan Sticky Header: HANYA Header Tabel yang Menempel (Bagian Atas Ikut Ter-Scroll Lega)**:
+  - Menghapus pembatasan kotak scroll sempit (`maxHeight = viewportH - docTop`) pada `<StickyTableScrollContainer>` yang sebelumnya membuat seluruh bagian atas (judul, tab status, kolom pencarian, dan bar `Pilih Semua`) tampak ikut *sticky* dan menyisakan ruang sempit untuk baris tabel.
+  - Mengubah `<StickyTableScrollContainer>` menjadi mode **Viewport Sticky** sejati (dan mengganti `overflow-hidden` menjadi `overflow-x-clip` pada seluruh kartu tabel utama): saat halaman di-scroll ke bawah, seluruh toolbar/filter atas ikut naik keluar layar sehingga **90%+ tinggi layar** lega untuk daftar pesanan, dan **HANYA header tabel (`<thead>`)** yang menempel tepat di bawah bar navigasi atas (`--wms-sticky-top` terukur otomatis dari `[data-wms-sticky-topbar="true"]`), dilengkapi fallback translasi `thead` sinkron saat layar sempit memerlukan scroll horizontal.
+
+---
+
+## v2.46.5 — 29 November 2026
+**Modul**: Pesanan Saya — Header Manual Shipment & IG Live + Penyeragaman Tabel Website (`RekapOrderViews.tsx`, `IGLiveOrderViews.tsx`, `OnlineMarketplaceTab.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`)
+- **Perapian Header Tabel Manual Shipment & IG Live Selaras Marketplace**:
+  - Menghapus `truncate` pada seluruh label `<th>` di `RekapOrderViews.tsx` dan `IGLiveOrderViews.tsx` serta menyamakan tipografi header (`text-[10px] font-extrabold uppercase tracking-wider leading-tight`) agar judul kolom seperti `No. Pesanan & Store`, `Opsi Pengiriman`, `Status & Dokumen`, dan `Nama Cust` membungkus rapi 2 baris tanpa terpotong elipsis (`...`).
+  - Mempertegas garis pemisah antar kolom (`border-slate-200 dark:border-slate-700`), memperhalus ikon sort (`w-2.5 h-2.5 shrink-0 opacity-45`), menyeimbangkan proporsi lebar kolom hingga tepat `100%`, serta memberi ruang kanan `pl-2 pr-3` pada header `Aksi` (termasuk di Shopee, TikTok, dan Website) agar tidak menempel dengan scrollbar vertikal.
+- **Perbaikan Anomali Struktur Kolom Website & WooCommerce (`OnlineMarketplaceTab.tsx`)**:
+  - Menyatukan kolom `No` dan `No. Pesanan` yang sebelumnya terpisah menjadi 2 kolom (12 kolom aktif / 11 kolom arsip) menjadi **1 kolom sticky-kiri `No` terpadu (`w-[13%]`/`w-[13.5%]`)** yang 100% seragam dengan tabel **Shopee** dan **TikTok** (11 kolom aktif / 10 kolom arsip), menghapus nomor baris palsu `#{orderIdx + 1}` saat pesanan belum memiliki `#No. Urut Harian`, serta menambahkan `line-clamp-3` pada status di tab `Selesai`.
+
+---
+
 ## v2.46.4 — 29 November 2026
 **Modul**: Pesanan Saya & Pusat Resolusi (`src/components/PesananSaya/StickyTableScrollContainer.tsx`, `src/index.css`, `PesananSayaView.tsx`, `ManualShipmentTab.tsx`, `RekapOrderViews.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveOrderViews.tsx`, `DistribusiStoreTab.tsx`, `ReturBarangTab.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`)
 - **Perbaikan Tuntas Sticky Table Header Auto-Fit Viewport & Cross-Browser (Zero Double-Scroll)**:

@@ -2,77 +2,205 @@ import { supabaseFetch } from './supabase';
 import { sendFonnteMessage, getFonnteConfig, normalizeWhatsAppNumber } from './whatsapp';
 import { PickingListItem } from '../types';
 
+function cleanOperatorName(raw?: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return 'Picker WA';
+  if (s.includes('|')) {
+    const left = s.split('|')[0].trim();
+    if (left) return left;
+  }
+  return s;
+}
+
+const inFlightInvoices = new Set<string>();
+const alertedInvoices = new Set<string>();
+
+/**
+ * Client-side realtime fallback untuk sinkronisasi scan WA / Web `#OUT [invoice_picking]` -> `picking_list`.
+ * - Menyelaraskan SELURUH baris dalam 1 `invoice_picking` (bukan hanya 1 SKU)
+ * - Menghitung qty_picked aktual per SKU + ringkasan rak + nama picker aktual dari `log_produk`
+ * - Otomatis memindahkan status ke `SELESAI` (termasuk kondisi kurang/sebagian agar tetap bisa diklik `Lanjutkan Sisa`)
+ * - Idempoten: jika GAS server-side sudah memperbarui baris ke status & qty yang sama, tidak melakukan PATCH ulang.
+ */
 export async function processPickingSync(logEntry: any) {
-  // Hanya proses jika ada invoice yang kemungkinan adalah invoice_picking
-  if (!logEntry.invoice || !logEntry.invoice.startsWith('WA')) {
+  const rawInvoice = String(logEntry?.invoice || '').trim().toUpperCase();
+  const logType = String(logEntry?.type || '').trim().toUpperCase();
+  if (!rawInvoice || !rawInvoice.startsWith('WA')) {
+    return;
+  }
+  if (!['OUT', 'ADJ_OUT', 'IN', 'ADJ_IN'].includes(logType)) {
+    return;
+  }
+  if (inFlightInvoices.has(rawInvoice)) {
     return;
   }
 
+  inFlightInvoices.add(rawInvoice);
   try {
-    const invoice = logEntry.invoice;
-    const skuUpper = (logEntry.sku || '').toUpperCase().trim();
+    // 1. Ambil seluruh baris picking_list untuk invoice_picking ini
+    const pickingRows = await supabaseFetch<PickingListItem[]>(
+      'picking_list',
+      'GET',
+      null,
+      `select=id,no_sj,sku,qty_req,qty_picked,status,lokasi,picker_name,invoice_picking&invoice_picking=ilike.${encodeURIComponent(rawInvoice)}&limit=1000`
+    );
 
-    // 1. Ambil baris picking_list yang sesuai dengan invoice & sku ini
-    const query = `select=*&invoice_picking=eq.${invoice}&sku=eq.${skuUpper}`;
-    const pickingRows = await supabaseFetch<PickingListItem[]>('picking_list', 'GET', null, query);
-    
     if (!pickingRows || pickingRows.length === 0) {
-      // Tidak ditemukan di picking list, berarti log ini tidak terkait dengan tugas picking yang aktif
       return;
     }
 
-    const targetRow = pickingRows[0];
+    // 2. Ambil seluruh log_produk untuk invoice ini agar multi-rak & multi-pesan terakumulasi presisi
+    const allLogs = await supabaseFetch<
+      Array<{ type?: string; sku?: string; qty?: number; lokasi?: string; operator?: string }>
+    >(
+      'log_produk',
+      'GET',
+      null,
+      `select=type,sku,qty,lokasi,operator&invoice=ilike.${encodeURIComponent(rawInvoice)}&limit=2000`
+    );
 
-    // 2. Ambil semua log_produk untuk invoice & sku ini untuk re-kalkulasi
-    const logQuery = `select=type,qty&invoice=eq.${invoice}&sku=eq.${skuUpper}`;
-    const allLogs = await supabaseFetch<any[]>('log_produk', 'GET', null, logQuery);
+    if (!allLogs || !Array.isArray(allLogs) || allLogs.length === 0) return;
 
-    if (!allLogs || !Array.isArray(allLogs)) return;
+    const qtyBySku = new Map<string, number>();
+    const locMapBySku = new Map<string, Map<string, number>>();
+    const pickerBySku = new Map<string, string>();
+    const fallbackPicker = cleanOperatorName(logEntry?.operator);
 
-    // 3. Kalkulasi total qty_picked
-    // Aturan: #OUT = barang diambil dari rak (qty_picked bertambah)
-    // #IN = barang dikembalikan ke rak (qty_picked berkurang)
-    let totalPicked = 0;
     for (const log of allLogs) {
-      const type = (log.type || '').toUpperCase();
+      const sku = String(log.sku || '').trim().toUpperCase();
+      if (!sku) continue;
+      const type = String(log.type || '').trim().toUpperCase();
       const qty = Number(log.qty) || 0;
+      if (qty <= 0) continue;
+
+      const lok = String(log.lokasi || '').trim().toUpperCase();
+      if (!locMapBySku.has(sku)) locMapBySku.set(sku, new Map<string, number>());
+      const lokMap = locMapBySku.get(sku)!;
+
       if (type === 'OUT' || type === 'ADJ_OUT') {
-        totalPicked += qty;
+        qtyBySku.set(sku, (qtyBySku.get(sku) || 0) + qty);
+        if (lok && lok !== '-' && lok !== 'WAREHOUSE') {
+          lokMap.set(lok, (lokMap.get(lok) || 0) + qty);
+        }
+        if (log.operator) {
+          pickerBySku.set(sku, cleanOperatorName(log.operator));
+        }
       } else if (type === 'IN' || type === 'ADJ_IN') {
-        totalPicked -= qty;
+        qtyBySku.set(sku, (qtyBySku.get(sku) || 0) - qty);
+        if (lok && lokMap.has(lok)) {
+          lokMap.set(lok, Math.max(0, (lokMap.get(lok) || 0) - qty));
+        }
       }
     }
 
-    // Pastikan qty_picked tidak negatif
-    if (totalPicked < 0) totalPicked = 0;
+    // 3. Patch hanya baris yang berbeda (idempoten & bounded parallel concurrency 8)
+    const rowsToPatch: Array<{ id: string | number; body: Record<string, any> }> = [];
+    const anomalies: Array<{ sku: string; req: number; picked: number }> = [];
 
-    // 4. Update qty_picked di Supabase
-    if (targetRow.qty_picked !== totalPicked) {
-      await supabaseFetch('picking_list', 'PATCH', { qty_picked: totalPicked }, `id=eq.${targetRow.id}`);
-      console.log(`[PickingSync] Updated invoice ${invoice} SKU ${skuUpper} qty_picked: ${totalPicked}`);
+    for (const row of pickingRows) {
+      const skuUpper = String(row.sku || '').trim().toUpperCase();
+      const pickedQty = Math.max(0, qtyBySku.get(skuUpper) || 0);
+      const reqQty = Number(row.qty_req) || 0;
+
+      if (pickedQty !== reqQty) {
+        anomalies.push({ sku: skuUpper, req: reqQty, picked: pickedQty });
+      }
+
+      let lokSummary = row.lokasi || '-';
+      if (pickedQty > 0) {
+        const lokMap = locMapBySku.get(skuUpper);
+        if (lokMap && lokMap.size > 0) {
+          const validEntries = Array.from(lokMap.entries()).filter(([, q]) => q > 0);
+          if (validEntries.length > 0) {
+            lokSummary = validEntries
+              .map(([l, q]) => (validEntries.length > 1 ? `${l} (${q})` : l))
+              .join(', ');
+          }
+        }
+      }
+
+      const actualPicker =
+        pickerBySku.get(skuUpper) ||
+        (row.picker_name ? String(row.picker_name).trim() : '') ||
+        fallbackPicker;
+
+      const alreadySynced =
+        row.status === 'SELESAI' &&
+        Number(row.qty_picked || 0) === pickedQty &&
+        (row.picker_name || '') === actualPicker &&
+        (row.lokasi || '-') === lokSummary;
+
+      if (!alreadySynced) {
+        rowsToPatch.push({
+          id: row.id,
+          body: {
+            qty_picked: pickedQty,
+            status: 'SELESAI',
+            picker_name: actualPicker,
+            lokasi: lokSummary,
+          },
+        });
+      }
     }
 
-    // 5. Kirim Notifikasi via Fonnte jika ada anomali
-    const selisih = targetRow.qty_req - totalPicked;
-    if (selisih !== 0) {
+    if (rowsToPatch.length > 0) {
+      const CONCURRENCY = 8;
+      for (let i = 0; i < rowsToPatch.length; i += CONCURRENCY) {
+        const chunk = rowsToPatch.slice(i, i + CONCURRENCY);
+        await Promise.all(
+          chunk.map((item) =>
+            supabaseFetch('picking_list', 'PATCH', item.body, `id=eq.${item.id}`).catch((err) => {
+              console.warn(`[PickingSync] Patch id=${item.id} failed:`, err);
+            })
+          )
+        );
+      }
+
+      // Safety sweep agar 0 baris tertinggal non-SELESAI pada invoice ini
+      await supabaseFetch(
+        'picking_list',
+        'PATCH',
+        { status: 'SELESAI', picker_name: fallbackPicker },
+        `invoice_picking=ilike.${encodeURIComponent(rawInvoice)}&status=neq.SELESAI`
+      ).catch(() => {});
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('wms_picking_list_updated', { detail: { invoice: rawInvoice } }));
+        window.dispatchEvent(new CustomEvent('picking_list_updated', { detail: { invoice: rawInvoice } }));
+      }
+      console.log(
+        `[PickingSync] Auto-completed invoice ${rawInvoice} (${pickingRows[0]?.no_sj}): ${rowsToPatch.length}/${pickingRows.length} rows updated`
+      );
+    }
+
+    // 4. Kirim 1 ringkasan peringatan via Fonnte (anti-spam per invoice) jika ada selisih kurang/lebih
+    if (anomalies.length > 0 && rowsToPatch.length > 0 && !alertedInvoices.has(rawInvoice)) {
       const fonnteCfg = getFonnteConfig();
-      if (!fonnteCfg.token || !fonnteCfg.groupTarget || !fonnteCfg.autoSendEnabled) {
-        return; // Fonnte tidak diatur atau dimatikan
+      if (fonnteCfg.token && fonnteCfg.groupTarget && fonnteCfg.autoSendEnabled) {
+        alertedInvoices.add(rawInvoice);
+        const targetGroup = normalizeWhatsAppNumber(fonnteCfg.groupTarget);
+        const noSj = pickingRows[0]?.no_sj || rawInvoice;
+        const lines = anomalies.slice(0, 12).map((a) => {
+          const diff = a.req - a.picked;
+          const label = diff > 0 ? `Kurang ${diff}` : `Lebih ${Math.abs(diff)}`;
+          return `• \`${a.sku}\`: ${a.picked}/${a.req} pcs (${label})`;
+        });
+        if (anomalies.length > 12) {
+          lines.push(`• ...dan ${anomalies.length - 12} SKU lainnya`);
+        }
+        const pesan =
+          `⚠️ *[Picking WA Selesai Sebagian / Selisih]*\n` +
+          `Surat Jalan: *${noSj}*\n` +
+          `Invoice: \`${rawInvoice}\`\n` +
+          `Picker: ${fallbackPicker}\n` +
+          `Status Tugas Picking: *SELESAI (Dapat Lanjutkan Sisa)*\n\n` +
+          lines.join('\n');
+        await sendFonnteMessage(targetGroup, pesan, fonnteCfg.token).catch(() => {});
       }
-
-      const targetGroup = normalizeWhatsAppNumber(fonnteCfg.groupTarget);
-      let pesan = '';
-      if (selisih > 0) {
-        pesan = `⚠️ *[Peringatan Picking]*\nSurat Jalan: ${targetRow.no_sj}\nInvoice: ${invoice}\nSKU: ${skuUpper}\nStatus: Kurang ${selisih} pcs.\n(Target: ${targetRow.qty_req}, Terambil: ${totalPicked})`;
-      } else if (selisih < 0) {
-        pesan = `⚠️ *[Peringatan Picking]*\nSurat Jalan: ${targetRow.no_sj}\nInvoice: ${invoice}\nSKU: ${skuUpper}\nStatus: Kelebihan ${Math.abs(selisih)} pcs.\n(Target: ${targetRow.qty_req}, Terambil: ${totalPicked})`;
-      }
-
-      await sendFonnteMessage(targetGroup, pesan, fonnteCfg.token);
-      console.log(`[PickingSync] Fonnte alert sent for ${invoice} - ${skuUpper}`);
     }
-
   } catch (err) {
     console.error('[PickingSync] Error processing log entry:', err);
+  } finally {
+    inFlightInvoices.delete(rawInvoice);
   }
 }

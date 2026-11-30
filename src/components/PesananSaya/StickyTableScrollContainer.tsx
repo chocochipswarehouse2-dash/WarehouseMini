@@ -1,89 +1,184 @@
-import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 export interface StickyTableScrollContainerProps {
   children: React.ReactNode;
   className?: string;
-  /** Ruang cadangan di bagian bawah layar (mis. untuk pagination bar atau padding main). Default: 24px */
+  /** Dipertahankan untuk kompatibilitas props pemanggil (tidak membatasi tinggi tabel utama). */
   bottomReserve?: number;
-  /** Tinggi minimal kontainer tabel agar tetap nyaman dibaca di layar pendek. Default: 300px */
+  /** Dipertahankan untuk kompatibilitas props pemanggil. */
   minHeight?: number;
-  /** Batas atas tinggi maksimal opsional (mis. 60vh pada tabel di dalam kartu ekspansi) */
+  /**
+   * Jika diisi (mis. tabel di dalam kartu ekspansi riwayat), aktifkan mode kontainer
+   * scroll internal terbatas setinggi `maxHeightCapPx`.
+   * Jika TIDAK diisi (default seluruh tabel utama Pesanan Saya), tabel tampil penuh mengikuti
+   * scroll halaman sehingga seluruh toolbar/filter ikut ter-scroll ke atas dan HANYA header tabel
+   * (`<thead>`) yang menempel di bawah bar navigasi atas.
+   */
   maxHeightCapPx?: number;
 }
 
 /**
- * Kontainer scroll tabel terukur otomatis terhadap viewport (setara Tabel Stok Produk / InventoryList).
- * Menghitung posisi Y aktual dari atas dokumen sehingga kontainer tabel pas sampai bawah layar
- * tanpa double-scroll jendela luar, dan mengunci seluruh <th> di <thead> secara cross-browser
- * (Chrome, Edge, Firefox, Safari macOS & iOS).
+ * Mengukur tinggi bar navigasi atas yang sticky (`DesktopWorkspaceTabBar` di desktop >=1024px
+ * atau mobile `<header>` di <1024px) agar header tabel menempel presisi tepat di bawahnya.
+ */
+function measureStickyTopbarHeight(): number {
+  if (typeof document === 'undefined') return 45;
+  const bars = document.querySelectorAll<HTMLElement>('[data-wms-sticky-topbar="true"]');
+  let topOffset = 0;
+  bars.forEach((bar) => {
+    const rect = bar.getBoundingClientRect();
+    if (rect.height > 0 && rect.width > 0) {
+      topOffset = Math.max(topOffset, Math.round(rect.height));
+    }
+  });
+  return topOffset;
+}
+
+/**
+ * Kontainer Sticky Table Header:
+ * - Mode Default (Viewport Sticky): Tanpa inner vertical scrollbar. Seluruh bagian atas halaman
+ *   (tab kanal, judul, tab status, kolom pencarian, tombol aksi) ikut ter-scroll ke atas sehingga
+ *   90%+ layar lega untuk baris data, dan HANYA header tabel (`<thead>`) yang menempel di atas.
+ *   • Saat lebar tabel muat di layar (desktop normal): 100% native CSS `position: sticky` (`overflow-x: clip`).
+ *   • Saat layar sempit / split-pane membutuhkan scroll horizontal: otomatis beralih ke `overflow-x: auto`
+ *     dengan translasi `thead` sinkron `requestAnimationFrame` agar header tetap menempel di atas.
+ * - Mode Boxed (`maxHeightCapPx` diset): Kontainer scroll internal dengan `thead` sticky `top: 0`.
  */
 export const StickyTableScrollContainer: React.FC<StickyTableScrollContainerProps> = ({
   children,
   className = '',
-  bottomReserve = 24,
-  minHeight = 300,
   maxHeightCapPx,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [measuredMaxHeight, setMeasuredMaxHeight] = useState<number | null>(null);
+  const isBoxedMode = typeof maxHeightCapPx === 'number' && maxHeightCapPx > 0;
+  const [stickyTopPx, setStickyTopPx] = useState<number>(() => measureStickyTopbarHeight());
+  const [needsHorizontalScroll, setNeedsHorizontalScroll] = useState<boolean>(false);
 
-  const recalcHeight = useCallback(() => {
+  const measureLayout = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    // Skip when hidden (display: none on inactive keep-alive tab or < md breakpoint)
-    if (rect.width === 0 && rect.height === 0) return;
 
-    const docTop = rect.top + window.scrollY;
-    const viewportH = window.innerHeight || document.documentElement.clientHeight || 800;
-    let available = Math.floor(viewportH - docTop - bottomReserve);
-    if (typeof maxHeightCapPx === 'number' && maxHeightCapPx > 0) {
-      available = Math.min(available, maxHeightCapPx);
+    if (!isBoxedMode) {
+      const nextTop = measureStickyTopbarHeight();
+      setStickyTopPx((prev) => (prev === nextTop ? prev : nextTop));
+
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return;
+
+      const tableEl = el.querySelector<HTMLTableElement>(':scope > table');
+      if (tableEl) {
+        // Deteksi apakah tabel benar-benar melebihi lebar kontainer (tablet sempit / split-pane)
+        const tableRectWidth = Math.ceil(tableEl.scrollWidth);
+        const containerWidth = Math.floor(el.clientWidth);
+        const overflow = tableRectWidth > containerWidth + 2;
+        setNeedsHorizontalScroll((prev) => (prev === overflow ? prev : overflow));
+      }
     }
-    const clamped = Math.max(minHeight, Math.min(available, Math.max(minHeight, viewportH - 80)));
-
-    setMeasuredMaxHeight((prev) => (prev !== null && Math.abs(prev - clamped) <= 2 ? prev : clamped));
-  }, [bottomReserve, minHeight, maxHeightCapPx]);
+  }, [isBoxedMode]);
 
   useLayoutEffect(() => {
-    recalcHeight();
-    let rafId = window.requestAnimationFrame(recalcHeight);
-    let resizeRafId = 0;
+    if (isBoxedMode) return;
+    measureLayout();
+    const rafId = window.requestAnimationFrame(measureLayout);
+    let resizeRaf = 0;
 
-    const scheduleRecalc = () => {
-      if (resizeRafId) window.cancelAnimationFrame(resizeRafId);
-      resizeRafId = window.requestAnimationFrame(recalcHeight);
+    const scheduleMeasure = () => {
+      if (resizeRaf) window.cancelAnimationFrame(resizeRaf);
+      resizeRaf = window.requestAnimationFrame(measureLayout);
     };
 
-    window.addEventListener('resize', scheduleRecalc, { passive: true });
-    window.addEventListener('orientationchange', scheduleRecalc, { passive: true });
+    window.addEventListener('resize', scheduleMeasure, { passive: true });
+    window.addEventListener('orientationchange', scheduleMeasure, { passive: true });
 
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(scheduleRecalc);
+      ro = new ResizeObserver(scheduleMeasure);
       const el = containerRef.current;
       if (el) {
         ro.observe(el);
+        const tableEl = el.querySelector(':scope > table');
+        if (tableEl) ro.observe(tableEl);
         const mainEl = el.closest('main');
         if (mainEl) ro.observe(mainEl);
-        if (el.parentElement) ro.observe(el.parentElement);
       }
+      document.querySelectorAll<HTMLElement>('[data-wms-sticky-topbar="true"]').forEach((bar) => {
+        ro?.observe(bar);
+      });
     }
 
     return () => {
       window.cancelAnimationFrame(rafId);
-      if (resizeRafId) window.cancelAnimationFrame(resizeRafId);
-      window.removeEventListener('resize', scheduleRecalc);
-      window.removeEventListener('orientationchange', scheduleRecalc);
+      if (resizeRaf) window.cancelAnimationFrame(resizeRaf);
+      window.removeEventListener('resize', scheduleMeasure);
+      window.removeEventListener('orientationchange', scheduleMeasure);
       if (ro) ro.disconnect();
     };
-  }, [recalcHeight]);
+  }, [isBoxedMode, measureLayout]);
+
+  // Fallback translasi thead vertikal saat layar sempit memerlukan overflow-x-auto
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const thead = el.querySelector<HTMLTableSectionElement>(':scope > table > thead');
+    if (!thead) return;
+
+    if (isBoxedMode || !needsHorizontalScroll) {
+      thead.style.transform = '';
+      return;
+    }
+
+    let rafId = 0;
+    const syncTheadPosition = () => {
+      rafId = 0;
+      const tableEl = el.querySelector<HTMLTableElement>(':scope > table');
+      if (!tableEl) return;
+      const tableRect = tableEl.getBoundingClientRect();
+      if (tableRect.width === 0 && tableRect.height === 0) return;
+
+      const theadHeight = thead.offsetHeight || 40;
+      const maxOffset = Math.max(0, tableRect.height - theadHeight);
+      const rawOffset = stickyTopPx - tableRect.top;
+      const clampedOffset = Math.max(0, Math.min(rawOffset, maxOffset));
+      thead.style.transform = clampedOffset > 0.5 ? `translate3d(0, ${clampedOffset}px, 0)` : '';
+    };
+
+    const onScroll = () => {
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(syncTheadPosition);
+      }
+    };
+
+    syncTheadPosition();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      thead.style.transform = '';
+    };
+  }, [isBoxedMode, needsHorizontalScroll, stickyTopPx]);
+
+  if (isBoxedMode) {
+    return (
+      <div
+        ref={containerRef}
+        style={{ maxHeight: `${maxHeightCapPx}px` }}
+        className={`wms-sticky-table-box w-full relative ${className}`}
+      >
+        {children}
+      </div>
+    );
+  }
 
   return (
     <div
       ref={containerRef}
-      style={measuredMaxHeight ? { maxHeight: `${measuredMaxHeight}px` } : undefined}
-      className={`wms-sticky-table-scroll w-full max-h-[calc(100dvh-340px)] overflow-auto relative ${className}`}
+      style={{ ['--wms-sticky-top' as string]: `${stickyTopPx}px` }}
+      className={`${
+        needsHorizontalScroll ? 'wms-sticky-table-hscroll' : 'wms-sticky-table-viewport'
+      } w-full relative ${className}`}
     >
       {children}
     </div>

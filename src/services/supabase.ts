@@ -8297,7 +8297,18 @@ export async function createPickingSuratJalanSupabase(
   const dateStr = nowIso.slice(2, 10).replace(/-/g, ''); // YYMMDD
   let tipeCode = 'SJL';
   if (cleanNoSj.includes('SPS')) tipeCode = 'SPS';
-  else if (cleanTujuan.toLowerCase().includes('marketplace') || cleanNoSj.includes('SHP') || cleanNoSj.includes('TKTK')) tipeCode = 'MRK';
+  else if (cleanNoSj.startsWith('RTR')) tipeCode = 'RTR';
+  else if (cleanNoSj.startsWith('IGL')) tipeCode = 'IGL';
+  else if (cleanNoSj.startsWith('MS-') || cleanNoSj.startsWith('MSL') || cleanNoSj.startsWith('MSW')) tipeCode = 'MNS';
+  else if (
+    cleanTujuan.toLowerCase().includes('marketplace') ||
+    cleanNoSj.includes('SHP') ||
+    cleanNoSj.includes('TKTK') ||
+    cleanNoSj.includes('WEB') ||
+    cleanNoSj.includes('WOO')
+  ) {
+    tipeCode = 'MRK';
+  }
   const randomStr = Math.random().toString(36).substring(2, 6).toUpperCase();
   const generatedInvoice = `WA${dateStr}${tipeCode}${randomStr}`;
 
@@ -8391,6 +8402,74 @@ export async function createPickingSuratJalanSupabase(
   }
 
   return { success: true, createdItems: newItems, invoice_picking: generatedInvoice };
+}
+
+/**
+ * Standar Universal QR `#OUT [invoice_picking]` untuk Cetak SJ Picking A4:
+ * - Memeriksa apakah `no_sj` sudah terdaftar di `picking_list` dan memiliki `invoice_picking` (`WA...`).
+ * - Jika sudah ada: pakai `invoice_picking` yang sama TANPA menimpa atau mereset progres picking!
+ * - Jika baris ada namun `invoice_picking` masih kosong: lengkapi `invoice_picking` baru via PATCH.
+ * - Jika belum ada di `picking_list` (dan `items` tersedia): daftarkan ke Tugas Picking via `createPickingSuratJalanSupabase`.
+ */
+export async function ensurePickingInvoiceForSjSupabase(
+  no_sj: string,
+  tujuan: string,
+  items?: Array<{ sku: string; nama_produk: string; size?: string; lokasi?: string; qty_req: number }>
+): Promise<{ invoice_picking: string; created: boolean }> {
+  const cleanNoSj = String(no_sj || '').trim().toUpperCase();
+  if (!cleanNoSj) return { invoice_picking: '', created: false };
+
+  try {
+    const existingRows = await supabaseFetch<Array<{ id: number; invoice_picking?: string }>>(
+      'picking_list',
+      'GET',
+      null,
+      `no_sj=ilike.${encodeURIComponent(cleanNoSj)}&select=id,invoice_picking&limit=100`
+    );
+
+    if (Array.isArray(existingRows) && existingRows.length > 0) {
+      const existingInv = existingRows
+        .map((r) => String(r.invoice_picking || '').trim().toUpperCase())
+        .find((inv) => inv.startsWith('WA'));
+      if (existingInv) {
+        return { invoice_picking: existingInv, created: false };
+      }
+
+      // Baris SJ sudah ada di picking_list tetapi kolom invoice_picking masih kosong -> assign tanpa reset progres
+      const dateStr = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+      const tipeCode = cleanNoSj.includes('SPS')
+        ? 'SPS'
+        : cleanNoSj.startsWith('RTR')
+        ? 'RTR'
+        : cleanNoSj.startsWith('MS')
+        ? 'MNS'
+        : 'SJL';
+      const randomStr = Math.random().toString(36).substring(2, 6).toUpperCase();
+      const assignedInv = `WA${dateStr}${tipeCode}${randomStr}`;
+      await supabaseFetch(
+        'picking_list',
+        'PATCH',
+        { invoice_picking: assignedInv },
+        `no_sj=ilike.${encodeURIComponent(cleanNoSj)}`
+      ).catch(() => {});
+      return { invoice_picking: assignedInv, created: false };
+    }
+  } catch (err) {
+    console.warn('[ensurePickingInvoiceForSjSupabase] Lookup warning:', err);
+  }
+
+  if (items && items.length > 0) {
+    try {
+      const res = await createPickingSuratJalanSupabase(cleanNoSj, tujuan, items);
+      if (res.invoice_picking) {
+        return { invoice_picking: res.invoice_picking, created: true };
+      }
+    } catch (err) {
+      console.warn('[ensurePickingInvoiceForSjSupabase] Auto-create warning:', err);
+    }
+  }
+
+  return { invoice_picking: cleanNoSj, created: false };
 }
 
 export async function updatePickingSuratJalanDetailsSupabase(

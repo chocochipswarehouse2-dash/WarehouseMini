@@ -639,26 +639,68 @@ html.dark .dark\:border-\[\#0f1523\] {
   min-width: 820px;
 }
 
-/* Bulletproof Sticky Table Header (Chrome, Edge, Firefox, Safari macOS & iOS) */
-.wms-sticky-table-scroll {
+/* Bulletproof Sticky Table Header — ONLY <thead> sticks below topbar while top toolbars scroll away */
+.wms-sticky-table-viewport {
+  overflow-x: clip;
+  overflow-y: visible;
+  position: relative;
+}
+
+.wms-sticky-table-viewport table > thead > tr > th {
+  position: sticky;
+  top: var(--wms-sticky-top, 45px);
+  z-index: 20;
+  background-clip: padding-box;
+}
+
+.wms-sticky-table-viewport table > thead > tr > th.wms-sticky-corner {
+  position: sticky;
+  top: var(--wms-sticky-top, 45px);
+  left: 0;
+  z-index: 25;
+}
+
+/* Narrow-viewport / split-pane horizontal scroll fallback (JS translates thead vertically to stick at viewport top) */
+.wms-sticky-table-hscroll {
+  overflow-x: auto;
+  overflow-y: visible;
+  position: relative;
+  -webkit-overflow-scrolling: touch;
+}
+
+.wms-sticky-table-hscroll table > thead {
+  position: relative;
+  z-index: 20;
+  will-change: transform;
+}
+
+.wms-sticky-table-hscroll table > thead > tr > th.wms-sticky-corner {
+  position: sticky;
+  left: 0;
+  z-index: 25;
+}
+
+/* Bounded inner scrollbox mode (used only for embedded preview tables with maxHeightCapPx) */
+.wms-sticky-table-box {
   overflow: auto;
   position: relative;
   -webkit-overflow-scrolling: touch;
 }
 
-.wms-sticky-table-scroll table > thead > tr > th {
+.wms-sticky-table-box table > thead > tr > th {
   position: sticky;
   top: 0;
   z-index: 20;
   background-clip: padding-box;
 }
 
-.wms-sticky-table-scroll table > thead > tr > th.wms-sticky-corner {
+.wms-sticky-table-box table > thead > tr > th.wms-sticky-corner {
   position: sticky;
   top: 0;
   left: 0;
-  z-index: 30;
+  z-index: 25;
 }
+
 
 
 

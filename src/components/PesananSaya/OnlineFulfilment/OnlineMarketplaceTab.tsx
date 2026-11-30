@@ -2237,37 +2237,35 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         ) : viewMode === 'table' ? (
           <>
             {/* Desktop 11-Column Fluid Auto-Scale Table (Border Tegas & Fit-to-Screen) */}
-            <div className="hidden md:block bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 overflow-hidden shadow-2xs">
+            <div className="hidden md:block bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 overflow-x-clip shadow-2xs">
               <StickyTableScrollContainer bottomReserve={isArchiveTab ? 76 : 24}>
                 <table className="w-full min-w-[1040px] lg:table-fixed text-left border-collapse">
                   <thead className="bg-slate-100 dark:bg-slate-800 [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-2px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-2px_0_0_rgba(71,85,105,1)]">
                     {!isPostWarehouseTab ? (
-                      <tr className="bg-slate-100 dark:bg-slate-800 border-b-2 border-slate-300 dark:border-slate-600 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                        <th className="wms-sticky-corner py-2.5 px-2 w-[5.5%] bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
+                      <tr className="bg-slate-100 dark:bg-slate-800 border-b-2 border-slate-300 dark:border-slate-600 text-[10px] font-extrabold uppercase tracking-wider leading-tight text-slate-600 dark:text-slate-300">
+                        <th className="wms-sticky-corner py-2.5 px-2.5 w-[13%] bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
                           No
                         </th>
-                        <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200 dark:border-slate-700">No. Pesanan</th>
-                        <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">Opsi Pengiriman</th>
-                        <th className="py-2.5 px-2 w-[9%] border-r border-slate-200 dark:border-slate-700">Batas Kirim</th>
-                        <th className="py-2.5 px-2 w-[11%] border-r border-slate-200 dark:border-slate-700">Status & Resi</th>
+                        <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200 dark:border-slate-700">Opsi Pengiriman</th>
+                        <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-200 dark:border-slate-700">Batas Kirim</th>
+                        <th className="py-2.5 px-2 w-[11%] border-r border-slate-200 dark:border-slate-700">Status &amp; Resi</th>
                         <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">Nama Cust</th>
                         <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">No HP</th>
-                        <th className="py-2.5 px-2 w-[9%] border-r border-slate-200 dark:border-slate-700">SKU</th>
+                        <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-200 dark:border-slate-700">SKU</th>
                         <th className="py-2.5 px-2 w-[13%] border-r border-slate-200 dark:border-slate-700">Nama Produk</th>
                         <th className="py-2.5 px-1.5 w-[3.5%] text-center border-r border-slate-200 dark:border-slate-700">Qty</th>
-                        <th className="py-2.5 px-2 w-[8%] border-r border-slate-200 dark:border-slate-700">Lokasi</th>
-                        <th className="py-2.5 px-2 w-[8.5%] text-right">Aksi</th>
+                        <th className="py-2.5 px-2 w-[7.5%] border-r border-slate-200 dark:border-slate-700">Lokasi</th>
+                        <th className="py-2.5 pl-2 pr-3 w-[8.5%] text-right">Aksi</th>
                       </tr>
                     ) : (
-                      <tr className="bg-slate-100 dark:bg-slate-800 border-b-2 border-slate-300 dark:border-slate-600 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                        <th className="wms-sticky-corner py-2.5 px-2 w-[5.5%] bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
+                      <tr className="bg-slate-100 dark:bg-slate-800 border-b-2 border-slate-300 dark:border-slate-600 text-[10px] font-extrabold uppercase tracking-wider leading-tight text-slate-600 dark:text-slate-300">
+                        <th className="wms-sticky-corner py-2.5 px-2.5 w-[13.5%] bg-slate-100 dark:bg-slate-800 border-r border-slate-300 dark:border-slate-600">
                           No
                         </th>
-                        <th className="py-2.5 px-2 w-[9%] border-r border-slate-200 dark:border-slate-700">No. Pesanan</th>
                         <th className="py-2.5 px-2 w-[9%] border-r border-slate-200 dark:border-slate-700">Opsi Pengiriman</th>
-                        <th className="py-2.5 px-2 w-[12.5%] border-r border-slate-200 dark:border-slate-700">Status & Resi</th>
+                        <th className="py-2.5 px-2 w-[13%] border-r border-slate-200 dark:border-slate-700">Status &amp; Resi</th>
                         <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-200 dark:border-slate-700">Nama Cust</th>
-                        <th className="py-2.5 px-2 w-[8.5%] border-r border-slate-200 dark:border-slate-700">No HP</th>
+                        <th className="py-2.5 px-2 w-[9%] border-r border-slate-200 dark:border-slate-700">No HP</th>
                         <th className="py-2.5 px-2 w-[10.5%] border-r border-slate-200 dark:border-slate-700">SKU</th>
                         <th className="py-2.5 px-2 w-[15%] border-r border-slate-200 dark:border-slate-700">Nama Produk</th>
                         <th className="py-2.5 px-1.5 w-[4%] text-center border-r border-slate-200 dark:border-slate-700">Qty</th>
@@ -2280,7 +2278,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                                 ? 'Alasan Batal'
                                 : 'Info Pengembalian'}
                         </th>
-                        <th className="py-2.5 px-2 w-[5.5%] text-right">Aksi</th>
+                        <th className="py-2.5 pl-2 pr-3 w-[5.5%] text-right">Aksi</th>
                       </tr>
                     )}
                   </thead>
@@ -2360,12 +2358,12 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                               >
                                 {itemIdx === 0 && (
                                   <>
-                                    {/* 1. No + Tgl Proses (Sticky Left) */}
+                                    {/* 1. No + Tgl Proses + No. Pesanan (Sticky Left — Seragam Shopee & TikTok) */}
                                     <td
                                       rowSpan={rowSpanCount}
-                                      className={`py-2.5 px-2 align-top sticky left-0 z-10 ${stickyZebraBg} border-r border-slate-300 dark:border-slate-700 ${accent.borderLeft}`}
+                                      className={`py-2.5 px-2.5 align-top sticky left-0 z-10 ${stickyZebraBg} border-r border-slate-300 dark:border-slate-700 ${accent.borderLeft}`}
                                     >
-                                      <div className="flex items-start gap-1">
+                                      <div className="flex items-start gap-1.5">
                                         {(activeTab === 'siap_diproses' ||
                                           activeTab === 'sedang_diproses' ||
                                           activeTab === 'menunggu_pickup') && (
@@ -2377,57 +2375,50 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                                             className="mt-0.5 rounded border-slate-300 text-indigo-600 shrink-0"
                                           />
                                         )}
-                                        <div className="min-w-0 flex-1 space-y-1">
-                                          {displaySeq ? (
-                                            <span
-                                              title={
-                                                isEstimatedSeq
-                                                  ? 'Estimasi nomor urut (dikunci saat proses)'
-                                                  : `No. Urut permanen (${order.daily_seq_date || '-'})`
-                                              }
-                                              className={`inline-block px-1.5 py-0.5 rounded font-mono text-[10.5px] font-extrabold tabular-nums ${
-                                                isEstimatedSeq
-                                                  ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                                                  : 'bg-indigo-600 text-white'
-                                              }`}
-                                            >
-                                              #{displaySeq}
-                                            </span>
-                                          ) : (
-                                            <span className="font-mono text-[10px] text-slate-400">#{orderIdx + 1}</span>
-                                          )}
-                                          {order.daily_seq_date && (
-                                            <div>
-                                              <span className="inline-block px-1 py-0.5 rounded font-mono text-[9px] font-semibold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                                                {formatSeqDateShort(order.daily_seq_date)}
-                                              </span>
+                                        <div className="min-w-0 flex-1">
+                                          {(displaySeq || order.daily_seq_date) && (
+                                            <div className="flex flex-wrap items-center gap-1 mb-1">
+                                              {displaySeq && (
+                                                <span
+                                                  title={
+                                                    isEstimatedSeq
+                                                      ? 'Estimasi nomor urut (dikunci saat proses)'
+                                                      : `No. Urut permanen (${order.daily_seq_date || '-'})`
+                                                  }
+                                                  className={`px-1.5 py-0.5 rounded font-mono text-[10.5px] font-extrabold tabular-nums ${
+                                                    isEstimatedSeq
+                                                      ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                                                      : 'bg-indigo-600 text-white'
+                                                  }`}
+                                                >
+                                                  #{displaySeq}
+                                                </span>
+                                              )}
+                                              {order.daily_seq_date && (
+                                                <span className="px-1.5 py-0.5 rounded font-mono text-[9.5px] font-semibold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                                  {formatSeqDateShort(order.daily_seq_date)}
+                                                </span>
+                                              )}
                                             </div>
                                           )}
+                                          <div
+                                            className="font-mono font-bold text-[11px] text-slate-900 dark:text-white break-all"
+                                            title={order.order_no}
+                                          >
+                                            {order.order_no}
+                                          </div>
+                                          {order.batch_id && (
+                                            <div className="font-mono text-[9px] text-indigo-600 dark:text-indigo-400 break-all mt-0.5">
+                                              {order.batch_id}
+                                            </div>
+                                          )}
+                                          {order.urgent_resi_alert && (
+                                            <span className="inline-block mt-1 px-1.5 py-0.5 rounded-md text-[9px] font-bold border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                                              Resi Mendesak
+                                            </span>
+                                          )}
                                         </div>
                                       </div>
-                                    </td>
-
-                                    {/* 2. No. Pesanan & Batch */}
-                                    <td
-                                      rowSpan={rowSpanCount}
-                                      className="py-2.5 px-2 align-top border-r border-slate-200 dark:border-slate-700/80"
-                                    >
-                                      <div
-                                        className="font-mono font-bold text-[11px] text-slate-900 dark:text-white break-all"
-                                        title={order.order_no}
-                                      >
-                                        {order.order_no}
-                                      </div>
-                                      {order.batch_id && (
-                                        <div className="font-mono text-[9px] text-indigo-600 dark:text-indigo-400 break-all mt-0.5">
-                                          {order.batch_id}
-                                        </div>
-                                      )}
-                                      {order.urgent_resi_alert && (
-                                        <span className="inline-block mt-1 px-1.5 py-0.5 rounded-md text-[9px] font-bold border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
-                                          Resi Mendesak
-                                        </span>
-                                      )}
                                     </td>
 
                                     {/* 2. Opsi Pengiriman */}
@@ -2675,7 +2666,10 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                                         <div className="font-mono text-[10px] font-semibold text-slate-700 dark:text-slate-200">
                                           {formatShortTimestamp(order.updated_at)}
                                         </div>
-                                        <div className="text-[9.5px] text-emerald-700 dark:text-emerald-400">
+                                        <div
+                                          className="text-[9.5px] text-emerald-700 dark:text-emerald-400 leading-snug break-words line-clamp-3"
+                                          title={order.marketplace_status || 'Selesai'}
+                                        >
                                           {order.marketplace_status || 'Selesai'}
                                         </div>
                                       </div>
@@ -3769,6 +3763,13 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                             : avail?.primaryLokasi && avail.primaryLokasi !== '-'
                               ? avail.primaryLokasi
                               : it.lokasi || '-';
+                        const storeFallback =
+                          it.item_type !== 'packaging' &&
+                          avail &&
+                          avail.warehouseTotalQty < (Number(it.qty) || 1) &&
+                          avail.storeStocks.length > 0
+                            ? avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')
+                            : '';
                         return (
                           <tr key={`${order.id}-${itemIdx}`}>
                             {itemIdx === 0 && (
@@ -3788,7 +3789,12 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                             )}
                             <td className="border border-black p-1 font-mono font-bold">{it.sku}</td>
                             <td className="border border-black p-1 text-center font-mono font-bold bg-gray-50">
-                              {lok}
+                              <div>{lok}</div>
+                              {storeFallback && (
+                                <div className="text-[7.5px] font-bold text-gray-700 leading-tight mt-0.5 border-t border-dashed border-gray-400 pt-0.5">
+                                  Store: {storeFallback}
+                                </div>
+                              )}
                             </td>
                             <td className="border border-black p-1">
                               {it.nama_produk}
@@ -3854,6 +3860,12 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                     {sortedItems.map((it) => {
                       const avail = stockMap.get(it.sku);
                       const lok = avail?.primaryLokasi || '-';
+                      const storeFallback =
+                        avail &&
+                        avail.warehouseTotalQty < (Number(it.qty_req) || 1) &&
+                        avail.storeStocks.length > 0
+                          ? avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')
+                          : '';
                       return (
                         <tr key={it.sku}>
                           <td className="border border-black p-1.5 font-mono font-bold text-[9.5px]">
@@ -3861,7 +3873,12 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                           </td>
                           <td className="border border-black p-1.5 font-mono font-bold">{it.sku}</td>
                           <td className="border border-black p-1.5 text-center font-mono font-black text-xs bg-gray-100">
-                            {lok}
+                            <div>{lok}</div>
+                            {storeFallback && (
+                              <div className="text-[8px] font-bold text-gray-800 leading-tight mt-0.5 border-t border-dashed border-gray-500 pt-0.5">
+                                Store: {storeFallback}
+                              </div>
+                            )}
                           </td>
                           <td className="border border-black p-1.5">
                             {it.nama_produk} {it.size && it.size !== '-' ? `(${it.size})` : ''}

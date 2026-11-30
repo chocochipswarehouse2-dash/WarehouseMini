@@ -1,9 +1,9 @@
 {
-  "version": "v2.46.4",
-  "versionCode": 664,
+  "version": "v2.47.0",
+  "versionCode": 670,
   "buildDate": "30 November 2026",
-  "buildHash": "wms-261130-v664-0046",
-  "releaseTitle": "WMS v2.46.4 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261130-v670-0310",
+  "releaseTitle": "WMS v2.47.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
     "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",

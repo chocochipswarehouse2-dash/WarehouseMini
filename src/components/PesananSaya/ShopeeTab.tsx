@@ -2011,7 +2011,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
         ) : viewMode === 'table' ? (
           <>
             {/* Desktop 11-Column Fluid Auto-Scale Table (Border Tegas & Fit-to-Screen) */}
-            <div className="hidden md:block bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 overflow-hidden shadow-2xs">
+            <div className="hidden md:block bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-700 overflow-x-clip shadow-2xs">
               <StickyTableScrollContainer bottomReserve={isArchiveTab ? 76 : 24}>
                 <table className="w-full min-w-[1040px] lg:table-fixed text-left border-collapse">
                   <thead className="bg-slate-100 dark:bg-slate-800 [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-2px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-2px_0_0_rgba(71,85,105,1)]">
@@ -2029,7 +2029,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                         <th className="py-2.5 px-2 w-[13%] border-r border-slate-200 dark:border-slate-700">Nama Produk</th>
                         <th className="py-2.5 px-1.5 w-[3.5%] text-center border-r border-slate-200 dark:border-slate-700">Qty</th>
                         <th className="py-2.5 px-2 w-[7.5%] border-r border-slate-200 dark:border-slate-700">Lokasi</th>
-                        <th className="py-2.5 px-2 w-[8.5%] text-right">Aksi</th>
+                        <th className="py-2.5 pl-2 pr-3 w-[8.5%] text-right">Aksi</th>
                       </tr>
                     ) : (
                       <tr className="bg-slate-100 dark:bg-slate-800 border-b-2 border-slate-300 dark:border-slate-600 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
@@ -2052,7 +2052,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                 ? 'Alasan Batal'
                                 : 'Info Pengembalian'}
                         </th>
-                        <th className="py-2.5 px-2 w-[5.5%] text-right">Aksi</th>
+                        <th className="py-2.5 pl-2 pr-3 w-[5.5%] text-right">Aksi</th>
                       </tr>
                     )}
                   </thead>
@@ -3433,6 +3433,13 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                             : avail?.primaryLokasi && avail.primaryLokasi !== '-'
                               ? avail.primaryLokasi
                               : it.lokasi || '-';
+                        const storeFallback =
+                          it.item_type !== 'packaging' &&
+                          avail &&
+                          avail.warehouseTotalQty < (Number(it.qty) || 1) &&
+                          avail.storeStocks.length > 0
+                            ? avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')
+                            : '';
                         return (
                           <tr key={`${order.id}-${itemIdx}`}>
                             {itemIdx === 0 && (
@@ -3452,7 +3459,12 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                             )}
                             <td className="border border-black p-1 font-mono font-bold">{it.sku}</td>
                             <td className="border border-black p-1 text-center font-mono font-bold bg-gray-50">
-                              {lok}
+                              <div>{lok}</div>
+                              {storeFallback && (
+                                <div className="text-[7.5px] font-bold text-gray-700 leading-tight mt-0.5 border-t border-dashed border-gray-400 pt-0.5">
+                                  Store: {storeFallback}
+                                </div>
+                              )}
                             </td>
                             <td className="border border-black p-1">
                               {it.nama_produk}
@@ -3518,6 +3530,12 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                     {sortedItems.map((it) => {
                       const avail = stockMap.get(it.sku);
                       const lok = avail?.primaryLokasi || '-';
+                      const storeFallback =
+                        avail &&
+                        avail.warehouseTotalQty < (Number(it.qty_req) || 1) &&
+                        avail.storeStocks.length > 0
+                          ? avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')
+                          : '';
                       return (
                         <tr key={it.sku}>
                           <td className="border border-black p-1.5 font-mono font-bold text-[9.5px]">
@@ -3525,7 +3543,12 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                           </td>
                           <td className="border border-black p-1.5 font-mono font-bold">{it.sku}</td>
                           <td className="border border-black p-1.5 text-center font-mono font-black text-xs bg-gray-100">
-                            {lok}
+                            <div>{lok}</div>
+                            {storeFallback && (
+                              <div className="text-[8px] font-bold text-gray-800 leading-tight mt-0.5 border-t border-dashed border-gray-500 pt-0.5">
+                                Store: {storeFallback}
+                              </div>
+                            )}
                           </td>
                           <td className="border border-black p-1.5">
                             {it.nama_produk} {it.size && it.size !== '-' ? `(${it.size})` : ''}

@@ -2868,7 +2868,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                 })()}
 
                 {/* KOMPARASI BARANG (KARTU APP DI HP, TABEL LENGKAP DI DESKTOP) */}
-                <div className="bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xs">
+                <div className="bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 overflow-x-clip shadow-2xs">
                   <div className="px-3.5 sm:px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <ArrowUpDown className="w-3.5 h-3.5 text-indigo-500 shrink-0" />

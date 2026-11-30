@@ -4,8 +4,9 @@ import {
   Package, MapPin, Calendar, ArrowRight, ExternalLink, Loader2,
   CheckCircle2, AlertTriangle, FileText, ChevronRight, Layers
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { PengecekanSJDraft, ProductItem, UserSession, ProductLocationInfo, StockRealtimeItem } from '../../types';
-import { createPickingSuratJalanSupabase, fetchStockForSkus, isPickingEligibleForPengecekan, isWarehouseLocation, getPickingPriority, getAreaFromLokasi } from '../../services/supabase';
+import { createPickingSuratJalanSupabase, ensurePickingInvoiceForSjSupabase, fetchStockForSkus, isPickingEligibleForPengecekan, isWarehouseLocation, getPickingPriority, getAreaFromLokasi } from '../../services/supabase';
 import { getWhatsAppWebUrl, getFonnteConfig, sendFonnteMessage, generateRefillPickingGroupMessage } from '../../services/whatsapp';
 import { playSaveSuccessChime, playSuccessBeep } from '../../services/audio';
 import { cleanProductName, extractCleanSizeToken } from '../../utils/sortUtils';
@@ -501,16 +502,58 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
 
   if (!isOpen || targetDrafts.length === 0) return null;
 
-  // 1. HANDLER CETAK SJ PICKING (PRINT OUT KERTAS A4 — MENDUKUNG MULTI-SJ SEKALIGUS)
-  const handlePrintSjPicking = () => {
+  // 1. HANDLER CETAK SJ PICKING (PRINT OUT KERTAS A4 — STANDAR QR #OUT [invoice_picking] SHOPEE)
+  const handlePrintSjPicking = async () => {
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
       onNotify('Jendela cetak terblokir. Harap izinkan popup di browser Anda.', 'warning');
       return;
     }
 
-    const pagesHtml = enrichedDraftGroups
-      .map((group, gIdx) => {
+    printWindow.document.open();
+    printWindow.document.write(
+      '<!DOCTYPE html><html><head><title>Menyiapkan Surat Jalan...</title></head><body style="font-family:sans-serif;padding:24px;color:#334155;">Menyiapkan Surat Jalan &amp; QR Code #OUT...</body></html>'
+    );
+    printWindow.document.close();
+
+    // Resolusi invoice_picking nyata di Tugas Picking & generate QR #OUT lokal (tanpa external API)
+    const resolvedPages = await Promise.all(
+      enrichedDraftGroups.map(async (group) => {
+        const d = group.draft;
+        let invCode = '';
+        try {
+          const ensured = await ensurePickingInvoiceForSjSupabase(
+            d.no_sj,
+            d.destination || 'Store',
+            group.items.map((it) => ({
+              sku: it.sku,
+              nama_produk: it.nama_produk,
+              size: it.size,
+              lokasi: it.primaryLokasi || it.lokasi,
+              qty_req: it.qty,
+            }))
+          );
+          invCode = ensured.invoice_picking || '';
+        } catch (err) {
+          console.warn('Gagal memastikan invoice_picking SJ Refill:', err);
+        }
+        const qrPayload = invCode ? `#OUT ${invCode}` : `#OUT ${d.no_sj}`;
+        let qrDataUrl = '';
+        try {
+          qrDataUrl = await QRCode.toDataURL(qrPayload, {
+            width: 140,
+            margin: 1,
+            errorCorrectionLevel: 'M',
+          });
+        } catch (err) {
+          console.warn('Gagal membuat QR lokal SJ Refill:', err);
+        }
+        return { group, invCode, qrPayload, qrDataUrl };
+      })
+    );
+
+    const pagesHtml = resolvedPages
+      .map(({ group, invCode, qrPayload, qrDataUrl }, gIdx) => {
         const d = group.draft;
         const itemsRowsHtml = group.items
           .map(
@@ -530,26 +573,27 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
           )
           .join('');
 
-        const qrText = encodeURIComponent(`PICKING:${d.no_sj}:${d.destination}`);
-        const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=90x90&data=${qrText}`;
-        const isLast = gIdx === enrichedDraftGroups.length - 1;
+        const isLast = gIdx === resolvedPages.length - 1;
 
         return `
         <div class="${isLast ? 'sj-page-last' : 'sj-page'}">
           <div class="header">
-            <div>
+            <div style="flex:1; padding-right:12px;">
               <div class="logo-title">CHOCOCHIPS WAREHOUSE</div>
-              <div class="doc-badge">SURAT JALAN PICKING LIST (PENGIRIMAN)${enrichedDraftGroups.length > 1 ? ` — [${gIdx + 1}/${enrichedDraftGroups.length}]` : ''}</div>
+              <div class="doc-badge">SURAT JALAN PICKING LIST (PENGIRIMAN)${resolvedPages.length > 1 ? ` — [${gIdx + 1}/${resolvedPages.length}]` : ''}</div>
+              ${invCode ? `<div style="font-family:monospace; font-size:12px; font-weight:900; color:#0f172a; margin-top:4px;">INVOICE PICKING: ${invCode}</div>` : ''}
             </div>
-            <div style="text-align:right;">
-              <img src="${qrUrl}" width="65" height="65" alt="QR Code SJ" style="display:block; margin-left:auto;" />
-              <div style="font-size:9px; color:#64748b; margin-top:2px;">Scan Validasi</div>
+            <div style="border:2px solid #0f172a; padding:6px; width:132px; text-align:center; background:#fff; flex-shrink:0;">
+              ${qrDataUrl ? `<img src="${qrDataUrl}" width="84" height="84" alt="${qrPayload}" style="display:block; margin:0 auto;" />` : ''}
+              <div style="font-size:8px; font-weight:700; color:#475569; text-transform:uppercase; margin-top:3px;">Scan WA:</div>
+              <div style="font-family:monospace; font-size:8.5px; font-weight:900; color:#0f172a; word-break:break-all; line-height:1.2;">${qrPayload}</div>
             </div>
           </div>
 
           <div class="info-grid">
             <div>
               <div class="info-item"><span class="info-label">No Surat Jalan:</span><span class="info-val font-mono" style="font-size:12px;">${d.no_sj}</span></div>
+              ${invCode ? `<div class="info-item"><span class="info-label">Invoice Picking:</span><span class="info-val font-mono" style="font-size:11px; color:#0f172a;">${invCode}</span></div>` : ''}
               <div class="info-item"><span class="info-label">Asal Gudang:</span><span class="info-val">${d.source || 'Warehouse'}</span></div>
               <div class="info-item"><span class="info-label">Tujuan Kirim:</span><span class="info-val" style="color:#2563eb;">${d.destination}</span></div>
             </div>
@@ -585,7 +629,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
           </div>
 
           <div class="instruction-note">
-            ⚠️ <strong>Instruksi Petugas Picker:</strong> Ambil barang sesuai urutan Lokasi Rak di atas. Berikan tanda centang [✓] saat barang dimasukkan ke keranjang picking. Jika ada stok kosong/rusak, tuliskan qty real yang terambil di kolom "Qty Real".
+            ⚠️ <strong>Instruksi Petugas Picker:</strong> Ambil barang sesuai urutan Lokasi Rak di atas. Setelah selesai, scan QR Code <strong>${qrPayload}</strong> di kanan atas saat mengirim scan keluar via WA agar Tugas Picking di sistem otomatis berpindah status menjadi <strong>SELESAI</strong>.
           </div>
 
           <div class="footer-sign">
@@ -610,6 +654,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
       })
       .join('');
 
+    printWindow.document.open();
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useDeferredValue, useMemo, useCallback } from 'react';
 import confetti from 'canvas-confetti';
+import QRCode from 'qrcode';
 import { NumberInput } from './common/NumberInput';
 import {
   Package,
@@ -86,6 +87,7 @@ import {
   PickingListHistoryMeta,
   completePickingSuratJalanSupabase,
   createPickingSuratJalanSupabase,
+  ensurePickingInvoiceForSjSupabase,
   savePickingBatchToSupabase,
   updatePickingSuratJalanDetailsSupabase, deletePickingSuratJalanBatchSupabase, completePickingSuratJalanBatchSupabase,
   fetchStockForSkus,
@@ -2231,6 +2233,12 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
       return;
     }
 
+    printWindow.document.open();
+    printWindow.document.write(
+      '<!DOCTYPE html><html><head><title>Menyiapkan Surat Jalan...</title></head><body style="font-family:sans-serif;padding:24px;color:#334155;">Menyiapkan Surat Jalan Picking &amp; QR Code #OUT...</body></html>'
+    );
+    printWindow.document.close();
+
     const groupSkus = Array.from(
       new Set(group.items.map((it) => (it.sku || '').trim().toUpperCase()).filter(Boolean))
     );
@@ -2248,9 +2256,50 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
         });
         setRealtimeSkuStocks((prev) => ({ ...prev, ...liveMap }));
       } catch (err) {
-        console.warn('Gagal memuat stok live sebelum cetak SPS:', err);
+        console.warn('Gagal memuat stok live sebelum cetak SJ:', err);
       }
     }
+
+    // Pastikan setiap SJ memiliki invoice_picking WA... yang valid & identik dengan Tugas Picking
+    let invCode =
+      group.items
+        .map((it) => String(it.invoice_picking || '').trim().toUpperCase())
+        .find((inv) => inv.startsWith('WA')) || '';
+    if (!invCode) {
+      try {
+        const ensured = await ensurePickingInvoiceForSjSupabase(
+          group.no_sj,
+          group.tujuan || 'Gudang',
+          group.items.map((it) => ({
+            sku: it.sku,
+            nama_produk: resolveProductName(it.sku, it.nama_produk),
+            size: it.size || '-',
+            lokasi: it.lokasi || '-',
+            qty_req: Number(it.qty_req) || 1,
+          }))
+        );
+        invCode = ensured.invoice_picking || '';
+      } catch (err) {
+        console.warn('Gagal memastikan invoice_picking saat cetak SJ:', err);
+      }
+    }
+
+    const qrPayload = invCode ? `#OUT ${invCode}` : `#OUT ${group.no_sj}`;
+    let qrDataUrl = '';
+    try {
+      qrDataUrl = await QRCode.toDataURL(qrPayload, {
+        width: 140,
+        margin: 1,
+        errorCorrectionLevel: 'M',
+      });
+    } catch (err) {
+      console.warn('Gagal membuat QR lokal SJ Picking:', err);
+    }
+
+    const isSps = group.no_sj.toUpperCase().startsWith('SPS');
+    const docTitle = isSps ? 'Surat Peminjaman Sementara (SPS)' : 'Surat Jalan Picking Gudang';
+    const noLabel = isSps ? 'No Peminjaman' : 'No Surat Jalan';
+    const totalQtyReq = group.items.reduce((s, it) => s + (Number(it.qty_req) || 0), 0);
 
     const itemsRows = group.items
       .map(
@@ -2293,56 +2342,62 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
           return `
       <tr>
         <td style="text-align:center; padding: 6px; border: 1px solid #cbd5e1;">${idx + 1}</td>
+        <td style="padding: 6px; border: 1px solid #cbd5e1; font-family: monospace; font-weight: 700;">${locText}</td>
+        <td style="padding: 6px; border: 1px solid #cbd5e1; font-family: monospace; font-weight: 700;">${it.sku}</td>
         <td style="padding: 6px; border: 1px solid #cbd5e1; font-weight: bold;">${resolveProductName(it.sku, it.nama_produk)}</td>
         <td style="text-align:center; padding: 6px; border: 1px solid #cbd5e1;">${it.size || '-'}</td>
-        <td style="padding: 6px; border: 1px solid #cbd5e1; font-family: monospace;">${it.sku}</td>
-        <td style="text-align:center; padding: 6px; border: 1px solid #cbd5e1; font-weight: bold;">${it.qty_req}</td>
-        <td style="padding: 6px; border: 1px solid #cbd5e1;">${locText}</td>
+        <td style="text-align:center; padding: 6px; border: 1px solid #cbd5e1; font-weight: 900;">${it.qty_req}</td>
+        <td style="text-align:center; padding: 6px; border: 1px solid #cbd5e1;"><div style="width:14px;height:14px;border:1.5px solid #0f172a;margin:0 auto;"></div></td>
       </tr>
     `;
         }
       )
       .join('');
 
-    const qrText = encodeURIComponent(`#OUT "Peminjaman Invoice ${group.no_sj}"`);
-    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=90x90&data=${qrText}`;
-
+    printWindow.document.open();
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Surat Peminjaman Sementara - ${group.no_sj}</title>
+        <title>${docTitle} - ${group.no_sj}</title>
         <style>
-          @page { size: A4; margin: 15mm; }
-          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1e293b; padding: 20px; }
-          .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #10b981; padding-bottom: 12px; margin-bottom: 16px; }
-          .logo-title { font-size: 20px; font-weight: 800; color: #0f172a; }
-          .logo-sub { font-size: 11px; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
-          .info-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 13px; }
-          .info-table td { padding: 4px 0; vertical-align: top; }
-          .label { width: 160px; color: #64748b; font-weight: 600; }
-          .items-table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 12px; }
-          .items-table th { background: #f1f5f9; border: 1px solid #cbd5e1; padding: 8px 6px; text-align: left; text-transform: uppercase; font-size: 11px; }
-          .footer-sign { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; text-align: center; margin-top: 40px; font-size: 12px; }
-          .sign-box { height: 65px; }
+          @page { size: A4; margin: 14mm; }
+          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1e293b; padding: 16px; }
+          .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 14px; gap: 16px; }
+          .logo-title { font-size: 19px; font-weight: 900; color: #0f172a; }
+          .logo-sub { font-size: 11px; color: #475569; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 2px; }
+          .qr-box { border: 2px solid #0f172a; padding: 6px; width: 132px; text-align: center; background: #fff; flex-shrink: 0; }
+          .info-table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 12.5px; }
+          .info-table td { padding: 3px 0; vertical-align: top; }
+          .label { width: 150px; color: #64748b; font-weight: 600; }
+          .items-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 11.5px; }
+          .items-table th { background: #f1f5f9; border: 1px solid #cbd5e1; padding: 7px 6px; text-align: left; text-transform: uppercase; font-size: 10.5px; }
+          .items-table tfoot td { background: #f8fafc; border: 1px solid #cbd5e1; padding: 7px 6px; font-weight: 800; }
+          .note-box { background: #f8fafc; border: 1px solid #cbd5e1; border-left: 3px solid #0f172a; padding: 8px 10px; font-size: 10.5px; color: #334155; margin-bottom: 20px; }
+          .footer-sign { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; text-align: center; margin-top: 28px; font-size: 12px; }
+          .sign-box { height: 60px; }
         </style>
       </head>
       <body>
         <div class="header">
           <div>
             <div class="logo-title" style="display: flex; align-items: center; gap: 8px;">
-              <img src="/logo.svg" alt="Logo" referrerPolicy="no-referrer" style="height: 28px; object-fit: contain;" onerror="this.style.display='none'" />
-              <span>WMS</span>
+              <img src="/logo.svg" alt="Logo" referrerPolicy="no-referrer" style="height: 26px; object-fit: contain;" onerror="this.style.display='none'" />
+              <span>WMS CHOCOCHIPS</span>
             </div>
-            <div class="logo-sub">Surat Peminjaman Sementara (SPS)</div>
+            <div class="logo-sub">${docTitle}</div>
+            ${invCode ? `<div style="font-family:monospace; font-size:12px; font-weight:900; color:#0f172a; margin-top:6px;">INVOICE PICKING: ${invCode}</div>` : ''}
           </div>
-          <div style="text-align:right;">
-            <img src="${qrUrl}" width="80" height="80" alt="QR Code" style="display:block; margin-left:auto;" />
+          <div class="qr-box">
+            ${qrDataUrl ? `<img src="${qrDataUrl}" width="84" height="84" alt="${qrPayload}" style="display:block; margin:0 auto;" />` : ''}
+            <div style="font-size:8px; font-weight:700; color:#475569; text-transform:uppercase; margin-top:3px;">Scan WA:</div>
+            <div style="font-family:monospace; font-size:8.5px; font-weight:900; color:#0f172a; word-break:break-all; line-height:1.2;">${qrPayload}</div>
           </div>
         </div>
 
         <table class="info-table">
-          <tr><td class="label">No Peminjaman</td><td><b>${group.no_sj}</b></td></tr>
+          <tr><td class="label">${noLabel}</td><td><b style="font-family:monospace;">${group.no_sj}</b></td></tr>
+          ${invCode ? `<tr><td class="label">Invoice Picking</td><td><b style="font-family:monospace;">${invCode}</b></td></tr>` : ''}
           <tr><td class="label">Tujuan / PIC</td><td><b>${group.tujuan}</b></td></tr>
           <tr><td class="label">Tanggal Cetak</td><td>${new Date().toLocaleString('id-ID')}</td></tr>
           <tr><td class="label">Status Dokumen</td><td><b style="color:#059669;">${group.status}</b></td></tr>
@@ -2351,18 +2406,30 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
         <table class="items-table">
           <thead>
             <tr>
-              <th style="width:35px; text-align:center;">No</th>
+              <th style="width:32px; text-align:center;">No</th>
+              <th style="width:135px;">Lokasi Rak</th>
+              <th style="width:115px;">SKU</th>
               <th>Nama Produk</th>
-              <th style="width:55px; text-align:center;">Size</th>
-              <th style="width:110px;">SKU</th>
+              <th style="width:50px; text-align:center;">Size</th>
               <th style="width:45px; text-align:center;">Qty</th>
-              <th style="width:110px;">Lokasi</th>
+              <th style="width:42px; text-align:center;">Pick</th>
             </tr>
           </thead>
           <tbody>
             ${itemsRows}
           </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="5" style="text-align:right; text-transform:uppercase; font-size:10.5px;">Total (${group.items.length} SKU)</td>
+              <td style="text-align:center;">${totalQtyReq}</td>
+              <td></td>
+            </tr>
+          </tfoot>
         </table>
+
+        <div class="note-box">
+          <strong>Standar Scan WA Otomatis:</strong> Scan QR <strong>${qrPayload}</strong> di kanan atas saat mengirim scan keluar via WA agar sistem otomatis mencocokkan jumlah terambil dan memindahkan Tugas Picking ini ke status <strong>SELESAI</strong>.
+        </div>
 
         <div class="footer-sign">
           <div>
@@ -2381,7 +2448,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
             <div>Diterima Oleh,</div>
             <div class="sign-box"></div>
             <div>( _________________ )</div>
-            <div style="color:#64748b; font-size:10px; margin-top:4px;">Peminjam / Ekspedisi</div>
+            <div style="color:#64748b; font-size:10px; margin-top:4px;">${isSps ? 'Peminjam / PIC' : 'Packing / Ekspedisi'}</div>
           </div>
         </div>
         <script>window.onload = () => window.print();</script>
@@ -2391,7 +2458,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
     printWindow.document.close();
   };
 
-  const handlePrintHasilPicking = (group: PickingSuratJalanGroup) => {
+  const handlePrintHasilPicking = async (group: PickingSuratJalanGroup) => {
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
       onNotify('Popup terblokir, izinkan popup browser untuk cetak PDF', 'warning');
@@ -2434,9 +2501,23 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
       })
       .join('');
 
-    const qrText = encodeURIComponent(`#SJ "${group.no_sj}"`);
-    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=90x90&data=${qrText}`;
+    const invCode =
+      group.items
+        .map((it) => String(it.invoice_picking || '').trim().toUpperCase())
+        .find((inv) => inv.startsWith('WA')) || '';
+    const qrPayload = invCode ? `#OUT ${invCode}` : `#SJ ${group.no_sj}`;
+    let qrDataUrl = '';
+    try {
+      qrDataUrl = await QRCode.toDataURL(qrPayload, {
+        width: 140,
+        margin: 1,
+        errorCorrectionLevel: 'M',
+      });
+    } catch (err) {
+      console.warn('Gagal membuat QR lokal Hasil Picking:', err);
+    }
 
+    printWindow.document.open();
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
@@ -2445,7 +2526,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
         <style>
           @page { size: A4; margin: 15mm; }
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1e293b; padding: 20px; }
-          .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #3b82f6; padding-bottom: 12px; margin-bottom: 16px; }
+          .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; }
           .logo-title { font-size: 20px; font-weight: 800; color: #0f172a; }
           .logo-sub { font-size: 11px; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
           .info-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 13px; }
@@ -2461,14 +2542,17 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
         <div class="header">
           <div>
             <img src="/logo.svg" style="height:28px;" />
+            <div class="logo-sub" style="margin-top:4px;">Bukti Hasil Picking Gudang</div>
           </div>
-          <div style="text-align:right;">
-            <img src="${qrUrl}" width="80" height="80" alt="QR Code" style="display:block; margin-left:auto;" />
+          <div style="border:1.5px solid #0f172a; padding:4px; text-align:center; width:115px;">
+            ${qrDataUrl ? `<img src="${qrDataUrl}" width="72" height="72" alt="${qrPayload}" style="display:block; margin:0 auto;" />` : ''}
+            <div style="font-family:monospace; font-size:7.5px; font-weight:800; margin-top:2px; word-break:break-all;">${qrPayload}</div>
           </div>
         </div>
 
         <table class="info-table">
           <tr><td class="label">No Surat Jalan</td><td><b>${group.no_sj}</b></td></tr>
+          ${invCode ? `<tr><td class="label">Invoice Picking</td><td><b style="font-family:monospace;">${invCode}</b></td></tr>` : ''}
           <tr><td class="label">Tujuan / PIC</td><td><b>${group.tujuan}</b></td></tr>
           <tr><td class="label">Picker</td><td><b>${group.picker_name || '-'}</b></td></tr>
           <tr><td class="label">Tanggal Cetak</td><td>${new Date().toLocaleString('id-ID')}</td></tr>
@@ -7768,13 +7852,14 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                         </button>
                       </div>
                     )}
-                    {group.no_sj.startsWith('SPS') && !isDone && (
+                    {!isDone && (
                       <button
+                        type="button"
                         onClick={(e) => { e.preventDefault(); e.stopPropagation(); handlePrintSPS(group); }}
-                        className="px-3 py-2 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 rounded-xl text-[10px] font-extrabold uppercase transition-all shadow-sm active:scale-95 flex items-center gap-1.5"
-                        title="Cetak SJ Peminjaman"
+                        className="px-3 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-[10px] font-extrabold uppercase transition-all shadow-2xs active:scale-95 flex items-center gap-1.5 cursor-pointer"
+                        title="Cetak Surat Jalan Picking A4 ber-QR #OUT"
                       >
-                        <Printer className="w-4 h-4" /> Cetak SJ
+                        <Printer className="w-3.5 h-3.5" /> Cetak SJ
                       </button>
                     )}
                     {isDone && (
