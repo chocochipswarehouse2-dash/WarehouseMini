@@ -22,6 +22,7 @@ import { globalRealtimeStore } from './store';
 import { lookupProductBySku } from '../utils/productLookup';
 import { getStoreCode } from '../utils/transactionGenerator';
 import { getFonnteConfig, sendFonnteMessage } from './whatsapp';
+import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 
 export const DEFAULT_MANUAL_SHIPMENT_GAS_URL = '';
 
@@ -976,12 +977,34 @@ let memoryManualShipmentsWatermark = '';
 let memoryManualShipmentsRawCount = 0;
 let inflightManualShipmentsPromise: Promise<ManualShipmentOrder[]> | null = null;
 const MANUAL_SHIPMENTS_SWR_TTL_MS = 2 * 60 * 1000;
+const IDB_MANUAL_SHIPMENTS_KEY = 'wms_manual_shipments_v2';
 
-export function invalidateManualShipmentsCache(): void {
-  memoryManualShipmentsCache = null;
+interface ManualShipmentsIdbSnapshot {
+  orders: ManualShipmentOrder[];
+  watermark: string;
+  rawCount: number;
+  savedAt: number;
+}
+
+function isNonReturActiveRow(item: any): boolean {
+  if (!item) return false;
+  if (String(item.status || '').toUpperCase().trim() === 'DELETED') return false;
+  const noPesanan = String(item.no_pesanan || '').toUpperCase().trim();
+  const rawNotes = String(item.notes_paket || '');
+  if (noPesanan.startsWith('RTR-') || rawNotes.includes('[RETUR_BARANG]:')) {
+    return false;
+  }
+  return true;
+}
+
+export function invalidateManualShipmentsCache(fullReset = false): void {
   memoryManualShipmentsLastFetch = 0;
-  memoryManualShipmentsWatermark = '';
-  memoryManualShipmentsRawCount = 0;
+  if (fullReset) {
+    memoryManualShipmentsCache = null;
+    memoryManualShipmentsWatermark = '';
+    memoryManualShipmentsRawCount = 0;
+    setLocalDbMeta(IDB_MANUAL_SHIPMENTS_KEY, null).catch(() => {});
+  }
 }
 
 export async function fetchManualShipments(forceRefresh = false): Promise<ManualShipmentOrder[]> {
@@ -998,47 +1021,123 @@ export async function fetchManualShipments(forceRefresh = false): Promise<Manual
 
   const runFetch = async (): Promise<ManualShipmentOrder[]> => {
     try {
-      let checkedWm: { latestMarker: string; totalCount: number } | null = null;
-      if (
-        !forceRefresh &&
-        memoryManualShipmentsCache &&
-        memoryManualShipmentsWatermark &&
-        memoryManualShipmentsRawCount > 0
-      ) {
-        checkedWm = await fetchSupabaseWatermark('manual_shipment', 'updated_at');
-        if (
-          checkedWm &&
-          checkedWm.totalCount === memoryManualShipmentsRawCount &&
-          checkedWm.latestMarker === memoryManualShipmentsWatermark
-        ) {
-          memoryManualShipmentsLastFetch = Date.now();
-          return memoryManualShipmentsCache;
+      let baseOrders = memoryManualShipmentsCache;
+      let baseWatermark = memoryManualShipmentsWatermark;
+      let baseRawCount = memoryManualShipmentsRawCount;
+
+      if ((!baseOrders || !baseWatermark || baseRawCount <= 0) && !forceRefresh) {
+        const idbSnap = await getLocalDbMeta<ManualShipmentsIdbSnapshot>(IDB_MANUAL_SHIPMENTS_KEY);
+        if (idbSnap && Array.isArray(idbSnap.orders)) {
+          baseOrders = idbSnap.orders;
+          baseWatermark = idbSnap.watermark || '';
+          baseRawCount = Number(idbSnap.rawCount) || 0;
+          if (!memoryManualShipmentsCache) {
+            memoryManualShipmentsCache = baseOrders;
+            memoryManualShipmentsWatermark = baseWatermark;
+            memoryManualShipmentsRawCount = baseRawCount;
+          }
         }
       }
 
-      const data = await supabaseFetch<any[]>('manual_shipment', 'GET', null, 'select=*&order=created_at.desc&limit=1500');
-      if (!data) return memoryManualShipmentsCache || [];
+      let checkedWm: { latestMarker: string; totalCount: number } | null = null;
+      if (!forceRefresh && baseOrders && baseWatermark && baseRawCount > 0) {
+        checkedWm = await fetchSupabaseWatermark('manual_shipment', 'updated_at');
+        if (
+          checkedWm &&
+          checkedWm.totalCount === baseRawCount &&
+          checkedWm.latestMarker === baseWatermark
+        ) {
+          memoryManualShipmentsCache = baseOrders;
+          memoryManualShipmentsWatermark = baseWatermark;
+          memoryManualShipmentsRawCount = baseRawCount;
+          memoryManualShipmentsLastFetch = Date.now();
+          return baseOrders;
+        }
+
+        // Incremental updated_at delta fetch when no rows were deleted
+        if (!checkedWm || checkedWm.totalCount < 0 || checkedWm.totalCount >= baseRawCount) {
+          const deltaRows = await supabaseFetch<any[]>(
+            'manual_shipment',
+            'GET',
+            null,
+            `select=*&updated_at=gte.${encodeURIComponent(baseWatermark)}&order=updated_at.asc&limit=500`
+          );
+          if (Array.isArray(deltaRows) && deltaRows.length < 500) {
+            const mergedMap = new Map<string, ManualShipmentOrder>();
+            for (const o of baseOrders) {
+              const k = String(o.id || o.no_pesanan || '').trim();
+              if (k) mergedMap.set(k, o);
+            }
+            let maxDeltaWm = baseWatermark;
+            for (const row of deltaRows) {
+              const ts = row?.updated_at ? String(row.updated_at) : '';
+              if (ts && ts > maxDeltaWm) maxDeltaWm = ts;
+              const k = String(row?.id || row?.no_pesanan || '').trim();
+              if (!isNonReturActiveRow(row)) {
+                if (k) mergedMap.delete(k);
+                continue;
+              }
+              const parsed = parseManualShipmentRow(row);
+              const pk = String(parsed.id || parsed.no_pesanan || '').trim();
+              if (pk) mergedMap.set(pk, parsed);
+            }
+
+            // Preserve created_at descending order
+            const merged = Array.from(mergedMap.values()).sort((a, b) =>
+              String(b.created_at || '').localeCompare(String(a.created_at || ''))
+            );
+            const nextWm = checkedWm?.latestMarker || maxDeltaWm;
+            const nextRawCount =
+              checkedWm && checkedWm.totalCount >= 0 ? checkedWm.totalCount : baseRawCount;
+
+            memoryManualShipmentsCache = merged;
+            memoryManualShipmentsWatermark = nextWm;
+            memoryManualShipmentsRawCount = nextRawCount;
+            memoryManualShipmentsLastFetch = Date.now();
+            setLocalDbMeta(IDB_MANUAL_SHIPMENTS_KEY, {
+              orders: merged,
+              watermark: nextWm,
+              rawCount: nextRawCount,
+              savedAt: Date.now(),
+            } satisfies ManualShipmentsIdbSnapshot).catch(() => {});
+            return merged;
+          }
+        }
+      }
+
+      const data = await supabaseFetch<any[]>(
+        'manual_shipment',
+        'GET',
+        null,
+        'select=*&order=created_at.desc&limit=1500'
+      );
+      if (!data) return baseOrders || memoryManualShipmentsCache || [];
 
       let maxUpdatedAt = '';
       for (const row of data) {
         const ts = row?.updated_at ? String(row.updated_at) : '';
         if (ts && (!maxUpdatedAt || ts > maxUpdatedAt)) maxUpdatedAt = ts;
       }
-      memoryManualShipmentsRawCount = data.length;
-      memoryManualShipmentsWatermark = checkedWm?.latestMarker || maxUpdatedAt;
-    
-    const nonReturData = data.filter(item => {
-      const noPesanan = String(item.no_pesanan || '').toUpperCase().trim();
-      const rawNotes = String(item.notes_paket || '');
-      if (noPesanan.startsWith('RTR-') || rawNotes.includes('[RETUR_BARANG]:')) {
-        return false;
+      if (!checkedWm) {
+        checkedWm = await fetchSupabaseWatermark('manual_shipment', 'updated_at');
       }
-      return true;
-    });
+      const nextRawCount =
+        checkedWm && checkedWm.totalCount >= 0 ? checkedWm.totalCount : data.length;
+      const nextWatermark = checkedWm?.latestMarker || maxUpdatedAt;
 
+      const nonReturData = data.filter(isNonReturActiveRow);
       const mapped = nonReturData.map((item) => parseManualShipmentRow(item));
+
+      memoryManualShipmentsRawCount = nextRawCount;
+      memoryManualShipmentsWatermark = nextWatermark;
       memoryManualShipmentsCache = mapped;
       memoryManualShipmentsLastFetch = Date.now();
+      setLocalDbMeta(IDB_MANUAL_SHIPMENTS_KEY, {
+        orders: mapped,
+        watermark: nextWatermark,
+        rawCount: nextRawCount,
+        savedAt: Date.now(),
+      } satisfies ManualShipmentsIdbSnapshot).catch(() => {});
       return mapped;
     } catch (err) {
       console.warn('Error fetching manual shipments', err);
@@ -2725,7 +2824,8 @@ export function buildManualPlannedCourierBlocks(
 
 export async function fetchManualLiveAvailability(
   orders: ManualShipmentOrder[],
-  productCatalog: ProductItem[] = []
+  productCatalog: ProductItem[] = [],
+  options?: { forceRefresh?: boolean }
 ): Promise<Map<string, ManualSkuAvailabilityInfo>> {
   const result = new Map<string, ManualSkuAvailabilityInfo>();
   const skuSet = new Set<string>();
@@ -2742,7 +2842,7 @@ export async function fetchManualLiveAvailability(
 
   let stockRows: StockRealtimeItem[] = [];
   try {
-    stockRows = await fetchStockForSkus(uniqueSkus);
+    stockRows = await fetchStockForSkus(uniqueSkus, { forceRefresh: options?.forceRefresh });
   } catch (err) {
     console.warn('[ManualShipment] Gagal memuat lokasi rak live (fail-safe):', err);
   }

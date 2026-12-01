@@ -1612,40 +1612,32 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
     return emptyLocs;
   };
 
-  // Scope realtime warehouse stock fetches ONLY to the active open SJ so View 1 Queue never lags fetching hundreds of SKUs
-  const activeSjSkusKey = React.useMemo(() => {
-    if (!activeSJ || isMinimized) return '';
-    const skuSet = new Set<string>();
-    (activeItems || []).forEach((it) => {
-      const s = (it.sku || '').trim().toUpperCase();
-      if (s) skuSet.add(s);
-    });
-    return Array.from(skuSet).sort().join(',');
-  }, [activeSJ?.no_sj, isMinimized, activeItems]);
-
-  // Fetch realtime inventory by SKUs across warehouse locations strictly for the currently opened SJ
-  useEffect(() => {
-    if (!activeSjSkusKey) return;
-    const uniqueSkus = activeSjSkusKey.split(',').filter(Boolean);
-    if (!uniqueSkus.length) return;
-
-    fetchStockForSkus(uniqueSkus)
-      .then((stocks) => {
-        setRealtimeSkuStocks((prev) => {
-          const map: Record<string, StockRealtimeItem[]> = { ...prev };
-          uniqueSkus.forEach((s) => {
-            map[s] = [];
-          });
-          stocks.forEach((stk) => {
-            const key = stk.sku.toUpperCase().trim();
-            if (!map[key]) map[key] = [];
-            map[key].push(stk);
-          });
-          return map;
+  // Tahap A: Lokasi rak realtime HANYA ditarik 1x secara eksplisit saat operator klik Mulai Picking,
+  // Kirim WA Tugas Picking, Cetak SJ Picking, atau tombol Refresh Rak — tanpa auto-fetch berulang pada activeItems.
+  const fetchLiveStockForPickingSkus = useCallback(async (skus: string[], forceRefresh = true) => {
+    const uniqueSkus = Array.from(
+      new Set(skus.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))
+    );
+    if (uniqueSkus.length === 0) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    try {
+      const stocks = await fetchStockForSkus(uniqueSkus, { forceRefresh });
+      setRealtimeSkuStocks((prev) => {
+        const map: Record<string, StockRealtimeItem[]> = { ...prev };
+        uniqueSkus.forEach((s) => {
+          map[s] = [];
         });
-      })
-      .catch((err) => console.warn('Gagal memuat stok lokasi realtime:', err));
-  }, [activeSjSkusKey, activeSJ?.no_sj]);
+        stocks.forEach((stk) => {
+          const key = (stk.sku || '').toUpperCase().trim();
+          if (!map[key]) map[key] = [];
+          map[key].push(stk);
+        });
+        return map;
+      });
+    } catch (err) {
+      console.warn('Gagal memuat stok lokasi realtime:', err);
+    }
+  }, []);
 
   // Memoized Set of SJ numbers pending in offline outbox (eliminates localStorage JSON.parse per queue card)
   const outboxSjSet = React.useMemo(() => {
@@ -2097,7 +2089,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
     let liveMap: Record<string, StockRealtimeItem[]> = { ...realtimeSkuStocks };
     if (groupSkus.length > 0) {
       try {
-        const freshStocks = await fetchStockForSkus(groupSkus);
+        const freshStocks = await fetchStockForSkus(groupSkus, { forceRefresh: true });
         groupSkus.forEach((s) => {
           liveMap[s] = [];
         });
@@ -2247,7 +2239,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
     const liveMap: Record<string, StockRealtimeItem[]> = { ...realtimeSkuStocks };
     if (groupSkus.length > 0) {
       try {
-        const freshStocks = await fetchStockForSkus(groupSkus);
+        const freshStocks = await fetchStockForSkus(groupSkus, { forceRefresh: true });
         groupSkus.forEach((s) => {
           liveMap[s] = [];
         });
@@ -2632,6 +2624,18 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
       return;
     }
 
+    // Tahap A: Tarik update lokasi rak stok live 1x khusus SKU pada list tugas picking ini saat operator klik Mulai Picking
+    const sjTargetSkus = Array.from(
+      new Set(
+        (Array.isArray(sj.items) ? sj.items : [])
+          .map((it) => String(it?.sku || '').trim().toUpperCase())
+          .filter(Boolean)
+      )
+    );
+    if (sjTargetSkus.length > 0) {
+      void fetchLiveStockForPickingSkus(sjTargetSkus, true);
+    }
+
     const cleanNoSj = sj.no_sj.toUpperCase().trim();
     const savedDraft = getPickingSjDraftsMap()[cleanNoSj];
     const cachedPriorBaselines = getCachedPickingPriorBaselinesForSj(cleanNoSj);
@@ -2996,7 +3000,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
 
     setIsRefreshingLiveLocs(true);
     try {
-      const stocks = await fetchStockForSkus(skus);
+      const stocks = await fetchStockForSkus(skus, { forceRefresh: true });
       const grouped: Record<string, StockRealtimeItem[]> = {};
       skus.forEach((s) => {
         grouped[s] = [];

@@ -566,18 +566,24 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
     return () => clearInterval(id);
   }, [isArchiveTab]);
 
+  const hasFetchedInitialStockRef = useRef(false);
+
   const refreshLiveAvailabilityAndPicking = async (
     currentOrders: OnlineOrder[],
-    currentSetup: OnlineFulfilmentSetup
+    currentSetup: OnlineFulfilmentSetup,
+    options?: { forceStock?: boolean; forceRefreshStock?: boolean }
   ) => {
-    const activeForStock = currentOrders.filter(
-      (o) =>
-        o.wms_status === 'new' ||
-        o.wms_status === 'processing' ||
-        o.wms_status === 'packed' ||
-        o.wms_status === 'ready_pickup' ||
-        o.wms_status === 'pending'
-    );
+    const shouldFetchStock = Boolean(options?.forceStock);
+    const activeForStock = shouldFetchStock
+      ? currentOrders.filter(
+          (o) =>
+            o.wms_status === 'new' ||
+            o.wms_status === 'processing' ||
+            o.wms_status === 'packed' ||
+            o.wms_status === 'ready_pickup' ||
+            o.wms_status === 'pending'
+        )
+      : [];
     const processingOrders = currentOrders.filter(
       (o) =>
         o.wms_status === 'processing' ||
@@ -587,20 +593,22 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
     );
     const batchIds = processingOrders.map((o) => o.batch_id).filter(Boolean);
 
-    setLoadingStock(true);
+    if (shouldFetchStock) setLoadingStock(true);
     try {
       const [availMap, pickingRows] = await Promise.all([
-        activeForStock.length > 0
-          ? fetchLiveWarehouseAndStoreAvailability(activeForStock, currentSetup, productCatalog)
-          : Promise.resolve(new Map<string, SkuAvailabilityInfo>()),
+        shouldFetchStock && activeForStock.length > 0
+          ? fetchLiveWarehouseAndStoreAvailability(activeForStock, currentSetup, productCatalog, {
+              forceRefresh: Boolean(options?.forceRefreshStock),
+            })
+          : Promise.resolve(null),
         batchIds.length > 0
           ? fetchPickingRowsForOnlineBatches(batchIds)
           : Promise.resolve([]),
       ]);
-      setStockMap(availMap);
+      if (availMap) setStockMap(availMap);
       setPickingProgress(computeOrderPickingProgress(processingOrders, pickingRows));
     } finally {
-      setLoadingStock(false);
+      if (shouldFetchStock) setLoadingStock(false);
     }
   };
 
@@ -631,7 +639,12 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       setStorageMode(ordersRes.storageMode);
       setImportJobs(jobsRes);
       setSetup(setupRes);
-      refreshLiveAvailabilityAndPicking(tiktokOrders, setupRes);
+      const shouldFetchStock = force || !hasFetchedInitialStockRef.current;
+      hasFetchedInitialStockRef.current = true;
+      refreshLiveAvailabilityAndPicking(tiktokOrders, setupRes, {
+        forceStock: shouldFetchStock,
+        forceRefreshStock: force,
+      });
     } catch (err: any) {
       console.error('[TikTokTab] Gagal memuat data:', err);
       onShowToast(err?.message || 'Gagal memuat data pesanan TikTok & Tokopedia', 'error');
@@ -950,7 +963,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       setPendingPreview(null);
       setLastParsedFile(null);
       playSuccessBeep();
-      refreshLiveAvailabilityAndPicking(tiktokOrders, setup);
+      refreshLiveAvailabilityAndPicking(tiktokOrders, setup, { forceStock: false });
       if (res.storageMode === 'table') {
         fetchOnlineOrders(true, 'tiktok')
           .then((fresh) => {
@@ -997,7 +1010,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       setSelectedIds(new Set());
       setActiveTab('menunggu_pickup');
       playSuccessBeep();
-      refreshLiveAvailabilityAndPicking(tiktokOrders, setup);
+      refreshLiveAvailabilityAndPicking(tiktokOrders, setup, { forceStock: false });
       const handoverNo = `SJ-KRR-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${String(Math.floor(Math.random() * 900) + 100)}`;
       triggerPrint({
         type: 'handover_sj',
@@ -1023,7 +1036,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       const saved = await saveOnlineFulfilmentSetup(next, actorName);
       setSetup(saved);
       onShowToast('Pengaturan fulfilment berhasil disimpan', 'success');
-      refreshLiveAvailabilityAndPicking(orders, saved);
+      refreshLiveAvailabilityAndPicking(orders, saved, { forceStock: false });
     } catch (err: any) {
       onShowToast(err?.message || 'Gagal menyimpan pengaturan', 'error');
       throw err;
@@ -1032,6 +1045,32 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
 
   const triggerPrint = async (payload: PrintPayload) => {
     if (payload?.type === 'picking_sj') {
+      const targetOrderMap = new Map<string, OnlineOrder>();
+      payload.blocks.forEach((b) => {
+        b.plannedOrders.forEach((po) => {
+          if (po?.order?.id) targetOrderMap.set(po.order.id, po.order);
+        });
+      });
+      const targetOrders = Array.from(targetOrderMap.values());
+      if (targetOrders.length > 0) {
+        try {
+          const freshStockMap = await fetchLiveWarehouseAndStoreAvailability(
+            targetOrders,
+            setup,
+            productCatalog,
+            { forceRefresh: true }
+          );
+          if (freshStockMap.size > 0) {
+            setStockMap((prev) => {
+              const next = new Map(prev);
+              freshStockMap.forEach((val, key) => next.set(key, val));
+              return next;
+            });
+          }
+        } catch (err) {
+          console.warn('[TikTokTab] Gagal refresh stok live sebelum cetak SJ Picking:', err);
+        }
+      }
       const nextQrMap: Record<string, string> = {};
       await Promise.all(
         payload.blocks.map(async (b) => {
@@ -1123,6 +1162,28 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
     }
   };
 
+  const openProcessModalForOrders = (targets: OnlineOrder[]) => {
+    if (targets.length === 0) return;
+    setProcessModalOrders(targets);
+    setLoadingStock(true);
+    fetchLiveWarehouseAndStoreAvailability(targets, setup, productCatalog, { forceRefresh: true })
+      .then((freshMap) => {
+        if (freshMap.size > 0) {
+          setStockMap((prev) => {
+            const next = new Map(prev);
+            freshMap.forEach((val, key) => next.set(key, val));
+            return next;
+          });
+        }
+      })
+      .catch((err) => {
+        console.warn('[TikTokTab] Gagal refresh stok live saat buka Proses Batch:', err);
+      })
+      .finally(() => {
+        setLoadingStock(false);
+      });
+  };
+
   const handleOpenProcessModal = () => {
     const targets =
       selectedIds.size > 0
@@ -1132,7 +1193,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       onShowToast('Tidak ada pesanan di Siap Diproses untuk diproses', 'warning');
       return;
     }
-    setProcessModalOrders(targets);
+    openProcessModalForOrders(targets);
   };
 
   const handleReleasePreorder = async (order: OnlineOrder) => {
@@ -3067,7 +3128,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
             const hasReadyPickup = tiktokOrders.some((o) => o.wms_status === 'ready_pickup');
             setActiveTab(hasProcessing ? 'sedang_diproses' : hasReadyPickup ? 'menunggu_pickup' : 'sedang_diproses');
             playSuccessBeep();
-            refreshLiveAvailabilityAndPicking(tiktokOrders, setup);
+            refreshLiveAvailabilityAndPicking(tiktokOrders, setup, { forceStock: false });
 
             const waWarnings = res.createdBatches.filter((b) => b.waError).map((b) => b.waError);
             if (waWarnings.length > 0 && res.channel === 'wa') {
@@ -3456,7 +3517,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                   onClick={() => {
                     const target = actionOrder;
                     setActionOrder(null);
-                    setProcessModalOrders([target]);
+                    openProcessModalForOrders([target]);
                   }}
                   className="w-full text-left p-3 rounded-xl border border-indigo-200 bg-indigo-50/70 dark:border-indigo-800 dark:bg-indigo-950/40 min-h-[48px]"
                 >

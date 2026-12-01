@@ -1264,20 +1264,26 @@ export function clearStockForSkusCache(): void {
  * Guarded by 15s short-TTL cache + in-flight deduplication + change-gated catalog dispatch
  * to prevent PostgREST egress amplification.
  */
-export async function fetchStockForSkus(skus: string[]): Promise<StockRealtimeItem[]> {
+export async function fetchStockForSkus(
+  skus: string[],
+  options?: { forceRefresh?: boolean }
+): Promise<StockRealtimeItem[]> {
   if (!skus || !skus.length) return [];
   const cleanSkus = Array.from(new Set(skus.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))).sort();
   if (cleanSkus.length === 0) return [];
 
+  const forceRefresh = Boolean(options?.forceRefresh);
   const cacheKey = cleanSkus.join('|');
-  const cached = stockForSkusShortCache.get(cacheKey);
-  if (cached && Date.now() - cached.ts < STOCK_FOR_SKUS_TTL_MS) {
-    return cached.rows.slice();
-  }
+  if (!forceRefresh) {
+    const cached = stockForSkusShortCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < STOCK_FOR_SKUS_TTL_MS) {
+      return cached.rows.slice();
+    }
 
-  const inflight = inflightStockForSkusMap.get(cacheKey);
-  if (inflight) {
-    return inflight.then((rows) => rows.slice());
+    const inflight = inflightStockForSkusMap.get(cacheKey);
+    if (inflight) {
+      return inflight.then((rows) => rows.slice());
+    }
   }
 
   const task = (async (): Promise<StockRealtimeItem[]> => {

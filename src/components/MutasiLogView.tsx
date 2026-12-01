@@ -42,6 +42,7 @@ import { ProductItem, UserSession, LogProdukItem } from '../types';
 import {
   fetchRecentLogs,
   fetchSupabaseStokFisikDirect,
+  getMemoryStokFisikCache,
   fetchAllLogs, fetchLogsBySearch,
   getSupabaseClient,
   fetchLogsByInvoice,
@@ -54,6 +55,7 @@ import {
   supabaseFetch,
 } from '../services/supabase';
 import { globalRealtimeStore } from '../services/store';
+import { getAllInventoryStocksFromLocalDb } from '../services/localDb';
 import { showGlobalLoading, hideGlobalLoading } from '../utils/globalLoading';
 import { hasPermission, isSuperadmin } from '../services/permissions';
 import { partialSearchMatch, cleanProductName, resolveProductName, resolveProductDisplaySize } from '../utils/sortUtils';
@@ -197,7 +199,13 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
 
   const loadPhysicalStocks = async () => {
     try {
-      const stocks = await fetchSupabaseStokFisikDirect();
+      let stocks = getMemoryStokFisikCache();
+      if (!stocks || stocks.length === 0) {
+        stocks = await getAllInventoryStocksFromLocalDb().catch(() => []);
+      }
+      if (!stocks || stocks.length === 0) {
+        stocks = await fetchSupabaseStokFisikDirect();
+      }
       const map = new Map<string, number>();
       if (stocks && Array.isArray(stocks)) {
         for (let i = 0; i < stocks.length; i++) {

@@ -771,7 +771,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           fetchPenerimaanProduksiFromSupabase({ forceRefresh: isManualTrigger }),
           fetchPickingListFromSupabase(isManualTrigger),
           fetchRackCapacityConfig(),
-          fetchSupabaseStokFisikDirect(isManualTrigger),
+          (async () => {
+            if (isManualTrigger) return fetchSupabaseStokFisikDirect(true);
+            const mem = getMemoryStokFisikCache();
+            if (mem && mem.length > 0) return mem;
+            const idb = await getAllInventoryStocksFromLocalDb().catch(() => [] as StockRealtimeItem[]);
+            if (idb && idb.length > 0) return idb;
+            return fetchSupabaseStokFisikDirect(false);
+          })(),
         ]);
 
         if (cloudRecountQueueRes.status === 'fulfilled' && cloudRecountQueueRes.value) {
@@ -869,7 +876,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         fetchPenerimaanProduksiFromSupabase(),
         fetchPickingListFromSupabase(false),
         fetchManualShipments(),
-        fetchSupabaseStokFisikDirect(false),
+        (async () => {
+          const mem = getMemoryStokFisikCache();
+          if (mem && mem.length > 0) return mem;
+          const idb = await getAllInventoryStocksFromLocalDb().catch(() => [] as StockRealtimeItem[]);
+          if (idb && idb.length > 0) return idb;
+          return fetchSupabaseStokFisikDirect(false);
+        })(),
       ]).then(([qRes, _aRes, pRes, pickRes, ordersRes, stockRes]) => {
         if (qRes.status === 'fulfilled' && qRes.value && Object.keys(qRes.value).length > 0) {
           try {

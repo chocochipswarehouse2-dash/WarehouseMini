@@ -318,11 +318,11 @@ export default function ReturBarangTab({
   }, [printPayload?.timestamp]);
 
   // Load initial data
-  const loadAllData = async () => {
+  const loadAllData = async (forceRefresh = false) => {
     setLoading(true);
     try {
       const [returData, outletData, cfg] = await Promise.all([
-        fetchReturOrders(),
+        fetchReturOrders(forceRefresh),
         fetchOutlets(),
         fetchPusatResolusiSettings(),
       ]);
@@ -345,7 +345,7 @@ export default function ReturBarangTab({
   };
 
   useEffect(() => {
-    loadAllData();
+    loadAllData(false);
 
     const applyReturDraft = (draft: any) => {
       if (!draft || typeof draft !== 'object') return;
@@ -1001,7 +1001,7 @@ export default function ReturBarangTab({
     if (allSkus.length === 0) return targetOrders;
 
     try {
-      const stockItems = await fetchStockForSkus(Array.from(new Set(allSkus)));
+      const stockItems = await fetchStockForSkus(Array.from(new Set(allSkus)), { forceRefresh: true });
       const skuLocMap = new Map<string, string>();
       const grouped = new Map<string, StockRealtimeItem[]>();
 
@@ -1692,7 +1692,7 @@ _Pusat Resolusi WMS Chocochips_`;
 
           <button
             type="button"
-            onClick={loadAllData}
+            onClick={() => loadAllData(true)}
             className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
             title="Segarkan Data Retur"
           >

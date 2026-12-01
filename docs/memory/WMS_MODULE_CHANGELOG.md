@@ -4,8 +4,23 @@
 
 ---
 
+## v2.49.0 — 1 Desember 2026
+**Modul**: Optimasi Supabase PostgREST Egress Tahap A + Tahap B (`src/services/supabase.ts`, `onlineFulfilmentService.ts`, `gasManualShipment.ts`, `returBarangService.ts`, `igLiveService.ts`, `PickingTasksView.tsx`, `ReturBarangTab.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `ManualShipmentTab.tsx`, `IGLiveTab.tsx`, `DashboardView.tsx`, `MutasiLogView.tsx`, `PeminjamanView.tsx`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Tahap A — Strict On-Demand Live Rack Locations (`stok_real_fisik`, Nol Looping & Nol Tarik Full Katalog)**:
+  - Menambahkan opsi `{ forceRefresh?: boolean }` pada `fetchStockForSkus` (`src/services/supabase.ts`), `fetchLiveWarehouseAndStoreAvailability` (`onlineFulfilmentService.ts`), dan `fetchManualLiveAvailability` (`gasManualShipment.ts`) agar bypass short-cache 15 detik hanya terjadi pada pemicu eksplisit pengguna.
+  - **`PickingTasksView.tsx`**: Menghapus `useEffect` auto-fetch pada `activeItems` (saat operator melakukan scan/edit qty) dan menggantinya menjadi penarikan **1x on-demand** `{ forceRefresh: true }` khusus SKU tugas terkait saat operator klik **Mulai Picking** (`handleSelectSJ`), **Kirim Tugas Picking ke WA** (`handleSendPickingWa`), **Cetak SJ Picking** (`handlePrintSPS`), serta tombol **Segarkan Lokasi Rak**.
+  - **Pesanan Saya (`ShopeeTab`, `TikTokTab`, `OnlineMarketplaceTab`, `ManualShipmentTab`, `IGLiveTab`) & `ReturBarangTab`**: Membatasi penarikan lokasi rak otomatis hanya **1x saat daftar awal dimuat** (`hasFetchedInitialStockRef`), meniadakan auto-refetch lokasi rak pasca impor, serah terima, simpan setup, maupun `onCommitted`, dan hanya menarik **1x `{ forceRefresh: true }`** khusus SKU target saat klik **Refresh**, **Proses Batch / Ceklis**, **Cetak SJ Picking A4**, atau **Kirim WA Picking**.
+  - **Penutupan Fallback Full Scan**: Menutup panggilan fallback full-table `master_produk(50000)` dan `stok_real_fisik` di `DashboardView.tsx`, `MutasiLogView.tsx`, `ManualShipmentTab.tsx`, dan `PeminjamanView.tsx` dengan memprioritaskan `getMemoryStokFisikCache()`, IndexedDB `inventory_stocks`, serta `syncSmartLowEgressCache()`.
+- **Tahap B — Seragam IndexedDB + Watermark Gate ~150B + Incremental `updated_at` Delta Sync Seluruh Pesanan Saya & Resolusi**:
+  - **`onlineFulfilmentService.ts` (`online_orders`)**: Menambahkan jalur incremental delta `updated_at=gte.<watermark>&order=updated_at.asc&limit=500`, pembatasan fetch arsip 200 baris, dan preservasi server `watermark` / `count` / `archiveCounts` pada `persistOrdersBatch` & `patchOnlineOrderFields`.
+  - **`gasManualShipment.ts` (`manual_shipment`)**: Menambahkan snapshot **IndexedDB (`wms_manual_shipments_v2`) + Watermark Gate + Incremental `updated_at` Delta Sync** serta *soft invalidation* (`invalidateManualShipmentsCache(fullReset = false)`).
+  - **`returBarangService.ts` (`retur_barang`)**: Menghapus full scan unconditional `manual_shipment?select=*` (hanya fallback terarah `no_pesanan=like.RTR-*&limit=200`), menambahkan SWR 60s + **IndexedDB (`wms_retur_orders_v1`)** + Watermark Gate + incremental delta + `invalidateReturOrdersCache()`, dan menyambungkan `forceRefresh` di `ReturBarangTab.tsx`.
+  - **`igLiveService.ts` & `IGLiveTab.tsx` (`ig_live_orders`)**: Menambahkan SWR 60s + **IndexedDB (`wms_ig_live_orders_v1`)** + Watermark Gate + incremental delta (`limit=1000`), opsi `{ skipSupabaseSync: true }` pada `saveStoredIgLiveOrders`, dan sinkronisasi **diff-only** saat fetch GAS maupun update status cetak agar tidak lagi mengirim full-table double-POST ke Supabase.
+
+---
+
 ## v2.48.4 — 30 November 2026
-**Modul**: Optimasi Darurat Supabase PostgREST Egress (`ManualShipmentTab.tsx`, `App.tsx`, `src/services/supabase.ts`, `src/services/gasManualShipment.ts`, `src/services/pickingSync.ts`, `IGLiveTab.tsx`, `InventoryView.tsx`, `PickingTasksView.tsx`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`)
+**Modul**: Optimasi Darurat Supabase PostgREST Egress & Kebijakan Zero-Tolerance Egress (`ManualShipmentTab.tsx`, `App.tsx`, `src/services/supabase.ts`, `src/services/gasManualShipment.ts`, `src/services/pickingSync.ts`, `IGLiveTab.tsx`, `InventoryView.tsx`, `PickingTasksView.tsx`, `GEMINI.md`, `SUPABASE_EGRESS_GUARDRAILS.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`)
 - **Memutus Infinite PostgREST Loop Penyebab Lonjakan 3.836 GB/Hari (99.7% PostgREST)**:
   - Menemukan dan menutup loop tanpa henti sejak `v2.45.0` antara `ManualShipmentTab.tsx` (`useEffect([orders, productCatalog])` -> `fetchManualLiveAvailability` / `fetchStockForSkus`) -> event `wms_sku_locations_patched` -> `App.tsx` (`handleSkuPatched` yang sebelumnya selalu membuat referensi array `productDatabase` baru walau data rak identik).
   - Menambahkan perbandingan diff `lokasi` + `locList` di `App.tsx` (`handleSkuPatched`) dan `src/services/supabase.ts` (`fetchStockForSkus`) sehingga event & mutasi state/IndexedDB hanya berjalan ketika rak/qty benar-benar berubah, disertai **short-TTL cache 15 detik** & **in-flight deduplication** pada `fetchStockForSkus`.
@@ -15,6 +30,8 @@
 - **Redaman Kebocoran Sekunder (`pickingSync`, `InventoryView`, `PickingTasksView`)**:
   - Menambahkan debounce burst 1.5 detik + cooldown 20 detik per invoice + skip background tab pada `src/services/pickingSync.ts` agar scan WA `#OUT` multi-baris tidak membanjiri query `picking_list` & `log_produk`.
   - Menambahkan once-guard `hasAutoHealedDealposRef` pada efek auto-heal `dealpos_channels` di `InventoryView.tsx` agar tidak pernah memicu full-sync `master_produk` berulang kali, serta melonggarkan fallback poll SJ aktif di `PickingTasksView.tsx` dari 15 detik menjadi 45 detik (Realtime Broadcast & `postgres_changes` tetap instan).
+- **Pencatatan Permanen Mandat Zero-Tolerance Egress (Lintas Semua Agen)**:
+  - Menanamkan insiden **3,836 GB/hari** beserta prinsip **Purpose-Driven & Zero-Waste Query** dan larangan mutlak anti-loop/anti-fetch-arsip/anti-burst ke seluruh berkas aturan permanen (`GEMINI.md` §2, `SUPABASE_EGRESS_GUARDRAILS.md` Rules 10–12 + Audit Tahap 3, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`, dan `docs/memory/WMS_FEATURE_REGISTRY.md`).
 
 ---
 

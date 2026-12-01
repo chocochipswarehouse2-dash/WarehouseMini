@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import express from 'express';
+import express, { type Request, type Response } from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import aiHandler from './api/ai.js';
@@ -11,43 +12,35 @@ const __dirname = path.dirname(__filename);
 
 async function startServer() {
   const app = express();
-  const port = Number(process.env.PORT) || 3000;
-  const isProd = process.env.NODE_ENV === 'production';
+  const PORT = Number(process.env.PORT) || 3000;
+  const isProduction = process.env.NODE_ENV === 'production';
 
-  app.use(express.json({ limit: '25mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+  app.use(express.json({ limit: '50mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
-  app.all('/api/ai', async (req, res) => {
-    try {
-      await aiHandler(req, res);
-    } catch (err: any) {
-      if (!res.headersSent) {
-        res.status(500).json({ error: err?.message || 'Internal AI route error' });
+  const wrapHandler =
+    (handler: (req: Request, res: Response) => Promise<unknown> | unknown) =>
+    async (req: Request, res: Response) => {
+      try {
+        await handler(req, res);
+      } catch (err) {
+        console.error(`[API ERROR] ${req.method} ${req.originalUrl}:`, err);
+        if (!res.headersSent) {
+          res.status(500).json({ error: 'Internal server error' });
+        } else if (!res.writableEnded) {
+          res.end();
+        }
       }
-    }
+    };
+
+  app.all('/api/ai', wrapHandler(aiHandler));
+  app.all('/api/push', wrapHandler(pushHandler));
+  app.all('/api/trello-image', wrapHandler(trelloImageHandler));
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true });
   });
 
-  app.all('/api/push', async (req, res) => {
-    try {
-      await pushHandler(req, res);
-    } catch (err: any) {
-      if (!res.headersSent) {
-        res.status(500).json({ error: err?.message || 'Internal push route error' });
-      }
-    }
-  });
-
-  app.all('/api/trello-image', async (req, res) => {
-    try {
-      await trelloImageHandler(req, res);
-    } catch (err: any) {
-      if (!res.headersSent) {
-        res.status(500).json({ error: err?.message || 'Internal trello image proxy error' });
-      }
-    }
-  });
-
-  if (!isProd) {
+  if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -57,17 +50,22 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    app.get('*', (_req: Request, res: Response) => {
+      const indexPath = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexPath)) {
+        res.sendFile(indexPath);
+      } else {
+        res.status(404).send('Build output not found. Run npm run build first.');
+      }
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`[WMS Server] Listening on http://0.0.0.0:${port} (${isProd ? 'production' : 'development'})`);
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server running on http://0.0.0.0:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('[WMS Server] Failed to start:', err);
+  console.error('Failed to start server:', err);
   process.exit(1);
 });

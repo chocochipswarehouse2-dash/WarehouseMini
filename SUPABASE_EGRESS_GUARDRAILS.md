@@ -65,6 +65,21 @@ Setiap kali membuat modul baru, menambah fitur sync/notifikasi, atau memperbaiki
 - Subscription `postgres_changes` pada `master_produk` **DILARANG** dipasang global di `App.tsx` (gunakan `broadcast('catalog_updated')` + watermark delta).
 - Query `stock_opname_queue` **WAJIB** terfilter per `status` (`PENDING` default) dengan SWR cache + debounce Realtime (`>= 1500 ms`), bukan menarik 17.000+ baris historis (~8,64 MB) setiap buka halaman atau setiap batch approve.
 
+### Rule 10 — Prinsip Purpose-Driven & Zero-Waste Query (KEBIJAKAN ZERO-TOLERANCE)
+- **DILARANG KERAS** menambahkan tindakan, efek latar belakang, auto-enrichment, atau query Supabase apa pun yang tidak memiliki fungsi operasional aktif & jelas bagi layar yang sedang dipakai pengguna.
+- Sebelum menulis 1 baris `supabaseFetch` baru, agen WAJIB menjawab: *"Apakah data ini benar-benar dibutuhkan secara live saat ini juga, atau cukup dari cache lokal / IndexedDB / on-demand saat tombol aksi diklik?"* Jika tidak esensial secara live, **JANGAN FETCH**.
+
+### Rule 11 — Anti-Feedback-Loop (`productCatalog` / `orders` <-> `fetchStockForSkus`) & Diff-Gated Dispatch
+- **DILARANG KERAS** menaruh `productCatalog` (atau array `orders` mentah) sebagai dependency `useEffect` / `useCallback` yang memanggil `fetchStockForSkus`, `fetchManualLiveAvailability`, `fetchLiveWarehouseAndStoreAvailability`, atau query Supabase lain.
+- Wajib simpan `productCatalog` & `orders` di `useRef`, dan picu efek HANYA saat **memoized active-only signature** berubah.
+- Setiap listener/dispatcher patch global (`fetchStockForSkus` di `src/services/supabase.ts` & `handleSkuPatched` di `src/App.tsx`) **WAJIB** melakukan perbandingan *diff* (`prevLokasi === nextLokasi && prevLocSig === nextLocSig`) sebelum memutasi state React, menulis IndexedDB, atau men-dispatch `wms_sku_locations_patched`.
+- `fetchStockForSkus` wajib dilindungi **short-TTL cache 15 detik** + **in-flight deduplication** (dibersihkan lewat `invalidateStokFisikCache()`).
+- Efek auto-heal katalog (mis. `InventoryView.tsx` `dealpos_channels`) **WAJIB** dijaga `useRef(false)` once-guard agar mustahil memicu `onRefreshCatalog(true)` berulang.
+
+### Rule 12 — Active-Only Query Scope & Debounce/Cooldown Realtime Burst
+- Query live `stok_real_fisik` dan `picking_list` pada modul pesanan (`ManualShipmentTab`, `IGLiveTab`, `ShopeeTab`, `TikTokTab`, `OnlineMarketplaceTab`) **WAJIB** mengecualikan pesanan berstatus `dikirim`, `selesai`, dan `batal` serta memfilter hanya item gudang/marketplace aktif.
+- Listener realtime yang berpotensi menerima burst multi-baris (`pickingSync.ts` pada `log_produk`, `manual_shipment` realtime) **WAJIB** memakai debounce (`>= 1500 ms`), cooldown per entitas (`>= 20 detik` untuk `pickingSync`), dan **skip total saat `document.hidden`**.
+
 ---
 
 ## 3. Audit Tahap 2 (21 November 2026)
@@ -78,10 +93,23 @@ Pasca perbaikan Tahap 1, lonjakan sisa **~204,9 MB/hari PostgREST (95,7%)** + **
 
 ---
 
-## 4. Checklist Audit Sebelum Merilis Fitur Baru
+## 4. 🚨 Insiden Fatal Tahap 3 — Lonjakan 3,836 GB/Hari (29–30 November 2026, `v2.45.0` -> `v2.48.4`)
+
+**WAJIB DIINGAT SEMUA AGEN**: Pada 29–30 November 2026, PostgREST Egress meledak dari normal ~100–250 MB/hari menjadi **~1,3 GB (29 Nov)** dan **3,836 GB dalam 1 hari (30 Nov — 99,7% PostgREST)**, langsung melewati kuota Free Plan (Overage 4,02 GB):
+- **Akar Masalah Utama**: `v2.45.0` menambahkan `useEffect(..., [orders, productCatalog])` di `ManualShipmentTab.tsx` yang memanggil `fetchManualLiveAvailability` (`fetchStockForSkus`) & `fetchManualPickingProgress` untuk seluruh pesanan (termasuk arsip selesai). Setiap kali `fetchStockForSkus` selesai, ia unconditionally men-dispatch `wms_sku_locations_patched` -> `App.tsx` (`handleSkuPatched`) unconditionally membuat array `productDatabase` baru meski data rak 100% sama -> memicu ulang `useEffect` di `ManualShipmentTab` setiap ~400 ms tanpa henti (diperparah Desktop Multi-Tab Keep-Alive yang menjaga tab tetap *mounted* di latar belakang).
+- **Kebocoran Penguat**: (1) `loadOrders()` juga menjalankan `enrichOrdersWithLocations(reversed)` ganda untuk semua arsip; (2) `pickingSync.ts` tanpa debounce/cooldown memicu query ulang tiap baris burst scan WA `#OUT`; (3) `IGLiveTab.tsx` memasukkan `productCatalog` ke `useCallback` & menarik arsip selesai; (4) `InventoryView.tsx` auto-heal `dealpos_channels` tanpa once-guard; (5) `PickingTasksView.tsx` fallback poll SJ aktif tiap 15 detik.
+- **Perbaikan Permanen (`v2.48.4`)**: Diff-gated dispatch & state mutation (`App.tsx`, `supabase.ts`), cache 15s + in-flight dedup `fetchStockForSkus`, `useRef` + active-only signature di `ManualShipmentTab` & `IGLiveTab`, active-only filter di `gasManualShipment.ts`, debounce 1,5s + cooldown 20s + skip hidden tab di `pickingSync.ts`, once-guard di `InventoryView.tsx`, & fallback poll 45s di `PickingTasksView.tsx`.
+
+---
+
+## 5. Checklist Audit Sebelum Merilis Fitur Baru (WAJIB 100% LOLOS)
 Sebelum menyatakan tugas selesai, pastikan:
-- [ ] Tidak ada `setInterval` baru dengan interval `< 30000 ms` yang memanggil `supabaseFetch` / `fetch(...)`.
+- [ ] **Purpose-Driven**: Setiap query Supabase baru memiliki fungsi operasional aktif yang jelas — nol fetch spekulatif/background/arsip yang tidak perlu.
+- [ ] **Anti-Loop**: Tidak ada `useEffect`/`useCallback` yang bergantung pada `productCatalog` atau array `orders` mentah lalu memanggil `fetchStockForSkus` atau mutasi yang memicu event/state global kembali.
+- [ ] **Diff-Gated**: Tidak ada listener event atau `setState` global yang mengalokasikan referensi array/objek baru ketika nilainya identik.
+- [ ] **Active-Only**: Query stok live & progres picking mengecualikan pesanan `dikirim`/`selesai`/`batal`.
+- [ ] Tidak ada `setInterval` baru dengan interval `< 30000 ms` yang memanggil `supabaseFetch` / `fetch(...)`, dan seluruh listener/interval melewati eksekusi saat `document.hidden`.
 - [ ] Tidak ada query list baru dengan `select=*` tanpa `limit`.
-- [ ] Semua listener Realtime baru sudah di-cleanup di `return () => { ... }`, di-gate sesuai role, dan memakai `filter:` jika mendengar tabel besar seperti `wms_system_docs`.
+- [ ] Semua listener Realtime baru sudah di-cleanup di `return () => { ... }`, di-debounce/cooldown, di-gate sesuai role, dan memakai `filter:` jika mendengar tabel besar seperti `wms_system_docs`.
 - [ ] Jika ada data yang sering dibaca banyak komponen, sudah ada SWR cache / deduplikasi.
 - [ ] Data JSONB di `master_produk.dealpos_channels` tetap flat non-zero tanpa key `:0` atau duplikat `b`/`d`/`cabang`.

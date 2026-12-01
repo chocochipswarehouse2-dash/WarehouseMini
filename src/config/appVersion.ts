@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.48.4",
-  "versionCode": 684,
-  "buildDate": "30 November 2026",
-  "buildHash": "wms-261130-v684-2253",
-  "releaseTitle": "WMS v2.48.4 — Perbaikan Darurat Kebocoran Egress PostgREST",
+  "version": "v2.49.0",
+  "versionCode": 690,
+  "buildDate": "1 Desember 2026",
+  "buildHash": "wms-261201-v690-0120",
+  "releaseTitle": "WMS v2.49.0 — Optimasi Supabase Egress Tahap A & B (On-Demand Lokasi Rak + Delta Sync Pesanan Saya & Resolusi)",
   "releaseNotes": [
-    "Memutus infinite loop PostgREST antara ManualShipmentTab dan App.tsx (penyebab lonjakan 3.836 GB/hari), menambahkan diff guard + cache 15s + dedup pada fetchStockForSkus, membatasi query live ke pesanan aktif, serta menambahkan debounce dan cooldown pada realtime listener."
+    "Tahap A strict on-demand rack locations (stok_real_fisik) dan Tahap B IndexedDB + watermark + incremental updated_at delta sync pada online_orders, manual_shipment, retur_barang, dan ig_live_orders"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.48.4",
+    "versionCode": 684,
+    "buildDate": "30 November 2026",
+    "buildHash": "wms-261130-v684-2253",
+    "releaseTitle": "WMS v2.48.4 — Perbaikan Darurat Kebocoran Egress PostgREST",
+    "releaseNotes": [
+      "Memutus infinite loop PostgREST antara ManualShipmentTab dan App.tsx (penyebab lonjakan 3.836 GB/hari), menambahkan diff guard + cache 15s + dedup pada fetchStockForSkus, membatasi query live ke pesanan aktif, serta menambahkan debounce dan cooldown pada realtime listener."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.48.3",
     "versionCode": 683,
@@ -111,19 +122,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "30 November 2026",
     "buildHash": "wms-261130-v665-0113",
     "releaseTitle": "WMS v2.46.5 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
-      "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",
-      "Pesan kiriman sendiri maupun notifikasi sistem keluar (konfirmasi pesanan, update resi, jadwal kirim, reminder) tidak lagi dihitung belum dibaca atau memunculkan bubble chat"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.46.4",
-    "versionCode": 664,
-    "buildDate": "30 November 2026",
-    "buildHash": "wms-261130-v664-0046",
-    "releaseTitle": "WMS v2.46.4 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
       "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",

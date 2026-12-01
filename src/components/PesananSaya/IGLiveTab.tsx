@@ -53,6 +53,7 @@ import {
   postUpdateCourierToGas,
   postEditOrderToGas,
   fetchIgLiveOrdersFromSupabase,
+  syncIgLiveOrdersToSupabase,
   generateUUID,
   classifyIgLiveCourierGroup,
   getIgLiveDefaultSeqDate,
@@ -151,6 +152,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
   const [stockMap, setStockMap] = useState<Map<string, SkuAvailabilityInfo>>(new Map());
   const [pickingRows, setPickingRows] = useState<PickingListItem[]>([]);
   const [isRefreshingLive, setIsRefreshingLive] = useState<boolean>(false);
+  const hasFetchedInitialStockRef = useRef<boolean>(false);
   const lastFetchedSkuSigRef = useRef<string>('');
   const lastFetchedBatchSigRef = useRef<string>('');
 
@@ -245,7 +247,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
           setIsSyncing(false);
           if (gasRes.success && gasRes.orders && gasRes.orders.length > 0) {
             setOrders(gasRes.orders);
-            saveStoredIgLiveOrders(gasRes.orders);
+            saveStoredIgLiveOrders(gasRes.orders, { skipSupabaseSync: true });
           }
         })
         .catch((err) => {
@@ -306,7 +308,9 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       const skus = activeSkusSignature ? activeSkusSignature.split('|') : [];
       const batchIds = batchIdsSignature ? batchIdsSignature.split('|') : [];
 
-      const shouldFetchStock = force || (skus.length > 0 && activeSkusSignature !== lastFetchedSkuSigRef.current);
+      const shouldFetchStock = force
+        ? skus.length > 0
+        : !hasFetchedInitialStockRef.current && skus.length > 0;
       const shouldFetchPicking =
         force || (batchIds.length > 0 && batchIdsSignature !== lastFetchedBatchSigRef.current);
 
@@ -316,12 +320,14 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       try {
         const tasks: Promise<void>[] = [];
         if (shouldFetchStock && skus.length > 0) {
+          hasFetchedInitialStockRef.current = true;
           lastFetchedSkuSigRef.current = activeSkusSignature;
           tasks.push(
             fetchLiveWarehouseAndStoreAvailability(
               [{ items: skus.map((sku) => ({ sku })) } as any],
               DEFAULT_ONLINE_FULFILMENT_SETUP,
-              productCatalogRef.current
+              productCatalogRef.current,
+              { forceRefresh: force }
             ).then((map) => {
               setStockMap(map);
             })
@@ -344,6 +350,33 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     },
     [activeSkusSignature, batchIdsSignature]
   );
+
+  const openProcessBatchForOrders = useCallback((targets: IGLiveOrder[]) => {
+    if (targets.length === 0) return;
+    setProcessBatchOrders(targets);
+    setIsRefreshingLive(true);
+    fetchLiveWarehouseAndStoreAvailability(
+      targets as any,
+      DEFAULT_ONLINE_FULFILMENT_SETUP,
+      productCatalogRef.current,
+      { forceRefresh: true }
+    )
+      .then((freshMap) => {
+        if (freshMap.size > 0) {
+          setStockMap((prev) => {
+            const next = new Map(prev);
+            freshMap.forEach((val, key) => next.set(key, val));
+            return next;
+          });
+        }
+      })
+      .catch((err) => {
+        console.warn('[IGLIVE] Gagal refresh stok live saat buka Proses Batch:', err);
+      })
+      .finally(() => {
+        setIsRefreshingLive(false);
+      });
+  }, []);
 
   useEffect(() => {
     refreshLiveStockAndPicking(false);
@@ -593,7 +626,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
 
     if (result.success && result.orders) {
       setOrders(result.orders);
-      saveStoredIgLiveOrders(result.orders);
+      saveStoredIgLiveOrders(result.orders, { skipSupabaseSync: true });
       onShowToast(result.message || `Berhasil menyinkronkan ${result.orders.length} pesanan IG Live.`, 'success');
       refreshLiveStockAndPicking(true);
     } else {
@@ -808,12 +841,20 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       }
     }
 
-    // Tandai is_label_printed = true
+    // Tandai is_label_printed = true (sinkron delta khusus order yang baru berubah saja)
     const printedIdSet = new Set(targetOrders.map((o) => o.id));
-    const updated = orders.map((o) =>
-      printedIdSet.has(o.id) ? { ...o, is_label_printed: true } : o
-    );
-    saveAndSetOrders(updated);
+    const newlyPrintedLabels: IGLiveOrder[] = [];
+    const updated = orders.map((o) => {
+      if (!printedIdSet.has(o.id)) return o;
+      const next = { ...o, is_label_printed: true };
+      if (!o.is_label_printed) newlyPrintedLabels.push(next);
+      return next;
+    });
+    setOrders(updated);
+    saveStoredIgLiveOrders(updated, { skipSupabaseSync: true });
+    if (newlyPrintedLabels.length > 0) {
+      void syncIgLiveOrdersToSupabase(newlyPrintedLabels);
+    }
 
     setPrintPayload({
       mode: 'labelA6',
@@ -853,6 +894,27 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       return;
     }
 
+    const allBlockOrders = blocks.flatMap((b) => b.plannedOrders.map((p) => p.order));
+    if (allBlockOrders.length > 0) {
+      try {
+        const freshMap = await fetchLiveWarehouseAndStoreAvailability(
+          allBlockOrders as any,
+          DEFAULT_ONLINE_FULFILMENT_SETUP,
+          productCatalogRef.current,
+          { forceRefresh: true }
+        );
+        if (freshMap.size > 0) {
+          setStockMap((prev) => {
+            const next = new Map(prev);
+            freshMap.forEach((val, key) => next.set(key, val));
+            return next;
+          });
+        }
+      } catch (err) {
+        console.warn('[IGLIVE] Gagal refresh stok live sebelum cetak SJ Picking A4:', err);
+      }
+    }
+
     const qrMap: Record<string, string> = {};
     for (const block of blocks) {
       const invCode =
@@ -870,21 +932,26 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       }
     }
 
-    // Tandai is_picking_printed = true pada order terkait
-    const printedIdSet = new Set(
-      blocks.flatMap((b) => b.plannedOrders.map((p) => p.order.id))
-    );
+    // Tandai is_picking_printed = true pada order terkait (sync delta hanya untuk yang baru dicetak)
+    const printedIdSet = new Set(allBlockOrders.map((o) => o.id));
+    let newlyPrintedPicking: IGLiveOrder[] = [];
     setOrders((prev) => {
-      const updated = prev.map((o) =>
-        printedIdSet.has(o.id) ? { ...o, is_picking_printed: true } : o
-      );
-      saveStoredIgLiveOrders(updated);
+      const updated = prev.map((o) => {
+        if (!printedIdSet.has(o.id)) return o;
+        const next = { ...o, is_picking_printed: true };
+        if (!o.is_picking_printed) newlyPrintedPicking.push(next);
+        return next;
+      });
+      saveStoredIgLiveOrders(updated, { skipSupabaseSync: true });
       return updated;
     });
+    if (newlyPrintedPicking.length > 0) {
+      void syncIgLiveOrdersToSupabase(newlyPrintedPicking);
+    }
 
     setPrintPayload({
       mode: 'pickingSjA4',
-      orders: blocks.flatMap((b) => b.plannedOrders.map((p) => p.order)),
+      orders: allBlockOrders,
       blocks,
       invoiceMap,
       qrMap,
@@ -1391,7 +1458,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                       onShowToast('Tidak ada pesanan baru untuk diproses.', 'info');
                       return;
                     }
-                    setProcessBatchOrders(baruCandidateOrders);
+                    openProcessBatchForOrders(baruCandidateOrders);
                   }}
                   disabled={baruCandidateOrders.length === 0}
                   className="h-8.5 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
@@ -1661,7 +1728,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                   <button
                     type="button"
                     onClick={() =>
-                      setProcessBatchOrders(
+                      openProcessBatchForOrders(
                         selectedOrdersList.filter(
                           (o) => o.status === 'siap_diproses' || o.status === 'menunggu_pembayaran'
                         )
@@ -1761,7 +1828,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
             onUpdateCourier={handleUpdateCourier}
             onOpenDetail={(order) => setDetailOrder(order)}
             onOpenActionSheet={(order) => setActionSheetOrder(order)}
-            onProcessSingleOrderBatch={(order) => setProcessBatchOrders([order])}
+            onProcessSingleOrderBatch={(order) => openProcessBatchForOrders([order])}
             onPrintSingleLabelA6={(order) => handlePrintLabelA6([order])}
             onOpenInputResi={handleOpenInputResi}
             onMarkOrderSelesai={(order) => handleUpdateStatus(order.id, 'selesai')}
@@ -1837,7 +1904,20 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
               setSelectedOrderIds(new Set());
               setProcessBatchOrders(null);
               setStageTab('diproses');
-              refreshLiveStockAndPicking(true);
+              const batchIdSet = new Set<string>();
+              updatedOrders.forEach((o) => {
+                if (!isIgLiveFinishedOrCancelled(o)) {
+                  if (o.batch_id) batchIdSet.add(o.batch_id);
+                  if (o.picking_invoice) batchIdSet.add(o.picking_invoice);
+                }
+              });
+              const batchIds = Array.from(batchIdSet);
+              if (batchIds.length > 0) {
+                lastFetchedBatchSigRef.current = batchIds.sort().join('|');
+                fetchPickingRowsForOnlineBatches(batchIds)
+                  .then((rows) => setPickingRows(rows))
+                  .catch(() => {});
+              }
             }}
             onShowToast={onShowToast}
           />
@@ -2078,7 +2158,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                     onClick={() => {
                       const o = actionSheetOrder;
                       setActionSheetOrder(null);
-                      setProcessBatchOrders([o]);
+                      openProcessBatchForOrders([o]);
                     }}
                     className="w-full px-3.5 py-2.5 rounded-xl text-left text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 flex items-center gap-2.5 cursor-pointer"
                   >

@@ -3117,6 +3117,102 @@ export async function fetchOnlineOrders(
           };
         }
 
+        // Incremental delta path when local IDB snapshot & watermark exist and no deletion occurred
+        if (
+          !forceRefresh &&
+          idbSnap &&
+          idbSnap.watermark &&
+          idbSnap.orders.length > 0 &&
+          (!wm || wm.totalCount < 0 || wm.totalCount >= idbSnap.count)
+        ) {
+          const deltaRows = await fulfilmentSupabaseFetch<OnlineOrder[]>(
+            'online_orders',
+            'GET',
+            null,
+            `select=${ORDERS_SELECT_COLS}&${mpFilter}&updated_at=gte.${encodeURIComponent(idbSnap.watermark)}&order=updated_at.asc&limit=500`
+          );
+
+          if (Array.isArray(deltaRows) && deltaRows.length < 500) {
+            const mergedMap = new Map<string, OnlineOrder>();
+            for (const o of idbSnap.orders) mergedMap.set(o.id, o);
+            let touchesArchive = false;
+            for (const r of deltaRows) {
+              mergedMap.set(r.id, r);
+              if (
+                r.wms_status === 'handed_over' ||
+                r.wms_status === 'cancelled' ||
+                r.wms_status === 'returned'
+              ) {
+                touchesArchive = true;
+              }
+            }
+
+            const allMerged = Array.from(mergedMap.values()).sort((a, b) =>
+              String(b.updated_at || '').localeCompare(String(a.updated_at || ''))
+            );
+            const activeOnly: OnlineOrder[] = [];
+            const archiveOnly: OnlineOrder[] = [];
+            for (const o of allMerged) {
+              if (
+                o.wms_status === 'handed_over' ||
+                o.wms_status === 'cancelled' ||
+                o.wms_status === 'returned'
+              ) {
+                archiveOnly.push(o);
+              } else {
+                activeOnly.push(o);
+              }
+            }
+            const list = [...activeOnly, ...archiveOnly.slice(0, 200)].sort((a, b) =>
+              String(b.updated_at || '').localeCompare(String(a.updated_at || ''))
+            );
+
+            let archiveCounts: OnlineArchiveCounts | undefined = idbSnap.archiveCounts;
+            if (touchesArchive || !archiveCounts) {
+              const [wmSelesai, wmBatal, wmRetur] = await Promise.all([
+                fetchFulfilmentWatermark('online_orders', 'updated_at', `${mpFilter}&wms_status=eq.handed_over`),
+                fetchFulfilmentWatermark('online_orders', 'updated_at', `${mpFilter}&wms_status=eq.cancelled`),
+                fetchFulfilmentWatermark('online_orders', 'updated_at', `${mpFilter}&wms_status=eq.returned`),
+              ]);
+              archiveCounts = {
+                selesai:
+                  wmSelesai && wmSelesai.totalCount >= 0
+                    ? wmSelesai.totalCount
+                    : list.filter((o) => o.wms_status === 'handed_over').length,
+                batal:
+                  wmBatal && wmBatal.totalCount >= 0
+                    ? wmBatal.totalCount
+                    : list.filter((o) => o.wms_status === 'cancelled').length,
+                pengembalian:
+                  wmRetur && wmRetur.totalCount >= 0
+                    ? wmRetur.totalCount
+                    : list.filter((o) => o.wms_status === 'returned').length,
+              };
+            }
+
+            let maxDeltaWm = idbSnap.watermark;
+            for (const r of deltaRows) {
+              if (r?.updated_at && String(r.updated_at) > maxDeltaWm) {
+                maxDeltaWm = String(r.updated_at);
+              }
+            }
+            const latestWm = wm?.latestMarker || maxDeltaWm;
+            const totalDbCount = wm && wm.totalCount >= 0 ? wm.totalCount : idbSnap.count;
+
+            tableModeKnown = 'table';
+            ordersMemoryCacheMap.set(mp, {
+              orders: list,
+              storageMode: 'table',
+              watermark: latestWm,
+              count: totalDbCount,
+              archiveCounts,
+              ts: Date.now(),
+            });
+            await writeIdbOrdersSnapshot(list, latestWm, totalDbCount, archiveCounts, mp);
+            return { orders: list, storageMode: 'table', archiveCounts };
+          }
+        }
+
         const [activeRows, recentArchiveRows, wmSelesai, wmBatal, wmRetur] = await Promise.all([
           fulfilmentSupabaseFetch<OnlineOrder[]>(
             'online_orders',
@@ -3453,8 +3549,13 @@ async function persistOrdersBatch(
         }
       }
       tableModeKnown = 'table';
+      const prevCache = ordersMemoryCacheMap.get(mp);
+      const idbPrev = prevCache ? null : await readIdbOrdersSnapshot(mp);
+      const preservedWm = prevCache?.watermark ?? idbPrev?.watermark ?? '';
+      const preservedCount = prevCache?.count ?? idbPrev?.count;
+      const preservedArchiveCounts = prevCache?.archiveCounts ?? idbPrev?.archiveCounts;
       ordersMemoryCacheMap.delete(mp);
-      await writeIdbOrdersSnapshot(allMergedOrders, nowIso, undefined, undefined, mp);
+      await writeIdbOrdersSnapshot(allMergedOrders, preservedWm, preservedCount, preservedArchiveCounts, mp);
       return 'table';
     } catch (err) {
       if (!isMissingTableError(err)) throw err;
@@ -3563,15 +3664,19 @@ export async function patchOnlineOrderFields(
     try {
       await fulfilmentSupabaseFetch('online_orders', 'PATCH', nextPatch, `id=eq.${encodeURIComponent(orderId)}`, false);
       const prevCache = ordersMemoryCacheMap.get(mp);
+      const idbPrev = prevCache ? null : await readIdbOrdersSnapshot(mp);
+      const preservedWm = prevCache?.watermark ?? idbPrev?.watermark ?? '';
+      const preservedCount = prevCache?.count ?? idbPrev?.count;
+      const preservedArchiveCounts = prevCache?.archiveCounts ?? idbPrev?.archiveCounts;
       ordersMemoryCacheMap.set(mp, {
         orders: nextAll,
         storageMode: 'table',
-        watermark: nowIso,
-        count: prevCache?.count ?? nextAll.length,
-        archiveCounts: prevCache?.archiveCounts,
+        watermark: preservedWm,
+        count: preservedCount ?? nextAll.length,
+        archiveCounts: preservedArchiveCounts,
         ts: Date.now(),
       });
-      await writeIdbOrdersSnapshot(nextAll, nowIso, prevCache?.count, prevCache?.archiveCounts, mp);
+      await writeIdbOrdersSnapshot(nextAll, preservedWm, preservedCount, preservedArchiveCounts, mp);
       return nextAll;
     } catch (err) {
       if (!isMissingTableError(err)) throw err;
@@ -4021,7 +4126,8 @@ export function buildPlannedCourierBlocks(
 export async function fetchLiveWarehouseAndStoreAvailability(
   orders: OnlineOrder[],
   setup: OnlineFulfilmentSetup,
-  productCatalog: ProductItem[] = []
+  productCatalog: ProductItem[] = [],
+  options?: { forceRefresh?: boolean }
 ): Promise<Map<string, SkuAvailabilityInfo>> {
   const result = new Map<string, SkuAvailabilityInfo>();
   const skuSet = new Set<string>();
@@ -4037,7 +4143,7 @@ export async function fetchLiveWarehouseAndStoreAvailability(
 
   let stockRows: Awaited<ReturnType<typeof fetchStockForSkus>> = [];
   try {
-    stockRows = await fetchStockForSkus(uniqueSkus);
+    stockRows = await fetchStockForSkus(uniqueSkus, { forceRefresh: options?.forceRefresh });
   } catch (err) {
     console.warn('[OnlineFulfilment] Gagal memuat lokasi rak live (fail-safe):', err);
   }

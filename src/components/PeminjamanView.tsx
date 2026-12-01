@@ -69,7 +69,7 @@ import {
   insertPickingListRowsToSupabase,
   ensurePickingInvoiceForSjSupabase,
   isDummyProduct,
-  fetchMasterProductsFromSupabase,
+  syncSmartLowEgressCache,
   searchActiveProductsLive,
 } from '../services/supabase';
 import { globalRealtimeStore } from '../services/store';
@@ -245,12 +245,15 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
         if (isSubscribed && prods && prods.length > 0) {
           setOfflineCatalog(prods.filter((p) => !isDummyProduct(p)));
         } else {
-          // If IndexedDB is empty, trigger fetch from Supabase
-          fetchMasterProductsFromSupabase(50000).then((supaProds) => {
-            if (isSubscribed && supaProds && supaProds.length > 0) {
-              setOfflineCatalog(supaProds.filter((p) => !isDummyProduct(p)));
-            }
-          });
+          // If IndexedDB is empty, run smart delta cache sync then read from IndexedDB
+          syncSmartLowEgressCache()
+            .then(() => getAllProductsFromLocalDb())
+            .then((supaProds) => {
+              if (isSubscribed && supaProds && supaProds.length > 0) {
+                setOfflineCatalog(supaProds.filter((p) => !isDummyProduct(p)));
+              }
+            })
+            .catch(() => {});
         }
       });
     }

@@ -1,6 +1,7 @@
-import { supabaseFetch } from './supabase';
+import { supabaseFetch, fetchSupabaseWatermark } from './supabase';
 import { getGdriveConfig } from './gdriveUpload';
 import { getFonnteConfig } from './whatsapp';
+import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 
 export interface ReturOriginalItem {
   id: string;
@@ -611,56 +612,227 @@ function serializeReturToDedicatedPayload(order: ReturBarangOrder, isNew: boolea
   return payload;
 }
 
-export async function fetchReturOrders(): Promise<ReturBarangOrder[]> {
-  try {
-    const hasDedicated = await checkDedicatedReturTable();
-    const returMap = new Map<string, ReturBarangOrder>();
+const IDB_RETUR_ORDERS_KEY = 'wms_retur_orders_v1';
+const RETUR_ORDERS_SWR_TTL_MS = 60_000;
+let memoryReturOrdersCache: ReturBarangOrder[] | null = null;
+let memoryReturOrdersLastFetch = 0;
+let memoryReturOrdersWatermark = '';
+let memoryReturOrdersCount = 0;
+let inflightReturOrdersPromise: Promise<ReturBarangOrder[]> | null = null;
 
-    // 1. Ambil dari tabel khusus jika ada
-    if (hasDedicated) {
-      try {
-        const dedicatedData = await supabaseFetch<any[]>(
-          'retur_barang',
-          'GET',
-          null,
-          'select=*&order=created_at.desc'
-        );
-        if (Array.isArray(dedicatedData)) {
-          for (const row of dedicatedData) {
-            if (row.status === 'DELETED') continue;
-            const parsed = parseDbRowToReturOrder(row);
-            if (parsed && parsed.no_retur) {
-              returMap.set(parsed.no_retur, parsed);
+interface ReturOrdersIdbSnapshot {
+  orders: ReturBarangOrder[];
+  watermark: string;
+  count: number;
+  savedAt: number;
+}
+
+export function invalidateReturOrdersCache(fullReset = false): void {
+  memoryReturOrdersLastFetch = 0;
+  if (fullReset) {
+    memoryReturOrdersCache = null;
+    memoryReturOrdersWatermark = '';
+    memoryReturOrdersCount = 0;
+    setLocalDbMeta(IDB_RETUR_ORDERS_KEY, null).catch(() => {});
+  }
+}
+
+export async function fetchReturOrders(forceRefresh = false): Promise<ReturBarangOrder[]> {
+  if (
+    !forceRefresh &&
+    memoryReturOrdersCache &&
+    Date.now() - memoryReturOrdersLastFetch < RETUR_ORDERS_SWR_TTL_MS
+  ) {
+    return memoryReturOrdersCache;
+  }
+  if (!forceRefresh && inflightReturOrdersPromise) {
+    return inflightReturOrdersPromise;
+  }
+
+  const runFetch = async (): Promise<ReturBarangOrder[]> => {
+    try {
+      const hasDedicated = await checkDedicatedReturTable();
+
+      let baseOrders = memoryReturOrdersCache;
+      let baseWatermark = memoryReturOrdersWatermark;
+      let baseCount = memoryReturOrdersCount;
+
+      if ((!baseOrders || !baseWatermark || baseCount <= 0) && !forceRefresh) {
+        const idbSnap = await getLocalDbMeta<ReturOrdersIdbSnapshot>(IDB_RETUR_ORDERS_KEY);
+        if (idbSnap && Array.isArray(idbSnap.orders)) {
+          baseOrders = idbSnap.orders;
+          baseWatermark = idbSnap.watermark || '';
+          baseCount = Number(idbSnap.count) || 0;
+          if (!memoryReturOrdersCache) {
+            memoryReturOrdersCache = baseOrders;
+            memoryReturOrdersWatermark = baseWatermark;
+            memoryReturOrdersCount = baseCount;
+          }
+        }
+      }
+
+      if (hasDedicated) {
+        let checkedWm: { latestMarker: string; totalCount: number } | null = null;
+        if (!forceRefresh && baseOrders && baseWatermark && baseCount > 0) {
+          checkedWm = await fetchSupabaseWatermark('retur_barang', 'updated_at');
+          if (
+            checkedWm &&
+            checkedWm.totalCount === baseCount &&
+            checkedWm.latestMarker === baseWatermark
+          ) {
+            memoryReturOrdersCache = baseOrders;
+            memoryReturOrdersWatermark = baseWatermark;
+            memoryReturOrdersCount = baseCount;
+            memoryReturOrdersLastFetch = Date.now();
+            return baseOrders;
+          }
+
+          if (!checkedWm || checkedWm.totalCount < 0 || checkedWm.totalCount >= baseCount) {
+            const deltaRows = await supabaseFetch<any[]>(
+              'retur_barang',
+              'GET',
+              null,
+              `select=*&updated_at=gte.${encodeURIComponent(baseWatermark)}&order=updated_at.asc&limit=500`
+            );
+            if (Array.isArray(deltaRows) && deltaRows.length < 500) {
+              const returMap = new Map<string, ReturBarangOrder>();
+              for (const o of baseOrders) {
+                if (o.no_retur && o.status !== 'DELETED') returMap.set(o.no_retur, o);
+              }
+              let maxDeltaWm = baseWatermark;
+              for (const row of deltaRows) {
+                const ts = row?.updated_at ? String(row.updated_at) : '';
+                if (ts && ts > maxDeltaWm) maxDeltaWm = ts;
+                if (row?.status === 'DELETED') {
+                  if (row?.no_retur) returMap.delete(row.no_retur);
+                  continue;
+                }
+                const parsed = parseDbRowToReturOrder(row);
+                if (parsed && parsed.no_retur) {
+                  returMap.set(parsed.no_retur, parsed);
+                }
+              }
+              const merged = Array.from(returMap.values()).sort((a, b) =>
+                String(b.created_at || '').localeCompare(String(a.created_at || ''))
+              );
+              const nextWm = checkedWm?.latestMarker || maxDeltaWm;
+              const nextCount =
+                checkedWm && checkedWm.totalCount >= 0 ? checkedWm.totalCount : baseCount;
+
+              memoryReturOrdersCache = merged;
+              memoryReturOrdersWatermark = nextWm;
+              memoryReturOrdersCount = nextCount;
+              memoryReturOrdersLastFetch = Date.now();
+              setLocalDbMeta(IDB_RETUR_ORDERS_KEY, {
+                orders: merged,
+                watermark: nextWm,
+                count: nextCount,
+                savedAt: Date.now(),
+              } satisfies ReturOrdersIdbSnapshot).catch(() => {});
+              return merged;
             }
           }
         }
-      } catch (errDed) {
-        console.warn('Gagal membaca dari retur_barang, beralih ke manual_shipment:', errDed);
-      }
-    }
 
-    // 2. Ambil dari manual_shipment (sebagai fallback atau sumber migrasi legacy)
-    const fallbackData = await supabaseFetch<any[]>(
-      'manual_shipment',
-      'GET',
-      null,
-      'select=*&order=created_at.desc'
-    );
-    if (Array.isArray(fallbackData)) {
-      for (const row of fallbackData) {
-        if (row.status === 'DELETED') continue;
-        const parsed = parseDbRowToReturOrder(row);
-        if (parsed && parsed.no_retur && !returMap.has(parsed.no_retur)) {
-          returMap.set(parsed.no_retur, parsed);
+        const returMap = new Map<string, ReturBarangOrder>();
+        let maxUpdatedAt = '';
+        let dedicatedOk = false;
+        try {
+          const dedicatedData = await supabaseFetch<any[]>(
+            'retur_barang',
+            'GET',
+            null,
+            'select=*&status=neq.DELETED&order=created_at.desc&limit=500'
+          );
+          if (Array.isArray(dedicatedData)) {
+            dedicatedOk = true;
+            for (const row of dedicatedData) {
+              const ts = row?.updated_at ? String(row.updated_at) : '';
+              if (ts && (!maxUpdatedAt || ts > maxUpdatedAt)) maxUpdatedAt = ts;
+              if (row.status === 'DELETED') continue;
+              const parsed = parseDbRowToReturOrder(row);
+              if (parsed && parsed.no_retur) {
+                returMap.set(parsed.no_retur, parsed);
+              }
+            }
+          }
+        } catch (errDed) {
+          console.warn('Gagal membaca dari retur_barang, beralih ke fallback RTR- manual_shipment:', errDed);
+        }
+
+        // Targeted legacy RTR- lookup ONLY if dedicated failed or on empty bootstrap (NEVER full manual_shipment scan!)
+        if (!dedicatedOk || returMap.size === 0) {
+          try {
+            const legacyReturData = await supabaseFetch<any[]>(
+              'manual_shipment',
+              'GET',
+              null,
+              'select=*&no_pesanan=like.RTR-*&status=neq.DELETED&order=created_at.desc&limit=200'
+            );
+            if (Array.isArray(legacyReturData)) {
+              for (const row of legacyReturData) {
+                if (row.status === 'DELETED') continue;
+                const parsed = parseDbRowToReturOrder(row);
+                if (parsed && parsed.no_retur && !returMap.has(parsed.no_retur)) {
+                  returMap.set(parsed.no_retur, parsed);
+                }
+              }
+            }
+          } catch {}
+        }
+
+        if (!checkedWm) {
+          checkedWm = await fetchSupabaseWatermark('retur_barang', 'updated_at');
+        }
+        const result = Array.from(returMap.values());
+        const nextWm = checkedWm?.latestMarker || maxUpdatedAt;
+        const nextCount =
+          checkedWm && checkedWm.totalCount >= 0 ? checkedWm.totalCount : result.length;
+
+        memoryReturOrdersCache = result;
+        memoryReturOrdersWatermark = nextWm;
+        memoryReturOrdersCount = nextCount;
+        memoryReturOrdersLastFetch = Date.now();
+        setLocalDbMeta(IDB_RETUR_ORDERS_KEY, {
+          orders: result,
+          watermark: nextWm,
+          count: nextCount,
+          savedAt: Date.now(),
+        } satisfies ReturOrdersIdbSnapshot).catch(() => {});
+        return result;
+      }
+
+      // 2. Fallback khusus prefix RTR-* jika tabel khusus belum tersedia
+      const fallbackData = await supabaseFetch<any[]>(
+        'manual_shipment',
+        'GET',
+        null,
+        'select=*&no_pesanan=like.RTR-*&status=neq.DELETED&order=created_at.desc&limit=200'
+      );
+      const returMap = new Map<string, ReturBarangOrder>();
+      if (Array.isArray(fallbackData)) {
+        for (const row of fallbackData) {
+          if (row.status === 'DELETED') continue;
+          const parsed = parseDbRowToReturOrder(row);
+          if (parsed && parsed.no_retur && !returMap.has(parsed.no_retur)) {
+            returMap.set(parsed.no_retur, parsed);
+          }
         }
       }
+      const list = Array.from(returMap.values());
+      memoryReturOrdersCache = list;
+      memoryReturOrdersLastFetch = Date.now();
+      return list;
+    } catch (err) {
+      console.warn('Gagal mengambil data Retur Barang:', err);
+      return memoryReturOrdersCache || [];
     }
+  };
 
-    return Array.from(returMap.values());
-  } catch (err) {
-    console.warn('Gagal mengambil data Retur Barang:', err);
-    return [];
-  }
+  inflightReturOrdersPromise = runFetch().finally(() => {
+    inflightReturOrdersPromise = null;
+  });
+  return inflightReturOrdersPromise;
 }
 
 export async function submitReturOrder(
@@ -671,12 +843,14 @@ export async function submitReturOrder(
     if (hasDedicated) {
       const dedicatedPayload = serializeReturToDedicatedPayload(order, true);
       await supabaseFetch('retur_barang', 'POST', [dedicatedPayload]);
+      invalidateReturOrdersCache();
       return { success: true, message: 'Data Retur Barang berhasil disimpan ke tabel retur_barang' };
     }
 
     // Fallback simpan ke manual_shipment
     const dbPayload = serializeReturToDbPayload(order, true);
     await supabaseFetch('manual_shipment', 'POST', [dbPayload]);
+    invalidateReturOrdersCache();
     return { success: true, message: 'Data Retur Barang berhasil disimpan' };
   } catch (err: any) {
     return { success: false, message: err?.message || 'Gagal menyimpan data Retur Barang' };
@@ -694,6 +868,7 @@ export async function updateReturOrder(
         ? `id=eq.${order.id}`
         : `no_retur=eq.${encodeURIComponent(order.no_retur)}`;
       await supabaseFetch('retur_barang', 'PATCH', dedicatedPayload, filter);
+      invalidateReturOrdersCache();
       return { success: true, message: 'Data Retur Barang berhasil diperbarui' };
     }
 
@@ -703,6 +878,7 @@ export async function updateReturOrder(
       ? `id=eq.${order.id}`
       : `no_pesanan=eq.${encodeURIComponent(order.no_retur)}`;
     await supabaseFetch('manual_shipment', 'PATCH', dbPayload, filter);
+    invalidateReturOrdersCache();
     return { success: true, message: 'Data Retur Barang berhasil diperbarui' };
   } catch (err: any) {
     return { success: false, message: err?.message || 'Gagal memperbarui data Retur Barang' };
@@ -713,12 +889,14 @@ export async function deleteReturOrder(
   order: ReturBarangOrder
 ): Promise<{ success: boolean; message: string }> {
   try {
+    const nowIso = new Date().toISOString();
     const hasDedicated = await checkDedicatedReturTable();
     if (hasDedicated) {
       const filter = order.id
         ? `id=eq.${order.id}`
         : `no_retur=eq.${encodeURIComponent(order.no_retur)}`;
-      await supabaseFetch('retur_barang', 'PATCH', { status: 'DELETED' }, filter);
+      await supabaseFetch('retur_barang', 'PATCH', { status: 'DELETED', updated_at: nowIso }, filter);
+      invalidateReturOrdersCache();
       return { success: true, message: 'Data Retur Barang berhasil dihapus' };
     }
 
@@ -726,7 +904,8 @@ export async function deleteReturOrder(
     const filter = order.id
       ? `id=eq.${order.id}`
       : `no_pesanan=eq.${encodeURIComponent(order.no_retur)}`;
-    await supabaseFetch('manual_shipment', 'PATCH', { status: 'DELETED' }, filter);
+    await supabaseFetch('manual_shipment', 'PATCH', { status: 'DELETED', updated_at: nowIso }, filter);
+    invalidateReturOrdersCache();
     return { success: true, message: 'Data Retur Barang berhasil dihapus' };
   } catch (err: any) {
     return { success: false, message: err?.message || 'Gagal menghapus data Retur Barang' };

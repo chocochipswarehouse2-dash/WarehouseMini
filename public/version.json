@@ -1,11 +1,11 @@
 {
-  "version": "v2.48.4",
-  "versionCode": 684,
-  "buildDate": "30 November 2026",
-  "buildHash": "wms-261130-v684-2253",
-  "releaseTitle": "WMS v2.48.4 — Perbaikan Darurat Kebocoran Egress PostgREST",
+  "version": "v2.49.0",
+  "versionCode": 690,
+  "buildDate": "1 Desember 2026",
+  "buildHash": "wms-261201-v690-0120",
+  "releaseTitle": "WMS v2.49.0 — Optimasi Supabase Egress Tahap A & B (On-Demand Lokasi Rak + Delta Sync Pesanan Saya & Resolusi)",
   "releaseNotes": [
-    "Memutus infinite loop PostgREST antara ManualShipmentTab dan App.tsx (penyebab lonjakan 3.836 GB/hari), menambahkan diff guard + cache 15s + dedup pada fetchStockForSkus, membatasi query live ke pesanan aktif, serta menambahkan debounce dan cooldown pada realtime listener."
+    "Tahap A strict on-demand rack locations (stok_real_fisik) dan Tahap B IndexedDB + watermark + incremental updated_at delta sync pada online_orders, manual_shipment, retur_barang, dan ig_live_orders"
   ],
   "minSupportedVersion": "v2.0.0"
 }

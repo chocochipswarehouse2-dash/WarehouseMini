@@ -4,8 +4,10 @@ import {
   getPickingPriority,
   generateUUID,
   supabaseFetch,
+  fetchSupabaseWatermark,
   createPickingSuratJalanSupabase,
 } from './supabase';
+import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 import { cleanProductName, extractSizeFromSku } from '../utils/sortUtils';
 import { getGlobalProductCatalogMap, lookupProductBySku } from '../utils/productLookup';
 import { getFonnteConfig, sendFonnteMessage } from './whatsapp';
@@ -586,66 +588,212 @@ export async function syncIgLiveOrdersToSupabase(orders: IGLiveOrder[]): Promise
       payload,
       'on_conflict=no_pesanan'
     );
+    invalidateIgLiveOrdersCache();
   } catch (err) {
     console.warn('[IGLIVE] Gagal sinkronisasi ke Supabase ig_live_orders:', err);
   }
 }
 
-/**
- * Ambil daftar pesanan IG Live dari tabel Supabase public.ig_live_orders
- */
-export async function fetchIgLiveOrdersFromSupabase(): Promise<IGLiveOrder[]> {
-  try {
-    const rows = await supabaseFetch<any[]>(
-      'ig_live_orders',
-      'GET',
-      null,
-      'select=*&order=tanggal.desc'
-    );
-    if (!Array.isArray(rows)) return [];
-    return rows.map((r) => {
-      const { items, meta } = unpackIgLiveMetaFromItems(r.items);
-      return {
-        id: r.no_pesanan || r.id,
-        no_pesanan: r.no_pesanan || r.id,
-        tanggal: r.tanggal ? String(r.tanggal).substring(0, 19).replace('T', ' ') : '',
-        session_live: r.session_live || 'IG Live Session',
-        username_ig: r.username_ig || '@customer',
-        nama_pembeli: r.nama_pembeli || 'Customer IG',
-        no_telp: r.no_telp || '',
-        alamat_lengkap: r.alamat_lengkap || '',
-        kota_kabupaten: r.kota_kabupaten || '',
-        provinsi: r.provinsi || '',
-        kode_pos: r.kode_pos || '',
-        ekspedisi: r.ekspedisi || 'JNE',
-        layanan: r.layanan || 'REG',
-        no_resi: r.no_resi || '-',
-        biaya_ongkir: Number(r.biaya_ongkir || 0),
-        total_bayar: Number(r.total_bayar || 0),
-        status: (r.status || 'siap_diproses') as IGLiveOrderStatus,
-        alasan_batal: r.alasan_batal || '',
-        catatan: r.catatan || '',
-        items,
-        daily_seq_no: meta.daily_seq_no,
-        daily_seq_date: meta.daily_seq_date,
-        batch_id: meta.batch_id,
-        picking_invoice: meta.picking_invoice,
-        is_label_printed: meta.is_label_printed,
-        is_picking_printed: meta.is_picking_printed,
-        is_picked: !!r.is_picked,
-        updated_at: r.updated_at,
-      };
-    });
-  } catch (err) {
-    console.warn('[IGLIVE] Gagal membaca ig_live_orders dari Supabase:', err);
-    return [];
+const IDB_IG_LIVE_ORDERS_KEY = 'wms_ig_live_orders_v1';
+const IG_LIVE_SWR_TTL_MS = 60_000;
+let memoryIgLiveOrdersCache: IGLiveOrder[] | null = null;
+let memoryIgLiveOrdersLastFetch = 0;
+let memoryIgLiveOrdersWatermark = '';
+let memoryIgLiveOrdersCount = 0;
+let inflightIgLiveOrdersPromise: Promise<IGLiveOrder[]> | null = null;
+
+interface IgLiveIdbSnapshot {
+  orders: IGLiveOrder[];
+  watermark: string;
+  count: number;
+  savedAt: number;
+}
+
+export function invalidateIgLiveOrdersCache(fullReset = false): void {
+  memoryIgLiveOrdersLastFetch = 0;
+  if (fullReset) {
+    memoryIgLiveOrdersCache = null;
+    memoryIgLiveOrdersWatermark = '';
+    memoryIgLiveOrdersCount = 0;
+    setLocalDbMeta(IDB_IG_LIVE_ORDERS_KEY, null).catch(() => {});
   }
 }
 
+function mapSupabaseIgLiveRow(r: any): IGLiveOrder {
+  const { items, meta } = unpackIgLiveMetaFromItems(r.items);
+  return {
+    id: r.no_pesanan || r.id,
+    no_pesanan: r.no_pesanan || r.id,
+    tanggal: r.tanggal ? String(r.tanggal).substring(0, 19).replace('T', ' ') : '',
+    session_live: r.session_live || 'IG Live Session',
+    username_ig: r.username_ig || '@customer',
+    nama_pembeli: r.nama_pembeli || 'Customer IG',
+    no_telp: r.no_telp || '',
+    alamat_lengkap: r.alamat_lengkap || '',
+    kota_kabupaten: r.kota_kabupaten || '',
+    provinsi: r.provinsi || '',
+    kode_pos: r.kode_pos || '',
+    ekspedisi: r.ekspedisi || 'JNE',
+    layanan: r.layanan || 'REG',
+    no_resi: r.no_resi || '-',
+    biaya_ongkir: Number(r.biaya_ongkir || 0),
+    total_bayar: Number(r.total_bayar || 0),
+    status: (r.status || 'siap_diproses') as IGLiveOrderStatus,
+    alasan_batal: r.alasan_batal || '',
+    catatan: r.catatan || '',
+    items,
+    daily_seq_no: meta.daily_seq_no,
+    daily_seq_date: meta.daily_seq_date,
+    batch_id: meta.batch_id,
+    picking_invoice: meta.picking_invoice,
+    is_label_printed: meta.is_label_printed,
+    is_picking_printed: meta.is_picking_printed,
+    is_picked: !!r.is_picked,
+    updated_at: r.updated_at,
+  };
+}
+
 /**
- * Simpan daftar pesanan ke cache lokal browser & Supabase
+ * Ambil daftar pesanan IG Live dari tabel Supabase public.ig_live_orders (SWR + IndexedDB + Watermark + Delta)
  */
-export function saveStoredIgLiveOrders(orders: IGLiveOrder[]): void {
+export async function fetchIgLiveOrdersFromSupabase(forceRefresh = false): Promise<IGLiveOrder[]> {
+  if (
+    !forceRefresh &&
+    memoryIgLiveOrdersCache &&
+    Date.now() - memoryIgLiveOrdersLastFetch < IG_LIVE_SWR_TTL_MS
+  ) {
+    return memoryIgLiveOrdersCache;
+  }
+  if (!forceRefresh && inflightIgLiveOrdersPromise) {
+    return inflightIgLiveOrdersPromise;
+  }
+
+  const runFetch = async (): Promise<IGLiveOrder[]> => {
+    try {
+      let baseOrders = memoryIgLiveOrdersCache;
+      let baseWatermark = memoryIgLiveOrdersWatermark;
+      let baseCount = memoryIgLiveOrdersCount;
+
+      if ((!baseOrders || !baseWatermark || baseCount <= 0) && !forceRefresh) {
+        const idbSnap = await getLocalDbMeta<IgLiveIdbSnapshot>(IDB_IG_LIVE_ORDERS_KEY);
+        if (idbSnap && Array.isArray(idbSnap.orders)) {
+          baseOrders = idbSnap.orders;
+          baseWatermark = idbSnap.watermark || '';
+          baseCount = Number(idbSnap.count) || 0;
+          if (!memoryIgLiveOrdersCache) {
+            memoryIgLiveOrdersCache = baseOrders;
+            memoryIgLiveOrdersWatermark = baseWatermark;
+            memoryIgLiveOrdersCount = baseCount;
+          }
+        }
+      }
+
+      let checkedWm: { latestMarker: string; totalCount: number } | null = null;
+      if (!forceRefresh && baseOrders && baseWatermark && baseCount > 0) {
+        checkedWm = await fetchSupabaseWatermark('ig_live_orders', 'updated_at');
+        if (
+          checkedWm &&
+          checkedWm.totalCount === baseCount &&
+          checkedWm.latestMarker === baseWatermark
+        ) {
+          memoryIgLiveOrdersCache = baseOrders;
+          memoryIgLiveOrdersWatermark = baseWatermark;
+          memoryIgLiveOrdersCount = baseCount;
+          memoryIgLiveOrdersLastFetch = Date.now();
+          return baseOrders;
+        }
+
+        if (!checkedWm || checkedWm.totalCount < 0 || checkedWm.totalCount >= baseCount) {
+          const deltaRows = await supabaseFetch<any[]>(
+            'ig_live_orders',
+            'GET',
+            null,
+            `select=*&updated_at=gte.${encodeURIComponent(baseWatermark)}&order=updated_at.asc&limit=500`
+          );
+          if (Array.isArray(deltaRows) && deltaRows.length < 500) {
+            const mergedMap = new Map<string, IGLiveOrder>();
+            for (const o of baseOrders) {
+              if (o.no_pesanan) mergedMap.set(o.no_pesanan, o);
+            }
+            let maxDeltaWm = baseWatermark;
+            for (const r of deltaRows) {
+              const ts = r?.updated_at ? String(r.updated_at) : '';
+              if (ts && ts > maxDeltaWm) maxDeltaWm = ts;
+              const mapped = mapSupabaseIgLiveRow(r);
+              if (mapped.no_pesanan) mergedMap.set(mapped.no_pesanan, mapped);
+            }
+            const merged = Array.from(mergedMap.values()).sort((a, b) =>
+              String(b.tanggal || '').localeCompare(String(a.tanggal || ''))
+            );
+            const nextWm = checkedWm?.latestMarker || maxDeltaWm;
+            const nextCount =
+              checkedWm && checkedWm.totalCount >= 0 ? checkedWm.totalCount : baseCount;
+
+            memoryIgLiveOrdersCache = merged;
+            memoryIgLiveOrdersWatermark = nextWm;
+            memoryIgLiveOrdersCount = nextCount;
+            memoryIgLiveOrdersLastFetch = Date.now();
+            setLocalDbMeta(IDB_IG_LIVE_ORDERS_KEY, {
+              orders: merged,
+              watermark: nextWm,
+              count: nextCount,
+              savedAt: Date.now(),
+            } satisfies IgLiveIdbSnapshot).catch(() => {});
+            return merged;
+          }
+        }
+      }
+
+      const rows = await supabaseFetch<any[]>(
+        'ig_live_orders',
+        'GET',
+        null,
+        'select=*&order=tanggal.desc&limit=1000'
+      );
+      if (!Array.isArray(rows)) return baseOrders || [];
+      let maxUpdatedAt = '';
+      for (const r of rows) {
+        const ts = r?.updated_at ? String(r.updated_at) : '';
+        if (ts && (!maxUpdatedAt || ts > maxUpdatedAt)) maxUpdatedAt = ts;
+      }
+      if (!checkedWm) {
+        checkedWm = await fetchSupabaseWatermark('ig_live_orders', 'updated_at');
+      }
+      const mapped = rows.map(mapSupabaseIgLiveRow);
+      const nextWm = checkedWm?.latestMarker || maxUpdatedAt;
+      const nextCount =
+        checkedWm && checkedWm.totalCount >= 0 ? checkedWm.totalCount : mapped.length;
+
+      memoryIgLiveOrdersCache = mapped;
+      memoryIgLiveOrdersWatermark = nextWm;
+      memoryIgLiveOrdersCount = nextCount;
+      memoryIgLiveOrdersLastFetch = Date.now();
+      setLocalDbMeta(IDB_IG_LIVE_ORDERS_KEY, {
+        orders: mapped,
+        watermark: nextWm,
+        count: nextCount,
+        savedAt: Date.now(),
+      } satisfies IgLiveIdbSnapshot).catch(() => {});
+      return mapped;
+    } catch (err) {
+      console.warn('[IGLIVE] Gagal membaca ig_live_orders dari Supabase:', err);
+      return memoryIgLiveOrdersCache || [];
+    }
+  };
+
+  inflightIgLiveOrdersPromise = runFetch().finally(() => {
+    inflightIgLiveOrdersPromise = null;
+  });
+  return inflightIgLiveOrdersPromise;
+}
+
+/**
+ * Simpan daftar pesanan ke cache lokal browser & (opsional) sinkronkan ke Supabase
+ */
+export function saveStoredIgLiveOrders(
+  orders: IGLiveOrder[],
+  options?: { skipSupabaseSync?: boolean }
+): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(orders));
@@ -653,7 +801,17 @@ export function saveStoredIgLiveOrders(orders: IGLiveOrder[]): void {
   } catch (err) {
     console.warn('[IGLIVE] Gagal simpan cache lokal:', err);
   }
-  syncIgLiveOrdersToSupabase(orders);
+  memoryIgLiveOrdersCache = orders;
+  memoryIgLiveOrdersLastFetch = Date.now();
+  setLocalDbMeta(IDB_IG_LIVE_ORDERS_KEY, {
+    orders,
+    watermark: memoryIgLiveOrdersWatermark,
+    count: memoryIgLiveOrdersCount || orders.length,
+    savedAt: Date.now(),
+  } satisfies IgLiveIdbSnapshot).catch(() => {});
+  if (!options?.skipSupabaseSync) {
+    syncIgLiveOrdersToSupabase(orders);
+  }
 }
 
 /**
@@ -776,7 +934,9 @@ export async function postUpdateResiToGas(
       `ig_live_orders?no_pesanan=eq.${encodeURIComponent(cleanOrderId)}`,
       'PATCH',
       patchBody
-    ).catch(() => { });
+    )
+      .then(() => invalidateIgLiveOrdersCache())
+      .catch(() => { });
   }
 
   if (!url) return { success: false, message: 'URL GAS belum diatur' };
@@ -895,7 +1055,9 @@ export async function postUpdateStatusToGas(
       `ig_live_orders?no_pesanan=eq.${encodeURIComponent(cleanOrderId)}`,
       'PATCH',
       patchBody
-    ).catch(() => { });
+    )
+      .then(() => invalidateIgLiveOrdersCache())
+      .catch(() => { });
   }
 
   if (!url) return { success: false, message: 'URL GAS belum diatur' };
@@ -942,7 +1104,9 @@ export async function postUpdateCourierToGas(
         layanan: layanan || 'REG',
         updated_at: new Date().toISOString(),
       }
-    ).catch(() => { });
+    )
+      .then(() => invalidateIgLiveOrdersCache())
+      .catch(() => { });
   }
 
   if (!url) return { success: false, message: 'URL GAS belum diatur' };
@@ -1526,8 +1690,34 @@ export async function fetchOrdersFromGas(
         };
       });
 
-    // Save to local cache & Supabase
-    saveStoredIgLiveOrders(mapped);
+    // Diff-only Supabase sync: only upsert rows that are new or meaningfully changed vs Supabase snapshot
+    const supaByOrderNo = new Map<string, IGLiveOrder>();
+    if (Array.isArray(supabaseOrders)) {
+      for (const sOrd of supabaseOrders) {
+        if (sOrd.no_pesanan) supaByOrderNo.set(sOrd.no_pesanan, sOrd);
+      }
+    }
+    const changedOrNewOrders = mapped.filter((ord) => {
+      const prev = supaByOrderNo.get(ord.no_pesanan);
+      if (!prev) return true;
+      if ((prev.status || 'siap_diproses') !== (ord.status || 'siap_diproses')) return true;
+      if (String(prev.no_resi || '-') !== String(ord.no_resi || '-')) return true;
+      if (String(prev.ekspedisi || '') !== String(ord.ekspedisi || '')) return true;
+      if (String(prev.layanan || '') !== String(ord.layanan || '')) return true;
+      if (String(prev.nama_pembeli || '') !== String(ord.nama_pembeli || '')) return true;
+      if (String(prev.alamat_lengkap || '') !== String(ord.alamat_lengkap || '')) return true;
+      if (String(prev.no_telp || '') !== String(ord.no_telp || '')) return true;
+      if ((prev.items?.length || 0) !== (ord.items?.length || 0)) return true;
+      const prevSkuSig = (prev.items || []).map((i) => `${i.sku}:${i.qty}`).join('|');
+      const nextSkuSig = (ord.items || []).map((i) => `${i.sku}:${i.qty}`).join('|');
+      return prevSkuSig !== nextSkuSig;
+    });
+
+    // Save to local cache & IDB without full-table echo-POST; sync ONLY changed/new rows
+    saveStoredIgLiveOrders(mapped, { skipSupabaseSync: true });
+    if (changedOrNewOrders.length > 0) {
+      syncIgLiveOrdersToSupabase(changedOrNewOrders);
+    }
 
     // Auto-Heal: Tulis kembali resi & ekspedisi ke Kolom AQ & AR jika belum tertulis di Google Sheet
     if (pendingGasResiHealing.length > 0 && !isGoogleSheets) {

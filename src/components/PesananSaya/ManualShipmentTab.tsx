@@ -74,7 +74,7 @@ import {
 } from '../../services/gasManualShipment';
 import { clearDeltaSyncCache } from '../../services/gasSync';
 import { sendFonnteMessage, getFonnteConfig } from '../../services/whatsapp';
-import { supabaseFetch, fetchStockForSkus, isWarehouseLocation, getPickingPriority, StockRealtimeItem, searchActiveProductsLive, fetchMasterProductsFromSupabase, ensurePickingInvoiceForSjSupabase } from '../../services/supabase';
+import { supabaseFetch, fetchStockForSkus, isWarehouseLocation, getPickingPriority, StockRealtimeItem, searchActiveProductsLive, syncSmartLowEgressCache, ensurePickingInvoiceForSjSupabase } from '../../services/supabase';
 import QRCode from 'qrcode';
 import {
   generateCustomerTransactionNumber,
@@ -155,7 +155,7 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
       if (onRefreshCatalog) {
         await onRefreshCatalog();
       } else {
-        await fetchMasterProductsFromSupabase(50000, true);
+        await syncSmartLowEgressCache();
       }
       onShowToast('Katalog produk berhasil disinkronkan!', 'success');
     } catch (err) {
@@ -910,6 +910,7 @@ _WMS Warehouse System_`;
   // Keep latest orders & productCatalog in refs so live stock/picking fetches NEVER loop on catalog patches
   const ordersRef = useRef<ManualShipmentOrder[]>(orders);
   const productCatalogRef = useRef<ProductItem[]>(productCatalog);
+  const hasFetchedInitialStockRef = useRef<boolean>(false);
   const lastFetchedStockSigRef = useRef<string>('');
   const lastFetchedPickingSigRef = useRef<string>('');
 
@@ -945,14 +946,18 @@ _WMS Warehouse System_`;
     return Array.from(sjSet).sort().join('|');
   }, [orders]);
 
-  // Refresh live stock availability ONLY when active warehouse SKUs actually change
+  // Tahap A: Tarik lokasi rak stok live secara otomatis MAKSIMAL 1x saat daftar awal berhasil dimuat.
+  // Perubahan pesanan pasca impor/mutasi/proses batch TIDAK memicu auto-refetch lokasi rak.
   useEffect(() => {
     if (!activeStockSkuSig) {
-      lastFetchedStockSigRef.current = '';
-      setStockMap(new Map());
+      if (!hasFetchedInitialStockRef.current) {
+        lastFetchedStockSigRef.current = '';
+        setStockMap(new Map());
+      }
       return;
     }
-    if (activeStockSkuSig === lastFetchedStockSigRef.current) return;
+    if (hasFetchedInitialStockRef.current) return;
+    hasFetchedInitialStockRef.current = true;
     lastFetchedStockSigRef.current = activeStockSkuSig;
 
     let isMounted = true;
@@ -1274,7 +1279,7 @@ _WMS Warehouse System_`;
     setOutlets(data);
   };
 
-  const loadOrders = async (forceRefresh = false) => {
+  const loadOrders = async (forceRefresh = false, refreshLiveStock = false) => {
     setLoading(true);
     try {
       const data = await fetchManualShipments(forceRefresh);
@@ -1294,10 +1299,19 @@ _WMS Warehouse System_`;
       });
       const reversed = [...cleaned].reverse();
       if (forceRefresh) {
-        lastFetchedStockSigRef.current = '';
         lastFetchedPickingSigRef.current = '';
       }
       setOrders(reversed);
+
+      if (refreshLiveStock) {
+        hasFetchedInitialStockRef.current = true;
+        fetchManualLiveAvailability(reversed, productCatalogRef.current, { forceRefresh: true })
+          .then((m) => setStockMap(m))
+          .catch(() => {});
+        fetchManualPickingProgress(reversed)
+          .then((p) => setPickingProgress(p))
+          .catch(() => {});
+      }
 
       // Pastikan nomor transaksi customer di form tidak bentrok dengan order yang baru di-load dari server
       setTransCustomer(current => {
@@ -1314,14 +1328,15 @@ _WMS Warehouse System_`;
   };
 
   /**
-   * Force full reload: reset delta sync cache so ALL data is fetched fresh
+   * Force full reload: reset IndexedDB & delta sync cache so ALL data is fetched fresh
    */
   const forceReloadOrders = async () => {
     setLoading(true);
     try {
       await clearDeltaSyncCache('Manual Shipment');
+      invalidateManualShipmentsCache(true);
       localStorage.removeItem('wms_cached_manual_shipments'); // Also clear localStorage cache
-      await loadOrders();
+      await loadOrders(true, true);
       if (onShowToast) onShowToast('Muat ulang penuh selesai.', 'success');
     } catch (e) {
       console.warn('Error in forceReloadOrders:', e);
@@ -2670,7 +2685,7 @@ _WMS Warehouse System_`;
     }
 
     try {
-      const stockItems = await fetchStockForSkus(allSkus);
+      const stockItems = await fetchStockForSkus(allSkus, { forceRefresh: true });
       
       const skuLocationMap = new Map<string, string>();
       const skuStocksMap = new Map<string, StockRealtimeItem[]>();
@@ -5452,14 +5467,30 @@ _WMS Warehouse System_`;
     setSelectedOrders(newSet);
   };
 
-  // Handler Buka Modal Proses Batch Marketplace-Style
+  // Handler Buka Modal Proses Batch Marketplace-Style (+ 1x tarik lokasi rak live khusus target batch)
+  const openProcessBatchWithFreshStock = (targets: ManualShipmentOrder[]) => {
+    if (targets.length === 0) return;
+    setProcessBatchOrders(targets);
+    fetchManualLiveAvailability(targets, productCatalogRef.current, { forceRefresh: true })
+      .then((freshMap) => {
+        if (freshMap.size > 0) {
+          setStockMap((prev) => {
+            const next = new Map(prev);
+            freshMap.forEach((val, key) => next.set(key, val));
+            return next;
+          });
+        }
+      })
+      .catch(() => {});
+  };
+
   const handleOpenProcessBatchModal = (singleOrder?: ManualShipmentOrder) => {
     if (!userIsAdmin || isStoreUser) {
       onShowToast('Akses ditolak: Hanya Admin Gudang / Superadmin yang dapat memproses batch pesanan.', 'error');
       return;
     }
     if (singleOrder) {
-      setProcessBatchOrders([singleOrder]);
+      openProcessBatchWithFreshStock([singleOrder]);
       return;
     }
     const selectedList = filteredOrders.filter((o) => {
@@ -5471,7 +5502,7 @@ _WMS Warehouse System_`;
       onShowToast('Tidak ada pesanan aktif untuk diproses batch.', 'warning');
       return;
     }
-    setProcessBatchOrders(targetList);
+    openProcessBatchWithFreshStock(targetList);
   };
 
   // Format Cetak A4 #1: Lembar Ceklis Admin A4 (Urut #1..#N per Kurir, mencakup Item Gudang + Item Store + Alterasi)
@@ -5505,6 +5536,27 @@ _WMS Warehouse System_`;
       return;
     }
 
+    const allOrdersInBlocks: ManualShipmentOrder[] = [];
+    validBlocks.forEach((b) => {
+      b.plannedOrders.forEach((p) => allOrdersInBlocks.push(p.order));
+    });
+    if (allOrdersInBlocks.length > 0) {
+      try {
+        const freshMap = await fetchManualLiveAvailability(allOrdersInBlocks, productCatalogRef.current, {
+          forceRefresh: true,
+        });
+        if (freshMap.size > 0) {
+          setStockMap((prev) => {
+            const next = new Map(prev);
+            freshMap.forEach((val, key) => next.set(key, val));
+            return next;
+          });
+        }
+      } catch (err) {
+        console.warn('[ManualShipmentTab] Gagal refresh lokasi live sebelum cetak SJ Picking A4:', err);
+      }
+    }
+
     const qrMap: Record<string, string> = {};
     for (const block of validBlocks) {
       const invCode =
@@ -5523,11 +5575,6 @@ _WMS Warehouse System_`;
         console.warn('Gagal membuat QR SJ Picking:', err);
       }
     }
-
-    const allOrdersInBlocks: ManualShipmentOrder[] = [];
-    validBlocks.forEach((b) => {
-      b.plannedOrders.forEach((p) => allOrdersInBlocks.push(p.order));
-    });
 
     setPrintPayload({
       mode: 'PICKING_SJ_A4',
@@ -5878,7 +5925,7 @@ _WMS Warehouse System_`;
           onOpenBulkSj={() => setIsBulkSjModalOpen(true)}
           onOpenSopPresentation={() => setIsSopPresentationOpen(true)}
           onExportCsv={handleExportCSV}
-          onRefreshDelta={loadOrders}
+          onRefreshDelta={() => void loadOrders(true, true)}
           onForceReload={forceReloadOrders}
           isSendingPickingWa={isSendingPickingWa}
           onQuickPrintMassLabel={() => handlePrintLabel(filteredOrders)}
