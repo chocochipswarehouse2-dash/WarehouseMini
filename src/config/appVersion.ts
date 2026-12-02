@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.50.6",
-  "versionCode": 706,
+  "version": "v2.50.7",
+  "versionCode": 707,
   "buildDate": "2 Desember 2026",
-  "buildHash": "wms-261202-v706-0339",
-  "releaseTitle": "WMS v2.50.6 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261202-v707-0522",
+  "releaseTitle": "WMS v2.50.7 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Menolak otomatis pengajuan/edit/approval lembur duplikat atau beririsan jam di tanggal sama, lembur menabrak jam kerja shift (mis. 06:00-09:00 pada Shift 1 08:00-17:00), lembur di tanggal Cuti/Izin/Sakit aktif, durasi tidak wajar (>12 jam), serta cuti ganda/terbalik; menyinkronkan otomatis total_lembur = durasi × rate saat edit; memperluas detektor audit payroll; serta menanamkan skill permanen wms-hr-integrity-guardrails."
+    "Menambahkan opsi pilih cetak salah satu atau subset Surat Jalan (Cetak SJ Ini Saja / checklist pilihan SJ) di modal Picking Massal (DistribusiPickingModal) serta mengecualikan otomatis SJ Pengecekan bertipe Penerimaan (tujuan Warehouse/Gudang/Pusat) dari tombol Picking dan Cetak SJ A4 di Antrean Draft maupun Riwayat Pengecekan SJ."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.50.6",
+    "versionCode": 706,
+    "buildDate": "2 Desember 2026",
+    "buildHash": "wms-261202-v706-0339",
+    "releaseTitle": "WMS v2.50.6 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menolak otomatis pengajuan/edit/approval lembur duplikat atau beririsan jam di tanggal sama, lembur menabrak jam kerja shift (mis. 06:00-09:00 pada Shift 1 08:00-17:00), lembur di tanggal Cuti/Izin/Sakit aktif, durasi tidak wajar (>12 jam), serta cuti ganda/terbalik; menyinkronkan otomatis total_lembur = durasi × rate saat edit; memperluas detektor audit payroll; serta menanamkan skill permanen wms-hr-integrity-guardrails."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.50.5",
     "versionCode": 705,
@@ -101,17 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.49.0 — Optimasi Supabase Egress Tahap A & B (On-Demand Lokasi Rak + Delta Sync Pesanan Saya & Resolusi)",
     "releaseNotes": [
       "Tahap A strict on-demand rack locations (stok_real_fisik) dan Tahap B IndexedDB + watermark + incremental updated_at delta sync pada online_orders, manual_shipment, retur_barang, dan ig_live_orders"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.48.4",
-    "versionCode": 684,
-    "buildDate": "30 November 2026",
-    "buildHash": "wms-261130-v684-2253",
-    "releaseTitle": "WMS v2.48.4 — Perbaikan Darurat Kebocoran Egress PostgREST",
-    "releaseNotes": [
-      "Memutus infinite loop PostgREST antara ManualShipmentTab dan App.tsx (penyebab lonjakan 3.836 GB/hari), menambahkan diff guard + cache 15s + dedup pada fetchStockForSkus, membatasi query live ke pesanan aktif, serta menambahkan debounce dan cooldown pada realtime listener."
     ],
     "minSupportedVersion": "v2.0.0"
   }

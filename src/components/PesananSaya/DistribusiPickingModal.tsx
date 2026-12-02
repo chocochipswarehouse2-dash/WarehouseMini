@@ -46,7 +46,18 @@ export interface EnrichedDraftGroup {
   totalSku: number;
   totalQty: number;
   waText: string;
+  isPenerimaan: boolean;
 }
+
+const isPenerimaanDraft = (d?: { tipe_import?: string; destination?: string } | null): boolean => {
+  if (!d) return false;
+  if (d.tipe_import === 'Penerimaan') return true;
+  if (!d.tipe_import) {
+    const destLow = (d.destination || '').toLowerCase();
+    return destLow.includes('warehouse') || destLow.includes('gudang') || destLow.includes('pusat');
+  }
+  return false;
+};
 
 export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
   isOpen,
@@ -82,6 +93,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
   const [alsoSendWaOnAppSubmit, setAlsoSendWaOnAppSubmit] = useState<boolean>(false);
   const [isCopiedWa, setIsCopiedWa] = useState<boolean>(false);
   const [selectedPreviewDraftIdx, setSelectedPreviewDraftIdx] = useState<number>(0);
+  const [selectedPrintIds, setSelectedPrintIds] = useState<Set<string>>(new Set());
 
   // Realtime warehouse stock state (stok_real_fisik dari Supabase)
   const [realtimeSkuStocks, setRealtimeSkuStocks] = useState<Record<string, StockRealtimeItem[]>>({});
@@ -478,9 +490,34 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         totalSku: items.length,
         totalQty: items.reduce((acc, it) => acc + it.qty, 0),
         waText,
+        isPenerimaan: isPenerimaanDraft(d),
       };
     });
   }, [targetDrafts, productCatalog, realtimeSkuStocks, loadingStock, session]);
+
+  const printableGroups = useMemo(
+    () => enrichedDraftGroups.filter((g) => !g.isPenerimaan),
+    [enrichedDraftGroups]
+  );
+  const penerimaanSkippedGroups = useMemo(
+    () => enrichedDraftGroups.filter((g) => g.isPenerimaan),
+    [enrichedDraftGroups]
+  );
+  const printableIdsKey = useMemo(
+    () => printableGroups.map((g) => g.draft.id).join('|'),
+    [printableGroups]
+  );
+
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedPrintIds(new Set(printableGroups.map((g) => g.draft.id)));
+    }
+  }, [isOpen, printableIdsKey]);
+
+  const selectedPrintGroups = useMemo(
+    () => printableGroups.filter((g) => selectedPrintIds.has(g.draft.id)),
+    [printableGroups, selectedPrintIds]
+  );
 
   const activePreviewGroup = enrichedDraftGroups[selectedPreviewDraftIdx] || enrichedDraftGroups[0] || null;
   const enrichedItems = activePreviewGroup ? activePreviewGroup.items : [];
@@ -503,7 +540,18 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
   if (!isOpen || targetDrafts.length === 0) return null;
 
   // 1. HANDLER CETAK SJ PICKING (PRINT OUT KERTAS A4 — STANDAR QR #OUT [invoice_picking] SHOPEE)
-  const handlePrintSjPicking = async () => {
+  const handlePrintSjPicking = async (overrideGroups?: EnrichedDraftGroup[]) => {
+    const groupsToPrint = (overrideGroups ?? selectedPrintGroups).filter((g) => !g.isPenerimaan);
+    if (groupsToPrint.length === 0) {
+      onNotify(
+        penerimaanSkippedGroups.length > 0 && printableGroups.length === 0
+          ? 'SJ tipe Penerimaan tidak perlu dicetak SJ Picking.'
+          : 'Pilih minimal 1 Surat Jalan Pengiriman untuk dicetak.',
+        'warning'
+      );
+      return;
+    }
+
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
       onNotify('Jendela cetak terblokir. Harap izinkan popup di browser Anda.', 'warning');
@@ -518,7 +566,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
 
     // Resolusi invoice_picking nyata di Tugas Picking & generate QR #OUT lokal (tanpa external API)
     const resolvedPages = await Promise.all(
-      enrichedDraftGroups.map(async (group) => {
+      groupsToPrint.map(async (group) => {
         const d = group.draft;
         let invCode = '';
         try {
@@ -659,7 +707,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Surat Jalan Picking List - ${isBulkMode ? `${enrichedDraftGroups.length} SJ Massal` : primaryDraft?.no_sj}</title>
+        <title>Surat Jalan Picking List - ${groupsToPrint.length > 1 ? `${groupsToPrint.length} SJ Massal` : groupsToPrint[0]?.draft.no_sj}</title>
         <style>
           @page { size: A4 portrait; margin: 12mm 15mm; }
           * { box-sizing: border-box; }
@@ -801,9 +849,9 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
     `);
     printWindow.document.close();
     onNotify(
-      isBulkMode
-        ? `${enrichedDraftGroups.length} Dokumen Picking List siap dicetak sekaligus!`
-        : `Dokumen Picking List untuk SJ "${primaryDraft?.no_sj}" siap dicetak.`,
+      groupsToPrint.length > 1
+        ? `${groupsToPrint.length} Dokumen Picking List siap dicetak sekaligus!`
+        : `Dokumen Picking List untuk SJ "${groupsToPrint[0]?.draft.no_sj}" siap dicetak.`,
       'success'
     );
   };
@@ -1107,7 +1155,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
               </div>
               <div>
                 <div className="text-xs font-bold text-slate-800 dark:text-white">
-                  {isBulkMode ? `Cetak Kertas (${targetDrafts.length})` : 'Cetak Kertas'}
+                  {isBulkMode ? `Cetak Kertas (${printableGroups.length})` : 'Cetak Kertas'}
                 </div>
                 <div className="text-[10px] text-slate-400 mt-0.5">Lembar kerja fisik A4</div>
               </div>
@@ -1160,6 +1208,15 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
                     >
                       <span className="font-mono font-black">{g.draft.no_sj}</span>
                       <span className="text-[10px] opacity-80">({g.draft.destination} · {g.totalQty} pcs)</span>
+                      {g.isPenerimaan && (
+                        <span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-md ${
+                          isActivePill
+                            ? 'bg-amber-400/25 text-amber-200'
+                            : 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                        }`}>
+                          Penerimaan
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -1170,77 +1227,176 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
           {/* TAB 1: CETAK LEMBAR KERJA PICKING */}
           {activeTab === 'print' && (
             <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/40 flex items-start gap-3">
-                <Printer className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
-                <div className="text-xs text-blue-800 dark:text-blue-300">
-                  <p className="font-bold">
-                    {isBulkMode
-                      ? `Cetak Massal ${enrichedDraftGroups.length} Surat Jalan Sekaligus (Otomatis Pisah Halaman A4)`
-                      : 'Format Cetak Lembar Kerja Picking Fisik (Kertas A4)'}
-                  </p>
-                  <p className="text-blue-600 dark:text-blue-400 mt-0.5 leading-relaxed">
-                    Menghasilkan dokumen cetak resmi dengan daftar barang yang <strong>diurutkan sesuai Lokasi Rak</strong>, barcode SKU, kotak checklist centang, dan kolom paraf checker.
-                  </p>
-                </div>
-              </div>
-
-              {/* Preview item table */}
-              <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-                <div className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center text-xs font-extrabold text-slate-700 dark:text-slate-300">
-                  <div className="flex items-center gap-2">
-                    <span>
-                      Pratinjau Item {activePreviewGroup?.draft.no_sj} ({activePreviewGroup?.totalSku || 0} SKU)
-                    </span>
-                    {loadingStock && (
-                      <span className="flex items-center gap-1 text-[10px] text-primary-600 dark:text-primary-400 font-semibold animate-pulse">
-                        <Loader2 className="w-3 h-3 animate-spin" /> Memeriksa stok rak...
-                      </span>
-                    )}
+              {printableGroups.length === 0 ? (
+                <div className="p-4 rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60 flex items-start gap-3">
+                  <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="text-xs text-amber-900 dark:text-amber-200">
+                    <p className="font-bold">SJ Pengecekan Penerimaan Tidak Perlu Cetak SJ Picking</p>
+                    <p className="text-amber-700 dark:text-amber-300 mt-0.5 leading-relaxed">
+                      Surat Jalan bertipe <strong>Penerimaan</strong> (masuk ke Warehouse / Gudang Pusat) tidak memerlukan cetak Surat Jalan Picking. Cetak SJ hanya berlaku untuk SJ <strong>Pengiriman</strong> ke toko/outlet.
+                    </p>
                   </div>
-                  <span>Subtotal: {activePreviewGroup?.totalQty || 0} pcs</span>
                 </div>
-                <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/60">
-                  {enrichedItems.map((it) => (
-                    <div key={it.sku} className="px-3.5 py-2 text-xs flex items-center justify-between">
-                      <div className="min-w-0 flex-1 pr-3">
-                        <div className="flex items-center flex-wrap gap-1.5">
-                          <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{it.sku}</span>
-                          {it.isKosong ? (
-                            <span className="px-1.5 py-0.5 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800/60 rounded text-[10px] font-extrabold flex items-center gap-1">
-                              <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
-                              Rak: {it.primaryLokasi || it.lokasi} (Stok 0)
-                            </span>
-                          ) : (
-                            <span className="px-1.5 py-0.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800/60 rounded text-[10px] font-extrabold flex items-center gap-1">
-                              <MapPin className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                              Rak: {it.lokasi}
-                            </span>
+              ) : (
+                <>
+                  <div className="p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/40 flex items-start gap-3">
+                    <Printer className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+                    <div className="text-xs text-blue-800 dark:text-blue-300">
+                      <p className="font-bold">
+                        {printableGroups.length > 1
+                          ? `Cetak ${selectedPrintGroups.length} dari ${printableGroups.length} Surat Jalan Picking (Otomatis Pisah Halaman A4)`
+                          : 'Format Cetak Lembar Kerja Picking Fisik (Kertas A4)'}
+                      </p>
+                      <p className="text-blue-600 dark:text-blue-400 mt-0.5 leading-relaxed">
+                        Menghasilkan dokumen cetak resmi dengan daftar barang yang <strong>diurutkan sesuai Lokasi Rak</strong>, barcode SKU, kotak checklist centang, dan kolom paraf checker.
+                      </p>
+                    </div>
+                  </div>
+
+                  {penerimaanSkippedGroups.length > 0 && (
+                    <div className="px-3.5 py-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>{penerimaanSkippedGroups.length} SJ Penerimaan</strong> ({penerimaanSkippedGroups.map((g) => g.draft.no_sj).join(', ')}) dikecualikan otomatis karena SJ Penerimaan tidak perlu dicetak.
+                      </span>
+                    </div>
+                  )}
+
+                  {/* SELECTOR PILIH SJ YANG AKAN DICETAK (KETIKA > 1 SJ PENGIRIMAN) */}
+                  {printableGroups.length > 1 && (
+                    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                          Pilih SJ yang Akan Dicetak ({selectedPrintGroups.length}/{printableGroups.length}):
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPrintIds(new Set(printableGroups.map((g) => g.draft.id)))}
+                            className="px-2 py-1 rounded-lg text-[10px] font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer"
+                          >
+                            Pilih Semua
+                          </button>
+                          {activePreviewGroup && !activePreviewGroup.isPenerimaan && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedPrintIds(new Set([activePreviewGroup.draft.id]))}
+                              className="px-2 py-1 rounded-lg text-[10px] font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer"
+                            >
+                              Hanya SJ Aktif
+                            </button>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate mt-0.5">{it.nama_produk}{it.size && it.size !== '-' ? ` (Size: ${it.size})` : ''}</div>
                       </div>
-                      <div className="font-extrabold text-slate-900 dark:text-white shrink-0">
-                        {it.qty} pcs
+                      <div className="flex flex-wrap gap-1.5">
+                        {printableGroups.map((g) => {
+                          const isChecked = selectedPrintIds.has(g.draft.id);
+                          return (
+                            <label
+                              key={g.draft.id}
+                              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-2 cursor-pointer transition-all select-none ${
+                                isChecked
+                                  ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-400 dark:border-blue-700 text-blue-900 dark:text-blue-200'
+                                  : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-100'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => {
+                                  setSelectedPrintIds((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(g.draft.id)) next.delete(g.draft.id);
+                                    else next.add(g.draft.id);
+                                    return next;
+                                  });
+                                }}
+                                className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                              />
+                              <span className="font-mono font-black">{g.draft.no_sj}</span>
+                              <span className="text-[10px] opacity-80">({g.draft.destination} · {g.totalQty} pcs)</span>
+                            </label>
+                          );
+                        })}
                       </div>
                     </div>
-                  ))}
-                </div>
-              </div>
+                  )}
 
-              <div className="pt-2 flex justify-end">
-                <button
-                  type="button"
-                  onClick={handlePrintSjPicking}
-                  className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs shadow-md shadow-blue-600/20 flex items-center justify-center gap-2 transition-all cursor-pointer"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>
-                    {isBulkMode
-                      ? `Cetak Semua ${enrichedDraftGroups.length} Surat Jalan Picking (A4)`
-                      : 'Cetak Surat Jalan Picking (Print A4)'}
-                  </span>
-                </button>
-              </div>
+                  {/* Preview item table */}
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                    <div className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center text-xs font-extrabold text-slate-700 dark:text-slate-300">
+                      <div className="flex items-center gap-2">
+                        <span>
+                          Pratinjau Item {activePreviewGroup?.draft.no_sj} ({activePreviewGroup?.totalSku || 0} SKU)
+                        </span>
+                        {loadingStock && (
+                          <span className="flex items-center gap-1 text-[10px] text-primary-600 dark:text-primary-400 font-semibold animate-pulse">
+                            <Loader2 className="w-3 h-3 animate-spin" /> Memeriksa stok rak...
+                          </span>
+                        )}
+                      </div>
+                      <span>Subtotal: {activePreviewGroup?.totalQty || 0} pcs</span>
+                    </div>
+                    <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/60">
+                      {enrichedItems.map((it) => (
+                        <div key={it.sku} className="px-3.5 py-2 text-xs flex items-center justify-between">
+                          <div className="min-w-0 flex-1 pr-3">
+                            <div className="flex items-center flex-wrap gap-1.5">
+                              <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{it.sku}</span>
+                              {it.isKosong ? (
+                                <span className="px-1.5 py-0.5 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800/60 rounded text-[10px] font-extrabold flex items-center gap-1">
+                                  <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
+                                  Rak: {it.primaryLokasi || it.lokasi} (Stok 0)
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800/60 rounded text-[10px] font-extrabold flex items-center gap-1">
+                                  <MapPin className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                  Rak: {it.lokasi}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate mt-0.5">{it.nama_produk}{it.size && it.size !== '-' ? ` (Size: ${it.size})` : ''}</div>
+                          </div>
+                          <div className="font-extrabold text-slate-900 dark:text-white shrink-0">
+                            {it.qty} pcs
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
+                    {printableGroups.length > 1 && activePreviewGroup && !activePreviewGroup.isPenerimaan && (
+                      <button
+                        type="button"
+                        onClick={() => void handlePrintSjPicking([activePreviewGroup])}
+                        className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+                      >
+                        <Printer className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                        <span>Cetak SJ Ini Saja ({activePreviewGroup.draft.no_sj})</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={selectedPrintGroups.length === 0}
+                      onClick={() => void handlePrintSjPicking()}
+                      className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-extrabold text-xs shadow-md shadow-blue-600/20 flex items-center justify-center gap-2 transition-all cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4" />
+                      <span>
+                        {printableGroups.length === 1
+                          ? 'Cetak Surat Jalan Picking (Print A4)'
+                          : selectedPrintGroups.length === printableGroups.length
+                          ? `Cetak Semua ${printableGroups.length} Surat Jalan Picking (A4)`
+                          : selectedPrintGroups.length === 1
+                          ? `Cetak 1 SJ Terpilih (${selectedPrintGroups[0].draft.no_sj})`
+                          : `Cetak ${selectedPrintGroups.length} SJ Terpilih (A4)`}
+                      </span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
 

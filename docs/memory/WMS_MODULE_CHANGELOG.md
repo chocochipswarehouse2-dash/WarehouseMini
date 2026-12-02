@@ -4,6 +4,17 @@
 
 ---
 
+## v2.50.7 — 2 Desember 2026
+**Modul**: Pengecekan SJ & Picking Massal — Pilihan Cetak Selektif + Pengecualian SJ Penerimaan (`src/components/PesananSaya/DistribusiPickingModal.tsx`, `src/components/PesananSaya/DistribusiStoreTab.tsx`, `.agents/skills/wms-print-receipt-documents/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Cetak Salah Satu atau Subset SJ di Modal Picking Massal (`DistribusiPickingModal.tsx`)**:
+  - Menambahkan state & panel **`Pilih SJ yang Akan Dicetak`** di tab **Cetak Kertas** saat membuka `> 1` SJ Pengiriman (dilengkapi checkbox per SJ serta tombol cepat `Pilih Semua` & `Hanya SJ Aktif`).
+  - Menambahkan tombol sekunder **`Cetak SJ Ini Saja (<no_sj>)`** untuk langsung mencetak SJ yang sedang dipratinjau secara satuan, di samping tombol utama **`Cetak X SJ Terpilih (A4)`** / **`Cetak Semua X Surat Jalan Picking (A4)`** dengan tetap mempertahankan QR `#OUT [invoice_picking]` lokal dan pembukaan popup sinkron sebelum `await`.
+- **Pengecualian Total SJ Penerimaan dari Alur Picking & Cetak SJ (`DistribusiStoreTab.tsx` & `DistribusiPickingModal.tsx`)**:
+  - Menyaring keluar SJ bertipe **`Penerimaan`** (`tipe_import === 'Penerimaan'` atau tujuan `Warehouse`/`Gudang`/`Pusat`) dari tombol `Picking` massal maupun satuan di **Antrean Draft**, **Banner SJ Aktif**, **Toolbar Riwayat** (Desktop & Mobile), **Kartu/Baris Riwayat**, dan **Bottom Action Sheet Mobile** (pada kartu mobile Riwayat tipe Penerimaan, slot tombol tetap rapi 3-kolom dengan tombol `CSV`).
+  - Menambahkan garda lapis kedua `isPenerimaanDraft` di `DistribusiPickingModal.tsx` agar SJ Penerimaan otomatis dikecualikan dari `printableGroups` dan menampilkan keterangan informatif bila ada SJ Penerimaan yang ikut terbawa.
+
+---
+
 ## v2.50.6 — 2 Desember 2026
 **Modul**: UI Liquid Glass Tabs — Floating Glass Dock + Sliding Pill + Draggable 3D Lens (`src/index.css`, `src/components/common/MobileLiquidBottomDock.tsx`, `src/components/common/MobileExpandingTabs.tsx`, `src/components/Sidebar.tsx`, `src/App.tsx`, `src/components/PesananSaya/PesananSayaView.tsx`, `src/components/InventoryView.tsx`, `src/components/hr/HrRekapView.tsx`, `src/components/hr/PresensiView.tsx`, `src/components/hr/LemburCutiView.tsx`, `.agents/skills/wms-responsive-desktop-mobile/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
 - **Floating Liquid Glass Mobile Bottom Dock (`MobileLiquidBottomDock.tsx` + `Sidebar.tsx`, `< 1024px`)**:

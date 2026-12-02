@@ -1,11 +1,11 @@
 {
-  "version": "v2.50.6",
-  "versionCode": 706,
+  "version": "v2.50.7",
+  "versionCode": 707,
   "buildDate": "2 Desember 2026",
-  "buildHash": "wms-261202-v706-0339",
-  "releaseTitle": "WMS v2.50.6 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261202-v707-0522",
+  "releaseTitle": "WMS v2.50.7 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Menolak otomatis pengajuan/edit/approval lembur duplikat atau beririsan jam di tanggal sama, lembur menabrak jam kerja shift (mis. 06:00-09:00 pada Shift 1 08:00-17:00), lembur di tanggal Cuti/Izin/Sakit aktif, durasi tidak wajar (>12 jam), serta cuti ganda/terbalik; menyinkronkan otomatis total_lembur = durasi × rate saat edit; memperluas detektor audit payroll; serta menanamkan skill permanen wms-hr-integrity-guardrails."
+    "Menambahkan opsi pilih cetak salah satu atau subset Surat Jalan (Cetak SJ Ini Saja / checklist pilihan SJ) di modal Picking Massal (DistribusiPickingModal) serta mengecualikan otomatis SJ Pengecekan bertipe Penerimaan (tujuan Warehouse/Gudang/Pusat) dari tombol Picking dan Cetak SJ A4 di Antrean Draft maupun Riwayat Pengecekan SJ."
   ],
   "minSupportedVersion": "v2.0.0"
 }

@@ -2422,28 +2422,41 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                       )}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const targetDrafts = selectedDraftIds.size > 0
-                          ? drafts.filter(d => selectedDraftIds.has(d.id) && d.items && d.items.length > 0)
-                          : drafts.filter(d => d.items && d.items.length > 0);
-                        if (targetDrafts.length === 0) {
-                          onShowToast('Tidak ada Surat Jalan dengan item valid untuk dikirim.', 'warning');
-                          return;
-                        }
-                        setPickingModalInitialTab('app');
-                        setPickingModalDraft(null);
-                        setPickingModalDrafts(targetDrafts);
-                      }}
-                      className="flex-1 sm:flex-none h-9 px-3 text-xs font-bold rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 active:scale-95 flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
-                      title="Kirim banyak atau semua Surat Jalan sekaligus ke Tugas Picking App, Grup WA Gudang, atau Cetak A4 Massal"
-                    >
-                      <Send className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      <span>
-                        Picking ({selectedDraftIds.size > 0 ? selectedDraftIds.size : drafts.length})
-                      </span>
-                    </button>
+                    {(() => {
+                      const draftTargetPool = selectedDraftIds.size > 0
+                        ? drafts.filter(d => selectedDraftIds.has(d.id) && d.items && d.items.length > 0)
+                        : drafts.filter(d => d.items && d.items.length > 0);
+                      const pengirimanDraftPool = draftTargetPool.filter(d => isPengirimanTypeRecord(d));
+                      const anyPengirimanDraftExists = drafts.some(d => isPengirimanTypeRecord(d) && d.items && d.items.length > 0);
+                      if (!anyPengirimanDraftExists) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (pengirimanDraftPool.length === 0) {
+                              const hadPenerimaan = draftTargetPool.some(d => !isPengirimanTypeRecord(d));
+                              onShowToast(
+                                hadPenerimaan
+                                  ? 'SJ Pengecekan untuk Penerimaan tidak memerlukan Picking / Cetak SJ.'
+                                  : 'Tidak ada Surat Jalan Pengiriman dengan item valid untuk dikirim.',
+                                hadPenerimaan ? 'info' : 'warning'
+                              );
+                              return;
+                            }
+                            setPickingModalInitialTab('app');
+                            setPickingModalDraft(null);
+                            setPickingModalDrafts(pengirimanDraftPool);
+                          }}
+                          className="flex-1 sm:flex-none h-9 px-3 text-xs font-bold rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 active:scale-95 flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+                          title="Kirim banyak atau semua Surat Jalan Pengiriman sekaligus ke Tugas Picking App, Grup WA Gudang, atau Cetak A4"
+                        >
+                          <Send className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                          <span>
+                            Picking ({pengirimanDraftPool.length})
+                          </span>
+                        </button>
+                      );
+                    })()}
 
                     {selectedDraftIds.size > 0 && (
                       <button
@@ -2578,7 +2591,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                           </span>
 
                           <div className="flex items-center gap-1.5">
-                            {draft.items && draft.items.length > 0 && (
+                            {isPengirimanTypeRecord(draft) && draft.items && draft.items.length > 0 && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -2665,8 +2678,8 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-3 sm:flex items-center gap-2 shrink-0">
-                      {activeDraft.items && activeDraft.items.length > 0 && (
+                    <div className={`${isPengirimanTypeRecord(activeDraft) && activeDraft.items && activeDraft.items.length > 0 ? 'grid-cols-3' : 'grid-cols-2'} grid sm:flex items-center gap-2 shrink-0`}>
+                      {isPengirimanTypeRecord(activeDraft) && activeDraft.items && activeDraft.items.length > 0 && (
                         <button
                           type="button"
                           onClick={() => setPickingModalDraft(activeDraft)}
@@ -3483,9 +3496,15 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
         {/* ======================================================== */}
         {activeTab === 'riwayat' && (() => {
           const openBulkPickingModal = (targetList: PengecekanSJRecord[]) => {
-            const withItems = targetList.filter((r) => r.items && r.items.length > 0);
+            const withItems = targetList.filter((r) => isPengirimanTypeRecord(r) && r.items && r.items.length > 0);
             if (withItems.length === 0) {
-              onShowToast('Pilih minimal 1 Surat Jalan yang memiliki item untuk Format Picking Massal.', 'warning');
+              const hadPenerimaanOnly = targetList.some((r) => !isPengirimanTypeRecord(r) && r.items && r.items.length > 0);
+              onShowToast(
+                hadPenerimaanOnly
+                  ? 'SJ Pengecekan untuk Penerimaan tidak memerlukan Picking / Cetak SJ.'
+                  : 'Pilih minimal 1 Surat Jalan Pengiriman yang memiliki item untuk Format Picking Massal.',
+                hadPenerimaanOnly ? 'info' : 'warning'
+              );
               return;
             }
             const mappedDrafts: PengecekanSJDraft[] = withItems.map((rec) => ({
@@ -3514,6 +3533,9 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
           };
 
           const selectedList = filteredRecords.filter((r) => selectedRecords.has(r.id));
+          const filteredPengirimanList = filteredRecords.filter((r) => isPengirimanTypeRecord(r) && r.items && r.items.length > 0);
+          const selectedPengirimanList = selectedList.filter((r) => isPengirimanTypeRecord(r) && r.items && r.items.length > 0);
+          const riwayatPickingTargetCount = selectedRecords.size > 0 ? selectedPengirimanList.length : filteredPengirimanList.length;
           const selectedSelesaiPengiriman = selectedList.filter(
             (r) => r.status === 'selesai' && isPengirimanTypeRecord(r)
           );
@@ -3906,14 +3928,16 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                   {/* Mobile Right Action Chip */}
                   <div className="flex sm:hidden items-center gap-1.5 shrink-0">
                     {selectedRecords.size === 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => openBulkPickingModal(filteredRecords)}
-                        className="h-8 px-2.5 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Send className="w-3 h-3 text-emerald-600" />
-                        <span>Picking ({filteredRecords.length})</span>
-                      </button>
+                      riwayatTypeFilter !== 'PENERIMAAN' && filteredPengirimanList.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openBulkPickingModal(filteredRecords)}
+                          className="h-8 px-2.5 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Send className="w-3 h-3 text-emerald-600" />
+                          <span>Picking ({filteredPengirimanList.length})</span>
+                        </button>
+                      )
                     ) : (
                       <button
                         type="button"
@@ -3928,15 +3952,17 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
 
                   {/* Desktop Toolbar Buttons (Anti-Pelangi: all neutral outline) */}
                   <div className="hidden sm:flex items-center gap-1.5 flex-wrap justify-end">
-                    <button
-                      type="button"
-                      onClick={() => openBulkPickingModal(selectedList.length > 0 ? selectedList : filteredRecords)}
-                      className="px-2.5 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer"
-                      title="Kirim Tugas Picking Massal untuk SJ terpilih (atau semua SJ yang tampil)"
-                    >
-                      <Send className="w-3 h-3 text-emerald-600" />
-                      Picking ({selectedRecords.size > 0 ? selectedRecords.size : filteredRecords.length})
-                    </button>
+                    {riwayatTypeFilter !== 'PENERIMAAN' && riwayatPickingTargetCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => openBulkPickingModal(selectedList.length > 0 ? selectedList : filteredRecords)}
+                        className="px-2.5 py-1.5 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+                        title="Kirim Tugas Picking Massal untuk SJ Pengiriman terpilih (atau semua SJ Pengiriman yang tampil)"
+                      >
+                        <Send className="w-3 h-3 text-emerald-600" />
+                        Picking ({riwayatPickingTargetCount})
+                      </button>
+                    )}
 
                     {userIsAdmin && (
                       <>
@@ -4265,7 +4291,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                                   )}
 
                                 <div className="grid grid-cols-3 gap-2">
-                                  {rec.items && rec.items.length > 0 ? (
+                                  {isPengirimanRec && rec.items && rec.items.length > 0 ? (
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -4358,7 +4384,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                                 Kembalikan ke Tab Pengecekan
                               </button>
 
-                              {rec.items && rec.items.length > 0 && (
+                              {isPengirimanRec && rec.items && rec.items.length > 0 && (
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -5145,13 +5171,20 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
           const selectedSelesaiPengiriman = selectedList.filter(
             (r) => r.status === 'selesai' && isPengirimanTypeRecord(r)
           );
+          const sheetTargetList = selectedList.length > 0 ? selectedList : filteredRecords;
+          const sheetPengirimanWithItems = sheetTargetList.filter((r) => isPengirimanTypeRecord(r) && r.items && r.items.length > 0);
           const openPickingFromSheet = () => {
-            const targetList = selectedList.length > 0 ? selectedList : filteredRecords;
-            const withItems = targetList.filter((r) => r.items && r.items.length > 0);
-            if (withItems.length === 0) {
-              onShowToast('Pilih minimal 1 Surat Jalan yang memiliki item untuk Format Picking Massal.', 'warning');
+            if (sheetPengirimanWithItems.length === 0) {
+              const hadPenerimaanOnly = sheetTargetList.some((r) => !isPengirimanTypeRecord(r) && r.items && r.items.length > 0);
+              onShowToast(
+                hadPenerimaanOnly
+                  ? 'SJ Pengecekan untuk Penerimaan tidak memerlukan Picking / Cetak SJ.'
+                  : 'Pilih minimal 1 Surat Jalan Pengiriman yang memiliki item untuk Format Picking Massal.',
+                hadPenerimaanOnly ? 'info' : 'warning'
+              );
               return;
             }
+            const withItems = sheetPengirimanWithItems;
             const mappedDrafts: PengecekanSJDraft[] = withItems.map((rec) => ({
               id: rec.id || `${rec.no_sj}___${rec.source}___${rec.destination}`,
               no_sj: rec.no_sj,
@@ -5277,17 +5310,19 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                   <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 px-1">
                     Operasional & Status Riwayat
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileBulkActionSheetOpen(false);
-                      openPickingFromSheet();
-                    }}
-                    className="w-full h-12 px-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-xs font-bold flex items-center gap-2.5 cursor-pointer"
-                  >
-                    <Send className="w-4 h-4 text-emerald-600" />
-                    <span>Kirim Tugas Picking ({selectedList.length > 0 ? selectedList.length : filteredRecords.length} SJ)</span>
-                  </button>
+                  {riwayatTypeFilter !== 'PENERIMAAN' && sheetPengirimanWithItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileBulkActionSheetOpen(false);
+                        openPickingFromSheet();
+                      }}
+                      className="w-full h-12 px-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-xs font-bold flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Send className="w-4 h-4 text-emerald-600" />
+                      <span>Kirim Tugas Picking ({sheetPengirimanWithItems.length} SJ)</span>
+                    </button>
+                  )}
 
                   {userIsAdmin && selectedList.length > 0 && (
                     <>
@@ -5377,7 +5412,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                       </button>
                     )}
 
-                  {rec.items && rec.items.length > 0 && (
+                  {isPengirimanRec && rec.items && rec.items.length > 0 && (
                     <button
                       type="button"
                       onClick={() => {
