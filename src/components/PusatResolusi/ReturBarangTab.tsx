@@ -1,6 +1,12 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { NumberInput } from '../common/NumberInput';
-import { StickyTableScrollContainer } from '../PesananSaya/StickyTableScrollContainer';
+import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
+import {
+  ReturOrderViews,
+  ReturActionSheetModal,
+  ReturStageTab,
+  ReturSortBy,
+} from './ReturOrderViews';
 import {
   RefreshCcw,
   Plus,
@@ -34,6 +40,14 @@ import {
   Banknote,
   Image as ImageIcon,
   ArrowUpDown,
+  LayoutList,
+  LayoutGrid,
+  MoreHorizontal,
+  SlidersHorizontal,
+  Download,
+  FileSpreadsheet,
+  Database,
+  RotateCcw,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { UserSession, ProductItem } from '../../types';
@@ -50,6 +64,7 @@ import {
 } from '../../services/gasManualShipment';
 import {
   fetchStockForSkus,
+  getMemoryStokFisikCache,
   StockRealtimeItem,
   searchActiveProductsLive,
   ensurePickingInvoiceForSjSupabase,
@@ -62,6 +77,7 @@ import {
   ReturReplacementItem,
   PusatResolusiSettings,
   fetchReturOrders,
+  invalidateReturOrdersCache,
   submitReturOrder,
   updateReturOrder,
   deleteReturOrder,
@@ -199,14 +215,35 @@ export default function ReturBarangTab({
 
   // Sub-tab: 'form' | 'rekap'
   const [subTab, setSubTab] = useState<'form' | 'rekap'>('rekap');
-  // 3 Tahap Utama Rekap Retur: 'baru' | 'diproses' | 'selesai' | 'semua'
-  const [stageTab, setStageTab] = useState<'baru' | 'diproses' | 'selesai' | 'semua'>('baru');
+  // 5 Tahap Rekap Retur seragam Pesanan Saya: 'baru' | 'diproses' | 'selesai' | 'batal' | 'semua'
+  const [stageTab, setStageTab] = useState<ReturStageTab>('baru');
+
+  // Dual-mode view ('table' | 'card') seragam Pesanan Saya
+  const [viewMode, setViewMode] = useState<'table' | 'card'>(() => {
+    try {
+      const saved = sessionStorage.getItem('wms_retur_view_mode');
+      if (saved === 'table' || saved === 'card') return saved;
+    } catch {}
+    if (typeof window !== 'undefined' && window.innerWidth < 768) return 'card';
+    return 'table';
+  });
+
+  const handleSetViewMode = (mode: 'table' | 'card') => {
+    setViewMode(mode);
+    try {
+      sessionStorage.setItem('wms_retur_view_mode', mode);
+    } catch {}
+  };
 
   const [orders, setOrders] = useState<ReturBarangOrder[]>([]);
   const [loading, setLoading] = useState(false);
   const [outlets, setOutlets] = useState<OutletItem[]>(DEFAULT_OUTLETS);
   const [settings, setSettings] = useState<PusatResolusiSettings | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [isUtilsMenuOpen, setIsUtilsMenuOpen] = useState(false);
+  const utilsBtnRef = useRef<HTMLButtonElement>(null);
+  const [copiedValue, setCopiedValue] = useState<string | null>(null);
+  const [actionSheetOrder, setActionSheetOrder] = useState<ReturBarangOrder | null>(null);
 
   // State Pengaturan Modal
   const [emailInputText, setEmailInputText] = useState('');
@@ -217,6 +254,7 @@ export default function ReturBarangTab({
   const [autoEmailUpdate, setAutoEmailUpdate] = useState(true);
   const [gasEmailUrlInput, setGasEmailUrlInput] = useState('');
   const [waGroupPickingInput, setWaGroupPickingInput] = useState('');
+  const [spreadsheetUrlInput, setSpreadsheetUrlInput] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
   const [testingEmail, setTestingEmail] = useState(false);
   const [testEmailTarget, setTestEmailTarget] = useState('');
@@ -263,21 +301,12 @@ export default function ReturBarangTab({
 
   // Filter & Search di Rekap
   const [searchTerm, setSearchTerm] = useState('');
+  const [isFilterExpanded, setIsFilterExpanded] = useState(false);
   const [filterOutlet, setFilterOutlet] = useState('all');
   const [filterPrintStatus, setFilterPrintStatus] = useState<'all' | 'unprinted_label' | 'unprinted_picking' | 'printed_all'>('all');
   const [filterDealposDoc, setFilterDealposDoc] = useState<'all' | 'need_sj_retur' | 'need_invoice_return' | 'complete_doc'>('all');
-  const [sortBy, setSortBy] = useState<
-    | 'newest'
-    | 'oldest'
-    | 'outlet_asc'
-    | 'outlet_desc'
-    | 'customer_asc'
-    | 'customer_desc'
-    | 'courier_asc'
-    | 'qty_desc'
-    | 'alasan_asc'
-    | 'unprinted_first'
-  >('newest');
+  const [filterInboundStatus, setFilterInboundStatus] = useState<'all' | 'belum_dikirim' | 'dikirim_customer' | 'diterima_gudang_qc'>('all');
+  const [sortBy, setSortBy] = useState<ReturSortBy>('newest');
   const [selectedReturIds, setSelectedReturIds] = useState<Set<string>>(new Set());
 
   // Modals Aksi Cepat Admin di Rekap
@@ -321,6 +350,9 @@ export default function ReturBarangTab({
   const loadAllData = async (forceRefresh = false) => {
     setLoading(true);
     try {
+      if (forceRefresh) {
+        invalidateReturOrdersCache(false);
+      }
       const [returData, outletData, cfg] = await Promise.all([
         fetchReturOrders(forceRefresh),
         fetchOutlets(),
@@ -337,6 +369,7 @@ export default function ReturBarangTab({
       setAutoEmailUpdate(cfg.auto_email_on_update ?? true);
       setGasEmailUrlInput(cfg.gas_email_url || DEFAULT_PUSAT_RESOLUSI_EMAIL_GAS_URL);
       setWaGroupPickingInput(cfg.wa_group_picking || '');
+      setSpreadsheetUrlInput(cfg.spreadsheet_url || '');
     } catch (e) {
       console.warn('Load Retur Barang error:', e);
     } finally {
@@ -836,7 +869,7 @@ export default function ReturBarangTab({
     }
   };
 
-  // Klasifikasi 3 Tahap Utama Rekap Retur
+  // Klasifikasi Tahap Utama Rekap Retur (Seragam Pesanan Saya: Baru | Diproses | Selesai | Batal | Semua)
   const isReturPesananBaru = (o: ReturBarangOrder): boolean => {
     if (o.status === 'batal' || o.status === 'DELETED') return false;
     const eff = computeReturEffectiveStatus(o);
@@ -861,6 +894,7 @@ export default function ReturBarangTab({
       baru: active.filter(isReturPesananBaru).length,
       diproses: active.filter(isReturDiproses).length,
       selesai: active.filter(isReturSelesai).length,
+      batal: active.filter(o => o.status === 'batal').length,
       semua: active.length,
     };
   }, [orders]);
@@ -870,6 +904,7 @@ export default function ReturBarangTab({
     if (stageTab === 'baru') return active.filter(isReturPesananBaru);
     if (stageTab === 'diproses') return active.filter(isReturDiproses);
     if (stageTab === 'selesai') return active.filter(isReturSelesai);
+    if (stageTab === 'batal') return active.filter(o => o.status === 'batal');
     return active;
   }, [orders, stageTab]);
 
@@ -894,6 +929,10 @@ export default function ReturBarangTab({
       list = list.filter(o => !o.no_invoice_return || !o.no_invoice_return.trim());
     } else if (filterDealposDoc === 'complete_doc') {
       list = list.filter(o => Boolean(o.no_sj_gudang_retur?.trim() && o.no_invoice_return?.trim()));
+    }
+
+    if (filterInboundStatus !== 'all') {
+      list = list.filter(o => (o.status_barang_retur || 'belum_dikirim') === filterInboundStatus);
     }
 
     if (searchTerm.trim()) {
@@ -983,7 +1022,124 @@ export default function ReturBarangTab({
     });
 
     return list;
-  }, [stageScopedOrders, filterOutlet, filterPrintStatus, filterDealposDoc, searchTerm, sortBy]);
+  }, [stageScopedOrders, filterOutlet, filterPrintStatus, filterDealposDoc, filterInboundStatus, searchTerm, sortBy]);
+
+  // Cache-only stock snapshot untuk tampilan Sumber & Rak (0 byte egress Supabase)
+  const cachedStockRows = useMemo(() => getMemoryStokFisikCache(), [orders, productCatalog]);
+
+  const validSpreadsheetUrl = useMemo(() => {
+    const raw = (settings?.spreadsheet_url || '').trim();
+    return /^https?:\/\//i.test(raw) ? raw : '';
+  }, [settings?.spreadsheet_url]);
+
+  const activeFilterCount = useMemo(() => {
+    let c = 0;
+    if (filterOutlet !== 'all') c++;
+    if (filterPrintStatus !== 'all') c++;
+    if (filterDealposDoc !== 'all') c++;
+    if (filterInboundStatus !== 'all') c++;
+    return c;
+  }, [filterOutlet, filterPrintStatus, filterDealposDoc, filterInboundStatus]);
+
+  const hasAnyFilterOrSort =
+    activeFilterCount > 0 || searchTerm.trim().length > 0 || sortBy !== 'newest';
+
+  const resetAllFilters = () => {
+    setSearchTerm('');
+    setFilterOutlet('all');
+    setFilterPrintStatus('all');
+    setFilterDealposDoc('all');
+    setFilterInboundStatus('all');
+    setSortBy('newest');
+  };
+
+  const isAllFilteredSelected = useMemo(
+    () =>
+      filteredOrders.length > 0 &&
+      filteredOrders.every(o => selectedReturIds.has(o.no_retur)),
+    [filteredOrders, selectedReturIds]
+  );
+
+  const isSomeFilteredSelected = useMemo(
+    () =>
+      filteredOrders.some(o => selectedReturIds.has(o.no_retur)) &&
+      !isAllFilteredSelected,
+    [filteredOrders, selectedReturIds, isAllFilteredSelected]
+  );
+
+  const handleCopyText = (val: string, label = 'Teks') => {
+    if (!val) return;
+    navigator.clipboard?.writeText(val).catch(() => {});
+    setCopiedValue(val);
+    onNotify(`${label} disalin: ${val}`, 'info');
+    setTimeout(() => setCopiedValue(prev => (prev === val ? null : prev)), 1800);
+  };
+
+  const handleExportReturCsv = () => {
+    const targetList = filteredOrders.length > 0 ? filteredOrders : orders.filter(o => o.status !== 'DELETED');
+    if (targetList.length === 0) {
+      onNotify('Tidak ada data tiket retur untuk diekspor.', 'warning');
+      return;
+    }
+    const headers = [
+      'No. Tiket Retur',
+      'No. Pesanan Asal',
+      'Outlet Order',
+      'Tanggal Input',
+      'CS Input',
+      'Nama Customer',
+      'No. HP',
+      'Alamat Lengkap',
+      'Ekspedisi Pengganti',
+      'Status Tiket',
+      'Status Fisik Retur',
+      'Barang Diretur',
+      'Produk Pengganti',
+      'SJ DealPOS Gudang Retur',
+      'Invoice Return DealPOS',
+      'No. Resi Pengganti',
+      'Selisih Harga',
+      'Ongkir Dibayar',
+      'Alasan Retur',
+    ];
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = targetList.map(o => {
+      const eff = computeReturEffectiveStatus(o);
+      const statusStr = o.status === 'batal' ? 'Dibatalkan' : eff === 'dikirim' ? 'Selesai' : eff === 'diproses' ? 'Diproses' : 'Baru';
+      const origStr = (o.produk_pesanan || []).map(it => `${it.sku} (${it.nama_produk} ${it.size || ''} x${it.qty})`).join(' | ');
+      const repStr = (o.produk_pengganti || []).map(it => `${it.sku} (${it.nama_produk} ${it.size || ''} x${it.qty} · ${it.fulfillment})`).join(' | ');
+      return [
+        o.no_retur,
+        o.no_pesanan_asal,
+        o.outlet_order,
+        o.created_at ? new Date(o.created_at).toLocaleString('id-ID') : '',
+        o.submitted_by,
+        o.nama_customer,
+        o.no_hp,
+        o.alamat_lengkap,
+        o.opsi_pengiriman,
+        statusStr,
+        o.status_barang_retur,
+        origStr,
+        repStr,
+        o.no_sj_gudang_retur || '',
+        o.no_invoice_return || '',
+        o.no_resi || '',
+        o.selisih_harga ?? '',
+        o.ongkir_dibayar ?? '',
+        o.alasan_retur || '',
+      ].map(esc).join(',');
+    });
+    const csv = '\uFEFF' + [headers.map(esc).join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `rekap-retur-barang-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify(`Berhasil mengekspor ${targetList.length} tiket retur ke CSV.`, 'success');
+  };
 
   // Enrich lokasi rak gudang untuk Produk Pengganti saat Cetak Picking List / WA Grup
   const enrichReplacementItemsWithLocations = async (
@@ -1600,6 +1756,7 @@ _Pusat Resolusi WMS Chocochips_`;
       auto_email_on_update: autoEmailUpdate,
       gas_email_url: gasEmailUrlInput.trim() || DEFAULT_PUSAT_RESOLUSI_EMAIL_GAS_URL,
       wa_group_picking: waGroupPickingInput.trim(),
+      spreadsheet_url: spreadsheetUrlInput.trim(),
     };
 
     setSavingSettings(true);
@@ -1613,51 +1770,31 @@ _Pusat Resolusi WMS Chocochips_`;
     }
   };
 
-  const getBadgeForRetur = (order: ReturBarangOrder) => {
-    if (order.status === 'batal') {
-      return {
-        label: 'Dibatalkan',
-        cls: 'bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-300 border-red-300 dark:border-red-800',
-      };
-    }
-    const eff = computeReturEffectiveStatus(order);
-    if (eff === 'dikirim') {
-      return {
-        label: 'Selesai (Dikirim)',
-        cls: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800',
-      };
-    }
-    if (eff === 'diproses') {
-      return {
-        label: 'Pesanan Diproses',
-        cls: 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border-amber-300 dark:border-amber-800',
-      };
-    }
-    return {
-      label: 'Pesanan Baru',
-      cls: 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-200 border-slate-300 dark:border-slate-700',
-    };
-  };
-
   return (
     <>
       {/* Seluruh Tampilan UI Interaktif (Otomatis Disembunyikan Penuh saat Print) */}
-      <div className="space-y-4 print:hidden">
-      {/* Top Action & Sub-Navigation Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-2xs">
-        <div className="flex items-center gap-1.5">
+      <div className="space-y-3 sm:space-y-4 print:hidden">
+      {/* Top Action & Sub-Navigation Bar (Seragam Pesanan Saya, bebas tombol duplikat) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 px-3 py-2.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-2xs">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
             onClick={() => setSubTab('rekap')}
             className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
               subTab === 'rekap'
-                ? 'bg-rose-600 text-white shadow-sm'
+                ? 'bg-indigo-600 text-white shadow-xs'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
             <span>Rekap Retur Barang</span>
-            <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-white/20 text-current font-extrabold">
+            <span
+              className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-extrabold tabular-nums ${
+                subTab === 'rekap'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
               {stageCounts.semua}
             </span>
           </button>
@@ -1671,7 +1808,7 @@ _Pusat Resolusi WMS Chocochips_`;
             }}
             className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
               subTab === 'form'
-                ? 'bg-rose-600 text-white shadow-sm'
+                ? 'bg-indigo-600 text-white shadow-xs'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
             }`}
           >
@@ -1680,25 +1817,27 @@ _Pusat Resolusi WMS Chocochips_`;
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setIsSettingsModalOpen(true)}
-            className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
-          >
-            <Settings className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
-            <span>Pengaturan Email & Resolusi</span>
-          </button>
+        {subTab === 'form' && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsSettingsModalOpen(true)}
+              className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+            >
+              <Settings className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+              <span>Pengaturan Email &amp; Resolusi</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => loadAllData(true)}
-            className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
-            title="Segarkan Data Retur"
-          >
-            <RefreshCcw className={`w-4 h-4 ${loading ? 'animate-spin text-rose-600' : ''}`} />
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => loadAllData(true)}
+              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
+              title="Segarkan Data Retur"
+            >
+              <RefreshCcw className={`w-4 h-4 ${loading ? 'animate-spin text-indigo-600' : ''}`} />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* =====================================================================
@@ -2371,7 +2510,7 @@ _Pusat Resolusi WMS Chocochips_`;
                 <button
                   type="submit"
                   disabled={loading}
-                  className="px-6 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white text-xs font-extrabold flex items-center gap-2 shadow-md shadow-rose-600/20 cursor-pointer transition-all"
+                  className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white text-xs font-extrabold flex items-center gap-2 shadow-md shadow-indigo-600/20 cursor-pointer transition-all"
                 >
                   <Send className="w-4 h-4" />
                   <span>{loading ? 'Menyimpan...' : editingOrder ? 'Simpan Perubahan Retur' : 'Submit Pesanan Retur'}</span>
@@ -2383,206 +2522,391 @@ _Pusat Resolusi WMS Chocochips_`;
       )}
 
       {/* =====================================================================
-          SUB-TAB 2: REKAP RETUR BARANG (3 TAHAP ALUR + CETAK A6/PICKING + DEALPOS)
+          SUB-TAB 2: REKAP RETUR BARANG (TEMA PESANAN SAYA + TABEL/KARTU)
          ===================================================================== */}
       {subTab === 'rekap' && (
-        <div className="space-y-4">
-          {/* 3 Tahap Utama Rekap Retur */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                setStageTab('baru');
-                setFilterPrintStatus('all');
-              }}
-              className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
-                stageTab === 'baru'
-                  ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 shadow-md'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-400'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider opacity-80">1. Pesanan Baru</span>
-                <Clock className="w-4 h-4 opacity-75" />
-              </div>
-              <div className="text-2xl font-black mt-1">{stageCounts.baru}</div>
-              <div className="text-[10px] opacity-75 mt-0.5">Baru disubmit CS • Menunggu Cetak</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setStageTab('diproses');
-                setFilterPrintStatus('all');
-              }}
-              className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
-                stageTab === 'diproses'
-                  ? 'bg-amber-500 text-white border-amber-500 shadow-md shadow-amber-500/20'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-amber-400'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider opacity-90">2. Pesanan Diproses</span>
-                <Printer className="w-4 h-4 opacity-85" />
-              </div>
-              <div className="text-2xl font-black mt-1">{stageCounts.diproses}</div>
-              <div className="text-[10px] opacity-85 mt-0.5">Sudah Cetak Label/Picking • Proses SJ/Retur</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setStageTab('selesai');
-                setFilterPrintStatus('all');
-              }}
-              className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
-                stageTab === 'selesai'
-                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-md shadow-emerald-600/20'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-emerald-400'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider opacity-90">3. Pesanan Selesai</span>
-                <CheckCircle2 className="w-4 h-4 opacity-85" />
-              </div>
-              <div className="text-2xl font-black mt-1">{stageCounts.selesai}</div>
-              <div className="text-[10px] opacity-85 mt-0.5">Resi Pengiriman & Return Selesai</div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setStageTab('semua');
-                setFilterPrintStatus('all');
-              }}
-              className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
-                stageTab === 'semua'
-                  ? 'bg-rose-600 text-white border-rose-600 shadow-md shadow-rose-600/20'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-rose-400'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider opacity-90">Semua Tiket Retur</span>
-                <FileText className="w-4 h-4 opacity-85" />
-              </div>
-              <div className="text-2xl font-black mt-1">{stageCounts.semua}</div>
-              <div className="text-[10px] opacity-85 mt-0.5">Total riwayat retur barang</div>
-            </button>
-          </div>
-
-          {/* Filter Bar & Batch Print Buttons */}
-          <div className="bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="relative w-full sm:flex-1 sm:min-w-[240px] min-w-0">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchTerm}
-                  onChange={e => setSearchTerm(e.target.value)}
-                  placeholder="Cari No. Pesanan, Tiket Retur, Customer, SKU, SJ DealPOS, Invoice Return, Resi..."
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-rose-500"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Dropdown Urutkan (Custom Sort) Retur Barang */}
-                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xs">
-                  <ArrowUpDown className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
-                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Urutkan:</span>
-                  <select
-                    value={sortBy}
-                    onChange={e => setSortBy(e.target.value as any)}
-                    className={`text-xs bg-transparent focus:outline-none cursor-pointer ${
-                      sortBy !== 'newest'
-                        ? 'font-extrabold text-rose-600 dark:text-rose-400'
-                        : 'font-semibold text-slate-700 dark:text-slate-200'
-                    }`}
-                    title="Urutkan daftar tiket retur berdasarkan waktu, outlet, customer, kurir, atau alasan"
-                  >
-                    <option value="newest">🕒 Terbaru ➔ Terlama</option>
-                    <option value="oldest">⏳ Terlama ➔ Terbaru (FIFO)</option>
-                    <option value="outlet_asc">🏬 Per Outlet / Toko (A ➔ Z)</option>
-                    <option value="outlet_desc">🏬 Per Outlet / Toko (Z ➔ A)</option>
-                    <option value="customer_asc">👤 Nama Customer (A ➔ Z)</option>
-                    <option value="customer_desc">👤 Nama Customer (Z ➔ A)</option>
-                    <option value="courier_asc">🚚 Jasa Kirim / Kurir (A ➔ Z)</option>
-                    <option value="qty_desc">📦 Jumlah Qty Pengganti (Terbanyak)</option>
-                    <option value="alasan_asc">📋 Alasan Retur (A ➔ Z)</option>
-                    <option value="unprinted_first">🖨️ Prioritas Belum Cetak</option>
-                  </select>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-x-clip">
+          {/* Toolbar Seragam Pesanan Saya (RekapToolbar Style) */}
+          <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 p-3 sm:p-4 space-y-3 transition-colors">
+            {/* 1. Header Bar */}
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-[15px] sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
+                    Rekap Tiket Retur Barang
+                  </h2>
+                  <span className="text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                    {filteredOrders.length.toLocaleString('id-ID')}
+                    {filteredOrders.length !== stageCounts.semua ? ` / ${stageCounts.semua.toLocaleString('id-ID')}` : ''} tiket
+                  </span>
                 </div>
+                <div className="hidden sm:flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  <span>
+                    Alur 3 tahap: <b>Baru (CS)</b> · <b>Diproses (Label A6 / Picking / SJ Retur)</b> ·{' '}
+                    <b>Selesai (Resi &amp; Invoice Return)</b> · Database Cloud WMS Realtime
+                  </span>
+                </div>
+              </div>
 
-                <select
-                  value={filterOutlet}
-                  onChange={e => setFilterOutlet(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
-                >
-                  <option value="all">Semua Outlet Order</option>
-                  {outletOrderOptions.map((o, i) => (
-                    <option key={i} value={o}>
-                      {o}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  value={filterDealposDoc}
-                  onChange={e => setFilterDealposDoc(e.target.value as any)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
-                >
-                  <option value="all">Semua Status DealPOS</option>
-                  <option value="need_sj_retur">Belum Isi SJ Gudang Retur</option>
-                  <option value="need_invoice_return">Belum Isi Invoice Return</option>
-                  <option value="complete_doc">Dokumen DealPOS Lengkap</option>
-                </select>
-
-                <select
-                  value={filterPrintStatus}
-                  onChange={e => setFilterPrintStatus(e.target.value as any)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
-                >
-                  <option value="all">Semua Status Cetak</option>
-                  <option value="unprinted_label">Belum Cetak Label A6</option>
-                  <option value="unprinted_picking">Belum Cetak Picking List</option>
-                  <option value="printed_all">Sudah Cetak Label & Picking</option>
-                </select>
-
-                {(searchTerm || sortBy !== 'newest' || filterOutlet !== 'all' || filterDealposDoc !== 'all' || filterPrintStatus !== 'all') && (
+              <div className="w-full sm:w-auto flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 shrink-0 flex-wrap">
+                <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
                   <button
                     type="button"
                     onClick={() => {
-                      setSearchTerm('');
-                      setSortBy('newest');
-                      setFilterOutlet('all');
-                      setFilterDealposDoc('all');
-                      setFilterPrintStatus('all');
+                      resetForm();
+                      setSubTab('form');
                     }}
-                    className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
-                    title="Reset Filter & Urutan"
+                    className="h-9 px-3 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
                   >
-                    <RefreshCcw className="w-3.5 h-3.5" />
-                    <span>Reset</span>
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Input Retur Baru (CS)</span>
+                    <span className="sm:hidden">Input Retur</span>
                   </button>
-                )}
+
+                  {validSpreadsheetUrl && (
+                    <a
+                      href={validSpreadsheetUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="h-9 px-2.5 sm:px-3 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 inline-flex items-center gap-1.5 whitespace-nowrap"
+                      title="Buka Google Spreadsheet referensi yang ditautkan"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span className="hidden md:inline">Buka Sheet</span>
+                    </a>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setIsSettingsModalOpen(true)}
+                    className="h-9 px-2.5 sm:px-3 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    title="Pengaturan Email Notifikasi, Grup WA & Link Spreadsheet"
+                  >
+                    <Settings className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span className="hidden sm:inline">Pengaturan Email</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => loadAllData(true)}
+                    disabled={loading}
+                    title="Segarkan data cloud"
+                    aria-label="Segarkan data retur"
+                    className="p-2 h-9 w-9 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 flex items-center justify-center cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    <RefreshCcw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-indigo-600' : ''}`} />
+                  </button>
+
+                  {/* Overflow Menu (⋯) — Native Bottom Sheet Mobile / Viewport-Clamped Desktop */}
+                  <div className="relative">
+                    <button
+                      ref={utilsBtnRef}
+                      type="button"
+                      onClick={() => setIsUtilsMenuOpen(prev => !prev)}
+                      className="p-2 h-9 w-9 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 flex items-center justify-center cursor-pointer shrink-0"
+                      aria-label="Menu utilitas retur"
+                      aria-expanded={isUtilsMenuOpen}
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </button>
+
+                    <ResponsiveMenuPopover
+                      isOpen={isUtilsMenuOpen}
+                      onClose={() => setIsUtilsMenuOpen(false)}
+                      triggerRef={utilsBtnRef}
+                      title="Utilitas Retur Barang"
+                      subtitle="Ekspor CSV, link spreadsheet & muat ulang"
+                      desktopWidth={248}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUtilsMenuOpen(false);
+                          setIsSettingsModalOpen(true);
+                        }}
+                        className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        <Settings className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>Pengaturan Email &amp; Link Sheet</span>
+                      </button>
+                      {validSpreadsheetUrl && (
+                        <a
+                          href={validSpreadsheetUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={() => setIsUtilsMenuOpen(false)}
+                          className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                          <span>Buka Google Spreadsheet</span>
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUtilsMenuOpen(false);
+                          handleExportReturCsv();
+                        }}
+                        className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>Export Data CSV</span>
+                      </button>
+                      <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsUtilsMenuOpen(false);
+                          invalidateReturOrdersCache(true);
+                          loadAllData(true);
+                        }}
+                        className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>Muat Ulang Penuh</span>
+                      </button>
+                    </ResponsiveMenuPopover>
+                  </div>
+                </div>
+
+                {/* 2-Mode View Toggle: Tabel | Kartu */}
+                <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 h-9 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleSetViewMode('table')}
+                    className={`px-2.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                      viewMode === 'table'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                    title="Tampilan Tabel"
+                  >
+                    <LayoutList className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Tabel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetViewMode('card')}
+                    className={`px-2.5 rounded-md text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                      viewMode === 'card'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                    title="Tampilan Kartu"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Kartu</span>
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* Batch Action Bar */}
+            {/* 2. Stage Pill Tabs (Seragam Pesanan Saya) */}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {(
+                [
+                  { key: 'baru', label: 'Baru', count: stageCounts.baru },
+                  { key: 'diproses', label: 'Diproses', count: stageCounts.diproses },
+                  { key: 'selesai', label: 'Selesai', count: stageCounts.selesai },
+                  { key: 'batal', label: 'Dibatalkan', count: stageCounts.batal },
+                  { key: 'semua', label: 'Semua', count: stageCounts.semua },
+                ] as const
+              ).map(tab => {
+                const active = stageTab === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => {
+                      setStageTab(tab.key);
+                      setFilterPrintStatus('all');
+                    }}
+                    className={`py-1.5 px-3 rounded-lg text-xs font-bold whitespace-nowrap flex items-center gap-1.5 transition-colors shrink-0 border cursor-pointer ${
+                      active
+                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-indigo-600 dark:border-indigo-600'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 dark:bg-slate-800/70 dark:text-slate-300 dark:border-slate-700'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded text-[10px] font-mono tabular-nums ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : 'bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 3. Search, Sort & Collapsible Filter Panel */}
+            <div className="space-y-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={e => setSearchTerm(e.target.value)}
+                    placeholder="Cari No. Pesanan, Tiket Retur, Customer, SKU, SJ Retur, Resi..."
+                    className="w-full pl-8 pr-7 py-1.5 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  {searchTerm && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchTerm('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      aria-label="Hapus pencarian"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 px-2.5 h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shrink-0">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <select
+                    value={sortBy}
+                    onChange={e => setSortBy(e.target.value as ReturSortBy)}
+                    className={`text-xs bg-transparent focus:outline-none cursor-pointer ${
+                      sortBy !== 'newest'
+                        ? 'font-bold text-indigo-600 dark:text-indigo-400'
+                        : 'font-semibold text-slate-700 dark:text-slate-200'
+                    }`}
+                    title="Urutkan daftar tiket retur"
+                  >
+                    <option value="newest">Terbaru</option>
+                    <option value="oldest">Terlama (FIFO)</option>
+                    <option value="outlet_asc">Outlet (A-Z)</option>
+                    <option value="outlet_desc">Outlet (Z-A)</option>
+                    <option value="customer_asc">Customer (A-Z)</option>
+                    <option value="customer_desc">Customer (Z-A)</option>
+                    <option value="courier_asc">Ekspedisi (A-Z)</option>
+                    <option value="qty_desc">Qty Terbanyak</option>
+                    <option value="alasan_asc">Alasan (A-Z)</option>
+                    <option value="unprinted_first">Prioritas Belum Cetak</option>
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setIsFilterExpanded(prev => !prev)}
+                  className={`h-9 px-3 rounded-lg text-xs font-bold border flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+                    isFilterExpanded || activeFilterCount > 0
+                      ? 'bg-indigo-50 text-indigo-700 border-indigo-300 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-700'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Filter</span>
+                  {activeFilterCount > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-indigo-600 text-white">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                </button>
+
+                {hasAnyFilterOrSort && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="h-9 px-2.5 rounded-lg text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer shrink-0"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+
+              {isFilterExpanded && (
+                <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Outlet Order
+                    </label>
+                    <select
+                      value={filterOutlet}
+                      onChange={e => setFilterOutlet(e.target.value)}
+                      className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                    >
+                      <option value="all">Semua Outlet Order</option>
+                      {outletOrderOptions.map((o, i) => (
+                        <option key={i} value={o}>
+                          {o}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Dokumen DealPOS
+                    </label>
+                    <select
+                      value={filterDealposDoc}
+                      onChange={e => setFilterDealposDoc(e.target.value as any)}
+                      className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                    >
+                      <option value="all">Semua Status DealPOS</option>
+                      <option value="need_sj_retur">Belum Isi SJ Gudang Retur</option>
+                      <option value="need_invoice_return">Belum Isi Invoice Return</option>
+                      <option value="complete_doc">Dokumen DealPOS Lengkap</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Status Cetak
+                    </label>
+                    <select
+                      value={filterPrintStatus}
+                      onChange={e => setFilterPrintStatus(e.target.value as any)}
+                      className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                    >
+                      <option value="all">Semua Status Cetak</option>
+                      <option value="unprinted_label">Belum Cetak Label A6</option>
+                      <option value="unprinted_picking">Belum Cetak Picking List</option>
+                      <option value="printed_all">Sudah Cetak Label &amp; Picking</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Fisik Retur Customer
+                    </label>
+                    <select
+                      value={filterInboundStatus}
+                      onChange={e => setFilterInboundStatus(e.target.value as any)}
+                      className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                    >
+                      <option value="all">Semua Status Fisik</option>
+                      <option value="belum_dikirim">Belum Diterima</option>
+                      <option value="dikirim_customer">Dikirim Customer</option>
+                      <option value="diterima_gudang_qc">Diterima QC Gudang</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 4. Batch Action Bar (Anti-Rainbow: Max 1 Primary Solid CTA + Neutral Outline Secondary) */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
-                    if (selectedReturIds.size === filteredOrders.length && filteredOrders.length > 0) {
+                    if (isAllFilteredSelected) {
                       setSelectedReturIds(new Set());
                     } else {
                       setSelectedReturIds(new Set(filteredOrders.map(o => o.no_retur)));
                     }
                   }}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5 cursor-pointer"
+                  className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer"
                 >
-                  {selectedReturIds.size === filteredOrders.length && filteredOrders.length > 0 ? (
-                    <CheckSquare className="w-3.5 h-3.5 text-rose-600" />
+                  {isAllFilteredSelected ? (
+                    <CheckSquare className="w-3.5 h-3.5 text-indigo-600" />
                   ) : (
                     <Square className="w-3.5 h-3.5" />
                   )}
@@ -2600,9 +2924,9 @@ _Pusat Resolusi WMS Chocochips_`;
                         : filteredOrders
                     )
                   }
-                  className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                  className="h-8 px-3 rounded-lg bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
-                  <FileText className="w-3.5 h-3.5" />
+                  <FileText className="w-3.5 h-3.5 text-slate-500" />
                   <span>
                     Cetak Picking List ({selectedReturIds.size > 0 ? selectedReturIds.size : filteredOrders.length})
                   </span>
@@ -2617,7 +2941,7 @@ _Pusat Resolusi WMS Chocochips_`;
                         : filteredOrders
                     )
                   }
-                  className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                  className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>
@@ -2628,516 +2952,158 @@ _Pusat Resolusi WMS Chocochips_`;
             </div>
           </div>
 
-          {/* Tabel Rekap Retur Barang */}
-          {filteredOrders.length === 0 ? (
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center">
-              <RefreshCcw className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto mb-2" />
-              <div className="text-sm font-bold text-slate-700 dark:text-slate-300">
-                Belum ada data Retur Barang pada tab ini
-              </div>
-              <p className="text-xs text-slate-400 mt-1">
-                Klik tombol &quot;Input Retur Baru (CS)&quot; di atas untuk menambahkan pengajuan retur barang.
-              </p>
-            </div>
-          ) : (
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-x-clip shadow-2xs">
-              <StickyTableScrollContainer bottomReserve={24}>
-                <table className="w-full text-left border-collapse">
-                  <thead className="bg-slate-100 dark:bg-slate-800 [&_th]:bg-slate-100 dark:[&_th]:bg-slate-800 [&_th]:shadow-[inset_0_-2px_0_0_rgba(203,213,225,1)] dark:[&_th]:shadow-[inset_0_-2px_0_0_rgba(71,85,105,1)]">
-                    <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                      <th className="p-3 w-8 text-center">#</th>
-                      <th
-                        onClick={() => setSortBy(prev => prev === 'newest' ? 'oldest' : prev === 'oldest' ? 'outlet_asc' : prev === 'outlet_asc' ? 'outlet_desc' : 'newest')}
-                        className="p-3 min-w-[175px] cursor-pointer hover:text-rose-600 dark:hover:text-rose-400 select-none transition-colors"
-                        title="Klik untuk mengurutkan berdasarkan Waktu (Terbaru/Terlama) atau Outlet (A-Z)"
-                      >
-                        <div className="inline-flex items-center gap-1">
-                          <span>No. Pesanan & Outlet</span>
-                          <ArrowUpDown className={`w-3 h-3 ${['newest', 'oldest', 'outlet_asc', 'outlet_desc'].includes(sortBy) ? 'text-rose-600 dark:text-rose-400' : 'opacity-40'}`} />
-                        </div>
-                      </th>
-                      <th
-                        onClick={() => setSortBy(prev => prev === 'customer_asc' ? 'customer_desc' : prev === 'customer_desc' ? 'courier_asc' : 'customer_asc')}
-                        className="p-3 min-w-[180px] cursor-pointer hover:text-rose-600 dark:hover:text-rose-400 select-none transition-colors"
-                        title="Klik untuk mengurutkan berdasarkan Nama Customer atau Jasa Kirim"
-                      >
-                        <div className="inline-flex items-center gap-1">
-                          <span>Customer & Pengiriman</span>
-                          <ArrowUpDown className={`w-3 h-3 ${['customer_asc', 'customer_desc', 'courier_asc'].includes(sortBy) ? 'text-rose-600 dark:text-rose-400' : 'opacity-40'}`} />
-                        </div>
-                      </th>
-                      <th
-                        onClick={() => setSortBy(prev => prev === 'qty_desc' ? 'alasan_asc' : 'qty_desc')}
-                        className="p-3 min-w-[230px] cursor-pointer hover:text-rose-600 dark:hover:text-rose-400 select-none transition-colors"
-                        title="Klik untuk mengurutkan berdasarkan Jumlah Qty atau Alasan Retur"
-                      >
-                        <div className="inline-flex items-center gap-1">
-                          <span>Produk Diretur ➔ Pengganti</span>
-                          <ArrowUpDown className={`w-3 h-3 ${['qty_desc', 'alasan_asc'].includes(sortBy) ? 'text-rose-600 dark:text-rose-400' : 'opacity-40'}`} />
-                        </div>
-                      </th>
-                      <th className="p-3 min-w-[165px]">Selisih, Ongkir & Bukti</th>
-                      <th className="p-3 min-w-[210px]">DealPOS Admin (SJ & Invoice Return)</th>
-                      <th
-                        onClick={() => setSortBy(prev => prev === 'unprinted_first' ? 'newest' : 'unprinted_first')}
-                        className="p-3 min-w-[165px] cursor-pointer hover:text-rose-600 dark:hover:text-rose-400 select-none transition-colors"
-                        title="Klik untuk memprioritaskan tiket yang Belum Cetak Label/Picking"
-                      >
-                        <div className="inline-flex items-center gap-1">
-                          <span>Resi & Cetak</span>
-                          <ArrowUpDown className={`w-3 h-3 ${sortBy === 'unprinted_first' ? 'text-rose-600 dark:text-rose-400' : 'opacity-40'}`} />
-                        </div>
-                      </th>
-                      <th className="p-3 text-right min-w-[140px]">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs">
-                    {filteredOrders.map(order => {
-                      const isSelected = selectedReturIds.has(order.no_retur);
-                      const statusBadge = getBadgeForRetur(order);
-                      const hasMktFulfillment = (order.produk_pengganti || []).some(it => {
-                        const f = (it.fulfillment || '').toLowerCase();
-                        return !f || f.includes('marketplace') || f.includes('gudang');
-                      });
-
-                      return (
-                        <tr
-                          key={order.no_retur}
-                          className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors align-top ${
-                            order.status === 'batal' ? 'opacity-60 bg-red-50/20 dark:bg-red-950/10' : ''
-                          }`}
-                        >
-                          {/* Checkbox */}
-                          <td className="p-3 text-center">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => {
-                                const next = new Set(selectedReturIds);
-                                if (next.has(order.no_retur)) next.delete(order.no_retur);
-                                else next.add(order.no_retur);
-                                setSelectedReturIds(next);
-                              }}
-                              className="rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer"
-                            />
-                          </td>
-
-                          {/* Kolom 1: No Pesanan & Outlet */}
-                          <td className="p-3 space-y-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${statusBadge.cls}`}>
-                                {statusBadge.label}
-                              </span>
-                              <span className="px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-bold">
-                                {order.outlet_order}
-                              </span>
-                            </div>
-                            <div className="font-mono font-black text-slate-900 dark:text-white text-xs">
-                              #{order.no_pesanan_asal}
-                            </div>
-                            <div className="text-[10px] font-mono text-slate-400">
-                              Tiket: {order.no_retur}
-                            </div>
-                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                              CS: <strong>{order.submitted_by}</strong> •{' '}
-                              {new Date(order.created_at).toLocaleDateString('id-ID', {
-                                day: '2-digit',
-                                month: 'short',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </div>
-                            {/* Status Barang Retur dari Customer */}
-                            <button
-                              type="button"
-                              onClick={() => handleCycleInboundStatus(order)}
-                              className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
-                                order.status_barang_retur === 'diterima_gudang_qc'
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-300'
-                                  : order.status_barang_retur === 'dikirim_customer'
-                                  ? 'bg-blue-50 text-blue-700 border-blue-300 dark:bg-blue-950/50 dark:text-blue-300'
-                                  : 'bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800 dark:text-slate-400'
-                              }`}
-                              title="Klik untuk mengubah status penerimaan fisik barang retur dari customer"
-                            >
-                              <Package className="w-2.5 h-2.5" />
-                              <span>
-                                {order.status_barang_retur === 'diterima_gudang_qc'
-                                  ? 'Fisik Retur: Diterima QC'
-                                  : order.status_barang_retur === 'dikirim_customer'
-                                  ? 'Fisik Retur: Dikirim Cust'
-                                  : 'Fisik Retur: Belum Diterima'}
-                              </span>
-                            </button>
-                          </td>
-
-                          {/* Kolom 2: Customer & Opsi Pengiriman */}
-                          <td className="p-3 space-y-1">
-                            <div className="font-bold text-slate-900 dark:text-white">{order.nama_customer}</div>
-                            <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">{order.no_hp}</div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2" title={order.alamat_lengkap}>
-                              {order.alamat_lengkap}
-                            </div>
-                            <div className="pt-1">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold">
-                                <Truck className="w-2.5 h-2.5" />
-                                <span>{order.opsi_pengiriman}</span>
-                              </span>
-                            </div>
-                          </td>
-
-                          {/* Kolom 3: Produk Pesanan (Diretur) -> Produk Pengganti */}
-                          <td className="p-3 space-y-2">
-                            <div className="p-1.5 rounded-lg bg-rose-50/60 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/50">
-                              <div className="text-[9.5px] font-extrabold uppercase text-rose-700 dark:text-rose-300 mb-0.5">
-                                Diretur Customer:
-                              </div>
-                              {(order.produk_pesanan || []).map((it, i) => (
-                                <div key={i} className="text-[11px] leading-tight text-slate-800 dark:text-slate-200">
-                                  <span className="font-mono font-bold text-rose-600 dark:text-rose-400">{it.sku}</span> — {it.nama_produk}{' '}
-                                  <span className="font-bold">
-                                    ({it.size || '-'} • x{it.qty})
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-
-                            <div className="p-1.5 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/50">
-                              <div className="text-[9.5px] font-extrabold uppercase text-emerald-700 dark:text-emerald-300 mb-0.5">
-                                Produk Pengganti (Label A6):
-                              </div>
-                              {(order.produk_pengganti || []).map((it, i) => (
-                                <div key={i} className="text-[11px] leading-tight text-slate-800 dark:text-slate-200 flex items-center justify-between gap-1 flex-wrap">
-                                  <div>
-                                    <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">{it.sku}</span> — {it.nama_produk}{' '}
-                                    <span className="font-bold">
-                                      ({it.size || '-'} • x{it.qty})
-                                    </span>
-                                  </div>
-                                  <span className="px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 text-[9.5px] font-bold border border-amber-300 dark:border-amber-800">
-                                    {it.fulfillment || 'Marketplace'}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-
-                            <div className="text-[10.5px] text-slate-600 dark:text-slate-400 italic">
-                              &ldquo;{order.alasan_retur}&rdquo;
-                            </div>
-                          </td>
-
-                          {/* Kolom 4: Selisih Harga, Ongkir & Bukti Bayar */}
-                          <td className="p-3 space-y-1.5">
-                            {order.penanggung_biaya === 'toko_free' ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold">
-                                Free Ongkir (Tanggungan Toko)
-                              </span>
-                            ) : (
-                              <div className="space-y-0.5 text-[11px]">
-                                <div>
-                                  <span className="text-slate-400">Selisih:</span>{' '}
-                                  <strong className="font-mono text-slate-800 dark:text-slate-200">
-                                    {order.selisih_harga !== null && order.selisih_harga !== undefined
-                                      ? `Rp ${Number(order.selisih_harga).toLocaleString('id-ID')}`
-                                      : 'Belum diisi'}
-                                  </strong>
-                                </div>
-                                <div>
-                                  <span className="text-slate-400">Ongkir:</span>{' '}
-                                  <strong className="font-mono text-slate-800 dark:text-slate-200">
-                                    {order.ongkir_dibayar !== null && order.ongkir_dibayar !== undefined
-                                      ? `Rp ${Number(order.ongkir_dibayar).toLocaleString('id-ID')}`
-                                      : 'Belum diisi'}
-                                  </strong>
-                                </div>
-                              </div>
-                            )}
-
-                            {order.bukti_pembayaran_urls && order.bukti_pembayaran_urls.length > 0 ? (
-                              <div className="flex flex-wrap gap-1">
-                                {order.bukti_pembayaran_urls.map((u, idx) => (
-                                  <a
-                                    key={idx}
-                                    href={u}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[10px] font-bold hover:underline"
-                                  >
-                                    <ExternalLink className="w-2.5 h-2.5" />
-                                    <span>Bukti #{idx + 1}</span>
-                                  </a>
-                                ))}
-                              </div>
-                            ) : (
-                              <div className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold">
-                                Bukti bayar belum dilampirkan
-                              </div>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPaymentModal({
-                                  order,
-                                  penanggung: order.penanggung_biaya || 'customer',
-                                  selisih:
-                                    order.selisih_harga !== null && order.selisih_harga !== undefined
-                                      ? String(order.selisih_harga)
-                                      : '',
-                                  ongkir:
-                                    order.ongkir_dibayar !== null && order.ongkir_dibayar !== undefined
-                                      ? String(order.ongkir_dibayar)
-                                      : '',
-                                  urls: order.bukti_pembayaran_urls || [],
-                                })
-                              }
-                              className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                            >
-                              + Update Biaya / Bukti Bayar
-                            </button>
-                          </td>
-
-                          {/* Kolom 5: 2 Dokumen DealPOS Admin (SJ DealPOS to Gudang Retur & Invoice Return) */}
-                          <td className="p-3 space-y-2">
-                            {/* 1. SJ DealPOS to Gudang Retur */}
-                            <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 space-y-1">
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">
-                                  1. SJ to Gudang Retur:
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => setSjReturModal({ order, value: order.no_sj_gudang_retur || '' })}
-                                  className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                                >
-                                  {order.no_sj_gudang_retur ? 'Edit' : '+ Isi SJ'}
-                                </button>
-                              </div>
-                              {order.no_sj_gudang_retur ? (
-                                <div className="font-mono font-bold text-[11px] text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
-                                  <CheckCircle2 className="w-3 h-3 shrink-0" />
-                                  <span>{order.no_sj_gudang_retur}</span>
-                                </div>
-                              ) : (
-                                <div className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold flex items-center gap-1">
-                                  <Clock className="w-3 h-3 shrink-0" />
-                                  <span>Menunggu Admin isi SJ</span>
-                                </div>
-                              )}
-                            </div>
-
-                            {/* 2. Invoice Return DealPOS */}
-                            <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 space-y-1">
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">
-                                  2. Invoice Return:
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => setInvoiceReturnModal({ order, value: order.no_invoice_return || '' })}
-                                  className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                                >
-                                  {order.no_invoice_return ? 'Edit' : '+ Isi Invoice'}
-                                </button>
-                              </div>
-                              {order.no_invoice_return ? (
-                                <div className="font-mono font-bold text-[11px] text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
-                                  <CheckCircle2 className="w-3 h-3 shrink-0" />
-                                  <span>{order.no_invoice_return}</span>
-                                </div>
-                              ) : (
-                                <div className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold flex items-center gap-1">
-                                  <Clock className="w-3 h-3 shrink-0" />
-                                  <span>Diisi saat retur selesai</span>
-                                </div>
-                              )}
-                            </div>
-                          </td>
-
-                          {/* Kolom 6: No. Resi Pengiriman & Penanda Cetak */}
-                          <td className="p-3 space-y-2">
-                            {order.no_resi ? (
-                              <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 space-y-1">
-                                <div className="text-[9.5px] font-extrabold uppercase text-emerald-700 dark:text-emerald-300">
-                                  Resi Pengiriman Pengganti:
-                                </div>
-                                <div className="font-mono font-black text-xs text-emerald-900 dark:text-emerald-200">
-                                  {order.no_resi}
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setResiPengirimanModal({
-                                      order,
-                                      resi: order.no_resi || '',
-                                      invoiceReturn: order.no_invoice_return || '',
-                                    })
-                                  }
-                                  className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 underline cursor-pointer"
-                                >
-                                  Ubah Resi
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setResiPengirimanModal({
-                                    order,
-                                    resi: '',
-                                    invoiceReturn: order.no_invoice_return || '',
-                                  })
-                                }
-                                className="w-full px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs cursor-pointer"
-                              >
-                                <Truck className="w-3.5 h-3.5" />
-                                <span>+ Input Resi (Selesai)</span>
-                              </button>
-                            )}
-
-                            {/* Penanda Sudah Cetak Label A6 & Picking List */}
-                            <div className="flex flex-col gap-1">
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border ${
-                                  order.is_label_printed
-                                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800'
-                                    : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
-                                }`}
-                              >
-                                {order.is_label_printed ? <Check className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
-                                <span>{order.is_label_printed ? 'Sudah Cetak Label A6' : 'Belum Cetak Label A6'}</span>
-                              </span>
-
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border ${
-                                  order.is_picking_printed
-                                    ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
-                                    : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
-                                }`}
-                              >
-                                {order.is_picking_printed ? <Check className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
-                                <span>{order.is_picking_printed ? 'Sudah Cetak Picking' : 'Belum Cetak Picking'}</span>
-                              </span>
-                            </div>
-                          </td>
-
-                          {/* Kolom 7: Aksi Cetak, WA Grup, Edit, Batal, Delete */}
-                          <td className="p-3 text-right space-y-1.5">
-                            <div className="flex flex-col items-end gap-1">
-                              <button
-                                type="button"
-                                onClick={() => handlePrintLabelA6(order)}
-                                className="w-full px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
-                              >
-                                <Printer className="w-3 h-3" />
-                                <span>Cetak Label A6</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handlePrintPickingList(order)}
-                                className="w-full px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
-                              >
-                                <FileText className="w-3 h-3" />
-                                <span>Picking List</span>
-                              </button>
-
-                              {hasMktFulfillment && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleRequestPickingWaGroup(order)}
-                                  className="w-full px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
-                                  title="Kirim Request Picking Produk Pengganti ke WA Grup Gudang"
-                                >
-                                  <MessageSquare className="w-3 h-3" />
-                                  <span>WA Grup Picking</span>
-                                </button>
-                              )}
-
-                              <div className="flex items-center justify-end gap-1 pt-1 w-full">
-                                <button
-                                  type="button"
-                                  onClick={() => setDetailModalOrder(order)}
-                                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
-                                  title="Detail & Riwayat"
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleEditOrder(order)}
-                                  className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 cursor-pointer"
-                                  title="Edit Data Retur"
-                                >
-                                  <Edit className="w-3.5 h-3.5" />
-                                </button>
-                                {order.status !== 'batal' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setCancelModal({ order, reason: '' })}
-                                    className="p-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 cursor-pointer"
-                                    title="Batalkan Retur"
-                                  >
-                                    <XCircle className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteOrder(order)}
-                                  className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 cursor-pointer"
-                                  title="Hapus Tiket Retur"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </StickyTableScrollContainer>
-            </div>
-          )}
+          {/* 5. Dual-Mode View Content (Tabel | Kartu) */}
+          <ReturOrderViews
+            viewMode={viewMode}
+            filteredOrders={filteredOrders}
+            totalOrdersCount={stageCounts.semua}
+            selectedReturIds={selectedReturIds}
+            isAllFilteredSelected={isAllFilteredSelected}
+            isSomeFilteredSelected={isSomeFilteredSelected}
+            onToggleSelectOrder={(noRet) => {
+              const next = new Set(selectedReturIds);
+              if (next.has(noRet)) next.delete(noRet);
+              else next.add(noRet);
+              setSelectedReturIds(next);
+            }}
+            onToggleSelectAllFiltered={() => {
+              if (isAllFilteredSelected) {
+                setSelectedReturIds(new Set());
+              } else {
+                setSelectedReturIds(new Set(filteredOrders.map(o => o.no_retur)));
+              }
+            }}
+            sortBy={sortBy}
+            onChangeSortBy={setSortBy}
+            productCatalog={productCatalog}
+            cachedStockRows={cachedStockRows}
+            copiedValue={copiedValue}
+            onCopyText={handleCopyText}
+            onOpenDetail={(order) => setDetailModalOrder(order)}
+            onOpenActionSheet={(order) => setActionSheetOrder(order)}
+            onOpenSjModal={(order) => setSjReturModal({ order, value: order.no_sj_gudang_retur || '' })}
+            onOpenInvoiceReturnModal={(order) =>
+              setInvoiceReturnModal({ order, value: order.no_invoice_return || '' })
+            }
+            onOpenResiModal={(order) =>
+              setResiPengirimanModal({
+                order,
+                resi: order.no_resi || '',
+                invoiceReturn: order.no_invoice_return || '',
+              })
+            }
+            onOpenPaymentModal={(order) =>
+              setPaymentModal({
+                order,
+                penanggung: order.penanggung_biaya || 'customer',
+                selisih:
+                  order.selisih_harga !== null && order.selisih_harga !== undefined
+                    ? String(order.selisih_harga)
+                    : '',
+                ongkir:
+                  order.ongkir_dibayar !== null && order.ongkir_dibayar !== undefined
+                    ? String(order.ongkir_dibayar)
+                    : '',
+                urls: order.bukti_pembayaran_urls || [],
+              })
+            }
+            onCycleInboundStatus={handleCycleInboundStatus}
+            onPrintLabelA6={(order) => handlePrintLabelA6(order)}
+            onPrintPickingList={(order) => handlePrintPickingList(order)}
+            onRequestPickingWaGroup={(order) => handleRequestPickingWaGroup(order)}
+            onEditOrder={(order) => handleEditOrder(order)}
+            onOpenCancelModal={(order) => setCancelModal({ order, reason: '' })}
+            onDeleteOrder={(order) => handleDeleteOrder(order)}
+            onCreateNewOrder={() => {
+              resetForm();
+              setSubTab('form');
+            }}
+            onResetFilters={resetAllFilters}
+            hasActiveFilters={hasAnyFilterOrSort || stageTab !== 'baru'}
+          />
         </div>
       )}
+
+      {/* ROW ACTION SHEET MODAL */}
+      <ReturActionSheetModal
+        order={actionSheetOrder}
+        onClose={() => setActionSheetOrder(null)}
+        onPrintLabelA6={(ord) => handlePrintLabelA6(ord)}
+        onPrintPickingList={(ord) => handlePrintPickingList(ord)}
+        onRequestPickingWaGroup={(ord) => handleRequestPickingWaGroup(ord)}
+        onOpenSjModal={(ord) => setSjReturModal({ order: ord, value: ord.no_sj_gudang_retur || '' })}
+        onOpenInvoiceReturnModal={(ord) =>
+          setInvoiceReturnModal({ order: ord, value: ord.no_invoice_return || '' })
+        }
+        onOpenResiModal={(ord) =>
+          setResiPengirimanModal({
+            order: ord,
+            resi: ord.no_resi || '',
+            invoiceReturn: ord.no_invoice_return || '',
+          })
+        }
+        onOpenPaymentModal={(ord) =>
+          setPaymentModal({
+            order: ord,
+            penanggung: ord.penanggung_biaya || 'customer',
+            selisih:
+              ord.selisih_harga !== null && ord.selisih_harga !== undefined
+                ? String(ord.selisih_harga)
+                : '',
+            ongkir:
+              ord.ongkir_dibayar !== null && ord.ongkir_dibayar !== undefined
+                ? String(ord.ongkir_dibayar)
+                : '',
+            urls: ord.bukti_pembayaran_urls || [],
+          })
+        }
+        onOpenDetail={(ord) => setDetailModalOrder(ord)}
+        onEditOrder={(ord) => handleEditOrder(ord)}
+        onOpenCancelModal={(ord) => setCancelModal({ order: ord, reason: '' })}
+        onDeleteOrder={(ord) => handleDeleteOrder(ord)}
+      />
 
       {/* =====================================================================
           MODAL 1: QUICK INPUT SJ DEALPOS TO GUDANG RETUR (ADMIN)
          ===================================================================== */}
       {sjReturModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
                 Input No. SJ DealPOS (to Gudang Retur)
               </h3>
-              <button type="button" onClick={() => setSjReturModal(null)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Pesanan: <strong className="text-slate-800 dark:text-slate-200">#{sjReturModal.order.no_pesanan_asal}</strong> ({sjReturModal.order.nama_customer})
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                No. SJ DealPOS ke Gudang Retur
-              </label>
-              <input
-                type="text"
-                value={sjReturModal.value}
-                onChange={e => setSjReturModal(prev => (prev ? { ...prev, value: e.target.value } : null))}
-                placeholder="Cth: Transfer Order #26.10.00210"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-white"
-                autoFocus
-              />
-            </div>
-            <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setSjReturModal(null)}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Pesanan: <strong className="text-slate-800 dark:text-slate-200">#{sjReturModal.order.no_pesanan_asal}</strong> ({sjReturModal.order.nama_customer})
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  No. SJ DealPOS ke Gudang Retur
+                </label>
+                <input
+                  type="text"
+                  value={sjReturModal.value}
+                  onChange={e => setSjReturModal(prev => (prev ? { ...prev, value: e.target.value } : null))}
+                  placeholder="Cth: Transfer Order #26.10.00210"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  autoFocus
+                />
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 flex justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSjReturModal(null)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 Batal
               </button>
@@ -3157,37 +3123,43 @@ _Pusat Resolusi WMS Chocochips_`;
           MODAL 2: QUICK INPUT INVOICE RETURN DEALPOS (ADMIN)
          ===================================================================== */}
       {invoiceReturnModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
                 Input No. Invoice Return DealPOS
               </h3>
-              <button type="button" onClick={() => setInvoiceReturnModal(null)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Diisi Admin saat proses retur di DealPOS sudah selesai (order retur siap/sudah dikirim).
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Nomor Invoice Return DealPOS
-              </label>
-              <input
-                type="text"
-                value={invoiceReturnModal.value}
-                onChange={e => setInvoiceReturnModal(prev => (prev ? { ...prev, value: e.target.value } : null))}
-                placeholder="Cth: RET-26.10.00045"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-white"
-                autoFocus
-              />
-            </div>
-            <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setInvoiceReturnModal(null)}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Diisi Admin saat proses retur di DealPOS sudah selesai (order retur siap/sudah dikirim).
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Nomor Invoice Return DealPOS
+                </label>
+                <input
+                  type="text"
+                  value={invoiceReturnModal.value}
+                  onChange={e => setInvoiceReturnModal(prev => (prev ? { ...prev, value: e.target.value } : null))}
+                  placeholder="Cth: RET-26.10.00045"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  autoFocus
+                />
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 flex justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setInvoiceReturnModal(null)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 Batal
               </button>
@@ -3207,22 +3179,26 @@ _Pusat Resolusi WMS Chocochips_`;
           MODAL 3: INPUT NO. RESI PENGIRIMAN -> PROSES RETUR SELESAI
          ===================================================================== */}
       {resiPengirimanModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
                 Input No. Resi Pengiriman (Selesaikan Retur)
               </h3>
-              <button type="button" onClick={() => setResiPengirimanModal(null)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setResiPengirimanModal(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Menginput nomor resi pengiriman produk pengganti akan otomatis memindahkan pesanan retur{' '}
-              <strong className="text-slate-800 dark:text-slate-200">#{resiPengirimanModal.order.no_pesanan_asal}</strong> ke tahap{' '}
-              <strong className="text-emerald-600">Pesanan Selesai</strong>.
-            </div>
-            <div className="space-y-3">
+            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Menginput nomor resi pengiriman produk pengganti otomatis memindahkan tiket{' '}
+                <strong className="text-slate-800 dark:text-slate-200">#{resiPengirimanModal.order.no_pesanan_asal}</strong> ke tahap{' '}
+                <strong className="text-emerald-600">Selesai</strong>.
+              </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   Nomor Resi Pengiriman ({resiPengirimanModal.order.opsi_pengiriman}) <span className="text-rose-500">*</span>
@@ -3232,28 +3208,28 @@ _Pusat Resolusi WMS Chocochips_`;
                   value={resiPengirimanModal.resi}
                   onChange={e => setResiPengirimanModal(prev => (prev ? { ...prev, resi: e.target.value } : null))}
                   placeholder="Masukkan nomor resi ekspedisi..."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   autoFocus
                 />
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  No. Invoice Return DealPOS <span className="text-[10px] font-normal text-slate-400">(Sekalian lengkapi jika belum)</span>
+                  No. Invoice Return DealPOS <span className="text-[10px] font-normal text-slate-400">(Opsional jika belum)</span>
                 </label>
                 <input
                   type="text"
                   value={resiPengirimanModal.invoiceReturn}
                   onChange={e => setResiPengirimanModal(prev => (prev ? { ...prev, invoiceReturn: e.target.value } : null))}
                   placeholder="Cth: RET-26.10.00045"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 flex justify-end gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setResiPengirimanModal(null)}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 Batal
               </button>
@@ -3262,7 +3238,7 @@ _Pusat Resolusi WMS Chocochips_`;
                 onClick={handleSaveResiPengiriman}
                 className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
               >
-                Simpan Resi & Tandai Selesai
+                Simpan Resi &amp; Tandai Selesai
               </button>
             </div>
           </div>
@@ -3273,17 +3249,21 @@ _Pusat Resolusi WMS Chocochips_`;
           MODAL 4: QUICK UPDATE BIAYA, SELISIH HARGA, ONGKIR & BUKTI PEMBAYARAN
          ===================================================================== */}
       {paymentModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                Update Selisih Harga, Ongkir & Bukti Bayar
+                Update Selisih Harga, Ongkir &amp; Bukti Bayar
               </h3>
-              <button type="button" onClick={() => setPaymentModal(null)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setPaymentModal(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="space-y-3">
+            <div className="flex-1 overflow-y-auto p-5 space-y-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Penanggung Biaya</label>
                 <select
@@ -3295,36 +3275,38 @@ _Pusat Resolusi WMS Chocochips_`;
                   <option value="toko_free">Free Ongkir / Ditanggung Toko</option>
                 </select>
               </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Selisih Harga yang Harus Dibayar (Rp)
-                </label>
-                <NumberInput
-                  min={0}
-                  allowEmpty
-                  value={paymentModal.selisih}
-                  onStringValueChange={val => setPaymentModal(prev => (prev ? { ...prev, selisih: val } : null))}
-                  placeholder="Cth: 50000"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-white"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Selisih Harga (Rp)
+                  </label>
+                  <NumberInput
+                    min={0}
+                    allowEmpty
+                    value={paymentModal.selisih}
+                    onStringValueChange={val => setPaymentModal(prev => (prev ? { ...prev, selisih: val } : null))}
+                    placeholder="Cth: 50000"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Ongkir Dibayar (Rp)
+                  </label>
+                  <NumberInput
+                    min={0}
+                    allowEmpty
+                    value={paymentModal.ongkir}
+                    onStringValueChange={val => setPaymentModal(prev => (prev ? { ...prev, ongkir: val } : null))}
+                    placeholder="Cth: 18000"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-white"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Ongkir yang Perlu Dibayar (Rp)
-                </label>
-                <NumberInput
-                  min={0}
-                  allowEmpty
-                  value={paymentModal.ongkir}
-                  onStringValueChange={val => setPaymentModal(prev => (prev ? { ...prev, ongkir: val } : null))}
-                  placeholder="Cth: 18000"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-slate-900 dark:text-white"
-                />
-              </div>
-              <div className="space-y-2">
+              <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Lampiran Bukti Pembayaran</span>
-                  <label className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-[11px] font-bold flex items-center gap-1 cursor-pointer">
+                  <label className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer border border-slate-200 dark:border-slate-700">
                     <Upload className="w-3 h-3" />
                     <span>{uploadingBukti ? 'Mengunggah...' : '+ Upload Bukti'}</span>
                     <input
@@ -3361,18 +3343,18 @@ _Pusat Resolusi WMS Chocochips_`;
                 )}
               </div>
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 flex justify-end gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setPaymentModal(null)}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="button"
                 onClick={handleSavePaymentModal}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
               >
                 Simpan Pembayaran
               </button>
@@ -3385,15 +3367,19 @@ _Pusat Resolusi WMS Chocochips_`;
           MODAL 5: BATALKAN PESANAN RETUR
          ===================================================================== */}
       {cancelModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
               <h3 className="text-sm font-extrabold text-rose-600">Batalkan Tiket Retur #{cancelModal.order.no_pesanan_asal}</h3>
-              <button type="button" onClick={() => setCancelModal(null)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setCancelModal(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div>
+            <div className="flex-1 overflow-y-auto p-5">
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                 Alasan Pembatalan <span className="text-rose-500">*</span>
               </label>
@@ -3402,14 +3388,14 @@ _Pusat Resolusi WMS Chocochips_`;
                 value={cancelModal.reason}
                 onChange={e => setCancelModal(prev => (prev ? { ...prev, reason: e.target.value } : null))}
                 placeholder="Masukkan alasan pembatalan retur..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
               />
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 flex justify-end gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setCancelModal(null)}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 Kembali
               </button>
@@ -3429,74 +3415,80 @@ _Pusat Resolusi WMS Chocochips_`;
           MODAL 6: DETAIL & RIWAYAT LOG TIKET RETUR
          ===================================================================== */}
       {detailModalOrder && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-2xl w-full max-h-[85vh] overflow-y-auto p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
-              <div>
-                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
                   Detail Retur #{detailModalOrder.no_pesanan_asal} ({detailModalOrder.outlet_order})
                 </h3>
                 <p className="text-xs font-mono text-slate-400">Tiket: {detailModalOrder.no_retur}</p>
               </div>
-              <button type="button" onClick={() => setDetailModalOrder(null)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setDetailModalOrder(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1">
-                <div className="font-bold text-slate-400 uppercase text-[10px]">Data Customer</div>
-                <div className="font-bold text-slate-900 dark:text-white">{detailModalOrder.nama_customer}</div>
-                <div className="font-mono">{detailModalOrder.no_hp}</div>
-                <div className="text-slate-600 dark:text-slate-300">{detailModalOrder.alamat_lengkap}</div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 space-y-1">
+                  <div className="font-bold text-slate-400 uppercase text-[10px]">Data Customer</div>
+                  <div className="font-bold text-slate-900 dark:text-white">{detailModalOrder.nama_customer}</div>
+                  <div className="font-mono">{detailModalOrder.no_hp}</div>
+                  <div className="text-slate-600 dark:text-slate-300">{detailModalOrder.alamat_lengkap}</div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 space-y-1">
+                  <div className="font-bold text-slate-400 uppercase text-[10px]">Info Pengiriman &amp; DealPOS</div>
+                  <div>Ekspedisi: <strong>{detailModalOrder.opsi_pengiriman}</strong></div>
+                  <div>SJ Gudang Retur: <strong className="font-mono">{detailModalOrder.no_sj_gudang_retur || '-'}</strong></div>
+                  <div>Invoice Return: <strong className="font-mono">{detailModalOrder.no_invoice_return || '-'}</strong></div>
+                  <div>Resi Pengganti: <strong className="font-mono text-emerald-600">{detailModalOrder.no_resi || '-'}</strong></div>
+                </div>
               </div>
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1">
-                <div className="font-bold text-slate-400 uppercase text-[10px]">Info Pengiriman & DealPOS</div>
-                <div>Ekspedisi: <strong>{detailModalOrder.opsi_pengiriman}</strong></div>
-                <div>SJ Gudang Retur: <strong className="font-mono">{detailModalOrder.no_sj_gudang_retur || '-'}</strong></div>
-                <div>Invoice Return: <strong className="font-mono">{detailModalOrder.no_invoice_return || '-'}</strong></div>
-                <div>Resi Pengganti: <strong className="font-mono text-emerald-600">{detailModalOrder.no_resi || '-'}</strong></div>
-              </div>
-            </div>
 
-            {detailModalOrder.foto_komplain_urls && detailModalOrder.foto_komplain_urls.length > 0 && (
-              <div className="space-y-1">
-                <div className="text-xs font-bold text-slate-700 dark:text-slate-300">Lampiran Foto Barang / Komplain:</div>
-                <div className="flex flex-wrap gap-2">
-                  {detailModalOrder.foto_komplain_urls.map((u, i) => (
-                    <a
-                      key={i}
-                      href={u}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold flex items-center gap-1"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      <span>Foto Komplain #{i + 1}</span>
-                    </a>
+              {detailModalOrder.foto_komplain_urls && detailModalOrder.foto_komplain_urls.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-300">Lampiran Foto Barang / Komplain:</div>
+                  <div className="flex flex-wrap gap-2">
+                    {detailModalOrder.foto_komplain_urls.map((u, i) => (
+                      <a
+                        key={i}
+                        href={u}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 text-xs font-bold flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Foto Komplain #{i + 1}</span>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <div className="text-xs font-extrabold uppercase text-slate-500">Riwayat Aktivitas</div>
+                <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                  {(detailModalOrder.history_logs || []).map((h, i) => (
+                    <div key={h.id || i} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-800 text-[11px] flex items-start justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-slate-800 dark:text-slate-200">{h.actor}</span>:{' '}
+                        <span className="text-slate-600 dark:text-slate-300">{h.details}</span>
+                      </div>
+                      <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                        {new Date(h.timestamp).toLocaleString('id-ID')}
+                      </span>
+                    </div>
                   ))}
                 </div>
               </div>
-            )}
-
-            <div className="space-y-2">
-              <div className="text-xs font-extrabold uppercase text-slate-500">Riwayat Aktivitas (Audit Trail)</div>
-              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                {(detailModalOrder.history_logs || []).map((h, i) => (
-                  <div key={h.id || i} className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-800 text-[11px] flex items-start justify-between gap-2">
-                    <div>
-                      <span className="font-bold text-slate-800 dark:text-slate-200">{h.actor}</span>:{' '}
-                      <span className="text-slate-600 dark:text-slate-300">{h.details}</span>
-                    </div>
-                    <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                      {new Date(h.timestamp).toLocaleString('id-ID')}
-                    </span>
-                  </div>
-                ))}
-              </div>
             </div>
 
-            <div className="pt-3 flex items-center justify-between border-t border-slate-200 dark:border-slate-800">
+            <div className="px-5 py-3 flex items-center justify-between gap-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 shrink-0">
               <button
                 type="button"
                 disabled={isResendingEmail}
@@ -3516,16 +3508,16 @@ _Pusat Resolusi WMS Chocochips_`;
                     setIsResendingEmail(false);
                   }
                 }}
-                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-indigo-700 dark:text-indigo-300 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
                 title="Kirim ulang email pemberitahuan resmi retur barang ke tim"
               >
-                <Mail className={`w-3.5 h-3.5 ${isResendingEmail ? 'animate-bounce text-rose-600' : ''}`} />
-                <span>{isResendingEmail ? 'Mengirim Email...' : 'Kirim Ulang Email Notifikasi'}</span>
+                <Mail className={`w-3.5 h-3.5 ${isResendingEmail ? 'animate-bounce text-indigo-600' : ''}`} />
+                <span>{isResendingEmail ? 'Mengirim...' : 'Kirim Ulang Email'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setDetailModalOrder(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer transition-colors"
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 text-white cursor-pointer transition-colors"
               >
                 Tutup
               </button>
@@ -3535,155 +3527,214 @@ _Pusat Resolusi WMS Chocochips_`;
       )}
 
       {/* =====================================================================
-          MODAL 7: PENGATURAN KHUSUS PUSAT RESOLUSI (EMAIL TIM & WA GRUP)
+          MODAL 7: PENGATURAN EMAIL, LINK SPREADSHEET & PUSAT RESOLUSI (AUDITED)
          ===================================================================== */}
       {isSettingsModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
-              <div className="flex items-center gap-2">
-                <Mail className="w-5 h-5 text-rose-600" />
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    Pengaturan Email & Notifikasi Pusat Resolusi
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setIsSettingsModalOpen(false)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+          >
+            {/* Fixed Modal Header */}
+            <div className="px-5 py-3.5 flex items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 shrink-0 bg-white dark:bg-slate-900">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 dark:border-indigo-800 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
+                  <Settings className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                    Pengaturan Email, Spreadsheet &amp; Pusat Resolusi
                   </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Atur alamat email tim yang menerima notifikasi otomatis saat CS submit retur baru
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    Konfigurasi notifikasi tim, grup WA picking, dan link Google Spreadsheet referensi
                   </p>
                 </div>
               </div>
-              <button type="button" onClick={() => setIsSettingsModalOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setIsSettingsModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                aria-label="Tutup pengaturan"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveSettings} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Daftar Email Tim Penerima (Pisahkan dengan koma) <span className="text-rose-500">*</span>
-                </label>
-                <textarea
-                  rows={2}
-                  value={emailInputText}
-                  onChange={e => setEmailInputText(e.target.value)}
-                  placeholder="Cth: chocochips.warehouse2@gmail.com, finance@chocochips.id, spv.cs@gmail.com"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs text-slate-900 dark:text-white"
-                  required
-                />
-                <p className="mt-1 text-[10px] text-slate-400">
-                  Dikirim menggunakan Google Apps Script (MailApp.sendEmail) yang terhubung ke akun Gmail resmi.
-                </p>
+            {/* Scrollable Body */}
+            <form
+              id="resolusi-settings-form"
+              onSubmit={handleSaveSettings}
+              className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs"
+            >
+              {/* Section 1: Database & Link Google Spreadsheet */}
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
+                <div className="flex items-start gap-2.5">
+                  <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                    <strong className="text-slate-800 dark:text-slate-100">Penyimpanan Database Cloud WMS:</strong>{' '}
+                    Seluruh data tiket Retur Barang tersimpan langsung &amp; realtime di database WMS (tanpa sinkronisasi Google Sheet otomatis). Lampiran bukti disimpan di Google Drive, sedangkan Google Apps Script dipakai khusus untuk pengiriman email Gmail.
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Link Google Spreadsheet Rekap / Referensi <span className="font-normal text-slate-400">(Opsional)</span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="url"
+                      value={spreadsheetUrlInput}
+                      onChange={e => setSpreadsheetUrlInput(e.target.value)}
+                      placeholder="https://docs.google.com/spreadsheets/d/..."
+                      className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[11px] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    {/^https?:\/\//i.test(spreadsheetUrlInput.trim()) && (
+                      <a
+                        href={spreadsheetUrlInput.trim()}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 inline-flex items-center gap-1 shrink-0"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Buka</span>
+                      </a>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[10.5px] text-slate-400">
+                    Jika diisi, tombol cepat <strong>Buka Sheet</strong> akan tampil otomatis di toolbar Rekap Retur.
+                  </p>
+                </div>
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  CC Email (Opsional, pisahkan dengan koma)
-                </label>
-                <input
-                  type="text"
-                  value={ccEmailInputText}
-                  onChange={e => setCcEmailInputText(e.target.value)}
-                  placeholder="Cth: manager@chocochips.id"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs text-slate-900 dark:text-white"
-                />
+              {/* Section 2: Penerima & Identitas Email */}
+              <div className="space-y-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Daftar Email Tim Penerima (Pisahkan dengan koma) <span className="text-rose-500">*</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={emailInputText}
+                    onChange={e => setEmailInputText(e.target.value)}
+                    placeholder="Cth: chocochips.warehouse2@gmail.com, finance@chocochips.id"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    required
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      CC Email <span className="font-normal text-slate-400">(Opsional, koma)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={ccEmailInputText}
+                      onChange={e => setCcEmailInputText(e.target.value)}
+                      placeholder="Cth: manager@chocochips.id"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      Nama Pengirim Email (Sender Name)
+                    </label>
+                    <input
+                      type="text"
+                      value={fromNameInput}
+                      onChange={e => setFromNameInput(e.target.value)}
+                      placeholder="Chocochips - Pusat Resolusi"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Nama Pengirim Email (Sender Name)
-                </label>
-                <input
-                  type="text"
-                  value={fromNameInput}
-                  onChange={e => setFromNameInput(e.target.value)}
-                  placeholder="Chocochips - Pusat Resolusi"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
-                />
+              {/* Section 3: Integrasi WhatsApp & Webhook GAS Email */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    ID Grup WhatsApp Picking (Fonnte)
+                  </label>
+                  <input
+                    type="text"
+                    value={waGroupPickingInput}
+                    onChange={e => setWaGroupPickingInput(e.target.value)}
+                    placeholder="Kosongkan untuk grup default..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    URL Webhook Email Google Apps Script
+                  </label>
+                  <input
+                    type="text"
+                    value={gasEmailUrlInput}
+                    onChange={e => setGasEmailUrlInput(e.target.value)}
+                    placeholder={DEFAULT_PUSAT_RESOLUSI_EMAIL_GAS_URL}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[11px] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  ID Grup WhatsApp Picking (Fonnte)
-                </label>
-                <input
-                  type="text"
-                  value={waGroupPickingInput}
-                  onChange={e => setWaGroupPickingInput(e.target.value)}
-                  placeholder="Kosongkan untuk memakai grup WA Gudang default..."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  URL Webhook Email Google Apps Script (GAS)
-                </label>
-                <input
-                  type="text"
-                  value={gasEmailUrlInput}
-                  onChange={e => setGasEmailUrlInput(e.target.value)}
-                  placeholder={DEFAULT_PUSAT_RESOLUSI_EMAIL_GAS_URL}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-[11px] text-slate-900 dark:text-white"
-                />
-                <p className="mt-1 text-[10px] text-slate-400">
-                  Endpoint aktif: Main WMS Backend (MailApp). Biarkan default kecuali dipindahkan ke script lain.
-                </p>
-              </div>
-
+              {/* Section 4: Otomasi Notifikasi Email */}
               <div className="space-y-2 pt-1">
-                <label className="flex items-center gap-2 cursor-pointer">
+                <div className="font-bold text-slate-700 dark:text-slate-200">Otomasi Pengiriman Email</div>
+                <label className="flex items-start gap-2 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={autoEmailSubmit}
                     onChange={e => setAutoEmailSubmit(e.target.checked)}
-                    className="rounded text-rose-600"
+                    className="mt-0.5 rounded text-indigo-600 focus:ring-indigo-500"
                   />
-                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                  <span className="font-medium text-slate-700 dark:text-slate-300">
                     Kirim email otomatis ke tim saat CS klik <strong>Submit Pesanan Retur</strong>
                   </span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer">
+                <label className="flex items-start gap-2 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={autoEmailComplete}
                     onChange={e => setAutoEmailComplete(e.target.checked)}
-                    className="rounded text-rose-600"
+                    className="mt-0.5 rounded text-indigo-600 focus:ring-indigo-500"
                   />
-                  <span className="font-semibold text-slate-700 dark:text-slate-300">
-                    Kirim email otomatis (Reply Utas) ke tim saat Admin input <strong>No. Resi Pengiriman (Retur Selesai)</strong>
+                  <span className="font-medium text-slate-700 dark:text-slate-300">
+                    Kirim balasan otomatis (Reply Utas) saat Admin input <strong>No. Resi Pengiriman</strong>
                   </span>
                 </label>
-                <label className="flex items-center gap-2 cursor-pointer">
+                <label className="flex items-start gap-2 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={autoEmailUpdate}
                     onChange={e => setAutoEmailUpdate(e.target.checked)}
-                    className="rounded text-rose-600"
+                    className="mt-0.5 rounded text-indigo-600 focus:ring-indigo-500"
                   />
-                  <span className="font-semibold text-slate-700 dark:text-slate-300">
-                    Kirim email balasan otomatis (Reply Utas) ke tim saat CS mengedit / memperbarui data tiket retur
+                  <span className="font-medium text-slate-700 dark:text-slate-300">
+                    Kirim balasan otomatis (Reply Utas) saat data tiket retur diperbarui
                   </span>
                 </label>
-                <div className="p-2.5 rounded-lg bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200/60 dark:border-rose-900/30 text-[11px] text-rose-800 dark:text-rose-300 leading-relaxed">
-                  💡 <strong>Fitur Balasan Utas (Thread Reply):</strong> Subjek email retur kini 100% konsisten. Seluruh email pembaruan dan penyelesaian tiket otomatis dikirim sebagai balasan (<code>Re:</code>) di utas percakapan email sebelumnya tanpa membuat email dengan subjek baru.
+                <div className="p-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/50 text-[11px] text-indigo-900 dark:text-indigo-200 leading-relaxed">
+                  <strong>Balasan Utas (Thread Reply):</strong> Subjek email konsisten per tiket sehingga semua pembaruan otomatis membalas di percakapan Gmail yang sama.
                 </div>
               </div>
 
-              {/* Box Uji Coba Pengiriman Email */}
+              {/* Section 5: Live Test Email */}
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 space-y-2">
-                <div className="font-bold text-slate-700 dark:text-slate-200 flex items-center justify-between text-xs">
-                  <span className="flex items-center gap-1.5">
-                    <Mail className="w-3.5 h-3.5 text-rose-600" />
-                    <span>Uji Coba Pengiriman Email (Live Test)</span>
-                  </span>
+                <div className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 text-xs">
+                  <Mail className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>Uji Coba Pengiriman Email (Live Test)</span>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="email"
                     value={testEmailTarget}
                     onChange={e => setTestEmailTarget(e.target.value)}
-                    placeholder={emailInputText.split(/[,;\n]+/)[0]?.trim() || "Masukkan email tujuan tes..."}
-                    className="flex-1 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                    placeholder={emailInputText.split(/[,;\n]+/)[0]?.trim() || 'Masukkan email tujuan tes...'}
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                   <button
                     type="button"
@@ -3708,33 +3759,32 @@ _Pusat Resolusi WMS Chocochips_`;
                         setTestingEmail(false);
                       }
                     }}
-                    className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white cursor-pointer disabled:opacity-50 transition-colors shrink-0"
+                    className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 text-white cursor-pointer disabled:opacity-50 transition-colors shrink-0"
                   >
                     {testingEmail ? 'Mengirim...' : 'Tes Kirim Email'}
                   </button>
                 </div>
-                <p className="text-[10px] text-slate-400">
-                  Kirim email uji coba instan untuk memastikan akun Gmail Google Apps Script siap mengirim ke inbox tim.
-                </p>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setIsSettingsModalOpen(false)}
-                  className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingSettings}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
-                >
-                  {savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan'}
-                </button>
               </div>
             </form>
+
+            {/* Fixed Modal Footer */}
+            <div className="px-5 py-3 flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsSettingsModalOpen(false)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                form="resolusi-settings-form"
+                disabled={savingSettings}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer disabled:opacity-50"
+              >
+                {savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan'}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -3747,7 +3797,7 @@ _Pusat Resolusi WMS Chocochips_`;
       {printPayload && (
         <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 z-50 bg-slate-900 text-white p-3.5 rounded-2xl shadow-2xl flex items-center justify-between gap-3 border border-slate-700 print:hidden">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-rose-600 text-white">
+            <div className="p-2 rounded-xl bg-indigo-600 text-white">
               <Printer className="w-4 h-4" />
             </div>
             <div>
@@ -3765,7 +3815,7 @@ _Pusat Resolusi WMS Chocochips_`;
             <button
               type="button"
               onClick={() => window.print()}
-              className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Cetak</span>

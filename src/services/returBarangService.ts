@@ -101,6 +101,7 @@ export interface PusatResolusiSettings {
   auto_email_on_update?: boolean;
   gas_email_url?: string;
   wa_group_picking: string;
+  spreadsheet_url?: string;
   outlet_options: string[];
   shipping_options: string[];
   updated_at?: string;
@@ -152,6 +153,7 @@ export function getDefaultPusatResolusiSettings(): PusatResolusiSettings {
     auto_email_on_update: true,
     gas_email_url: DEFAULT_PUSAT_RESOLUSI_EMAIL_GAS_URL,
     wa_group_picking: fonnteCfg.groupTarget || '',
+    spreadsheet_url: '',
     outlet_options: [...DEFAULT_OUTLET_ORDER_OPTIONS],
     shipping_options: [...DEFAULT_SHIPPING_OPTIONS],
   };
@@ -166,6 +168,7 @@ export function getLocalPusatResolusiSettings(): PusatResolusiSettings {
       return {
         ...def,
         ...parsed,
+        spreadsheet_url: typeof parsed.spreadsheet_url === 'string' ? parsed.spreadsheet_url : def.spreadsheet_url,
         gas_email_url: (parsed.gas_email_url && !parsed.gas_email_url.includes('AKfycby4J497I-m4H99KSvBDkkSr6_kn9BoIDwALRa3lE1ZiPyJPIAd0AYE6-r6yqCdFONmpSg')) ? parsed.gas_email_url : def.gas_email_url,
         recipient_emails: Array.isArray(parsed.recipient_emails) ? parsed.recipient_emails : def.recipient_emails,
         cc_emails: Array.isArray(parsed.cc_emails) ? parsed.cc_emails : def.cc_emails,
@@ -184,13 +187,14 @@ export async function fetchPusatResolusiSettings(): Promise<PusatResolusiSetting
       'wms_system_docs',
       'GET',
       undefined,
-      `section_id=eq.${RESOLUSI_DOCS_SECTION_ID}`
+      `section_id=eq.${RESOLUSI_DOCS_SECTION_ID}&limit=1`
     );
     if (rows && rows[0] && rows[0].content) {
       const cloudParsed = JSON.parse(rows[0].content);
       const merged: PusatResolusiSettings = {
         ...local,
         ...cloudParsed,
+        spreadsheet_url: typeof cloudParsed.spreadsheet_url === 'string' ? cloudParsed.spreadsheet_url : (local.spreadsheet_url || ''),
         gas_email_url: (cloudParsed.gas_email_url && !cloudParsed.gas_email_url.includes('AKfycby4J497I-m4H99KSvBDkkSr6_kn9BoIDwALRa3lE1ZiPyJPIAd0AYE6-r6yqCdFONmpSg')) ? cloudParsed.gas_email_url : local.gas_email_url,
         recipient_emails: Array.isArray(cloudParsed.recipient_emails) ? cloudParsed.recipient_emails : local.recipient_emails,
         cc_emails: Array.isArray(cloudParsed.cc_emails) ? cloudParsed.cc_emails : local.cc_emails,

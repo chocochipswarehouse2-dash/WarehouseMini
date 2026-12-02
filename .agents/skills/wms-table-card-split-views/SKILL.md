@@ -43,7 +43,7 @@ const [viewMode, setViewMode] = useState<'table' | 'card'>(() => {
 
 ### A. Desktop Executive Table (`hidden md:block`)
 1. **2 Pola Tabel Desktop Standar (`min-w-[1100px] lg:table-fixed w-full`)**:
-   - **Pola 1 — Marketplace, Manual Shipment & IG Live 12-Kolom Per-Item `rowSpan` (`OnlineMarketplaceTab`, `ShopeeTab`, `TikTokTab`, `RekapOrderViews` Manual Shipment, `IGLiveOrderViews` IG Live)**:
+   - **Pola 1 — Marketplace, Manual Shipment, IG Live & Retur Barang 12-Kolom Per-Item `rowSpan` (`OnlineMarketplaceTab`, `ShopeeTab`, `TikTokTab`, `RekapOrderViews` Manual Shipment, `IGLiveOrderViews` IG Live, `ReturOrderViews` Pusat Resolusi)**:
      - Col 1 (`No` sticky left `w-11 lg:w-[4.5%]`): Checkbox, `#daily_seq_no` (`#1`, `#2`, ... atau estimasi di tab Baru), `daily_seq_date`, border kiri warna grup kurir (`border-l-4`).
      - Col 2 (`No. Pesanan & Store/Akun` `lg:w-[11.5%]`): `#no_pesanan` (mono), Store / `@username_ig` badge, `batch_id` (`MS-...`/`SHP-...`/`IGL-...`), PIC & Ref.
      - Col 3 (`Opsi Pengiriman` `lg:w-[8.5%]`): Pill grup kurir (`INSTAN`/`SAMEDAY`/`JNE`/`STORE`/`LAINNYA`), nama jasa kirim, jadwal kirim store.

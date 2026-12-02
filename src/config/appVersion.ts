@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.50.9",
-  "versionCode": 709,
+  "version": "v2.51.0",
+  "versionCode": 710,
   "buildDate": "2 Desember 2026",
-  "buildHash": "wms-261202-v709-0743",
-  "releaseTitle": "WMS v2.50.9 — Akurasi Batch Susulan & Pemulihan Audit Hitung Ulang",
+  "buildHash": "wms-261202-v710-1159",
+  "releaseTitle": "WMS v2.51.0 — Pusat Resolusi: Audit Modal Pengaturan, Link Spreadsheet & Tabel/Kartu Seragam Pesanan Saya",
   "releaseNotes": [
-    "Perbaikan false-positive Batch Susulan 97 kode di Audit Hitung Ulang karena tabel penerimaan_produksi tidak memiliki kolom recount_qty.",
-    "Membaca varian hasil audit cloud (recount_audit_results) & menyelaraskan filter Belum/Selisih/Klop dengan qty_nota.",
-    "Menambahkan detektor & pemulihan aman 1-klik (Pulihkan N) untuk 39 kode yang sempat tertimpa Auto-Gabung."
+    "Audit tampilan & ukuran modal Pengaturan Email & Pusat Resolusi agar anti-terpotong",
+    "Tambah opsi Link Google Spreadsheet & tombol Export Data CSV di Retur Barang",
+    "Desain ulang tabel/kartu & toolbar Retur Barang seragam tema Pesanan Saya (12-kolom rowSpan, Sticky Header, Mobile Compact List, & Action Sheet)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.50.9",
+    "versionCode": 709,
+    "buildDate": "2 Desember 2026",
+    "buildHash": "wms-261202-v709-0743",
+    "releaseTitle": "WMS v2.50.9 — Akurasi Batch Susulan & Pemulihan Audit Hitung Ulang",
+    "releaseNotes": [
+      "Perbaikan false-positive Batch Susulan 97 kode di Audit Hitung Ulang karena tabel penerimaan_produksi tidak memiliki kolom recount_qty.",
+      "Membaca varian hasil audit cloud (recount_audit_results) & menyelaraskan filter Belum/Selisih/Klop dengan qty_nota.",
+      "Menambahkan detektor & pemulihan aman 1-klik (Pulihkan N) untuk 39 kode yang sempat tertimpa Auto-Gabung."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.50.8",
     "versionCode": 708,
@@ -104,17 +117,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.50.2 — HR Payroll: Audit & Double-Check Otomatis + Guardrail Evaluasi Data",
     "releaseNotes": [
       "Menambahkan detektor Evaluasi & Double-Check Data lintas tabel otomatis (0 byte egress) di Kalkulasi Gaji & Slip Gaji lengkap dengan tombol pemulihan 1-klik (konflik cuti tertimpa presensi, duplikat/salah nominal lembur, mismatch jam masuk WMS, & tgl_bergabung kosong), memperbaiki bug false-late <= 15 menit & overwrite tap masuk ganda, serta menanamkan skill evaluasi data permanen untuk seluruh agen."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.50.1",
-    "versionCode": 701,
-    "buildDate": "1 Desember 2026",
-    "buildHash": "wms-261201-v701-2253",
-    "releaseTitle": "WMS v2.50.1 — HR Payroll: Potongan Tidak Masuk Kerja Prorate Tetap 26 Hari",
-    "releaseNotes": [
-      "Rumus potongan tidak hadir & cuti/izin/sakit unpaid kini memakai pembagi tetap 26 hari (Jumlah Hari Tidak Masuk / 26 x Gaji Pokok), termasuk pembaruan label Slip Gaji, ekspor Excel, dan Asisten AI."
     ],
     "minSupportedVersion": "v2.0.0"
   }

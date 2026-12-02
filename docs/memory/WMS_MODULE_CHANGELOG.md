@@ -4,6 +4,20 @@
 
 ---
 
+## v2.51.0 — 2 Desember 2026
+**Modul**: Pusat Resolusi — Retur Barang (Audit Ukuran Modal Pengaturan, Link Spreadsheet & Export CSV, + Tabel/Kartu Seragam `Pesanan Saya`) (`src/components/PusatResolusi/PusatResolusiView.tsx`, `src/components/PusatResolusi/ReturBarangTab.tsx`, `src/components/PusatResolusi/ReturOrderViews.tsx`, `src/services/returBarangService.ts`, `.agents/skills/wms-table-card-split-views/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Audit Tampilan & Ukuran Modal `Pengaturan Email, Spreadsheet & Pusat Resolusi` (+ Seluruh Modal Retur)**:
+  - Mengatasi bug terpotong di atas/bawah viewport pada modal Pengaturan (`isSettingsModalOpen`) dan seluruh modal aksi (SJ DealPOS, Invoice Return, Resi, Biaya/Bukti, Batal, Detail) dengan pola `max-w-2xl max-h-[90vh] flex flex-col overflow-hidden` (header & footer fixed + isi modal `overflow-y-auto` tersusun rapi dalam 5 seksi).
+  - Menyeragamkan aksen CTA primer & tab ke palet indigo/slate `Pesanan Saya`, serta menghilangkan tombol duplikat `Pengaturan Email` & `Refresh` pada bar atas saat berada di sub-tab Rekap.
+- **Klarifikasi Penyimpanan Cloud + Link Google Spreadsheet Opsional & Export CSV (`returBarangService.ts` & `ReturBarangTab.tsx`)**:
+  - Menampilkan kotak penjelasan transparan di modal Pengaturan bahwa tiket Retur Barang disimpan langsung di database cloud WMS (`public.retur_barang` Supabase + cache IndexedDB), lampiran foto ke Google Drive, dan Google Apps Script khusus untuk pengiriman email Gmail `MailApp`.
+  - Menambahkan field **`spreadsheet_url`** (`Link Google Spreadsheet Rekap / Referensi`) di pengaturan Pusat Resolusi (`wms_system_docs`) dengan tombol uji **`Buka`**, tombol pintas **`Buka Sheet`** di toolbar utama bila tautan diisi, serta menu **`Export Data CSV`** di utilitas (`⋯`) `ResponsiveMenuPopover`.
+- **Desain Ulang Tab & Tabel/Kartu Retur Barang Seragam `Pesanan Saya` (`PusatResolusiView.tsx` & `ReturOrderViews.tsx`)**:
+  - Meng-upgrade tab modul `PusatResolusiView.tsx` menjadi **`MobileExpandingTabs`** (`variant="pill"`, keep-alive) dan melepas `overflow-auto` bersarang agar `<StickyTableScrollContainer>` menempel mulus hanya pada header `<thead>`.
+  - Menghadirkan **`ReturOrderViews.tsx`** + **`ReturActionSheetModal`**: Toolbar seragam (`RekapToolbar`-style dengan 5 stage pill `Baru`/`Diproses`/`Selesai`/`Dibatalkan`/`Semua`, Filter 4 dimensi, & Batch Action bar), Toggle 2-Mode **`Tabel | Kartu`**, Tabel Desktop proporsional **12-kolom `lg:table-fixed`** per-item `rowSpan` (`StickyTableScrollContainer`), Daftar Compact Mobile (`md:hidden`) bebas scroll horizontal, tampilan Kartu single-elevation, serta `Sumber & Rak` 0-egress (`getMemoryStokFisikCache()`).
+
+---
+
 ## v2.50.9 — 2 Desember 2026
 **Modul**: Produksi — Audit Hitung Ulang (Perbaikan False-Positive Batch Susulan + Fallback Varian Cloud + Pemulihan Auto-Gabung) (`src/components/penerimaan/AuditHitungUlangTab.tsx`, `src/components/penerimaan/MultiBatchAuditScannerModal.tsx`, `src/services/settings.ts`, `.agents/skills/wms-data-evaluation-double-check/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
 - **Perbaikan False-Positive `Batch Susulan` & Sinkronisasi Filter `Belum`/`Klop` (`AuditHitungUlangTab.tsx` & `MultiBatchAuditScannerModal.tsx`)**:
