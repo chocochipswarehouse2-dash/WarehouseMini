@@ -15,19 +15,32 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.50.8",
-  "versionCode": 708,
+  "version": "v2.50.9",
+  "versionCode": 709,
   "buildDate": "2 Desember 2026",
-  "buildHash": "wms-261202-v708-0551",
-  "releaseTitle": "WMS v2.50.8 — Akurasi Hitungan JNE Rekap & Anti-Reload Tab Pesanan Saya",
+  "buildHash": "wms-261202-v709-0743",
+  "releaseTitle": "WMS v2.50.9 — Akurasi Batch Susulan & Pemulihan Audit Hitung Ulang",
   "releaseNotes": [
-    "Memperbaiki bug penghitungan ganda Perlu Isi Deskripsi dan persentase 100% palsu di Rekap Tagihan JNE (JNEmember & JNECorporated)",
-    "Menerapkan Lazy Visited-Tab Keep-Alive di PesananSayaView serta menjeda countdown timer tab tersembunyi agar pindah antar tab kanal tidak memuat ulang data dan stok."
+    "Perbaikan false-positive Batch Susulan 97 kode di Audit Hitung Ulang karena tabel penerimaan_produksi tidak memiliki kolom recount_qty.",
+    "Membaca varian hasil audit cloud (recount_audit_results) & menyelaraskan filter Belum/Selisih/Klop dengan qty_nota.",
+    "Menambahkan detektor & pemulihan aman 1-klik (Pulihkan N) untuk 39 kode yang sempat tertimpa Auto-Gabung."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.50.8",
+    "versionCode": 708,
+    "buildDate": "2 Desember 2026",
+    "buildHash": "wms-261202-v708-0551",
+    "releaseTitle": "WMS v2.50.8 — Akurasi Hitungan JNE Rekap & Anti-Reload Tab Pesanan Saya",
+    "releaseNotes": [
+      "Memperbaiki bug penghitungan ganda Perlu Isi Deskripsi dan persentase 100% palsu di Rekap Tagihan JNE (JNEmember & JNECorporated)",
+      "Menerapkan Lazy Visited-Tab Keep-Alive di PesananSayaView serta menjeda countdown timer tab tersembunyi agar pindah antar tab kanal tidak memuat ulang data dan stok."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.50.7",
     "versionCode": 707,
@@ -102,17 +115,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.50.1 — HR Payroll: Potongan Tidak Masuk Kerja Prorate Tetap 26 Hari",
     "releaseNotes": [
       "Rumus potongan tidak hadir & cuti/izin/sakit unpaid kini memakai pembagi tetap 26 hari (Jumlah Hari Tidak Masuk / 26 x Gaji Pokok), termasuk pembaruan label Slip Gaji, ekspor Excel, dan Asisten AI."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.50.0",
-    "versionCode": 700,
-    "buildDate": "1 Desember 2026",
-    "buildHash": "wms-261201-v700-2211",
-    "releaseTitle": "WMS v2.50.0 — Filter & Export Lokasi Spesifik + Denah Blueprint 2D Auto-Sync 3D",
-    "releaseNotes": [
-      "Filter rentang & multi-blok (A001-005, B, C, B & C) 0-egress dengan CSV Per Rak + Denah Blueprint 2D interaktif (Rak, Walkway, Meja QC, Packing, Dinding, Pintu, Tangga, Minimap, Mobile Sheet) yang otomatis sinkron ke Visual 3D dengan Watermark Gate ~150B."
     ],
     "minSupportedVersion": "v2.0.0"
   }

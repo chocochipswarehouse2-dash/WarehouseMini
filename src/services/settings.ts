@@ -800,3 +800,48 @@ export async function saveRecountAuditRecord(record: {
 
   return true;
 }
+
+/**
+ * Simpan map recount_audit_results secara batch (1x request Cloud) untuk operasi pemulihan / multi-kode.
+ */
+export async function saveRecountAuditMapBatch(
+  updatedMap: Record<string, any>,
+  updatedBy = 'WMS Auditor'
+): Promise<boolean> {
+  const cleanMap = mergeRecountAuditMaps(updatedMap, {});
+  memoryRecountAuditCache = cleanMap;
+  memoryRecountAuditLastFetch = Date.now();
+  try {
+    localStorage.setItem('wms_recount_audit_map', JSON.stringify(cleanMap));
+    if (cachedSettings) cachedSettings.recount_audit_map = cleanMap;
+  } catch {}
+
+  const savedDocAt = new Date().toISOString();
+  try {
+    await supabaseFetch(
+      'wms_system_docs',
+      'POST',
+      [
+        {
+          section_id: 'recount_audit_results',
+          content: JSON.stringify(cleanMap),
+          updated_by: updatedBy,
+          updated_at: savedDocAt,
+        },
+      ],
+      'on_conflict=section_id',
+      true
+    );
+    try { localStorage.setItem(LS_RECOUNT_DOC_UPDATED_AT_KEY, savedDocAt); } catch {}
+  } catch (errDoc) {
+    console.warn('Gagal batch sync recount ke wms_system_docs:', errDoc);
+  }
+
+  await saveWmsSettings({ recount_audit_map: cleanMap });
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('wms_recount_audit_updated', { detail: { auditMap: cleanMap } }));
+  }
+
+  return true;
+}

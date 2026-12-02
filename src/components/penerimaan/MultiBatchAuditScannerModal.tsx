@@ -46,19 +46,44 @@ interface VariantBreakdown {
   mergedTarget: number;
 }
 
+const normScannerVarPart = (val?: string | null, fallback = '-'): string => {
+  const clean = String(val ?? '')
+    .replace(/[\u200B-\u200D\uFEFF\u00A0\r\n\t]/g, '')
+    .trim()
+    .toUpperCase();
+  return clean || fallback;
+};
+
+const getScannerVarKeys = (warna?: string | null, size?: string | null): string[] => {
+  const w = normScannerVarPart(warna, '-');
+  const s = normScannerVarPart(size, '-');
+  const keys = [`${w}___${s}`];
+  if (s === '-' || s === 'DEFAULT' || s === 'ALL SIZE') {
+    keys.push(`${w}___-`, `${w}___DEFAULT`, `${w}___ALL SIZE`);
+  }
+  return Array.from(new Set(keys));
+};
+
 function buildVariantBreakdown(
   group: CodeAuditGroup,
   auditRec: any
 ): VariantBreakdown[] {
-  const auditVarAsliMap = new Map<string, number>();
+  const auditVarMap = new Map<string, { qtyAsli: number | null; qtyFisik: number | null }>();
   if (Array.isArray(auditRec?.variants)) {
     auditRec.variants.forEach((av: any) => {
-      const avKey = `${av.warna || '-'}_${av.size || '-'}`;
-      if (av.qty_asli !== undefined && av.qty_asli !== null) {
-        auditVarAsliMap.set(avKey, Number(av.qty_asli) || 0);
-      }
+      const info = {
+        qtyAsli: av.qty_asli !== undefined && av.qty_asli !== null ? Number(av.qty_asli) || 0 : null,
+        qtyFisik: av.qty_fisik !== undefined && av.qty_fisik !== null ? Number(av.qty_fisik) || 0 : null,
+      };
+      getScannerVarKeys(av.warna, av.size).forEach((k) => {
+        if (!auditVarMap.has(k)) auditVarMap.set(k, info);
+      });
     });
   }
+
+  const hasAnyRowLevelRecount = group.items.some(
+    (it: PenerimaanProduksiItem) => it.recount_qty !== undefined && it.recount_qty !== null
+  );
 
   const map = new Map<
     string,
@@ -68,7 +93,7 @@ function buildVariantBreakdown(
   group.items.forEach((it: PenerimaanProduksiItem) => {
     const w = it.warna || '-';
     const s = it.size || '-';
-    const key = `${w}_${s}`;
+    const key = `${normScannerVarPart(w, '-')}___${normScannerVarPart(s, '-')}`;
     const q = Number(it.qty) || 0;
     const hasRecount = it.recount_qty !== undefined && it.recount_qty !== null;
 
@@ -85,17 +110,37 @@ function buildVariantBreakdown(
     entry.qtyAsli += q;
     if (hasRecount) {
       entry.auditedFisik = Number(it.recount_qty);
-    } else if (q > 0) {
+    } else if (hasAnyRowLevelRecount && q > 0) {
       entry.unauditedQty += q;
     }
   });
 
-  if (group.has_pending_batch) {
-    map.forEach((entry, key) => {
-      if (entry.unauditedQty === 0 && auditVarAsliMap.has(key)) {
-        const prevAsli = auditVarAsliMap.get(key)!;
-        if (entry.qtyAsli > prevAsli) {
-          entry.unauditedQty = entry.qtyAsli - prevAsli;
+  if (!hasAnyRowLevelRecount) {
+    map.forEach((entry) => {
+      const matched = getScannerVarKeys(entry.warna, entry.size)
+        .map((k) => auditVarMap.get(k))
+        .find(Boolean);
+      if (entry.auditedFisik === null && matched && matched.qtyFisik !== null) {
+        entry.auditedFisik = matched.qtyFisik;
+      }
+      if (group.has_pending_batch) {
+        if (matched && matched.qtyAsli !== null) {
+          if (entry.qtyAsli > matched.qtyAsli) {
+            entry.unauditedQty = entry.qtyAsli - matched.qtyAsli;
+          }
+        } else if (auditVarMap.size > 0 && entry.qtyAsli > 0) {
+          entry.unauditedQty = entry.qtyAsli;
+        }
+      }
+    });
+  } else if (group.has_pending_batch) {
+    map.forEach((entry) => {
+      if (entry.unauditedQty === 0) {
+        const matched = getScannerVarKeys(entry.warna, entry.size)
+          .map((k) => auditVarMap.get(k))
+          .find(Boolean);
+        if (matched && matched.qtyAsli !== null && entry.qtyAsli > matched.qtyAsli) {
+          entry.unauditedQty = entry.qtyAsli - matched.qtyAsli;
         }
       }
     });

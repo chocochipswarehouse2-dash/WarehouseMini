@@ -1,12 +1,13 @@
 {
-  "version": "v2.50.8",
-  "versionCode": 708,
+  "version": "v2.50.9",
+  "versionCode": 709,
   "buildDate": "2 Desember 2026",
-  "buildHash": "wms-261202-v708-0551",
-  "releaseTitle": "WMS v2.50.8 — Akurasi Hitungan JNE Rekap & Anti-Reload Tab Pesanan Saya",
+  "buildHash": "wms-261202-v709-0743",
+  "releaseTitle": "WMS v2.50.9 — Akurasi Batch Susulan & Pemulihan Audit Hitung Ulang",
   "releaseNotes": [
-    "Memperbaiki bug penghitungan ganda Perlu Isi Deskripsi dan persentase 100% palsu di Rekap Tagihan JNE (JNEmember & JNECorporated)",
-    "Menerapkan Lazy Visited-Tab Keep-Alive di PesananSayaView serta menjeda countdown timer tab tersembunyi agar pindah antar tab kanal tidak memuat ulang data dan stok."
+    "Perbaikan false-positive Batch Susulan 97 kode di Audit Hitung Ulang karena tabel penerimaan_produksi tidak memiliki kolom recount_qty.",
+    "Membaca varian hasil audit cloud (recount_audit_results) & menyelaraskan filter Belum/Selisih/Klop dengan qty_nota.",
+    "Menambahkan detektor & pemulihan aman 1-klik (Pulihkan N) untuk 39 kode yang sempat tertimpa Auto-Gabung."
   ],
   "minSupportedVersion": "v2.0.0"
 }

@@ -21,6 +21,7 @@ Sebelum menyelesaikan evaluasi atau modifikasi kalkulasi data, periksa 5 titik b
 1. **Konflik Antar Sumber Kebenaran (Cross-Table Conflict):**
    - HR: Apakah tanggal `perijinan_cuti` berstatus `Disetujui` tertimpa baris `presensi` `Hadir` (terutama input manual bulat `08:00:00–17:00:00`) atau `roster_shift`?
    - Gudang: Apakah `picking_list` cocok dengan `log_produk` (`#OUT [invoice_picking]`) dan `stok_real_fisik`?
+   - Produksi (`AuditHitungUlangTab` `v2.50.9`): Tabel `penerimaan_produksi` Supabase tidak memiliki kolom `recount_*`; seluruh hasil hitung ulang tersimpan di `wms_system_docs` (`recount_audit_results`) + `wms_settings.recount_audit_map`. Dilarang menganggap baris `it.recount_qty === undefined` sebagai belum diaudit tanpa mencocokkan `auditRec.total_asli` dan `auditRec.variants` (dengan normalisasi `ALL SIZE`/`DEFAULT`/`-`), dan periksa rantai `history` sebelum menawarkan pemulihan Auto-Gabung (abaikan kode yang sudah diaudit ulang manual setelahnya seperti `8783`).
 2. **Duplikat & Inkonsistensi Nominal/Kuantitas:**
    - Cek record duplikat pada `(nik, tanggal, jam_mulai, jam_selesai)` di `lembur`, atau `total_lembur !== durasi_jam × rate_lembur`.
    - Cek duplikat `invoice_picking`, `no_pesanan`, atau `no_resi`.

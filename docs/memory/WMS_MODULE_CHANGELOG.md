@@ -4,6 +4,17 @@
 
 ---
 
+## v2.50.9 — 2 Desember 2026
+**Modul**: Produksi — Audit Hitung Ulang (Perbaikan False-Positive Batch Susulan + Fallback Varian Cloud + Pemulihan Auto-Gabung) (`src/components/penerimaan/AuditHitungUlangTab.tsx`, `src/components/penerimaan/MultiBatchAuditScannerModal.tsx`, `src/services/settings.ts`, `.agents/skills/wms-data-evaluation-double-check/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Perbaikan False-Positive `Batch Susulan` & Sinkronisasi Filter `Belum`/`Klop` (`AuditHitungUlangTab.tsx` & `MultiBatchAuditScannerModal.tsx`)**:
+  - Mengatasi akar masalah skema di mana tabel `penerimaan_produksi` Supabase tidak memiliki kolom `recount_qty`, sehingga sebelumnya seluruh 97 kode yang sudah dihitung ulang (`+37.393 pcs`) dianggap baris belum diaudit (`has_pending_batch = true`) dan ikut tampil di tab **Belum (8)** sementara tab **Klop (97)** kosong.
+  - Kini deteksi batch susulan, Workspace (`activeVariants`), `MultiBatchAuditScannerModal`, dan `handleBulkAutoMergePendingGroups` membaca `auditRec.total_asli` serta `auditRec.variants` (dengan normalisasi `ALL SIZE`/`DEFAULT`/`-`) sebagai sumber kebenaran ketika `recount_qty` tingkat baris tidak tersedia, sekaligus menyelaraskan `has_diff` & metrik KPI dengan target `qty_nota`.
+  - Menggunakan `mergeRecountAuditMaps` berbasis timestamp saat sinkronisasi antrean cloud agar hasil hitung yang lebih baru tidak pernah tertimpa urutan key, serta membersihkan catatan sistem `Auto-gabung batch susulan...` saat membuka Workspace agar audit manual lanjutan tidak ikut terlabeli otomatis.
+- **Detektor & Pemulihan Aman 1-Klik Hasil Audit yang Sempat Tertimpa Auto-Gabung (`saveRecountAuditMapBatch`)**:
+  - Menanamkan detektor **0-egress** `falseAutoMergeWarnings` + banner **"Pulihkan (N)"** (lengkap dengan rincian per kode & konfirmasi admin sebelum menulis ke Supabase) untuk mengembalikan hasil hitung ulang asli dari `history` bagi **39 kode** yang sebelumnya sempat tertimpa angka `Auto-Gabung` (`35` kode qty tetap seperti `D1058`, `TAYLOR PANTS`, `5656`, `63496`, `MERLIN TOP` + `4` kode qty bertambah `63507`, `D1050`, `37945-5`, `77302-5`), sambil mengecualikan kode yang sudah diaudit ulang manual setelahnya (`8783`).
+
+---
+
 ## v2.50.8 — 2 Desember 2026
 **Modul**: Rekap Tagihan JNE (Perbaikan Hitungan `Perlu Isi Deskripsi`) & Pesanan Saya (Lazy Visited-Tab Keep-Alive Anti-Reload) (`src/components/JneRekapView.tsx`, `src/components/PesananSaya/PesananSayaView.tsx`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/WebsiteTab.tsx`, `src/components/PesananSaya/WooCommerceTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `.agents/skills/wms-jne-rekap-guardrails/SKILL.md`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
 - **Perbaikan Double-Counting `Perlu Isi Deskripsi` & Persentase `Deskripsi Lengkap` di Rekap Tagihan JNE (`JneRekapView.tsx`)**:

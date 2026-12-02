@@ -57,7 +57,7 @@ import {
   supabaseFetch,
   getCachedProduksiQtyNotaMapSync,
 } from '../../services/supabase';
-import { saveWmsSettings } from '../../services/settings';
+import { saveWmsSettings, saveRecountAuditMapBatch, mergeRecountAuditMaps } from '../../services/settings';
 import {
   pushMasterRecountDeltaToGoogleSheet,
   pushPenerimaanProduksiToGoogleSheet,
@@ -132,6 +132,24 @@ export interface QueueItemMetadata {
 }
 
 const LOCAL_STORAGE_RECOUNT_QUEUE = 'wms_recount_selected_queue';
+
+const normAuditVarPart = (val?: string | null, fallback = '-'): string => {
+  const clean = String(val ?? '')
+    .replace(/[\u200B-\u200D\uFEFF\u00A0\r\n\t]/g, '')
+    .trim()
+    .toUpperCase();
+  return clean || fallback;
+};
+
+const buildVariantLookupKeys = (warna?: string | null, size?: string | null): string[] => {
+  const w = normAuditVarPart(warna, '-');
+  const s = normAuditVarPart(size, '-');
+  const keys = [`${w}___${s}`];
+  if (s === '-' || s === 'DEFAULT' || s === 'ALL SIZE') {
+    keys.push(`${w}___-`, `${w}___DEFAULT`, `${w}___ALL SIZE`);
+  }
+  return Array.from(new Set(keys));
+};
 
 // Helper to load map of queued items
 const loadStoredQueueMap = (): Record<string, QueueItemMetadata> => {
@@ -242,12 +260,11 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
           else rec.status = 'LEBIH';
         });
 
-        // 2. Gabungkan cloud + local + extracted
-        const mergedAuditMap = {
-          ...cloudAuditMap,
-          ...localAuditMap,
-          ...extractedFromItems,
-        };
+        // 2. Gabungkan cloud + local + extracted berdasarkan timestamp terbaru
+        const mergedAuditMap = mergeRecountAuditMaps(
+          mergeRecountAuditMaps(cloudAuditMap, localAuditMap),
+          extractedFromItems
+        );
 
         // 3. Jika ada item lokal/ekstrak yang belum ada di cloudAuditMap, segera upload ke Cloud!
         const missingInCloud = Object.keys(mergedAuditMap).filter((k) => !cloudAuditMap[k]);
@@ -502,6 +519,8 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
   const [isBatchSyncing, setIsBatchSyncing] = useState<boolean>(false);
   const [batchSyncProgress, setBatchSyncProgress] = useState<{ current: number; total: number; activeCode: string } | null>(null);
   const [isMultiBatchScannerOpen, setIsMultiBatchScannerOpen] = useState<boolean>(false);
+  const [isRestoringFalseAutoMerge, setIsRestoringFalseAutoMerge] = useState<boolean>(false);
+  const [showFalseAutoMergeDetails, setShowFalseAutoMergeDetails] = useState<boolean>(false);
 
   // Print ref for direct isolated printing
   const printContainerRef = useRef<HTMLDivElement | null>(null);
@@ -581,10 +600,25 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
 
       const varMap = new Map<string, { asli: number; fisik: number | null; selisih: number | null }>();
       const auditedDateSet = new Set<string>();
-      const unauditedDateSet = new Set<string>();
-      let unauditedQty = 0;
+      const rowUnauditedDateSet = new Set<string>();
+      let hasAnyRowLevelRecount = false;
+      let rowLevelUnauditedQty = 0;
 
       const auditRec = recountAuditMap[code];
+      const auditVarMap = new Map<string, { qtyAsli: number | null; qtyFisik: number | null; selisih: number | null }>();
+      if (Array.isArray(auditRec?.variants)) {
+        auditRec.variants.forEach((v: any) => {
+          const info = {
+            qtyAsli: v.qty_asli !== undefined && v.qty_asli !== null ? Number(v.qty_asli) || 0 : null,
+            qtyFisik: v.qty_fisik !== undefined && v.qty_fisik !== null ? Number(v.qty_fisik) || 0 : null,
+            selisih: v.selisih !== undefined && v.selisih !== null ? Number(v.selisih) || 0 : null,
+          };
+          buildVariantLookupKeys(v.warna, v.size).forEach((k) => {
+            if (!auditVarMap.has(k)) auditVarMap.set(k, info);
+          });
+        });
+      }
+
       if (Array.isArray(auditRec?.audited_dates)) {
         auditRec.audited_dates.forEach((d: string) => {
           if (d) auditedDateSet.add(String(d).slice(0, 10));
@@ -592,7 +626,7 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
       }
 
       grp.items.forEach((it) => {
-        const vKey = `${it.warna || ''}_${it.size || ''}`;
+        const vKey = `${normAuditVarPart(it.warna, '-')}___${normAuditVarPart(it.size, '-')}`;
         const qtyAsli = Number(it.qty) || 0;
         const itemDate = it.tanggal_penerimaan ? String(it.tanggal_penerimaan).slice(0, 10) : '';
         totalAsli += qtyAsli;
@@ -603,6 +637,7 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
         varMap.get(vKey)!.asli += qtyAsli;
 
         if (it.recount_qty !== undefined && it.recount_qty !== null) {
+          hasAnyRowLevelRecount = true;
           isCounted = true;
           varMap.get(vKey)!.fisik = Number(it.recount_qty);
           if (itemDate) auditedDateSet.add(itemDate);
@@ -611,8 +646,8 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
           if (it.recount_round && (!lastRound || it.recount_round > lastRound)) lastRound = it.recount_round;
           if (it.recount_notes) lastNotes = it.recount_notes;
         } else if (qtyAsli > 0) {
-          unauditedQty += qtyAsli;
-          if (itemDate) unauditedDateSet.add(itemDate);
+          rowLevelUnauditedQty += qtyAsli;
+          if (itemDate) rowUnauditedDateSet.add(itemDate);
         }
       });
 
@@ -629,7 +664,7 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
 
         if (Array.isArray(auditRec.variants)) {
           auditRec.variants.forEach((v: any) => {
-            const vKey = `${v.warna || ''}_${v.size || ''}`;
+            const vKey = `${normAuditVarPart(v.warna, '-')}___${normAuditVarPart(v.size, '-')}`;
             if (varMap.has(vKey)) {
               varMap.get(vKey)!.fisik = Number(v.qty_fisik) || 0;
               varMap.get(vKey)!.selisih = Number(v.selisih) || 0;
@@ -653,23 +688,86 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
         if (totalSelisih !== 0) hasDiff = true;
       }
 
+      const sortedDates = Array.from(grp.distinct_dates).filter(Boolean).sort();
       const auditRecAsli =
         auditRec && auditRec.total_asli !== undefined && auditRec.total_asli !== null
           ? Number(auditRec.total_asli)
           : null;
-      const hasPendingBatch =
-        isCounted &&
-        (unauditedQty > 0 || (auditRecAsli !== null && auditRecAsli > 0 && auditRecAsli < totalAsli));
-      const pendingBatchQty = hasPendingBatch
-        ? unauditedQty > 0
-          ? unauditedQty
-          : auditRecAsli !== null
-          ? Math.max(0, totalAsli - auditRecAsli)
-          : 0
-        : 0;
-      const pendingBatchDates = Array.from(unauditedDateSet)
-        .filter((d) => !auditedDateSet.has(d) || unauditedQty > 0)
-        .sort();
+
+      // Deteksi Batch Kedatangan Susulan yang Akurat:
+      // Tabel penerimaan_produksi di Supabase tidak menyimpan kolom recount_qty,
+      // sehingga baris dengan it.recount_qty === undefined BUKAN berarti belum diaudit bila auditRec sudah mencakup semua qty & varian!
+      let hasPendingBatch = false;
+      let pendingBatchQty = 0;
+      let pendingBatchDates: string[] = [];
+
+      if (isCounted) {
+        const totalGrowth =
+          auditRecAsli !== null && auditRecAsli > 0 && totalAsli > auditRecAsli
+            ? totalAsli - auditRecAsli
+            : 0;
+
+        let variantGrowth = 0;
+        if (!hasAnyRowLevelRecount && auditVarMap.size > 0) {
+          varMap.forEach((val, vKey) => {
+            const [wPart, sPart] = vKey.split('___');
+            const matched = buildVariantLookupKeys(wPart, sPart)
+              .map((k) => auditVarMap.get(k))
+              .find(Boolean);
+            if (matched && matched.qtyAsli !== null) {
+              if (val.asli > matched.qtyAsli) {
+                variantGrowth += val.asli - matched.qtyAsli;
+              }
+            } else if (val.asli > 0) {
+              variantGrowth += val.asli;
+            }
+          });
+        }
+
+        if (hasAnyRowLevelRecount) {
+          if (rowLevelUnauditedQty > 0) {
+            hasPendingBatch = true;
+            pendingBatchQty = rowLevelUnauditedQty;
+            pendingBatchDates = Array.from(rowUnauditedDateSet)
+              .filter((d) => !auditedDateSet.has(d) || rowLevelUnauditedQty > 0)
+              .sort();
+          } else if (totalGrowth > 0) {
+            hasPendingBatch = true;
+            pendingBatchQty = totalGrowth;
+          }
+        } else {
+          // Mode Supabase standar (seluruh data audit bersumber dari recountAuditMap):
+          const effectiveGrowth =
+            totalGrowth > 0
+              ? Math.max(totalGrowth, variantGrowth)
+              : auditRecAsli !== null && totalAsli === auditRecAsli && variantGrowth === 0
+              ? 0
+              : auditRecAsli !== null && totalAsli < auditRecAsli
+              ? 0
+              : variantGrowth;
+
+          if (effectiveGrowth > 0) {
+            hasPendingBatch = true;
+            pendingBatchQty = effectiveGrowth;
+          }
+        }
+
+        if (hasPendingBatch && pendingBatchDates.length === 0) {
+          const newDates = sortedDates.filter((d) => !auditedDateSet.has(d));
+          if (newDates.length > 0) {
+            pendingBatchDates = newDates;
+          } else {
+            const lastAuditIso = lastAuditDate ? String(lastAuditDate).slice(0, 10) : '';
+            const afterDates = lastAuditIso ? sortedDates.filter((d) => d > lastAuditIso) : [];
+            pendingBatchDates =
+              afterDates.length > 0
+                ? afterDates
+                : sortedDates.length > 0
+                ? [sortedDates[sortedDates.length - 1]]
+                : [];
+          }
+        }
+      }
 
       let statusAudit: 'BELUM' | 'SUSULAN' | 'MATCH' | 'KURANG' | 'LEBIH' = 'BELUM';
       if (hasPendingBatch) {
@@ -707,8 +805,8 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
         else if (effectiveSelisih < 0) statusAudit = 'KURANG';
         else statusAudit = 'LEBIH';
       }
+      hasDiff = Boolean(isCounted && !hasPendingBatch && effectiveSelisih !== null && effectiveSelisih !== 0);
 
-      const sortedDates = Array.from(grp.distinct_dates).filter(Boolean).sort();
       const earliestDate = sortedDates[0] || (grp.items[0]?.tanggal_penerimaan ? String(grp.items[0].tanggal_penerimaan).slice(0, 10) : (grp.items[0]?.created_at ? String(grp.items[0].created_at).slice(0, 10) : ''));
       const latestDate = sortedDates[sortedDates.length - 1] || earliestDate;
 
@@ -774,7 +872,7 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
     let match = 0;
 
     codeGroups.forEach((g) => {
-      if (!g.is_counted) uncounted++;
+      if (!g.is_counted || g.has_pending_batch) uncounted++;
       else if (g.has_diff) diff++;
       else match++;
     });
@@ -874,15 +972,23 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
     if (!activeGroup) return [];
 
     const auditRec = recountAuditMap[activeGroup.kode_produksi];
-    const auditVarAsliMap = new Map<string, number>();
+    const auditVarMap = new Map<string, { qtyAsli: number | null; qtyFisik: number | null; note: string }>();
     if (Array.isArray(auditRec?.variants)) {
       auditRec.variants.forEach((av: any) => {
-        const avKey = `${av.warna || '-'}_${av.size || '-'}`;
-        if (av.qty_asli !== undefined && av.qty_asli !== null) {
-          auditVarAsliMap.set(avKey, Number(av.qty_asli) || 0);
-        }
+        const info = {
+          qtyAsli: av.qty_asli !== undefined && av.qty_asli !== null ? Number(av.qty_asli) || 0 : null,
+          qtyFisik: av.qty_fisik !== undefined && av.qty_fisik !== null ? Number(av.qty_fisik) || 0 : null,
+          note: String(av.note || av.catatan || ''),
+        };
+        buildVariantLookupKeys(av.warna, av.size).forEach((k) => {
+          if (!auditVarMap.has(k)) auditVarMap.set(k, info);
+        });
       });
     }
+
+    const hasAnyRowRecount = activeGroup.items.some(
+      (it) => it.recount_qty !== undefined && it.recount_qty !== null
+    );
 
     const map = new Map<string, {
       warna: string;
@@ -897,7 +1003,7 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
     activeGroup.items.forEach((it) => {
       const w = it.warna || '-';
       const s = it.size || '-';
-      const key = `${w}_${s}`;
+      const key = `${normAuditVarPart(w, '-')}___${normAuditVarPart(s, '-')}`;
       const q = Number(it.qty) || 0;
       const hasRecount = it.recount_qty !== undefined && it.recount_qty !== null;
 
@@ -908,8 +1014,8 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
           qty_asli: 0,
           existing_fisik: hasRecount ? Number(it.recount_qty) : null,
           unaudited_qty: 0,
-          existing_round: it.recount_round,
-          existing_note: it.recount_notes,
+          existing_round: it.recount_round ?? auditRec?.round,
+          existing_note: it.recount_notes || '',
         });
       }
 
@@ -917,18 +1023,43 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
       entry.qty_asli += q;
       if (hasRecount) {
         entry.existing_fisik = Number(it.recount_qty);
-      } else if (q > 0) {
+      } else if (hasAnyRowRecount && q > 0) {
         entry.unaudited_qty += q;
+      }
+      if (!entry.existing_note && it.recount_notes) {
+        entry.existing_note = it.recount_notes;
       }
     });
 
-    // Fallback untuk data lama: jika semua baris sudah punya recount_qty namun auditRec mencatat qty_asli lebih kecil
-    if (activeGroup.has_pending_batch) {
-      map.forEach((entry, key) => {
-        if (entry.unaudited_qty === 0 && auditVarAsliMap.has(key)) {
-          const prevAsli = auditVarAsliMap.get(key)!;
-          if (entry.qty_asli > prevAsli) {
-            entry.unaudited_qty = entry.qty_asli - prevAsli;
+    if (!hasAnyRowRecount) {
+      map.forEach((entry) => {
+        const matched = buildVariantLookupKeys(entry.warna, entry.size)
+          .map((k) => auditVarMap.get(k))
+          .find(Boolean);
+        if (entry.existing_fisik === null && matched && matched.qtyFisik !== null) {
+          entry.existing_fisik = matched.qtyFisik;
+        }
+        if (!entry.existing_note && matched?.note) {
+          entry.existing_note = matched.note;
+        }
+        if (activeGroup.has_pending_batch) {
+          if (matched && matched.qtyAsli !== null) {
+            if (entry.qty_asli > matched.qtyAsli) {
+              entry.unaudited_qty = entry.qty_asli - matched.qtyAsli;
+            }
+          } else if (auditVarMap.size > 0 && entry.qty_asli > 0) {
+            entry.unaudited_qty = entry.qty_asli;
+          }
+        }
+      });
+    } else if (activeGroup.has_pending_batch) {
+      map.forEach((entry) => {
+        if (entry.unaudited_qty === 0) {
+          const matched = buildVariantLookupKeys(entry.warna, entry.size)
+            .map((k) => auditVarMap.get(k))
+            .find(Boolean);
+          if (matched && matched.qtyAsli !== null && entry.qty_asli > matched.qtyAsli) {
+            entry.unaudited_qty = entry.qty_asli - matched.qtyAsli;
           }
         }
       });
@@ -980,7 +1111,9 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
       });
 
       setVariantInputs(initialMap);
-      setGeneralNotes(savedDraft?.generalNotes ?? activeGroup.last_notes ?? '');
+      const rawLastNotes = String(activeGroup.last_notes || '');
+      const cleanLastNotes = rawLastNotes.startsWith('Auto-gabung batch susulan') ? '' : rawLastNotes;
+      setGeneralNotes(savedDraft?.generalNotes ?? cleanLastNotes);
       if (savedDraft?.auditorName) {
         setAuditorName(savedDraft.auditorName);
       } else if (activeGroup.last_auditor) {
@@ -1880,6 +2013,119 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
     [allCodeGroups]
   );
 
+  // Detektor 0-egress hasil audit sebelumnya yang sempat tertimpa bug Auto-Gabung (saat kolom recount_qty DB tidak tersedia)
+  const falseAutoMergeWarnings = useMemo(() => {
+    const groupByCode = new Map(allCodeGroups.map((g) => [g.kode_produksi, g]));
+    const warnings: Array<{
+      code: string;
+      prevRound: number;
+      prevFisik: number;
+      prevSelisih: number;
+      prevStatus: string;
+      prevAsli: number;
+      curRound: number;
+      curFisik: number;
+      curStatus: string;
+      curAsli: number;
+      restoredRecord: any;
+    }> = [];
+
+    Object.entries(recountAuditMap).forEach(([rawKey, rec]) => {
+      if (!rec || typeof rec !== 'object') return;
+      const cat = String(rec.catatan || '');
+      if (!cat.startsWith('Auto-gabung batch susulan')) return;
+      if (!Array.isArray(rec.history) || rec.history.length === 0) return;
+
+      const prev = rec.history[rec.history.length - 1];
+      if (!prev || prev.total_fisik === undefined || prev.total_fisik === null) return;
+      if (String(prev.catatan || '').startsWith('Auto-gabung batch susulan')) return;
+      const hasAutoMergeVariantNote =
+        Array.isArray(rec.variants) &&
+        rec.variants.some((v: any) => String(v?.note || '').startsWith('Auto-gabung batch susulan'));
+      if (!hasAutoMergeVariantNote) return;
+
+      const prevFisik = Number(prev.total_fisik) || 0;
+      const curFisik = Number(rec.total_fisik) || 0;
+      const prevSel = Number(prev.total_selisih) || 0;
+      const curSel = Number(rec.total_selisih) || 0;
+      const prevSt = String(prev.status || 'MATCH');
+      const curSt = String(rec.status || 'MATCH');
+
+      if (prevFisik === curFisik && prevSel === curSel && prevSt === curSt) return;
+
+      const normCode = normalizeProductCode(rawKey || rec.kode_produksi || '');
+      const grp = groupByCode.get(normCode);
+      const prevAsli = Number(prev.total_asli) || 0;
+
+      warnings.push({
+        code: normCode,
+        prevRound: Number(prev.round || 1),
+        prevFisik,
+        prevSelisih: prevSel,
+        prevStatus: prevSt,
+        prevAsli,
+        curRound: Number(rec.round || 2),
+        curFisik,
+        curStatus: curSt,
+        curAsli: grp?.total_asli ?? (Number(rec.total_asli) || 0),
+        restoredRecord: {
+          kode_produksi: normCode,
+          tanggal_audit: prev.tanggal_audit || rec.tanggal_audit,
+          total_asli: prevAsli,
+          total_fisik: prevFisik,
+          total_selisih: prevSel,
+          status: prevSt,
+          round: Number(prev.round || 1),
+          auditor: prev.auditor || rec.auditor || 'Auditor Fisik',
+          catatan: prev.catatan || '',
+          updated_at: new Date().toISOString(),
+          audited_dates: Array.isArray(prev.audited_dates)
+            ? prev.audited_dates
+            : prevAsli === (grp?.total_asli ?? prevAsli)
+            ? rec.audited_dates || []
+            : [],
+          history: rec.history.slice(0, -1),
+          variants: Array.isArray(prev.variants) ? prev.variants : rec.variants || [],
+        },
+      });
+    });
+
+    return warnings.sort((a, b) => a.code.localeCompare(b.code));
+  }, [recountAuditMap, allCodeGroups]);
+
+  const handleRestoreFalseAutoMerge = async () => {
+    if (falseAutoMergeWarnings.length === 0 || isRestoringFalseAutoMerge) return;
+    const ok = window.confirm(
+      `Pulihkan hasil hitung ulang asli untuk ${falseAutoMergeWarnings.length} kode produksi dari riwayat sebelum Auto-Gabung?\n\n` +
+        `Angka fisik, status (KURANG / LEBIH / MATCH), dan catatan asli sebelum tertimpa akan dikembalikan persis seperti audit sebelumnya.`
+    );
+    if (!ok) return;
+
+    try {
+      setIsRestoringFalseAutoMerge(true);
+      const nextMap: Record<string, any> = { ...recountAuditMap };
+      falseAutoMergeWarnings.forEach((w) => {
+        nextMap[w.code] = {
+          ...w.restoredRecord,
+          updated_at: new Date().toISOString(),
+        };
+      });
+      const effectiveUser = session?.name || session?.username || 'Auditor Fisik';
+      await saveRecountAuditMapBatch(nextMap, `Restore ${effectiveUser}`);
+      setRecountAuditMap(nextMap);
+      setShowFalseAutoMergeDetails(false);
+      onShowToast(
+        `Berhasil memulihkan ${falseAutoMergeWarnings.length} hasil hitung ulang ke data audit asli.`,
+        'success'
+      );
+    } catch (err: any) {
+      console.error('Gagal memulihkan data audit:', err);
+      onShowToast(`Gagal memulihkan data audit: ${err?.message || err}`, 'error');
+    } finally {
+      setIsRestoringFalseAutoMerge(false);
+    }
+  };
+
   // Masukkan massal kode terdampak batch susulan ke Antrean Audit dengan petunjuk otomatis
   const handleBulkAddPendingToQueue = (groups: CodeAuditGroup[]) => {
     if (!groups || groups.length === 0) return;
@@ -1914,18 +2160,29 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
     for (let idx = 0; idx < groups.length; idx++) {
       const group = groups[idx];
       onProgress(idx + 1, groups.length, group.kode_produksi);
+      if (!group.has_pending_batch || (group.pending_batch_qty || 0) <= 0) {
+        continue;
+      }
       try {
         const nextRound = (group.last_round || 0) + 1;
         const prevRec = recountAuditMap[group.kode_produksi];
-        const auditVarAsliMap = new Map<string, number>();
+        const auditVarMap = new Map<string, { qtyAsli: number | null; qtyFisik: number | null; note: string }>();
         if (Array.isArray(prevRec?.variants)) {
           prevRec.variants.forEach((av: any) => {
-            const avKey = `${av.warna || '-'}_${av.size || '-'}`;
-            if (av.qty_asli !== undefined && av.qty_asli !== null) {
-              auditVarAsliMap.set(avKey, Number(av.qty_asli) || 0);
-            }
+            const info = {
+              qtyAsli: av.qty_asli !== undefined && av.qty_asli !== null ? Number(av.qty_asli) || 0 : null,
+              qtyFisik: av.qty_fisik !== undefined && av.qty_fisik !== null ? Number(av.qty_fisik) || 0 : null,
+              note: String(av.note || av.catatan || ''),
+            };
+            buildVariantLookupKeys(av.warna, av.size).forEach((k) => {
+              if (!auditVarMap.has(k)) auditVarMap.set(k, info);
+            });
           });
         }
+
+        const hasAnyRowLevelRecount = group.items.some(
+          (it) => it.recount_qty !== undefined && it.recount_qty !== null
+        );
 
         // Susun rincian varian + hitung target gabungan (audit lama + qty batch baru)
         const varMap = new Map<
@@ -1935,7 +2192,7 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
         group.items.forEach((it) => {
           const w = it.warna || '-';
           const s = it.size || '-';
-          const key = `${w}_${s}`;
+          const key = `${normAuditVarPart(w, '-')}___${normAuditVarPart(s, '-')}`;
           const q = Number(it.qty) || 0;
           const hasRec = it.recount_qty !== undefined && it.recount_qty !== null;
           if (!varMap.has(key)) {
@@ -1951,13 +2208,29 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
           const entry = varMap.get(key)!;
           entry.qtyAsli += q;
           if (hasRec) entry.auditedFisik = Number(it.recount_qty);
-          else if (q > 0) entry.unauditedQty += q;
+          else if (hasAnyRowLevelRecount && q > 0) entry.unauditedQty += q;
         });
 
-        varMap.forEach((entry, key) => {
-          if (entry.unauditedQty === 0 && auditVarAsliMap.has(key)) {
-            const prevAsli = auditVarAsliMap.get(key)!;
-            if (entry.qtyAsli > prevAsli) entry.unauditedQty = entry.qtyAsli - prevAsli;
+        varMap.forEach((entry) => {
+          const matched = buildVariantLookupKeys(entry.warna, entry.size)
+            .map((k) => auditVarMap.get(k))
+            .find(Boolean);
+          if (entry.auditedFisik === null && matched && matched.qtyFisik !== null) {
+            entry.auditedFisik = matched.qtyFisik;
+          }
+          if (!entry.note && matched?.note) {
+            entry.note = matched.note;
+          }
+          if (!hasAnyRowLevelRecount) {
+            if (matched && matched.qtyAsli !== null) {
+              if (entry.qtyAsli > matched.qtyAsli) {
+                entry.unauditedQty = entry.qtyAsli - matched.qtyAsli;
+              }
+            } else if (auditVarMap.size > 0 && entry.qtyAsli > 0) {
+              entry.unauditedQty = entry.qtyAsli;
+            }
+          } else if (entry.unauditedQty === 0 && matched && matched.qtyAsli !== null && entry.qtyAsli > matched.qtyAsli) {
+            entry.unauditedQty = entry.qtyAsli - matched.qtyAsli;
           }
         });
 
@@ -2019,7 +2292,7 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
 
         // 1. Update seluruh baris penerimaan_produksi pada kode ini
         const updatedItems: PenerimaanProduksiItem[] = group.items.map((it) => {
-          const key = `${it.warna || '-'}_${it.size || '-'}`;
+          const key = `${normAuditVarPart(it.warna, '-')}___${normAuditVarPart(it.size, '-')}`;
           const fisikVal = mergedByKey.get(key) ?? (Number(it.qty) || 0);
           const sel = fisikVal - (Number(it.qty) || 0);
           return {
@@ -2038,7 +2311,11 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
         await updatePenerimaanProduksiItemsInSupabase(updatedItems);
 
         // 2. Simpan Recount Audit Record (beserta audited_dates lengkap) & Log Riwayat
-        const totalSelisih = totalFisik - totalAsli;
+        const compareTarget =
+          group.qty_nota !== null && group.qty_nota !== undefined && !isNaN(Number(group.qty_nota))
+            ? Number(group.qty_nota)
+            : totalAsli;
+        const totalSelisih = totalFisik - compareTarget;
         const finalStatus = totalSelisih === 0 ? 'MATCH' : totalSelisih < 0 ? 'KURANG' : 'LEBIH';
         const prevHistory = Array.isArray(prevRec?.history) ? [...prevRec.history] : [];
         if (prevRec && prevRec.total_fisik !== undefined && Number(prevRec.round || 1) !== nextRound) {
@@ -2052,6 +2329,7 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
             auditor: prevRec.auditor,
             catatan: prevRec.catatan,
             updated_at: prevRec.updated_at,
+            audited_dates: prevRec.audited_dates,
             variants: prevRec.variants,
           });
         }
@@ -2321,6 +2599,70 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
             MODE 1: ANTRIAN AUDIT & DAFTAR PEKERJAAN
             ======================================================== */
         <div className="space-y-3">
+          {/* Safe Remediation Banner: Deteksi hasil audit sebelumnya yang tertimpa Auto-Gabung */}
+          {falseAutoMergeWarnings.length > 0 && (
+            <div className="bg-rose-50 dark:bg-rose-950/35 border border-rose-300 dark:border-rose-800 rounded-2xl px-3.5 py-2.5 space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5 sm:mt-0" />
+                  <div className="min-w-0 text-xs text-rose-950 dark:text-rose-100">
+                    <strong className="font-bold">
+                      {falseAutoMergeWarnings.length} kode sempat tertimpa angka Auto-Gabung sebelumnya
+                    </strong>{' '}
+                    <span className="text-rose-800/90 dark:text-rose-200/80">
+                      (mis.{' '}
+                      {falseAutoMergeWarnings
+                        .slice(0, 3)
+                        .map((w) => `${w.code}: ${w.prevFisik} (${w.prevStatus})`)
+                        .join(', ')}
+                      {falseAutoMergeWarnings.length > 3
+                        ? `, +${falseAutoMergeWarnings.length - 3} lainnya`
+                        : ''}
+                      ).
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowFalseAutoMergeDetails((prev) => !prev)}
+                    className="min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-100/60 transition cursor-pointer"
+                  >
+                    {showFalseAutoMergeDetails ? 'Tutup Rincian' : 'Lihat Rincian'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isRestoringFalseAutoMerge}
+                    onClick={handleRestoreFalseAutoMerge}
+                    className="min-h-[36px] px-3.5 py-1.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white transition cursor-pointer shadow-xs"
+                  >
+                    {isRestoringFalseAutoMerge
+                      ? 'Memulihkan...'
+                      : `Pulihkan (${falseAutoMergeWarnings.length})`}
+                  </button>
+                </div>
+              </div>
+              {showFalseAutoMergeDetails && (
+                <div className="border-t border-rose-200 dark:border-rose-800/80 pt-2 max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 text-[11px]">
+                  {falseAutoMergeWarnings.map((w) => (
+                    <div
+                      key={w.code}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-rose-200/70 dark:border-rose-900/60"
+                    >
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-100 truncate">
+                        #{w.code}
+                      </span>
+                      <span className="font-mono text-rose-700 dark:text-rose-300 shrink-0">
+                        Asli {w.prevFisik} ({w.prevStatus}
+                        {w.prevSelisih !== 0 ? ` ${w.prevSelisih > 0 ? '+' : ''}${w.prevSelisih}` : ''})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Live Alert Bar: Batch Kedatangan Susulan Terdeteksi */}
           {pendingBatchGroups.length > 0 && (
             <div className="bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-800 rounded-2xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
