@@ -509,8 +509,7 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
     for (const r of records) {
       const cat = classifyJneDeskripsi(r.deskripsi);
       counts[cat] = (counts[cat] || 0) + 1;
-      if (cat === 'EMPTY') counts.EMPTY++;
-      else counts.FILLED++;
+      if (cat !== 'EMPTY') counts.FILLED++;
     }
     return counts;
   }, [records]);
@@ -1478,7 +1477,11 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
             {categoryCounts.FILLED.toLocaleString('id-ID')}
           </div>
           <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-            {records.length > 0 ? Math.round((categoryCounts.FILLED / records.length) * 100) : 0}%
+            {records.length > 0
+              ? categoryCounts.EMPTY > 0
+                ? `${Math.min(99, Math.floor((categoryCounts.FILLED / records.length) * 100))}%`
+                : '100%'
+              : '0%'}{' '}
             sudah terisi
           </div>
         </button>

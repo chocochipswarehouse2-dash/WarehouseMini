@@ -93,6 +93,7 @@ export interface OnlineMarketplaceTabProps {
   session?: UserSession | null;
   productCatalog?: ProductItem[];
   onShowToast: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
+  isTabActive?: boolean;
 }
 
 const MARKETPLACE_META: Record<
@@ -418,6 +419,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   session,
   productCatalog = [],
   onShowToast,
+  isTabActive = true,
 }) => {
   const meta = MARKETPLACE_META[marketplace];
   const actorName = session?.name || session?.username || 'Admin';
@@ -536,9 +538,11 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   const showLokasiCol = !isPostWarehouseTab;
 
   useEffect(() => {
+    if (!isTabActive) return;
+    setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), isArchiveTab ? 30000 : 1000);
     return () => clearInterval(id);
-  }, [isArchiveTab]);
+  }, [isArchiveTab, isTabActive]);
 
   const hasFetchedInitialStockRef = useRef(false);
 

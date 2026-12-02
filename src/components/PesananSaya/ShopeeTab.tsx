@@ -86,6 +86,7 @@ interface ShopeeTabProps {
   session?: UserSession | null;
   productCatalog?: ProductItem[];
   onShowToast: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
+  isTabActive?: boolean;
 }
 
 type StatusTabKey =
@@ -375,6 +376,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   session,
   productCatalog = [],
   onShowToast,
+  isTabActive = true,
 }) => {
   const actorName = session?.name || session?.username || 'Admin';
   const userIsAdmin = isSuperadmin(session);
@@ -482,9 +484,11 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   const showLokasiCol = !isPostWarehouseTab;
 
   useEffect(() => {
+    if (!isTabActive) return;
+    setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), isArchiveTab ? 30000 : 1000);
     return () => clearInterval(id);
-  }, [isArchiveTab]);
+  }, [isArchiveTab, isTabActive]);
 
   const hasFetchedInitialStockRef = useRef(false);
 

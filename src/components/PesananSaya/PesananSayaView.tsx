@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Package, Store, ShoppingBag, 
   Globe, ShoppingCart, Tag, Radio 
@@ -42,19 +42,20 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
 }) => {
   const userIsAdmin = isSuperadmin(session);
   
-  const allTabs: TabConfig[] = [
-    { id: 'manual_shipment', label: 'Store', shortLabel: 'Store', icon: Store, color: 'bg-indigo-600 shadow-indigo-600/25 ring-indigo-500/50', permissionKey: 'tab_ops_pesanan_manual_shipment' },
-    { id: 'shopee', label: 'Shopee', shortLabel: 'Shopee', icon: ShoppingBag, color: 'bg-orange-600 shadow-orange-600/25 ring-orange-500/50', permissionKey: 'tab_ops_pesanan_shopee' },
-    { id: 'website', label: 'Website', shortLabel: 'Website', icon: Globe, color: 'bg-cyan-600 shadow-cyan-600/25 ring-cyan-500/50', permissionKey: 'tab_ops_pesanan_website' },
-    { id: 'iglive', label: 'IG Live', shortLabel: 'IG Live', icon: Radio, color: 'bg-gradient-to-r from-pink-600 to-rose-600 shadow-pink-600/25 ring-pink-500/50', permissionKey: 'tab_ops_pesanan_iglive' },
-    { id: 'tiktok', label: 'TikTok & Tokopedia', shortLabel: 'TikTok', icon: ShoppingBag, color: 'bg-rose-600 shadow-rose-600/25 ring-rose-500/50', permissionKey: 'tab_ops_pesanan_tiktok' },
-    { id: 'woocommerce', label: 'WooCommerce', shortLabel: 'Woo', icon: ShoppingCart, color: 'bg-purple-600 shadow-purple-600/25 ring-purple-500/50', permissionKey: 'tab_ops_pesanan_woocommerce' },
-    { id: 'lazada', label: 'Lazada', shortLabel: 'Lazada', icon: Tag, color: 'bg-sky-700 shadow-sky-700/25 ring-sky-600/50', isComingSoon: true, permissionKey: 'tab_ops_pesanan_lazada' },
-  ];
-
-  const tabs = allTabs.filter(tab => 
-    userIsAdmin || !tab.permissionKey || hasPermission(session, tab.permissionKey)
-  );
+  const tabs = useMemo(() => {
+    const allTabs: TabConfig[] = [
+      { id: 'manual_shipment', label: 'Store', shortLabel: 'Store', icon: Store, color: 'bg-indigo-600 shadow-indigo-600/25 ring-indigo-500/50', permissionKey: 'tab_ops_pesanan_manual_shipment' },
+      { id: 'shopee', label: 'Shopee', shortLabel: 'Shopee', icon: ShoppingBag, color: 'bg-orange-600 shadow-orange-600/25 ring-orange-500/50', permissionKey: 'tab_ops_pesanan_shopee' },
+      { id: 'website', label: 'Website', shortLabel: 'Website', icon: Globe, color: 'bg-cyan-600 shadow-cyan-600/25 ring-cyan-500/50', permissionKey: 'tab_ops_pesanan_website' },
+      { id: 'iglive', label: 'IG Live', shortLabel: 'IG Live', icon: Radio, color: 'bg-gradient-to-r from-pink-600 to-rose-600 shadow-pink-600/25 ring-pink-500/50', permissionKey: 'tab_ops_pesanan_iglive' },
+      { id: 'tiktok', label: 'TikTok & Tokopedia', shortLabel: 'TikTok', icon: ShoppingBag, color: 'bg-rose-600 shadow-rose-600/25 ring-rose-500/50', permissionKey: 'tab_ops_pesanan_tiktok' },
+      { id: 'woocommerce', label: 'WooCommerce', shortLabel: 'Woo', icon: ShoppingCart, color: 'bg-purple-600 shadow-purple-600/25 ring-purple-500/50', permissionKey: 'tab_ops_pesanan_woocommerce' },
+      { id: 'lazada', label: 'Lazada', shortLabel: 'Lazada', icon: Tag, color: 'bg-sky-700 shadow-sky-700/25 ring-sky-600/50', isComingSoon: true, permissionKey: 'tab_ops_pesanan_lazada' },
+    ];
+    return allTabs.filter(tab =>
+      userIsAdmin || !tab.permissionKey || hasPermission(session, tab.permissionKey)
+    );
+  }, [session, userIsAdmin]);
 
   const [activeTab, setActiveTab] = useState<TabType>(() => {
     if (typeof window !== 'undefined') {
@@ -66,6 +67,20 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
     if (tabs.some(t => t.id === 'manual_shipment')) return 'manual_shipment';
     return tabs.length > 0 ? tabs[0].id : 'manual_shipment';
   });
+
+  // Lazy Visited-Tab Keep-Alive: hanya mount tab yang sudah pernah dibuka, lalu pertahankan di memori
+  // agar pindah antar tab (Store <-> Shopee <-> Website <-> IG Live <-> TikTok <-> WooCommerce)
+  // tidak memuat ulang atau menarik ulang data/stok Supabase setiap kali berpindah.
+  const [mountedTabs, setMountedTabs] = useState<Set<TabType>>(() => new Set([activeTab]));
+
+  useEffect(() => {
+    setMountedTabs((prev) => {
+      if (prev.has(activeTab)) return prev;
+      const next = new Set(prev);
+      next.add(activeTab);
+      return next;
+    });
+  }, [activeTab]);
 
   useEffect(() => {
     const applyTarget = (detail: any) => {
@@ -143,60 +158,66 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
           </div>
         )}
 
-        {activeTab === 'manual_shipment' && (
-          <div>
-              <ManualShipmentTab 
-                key={session?.username || 'anonymous'} 
-                session={session} 
-                productCatalog={productCatalog} 
-                onShowToast={onShowToast} 
-                onRefreshCatalog={onRefreshCatalog}
-              />
-          </div>
-        )}
-
-        {activeTab === 'shopee' && (
-          <div>
-            <ShopeeTab
-              session={session}
-              productCatalog={productCatalog}
-              onShowToast={onShowToast}
-            />
-          </div>
-        )}
-        {activeTab === 'iglive' && (
-          <div>
-            <IGLiveTab session={session} productCatalog={productCatalog} onShowToast={onShowToast} />
-          </div>
-        )}
-        {activeTab === 'website' && (
-          <div>
-            <WebsiteTab
-              session={session}
-              productCatalog={productCatalog}
-              onShowToast={onShowToast}
-            />
-          </div>
-        )}
-        {activeTab === 'tiktok' && (
-          <div>
-            <TikTokTab
-              session={session}
-              productCatalog={productCatalog}
-              onShowToast={onShowToast}
-            />
-          </div>
-        )}
-        {activeTab === 'woocommerce' && (
-          <div>
-            <WooCommerceTab
-              session={session}
-              productCatalog={productCatalog}
-              onShowToast={onShowToast}
-            />
-          </div>
-        )}
-        {activeTab === 'lazada' && <div className="py-2">{renderDummyTab('Lazada')}</div>}
+        {tabs.map((tab) => {
+          const isVisible = activeTab === tab.id;
+          if (!mountedTabs.has(tab.id) && !isVisible) return null;
+          return (
+            <div
+              key={`${session?.username || 'anonymous'}:${tab.id}`}
+              className={isVisible ? 'block w-full' : 'hidden print:hidden'}
+              aria-hidden={!isVisible}
+            >
+              {tab.id === 'manual_shipment' && (
+                <ManualShipmentTab
+                  session={session}
+                  productCatalog={productCatalog}
+                  onShowToast={onShowToast}
+                  onRefreshCatalog={onRefreshCatalog}
+                />
+              )}
+              {tab.id === 'shopee' && (
+                <ShopeeTab
+                  session={session}
+                  productCatalog={productCatalog}
+                  onShowToast={onShowToast}
+                  isTabActive={isVisible}
+                />
+              )}
+              {tab.id === 'iglive' && (
+                <IGLiveTab
+                  session={session}
+                  productCatalog={productCatalog}
+                  onShowToast={onShowToast}
+                />
+              )}
+              {tab.id === 'website' && (
+                <WebsiteTab
+                  session={session}
+                  productCatalog={productCatalog}
+                  onShowToast={onShowToast}
+                  isTabActive={isVisible}
+                />
+              )}
+              {tab.id === 'tiktok' && (
+                <TikTokTab
+                  session={session}
+                  productCatalog={productCatalog}
+                  onShowToast={onShowToast}
+                  isTabActive={isVisible}
+                />
+              )}
+              {tab.id === 'woocommerce' && (
+                <WooCommerceTab
+                  session={session}
+                  productCatalog={productCatalog}
+                  onShowToast={onShowToast}
+                  isTabActive={isVisible}
+                />
+              )}
+              {tab.id === 'lazada' && <div className="py-2">{renderDummyTab('Lazada')}</div>}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

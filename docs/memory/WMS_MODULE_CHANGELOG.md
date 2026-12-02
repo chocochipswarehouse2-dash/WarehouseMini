@@ -4,6 +4,17 @@
 
 ---
 
+## v2.50.8 — 2 Desember 2026
+**Modul**: Rekap Tagihan JNE (Perbaikan Hitungan `Perlu Isi Deskripsi`) & Pesanan Saya (Lazy Visited-Tab Keep-Alive Anti-Reload) (`src/components/JneRekapView.tsx`, `src/components/PesananSaya/PesananSayaView.tsx`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/WebsiteTab.tsx`, `src/components/PesananSaya/WooCommerceTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `.agents/skills/wms-jne-rekap-guardrails/SKILL.md`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Perbaikan Double-Counting `Perlu Isi Deskripsi` & Persentase `Deskripsi Lengkap` di Rekap Tagihan JNE (`JneRekapView.tsx`)**:
+  - Memperbaiki bug di `categoryCounts` di mana baris berdeskripsi kosong (`cat === 'EMPTY'`) sebelumnya bertambah 2 kali (`counts[cat]++` lalu `if (cat === 'EMPTY') counts.EMPTY++`), sehingga pada `JNEmember` (`2` resi kosong) tampil `4` dan pada `JNECorporated` (`1` resi kosong) tampil `2`. Kini terhitung akurat `2` dan `1` sesuai isi tabel.
+  - Memperbaiki tampilan persentase kartu **Deskripsi Lengkap** agar tidak lagi membulatkan `1512/1514` (`99.86%`) atau `2761/2762` menjadi **`100% sudah terisi`** selama masih ada baris kosong (`categoryCounts.EMPTY > 0` dibatasi maksimal `99%`).
+- **Lazy Visited-Tab Keep-Alive di `PesananSayaView.tsx` (Hentikan Reload Berulang Saat Pindah Tab Kanal)**:
+  - Mengganti rendering kondisional destruktif `{activeTab === ... && <Tab />}` menjadi **Lazy Visited-Tab Keep-Alive** (`mountedTabs`) serta me-memoize daftar `tabs` (`useMemo`): tab yang belum dibuka tetap tidak ter-mount (0 query Supabase), sedangkan tab yang sudah pernah dikunjungi (`Store`, `Shopee`, `Website`, `IG Live`, `TikTok & Tokopedia`, `WooCommerce`) tetap dipertahankan di DOM tersembunyi (`hidden print:hidden`) sehingga pindah antar tab berlangsung instan tanpa memuat ulang daftar maupun menarik ulang stok rak Supabase.
+  - Menambahkan prop `isTabActive` pada `ShopeeTab`, `TikTokTab`, `WebsiteTab`, `WooCommerceTab`, dan `OnlineMarketplaceTab` untuk menjeda interval hitung mundur SLA 1-detik saat tab sedang tersembunyi.
+
+---
+
 ## v2.50.7 — 2 Desember 2026
 **Modul**: Pengecekan SJ & Picking Massal — Pilihan Cetak Selektif + Pengecualian SJ Penerimaan (`src/components/PesananSaya/DistribusiPickingModal.tsx`, `src/components/PesananSaya/DistribusiStoreTab.tsx`, `.agents/skills/wms-print-receipt-documents/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
 - **Cetak Salah Satu atau Subset SJ di Modal Picking Massal (`DistribusiPickingModal.tsx`)**:

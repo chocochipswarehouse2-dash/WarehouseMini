@@ -15,18 +15,30 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.50.7",
-  "versionCode": 707,
+  "version": "v2.50.8",
+  "versionCode": 708,
   "buildDate": "2 Desember 2026",
-  "buildHash": "wms-261202-v707-0522",
-  "releaseTitle": "WMS v2.50.7 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261202-v708-0551",
+  "releaseTitle": "WMS v2.50.8 — Akurasi Hitungan JNE Rekap & Anti-Reload Tab Pesanan Saya",
   "releaseNotes": [
-    "Menambahkan opsi pilih cetak salah satu atau subset Surat Jalan (Cetak SJ Ini Saja / checklist pilihan SJ) di modal Picking Massal (DistribusiPickingModal) serta mengecualikan otomatis SJ Pengecekan bertipe Penerimaan (tujuan Warehouse/Gudang/Pusat) dari tombol Picking dan Cetak SJ A4 di Antrean Draft maupun Riwayat Pengecekan SJ."
+    "Memperbaiki bug penghitungan ganda Perlu Isi Deskripsi dan persentase 100% palsu di Rekap Tagihan JNE (JNEmember & JNECorporated)",
+    "Menerapkan Lazy Visited-Tab Keep-Alive di PesananSayaView serta menjeda countdown timer tab tersembunyi agar pindah antar tab kanal tidak memuat ulang data dan stok."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.50.7",
+    "versionCode": 707,
+    "buildDate": "2 Desember 2026",
+    "buildHash": "wms-261202-v707-0522",
+    "releaseTitle": "WMS v2.50.7 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan opsi pilih cetak salah satu atau subset Surat Jalan (Cetak SJ Ini Saja / checklist pilihan SJ) di modal Picking Massal (DistribusiPickingModal) serta mengecualikan otomatis SJ Pengecekan bertipe Penerimaan (tujuan Warehouse/Gudang/Pusat) dari tombol Picking dan Cetak SJ A4 di Antrean Draft maupun Riwayat Pengecekan SJ."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.50.6",
     "versionCode": 706,
@@ -101,17 +113,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.50.0 — Filter & Export Lokasi Spesifik + Denah Blueprint 2D Auto-Sync 3D",
     "releaseNotes": [
       "Filter rentang & multi-blok (A001-005, B, C, B & C) 0-egress dengan CSV Per Rak + Denah Blueprint 2D interaktif (Rak, Walkway, Meja QC, Packing, Dinding, Pintu, Tangga, Minimap, Mobile Sheet) yang otomatis sinkron ke Visual 3D dengan Watermark Gate ~150B."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.49.0",
-    "versionCode": 690,
-    "buildDate": "1 Desember 2026",
-    "buildHash": "wms-261201-v690-0120",
-    "releaseTitle": "WMS v2.49.0 — Optimasi Supabase Egress Tahap A & B (On-Demand Lokasi Rak + Delta Sync Pesanan Saya & Resolusi)",
-    "releaseNotes": [
-      "Tahap A strict on-demand rack locations (stok_real_fisik) dan Tahap B IndexedDB + watermark + incremental updated_at delta sync pada online_orders, manual_shipment, retur_barang, dan ig_live_orders"
     ],
     "minSupportedVersion": "v2.0.0"
   }

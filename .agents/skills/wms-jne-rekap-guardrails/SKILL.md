@@ -64,6 +64,7 @@ Wajib dibaca dan dipatuhi oleh **SEMUA agen coding** setiap kali mengubah modul 
 - **Isi/Ubah Deskripsi & Tambah/Import Data**: Semua user dengan akses `canAccessJneRekap(session)`.
 - **Edit Lengkap (`updateRecord`) & Hapus Baris (`deleteRecords`)**: Wajib dijaga `canManageJneRekap(session)` (Admin & Warehouse).
 - **Copywriting UI**: Dilarang memunculkan huruf kolom mentah (`Kolom D Kosong`) atau istilah teknis AI (`memparsing`); gunakan istilah natural (`Perlu Isi Deskripsi`, `Deskripsi Lengkap`, `Total Resi`) sesuai `.agents/skills/wms-antislop-copy/SKILL.md`.
+- **Akurasi Penghitungan `categoryCounts` & Persentase Terisi (`JneRekapView.tsx`)**: Karena `classifyJneDeskripsi(r.deskripsi)` sudah mengembalikan `'EMPTY'` untuk deskripsi kosong, loop `categoryCounts` **WAJIB** hanya melakukan `counts[cat] = (counts[cat] || 0) + 1` dan `if (cat !== 'EMPTY') counts.FILLED++` (**DILARANG** menambah `counts.EMPTY++` kedua kalinya agar hitungan kartu & tab `Perlu Isi Deskripsi` tidak dobel 2x). Selain itu, persentase kartu `Deskripsi Lengkap` selama `categoryCounts.EMPTY > 0` **WAJIB** dibatasi maksimal `99%` (`Math.min(99, Math.floor(...))`) agar tidak membulatkan `1512/1514` menjadi `100% sudah terisi`.
 
 ---
 
