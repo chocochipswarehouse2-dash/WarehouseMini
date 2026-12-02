@@ -51,6 +51,11 @@ import {
   DEFAULT_ONLINE_FULFILMENT_SETUP,
   parseWebsiteArrayBuffer,
   parseWooCommerceArrayBuffer,
+  WebsiteAddressEntry,
+  isWebsiteAddressHtml,
+  parseWebsiteAddressArrayBuffer,
+  mergeWebsiteAddressesIntoParsedOrders,
+  enrichWebsiteOrdersWithAddresses,
   buildOnlineImportPreview,
   commitOnlineImportPreview,
   fetchOnlineOrders,
@@ -501,6 +506,15 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   const [savingForceMove, setSavingForceMove] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const addressFileInputRef = useRef<HTMLInputElement>(null);
+  const pendingWebsiteAddressesRef = useRef<Map<string, WebsiteAddressEntry>>(new Map());
+
+  const isWebsiteAddressIncomplete = (order: OnlineOrder): boolean => {
+    if (marketplace !== 'website') return false;
+    const addr = String(order.shipping_address || '').trim().toLowerCase();
+    const city = String(order.city || '').trim().toLowerCase();
+    return !addr || (Boolean(city) && addr === city);
+  };
 
   // Tangkap shortcut dari Dashboard Alat Bantu Kerja -> Scan Serah Terima Kurir
   useEffect(() => {
@@ -611,7 +625,28 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         fetchOnlineImportJobs(force, marketplace),
         fetchOnlineFulfilmentSetup(force),
       ]);
-      const tiktokOrders = ordersRes.orders.filter((o) => o.marketplace === marketplace);
+      let tiktokOrders = ordersRes.orders.filter((o) => o.marketplace === marketplace);
+      if (marketplace === 'website' || marketplace === 'woocommerce') {
+        const stuckReadyIds = tiktokOrders
+          .filter(
+            (o) =>
+              (o.wms_status === 'processing' || o.wms_status === 'packed') &&
+              Boolean(String(o.tracking_no || '').trim())
+          )
+          .map((o) => o.id);
+        if (stuckReadyIds.length > 0) {
+          try {
+            const promoted = await handoverOrdersToReadyPickup(
+              stuckReadyIds,
+              tiktokOrders,
+              actorName || 'System'
+            );
+            tiktokOrders = promoted.filter((o) => o.marketplace === marketplace);
+          } catch (promoErr) {
+            console.warn('[OnlineMarketplaceTab] Gagal auto-sweep pesanan ber-resi ke Menunggu Pickup:', promoErr);
+          }
+        }
+      }
       setOrders(tiktokOrders);
       syncArchiveCountsFromOrders(tiktokOrders, ordersRes.archiveCounts);
       setStorageMode(ordersRes.storageMode);
@@ -888,20 +923,119 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     (archiveDateTo ? 1 : 0) +
     (onlyUnmappedSku ? 1 : 0);
 
-  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const applyAddressEnrichmentFile = async (files: FileList | File[]) => {
+    const fileArr = Array.from(files || []);
+    if (fileArr.length === 0) return;
+    try {
+      const mergedMap = new Map<string, WebsiteAddressEntry>(pendingWebsiteAddressesRef.current);
+      let loadedEntries = 0;
+      for (const file of fileArr) {
+        const buf = await file.arrayBuffer();
+        const addrMap = parseWebsiteAddressArrayBuffer(buf, file.name);
+        for (const [k, v] of addrMap.entries()) {
+          mergedMap.set(k, v);
+          loadedEntries += 1;
+        }
+      }
+      if (loadedEntries === 0) {
+        playErrorBeep();
+        onShowToast('Tidak ditemukan data alamat Website valid pada file yang dipilih.', 'warning');
+        return;
+      }
+      pendingWebsiteAddressesRef.current = mergedMap;
+      const res = await enrichWebsiteOrdersWithAddresses(mergedMap, actorName || 'Admin');
+      if (res.updatedCount > 0) {
+        const updatedById = new Map(res.updatedOrders.map((o) => [o.id, o]));
+        const nextList = orders.map((o) => updatedById.get(o.id) || o);
+        setOrders(nextList);
+        if (detailOrder && updatedById.has(detailOrder.id)) {
+          setDetailOrder(updatedById.get(detailOrder.id) || detailOrder);
+        }
+        playSuccessBeep();
+        onShowToast(
+          `${res.updatedCount} alamat & no. HP pesanan Website berhasil dilengkapi (siap cetak Label Paket A6).${res.notFoundCount > 0 ? ` ${res.notFoundCount} order belum diimpor akan otomatis terisi saat file Order diimpor.` : ''}`,
+          'success'
+        );
+      } else {
+        playSuccessBeep();
+        onShowToast(
+          `${mergedMap.size} data alamat tersimpan sementara — otomatis digabung saat Anda mengimpor file Order Website.`,
+          'info'
+        );
+      }
+    } catch (err: any) {
+      playErrorBeep();
+      onShowToast(err?.message || 'Gagal membaca file alamat Website', 'error');
+    }
+  };
+
+  const handleAddressFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
+    await applyAddressEnrichmentFile(files);
+  };
+
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (files.length === 0) return;
 
     try {
-      const buf = await file.arrayBuffer();
-      const parsed =
+      const orderFiles: Array<{ file: File; buf: ArrayBuffer }> = [];
+      const addressOnlyFiles: File[] = [];
+
+      for (const f of files) {
+        const buf = await f.arrayBuffer();
+        if (marketplace === 'website') {
+          const textHead = new TextDecoder('utf-8')
+            .decode(new Uint8Array(buf).slice(0, Math.min(buf.byteLength, 32768)))
+            .replace(/^\uFEFF/, '');
+          if (isWebsiteAddressHtml(textHead)) {
+            const fullHtml = new TextDecoder('utf-8').decode(buf).replace(/^\uFEFF/, '');
+            if (isWebsiteAddressHtml(fullHtml)) {
+              const addrMap = parseWebsiteAddressArrayBuffer(buf, f.name);
+              for (const [k, v] of addrMap.entries()) {
+                pendingWebsiteAddressesRef.current.set(k, v);
+              }
+              addressOnlyFiles.push(f);
+              continue;
+            }
+          }
+        }
+        orderFiles.push({ file: f, buf });
+      }
+
+      if (orderFiles.length === 0 && addressOnlyFiles.length > 0) {
+        await applyAddressEnrichmentFile(addressOnlyFiles);
+        return;
+      }
+
+      const primary = orderFiles[0];
+      if (!primary) return;
+
+      let parsed =
         marketplace === 'website'
-          ? parseWebsiteArrayBuffer(buf, setup, productCatalog, file.name)
-          : parseWooCommerceArrayBuffer(buf, setup, productCatalog, file.name);
-      setLastParsedFile({ fileName: file.name, parsed });
+          ? parseWebsiteArrayBuffer(primary.buf, setup, productCatalog, primary.file.name)
+          : parseWooCommerceArrayBuffer(primary.buf, setup, productCatalog, primary.file.name);
+
+      if (marketplace === 'website' && pendingWebsiteAddressesRef.current.size > 0) {
+        const mergedRes = mergeWebsiteAddressesIntoParsedOrders(
+          parsed,
+          pendingWebsiteAddressesRef.current
+        );
+        parsed = mergedRes.parsed;
+        if (mergedRes.matchedCount > 0) {
+          onShowToast(
+            `${mergedRes.matchedCount}/${mergedRes.totalOrders} alamat pengiriman lengkap & no. HP digabungkan dari file Alamat Website.`,
+            'info'
+          );
+        }
+      }
+
+      setLastParsedFile({ fileName: primary.file.name, parsed });
       const preview = buildOnlineImportPreview(parsed, orders, {
-        fileName: file.name,
+        fileName: primary.file.name,
         actor: actorName,
         archiveDaysLimit,
       });
@@ -1237,14 +1371,18 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         actorName
       );
       setOrders(next);
+      const updated = next.find((o) => o.id === resiEditOrder.id) || null;
       if (detailOrder && detailOrder.id === resiEditOrder.id) {
-        const updated = next.find((o) => o.id === resiEditOrder.id) || null;
         setDetailOrder(updated);
       }
       playSuccessBeep();
+      const movedReady =
+        updated?.wms_status === 'ready_pickup' && resiEditOrder.wms_status !== 'ready_pickup';
       onShowToast(
         resiInputDraft.trim()
-          ? `No. Resi ${resiEditOrder.order_no} tersimpan`
+          ? movedReady
+            ? `No. Resi ${resiEditOrder.order_no} tersimpan & otomatis pindah ke Menunggu Pickup/Drop`
+            : `No. Resi ${resiEditOrder.order_no} tersimpan`
           : `No. Resi ${resiEditOrder.order_no} dikosongkan`,
         'success'
       );
@@ -1275,15 +1413,22 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     }
     setSavingBulkResi(true);
     try {
+      const prevProcessingSet = new Set(
+        orders.filter((o) => o.wms_status === 'processing' || o.wms_status === 'packed').map((o) => o.id)
+      );
       const res = await bulkUpdateOnlineOrderTrackingNos(entries, orders, marketplace, actorName);
       setOrders(res.updatedOrders);
       playSuccessBeep();
+      const autoMovedCount = res.updatedOrders.filter(
+        (o) => prevProcessingSet.has(o.id) && o.wms_status === 'ready_pickup'
+      ).length;
+      const movedNote = autoMovedCount > 0 ? ` (${autoMovedCount} pindah ke Menunggu Pickup/Drop)` : '';
       const notFoundNote =
         res.notFoundOrderNos.length > 0
           ? ` (${res.notFoundOrderNos.length} tidak ditemukan: ${res.notFoundOrderNos.slice(0, 3).join(', ')})`
           : '';
       onShowToast(
-        `${res.matchedCount} resi diperbarui${notFoundNote}`,
+        `${res.matchedCount} resi diperbarui${movedNote}${notFoundNote}`,
         res.matchedCount > 0 ? 'success' : 'warning'
       );
       if (res.matchedCount > 0) {
@@ -1677,10 +1822,21 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       <input
         ref={fileInputRef}
         type="file"
+        multiple={marketplace === 'website'}
         accept=".xlsx,.xls,.csv"
         onChange={handleFileSelected}
         className="hidden"
       />
+      {marketplace === 'website' && (
+        <input
+          ref={addressFileInputRef}
+          type="file"
+          multiple
+          accept=".xlsx,.xls,.csv"
+          onChange={handleAddressFileSelected}
+          className="hidden"
+        />
+      )}
 
       {/* Header Toolbar */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3 sm:p-4 shadow-2xs space-y-3 print:hidden">
@@ -1776,6 +1932,18 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                   subtitle="Resi massal, riwayat impor & cetak dokumen"
                   desktopWidth={240}
                 >
+                  {marketplace === 'website' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUtilityMenuOpen(false);
+                        addressFileInputRef.current?.click();
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-indigo-50 dark:hover:bg-slate-800 text-indigo-700 dark:text-indigo-300 font-semibold cursor-pointer"
+                    >
+                      <MapPin className="w-3.5 h-3.5 shrink-0" /> Impor File Alamat Website
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -3401,8 +3569,16 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                   )}
                   <div className="text-[11px] text-slate-600 dark:text-slate-300 flex items-start gap-1.5">
                     <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                    <span>{detailOrder.shipping_address || '-'}</span>
+                    <span className="whitespace-pre-line">{detailOrder.shipping_address || '-'}</span>
                   </div>
+                  {isWebsiteAddressIncomplete(detailOrder) && (
+                    <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-[10.5px] text-amber-800 dark:text-amber-200">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                      <span>
+                        Alamat jalan belum lengkap (hanya kota). Gunakan <b>Impor File Alamat Website</b> di menu utilitas agar Label Paket A6 mencetak alamat lengkap.
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="p-3 rounded-xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 space-y-1.5">

@@ -1,9 +1,9 @@
 {
-  "version": "v2.51.0",
-  "versionCode": 710,
-  "buildDate": "2 Desember 2026",
-  "buildHash": "wms-261202-v710-1159",
-  "releaseTitle": "WMS v2.51.0 — Pusat Resolusi: Audit Modal Pengaturan, Link Spreadsheet & Tabel/Kartu Seragam Pesanan Saya",
+  "version": "v2.52.0",
+  "versionCode": 720,
+  "buildDate": "3 Desember 2026",
+  "buildHash": "wms-261203-v720-0604",
+  "releaseTitle": "WMS v2.52.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Audit tampilan & ukuran modal Pengaturan Email & Pusat Resolusi agar anti-terpotong",
     "Tambah opsi Link Google Spreadsheet & tombol Export Data CSV di Retur Barang",

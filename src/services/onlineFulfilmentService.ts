@@ -29,6 +29,14 @@ export function getMarketplaceBatchPrefix(mp: OnlineMarketplace): string {
   if (mp === 'woocommerce') return 'WOO';
   return 'SHP';
 }
+
+function shouldAutoReadyPickupWithResi(
+  marketplace: OnlineMarketplace,
+  serviceTier: ServiceTier
+): boolean {
+  if (marketplace === 'website' || marketplace === 'woocommerce') return true;
+  return serviceTier === 'instan' || serviceTier === 'sameday';
+}
 export type CourierGroup = 'INSTAN' | 'SAMEDAY' | 'JNE' | 'SPX_STANDARD' | 'LAINNYA';
 export type ServiceTier = 'instan' | 'sameday' | 'reguler';
 export type OnlineWmsStatus =
@@ -1535,14 +1543,25 @@ function decodeHtmlEntitiesBasic(s: string): string {
     .trim();
 }
 
+function cleanHtmlCellLines(raw: string): string {
+  return raw
+    .replace(/\u00a0/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
 function extractHtmlTableMatrix(html: string): string[][] {
   if (typeof DOMParser !== 'undefined') {
-    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const normalizedHtml = html.replace(/<br\s*\/?>/gi, '\n');
+    const doc = new DOMParser().parseFromString(normalizedHtml, 'text/html');
     const trs = Array.from(doc.querySelectorAll('table tr'));
     if (trs.length > 0) {
       return trs.map((tr) =>
         Array.from(tr.querySelectorAll('th, td')).map((cell) =>
-          (cell.textContent || '').replace(/\u00a0/g, ' ').trim()
+          cleanHtmlCellLines(cell.textContent || '')
         )
       );
     }
@@ -1553,12 +1572,232 @@ function extractHtmlTableMatrix(html: string): string[][] {
     const cells: string[] = [];
     const cellMatches = tr.match(/<(?:th|td)\b[^>]*>[\s\S]*?<\/(?:th|td)>/gi) || [];
     for (const cell of cellMatches) {
-      const inner = cell.replace(/<[^>]+>/g, '');
-      cells.push(decodeHtmlEntitiesBasic(inner));
+      const inner = cell.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '');
+      cells.push(cleanHtmlCellLines(decodeHtmlEntitiesBasic(inner)));
     }
     if (cells.length > 0) rows.push(cells);
   }
   return rows;
+}
+
+export interface WebsiteAddressEntry {
+  order_no: string;
+  recipient_name: string;
+  shipping_method: string;
+  recipient_phone: string;
+  street_address: string;
+  region_line: string;
+  full_address: string;
+  city: string;
+  postal_code: string;
+}
+
+function isLikelyWebsiteOrderIdCell(val: string): boolean {
+  const s = String(val || '').trim();
+  if (!s || s.length < 5 || s.length > 20) return false;
+  if (/^(from|no|order|total)\b/i.test(s)) return false;
+  return /^[A-Z0-9]{5,20}$/i.test(s);
+}
+
+export function isWebsiteAddressMatrix(matrix: string[][]): boolean {
+  if (!Array.isArray(matrix) || matrix.length < 3) return false;
+  let hasOrderHeader = false;
+  let threeCellOrderBlocks = 0;
+  for (let i = 0; i < Math.min(matrix.length, 60); i++) {
+    const row = (matrix[i] || []).map((c) => String(c || '').trim());
+    const lower = row.map((c) => c.toLowerCase());
+    if (
+      lower.some((c) => c === 'order id' || c === 'no. pesanan' || c === 'order_id') &&
+      lower.some((c) => c === 'sku' || c === 'item')
+    ) {
+      hasOrderHeader = true;
+      break;
+    }
+    if (row.length === 3 && isLikelyWebsiteOrderIdCell(row[0]) && row[1] && row[2]) {
+      threeCellOrderBlocks += 1;
+    }
+  }
+  return !hasOrderHeader && threeCellOrderBlocks >= 1;
+}
+
+export function isWebsiteAddressHtml(rawText: string): boolean {
+  const lower = String(rawText || '').toLowerCase();
+  if (!lower.includes('<table') && !lower.includes('<tr')) return false;
+  const hasOrderTableHeaders =
+    lower.includes('>order id<') && (lower.includes('>sku<') || lower.includes('>item<'));
+  if (hasOrderTableHeaders) return false;
+  const matrix = extractHtmlTableMatrix(rawText);
+  return isWebsiteAddressMatrix(matrix);
+}
+
+function parseRegionLineCityAndPostal(regionRaw: string): {
+  regionClean: string;
+  city: string;
+  postalCode: string;
+} {
+  const cleaned = String(regionRaw || '')
+    .replace(/^[\s,]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const postalMatch = cleaned.match(/\b(\d{5,6})\s*$/);
+  const postalCode = postalMatch ? postalMatch[1] : '';
+  const withoutPostal = postalCode ? cleaned.slice(0, postalMatch!.index).trim().replace(/,+\s*$/, '') : cleaned;
+  let city = '';
+  if (withoutPostal.includes(',')) {
+    const parts = withoutPostal
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    city = parts[parts.length - 1] || '';
+  } else {
+    city = withoutPostal;
+  }
+  return { regionClean: cleaned, city, postalCode };
+}
+
+export function parseWebsiteAddressMatrix(matrix: string[][]): Map<string, WebsiteAddressEntry> {
+  const result = new Map<string, WebsiteAddressEntry>();
+  if (!Array.isArray(matrix) || matrix.length === 0) return result;
+
+  let i = 0;
+  while (i < matrix.length) {
+    const row = (matrix[i] || []).map((c) => String(c || '').trim());
+    const isBlockStart =
+      row.length === 3 && isLikelyWebsiteOrderIdCell(row[0]) && Boolean(row[1]) && Boolean(row[2]);
+
+    if (!isBlockStart) {
+      i += 1;
+      continue;
+    }
+
+    const orderNo = row[0].toUpperCase();
+    const recipientName = row[1].trim();
+    const shippingMethod = row[2].trim();
+
+    const blockLines: string[] = [];
+    let j = i + 1;
+    while (j < matrix.length) {
+      const nextRow = (matrix[j] || []).map((c) => String(c || '').trim());
+      const nonEmpty = nextRow.filter(Boolean);
+      if (nonEmpty.length === 0) {
+        j += 1;
+        break;
+      }
+      if (nextRow.length === 3 && isLikelyWebsiteOrderIdCell(nextRow[0]) && nextRow[1] && nextRow[2]) {
+        break;
+      }
+      blockLines.push(nonEmpty.join(' ').trim());
+      j += 1;
+    }
+
+    const phoneRaw = blockLines[0] || '';
+    const streetRaw = blockLines[1] || '';
+    const regionRaw = blockLines[2] || '';
+    const extraLines = blockLines.slice(3);
+
+    const streetCombined = [streetRaw, ...extraLines].filter(Boolean).join('\n').trim();
+    const { regionClean, city, postalCode } = parseRegionLineCityAndPostal(regionRaw);
+
+    let fullAddress = streetCombined;
+    if (regionClean) {
+      const streetLower = streetCombined.toLowerCase();
+      const regionLower = regionClean.toLowerCase();
+      if (!streetLower.includes(regionLower)) {
+        fullAddress = streetCombined ? `${streetCombined}\n${regionClean}` : regionClean;
+      }
+    }
+
+    result.set(orderNo, {
+      order_no: row[0].trim(),
+      recipient_name: recipientName,
+      shipping_method: shippingMethod,
+      recipient_phone: phoneRaw,
+      street_address: streetCombined,
+      region_line: regionClean,
+      full_address: fullAddress || regionClean || streetCombined,
+      city,
+      postal_code: postalCode,
+    });
+
+    i = j;
+  }
+
+  return result;
+}
+
+export function parseWebsiteAddressArrayBuffer(
+  buffer: ArrayBuffer | Uint8Array,
+  fileName = ''
+): Map<string, WebsiteAddressEntry> {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  const headText = new TextDecoder('utf-8')
+    .decode(bytes.slice(0, Math.min(bytes.length, 4096)))
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .toLowerCase();
+
+  if (headText.includes('<table') || headText.includes('<html') || headText.includes('<tr')) {
+    const fullHtml = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
+    const matrix = extractHtmlTableMatrix(fullHtml);
+    return parseWebsiteAddressMatrix(matrix);
+  }
+
+  const isZipOrOle =
+    (bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b) ||
+    (bytes.length >= 4 && bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0);
+  const isCsv = fileName.toLowerCase().endsWith('.csv') || !isZipOrOle;
+  const wb = isCsv
+    ? XLSX.read(new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, ''), { type: 'string', raw: true })
+    : XLSX.read(bytes, { type: 'array', raw: true });
+  const sheetName = wb.SheetNames[0];
+  if (!sheetName) return new Map();
+  const matrix = XLSX.utils.sheet_to_json<string[]>(wb.Sheets[sheetName], {
+    header: 1,
+    defval: '',
+    raw: true,
+  });
+  return parseWebsiteAddressMatrix(matrix);
+}
+
+function isMeaningfulRecipientName(name: string): boolean {
+  const clean = String(name || '').replace(/[\s-]+/g, '').trim();
+  return clean.length > 0 && clean.toLowerCase() !== 'cs';
+}
+
+export function mergeWebsiteAddressesIntoParsedOrders(
+  parsed: ParsedShopeeWorkbookResult,
+  addressMap: Map<string, WebsiteAddressEntry>
+): { parsed: ParsedShopeeWorkbookResult; matchedCount: number; totalOrders: number } {
+  if (!addressMap || addressMap.size === 0) {
+    return { parsed, matchedCount: 0, totalOrders: parsed.orders.length };
+  }
+  let matchedCount = 0;
+  const nextOrders = parsed.orders.map((ord) => {
+    const entry = addressMap.get(String(ord.order_no || '').trim().toUpperCase());
+    if (!entry) return ord;
+    matchedCount += 1;
+    const nextBuyer = ord.buyer_username || ord.recipient_name;
+    const nextRecipient = isMeaningfulRecipientName(entry.recipient_name)
+      ? entry.recipient_name
+      : ord.recipient_name;
+    const nextPhone =
+      entry.recipient_phone && (entry.recipient_phone.length >= 6 || !ord.recipient_phone)
+        ? entry.recipient_phone
+        : ord.recipient_phone;
+    return {
+      ...ord,
+      buyer_username: nextBuyer,
+      recipient_name: nextRecipient,
+      recipient_phone: nextPhone,
+      shipping_address: entry.full_address || ord.shipping_address,
+      city: entry.city || ord.city,
+    };
+  });
+  return {
+    parsed: { ...parsed, orders: nextOrders },
+    matchedCount,
+    totalOrders: nextOrders.length,
+  };
 }
 
 export function normalizeWebsiteCourier(raw: string): {
@@ -2679,21 +2918,41 @@ export function buildOnlineImportPreview(
       continue;
     }
 
-    // 3. Masih Perlu Dikirim -> lengkapi resi atau tandai perubahan resi
+    // 3. Masih Perlu Dikirim -> lengkapi resi, lengkapi alamat lengkap jika baru tersedia, atau tandai perubahan resi
     // PENTING:
     // - Pesanan di Siap Diproses ('new') TIDAK boleh loncat meski resi terbit (harus lewat Ceklis + Picking dulu).
-    // - Non-Instan/Sameday tetap di 'processing' sampai Scan Serah Terima Kurir (Opsi A).
-    // - Instan/Sameday yang sudah diproses ('processing'/'packed') dan punya resi otomatis masuk 'ready_pickup'.
+    // - Shopee/TikTok non-Instan/Sameday tetap di 'processing' sampai Scan Serah Terima Kurir (Opsi A).
+    // - Website, WooCommerce, & Instan/Sameday yang sudah diproses ('processing'/'packed') dan punya resi otomatis masuk 'ready_pickup'.
     if (p.normalized_status === 'perlu_dikirim') {
+      const incomingHasRichAddress =
+        Boolean(p.shipping_address) &&
+        p.shipping_address.trim().toLowerCase() !== (p.city || '').trim().toLowerCase() &&
+        p.shipping_address.length > (existing.shipping_address || '').length;
+      const existingHasOnlyCityOrEmpty =
+        !existing.shipping_address ||
+        existing.shipping_address.trim().toLowerCase() === (existing.city || '').trim().toLowerCase();
+      const enrichedAddrPatch: Partial<OnlineOrder> =
+        incomingHasRichAddress && existingHasOnlyCityOrEmpty
+          ? {
+              shipping_address: p.shipping_address,
+              city: p.city || existing.city,
+              recipient_name: p.recipient_name || existing.recipient_name,
+              recipient_phone: p.recipient_phone || existing.recipient_phone,
+              buyer_username: existing.buyer_username || p.buyer_username,
+            }
+          : {};
+
       const incomingResi = p.tracking_no;
       const prevResi = existing.tracking_no;
-      const isInstantOrSameday = existing.service_tier === 'instan' || existing.service_tier === 'sameday';
+      const canAutoReadyPickup = shouldAutoReadyPickupWithResi(mp, existing.service_tier);
+      const isDirectWebsiteOrWoo = mp === 'website' || mp === 'woocommerce';
       const hasPassedBatchProcess = existing.wms_status === 'processing' || existing.wms_status === 'packed';
 
       if (!prevResi && incomingResi) {
-        const shouldAutoReadyPickup = isInstantOrSameday && hasPassedBatchProcess;
+        const shouldAutoReadyPickup = canAutoReadyPickup && hasPassedBatchProcess;
         const updated: OnlineOrder = {
           ...existing,
+          ...enrichedAddrPatch,
           tracking_no: incomingResi,
           shipping_arranged_at: p.shipping_arranged_at || existing.shipping_arranged_at,
           marketplace_status: p.marketplace_status,
@@ -2711,7 +2970,9 @@ export function buildOnlineImportPreview(
           courier_group: updated.courier_group,
           tracking_no: incomingResi,
           detail: shouldAutoReadyPickup
-            ? `Resi Instan/Same Day terbit (${incomingResi}) · Otomatis pindah ke Menunggu Pickup/Drop`
+            ? isDirectWebsiteOrWoo
+              ? `Resi terbit (${incomingResi}) · Otomatis pindah ke Menunggu Pickup/Drop`
+              : `Resi Instan/Same Day terbit (${incomingResi}) · Otomatis pindah ke Menunggu Pickup/Drop`
             : `Resi dilengkapi: ${incomingResi}`,
           order: updated,
         });
@@ -2726,11 +2987,11 @@ export function buildOnlineImportPreview(
             ? 'hold'
             : isResiCheckLegacy
               ? existing.batch_id
-                ? isInstantOrSameday
+                ? canAutoReadyPickup
                   ? 'ready_pickup'
                   : 'processing'
                 : 'new'
-              : isInstantOrSameday && hasPassedBatchProcess
+              : canAutoReadyPickup && hasPassedBatchProcess
                 ? 'ready_pickup'
                 : existing.wms_status;
         const prevLogs = Array.isArray(existing.manual_edit_logs) ? existing.manual_edit_logs : [];
@@ -2749,6 +3010,7 @@ export function buildOnlineImportPreview(
         ];
         const updated: OnlineOrder = {
           ...existing,
+          ...enrichedAddrPatch,
           tracking_no: incomingResi,
           shipping_arranged_at: p.shipping_arranged_at || existing.shipping_arranged_at,
           wms_status: nextStatus,
@@ -2776,10 +3038,11 @@ export function buildOnlineImportPreview(
           detail,
           order: updated,
         });
-      } else if ((prevResi || incomingResi) && isInstantOrSameday && hasPassedBatchProcess) {
+      } else if ((prevResi || incomingResi) && canAutoReadyPickup && hasPassedBatchProcess) {
         const effectiveResi = incomingResi || prevResi;
         const updated: OnlineOrder = {
           ...existing,
+          ...enrichedAddrPatch,
           tracking_no: effectiveResi,
           shipping_arranged_at: p.shipping_arranged_at || existing.shipping_arranged_at,
           marketplace_status: p.marketplace_status,
@@ -2796,7 +3059,28 @@ export function buildOnlineImportPreview(
           courier_name: updated.courier_name,
           courier_group: updated.courier_group,
           tracking_no: effectiveResi,
-          detail: `Instan/Same Day ber-resi (${effectiveResi}) · Pindah ke Menunggu Pickup/Drop`,
+          detail: isDirectWebsiteOrWoo
+            ? `Pesanan ber-resi (${effectiveResi}) · Otomatis pindah ke Menunggu Pickup/Drop`
+            : `Instan/Same Day ber-resi (${effectiveResi}) · Pindah ke Menunggu Pickup/Drop`,
+          order: updated,
+        });
+      } else if (Object.keys(enrichedAddrPatch).length > 0) {
+        const updated: OnlineOrder = {
+          ...existing,
+          ...enrichedAddrPatch,
+          last_import_mode: parsed.detectedMode,
+          last_imported_at: nowIso,
+          imported_by: actor,
+          updated_at: nowIso,
+        };
+        ordersToUpsert.push(updated);
+        resiUpdated.push({
+          order_no: updated.order_no,
+          recipient_name: updated.recipient_name,
+          courier_name: updated.courier_name,
+          courier_group: updated.courier_group,
+          tracking_no: updated.tracking_no,
+          detail: 'Alamat pengiriman lengkap dilengkapi dari file Alamat',
           order: updated,
         });
       } else {
@@ -3736,11 +4020,11 @@ export async function resolveCheckOrder(
   if (resolution === 'return_active') {
     const hasBatch = Boolean(target.batch_id || target.daily_seq_no);
     const hasTrackingNo = Boolean(String(target.tracking_no || '').trim());
-    const isInstantOrSameday = target.service_tier === 'instan' || target.service_tier === 'sameday';
+    const canAutoReadyPickup = shouldAutoReadyPickupWithResi(target.marketplace, target.service_tier);
     patch = {
       wms_status: !hasBatch
         ? 'new'
-        : isInstantOrSameday && hasTrackingNo
+        : canAutoReadyPickup && hasTrackingNo
           ? 'ready_pickup'
           : 'processing',
       check_reason: '',
@@ -4396,12 +4680,12 @@ export async function commitOnlineBatchPicking(params: {
           : it;
       });
       const hasTrackingNo = Boolean(String(order.tracking_no || '').trim());
-      const isInstantOrSameday = order.service_tier === 'instan' || order.service_tier === 'sameday';
+      const canAutoReadyPickup = shouldAutoReadyPickupWithResi(order.marketplace, order.service_tier);
       return {
         daily_seq_date: assign.seqDate,
         daily_seq_no: assign.seqNo,
         batch_id: assign.batchNoSj,
-        wms_status: isInstantOrSameday && hasTrackingNo ? 'ready_pickup' : 'processing',
+        wms_status: canAutoReadyPickup && hasTrackingNo ? 'ready_pickup' : 'processing',
         items: enrichedItems,
       };
     },
@@ -4641,11 +4925,11 @@ export async function restoreOrderFromPending(
 
   const hasBatch = Boolean(target.batch_id || target.daily_seq_no);
   const hasTrackingNo = Boolean(String(target.tracking_no || '').trim());
-  const isInstantOrSameday = target.service_tier === 'instan' || target.service_tier === 'sameday';
+  const canAutoReadyPickup = shouldAutoReadyPickupWithResi(target.marketplace, target.service_tier);
 
   const nextStatus: OnlineWmsStatus = !hasBatch
     ? 'new'
-    : isInstantOrSameday && hasTrackingNo
+    : canAutoReadyPickup && hasTrackingNo
       ? 'ready_pickup'
       : 'processing';
 
@@ -4689,10 +4973,21 @@ export async function updateOnlineOrderTrackingNo(
     },
   ];
 
+  const shouldPromoteReadyPickup =
+    Boolean(nextResi) &&
+    (target.wms_status === 'processing' || target.wms_status === 'packed') &&
+    shouldAutoReadyPickupWithResi(target.marketplace, target.service_tier);
+
   return patchOnlineOrderFields(
     orderId,
     {
       tracking_no: nextResi,
+      ...(shouldPromoteReadyPickup
+        ? {
+            wms_status: 'ready_pickup' as OnlineWmsStatus,
+            shipping_arranged_at: target.shipping_arranged_at || nowIso,
+          }
+        : {}),
       is_manual_edited: true,
       manual_edit_logs: nextLogs,
     },
@@ -4744,9 +5039,19 @@ export async function bulkUpdateOnlineOrderTrackingNos(
     }
 
     const prevLogs = Array.isArray(base.manual_edit_logs) ? base.manual_edit_logs : [];
+    const shouldPromoteReadyPickup =
+      Boolean(cleanResi) &&
+      (base.wms_status === 'processing' || base.wms_status === 'packed') &&
+      shouldAutoReadyPickupWithResi(base.marketplace, base.service_tier);
     const updated: OnlineOrder = {
       ...base,
       tracking_no: cleanResi,
+      ...(shouldPromoteReadyPickup
+        ? {
+            wms_status: 'ready_pickup' as OnlineWmsStatus,
+            shipping_arranged_at: base.shipping_arranged_at || nowIso,
+          }
+        : {}),
       is_manual_edited: true,
       manual_edit_logs: [
         ...prevLogs,
@@ -4826,4 +5131,222 @@ export async function forceMoveOnlineOrdersStatus(
     allOrders,
     actor
   );
+}
+
+const TARGETED_ORDER_LOOKUP_COLS =
+  'id,marketplace,order_no,tracking_no,courier_raw,courier_name,courier_group,service_tier,marketplace_status,wms_status,order_created_at,paid_at,batch_id,daily_seq_date,daily_seq_no,buyer_username,recipient_name,recipient_phone,shipping_address,city,province,items,manual_edit_logs,updated_at';
+
+export async function fetchOnlineOrdersByOrderNos(
+  orderNos: string[],
+  marketplace?: OnlineMarketplace
+): Promise<Map<string, OnlineOrder>> {
+  const result = new Map<string, OnlineOrder>();
+  const uniqueClean = Array.from(
+    new Set(orderNos.map((o) => String(o || '').trim()).filter(Boolean))
+  );
+  if (uniqueClean.length === 0) return result;
+
+  if (tableModeKnown !== 'system_docs') {
+    try {
+      const mpFilter = marketplace ? `&marketplace=eq.${encodeURIComponent(marketplace)}` : '';
+      const chunkSize = 80;
+      for (let i = 0; i < uniqueClean.length; i += chunkSize) {
+        const chunk = uniqueClean.slice(i, i + chunkSize);
+        const encodedList = chunk.map((v) => `"${v.replace(/"/g, '')}"`).join(',');
+        const rows = await fulfilmentSupabaseFetch<OnlineOrder[]>(
+          'online_orders',
+          'GET',
+          null,
+          `select=${TARGETED_ORDER_LOOKUP_COLS}&order_no=in.(${encodedList})${mpFilter}`
+        );
+        for (const r of Array.isArray(rows) ? rows : []) {
+          if (r && r.order_no) {
+            result.set(String(r.order_no).trim().toUpperCase(), r);
+          }
+        }
+      }
+      tableModeKnown = 'table';
+      return result;
+    } catch (err) {
+      if (!isMissingTableError(err)) throw err;
+      tableModeKnown = 'system_docs';
+    }
+  }
+
+  try {
+    const docs = await getSystemDocs(DOCS_SECTION_ORDERS, false);
+    if (docs.length > 0 && docs[0].content) {
+      const parsed = JSON.parse(docs[0].content);
+      if (Array.isArray(parsed)) {
+        const wanted = new Set(uniqueClean.map((o) => o.toUpperCase()));
+        for (const ord of parsed as OnlineOrder[]) {
+          if (marketplace && (ord.marketplace || 'shopee') !== marketplace) continue;
+          const key = String(ord.order_no || '').trim().toUpperCase();
+          if (wanted.has(key)) {
+            result.set(key, ord);
+          }
+        }
+      }
+    }
+  } catch {}
+
+  return result;
+}
+
+export async function searchOnlineOrdersByTrackingOrOrderNo(
+  query: string,
+  marketplace?: OnlineMarketplace
+): Promise<OnlineOrder[]> {
+  const clean = String(query || '').trim().replace(/[*(),]/g, '');
+  if (!clean) return [];
+
+  if (tableModeKnown !== 'system_docs') {
+    try {
+      const mpFilter = marketplace ? `&marketplace=eq.${encodeURIComponent(marketplace)}` : '';
+      const rows = await fulfilmentSupabaseFetch<OnlineOrder[]>(
+        'online_orders',
+        'GET',
+        null,
+        `select=${TARGETED_ORDER_LOOKUP_COLS}&or=(order_no.eq.${encodeURIComponent(clean)},tracking_no.eq.${encodeURIComponent(clean)})${mpFilter}&limit=5`
+      );
+      tableModeKnown = 'table';
+      return Array.isArray(rows) ? rows : [];
+    } catch (err) {
+      if (!isMissingTableError(err)) throw err;
+      tableModeKnown = 'system_docs';
+    }
+  }
+
+  try {
+    const docs = await getSystemDocs(DOCS_SECTION_ORDERS, false);
+    if (docs.length > 0 && docs[0].content) {
+      const parsed = JSON.parse(docs[0].content);
+      if (Array.isArray(parsed)) {
+        const qUpper = clean.toUpperCase();
+        return (parsed as OnlineOrder[])
+          .filter((o) => {
+            if (marketplace && (o.marketplace || 'shopee') !== marketplace) return false;
+            return (
+              String(o.order_no || '').trim().toUpperCase() === qUpper ||
+              String(o.tracking_no || '').trim().toUpperCase() === qUpper
+            );
+          })
+          .slice(0, 5);
+      }
+    }
+  } catch {}
+  return [];
+}
+
+export async function enrichWebsiteOrdersWithAddresses(
+  addressMap: Map<string, WebsiteAddressEntry>,
+  actor: string
+): Promise<{ updatedCount: number; notFoundCount: number; updatedOrders: OnlineOrder[] }> {
+  const keys = Array.from(addressMap.keys());
+  if (keys.length === 0) {
+    return { updatedCount: 0, notFoundCount: 0, updatedOrders: [] };
+  }
+
+  const matchedMap = await fetchOnlineOrdersByOrderNos(keys, 'website');
+  const nowIso = new Date().toISOString();
+  const changedOrders: OnlineOrder[] = [];
+  let notFoundCount = 0;
+
+  for (const key of keys) {
+    const entry = addressMap.get(key);
+    if (!entry) continue;
+    const existing = matchedMap.get(key.toUpperCase());
+    if (!existing) {
+      notFoundCount += 1;
+      continue;
+    }
+
+    const prevLogs = Array.isArray(existing.manual_edit_logs) ? existing.manual_edit_logs : [];
+    const nextRecipient = isMeaningfulRecipientName(entry.recipient_name)
+      ? entry.recipient_name
+      : existing.recipient_name;
+    const nextPhone =
+      entry.recipient_phone && (entry.recipient_phone.length >= 6 || !existing.recipient_phone)
+        ? entry.recipient_phone
+        : existing.recipient_phone;
+
+    const updated: OnlineOrder = {
+      ...existing,
+      buyer_username: existing.buyer_username || existing.recipient_name,
+      recipient_name: nextRecipient,
+      recipient_phone: nextPhone,
+      shipping_address: entry.full_address || existing.shipping_address,
+      city: entry.city || existing.city,
+      is_manual_edited: true,
+      manual_edit_logs: [
+        ...prevLogs,
+        {
+          timestamp: nowIso,
+          actor: actor || 'Admin',
+          reason: 'Lengkapi alamat pengiriman dari file Alamat Website',
+          field: 'shipping_address',
+          old_value: existing.shipping_address || '',
+          new_value: entry.full_address || '',
+        },
+      ],
+      updated_at: nowIso,
+    };
+    changedOrders.push(updated);
+  }
+
+  if (changedOrders.length === 0) {
+    return { updatedCount: 0, notFoundCount, updatedOrders: [] };
+  }
+
+  if (tableModeKnown !== 'system_docs') {
+    try {
+      const chunkSize = 80;
+      for (let i = 0; i < changedOrders.length; i += chunkSize) {
+        const chunk = changedOrders.slice(i, i + chunkSize).map((o) => ({
+          id: o.id,
+          buyer_username: o.buyer_username,
+          recipient_name: o.recipient_name,
+          recipient_phone: o.recipient_phone,
+          shipping_address: o.shipping_address,
+          city: o.city,
+          is_manual_edited: o.is_manual_edited,
+          manual_edit_logs: o.manual_edit_logs,
+          updated_at: o.updated_at,
+        }));
+        await Promise.all(
+          chunk.map((row) =>
+            fulfilmentSupabaseFetch(
+              'online_orders',
+              'PATCH',
+              row,
+              `id=eq.${encodeURIComponent(row.id)}`,
+              false
+            )
+          )
+        );
+      }
+      tableModeKnown = 'table';
+      invalidateOnlineFulfilmentCache('website');
+      return {
+        updatedCount: changedOrders.length,
+        notFoundCount,
+        updatedOrders: changedOrders,
+      };
+    } catch (err) {
+      if (!isMissingTableError(err)) throw err;
+      tableModeKnown = 'system_docs';
+    }
+  }
+
+  const fetched = await fetchOnlineOrders(true, 'website');
+  const changedById = new Map(changedOrders.map((o) => [o.id, o]));
+  const allMerged = fetched.orders.map((o) => changedById.get(o.id) || o);
+  await persistOrdersBatch(changedOrders, allMerged, actor || 'Admin');
+  invalidateOnlineFulfilmentCache('website');
+
+  return {
+    updatedCount: changedOrders.length,
+    notFoundCount,
+    updatedOrders: changedOrders,
+  };
 }

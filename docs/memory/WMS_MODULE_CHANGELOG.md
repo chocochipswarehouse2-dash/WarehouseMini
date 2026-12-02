@@ -4,6 +4,19 @@
 
 ---
 
+## v2.52.0 — 3 Desember 2026
+**Modul**: Pusat Resolusi — Pengembalian Dana & Pengiriman Gagal (RTS) + Pesanan Website Impor Alamat Terpisah & Auto-Move Ber-Resi (`src/services/onlineReturnsService.ts`, `src/components/PusatResolusi/OnlineReturns/`, `src/components/PusatResolusi/PusatResolusiView.tsx`, `src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `tools/sql/online_returns_and_failed_delivery.sql`)
+- **Modul Baru: Pengembalian Dana & Pengiriman Gagal (RTS) (`Pusat Resolusi -> Pengembalian Dana / Pengiriman Gagal`)**:
+  - **Parser Multi-Sumber & Impor ZIP/XLS/XLSX Shopee (`onlineReturnsService.ts`, `OnlineReturnImportPreviewModal.tsx`)**: Mengekstrak langsung file arsip Shopee (`.zip` berisi `Order.return_refund.*.xls` & `Order.cancelled.*.xlsx`) atau upload satuan, memisahkan pengembalian dana (`refund`) dan pengiriman gagal (`failed_delivery`), membuang pembatalan belum bayar/belum dikirim, menjaga angka negatif (`RP -350`), membersihkan newline tersembunyi, dan menangani kolom duplikat `Provinsi`/`Kode Pos`.
+  - **Komparasi Pesanan Asli & Alert Tindakan Otomatis**: Mencocokkan kasus dengan `online_orders` via query tertarget `fetchOnlineOrdersByOrderNos` untuk mendeteksi pengembalian parsial (mis. pesan 5 pcs kembali 1 pcs), mismatch SKU, status *Sudah Terkirim ke Penjual namun belum diterima fisik di gudang*, dan tenggat banding mendesak (`analyzeCaseAlerts`).
+  - **Alur Kerja Admin & QC Tanpa Info Lokasi (`OnlineReturnsTab.tsx`, `OnlineReturnQcModal.tsx`, `OnlineReturnDetailAndEmailModal.tsx`)**: Tabel 10-kolom selaras tema Pesanan (tanpa kolom Lokasi), Scan/Tandai Diterima Fisik, Modal Unboxing QC (`ProductItem.k` Master Produk lookup, Salah SKU, Bukan Produk Kita, kondisi fisik reject/defect, foto GDrive, link video unboxing, rekomendasi tindak lanjut), serta kirim Laporan Email HTML via GAS (`MailApp`). Dilengkapi DDL `tools/sql/online_returns_and_failed_delivery.sql` untuk Supabase B (fallback aman `wms_system_docs` Supabase A).
+- **Pesanan Website — Impor Alamat Terpisah (`order-shipping.xls`) & Auto-Move Pesanan Ber-Resi (`onlineFulfilmentService.ts`, `OnlineMarketplaceTab.tsx`)**:
+  - Menambahkan parser alamat terpisah Website (`parseWebsiteAddressArrayBuffer`, `mergeWebsiteAddressesIntoParsedOrders`, `enrichWebsiteOrdersWithAddresses`) yang mendukung multi-file upload bersamaan maupun menu **`Impor File Alamat Website`**, sehingga `OnlineLabelA6PrintArea` mencetak alamat jalan & no. HP lengkap tanpa tertimpa saat re-import file order.
+  - Memperbaiki pesanan Website/WooCommerce ber-resi yang sebelumnya tertahan di `Sedang Diproses`: `shouldAutoReadyPickupWithResi(marketplace, serviceTier)` dan auto-sweep `loadAll` kini otomatis memindahkannya ke **`Menunggu Pickup/Drop`**.
+- **Guardrails & Memori Permanen**: Menambahkan `.agents/skills/wms-pengembalian-gagal-kirim-guardrails/SKILL.md` serta memperbarui `wms-online-fulfilment-guardrails`, `wms-supabase-egress-guardrails`, dan `WMS_FEATURE_REGISTRY.md`.
+
+---
+
 ## v2.51.0 — 2 Desember 2026
 **Modul**: Pusat Resolusi — Retur Barang (Audit Ukuran Modal Pengaturan, Link Spreadsheet & Export CSV, + Tabel/Kartu Seragam `Pesanan Saya`) (`src/components/PusatResolusi/PusatResolusiView.tsx`, `src/components/PusatResolusi/ReturBarangTab.tsx`, `src/components/PusatResolusi/ReturOrderViews.tsx`, `src/services/returBarangService.ts`, `.agents/skills/wms-table-card-split-views/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
 - **Audit Tampilan & Ukuran Modal `Pengaturan Email, Spreadsheet & Pusat Resolusi` (+ Seluruh Modal Retur)**:
