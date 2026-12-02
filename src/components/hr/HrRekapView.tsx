@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { NumberInput } from '../common/NumberInput';
+import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
 import {
   FileSpreadsheet,
   Users,
@@ -96,6 +97,7 @@ import {
   BolosDeductionMode,
   EmployeeMonthlyPayrollRow,
   PayrollAbsenceDetailItem,
+  PayrollAuditWarning,
 } from '../../utils/hrPayrollUtils';
 
 interface HrRekapViewProps {
@@ -886,6 +888,83 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
     }
   };
 
+  // Pulihkan 1-klik konflik Cuti/Izin/Sakit Disetujui yang tertimpa presensi Hadir
+  const handleResolveCutiConflict = async (warning: PayrollAuditWarning) => {
+    if (!selectedPayrollSlip || !isAdmin) return;
+    const targetStatus = warning.cutiSubtype || 'Cuti';
+    setSavingAbsenceEdit(true);
+    try {
+      const nik = (selectedPayrollSlip.nik || '').trim().toUpperCase();
+      if (warning.presensiId) {
+        const res = await updatePresensiRecord(warning.presensiId, {
+          status: targetStatus,
+          shift: targetStatus,
+          jam_masuk: null as any,
+          jam_pulang: null as any,
+          catatan: `[${targetStatus} Disetujui] ${warning.cutiAlasan || ''}`.trim(),
+        });
+        if (!res.success) {
+          throw new Error(res.error || 'Gagal memulihkan status cuti pada presensi.');
+        }
+      }
+      await saveRosterShift({
+        nik,
+        nama: selectedPayrollSlip.nama,
+        tanggal: warning.tanggal,
+        shift: targetStatus,
+        jam_masuk: '',
+        jam_pulang: '',
+        keterangan: `[${targetStatus}] ${warning.cutiAlasan || ''}`.trim(),
+      }).catch(() => {});
+      await loadData();
+      playSuccessBeep();
+      onShowToast(
+        `${selectedPayrollSlip.nama} (${warning.tanggal}) dipulihkan ke "${targetStatus}" dan potongan gaji otomatis dihitung ulang.`,
+        'success'
+      );
+    } catch (err: any) {
+      playErrorBeep();
+      onShowToast(err?.message || 'Gagal memulihkan konflik cuti.', 'error');
+    } finally {
+      setSavingAbsenceEdit(false);
+    }
+  };
+
+  // Pulihkan 1-klik jam_masuk dari timestamp asli tap WMS di catatan
+  const handleRecoverPresensiJamMasuk = async (warning: PayrollAuditWarning) => {
+    if (!selectedPayrollSlip || !isAdmin || !warning.presensiId || !warning.recoveredJamMasuk) return;
+    setSavingAbsenceEdit(true);
+    try {
+      const cleanTime =
+        warning.recoveredJamMasuk.length === 5
+          ? `${warning.recoveredJamMasuk}:00`
+          : warning.recoveredJamMasuk;
+      const existingP = presensiList.find((p) => String(p.id) === String(warning.presensiId));
+      const cleanNote = (existingP?.catatan || '')
+        .replace(/\s*\|\s*Terlambat \d+ mnt[^\n]*/gi, '')
+        .trim();
+      const res = await updatePresensiRecord(warning.presensiId, {
+        jam_masuk: cleanTime,
+        status: 'Hadir',
+        catatan: cleanNote || `Presensi Masuk via WMS (${cleanTime})`,
+      });
+      if (!res.success) {
+        throw new Error(res.error || 'Gagal memulihkan jam masuk asli.');
+      }
+      await loadData();
+      playSuccessBeep();
+      onShowToast(
+        `Jam masuk ${selectedPayrollSlip.nama} (${warning.tanggal}) dipulihkan ke ${cleanTime}.`,
+        'success'
+      );
+    } catch (err: any) {
+      playErrorBeep();
+      onShowToast(err?.message || 'Gagal memulihkan jam masuk.', 'error');
+    } finally {
+      setSavingAbsenceEdit(false);
+    }
+  };
+
   // Grand Totals
   const grandTotals = useMemo(() => {
     let jamLembur = 0;
@@ -1368,70 +1447,64 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
         </div>
       </div>
 
-      {/* TABS HEADER */}
-      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 overflow-x-auto no-scrollbar pb-1">
-        <button
-          onClick={() => setActiveTab('ringkasan')}
-          className={`px-3 py-2.5 text-xs font-extrabold rounded-2xl whitespace-nowrap transition-all cursor-pointer ${
-            activeTab === 'ringkasan'
-              ? 'bg-primary-500 text-white shadow-md shadow-primary-500/20'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          Ringkasan Per Karyawan ({summaryPerKaryawan.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('gaji')}
-          className={`px-3 py-2.5 text-xs font-extrabold rounded-2xl whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 ${
-            activeTab === 'gaji'
-              ? 'bg-primary-500 text-white shadow-md shadow-primary-500/20'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          <Wallet className="w-3.5 h-3.5" />
-          <span>Kalkulasi Gaji ({monthlyPayroll.rows.length})</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('kpi')}
-          className={`px-3 py-2.5 text-xs font-extrabold rounded-2xl whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 ${
-            activeTab === 'kpi'
-              ? 'bg-primary-500 text-white shadow-md shadow-primary-500/20'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          <Award className="w-3.5 h-3.5" />
-          <span>KPI &amp; Nilai Absensi ({kpiSummaryList.length})</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('lembur')}
-          className={`px-2 py-2.5 text-xs font-extrabold rounded-2xl whitespace-nowrap transition-all cursor-pointer ${
-            activeTab === 'lembur'
-              ? 'bg-primary-500 text-white shadow-md shadow-primary-500/20'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          Detail Lemburan ({filteredLembur.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('cuti')}
-          className={`px-2 py-2.5 text-xs font-extrabold rounded-2xl whitespace-nowrap transition-all cursor-pointer ${
-            activeTab === 'cuti'
-              ? 'bg-primary-500 text-white shadow-md shadow-primary-500/20'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          Detail Cuti & Ijin ({filteredCuti.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('absensi')}
-          className={`px-2 py-2.5 text-xs font-extrabold rounded-2xl whitespace-nowrap transition-all cursor-pointer ${
-            activeTab === 'absensi'
-              ? 'bg-primary-500 text-white shadow-md shadow-primary-500/20'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          Detail Log Presensi ({filteredPresensi.length})
-        </button>
+      {/* TABS HEADER — Liquid Glass Sliding Pill & Mobile Expanding Tabs */}
+      <div className="pb-1">
+        <MobileExpandingTabs
+          ariaLabel="Tab Rekap HR"
+          variant="pill"
+          activeId={activeTab}
+          onChange={(id) => setActiveTab(id as typeof activeTab)}
+          items={[
+            {
+              id: 'ringkasan',
+              label: 'Ringkasan Per Karyawan',
+              shortLabel: 'Ringkasan',
+              desktopLabel: 'Ringkasan Karyawan',
+              icon: Users,
+              badge: summaryPerKaryawan.length,
+            },
+            {
+              id: 'gaji',
+              label: 'Kalkulasi Gaji',
+              shortLabel: 'Gaji',
+              desktopLabel: 'Kalkulasi Gaji',
+              icon: Wallet,
+              badge: monthlyPayroll.rows.length,
+            },
+            {
+              id: 'kpi',
+              label: 'KPI & Nilai Absensi',
+              shortLabel: 'KPI',
+              desktopLabel: 'KPI & Absensi',
+              icon: Award,
+              badge: kpiSummaryList.length,
+            },
+            {
+              id: 'lembur',
+              label: 'Detail Lemburan',
+              shortLabel: 'Lembur',
+              desktopLabel: 'Detail Lemburan',
+              icon: Zap,
+              badge: filteredLembur.length,
+            },
+            {
+              id: 'cuti',
+              label: 'Detail Cuti & Ijin',
+              shortLabel: 'Cuti',
+              desktopLabel: 'Detail Cuti & Ijin',
+              icon: Palmtree,
+              badge: filteredCuti.length,
+            },
+            {
+              id: 'absensi',
+              label: 'Detail Log Presensi',
+              shortLabel: 'Presensi',
+              desktopLabel: 'Log Presensi',
+              icon: Clock,
+              badge: filteredPresensi.length,
+            },
+          ]}
+        />
       </div>
 
       {/* TAB KALKULASI GAJI BULANAN (SIKLUS 26 BULAN LALU - 25 BULAN BERJALAN) */}
@@ -1521,7 +1594,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
                   onChange={(e) => setPotonganBolosMode(e.target.value as BolosDeductionMode)}
                   className="w-full px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
-                  <option value="proporsional">Proporsional (Gaji ÷ Hari)</option>
+                  <option value="proporsional">Prorate 26 Hari (Hari/26 × Gaji Pokok)</option>
                   <option value="nominal">Nominal Tetap / Hari</option>
                   <option value="tanpa_potongan">Tanpa Potongan</option>
                 </select>
@@ -1657,6 +1730,41 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
                 </span>
               </div>
             </div>
+
+            {/* Banner Evaluasi & Double-Check Otomatis (0 Byte Egress Tambahan) */}
+            {monthlyPayroll.totals.totalAuditWarnings > 0 && (
+              <div className="p-3.5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 space-y-2">
+                <div className="flex items-start justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                    <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <span>
+                      Evaluasi &amp; Double-Check Data: {monthlyPayroll.totals.totalAuditWarnings} temuan pada{' '}
+                      {monthlyPayroll.totals.totalEmployeesWithAuditWarnings} karyawan perlu diperiksa sebelum publish slip
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {monthlyPayroll.rows
+                    .filter((row) => row.auditWarnings.length > 0)
+                    .map((row) => (
+                      <button
+                        key={row.nik}
+                        type="button"
+                        onClick={() => {
+                          setEditingAbsenceItem(null);
+                          setSelectedPayrollSlipNik(row.nik);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-white dark:bg-slate-900 border border-amber-300/80 dark:border-amber-700 text-amber-900 dark:text-amber-200 hover:bg-amber-100/70 dark:hover:bg-amber-900/40 transition-colors cursor-pointer"
+                      >
+                        <span>{row.nama}</span>
+                        <span className="px-1.5 py-0.2 rounded-md text-[10px] font-black bg-rose-100 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300 font-mono">
+                          {row.auditWarnings.length}
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Tabel Kalkulasi Gaji (Desktop) + Kartu Ringkas (Mobile) */}
@@ -1692,6 +1800,20 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
                         <td className="py-3 px-3">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-extrabold text-slate-900 dark:text-white">{r.nama}</span>
+                            {r.auditWarnings.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingAbsenceItem(null);
+                                  setSelectedPayrollSlipNik(r.nik);
+                                }}
+                                title={r.auditWarnings.map((w) => `• ${w.tanggal}: ${w.title}`).join('\n')}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 hover:bg-rose-200/80 cursor-pointer"
+                              >
+                                <AlertCircle className="w-2.5 h-2.5" />
+                                <span>{r.auditWarnings.length} Cek</span>
+                              </button>
+                            )}
                             {r.isProrataKaryawanBaru && (
                               <span
                                 title={`Karyawan baru masuk ${r.tglBergabung || '-'}. Pra-Join (${r.praJoinLabel || `${r.totalHariBelumBergabung} hari`}) tidak dihitung Bolos.`}
@@ -1821,6 +1943,11 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
                         <span className="font-extrabold text-sm text-slate-900 dark:text-white truncate">
                           {r.nama}
                         </span>
+                        {r.auditWarnings.length > 0 && (
+                          <span className="px-1.5 py-0.2 rounded text-[9px] font-extrabold bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 shrink-0">
+                            {r.auditWarnings.length} Cek Data
+                          </span>
+                        )}
                         {r.isProrataKaryawanBaru && (
                           <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 shrink-0">
                             Prorata · Join {r.tglBergabung}
@@ -3222,7 +3349,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
                   {selectedPayrollSlip.nama}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-                  {selectedPayrollSlip.nik} · {selectedPayrollSlip.divisi} · {selectedPayrollSlip.startDate} s/d {selectedPayrollSlip.endDate} · Upah Harian: Rp {selectedPayrollSlip.upahHarian.toLocaleString('id-ID')}
+                  {selectedPayrollSlip.nik} · {selectedPayrollSlip.divisi} · {selectedPayrollSlip.startDate} s/d {selectedPayrollSlip.endDate} · Prorate 1/26: Rp {selectedPayrollSlip.upahHarian.toLocaleString('id-ID')}/hari
                 </p>
               </div>
               <button
@@ -3271,6 +3398,75 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
             </div>
 
             <div className="space-y-2.5 text-xs">
+              {selectedPayrollSlip.auditWarnings.length > 0 && (
+                <div className="p-3.5 rounded-2xl bg-rose-50/90 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/70 space-y-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-rose-900 dark:text-rose-200">
+                    <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                    <span>
+                      Evaluasi &amp; Double-Check Data ({selectedPayrollSlip.auditWarnings.length} Temuan)
+                    </span>
+                  </div>
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                    {selectedPayrollSlip.auditWarnings.map((w) => (
+                      <div
+                        key={w.id}
+                        className="p-2.5 rounded-xl bg-white dark:bg-slate-900/90 border border-rose-200/80 dark:border-rose-800/60 flex flex-col sm:flex-row sm:items-start justify-between gap-2"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono font-bold text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                              {w.tanggal}
+                            </span>
+                            <span className="font-extrabold text-[11px] text-rose-800 dark:text-rose-200">
+                              {w.title}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {w.detail}
+                          </p>
+                        </div>
+                        {isAdmin && w.type === 'CUTI_CONFLICT' && w.presensiId && (
+                          <button
+                            type="button"
+                            disabled={savingAbsenceEdit}
+                            onClick={() => handleResolveCutiConflict(w)}
+                            className="shrink-0 px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white transition-colors cursor-pointer"
+                          >
+                            Pulihkan ke {w.cutiSubtype || 'Cuti'}
+                          </button>
+                        )}
+                        {isAdmin && w.type === 'PRESENSI_TIME_MISMATCH' && w.presensiId && w.recoveredJamMasuk && (
+                          <button
+                            type="button"
+                            disabled={savingAbsenceEdit}
+                            onClick={() => handleRecoverPresensiJamMasuk(w)}
+                            className="shrink-0 px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white transition-colors cursor-pointer"
+                          >
+                            Pulihkan {w.recoveredJamMasuk.slice(0, 5)}
+                          </button>
+                        )}
+                        {(w.type === 'LEMBUR_DUPLICATE' ||
+                          w.type === 'LEMBUR_NOMINAL_MISMATCH' ||
+                          w.type === 'LEMBUR_OVERLAP_WORK' ||
+                          w.type === 'LEMBUR_ON_CUTI') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedPayrollSlipNik(null);
+                              setSelectedNik(selectedPayrollSlip.nik);
+                              setActiveTab('lembur');
+                            }}
+                            className="shrink-0 px-2.5 py-1.5 rounded-lg text-[10px] font-bold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer"
+                          >
+                            Cek Tab Lembur
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {selectedPayrollSlip.isProrataKaryawanBaru && (
                 <div className="p-3 rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/70 text-[11px] text-indigo-900 dark:text-indigo-200 space-y-1">
                   <div className="font-extrabold flex items-center gap-1.5">
@@ -3350,7 +3546,11 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
                 </div>
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-600 dark:text-slate-300">
-                    Potongan Tidak Hadir Tanpa Absen ({selectedPayrollSlip.totalTidakHadirTanpaAbsen} hari)
+                    Potongan Tidak Hadir Tanpa Absen (
+                    {potonganBolosMode === 'proporsional'
+                      ? `${selectedPayrollSlip.totalTidakHadirTanpaAbsen}/26 × Gaji Pokok`
+                      : `${selectedPayrollSlip.totalTidakHadirTanpaAbsen} hari`}
+                    )
                   </span>
                   <span className="font-mono font-bold text-rose-600 dark:text-rose-400 shrink-0">
                     {showSalaryNumbers ? `-Rp ${selectedPayrollSlip.potonganTidakHadir.toLocaleString('id-ID')}` : '-Rp ••••'}
@@ -3358,7 +3558,8 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
                 </div>
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-600 dark:text-slate-300">
-                    Potongan Cuti / Izin / Sakit Unpaid (C:{selectedPayrollSlip.totalHariCuti} · I:{selectedPayrollSlip.totalHariIzin} · S:{selectedPayrollSlip.totalHariSakit})
+                    Potongan Cuti / Izin / Sakit Unpaid (C:{selectedPayrollSlip.totalHariCuti} · I:{selectedPayrollSlip.totalHariIzin} · S:{selectedPayrollSlip.totalHariSakit}
+                    {potongGajiCutiIzinSakit ? ` · ${selectedPayrollSlip.totalHariCutiIzinSakit}/26 × Gaji Pokok` : ''})
                   </span>
                   <span className="font-mono font-bold text-rose-600 dark:text-rose-400 shrink-0">
                     {showSalaryNumbers ? `-Rp ${selectedPayrollSlip.potonganCutiIzinSakit.toLocaleString('id-ID')}` : '-Rp ••••'}
@@ -3482,6 +3683,14 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
                               onSubmit={handleSaveAbsenceEdit}
                               className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 space-y-2"
                             >
+                              {absEditStatus === 'Hadir' && (item.tipe === 'CUTI' || item.tipe === 'IZIN' || item.tipe === 'SAKIT') && (
+                                <div className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[10px] font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
+                                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    Perhatian: Tanggal ini memiliki status {item.statusLabel}. Mengubah ke &quot;Hadir&quot; akan menimpa status cuti/izin/sakit sehingga hari ini tidak dipotong gaji.
+                                  </span>
+                                </div>
+                              )}
                               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                                 <div>
                                   <label className="block text-[10px] font-bold text-slate-500 mb-0.5">

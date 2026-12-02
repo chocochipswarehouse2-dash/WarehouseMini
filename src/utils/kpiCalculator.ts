@@ -284,13 +284,14 @@ export function calculateKpiAbsensi({
     let lateMins = 0;
     if (actualStartMins !== null) {
       const rawDiff = actualStartMins - standardStartMins;
-      if (rawDiff <= 0) {
-        lateMins = 0;
-      } else if (rawDiff > 15 || (p.status === 'Terlambat' && rawDiff > 0)) {
+      if (rawDiff > 15) {
         lateMins = rawDiff;
+      } else {
+        lateMins = 0;
       }
     } else {
-      lateMins = extractLateMinutes(p.catatan);
+      const parsed = extractLateMinutes(p.catatan);
+      lateMins = parsed > 15 ? parsed : 0;
     }
     totalMenitTerlambat += lateMins;
 

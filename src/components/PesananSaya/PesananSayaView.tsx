@@ -6,6 +6,7 @@ import {
 import { UserSession, ProductItem } from '../../types';
 import { ManualShipmentTab } from './ManualShipmentTab';
 import { IGLiveTab } from './IGLiveTab';
+import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
 
 interface PesananSayaViewProps {
   session: UserSession | null;
@@ -106,44 +107,24 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
 
   return (
     <div className="flex flex-col space-y-2 sm:space-y-3 pb-2 sm:pb-3">
-      {/* Header & Tabs Style Quality Control - Hemat Area Kerja & Rapi di HP */}
-      <div className="bg-slate-100/90 dark:bg-[#09090b]/90 p-1 sm:p-1.5 rounded-xl sm:rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs shrink-0 print:hidden">
-        <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar scroll-smooth py-0.5 px-0.5">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                id={`tab-pesanan-${tab.id}`}
-                onClick={() => setActiveTab(tab.id as TabType)}
-                className={`flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 sm:py-2 rounded-lg sm:rounded-xl font-bold text-xs sm:text-sm whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer select-none ${
-                  isActive
-                    ? `${tab.color} text-white shadow-sm ring-1`
-                    : 'bg-white/80 dark:bg-[#131d31]/70 text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-[#131d31] hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span>
-                  <span className="sm:hidden">{tab.shortLabel}</span>
-                  <span className="hidden sm:inline">{tab.label}</span>
-                </span>
-                {tab.isComingSoon && (
-                  <span
-                    className={`text-[9px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
-                      isActive
-                        ? 'bg-white/25 text-white'
-                        : 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
-                    }`}
-                  >
-                    Soon
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+      {/* Liquid Glass Sliding Pill & Mobile Expanding Channel Tabs */}
+      <div className="shrink-0 print:hidden">
+        <MobileExpandingTabs
+          ariaLabel="Kanal Pesanan"
+          variant="pill"
+          activeId={activeTab}
+          onChange={(id) => setActiveTab(id as TabType)}
+          items={tabs.map((tab) => ({
+            id: tab.id,
+            label: tab.label,
+            shortLabel: tab.shortLabel,
+            icon: tab.icon,
+            activePillClassName: tab.color,
+            activeTextClassName: 'text-white',
+            buttonId: `tab-pesanan-${tab.id}`,
+            isComingSoon: tab.isComingSoon,
+          }))}
+        />
       </div>
 
       {/* Tab Content Area */}

@@ -9503,6 +9503,19 @@ export async function submitPresensiRecord(record: Partial<PresensiRecord>): Pro
   const isExplicitNonWorkingStatus = ['libur', 'off', 'cuti', 'izin', 'ijin', 'sakit', 'alpha', 'bolos'].some(
     (k) => explicitStatusLower === k || explicitStatusLower.includes(k)
   );
+  // Cegah tap Masuk ulang (dari HP lain / double tap) menimpa jam_masuk yang lebih awal & catatan tap aslinya
+  const isDuplicateWmsCheckIn = Boolean(
+    existing?.jam_masuk &&
+      !isExplicitNonWorkingStatus &&
+      !cleanPayload.jam_pulang &&
+      String(record.catatan || '').includes('Presensi Masuk via WMS')
+  );
+  if (isDuplicateWmsCheckIn && existing?.jam_masuk) {
+    cleanPayload.jam_masuk = existing.jam_masuk;
+    if (existing.catatan) {
+      cleanPayload.catatan = existing.catatan;
+    }
+  }
   const effectiveJamMasuk = isExplicitNonWorkingStatus
     ? cleanPayload.jam_masuk
     : cleanPayload.jam_masuk || existing?.jam_masuk;
@@ -10210,17 +10223,83 @@ export async function fetchLemburRecords(
 }
 
 /**
- * Submit new lembur request
+ * Submit new lembur request (dengan guardrail anti-duplikat, anti-bentrok jam kerja, anti-hari cuti, & sinkronisasi nominal otomatis)
  */
 export async function submitLemburRecord(record: Partial<LemburRecord>): Promise<LemburRecord> {
   const sb = getSupabaseClient();
   const id = record.id || `LMB-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-  const payload = { ...record, id };
+  const payload: Partial<LemburRecord> = { ...record, id };
   if (payload.jam_mulai) {
     payload.jam_mulai = payload.jam_mulai.replace(/\./g, ':');
   }
   if (payload.jam_selesai) {
     payload.jam_selesai = payload.jam_selesai.replace(/\./g, ':');
+  }
+
+  // Validasi lapisan service (query ketat 1 karyawan + 1 tanggal, hanya dieksekusi saat submit)
+  if (payload.nik && payload.tanggal && payload.jam_mulai && payload.jam_selesai) {
+    const [{ validateLemburSubmission }, { fetchPublishedPayslipIndex }] = await Promise.all([
+      import('../utils/hrValidationUtils'),
+      import('./hrPayslipService'),
+    ]);
+    const cleanNik = payload.nik.trim();
+    const cleanDate = payload.tanggal.trim();
+    const [existingSameDay, rosterRows, cutiRows, masterShiftRows, payslipIdx] = await Promise.all([
+      sb
+        .from('lembur')
+        .select('id,nik,tanggal,jam_mulai,jam_selesai,durasi_jam,status')
+        .eq('nik', cleanNik)
+        .eq('tanggal', cleanDate)
+        .limit(20)
+        .then((r) => (r.data || []) as LemburRecord[]),
+      sb
+        .from('roster_shift')
+        .select('id,nik,tanggal,shift,jam_masuk,jam_pulang')
+        .eq('nik', cleanNik)
+        .eq('tanggal', cleanDate)
+        .limit(2)
+        .then((r) => (r.data || []) as RosterShiftRecord[]),
+      sb
+        .from('perijinan_cuti')
+        .select('id,nik,jenis,tgl_mulai,tgl_selesai,status')
+        .eq('nik', cleanNik)
+        .lte('tgl_mulai', cleanDate)
+        .gte('tgl_selesai', cleanDate)
+        .limit(10)
+        .then((r) => (r.data || []) as PerijinanCutiRecord[]),
+      sb
+        .from('master_shift')
+        .select('id,nama_shift,jam_masuk,jam_pulang')
+        .limit(20)
+        .then((r) => (r.data || []) as MasterShiftRecord[]),
+      fetchPublishedPayslipIndex().catch(() => ({ periods: {} })),
+    ]);
+
+    const validation = validateLemburSubmission({
+      nik: cleanNik,
+      tanggal: cleanDate,
+      jamMulai: payload.jam_mulai,
+      jamSelesai: payload.jam_selesai,
+      existingLemburList: existingSameDay,
+      existingCutiList: cutiRows,
+      roster: rosterRows[0] || null,
+      masterShifts: masterShiftRows,
+      deskripsi: payload.deskripsi,
+      publishedPeriods: payslipIdx?.periods || {},
+    });
+
+    if (!validation.valid) {
+      const firstErr = validation.errors[0];
+      throw new Error(
+        `${firstErr.title}: ${firstErr.message}${firstErr.suggestion ? ` ${firstErr.suggestion}` : ''}`
+      );
+    }
+
+    const rate = Number(payload.rate_lembur) || 10000;
+    const durasi = validation.computedDurationHours;
+    payload.durasi_jam = durasi;
+    payload.rate_lembur = rate;
+    payload.total_lembur = Math.round(durasi * rate);
   }
 
   const { data, error } = await sb
@@ -10264,16 +10343,33 @@ export async function updateLemburStatus(
 }
 
 /**
- * Edit data pengajuan lembur
+ * Edit data pengajuan lembur (selalu menyinkronkan total_lembur = durasi_jam × rate_lembur agar tidak mismatch)
  */
 export async function updateLemburRecord(
   id: string,
   data: Partial<LemburRecord>
 ): Promise<void> {
   const sb = getSupabaseClient();
+  const patch: Partial<LemburRecord> = { ...data };
+  if (patch.jam_mulai) patch.jam_mulai = patch.jam_mulai.replace(/\./g, ':');
+  if (patch.jam_selesai) patch.jam_selesai = patch.jam_selesai.replace(/\./g, ':');
+
+  if (patch.durasi_jam !== undefined && patch.total_lembur === undefined) {
+    let rate = Number(patch.rate_lembur) || 0;
+    if (rate <= 0) {
+      const { data: existing } = await sb
+        .from('lembur')
+        .select('rate_lembur')
+        .eq('id', id)
+        .maybeSingle();
+      rate = Number(existing?.rate_lembur) || 10000;
+    }
+    patch.total_lembur = Math.round(Number(patch.durasi_jam) * rate);
+  }
+
   const { error } = await sb
     .from('lembur')
-    .update(data)
+    .update(patch)
     .eq('id', id);
 
   if (error) {
@@ -10324,12 +10420,57 @@ export async function fetchCutiRecords(
 }
 
 /**
- * Submit new cuti / ijin request
+ * Submit new cuti / ijin request (dengan guardrail tanggal terbalik, cuti ganda/bentrok, & konflik lembur aktif)
  */
 export async function submitCutiRecord(record: Partial<PerijinanCutiRecord>): Promise<PerijinanCutiRecord> {
   const sb = getSupabaseClient();
   const id = record.id || `CTI-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-  const payload = { ...record, id };
+  const payload: Partial<PerijinanCutiRecord> = { ...record, id };
+
+  if (payload.nik && payload.tgl_mulai) {
+    const [{ validateCutiSubmission }, { fetchPublishedPayslipIndex }] = await Promise.all([
+      import('../utils/hrValidationUtils'),
+      import('./hrPayslipService'),
+    ]);
+    const cleanNik = payload.nik.trim();
+    const start = payload.tgl_mulai.trim();
+    const end = (payload.tgl_selesai || start).trim();
+    const [existingCutis, existingLemburs, payslipIdx] = await Promise.all([
+      sb
+        .from('perijinan_cuti')
+        .select('id,nik,jenis,tgl_mulai,tgl_selesai,status')
+        .eq('nik', cleanNik)
+        .lte('tgl_mulai', end)
+        .gte('tgl_selesai', start)
+        .limit(20)
+        .then((r) => (r.data || []) as PerijinanCutiRecord[]),
+      sb
+        .from('lembur')
+        .select('id,nik,tanggal,jam_mulai,jam_selesai,status')
+        .eq('nik', cleanNik)
+        .gte('tanggal', start)
+        .lte('tanggal', end)
+        .limit(20)
+        .then((r) => (r.data || []) as LemburRecord[]),
+      fetchPublishedPayslipIndex().catch(() => ({ periods: {} })),
+    ]);
+
+    const check = validateCutiSubmission({
+      nik: cleanNik,
+      jenis: payload.jenis || 'Cuti Tahunan',
+      tglMulai: start,
+      tglSelesai: end,
+      existingCutiList: existingCutis,
+      existingLemburList: existingLemburs,
+      publishedPeriods: payslipIdx?.periods || {},
+    });
+    if (!check.valid) {
+      const firstErr = check.errors[0];
+      throw new Error(
+        `${firstErr.title}: ${firstErr.message}${firstErr.suggestion ? ` ${firstErr.suggestion}` : ''}`
+      );
+    }
+  }
 
   const { data, error } = await sb
     .from('perijinan_cuti')

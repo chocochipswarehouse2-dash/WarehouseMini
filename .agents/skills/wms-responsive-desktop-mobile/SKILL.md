@@ -122,8 +122,16 @@ Use Tailwind CSS responsive prefixes consistently across all components:
    - Sembunyikan subjudul instruksional panjang 2–3 baris atau petunjuk shortcut keyboard (`Ctrl+V`) pada mobile (`hidden sm:flex` / `hidden sm:block`) agar daftar pesanan langsung tampil di atas lipatan layar (*above the fold*).
 3. **Filter Sekunder Mobile Wajib Slide-Up Bottom Sheet**:
    - Modul dengan lebih dari 4 dropdown filter (seperti `RekapToolbar` Manual Shipment) WAJIB merender panel filter inline khusus Desktop (`hidden sm:block`) dan **Slide-Up Bottom Sheet** khusus Mobile (`sm:hidden fixed inset-0`, portal ke `document.body`) lengkap dengan tombol sticky `Reset` & `Tampilkan N Pesanan`.
-4. **Anti-Potong Label Sub-Tab & Bottom Navigation Mobile**:
+4. **Liquid Glass Sliding-Pill Tabs & Floating Mobile Bottom Dock (`v2.50.6`)**:
+   - **Floating Liquid Glass Mobile Bottom Dock (`src/components/common/MobileLiquidBottomDock.tsx` dipakai `Sidebar.tsx`, `< 1024px`)**:
+     - Kiri: Kapsul kaca mengambang (`wms-liquid-glass-bar`, `rounded-full`, `h-[56px]`) berisi 4 tab cepat + **3D Sliding Liquid Glass Lens (`wms-liquid-glass-lens`)** yang dapat **diketuk maupun digeser dengan jempol (drag-to-scrub)** melintasi ikon; tab aktif melebar halus (`flex-[1.95]` + CSS Grid `0fr -> 1fr`) menampilkan `[Ikon] Label`, sedangkan tab non-aktif tampil ringkas sebagai ikon ber-hitbox `>= 44px`. Dilengkapi *tactile landing micro-nudge* (`wms-animate-nudge-*`), *3D glass flip* (`wms-animate-lens-flip-*`), & *icon land spring* (`wms-animate-icon-land`) yang otomatis nonaktif pada `prefers-reduced-motion`.
+     - Kanan: **Detached Circular Liquid Glass Orb (`w-[56px] h-[56px] rounded-full wms-liquid-glass-orb`)** untuk pemicu **Semua Menu (App Launcher)** lengkap dengan badge angka/dot di sudut kanan atas orb. Saat halaman aktif berasal dari App Launcher, orb menyala kontras tinggi (`wms-liquid-glass-pill`) menampilkan ikon halaman aktif.
+     - Tinggi total dock melayang (`56px + ~10px` jarak bawah) menjaga batas ketat `<= 15%` sticky cap; halaman fullscreen seperti `live_chat` wajib menyisakan `pb-[calc(76px+env(safe-area-inset-bottom))] lg:pb-0`.
+   - **Liquid Glass Sliding Pill + Mobile Expanding Sub-Tabs (`src/components/common/MobileExpandingTabs.tsx`)**:
+     - Diterapkan lintas modul utama (`PesananSayaView`, `InventoryView`, `HrRekapView`, `PresensiView`, `LemburCutiView`).
+     - Memakai **GPU sliding pill (`translate3d`)** ber-`ResizeObserver` (tidak boleh me-remount container via React `key` agar transisi glide kontinu tidak putus!), **live text color switching** saat pill/lens digeser, **drag-to-scrub** (pada strip yang dapat di-scroll horizontal, drag aktif saat memegang pill aktif agar tidak bentrok dengan scroll jari), mode **Expanding Mobile (`< 640px`)**, dan **Full-Label Web Desktop (`>= 640px`)**.
    - Untuk 3 sub-tab sejajar (seperti `ManualShipmentTab`), gunakan `grid grid-cols-3 sm:inline-flex` dengan label ringkas di mobile (`Form`, `Alterasi`, `Rekap`) dan label penuh di desktop (`sm:inline`) agar ketiga tab terlihat utuh tanpa terpotong `Rek...`.
-   - Pada Mobile Bottom Navigation (`Sidebar.tsx`), pastikan `shortLabel` setiap item maksimal 1 kata ringkas (`<= 9` karakter, mis. `'Loading'` bukan `'Loading Dock'`) agar tidak terpotong elipsis `Loading Do...`.
+   - Pastikan `shortLabel` setiap item Bottom Dock maksimal 1 kata ringkas (`<= 9` karakter, mis. `'Loading'` bukan `'Loading Dock'`).
+
 
 

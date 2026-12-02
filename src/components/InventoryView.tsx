@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useDeferredValue, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Search,
   RefreshCw,
@@ -23,6 +24,8 @@ import {
   ArrowUpDown,
   RotateCcw,
   MoreHorizontal,
+  SlidersHorizontal,
+  Check,
 } from 'lucide-react';
 import {
   InventoryPickingCartDrawer,
@@ -35,6 +38,7 @@ import type { ProductItem, UserSession } from '../types';
 import type { ScannerLayoutMode } from './OperasiStokView';
 import { hasPermission, isSuperadmin, isStoreAccountSession } from '../services/permissions';
 import { InventoryLokasiExportModal } from './InventoryLokasiExportModal';
+import { MobileExpandingTabs, type ExpandingTabItem } from './common/MobileExpandingTabs';
 import {
   buildCatalogBases,
   composeAreaRows,
@@ -42,12 +46,18 @@ import {
   sortAreaRows,
   computeAreaStats,
   buildAreaInventoryCsv,
+  buildLocationDetailCsv,
   composeRows,
   getSizeOrder,
   ALL_AREAS,
   type InventorySortOption,
   type InventoryStockStatusFilter,
 } from './inventory/inventoryModel';
+import {
+  LOCATION_BLOCK_OPTIONS,
+  compileLocationFilter,
+  buildSafeLocationFileSlug,
+} from '../utils/locationFilterUtils';
 import { isCorruptedColorCodeSize } from '../utils/sortUtils';
 import {
   useInventoryStock,
@@ -186,14 +196,32 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
   const deferredSearch = useDeferredValue(searchQuery);
 
   const [selectedArea, setSelectedArea] = useState<string>('ALL');
+  const [selectedBlocks, setSelectedBlocks] = useState<string[]>([]);
+  const [locationExpr, setLocationExpr] = useState<string>('');
+  const deferredLocationExpr = useDeferredValue(locationExpr);
   const [stockStatus, setStockStatus] = useState<InventoryStockStatusFilter>('ADA_STOK');
   const [selectedSize, setSelectedSize] = useState<string>('ALL');
   const [sortOption, setSortOption] = useState<InventorySortOption>('NAME_ASC');
   const [isMobileActionsOpen, setIsMobileActionsOpen] = useState(false);
+  const [isMobileLocSheetOpen, setIsMobileLocSheetOpen] = useState(false);
+  const [visual3DInitialView, setVisual3DInitialView] = useState<'2d' | '3d'>('3d');
+
+  const activeLocationMatcher = useMemo(
+    () => compileLocationFilter(deferredLocationExpr, selectedBlocks),
+    [deferredLocationExpr, selectedBlocks]
+  );
+
+  const handleToggleBlock = useCallback((blockId: string) => {
+    setSelectedBlocks((prev) =>
+      prev.includes(blockId) ? prev.filter((id) => id !== blockId) : [...prev, blockId]
+    );
+  }, []);
 
   const hasCustomFilters =
     searchQuery.trim() !== '' ||
     selectedArea !== 'ALL' ||
+    selectedBlocks.length > 0 ||
+    locationExpr.trim() !== '' ||
     stockStatus !== 'ADA_STOK' ||
     selectedSize !== 'ALL' ||
     sortOption !== 'NAME_ASC';
@@ -201,6 +229,8 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
   const handleResetFilters = useCallback(() => {
     setSearchQuery('');
     setSelectedArea('ALL');
+    setSelectedBlocks([]);
+    setLocationExpr('');
     setStockStatus('ADA_STOK');
     setSelectedSize('ALL');
     setSortOption('NAME_ASC');
@@ -212,6 +242,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
   // 4. Modal Lokasi Export & Print PDF + Stock Take Recommendation
   const [isLokasiExportModalOpen, setIsLokasiExportModalOpen] = useState(false);
   const [selectedExportLocation, setSelectedExportLocation] = useState('CC001');
+  const [selectedExportLocations, setSelectedExportLocations] = useState<string[] | undefined>(undefined);
   const [isStockTakeRecOpen, setIsStockTakeRecOpen] = useState(false);
 
   useEffect(() => {
@@ -220,8 +251,21 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
     return () => window.removeEventListener('wms_open_stock_take_recommendations', handleOpenStockTakeRec);
   }, []);
 
-  const handleOpenLokasiExport = useCallback((locName?: string) => {
-    if (locName) setSelectedExportLocation(locName);
+  const matchedActiveLocationNamesRef = useRef<string[]>([]);
+
+  const handleOpenLokasiExport = useCallback((locName?: string, multiLocations?: string[]) => {
+    if (Array.isArray(multiLocations) && multiLocations.length > 0) {
+      setSelectedExportLocations(multiLocations);
+      setSelectedExportLocation(multiLocations[0]);
+    } else if (locName) {
+      setSelectedExportLocations(undefined);
+      setSelectedExportLocation(locName);
+    } else if (matchedActiveLocationNamesRef.current.length > 0) {
+      setSelectedExportLocations(matchedActiveLocationNamesRef.current);
+      setSelectedExportLocation(matchedActiveLocationNamesRef.current[0]);
+    } else {
+      setSelectedExportLocations(undefined);
+    }
     setIsLokasiExportModalOpen(true);
   }, []);
 
@@ -286,15 +330,17 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
     });
   }, [allAreaRows]);
 
-  // Step C: Filter Area Rows
+  // Step C: Filter Area Rows (including specific rack range / multi-block filter — 0 Byte Egress)
   const filteredAreaRows = useMemo(() => {
     return filterAreaRows(allAreaRows, {
       query: deferredSearch,
       selectedArea,
       stockStatus,
       selectedSize,
+      locationExpr: deferredLocationExpr,
+      selectedBlocks,
     });
-  }, [allAreaRows, deferredSearch, selectedArea, stockStatus, selectedSize]);
+  }, [allAreaRows, deferredSearch, selectedArea, stockStatus, selectedSize, deferredLocationExpr, selectedBlocks]);
 
   // Step D: Sort Area Rows
   const sortedAreaRows = useMemo(() => {
@@ -305,6 +351,22 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
   const stats = useMemo(() => {
     return computeAreaStats(filteredAreaRows);
   }, [filteredAreaRows]);
+
+  // Unique rack locations currently matching active location/block filter (for 1-click Lokasi & Print handoff)
+  const matchedActiveLocationNames = useMemo(() => {
+    if (!activeLocationMatcher.isActive) return [];
+    const set = new Set<string>();
+    for (let i = 0; i < filteredAreaRows.length; i++) {
+      const locs = filteredAreaRows[i].locations;
+      for (let j = 0; j < locs.length; j++) {
+        const loc = String(locs[j].lokasi || '').trim().toUpperCase();
+        if (loc && loc !== '-') set.add(loc);
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [activeLocationMatcher.isActive, filteredAreaRows]);
+
+  matchedActiveLocationNamesRef.current = matchedActiveLocationNames;
 
   // For Detail Drawer (only compute 28k SKU composition when a SKU drawer is actually opened)
   const allSkuRows = useMemo(() => {
@@ -337,7 +399,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
     }
   };
 
-  // 7. CSV Export (Product per Area format)
+  // 7. CSV Export (Product per Area & Scoped Per-Rack Detail — 0 Byte Egress)
   const canExportData = hasPermission(session ?? null, 'action_export_data');
   const handleExportCsv = () => {
     if (!sortedAreaRows.length) {
@@ -349,12 +411,41 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `WMS_INVENTORY_AREA_${selectedArea.toLowerCase()}_${new Date().toISOString().slice(0, 10)}.csv`;
+    const scopeSlug = activeLocationMatcher.isActive
+      ? buildSafeLocationFileSlug(matchedActiveLocationNames, activeLocationMatcher.summaryLabel)
+      : selectedArea.toLowerCase();
+    link.download = `WMS_INVENTORY_${scopeSlug}_${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    if (onNotify) onNotify(`File CSV berhasil diunduh (${sortedAreaRows.length} baris area)!`, 'success');
+    if (onNotify) onNotify(`File CSV berhasil diunduh (${sortedAreaRows.length} baris)!`, 'success');
+  };
+
+  const handleExportLocationDetailCsv = () => {
+    if (!sortedAreaRows.length) {
+      if (onNotify) onNotify('Tidak ada data rincian lokasi yang bisa diekspor.', 'warning');
+      return;
+    }
+    const csv = buildLocationDetailCsv(sortedAreaRows);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const scopeSlug = activeLocationMatcher.isActive
+      ? buildSafeLocationFileSlug(matchedActiveLocationNames, activeLocationMatcher.summaryLabel)
+      : selectedArea.toLowerCase();
+    link.download = `WMS_STOK_PER_RAK_${scopeSlug}_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    if (onNotify) {
+      onNotify(
+        `CSV rincian per rak berhasil diunduh (${matchedActiveLocationNames.length || stats.activeLocationsCount} rak)!`,
+        'success'
+      );
+    }
   };
 
   // ==========================================
@@ -620,106 +711,73 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
         } justify-between gap-2 shadow-xs`}
       >
         <div
-          className={`flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar scroll-smooth whitespace-nowrap py-0.5 px-0.5 w-full min-w-0 ${
+          className={`w-full min-w-0 ${
             activeTab === 'scanner' ? 'min-[1720px]:w-auto' : '2xl:w-auto'
           }`}
         >
-          {canViewCapacity && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('capacity')}
-              className={`px-3 sm:px-3.5 py-2 text-xs font-extrabold rounded-xl transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
-                activeTab === 'capacity'
-                  ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-black shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <LayoutGrid className="w-4 h-4 shrink-0" />
-              <span className="sm:hidden">Kapasitas</span>
-              <span className="hidden sm:inline xl:hidden">Kapasitas Rak</span>
-              <span className="hidden xl:inline">Dashboard Interaktif Kapasitas</span>
-            </button>
-          )}
+          {(() => {
+            const inventoryTabItems: ExpandingTabItem<'capacity' | 'visual_3d' | 'inventory' | 'scanner' | 'logs'>[] = [];
+            if (canViewCapacity) {
+              inventoryTabItems.push({
+                id: 'capacity',
+                label: 'Dashboard Interaktif Kapasitas',
+                shortLabel: 'Kapasitas',
+                desktopLabel: 'Kapasitas Rak',
+                xlLabel: 'Dashboard Interaktif Kapasitas',
+                icon: LayoutGrid,
+              });
+            }
+            if (canViewInventory) {
+              inventoryTabItems.push({
+                id: 'visual_3d',
+                label: '3D Visual Kapasitas',
+                shortLabel: 'Denah 3D',
+                desktopLabel: '3D Visual',
+                xlLabel: '3D Visual Kapasitas',
+                icon: Box,
+                buttonId: 'tab-inventory-3d-visual',
+              });
+              inventoryTabItems.push({
+                id: 'inventory',
+                label: 'Data Inventory Produk',
+                shortLabel: 'Stok Produk',
+                desktopLabel: 'Data Inventory',
+                xlLabel: 'Data Inventory Produk',
+                icon: Boxes,
+              });
+            }
+            if (canUseScanner && scannerComponent) {
+              inventoryTabItems.push({
+                id: 'scanner',
+                label: 'Scanner Barcode',
+                shortLabel: 'Scanner',
+                desktopLabel: 'Scanner Barcode',
+                icon: ScanBarcode,
+                badge: scannedCount > 0 ? scannedCount : null,
+                buttonId: 'tab-inventory-scanner',
+              });
+            }
+            if (canViewLogs) {
+              inventoryTabItems.push({
+                id: 'logs',
+                label: 'Log Produk',
+                shortLabel: 'Log',
+                desktopLabel: 'Log Produk',
+                icon: ClipboardList,
+                buttonId: 'tab-inventory-logs',
+              });
+            }
 
-          {canViewInventory && (
-            <button
-              type="button"
-              id="tab-inventory-3d-visual"
-              onClick={() => setActiveTab('visual_3d')}
-              className={`px-3 sm:px-3.5 py-2 text-xs font-extrabold rounded-xl transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
-                activeTab === 'visual_3d'
-                  ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-black shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Box className="w-4 h-4 shrink-0" />
-              <span className="sm:hidden">Denah 3D</span>
-              <span className="hidden sm:inline xl:hidden">3D Visual</span>
-              <span className="hidden xl:inline">3D Visual Kapasitas</span>
-            </button>
-          )}
-
-          {canViewInventory && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('inventory')}
-              className={`px-3 sm:px-3.5 py-2 text-xs font-extrabold rounded-xl transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
-                activeTab === 'inventory'
-                  ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-black shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Boxes className="w-4 h-4 shrink-0" />
-              <span className="sm:hidden">Stok Produk</span>
-              <span className="hidden sm:inline xl:hidden">Data Inventory</span>
-              <span className="hidden xl:inline">Data Inventory Produk</span>
-            </button>
-          )}
-
-          {canUseScanner && scannerComponent && (
-            <button
-              type="button"
-              id="tab-inventory-scanner"
-              onClick={() => setActiveTab('scanner')}
-              className={`px-3 sm:px-3.5 py-2 text-xs font-extrabold rounded-xl transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
-                activeTab === 'scanner'
-                  ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-black shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <ScanBarcode className="w-4 h-4 shrink-0" />
-              <span className="sm:hidden">Scanner</span>
-              <span className="hidden sm:inline">Scanner Barcode</span>
-              {scannedCount > 0 && (
-                <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-black font-mono ${
-                    activeTab === 'scanner'
-                      ? 'bg-white/20 text-white dark:bg-black/20 dark:text-black'
-                      : 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300'
-                  }`}
-                >
-                  {scannedCount}
-                </span>
-              )}
-            </button>
-          )}
-
-          {canViewLogs && (
-            <button
-              type="button"
-              id="tab-inventory-logs"
-              onClick={() => setActiveTab('logs')}
-              className={`px-3 sm:px-3.5 py-2 text-xs font-extrabold rounded-xl transition-all flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 ${
-                activeTab === 'logs'
-                  ? 'bg-slate-900 text-white dark:bg-amber-500 dark:text-black shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <ClipboardList className="w-4 h-4 shrink-0" />
-              <span className="sm:hidden">Log</span>
-              <span className="hidden sm:inline">Log Produk</span>
-            </button>
-          )}
+            return (
+              <MobileExpandingTabs
+                ariaLabel="Tab Inventory"
+                variant="pill"
+                activeId={activeTab}
+                onChange={(id) => setActiveTab(id)}
+                items={inventoryTabItems}
+              />
+            );
+          })()}
         </div>
 
         {/* Right Side: Scanner Layout Switcher + Import Button (when on Scanner tab) OR Inventory Summary */}
@@ -820,6 +878,10 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
           session={session}
           onNotify={onNotify}
           onOpenPrintModal={handleOpenLokasiExport}
+          onOpenFloorplan2D={() => {
+            setVisual3DInitialView('2d');
+            setActiveTab('visual_3d');
+          }}
           onRefreshStock={handleManualRefresh}
           onRelocationSuccess={() => reload(true)}
           isRefreshingStock={isRefreshing || phase === 'syncing'}
@@ -835,6 +897,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
           onOpenPrintModal={handleOpenLokasiExport}
           onRefreshStock={handleManualRefresh}
           isRefreshingStock={isRefreshing || phase === 'syncing'}
+          initialViewMode={visual3DInitialView}
         />
       )}
 
@@ -1093,17 +1156,30 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
                 </button>
 
                 {canExportData && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsMobileActionsOpen(false);
-                      handleExportCsv();
-                    }}
-                    className="h-8 px-2.5 text-[11px] font-bold bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-95 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                    <span>Unduh CSV</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMobileActionsOpen(false);
+                        handleExportCsv();
+                      }}
+                      className="h-8 px-2.5 text-[11px] font-bold bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-95 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>CSV Ringkasan</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsMobileActionsOpen(false);
+                        handleExportLocationDetailCsv();
+                      }}
+                      className="h-8 px-2.5 text-[11px] font-bold bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-95 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                      <span>CSV Per Rak</span>
+                    </button>
+                  </>
                 )}
               </div>
             )}
@@ -1153,8 +1229,98 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
               </div>
             </div>
 
-            {/* ROW 3 (MOBILE ONLY < lg): Horizontal Swipeable Sort + Status Stok + Size + Reset Chips */}
+            {/* ROW 2.5 (DESKTOP ONLY >= lg): Smart Location Range & Multi-Block Filter + Scoped Per-Rack Export */}
+            <div className="hidden lg:flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80">
+              <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                <div className="relative w-52 xl:w-64 shrink-0">
+                  <MapPin className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={locationExpr}
+                    onChange={(e) => setLocationExpr(e.target.value.toUpperCase())}
+                    placeholder="Lokasi: A001-005, B, C"
+                    title="Filter rentang atau blok spesifik (mis. A001-005, C, B & C) tanpa tarik ulang server"
+                    className={`w-full h-8 pl-8 pr-7 text-[11.5px] font-mono font-bold rounded-lg border transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/50 ${
+                      locationExpr.trim()
+                        ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-300 dark:border-indigo-700 text-indigo-800 dark:text-indigo-200'
+                        : 'bg-slate-50 dark:bg-[#0E1420] border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 placeholder:font-sans placeholder:font-medium'
+                    }`}
+                  />
+                  {locationExpr && (
+                    <button
+                      type="button"
+                      onClick={() => setLocationExpr('')}
+                      aria-label="Bersihkan filter lokasi"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Multi-select Block Quick Chips */}
+                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar whitespace-nowrap min-w-0">
+                  {LOCATION_BLOCK_OPTIONS.map((blk) => {
+                    const isAct = selectedBlocks.includes(blk.id);
+                    return (
+                      <button
+                        key={blk.id}
+                        type="button"
+                        onClick={() => handleToggleBlock(blk.id)}
+                        title={`${blk.label} (${blk.description}) — klik untuk pilih/gabung beberapa blok`}
+                        className={`h-7 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer shrink-0 border ${
+                          isAct
+                            ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 dark:border-white shadow-2xs'
+                            : 'bg-white dark:bg-[#0E1420] text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {blk.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Scoped Location Export & Summary */}
+              {activeLocationMatcher.isActive && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-[11px] font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                    {matchedActiveLocationNames.length} rak · {stats.totalFisik.toLocaleString('id-ID')} pcs
+                  </span>
+                  {canExportData && (
+                    <button
+                      type="button"
+                      onClick={handleExportLocationDetailCsv}
+                      className="h-7 px-2.5 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1 cursor-pointer shadow-2xs"
+                      title="Ekspor rincian 1 baris per (Lokasi Rak + SKU) sesuai filter lokasi aktif"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span>CSV Per Rak</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* ROW 3 (MOBILE ONLY < lg): Horizontal Swipeable Lokasi/Blok + Sort + Status Stok + Size + Reset Chips */}
             <div className="flex lg:hidden items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap pt-1 border-t border-slate-100 dark:border-slate-800/80">
+              <button
+                type="button"
+                onClick={() => setIsMobileLocSheetOpen(true)}
+                className={`h-7 px-2.5 text-[11px] font-bold rounded-lg border inline-flex items-center gap-1 shrink-0 active:scale-95 cursor-pointer ${
+                  activeLocationMatcher.isActive
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                    : 'bg-slate-50 dark:bg-[#0E1420] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                <span>
+                  {activeLocationMatcher.isActive
+                    ? `Lokasi: ${activeLocationMatcher.summaryLabel}`
+                    : 'Lokasi / Blok'}
+                </span>
+              </button>
+
               <div className="relative inline-flex items-center shrink-0">
                 <ArrowUpDown className="w-3 h-3 text-slate-500 dark:text-slate-400 absolute left-2 pointer-events-none" />
                 <select
@@ -1304,7 +1470,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
               onLoc={handleOpenLokasiExport}
               onAddToCart={handleAddToCart}
               onNotify={onNotify}
-              resetKey={`${selectedArea}_${deferredSearch}_${stockStatus}_${selectedSize}_${sortOption}`}
+              resetKey={`${selectedArea}_${deferredSearch}_${deferredLocationExpr}_${selectedBlocks.join(',')}_${stockStatus}_${selectedSize}_${sortOption}`}
             />
           )}
 
@@ -1349,8 +1515,12 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
       {isLokasiExportModalOpen && (
         <InventoryLokasiExportModal
           isOpen={isLokasiExportModalOpen}
-          onClose={() => setIsLokasiExportModalOpen(false)}
+          onClose={() => {
+            setIsLokasiExportModalOpen(false);
+            setSelectedExportLocations(undefined);
+          }}
           initialLocation={selectedExportLocation}
+          initialLocations={selectedExportLocations}
           stockList={exportStockSnapshot}
           productCatalog={productCatalog}
           currentLocations={currentLocations}
@@ -1358,6 +1528,152 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
           onNotify={onNotify}
         />
       )}
+
+      {/* ========================================================
+          6B. MOBILE SLIDE-UP BOTTOM SHEET: FILTER LOKASI & BLOK RAK
+          ======================================================== */}
+      {isMobileLocSheetOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[130] lg:hidden flex flex-col justify-end bg-slate-950/60 backdrop-blur-[2px] animate-in fade-in duration-150">
+            <div
+              className="flex-1"
+              onClick={() => setIsMobileLocSheetOpen(false)}
+              aria-hidden="true"
+            />
+            <div className="bg-white dark:bg-[#131d31] rounded-t-3xl border-t border-slate-200 dark:border-slate-800 shadow-2xl max-h-[86vh] flex flex-col animate-in slide-in-from-bottom-6 duration-200 pb-[env(safe-area-inset-bottom)]">
+              <div className="pt-3 pb-2 flex justify-center">
+                <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700" />
+              </div>
+
+              <div className="px-4 pb-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <MapPin className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                    <span>Filter Lokasi &amp; Blok Rak</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Pilih 1 atau gabungkan beberapa blok/rentang rak sekaligus
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileLocSheetOpen(false)}
+                  className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 cursor-pointer"
+                  aria-label="Tutup"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 overflow-y-auto space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
+                    Ketik Rentang atau Kode Rak
+                  </label>
+                  <div className="relative">
+                    <MapPin className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={locationExpr}
+                      onChange={(e) => setLocationExpr(e.target.value.toUpperCase())}
+                      placeholder="Contoh: A001-005 atau B, C"
+                      className="w-full h-11 pl-9 pr-9 text-xs font-mono font-bold rounded-xl bg-slate-50 dark:bg-[#0E1420] border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    {locationExpr && (
+                      <button
+                        type="button"
+                        onClick={() => setLocationExpr('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    Pilih Blok Cepat (Bisa Pilih Lebih dari Satu)
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {LOCATION_BLOCK_OPTIONS.map((blk) => {
+                      const isAct = selectedBlocks.includes(blk.id);
+                      return (
+                        <button
+                          key={blk.id}
+                          type="button"
+                          onClick={() => handleToggleBlock(blk.id)}
+                          className={`min-h-[44px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition-all active:scale-95 cursor-pointer ${
+                            isAct
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                              : 'bg-slate-50 dark:bg-[#0E1420] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold truncate">{blk.label}</div>
+                            <div
+                              className={`text-[10px] truncate ${
+                                isAct ? 'text-indigo-100' : 'text-slate-400'
+                              }`}
+                            >
+                              {blk.description}
+                            </div>
+                          </div>
+                          {isAct && <Check className="w-4 h-4 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#0E1420] border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
+                  <span className="text-slate-500 dark:text-slate-400 font-semibold">
+                    Hasil filter saat ini
+                  </span>
+                  <span className="font-mono font-extrabold text-slate-900 dark:text-white">
+                    {stats.skuCount.toLocaleString('id-ID')} SKU ·{' '}
+                    {stats.totalFisik.toLocaleString('id-ID')} pcs
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 bg-white dark:bg-[#131d31]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedBlocks([]);
+                    setLocationExpr('');
+                  }}
+                  className="h-11 px-4 rounded-xl text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Reset
+                </button>
+                {canExportData && activeLocationMatcher.isActive && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMobileLocSheetOpen(false);
+                      handleExportLocationDetailCsv();
+                    }}
+                    className="h-11 px-3 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>CSV Rak</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsMobileLocSheetOpen(false)}
+                  className="flex-1 h-11 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm cursor-pointer"
+                >
+                  Terapkan Filter
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* ========================================================
           7. FLOATING ACTION BUTTON (FAB) ORDER PICKING

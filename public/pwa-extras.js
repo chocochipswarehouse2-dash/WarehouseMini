@@ -12,10 +12,11 @@ async function safeShowNotification(title, options) {
   if (!self.registration || typeof self.registration.showNotification !== 'function') {
     return;
   }
+  const { autoCloseMs = 0, ...rawOptions } = options || {};
   const opts = {
     icon: '/icon-192.png',
     badge: '/icon-192.png',
-    ...options,
+    ...rawOptions,
     requireInteraction: false,
   };
 
@@ -66,8 +67,8 @@ async function safeShowNotification(title, options) {
     }
   }
 
-  // Auto-hide popup notifikasi OS setelah 10 detik (tetap tersimpan di Notification Hub)
-  if (opts.tag) {
+  // Hanya tutup otomatis jika autoCloseMs > 0 (notifikasi background dibiarkan tetap di tray HP seperti WhatsApp)
+  if (opts.tag && autoCloseMs > 0) {
     setTimeout(() => {
       try {
         if (self.registration && typeof self.registration.getNotifications === 'function') {
@@ -85,7 +86,7 @@ async function safeShowNotification(title, options) {
             .catch(() => {});
         }
       } catch {}
-    }, 10000);
+    }, autoCloseMs);
   }
 }
 
@@ -622,9 +623,9 @@ async function checkNewOrdersInBackground() {
       }
     } catch {}
 
-    // c) Cek Izin Pulang Cepat (delta created_at, tanpa select=*)
+    // c) Cek Izin Pulang Awal / Cepat (delta created_at, tanpa select=*)
     try {
-      const ipcUrl = `${cfg.supabaseUrl}/rest/v1/izin_pulang_cepat?select=id,nik,nama,tanggal,jam_pulang_rencana,jam_pulang_awal,alasan,created_at&created_at=gt.${encodeURIComponent(sinceIso)}&order=created_at.desc&limit=6`;
+      const ipcUrl = `${cfg.supabaseUrl}/rest/v1/izin_pulang_awal?select=id,nik,nama,tanggal,jam_pulang_rencana,alasan,created_at&created_at=gt.${encodeURIComponent(sinceIso)}&order=created_at.desc&limit=6`;
       const resIpc = await fetch(ipcUrl, { method: 'GET', headers });
       if (resIpc.ok) {
         const rowsIpc = await resIpc.json();
@@ -1084,6 +1085,9 @@ self.addEventListener('push', (event) => {
     data: {
       url: data.url || '/',
       page: data.page || '',
+      hrSection: data.hrSection || '',
+      produksiTab: data.produksiTab || '',
+      kodeProduksi: data.kodeProduksi || '',
       roomId: data.roomId || '',
       roomName: data.roomName || '',
       roomType: data.roomType || '',
@@ -1102,16 +1106,38 @@ self.addEventListener('push', (event) => {
 
   event.waitUntil(
     (async () => {
+      let isMuted = false;
       try {
         const cfg = await getSwConfig();
-        if (cfg && cfg.enabled === false) return;
+        if (cfg && cfg.enabled === false) isMuted = true;
       } catch {}
-      // Jika aplikasi sedang terbuka & terlihat, tab utama sudah menampilkan toast + bunyi sendiri → hindari notifikasi ganda
+
+      let hasFocusedClient = false;
       try {
         const clientList = await clients.matchAll({ type: 'window', includeUncontrolled: true });
-        if (clientList.some((c) => c.focused && c.visibilityState === 'visible')) return;
+        hasFocusedClient = clientList.some((c) => c.focused && c.visibilityState === 'visible');
       } catch {}
-      await safeShowNotification(data.title, options);
+
+      // PENTING (Spec Web Push userVisibleOnly: true — iOS Safari & Chrome Android):
+      // Setiap event `push` WAJIB memanggil showNotification(). Jika di-skip 3x di iOS,
+      // Apple APNs mencabut PushSubscription perangkat secara permanen!
+      // Bila tab sedang terbuka/fokus atau mode senyap aktif, tampilkan notifikasi silent singkat (auto-close 1.2 dtk)
+      // agar kontrak browser terpenuhi tanpa mengganggu layar pengguna.
+      if (hasFocusedClient || isMuted) {
+        await safeShowNotification(data.title, {
+          ...options,
+          silent: true,
+          vibrate: undefined,
+          autoCloseMs: 1200,
+        });
+        return;
+      }
+
+      // Saat layar HP terkunci / aplikasi di background: biarkan notifikasi tetap di tray (autoCloseMs: 0)
+      await safeShowNotification(data.title, {
+        ...options,
+        autoCloseMs: 0,
+      });
     })()
   );
 });

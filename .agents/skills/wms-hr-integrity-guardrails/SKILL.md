@@ -1,0 +1,59 @@
+---
+name: wms-hr-integrity-guardrails
+description: Permanent HR Attendance, Overtime (Lembur), Leave (Cuti/Izin/Sakit), Shift Roster, and Payroll integrity guardrails for ALL WMS coding agents (AI Studio & Antigravity). Enforces strict preventive validation, cross-table consistency, and 0-byte-egress audit rules.
+---
+
+# WMS HR Integrity & Validation Guardrails (Wajib Semua Agen)
+
+Skill permanen ini mengunci seluruh aturan bisnis kritis untuk modul HR (`LemburCutiView`, `HrApprovalView`, `HrRekapView`, `PresensiView`, `RosterShiftView`, `KaryawanView`, `hrValidationUtils.ts`, `hrPayrollUtils.ts`, `kpiCalculator.ts`, `supabase.ts`). Semua agen coding WAJIB menjaga invarian di bawah ini saat menambah atau mengubah fitur HR apa pun.
+
+---
+
+## 1. Aturan Validasi Wajib Lembur (`validateLemburSubmission` — UI + Service Layer)
+Validasi harus dijalankan **ganda**: instan di UI (0 byte egress dari state memori) **DAN** di lapisan service (`submitLemburRecord` / `updateLemburRecord`) agar tidak bisa ditembus dari tab ganda maupun komponen lain:
+
+1. **Tolak Duplikat & Bentrok Jam di Tanggal Sama (`OVERLAP_EXISTING_LEMBUR`)**:
+   - Karyawan tidak boleh mengajukan/mengedit lembur pada tanggal yang sama jika jamnya **identik atau beririsan (overlap)** dengan lembur aktif lain (`Diajukan` atau `Disetujui`; status `Ditolak`/`Dibatalkan` diabaikan).
+   - Dua sesi lembur terpisah di hari yang sama tetap diperbolehkan selama **tidak beririsan** (mis. `06:00–08:00` sebelum shift dan `17:00–19:00` sesudah shift).
+2. **Tolak Lembur Menabrak Jam Kerja Shift (`OVERLAP_WORK_SHIFT`) + Pengecualian Ketat Lembur Jam Istirahat (`[LEMBUR ISTIRAHAT]`)**:
+   - Jam kerja shift diambil berurutan dari `roster_shift` -> `master_shift` (`Shift 1: 08:00–17:00`, `Shift 2: 09:00–18:00`, `Shift 3a: 12:00–21:00`, `Shift 3b: 11:00–20:00`) -> fallback `presensi.shift`.
+   - Jika lembur beririsan sedikit pun dengan jam kerja shift (contoh: jadwal `Shift 1 08:00–17:00`, input lembur `06:00–09:00` -> irisan `08:00–09:00`), **SISTEM WAJIB MENOLAK** baik saat pengajuan karyawan, saat edit Admin, maupun saat tombol **Setujui** diklik Admin.
+   - **Pengecualian Tunggal — Mode Lembur Jam Istirahat (`[LEMBUR ISTIRAHAT]`, 0 migrasi skema SQL)**: Lembur di dalam jam kerja shift HANYA boleh lolos ke antrean **Approval Atasan (`Diajukan`)** apabila seluruh syarat berikut terpenuhi sekaligus:
+     1. Ditandai eksplisit sebagai **Lembur Jam Istirahat** (`isBreakOvertime: true` / prefix `[LEMBUR ISTIRAHAT]` di `deskripsi`).
+     2. Durasi **maksimal 1 jam (`<= 60` menit)**.
+     3. Rentang jam **sepenuhnya berada di dalam jam kerja shift** (contoh sah: `12:00–13:00` pada Shift 1 `08:00–17:00`). Jam yang melebihi 1 jam (`12:00–14:00`) atau menyeberang batas awal/akhir shift (`06:00–09:00`, `07:30–08:30`) **WAJIB TETAP DITOLAK (`INVALID_BREAK_OVERTIME`)** meski checkbox dicentang.
+     4. Pada kartu Approval (`HrApprovalView`) wajib tampil badge indigo **`Lembur Jam Istirahat (Perlu Cek Atasan)`** agar Admin dapat meninjau & memutuskan Setujui/Tolak. Rekaman `[LEMBUR ISTIRAHAT]` yang sah & disetujui dikecualikan dari false-alarm `LEMBUR_OVERLAP_WORK` di audit payroll.
+   - Hari berjadwal `OFF` / `Libur` tidak memiliki jam kerja reguler sehingga lembur tetap sah di hari libur.
+3. **Tolak Lembur di Hari Cuti / Izin / Sakit Aktif (`CONFLICT_ACTIVE_CUTI`)**:
+   - Jika karyawan memiliki pengajuan `Cuti`, `Izin`, atau `Sakit` berstatus `Diajukan`/`Disetujui` (selain `Ijin Pulang Cepat`) atau roster bertuliskan Cuti/Izin/Sakit pada tanggal tersebut, lembur **WAJIB DITOLAK**.
+4. **Tolak Durasi Tidak Wajar / Jam Terbalik (`INVALID_LEMBUR_DURATION`)**:
+   - Jam mulai === jam selesai (`durasi <= 0`) atau `durasi > 12 jam` dalam 1 pengajuan **WAJIB DITOLAK** (mencegah salah ketik jam terbalik yang dihitung lintas tengah malam 20+ jam).
+5. **Kunci Tutup Buku Periode Gaji Published (`PUBLISHED_PAYROLL_LOCKED`) & Guardrail Backdate**:
+   - **Tutup Buku Otomatis**: Gunakan indeks SWR-cached `fetchPublishedPayslipIndex()` (`hr_published_payslips_index` ~500B) lewat `findLockedPublishedPeriod()`. Jika tanggal lembur/cuti masuk rentang periode gaji yang Slip Gajinya **sudah di-Publish** untuk NIK tersebut (`publishedNiks`), sistem **WAJIB MENOLAK** pengajuan baru, edit, persetujuan (ACC), pembatalan, reset, maupun penghapusan sampai HR membatalkan publish periode tersebut di menu **Rekap & Gaji**.
+   - **Batas Mundur Tanggal (Backdate)**: Pengajuan mandiri karyawan untuk tanggal **`> 31 hari`** ke belakang **WAJIB DITOLAK (`BACKDATE_LIMIT_EXCEEDED`)**; tanggal **`> 3 hari`** ke belakang memunculkan peringatan kuning **`Pengajuan Susulan (H+N)`** (`BACKDATE_WARNING`) di form & kartu Approval. Admin tetap bisa melakukan koreksi historis (selama periode belum Tutup Buku Published) dengan tanda peringatan `H+N`.
+6. **Sinkronisasi Mutlak `total_lembur = Math.round(durasi_jam × rate_lembur)`**:
+   - Setiap kali `jam_mulai`, `jam_selesai`, atau `durasi_jam` dibuat/diedit (termasuk di modal Edit `HrApprovalView` dan di `updateLemburRecord`), `total_lembur` **WAJIB dihitung ulang otomatis** agar mustahil terjadi nominal basi (seperti `3 jam × Rp 10.000` tersimpan `Rp 120.000`).
+7. **Peringatan Cerdas Non-Blocking Saat Approval (`NO_PRESENSI_WARNING` & `OUTSIDE_PRESENSI_WINDOW`)**:
+   - Tampilkan peringatan kuning di form & kartu Approval jika belum ada absen datang pada tanggal lembur, atau jam lembur mulai > 15 menit lebih awal dari tap datang / selesai > 15 menit melewati tap pulang aktual, agar Admin wajib cek bukti kerja sebelum ACC.
+
+---
+
+## 2. Aturan Validasi Wajib Cuti / Izin / Sakit (`validateCutiSubmission`)
+1. **Tolak Tanggal Terbalik (`INVALID_CUTI_RANGE`)**: `tgl_selesai < tgl_mulai` wajib ditolak (dilarang memakai `Math.abs` yang menyamarkan tanggal terbalik).
+2. **Tolak Cuti/Izin Ganda atau Beririsan (`OVERLAP_EXISTING_CUTI`)**: Dilarang mengajukan cuti/izin/sakit penuh di tanggal yang sudah memiliki pengajuan aktif (`Diajukan`/`Disetujui`).
+3. **Tolak Cuti di Tanggal yang Sudah Ada Lembur Aktif (`CONFLICT_ACTIVE_LEMBUR`)**: Mencegah konflik silang Cuti + Lembur pada hari yang sama.
+4. **Kunci Tutup Buku Periode Gaji Published (`PUBLISHED_PAYROLL_LOCKED`)**: Menolak pengajuan, edit, ACC, pembatalan, reset, maupun hapus cuti bila rentang tanggal beririsan dengan periode Slip Gaji yang sudah di-Publish untuk NIK tersebut.
+5. **Proteksi Penimpaan Cuti oleh Presensi Manual**: Admin wajib diperingatkan tegas jika mencoba mengubah status tanggal `Cuti`/`Izin`/`Sakit` menjadi `Hadir` di `HrRekapView`, dan detektor `CUTI_CONFLICT` harus selalu aktif menangkap baris `presensi` manual `08:00–17:00` yang menimpa `perijinan_cuti` `Disetujui`.
+
+---
+
+## 3. Aturan Integritas Presensi, KPI & Penggajian
+1. **Anti-Overwrite Tap Masuk Ganda (`submitPresensiRecord`)**: Tap masuk WMS kedua di hari yang sama (`Presensi Masuk via WMS` tanpa `jam_pulang`) **DILARANG menimpa `jam_masuk` & `catatan` tap pagi pertama**.
+2. **Toleransi Keterlambatan Ketat `<= 15` Menit**: Evaluasi telat wajib memakai jadwal **Roster aktual**; jika `selisih <= 15` menit maka menit terlambat **selalu `0`** meski kolom `status` lama berlabel `Terlambat`.
+3. **Siklus Gaji & Prorate Tidak Masuk Kerja**:
+   - Cut-off gaji wajib **26 bulan lalu s/d 25 bulan berjalan** (kalender jadwal shift Roster tetap tanggal 1 s/d akhir bulan).
+   - Potongan tidak masuk kerja (Alpha & Cuti/Izin/Sakit unpaid) wajib memakai **Prorate Tetap 26 Hari**: `Math.round((Jumlah Hari Tidak Masuk / 26) × Gaji Pokok)`.
+   - Datang tapi tidak absen pulang: denda tetap `Rp 10.000`, gaji harian tetap dibayar.
+   - Akumulasi telat `> 30 menit/bulan`: denda `Rp 5.000/hari` untuk hari telat yang melampaui batas toleransi.
+4. **Karyawan Baru Mid-Period (`tgl_bergabung`)**: Karyawan yang baru mulai tap di tengah periode namun `tgl_bergabung` masih kosong wajib ditandai warning `MISSING_JOIN_DATE` agar HR segera mengisi `tgl_bergabung` (mengaktifkan status `Pra-Join` & prorata proporsional).
+5. **0 Byte Egress Tambahan untuk Audit & UI Validation**: Seluruh validasi realtime di form/approval dan detektor `auditWarnings` di `calculateMonthlyPayroll` wajib mengolah data memori (0 query ekstra saat render/ketik). Query targeted di service hanya boleh jalan saat user klik **Submit** (<= 4 query ringan 1 karyawan + 1 tanggal).

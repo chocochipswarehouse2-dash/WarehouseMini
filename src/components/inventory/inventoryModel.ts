@@ -26,6 +26,7 @@ import {
   lookupCategoryByName,
   isCorruptedColorCodeSize,
 } from '../../utils/sortUtils';
+import { compileLocationFilter } from '../../utils/locationFilterUtils';
 
 // ========================================================
 // CONSTANTS (kolom area sesuai spesifikasi WMS / DealPOS)
@@ -1290,6 +1291,8 @@ export interface InventoryAreaFilter {
   onlyActive?: boolean;
   stockStatus?: InventoryStockStatusFilter;
   selectedSize?: string; // 'ALL' or normalized size token
+  locationExpr?: string; // e.g. "A001-005", "B, C", "A001-010, B001"
+  selectedBlocks?: string[]; // e.g. ['B', 'C']
 }
 
 export function filterAreaRows(rows: InventoryAreaRow[], f: InventoryAreaFilter): InventoryAreaRow[] {
@@ -1298,13 +1301,41 @@ export function filterAreaRows(rows: InventoryAreaRow[], f: InventoryAreaFilter)
   const selSize = f.selectedSize && f.selectedSize !== 'ALL' ? f.selectedSize.trim().toUpperCase() : null;
   const stockStatus: InventoryStockStatusFilter =
     f.stockStatus ?? (f.onlyActive ? 'ADA_STOK' : 'ALL');
+  const locMatcher = compileLocationFilter(f.locationExpr, f.selectedBlocks);
 
   const rawOut: InventoryAreaRow[] = [];
   for (let i = 0; i < rows.length; i++) {
-    const r = rows[i];
+    let r = rows[i];
+
+    // Jika filter lokasi spesifik / blok aktif (mis. A001-005 atau B & C),
+    // potong lokasi & qty baris agar HANYA menghitung stok di lokasi yang diminta (0 Byte egress)
+    if (locMatcher.isActive) {
+      const matchedLocs = r.locations.filter((l) => l && l.lokasi && locMatcher.matches(l.lokasi));
+      if (matchedLocs.length === 0) continue;
+      let scopedQty = 0;
+      let hasNeg = false;
+      for (let j = 0; j < matchedLocs.length; j++) {
+        const q = Number(matchedLocs[j].qty) || 0;
+        scopedQty += q;
+        if (q < 0) hasNeg = true;
+      }
+      const scopedLocStr = matchedLocs.map((l) => `${l.lokasi} (${l.qty})`).join(', ');
+      r = {
+        ...r,
+        locations: matchedLocs,
+        qty: scopedQty,
+        locStr: scopedLocStr,
+        isNeg: scopedQty < 0 || hasNeg,
+        active: scopedQty !== 0 || matchedLocs.length > 0,
+      };
+    }
 
     if (stockStatus === 'ADA_STOK') {
-      if (!r.active) continue;
+      if (locMatcher.isActive) {
+        if (r.qty <= 0 && !r.isNeg) continue;
+      } else if (!r.active) {
+        continue;
+      }
     } else if (stockStatus === 'FISIK_ONLY') {
       if (r.qty <= 0) continue;
     } else if (stockStatus === 'DP_ONLY') {
@@ -1396,5 +1427,65 @@ export function buildAreaInventoryCsv(rows: InventoryAreaRow[]): string {
   }
   return '\uFEFF' + headers.join(',') + '\n' + lines.join('\n');
 }
+
+/**
+ * Ekspor CSV rinci 1 baris per (LOKASI_RAK + SKU) sesuai hasil filter lokasi aktif.
+ */
+export function buildLocationDetailCsv(rows: InventoryAreaRow[]): string {
+  const headers = ['LOKASI_RAK', 'AREA', 'KATEGORI', 'NAMA_PRODUK', 'SIZE', 'SKU', 'QTY_DI_LOKASI', 'DEALPOS'];
+  const entries: Array<{
+    lokasi: string;
+    area: string;
+    kategori: string;
+    produk: string;
+    size: string;
+    sku: string;
+    qty: number;
+    dp: number;
+  }> = [];
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r.locations || r.locations.length === 0) continue;
+    for (let j = 0; j < r.locations.length; j++) {
+      const l = r.locations[j];
+      if (!l || !l.lokasi || l.lokasi === '-') continue;
+      entries.push({
+        lokasi: l.lokasi,
+        area: r.area,
+        kategori: r.kategori,
+        produk: r.produk,
+        size: r.size || '-',
+        sku: r.sku,
+        qty: Number(l.qty) || 0,
+        dp: r.dp,
+      });
+    }
+  }
+
+  entries.sort((a, b) => {
+    const lc = a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
+    if (lc !== 0) return lc;
+    const pc = a.produk.localeCompare(b.produk, undefined, { sensitivity: 'base' });
+    if (pc !== 0) return pc;
+    return a.sku.localeCompare(b.sku);
+  });
+
+  const lines = entries.map((e) =>
+    [
+      csvText(e.lokasi),
+      csvText(e.area),
+      csvText(e.kategori),
+      csvText(e.produk),
+      csvText(e.size),
+      csvText(e.sku),
+      e.qty,
+      e.dp,
+    ].join(',')
+  );
+
+  return '\uFEFF' + headers.join(',') + '\n' + lines.join('\n');
+}
+
 
 

@@ -54,6 +54,18 @@ import {
   fetchMasterShiftList,
 } from '../../services/supabase';
 import { playSuccessBeep, playErrorBeep } from '../../services/audio';
+import {
+  fetchPublishedPayslipIndex,
+  type PublishedPayslipPeriodMeta,
+} from '../../services/hrPayslipService';
+import {
+  calculateLemburDurationHours,
+  findLockedPublishedPeriod,
+  formatBreakOvertimeDescription,
+  isBreakOvertimeDescription,
+  validateLemburSubmission,
+  validateCutiSubmission,
+} from '../../utils/hrValidationUtils';
 
 interface HrApprovalViewProps {
   session: UserSession | null;
@@ -90,19 +102,23 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
   const [presensiList, setPresensiList] = useState<PresensiRecord[]>([]);
   const [rosterList, setRosterList] = useState<RosterShiftRecord[]>([]);
   const [masterShifts, setMasterShifts] = useState<MasterShiftRecord[]>([]);
+  const [publishedPeriods, setPublishedPeriods] = useState<Record<string, PublishedPayslipPeriodMeta>>({});
   const [processingId, setProcessingId] = useState<string | null>(null);
 
   // Modal Edit State
   const [editingItem, setEditingItem] = useState<{
     type: 'lembur' | 'cuti';
     id: string;
+    nik?: string;
     nama: string;
+    jenis?: string;
     tanggal?: string;
     tgl_mulai?: string;
     tgl_selesai?: string;
     jam_mulai?: string;
     jam_selesai?: string;
     durasi_jam?: number;
+    rate_lembur?: number;
     jumlah_hari?: number;
     alasan?: string;
     catatan?: string;
@@ -116,7 +132,7 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
       const startRange = new Date(now.getFullYear(), now.getMonth() - 3, 1).toISOString().slice(0, 10);
       const endRange = new Date(now.getFullYear(), now.getMonth() + 2, 0).toISOString().slice(0, 10);
 
-      const [lList, cList, tsList, ipList, pList, rList, mList] = await Promise.all([
+      const [lList, cList, tsList, ipList, pList, rList, mList, payslipIdx] = await Promise.all([
         fetchLemburRecords(),
         fetchCutiRecords(),
         fetchTukarShiftList(),
@@ -124,6 +140,7 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
         fetchPresensiRange(startRange, endRange),
         fetchRosterShiftList(undefined, startRange, endRange),
         fetchMasterShiftList(),
+        fetchPublishedPayslipIndex().catch(() => ({ periods: {} })),
       ]);
       setLemburList(lList);
       setCutiList(cList);
@@ -132,6 +149,7 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
       setPresensiList(pList);
       setRosterList(rList);
       setMasterShifts(mList);
+      setPublishedPeriods(payslipIdx?.periods || {});
     } catch (err) {
       console.warn('Gagal memuat data persetujuan:', err);
       onShowToast('Gagal memuat data persetujuan', 'error');
@@ -248,6 +266,15 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
 
   // Reset / Batalkan Approval Lembur (Kembalikan ke status Diajukan)
   const handleResetLembur = async (item: LemburRecord) => {
+    const locked = findLockedPublishedPeriod(item.nik, item.tanggal, item.tanggal, publishedPeriods);
+    if (locked) {
+      playErrorBeep();
+      onShowToast(
+        `Periode gaji ${locked.label} (${locked.startDate} s/d ${locked.endDate}) sudah ditutup (Slip Gaji Published). Batalkan publish periode terlebih dahulu di Rekap & Gaji sebelum mereset lembur ini.`,
+        'error'
+      );
+      return;
+    }
     if (!confirm(`Batalkan approval lembur untuk ${item.nama}? Status akan dikembalikan ke 'Diajukan'.`)) return;
     setProcessingId(item.id);
     try {
@@ -267,6 +294,15 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
 
   // Hapus Lembur Permanen
   const handleDeleteLembur = async (item: LemburRecord) => {
+    const locked = findLockedPublishedPeriod(item.nik, item.tanggal, item.tanggal, publishedPeriods);
+    if (locked) {
+      playErrorBeep();
+      onShowToast(
+        `Periode gaji ${locked.label} (${locked.startDate} s/d ${locked.endDate}) sudah ditutup (Slip Gaji Published). Batalkan publish periode terlebih dahulu di Rekap & Gaji sebelum menghapus lembur ini.`,
+        'error'
+      );
+      return;
+    }
     if (!confirm(`Hapus permanen pengajuan lembur ${item.nama} (${item.tanggal})? Tindakan ini tidak dapat dibatalkan.`)) return;
     setProcessingId(item.id);
     try {
@@ -286,6 +322,18 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
   const handleExecuteConfirmedAction = async () => {
     if (!confirmActionModal) return;
     const { type, item } = confirmActionModal;
+    const checkStart = type === 'delete_lembur' ? item.tanggal : item.tgl_mulai;
+    const checkEnd = type === 'delete_lembur' ? item.tanggal : item.tgl_selesai || item.tgl_mulai;
+    const locked = findLockedPublishedPeriod(item.nik, checkStart, checkEnd, publishedPeriods);
+    if (locked) {
+      playErrorBeep();
+      onShowToast(
+        `Periode gaji ${locked.label} (${locked.startDate} s/d ${locked.endDate}) sudah ditutup (Slip Gaji Published). Batalkan publish terlebih dahulu di Rekap & Gaji sebelum mengubah data ini.`,
+        'error'
+      );
+      setConfirmActionModal(null);
+      return;
+    }
     setProcessingId(item.id);
     try {
       const approver = session?.name || session?.username || "Admin";
@@ -391,14 +439,72 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
   // Simpan Perubahan Edit
   const handleSaveEdit = async () => {
     if (!editingItem) return;
+
+    if (editingItem.type === 'lembur') {
+      const targetNik = editingItem.nik || lemburList.find((l) => l.id === editingItem.id)?.nik || '';
+      const targetShift = getEmployeeShiftAndAttendance(targetNik, editingItem.nama, editingItem.tanggal);
+      const check = validateLemburSubmission({
+        nik: targetNik,
+        tanggal: editingItem.tanggal || '',
+        jamMulai: editingItem.jam_mulai || '',
+        jamSelesai: editingItem.jam_selesai || '',
+        excludeLemburId: editingItem.id,
+        existingLemburList: lemburList,
+        existingCutiList: cutiList,
+        roster: targetShift.roster,
+        presensi: targetShift.presensi,
+        masterShifts,
+        deskripsi: editingItem.alasan,
+        publishedPeriods,
+        isAdminAction: true,
+      });
+      if (!check.valid) {
+        playErrorBeep();
+        const err = check.errors[0];
+        onShowToast(`${err.title}: ${err.message}`, 'error');
+        return;
+      }
+    } else if (editingItem.type === 'cuti') {
+      const existingCuti = cutiList.find((c) => c.id === editingItem.id);
+      const targetNik = editingItem.nik || existingCuti?.nik || '';
+      const targetJenis = editingItem.jenis || existingCuti?.jenis || 'Cuti Tahunan';
+      const check = validateCutiSubmission({
+        nik: targetNik,
+        jenis: targetJenis,
+        tglMulai: editingItem.tgl_mulai || '',
+        tglSelesai: editingItem.tgl_selesai || '',
+        excludeCutiId: editingItem.id,
+        existingCutiList: cutiList,
+        existingLemburList: lemburList,
+        publishedPeriods,
+        isAdminAction: true,
+      });
+      if (!check.valid) {
+        playErrorBeep();
+        const err = check.errors[0];
+        onShowToast(`${err.title}: ${err.message}`, 'error');
+        return;
+      }
+    }
+
     setSavingEdit(true);
     try {
       if (editingItem.type === 'lembur') {
+        const existingLembur = lemburList.find((l) => l.id === editingItem.id);
+        const rate = Number(editingItem.rate_lembur ?? existingLembur?.rate_lembur ?? 10000) || 10000;
+        const computedDur =
+          editingItem.durasi_jam !== undefined && editingItem.durasi_jam > 0
+            ? Number(editingItem.durasi_jam)
+            : calculateLemburDurationHours(editingItem.jam_mulai, editingItem.jam_selesai);
+        const syncedTotal = Math.round(computedDur * rate);
+
         await updateLemburRecord(editingItem.id, {
           tanggal: editingItem.tanggal,
           jam_mulai: editingItem.jam_mulai,
           jam_selesai: editingItem.jam_selesai,
-          durasi_jam: editingItem.durasi_jam,
+          durasi_jam: computedDur,
+          rate_lembur: rate,
+          total_lembur: syncedTotal,
           deskripsi: editingItem.alasan,
           catatan: editingItem.catatan,
         });
@@ -410,14 +516,19 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
                   tanggal: editingItem.tanggal || l.tanggal,
                   jam_mulai: editingItem.jam_mulai || l.jam_mulai,
                   jam_selesai: editingItem.jam_selesai || l.jam_selesai,
-                  durasi_jam: editingItem.durasi_jam !== undefined ? editingItem.durasi_jam : l.durasi_jam,
+                  durasi_jam: computedDur,
+                  rate_lembur: rate,
+                  total_lembur: syncedTotal,
                   deskripsi: editingItem.alasan || l.deskripsi,
                   catatan: editingItem.catatan !== undefined ? editingItem.catatan : l.catatan,
                 }
               : l
           )
         );
-        onShowToast('Data lembur berhasil diperbarui!', 'success');
+        onShowToast(
+          `Data lembur berhasil diperbarui (${computedDur} jam • Rp ${syncedTotal.toLocaleString('id-ID')})!`,
+          'success'
+        );
       } else if (editingItem.type === 'cuti') {
         await updateCutiRecord(editingItem.id, {
           tgl_mulai: editingItem.tgl_mulai,
@@ -452,8 +563,34 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
     }
   };
 
-  // Handle Approve Lembur
+  // Handle Approve Lembur (cek validasi bentrok jam kerja / duplikat / cuti aktif / periode publish sebelum ACC)
   const handleApproveLembur = async (item: LemburRecord) => {
+    const shiftInfo = getEmployeeShiftAndAttendance(item.nik, item.nama, item.tanggal);
+    const check = validateLemburSubmission({
+      nik: item.nik,
+      tanggal: item.tanggal,
+      jamMulai: item.jam_mulai,
+      jamSelesai: item.jam_selesai,
+      excludeLemburId: item.id,
+      existingLemburList: lemburList,
+      existingCutiList: cutiList,
+      roster: shiftInfo.roster,
+      presensi: shiftInfo.presensi,
+      masterShifts,
+      deskripsi: item.deskripsi,
+      publishedPeriods,
+      isAdminAction: true,
+    });
+    if (!check.valid) {
+      playErrorBeep();
+      const firstErr = check.errors[0];
+      onShowToast(
+        `Tidak dapat menyetujui lembur ${item.nama} — ${firstErr.title}: ${firstErr.message} Silakan Edit jam lembur atau Tolak pengajuan ini.`,
+        'error'
+      );
+      return;
+    }
+
     setProcessingId(item.id);
     try {
       const approver = session?.name || session?.username || 'Admin';
@@ -491,8 +628,28 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
     }
   };
 
-  // Handle Approve Cuti
+  // Handle Approve Cuti (cek kunci periode publish + validasi bentrok sebelum ACC)
   const handleApproveCuti = async (item: PerijinanCutiRecord) => {
+    const check = validateCutiSubmission({
+      nik: item.nik,
+      jenis: item.jenis,
+      tglMulai: item.tgl_mulai,
+      tglSelesai: item.tgl_selesai || item.tgl_mulai,
+      excludeCutiId: item.id,
+      existingCutiList: cutiList,
+      existingLemburList: lemburList,
+      publishedPeriods,
+      isAdminAction: true,
+    });
+    if (!check.valid) {
+      playErrorBeep();
+      const firstErr = check.errors[0];
+      onShowToast(
+        `Tidak dapat menyetujui ${item.jenis} ${item.nama} — ${firstErr.title}: ${firstErr.message}`,
+        'error'
+      );
+      return;
+    }
     setProcessingId(item.id);
     try {
       const approver = session?.name || session?.username || 'Admin';
@@ -567,6 +724,15 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
   };
 
   const handleResetCuti = async (item: PerijinanCutiRecord) => {
+    const locked = findLockedPublishedPeriod(item.nik, item.tgl_mulai, item.tgl_selesai || item.tgl_mulai, publishedPeriods);
+    if (locked) {
+      playErrorBeep();
+      onShowToast?.(
+        `Periode gaji ${locked.label} (${locked.startDate} s/d ${locked.endDate}) sudah ditutup (Slip Gaji Published). Batalkan publish terlebih dahulu di Rekap & Gaji sebelum mereset cuti/izin ini.`,
+        'error'
+      );
+      return;
+    }
     if (!window.confirm(`Batal approval dan kembalikan status cuti/izin ${item.nama} menjadi "Diajukan"?`)) return;
     setProcessingId(item.id);
     try {
@@ -593,6 +759,15 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
   };
 
   const handleDeleteCuti = async (item: PerijinanCutiRecord) => {
+    const locked = findLockedPublishedPeriod(item.nik, item.tgl_mulai, item.tgl_selesai || item.tgl_mulai, publishedPeriods);
+    if (locked) {
+      playErrorBeep();
+      onShowToast?.(
+        `Periode gaji ${locked.label} (${locked.startDate} s/d ${locked.endDate}) sudah ditutup (Slip Gaji Published). Batalkan publish terlebih dahulu di Rekap & Gaji sebelum menghapus cuti/izin ini.`,
+        'error'
+      );
+      return;
+    }
     if (!window.confirm(`Hapus permanen permohonan cuti/izin ${item.nama}? Data tidak bisa dikembalikan.`)) return;
     setProcessingId(item.id);
     try {
@@ -943,10 +1118,34 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
             </div>
           ) : (
             <div className="space-y-3">
-              {pendingLembur.map((item) => (
+              {pendingLembur.map((item) => {
+                const shiftInfo = getEmployeeShiftAndAttendance(item.nik, item.nama, item.tanggal);
+                const isBreakOt = isBreakOvertimeDescription(item.deskripsi);
+                const lemburCheck = validateLemburSubmission({
+                  nik: item.nik,
+                  tanggal: item.tanggal,
+                  jamMulai: item.jam_mulai,
+                  jamSelesai: item.jam_selesai,
+                  excludeLemburId: item.id,
+                  existingLemburList: lemburList,
+                  existingCutiList: cutiList,
+                  roster: shiftInfo.roster,
+                  presensi: shiftInfo.presensi,
+                  masterShifts,
+                  deskripsi: item.deskripsi,
+                  publishedPeriods,
+                  isAdminAction: true,
+                });
+                return (
                 <div
                   key={item.id}
-                  className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+                    !lemburCheck.valid
+                      ? 'bg-rose-50/70 dark:bg-rose-950/25 border-rose-300 dark:border-rose-800'
+                      : isBreakOt
+                      ? 'bg-indigo-50/50 dark:bg-indigo-950/20 border-indigo-200 dark:border-indigo-800'
+                      : 'bg-slate-50 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800'
+                  }`}
                 >
                   <div className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -957,12 +1156,41 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/10 text-amber-600 dark:text-amber-400">
                         {item.durasi_jam} Jam
                       </span>
+                      {isBreakOt && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25">
+                          Lembur Jam Istirahat (Perlu Cek Atasan)
+                        </span>
+                      )}
                     </div>
 
                     <div className="font-mono text-slate-500 mt-1">
                       Tanggal: <b>{item.tanggal}</b> • Jam Lembur: <b>{item.jam_mulai?.slice(0, 5)} s/d {item.jam_selesai?.slice(0, 5)}</b>
                     </div>
                     {renderShiftAndAttendanceBar(item.nik, item.nama, item.tanggal)}
+                    {lemburCheck.errors.length > 0 && (
+                      <div className="mt-2 p-2.5 rounded-xl bg-rose-100/80 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 space-y-1 text-[11px] text-rose-800 dark:text-rose-200">
+                        {lemburCheck.errors.map((err, i) => (
+                          <div key={`${err.code}_${i}`} className="flex items-start gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                            <span>
+                              <b>{err.title}:</b> {err.message}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {lemburCheck.errors.length === 0 && lemburCheck.warnings.length > 0 && (
+                      <div className="mt-2 p-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 space-y-0.5 text-[11px] text-amber-800 dark:text-amber-300">
+                        {lemburCheck.warnings.map((w, i) => (
+                          <div key={`${w.code}_${i}`} className="flex items-start gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                            <span>
+                              <b>{w.title}:</b> {w.message}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     <p className="text-slate-700 dark:text-slate-300 mt-1.5">{item.deskripsi}</p>
                   </div>
 
@@ -973,11 +1201,13 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
                         setEditingItem({
                           type: 'lembur',
                           id: item.id,
+                          nik: item.nik,
                           nama: item.nama,
                           tanggal: item.tanggal,
                           jam_mulai: item.jam_mulai,
                           jam_selesai: item.jam_selesai,
                           durasi_jam: item.durasi_jam,
+                          rate_lembur: item.rate_lembur,
                           alasan: item.deskripsi,
                           catatan: item.catatan || '',
                         })
@@ -998,8 +1228,9 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
                     <button
                       type="button"
                       onClick={() => handleApproveLembur(item)}
-                      disabled={processingId === item.id}
-                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+                      disabled={processingId === item.id || !lemburCheck.valid}
+                      title={!lemburCheck.valid ? 'Tidak dapat disetujui karena bentrok aturan lembur. Edit atau Tolak.' : 'Setujui Lembur'}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       <span>Setujui</span>
@@ -1015,7 +1246,8 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -1073,7 +1305,9 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
                         setEditingItem({
                           type: 'cuti',
                           id: item.id,
+                          nik: item.nik,
                           nama: item.nama,
+                          jenis: item.jenis,
                           tgl_mulai: item.tgl_mulai,
                           tgl_selesai: item.tgl_selesai,
                           jumlah_hari: item.jumlah_hari,
@@ -1350,11 +1584,13 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
                               setEditingItem({
                                 type: 'lembur',
                                 id: item.id,
+                                nik: item.nik,
                                 nama: item.nama,
                                 tanggal: item.tanggal,
                                 jam_mulai: item.jam_mulai,
                                 jam_selesai: item.jam_selesai,
                                 durasi_jam: item.durasi_jam,
+                                rate_lembur: item.rate_lembur,
                                 alasan: item.deskripsi,
                                 catatan: item.catatan || '',
                               })
@@ -1453,7 +1689,9 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
                               setEditingItem({
                                 type: 'cuti',
                                 id: item.id,
+                                nik: item.nik,
                                 nama: item.nama,
+                                jenis: item.jenis,
                                 tgl_mulai: item.tgl_mulai,
                                 tgl_selesai: item.tgl_selesai,
                                 jumlah_hari: item.jumlah_hari,
@@ -1532,8 +1770,16 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
                       <label className="block text-slate-600 dark:text-slate-400 font-bold mb-1">Jam Mulai</label>
                       <input
                         type="time"
-                        value={editingItem.jam_mulai || ''}
-                        onChange={(e) => setEditingItem({ ...editingItem, jam_mulai: e.target.value })}
+                        value={(editingItem.jam_mulai || '').slice(0, 5)}
+                        onChange={(e) => {
+                          const nextStart = e.target.value;
+                          const nextDur = calculateLemburDurationHours(nextStart, editingItem.jam_selesai);
+                          setEditingItem({
+                            ...editingItem,
+                            jam_mulai: nextStart,
+                            durasi_jam: nextDur > 0 ? nextDur : editingItem.durasi_jam,
+                          });
+                        }}
                         className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono"
                       />
                     </div>
@@ -1541,24 +1787,61 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
                       <label className="block text-slate-600 dark:text-slate-400 font-bold mb-1">Jam Selesai</label>
                       <input
                         type="time"
-                        value={editingItem.jam_selesai || ''}
-                        onChange={(e) => setEditingItem({ ...editingItem, jam_selesai: e.target.value })}
+                        value={(editingItem.jam_selesai || '').slice(0, 5)}
+                        onChange={(e) => {
+                          const nextEnd = e.target.value;
+                          const nextDur = calculateLemburDurationHours(editingItem.jam_mulai, nextEnd);
+                          setEditingItem({
+                            ...editingItem,
+                            jam_selesai: nextEnd,
+                            durasi_jam: nextDur > 0 ? nextDur : editingItem.durasi_jam,
+                          });
+                        }}
                         className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono"
                       />
                     </div>
                   </div>
-                  <div>
-                    <label className="block text-slate-600 dark:text-slate-400 font-bold mb-1">Durasi (Jam)</label>
-                    <NumberInput
-                      min={0}
-                      step={0.5}
-                      allowDecimal
-                      value={editingItem.durasi_jam ?? 0}
-                      selectOnFocus
-                      onValueChange={(val) => setEditingItem({ ...editingItem, durasi_jam: val })}
-                      className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono font-bold"
-                    />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-slate-600 dark:text-slate-400 font-bold mb-1">Durasi (Jam)</label>
+                      <NumberInput
+                        min={0}
+                        step={0.5}
+                        allowDecimal
+                        value={editingItem.durasi_jam ?? 0}
+                        selectOnFocus
+                        onValueChange={(val) => setEditingItem({ ...editingItem, durasi_jam: val })}
+                        className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-600 dark:text-slate-400 font-bold mb-1">Total Lembur (Otomatis)</label>
+                      <div className="w-full p-2.5 rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/30 font-mono font-extrabold text-emerald-700 dark:text-emerald-300">
+                        Rp {Math.round((Number(editingItem.durasi_jam) || 0) * (Number(editingItem.rate_lembur) || 10000)).toLocaleString('id-ID')}
+                      </div>
+                    </div>
                   </div>
+                  <label className="flex items-start gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isBreakOvertimeDescription(editingItem.alasan)}
+                      onChange={(e) =>
+                        setEditingItem({
+                          ...editingItem,
+                          alasan: formatBreakOvertimeDescription(editingItem.alasan || '', e.target.checked),
+                        })
+                      }
+                      className="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 cursor-pointer shrink-0"
+                    />
+                    <div className="text-[11px]">
+                      <span className="font-extrabold text-slate-800 dark:text-slate-200">
+                        Lembur Jam Istirahat (Maks. 1 Jam)
+                      </span>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Aktifkan bila lembur dilakukan pada jam istirahat di dalam jam kerja shift.
+                      </div>
+                    </div>
+                  </label>
                   <div>
                     <label className="block text-slate-600 dark:text-slate-400 font-bold mb-1">Deskripsi / Pekerjaan</label>
                     <textarea

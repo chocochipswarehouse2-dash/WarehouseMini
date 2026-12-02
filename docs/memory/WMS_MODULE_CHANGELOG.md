@@ -4,6 +4,90 @@
 
 ---
 
+## v2.50.6 — 2 Desember 2026
+**Modul**: UI Liquid Glass Tabs — Floating Glass Dock + Sliding Pill + Draggable 3D Lens (`src/index.css`, `src/components/common/MobileLiquidBottomDock.tsx`, `src/components/common/MobileExpandingTabs.tsx`, `src/components/Sidebar.tsx`, `src/App.tsx`, `src/components/PesananSaya/PesananSayaView.tsx`, `src/components/InventoryView.tsx`, `src/components/hr/HrRekapView.tsx`, `src/components/hr/PresensiView.tsx`, `src/components/hr/LemburCutiView.tsx`, `.agents/skills/wms-responsive-desktop-mobile/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Floating Liquid Glass Mobile Bottom Dock (`MobileLiquidBottomDock.tsx` + `Sidebar.tsx`, `< 1024px`)**:
+  - Merancang ulang navigasi bawah mobile menjadi **kapsul kaca buram melayang (`rounded-full`, `backdrop-blur`, specular rim light)** berisi 4 tab cepat dengan **3D Sliding Liquid Glass Lens** yang melebar mulus pada tab aktif (`[Ikon] Label`) dan bisa **digeser langsung dengan jempol (drag-to-scrub)** melintasi ikon, lengkap dengan **detached circular Liquid Glass Orb** di kanan untuk tombol **Semua Menu** (ber-badge notifikasi di tepi orb).
+  - Menambahkan micro-interaction kelas premium: **3D glass perspective flip** saat berpindah tab, **tactile directional landing nudge** halus pada kapsul saat tab mendarat, serta **icon landing micro-spring** (otomatis nonaktif pada `prefers-reduced-motion`).
+- **Liquid Glass Sliding Pill + Mobile Expanding Tabs (`MobileExpandingTabs.tsx`)**:
+  - Meng-upgrade komponen tab reusable menjadi **frosted glass track** dengan **GPU sliding pill (`translate3d`)** ber-`ResizeObserver`, **live text colour switching** saat digeser, dan **drag-to-scrub** dari pill aktif (tanpa mengganggu scroll horizontal jari).
+  - Diterapkan seragam ke **Pesanan Saya** (dengan warna kanal per marketplace), **Inventory**, **HR Rekap & Gaji**, **Presensi**, dan **Lembur & Cuti** (Mobile `< 640px` expanding icon-to-label; Desktop `>= 640px` full-label web dengan sliding pill mulus).
+
+---
+
+## v2.50.5 — 2 Desember 2026
+**Modul**: UI Mobile Expanding Tabs + Audit & Perbaikan Realtime Web Push Background PWA (`src/components/Sidebar.tsx`, `src/components/common/MobileExpandingTabs.tsx`, `src/components/PesananSaya/PesananSayaView.tsx`, `src/components/InventoryView.tsx`, `api/push.js`, `public/pwa-extras.js`, `docs/sql/push_notifications_ready.sql`, `.agents/skills/wms-responsive-desktop-mobile/SKILL.md`, `.agents/skills/wms-live-chat-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **UI Expanding Tabs Mobile dengan Animasi Ringan & Smooth**:
+  - Merombak **Mobile Bottom Navigation Bar (`Sidebar.tsx`, `< 1024px`)** menjadi **Expanding Native Tab Bar**: tab non-aktif tampil ringkas sebagai ikon (`>= 46px` hitbox + badge sudut), sementara tab aktif melebar halus (`flex-1 -> flex-[1.85]` + CSS Grid `0fr -> 1fr`, `300ms cubic-bezier(0.22, 1, 0.36, 1)`, `motion-reduce:transition-none`) menampilkan ikon & label penuh dalam kapsul modern. Slot ke-5 (`Menu`) otomatis menampilkan `shortLabel` halaman aktif bila berasal dari App Launcher.
+  - Membuat komponen reusable `src/components/common/MobileExpandingTabs.tsx` dan menerapkan pola expanding tab mobile (`< 640px`) pada tab channel `PesananSayaView.tsx` & tab modul `InventoryView.tsx` (tampilan Desktop `>= 640px` tetap full-label web standar).
+- **Audit & Perbaikan 5 Bug Kritis Notifikasi Background PWA**:
+  - **Fix Anti-Revoke iOS Safari & Chrome Android (`public/pwa-extras.js`)**: Event `push` kini selalu memenuhi kontrak `userVisibleOnly: true` (saat tab sedang fokus/mute tampil notifikasi `silent` singkat `1,2 dtk`, tidak lagi di-drop diam-diam yang membuat Apple APNs mencabut `PushSubscription` permanen setelah 3x drop).
+  - **Fix Auto-Close 10 Detik di Background (`public/pwa-extras.js`)**: Notifikasi background (layar terkunci / PWA ditutup) kini tetap bertahan di notification shade HP (`autoCloseMs: 0`) hingga dibuka/digeser pengguna layaknya WhatsApp.
+  - **Fix Handler & Kolom `api/push.js` + Trigger SQL (`docs/sql/push_notifications_ready.sql`)**: Menambahkan dukungan Web Push instan untuk **`picking_list`** (Tugas Picking Baru -> Admin & Picker), **`recount_active_queue`** (Hitung Ulang Fisik -> Admin), **`izin_pulang_awal`**, memperbaiki nama kolom HR (`lembur.deskripsi`, `perijinan_cuti.tgl_mulai`/`tgl_selesai`/`alasan`), serta menambahkan filter anti-spam WH-to-WH pada grup `[MS & Alter]`.
+  - *Catatan Service Worker*: Perubahan `public/pwa-extras.js` aktif aman secara zero-reload saat pengguna berpindah menu.
+
+---
+
+## v2.50.4 — 1 Desember 2026
+**Modul**: HR — Opsi Lembur Jam Istirahat (Approval Atasan) + Kunci Tutup Buku Periode Gaji Published & Guardrail Backdate (`src/utils/hrValidationUtils.ts`, `src/utils/hrPayrollUtils.ts`, `src/components/hr/LemburCutiView.tsx`, `src/components/hr/HrApprovalView.tsx`, `src/services/supabase.ts`, `.agents/skills/wms-hr-integrity-guardrails/SKILL.md`, `GEMINI.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Mode Khusus "Lembur Jam Istirahat (Masuk Persetujuan Atasan)" (`[LEMBUR ISTIRAHAT]`, 0 Migrasi SQL)**:
+  - Menambahkan opsi eksplisit **Lembur Jam Istirahat** pada form pengajuan lembur karyawan (`LemburCutiView.tsx`) lengkap dengan tombol pintas 1-klik saat input berada di dalam jam kerja shift (`canUseBreakOvertimeMode`), serta toggle di modal Edit Admin (`HrApprovalView.tsx`).
+  - Membolehkan lembur di dalam jam kerja shift **HANYA** jika ditandai `[LEMBUR ISTIRAHAT]`, berdurasi **maksimal 1 jam (`<= 60` menit)**, dan **sepenuhnya berada di dalam jendela shift** (contoh sah: `12:00–13:00` pada Shift 1 `08:00–17:00`). Lembur > 1 jam atau menyeberang awal/akhir shift (seperti `06:00–09:00`, `12:00–14:00`, atau `07:30–08:30`) tetap **ditolak keras (`INVALID_BREAK_OVERTIME`)**.
+  - Menandai kartu antrean Approval Admin dengan badge indigo **`Lembur Jam Istirahat (Perlu Cek Atasan)`** serta mengecualikan rekaman `[LEMBUR ISTIRAHAT]` yang sah & disetujui dari false-alarm `LEMBUR_OVERLAP_WORK` di `calculateMonthlyPayroll` (`hrPayrollUtils.ts`).
+- **Kunci Tutup Buku Periode Gaji Published (`PUBLISHED_PAYROLL_LOCKED`) & Backdate Guardrail**:
+  - Memanfaatkan `fetchPublishedPayslipIndex()` (`hr_published_payslips_index` ~500B, SWR-cached) untuk mengunci pengajuan baru, edit, ACC, pembatalan, reset, dan hapus Lembur maupun Cuti pada periode yang Slip Gajinya sudah di-Publish per NIK hingga HR membatalkan publish periode di **Rekap & Gaji**.
+  - Menambahkan batas mundur tanggal (`BACKDATE_LIMIT_EXCEEDED` menolak pengajuan mandiri lembur `> 31 hari` ke belakang; `BACKDATE_WARNING` menampilkan peringatan kuning `Pengajuan Susulan (H+N)` untuk tanggal `> 3 hari` ke belakang).
+- **Upgrade Skill & Memori Permanen**: Memperbarui `.agents/skills/wms-hr-integrity-guardrails/SKILL.md`, `GEMINI.md` (§1B), dan `WMS_FEATURE_REGISTRY.md`.
+
+---
+
+## v2.50.3 — 1 Desember 2026
+**Modul**: HR — Validasi Preventif Lembur & Cuti + Skill Permanen Integritas HR (`src/utils/hrValidationUtils.ts`, `src/components/hr/LemburCutiView.tsx`, `src/components/hr/HrApprovalView.tsx`, `src/components/hr/HrRekapView.tsx`, `src/utils/hrPayrollUtils.ts`, `src/services/supabase.ts`, `.agents/skills/wms-hr-integrity-guardrails/SKILL.md`, `GEMINI.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Validasi Preventif Ganda (UI 0-Byte Egress + Service Layer + Approval Admin) via `src/utils/hrValidationUtils.ts`**:
+  - **Tolak Lembur Duplikat & Beririsan Jam (`OVERLAP_EXISTING_LEMBUR`)**: Menolak pengajuan/edit/approval lembur bila karyawan sudah memiliki lembur aktif (`Diajukan`/`Disetujui`) pada tanggal sama dengan jam identik atau beririsan (2 sesi terpisah non-irisan seperti sebelum & sesudah shift tetap sah).
+  - **Tolak Lembur Menabrak Jam Kerja Shift (`OVERLAP_WORK_SHIFT`)**: Menolak lembur yang beririsan sedikit pun dengan jam kerja shift aktual dari `roster_shift`/`master_shift` (contoh: Shift 1 `08:00–17:00` menolak input lembur `06:00–09:00` disertai saran jam sah sebelum `08:00` atau mulai `17:00`; hari `OFF`/`Libur` tetap diperbolehkan).
+  - **Tolak Lembur di Hari Cuti/Izin/Sakit Aktif (`CONFLICT_ACTIVE_CUTI`) & Durasi Tidak Wajar (`INVALID_LEMBUR_DURATION`)**: Menolak lembur di tanggal Cuti/Izin/Sakit aktif maupun durasi `<= 0` atau `> 12 jam` (mencegah salah input jam terbalik).
+  - **Tolak Cuti Tanggal Terbalik, Cuti Ganda/Beririsan, & Konflik Lembur Aktif (`validateCutiSubmission`)**: Menutup celah `tgl_selesai < tgl_mulai`, cuti dobel, dan cuti pada tanggal yang sudah memiliki lembur aktif.
+  - **Auto-Sinkronisasi Mutlak `total_lembur = Math.round(durasi_jam × rate_lembur)`**: Menutup bug lama di modal Edit `HrApprovalView` dan `updateLemburRecord` yang sebelumnya tidak ikut memperbarui `total_lembur` saat durasi diubah (akar masalah kasus Sasi Novita `Rp 120.000` untuk 3 jam).
+  - **Peringatan Cerdas Presensi & Perluasan Audit Payroll**: Menampilkan alert kuning non-blocking pada form & kartu Approval bila belum ada presensi atau jam lembur melewati tap absen aktual, serta menambahkan detektor historis `LEMBUR_OVERLAP_WORK` & `LEMBUR_ON_CUTI` di `hrPayrollUtils.ts` (0 byte egress tambahan).
+- **Skill Permanen Baru untuk Semua Agen**: Menanamkan `.agents/skills/wms-hr-integrity-guardrails/SKILL.md` dan mendaftarkannya di `GEMINI.md` (§1B) & `WMS_FEATURE_REGISTRY.md`.
+
+---
+
+## v2.50.2 — 1 Desember 2026
+**Modul**: HR & Penggajian + Guardrail Evaluasi Data Lintas Agen (`src/utils/hrPayrollUtils.ts`, `src/utils/kpiCalculator.ts`, `src/services/supabase.ts`, `src/components/hr/HrRekapView.tsx`, `.agents/skills/wms-data-evaluation-double-check/SKILL.md`, `GEMINI.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Detektor Evaluasi & Double-Check Data Otomatis di Kalkulasi Gaji (0 Byte Egress Tambahan)**:
+  - Menambahkan `PayrollAuditWarning` (`auditWarnings`) di `calculateMonthlyPayroll` yang secara otomatis mengaudit silang 5 tabel HR (`karyawan`, `presensi`, `roster_shift`, `perijinan_cuti`, `lembur`) dari data yang sudah termuat di memori untuk mendeteksi: (1) **`CUTI_CONFLICT`** — pengajuan Cuti/Izin/Sakit berstatus `Disetujui` yang tertimpa input `presensi` `Hadir` (termasuk membedakan input manual `08:00–17:00` vs tap WMS asli, mis. kasus Sasi Novita `2–5 Nov` & Navi Ilyah `29–30 Okt`); (2) **`LEMBUR_DUPLICATE`** & **`LEMBUR_NOMINAL_MISMATCH`** — duplikat lembur `Disetujui` pada tanggal & jam sama atau nominal `total_lembur` tidak cocok dengan `durasi_jam × rate`; (3) **`PRESENSI_TIME_MISMATCH`** — kolom `jam_masuk` berbeda `>= 2` menit dari timestamp asli `Presensi Masuk via WMS (HH:mm:ss)` di `catatan`, atau selisih `jam_pulang - jam_masuk < 5` menit; (4) **`MISSING_JOIN_DATE`** — `tgl_bergabung` kosong dengan `>= 3` hari kosong berurutan sebelum tap pertama.
+  - Menambahkan banner ringkasan **Evaluasi & Double-Check Data** + badge **`N Cek`** di `HrRekapView.tsx` (Desktop & Mobile), panel detail temuan di modal **Slip Gaji** lengkap dengan tombol pemulihan aman 1-klik khusus Admin (**`Pulihkan ke Cuti/Izin/Sakit`** via `handleResolveCutiConflict`, **`Pulihkan HH:mm`** via `handleRecoverPresensiJamMasuk`, & pintasan **`Cek Tab Lembur`**), serta peringatan merah di form edit absensi jika Admin mengubah status `Cuti/Izin/Sakit` menjadi `Hadir`.
+- **Perbaikan Bug Toleransi Keterlambatan `<= 15` Menit & Anti-Overwrite Tap Masuk Ganda**:
+  - Memperbaiki bug di `extractOrComputeLateMinutes` (`hrPayrollUtils.ts`) dan `kpiCalculator.ts` yang sebelumnya tetap menghitung keterlambatan `1–15` menit apabila kolom `presensi.status` lama berlabel `Terlambat` (sehingga karyawan telat 1 menit pada Shift 2 tidak lagi dianggap terlambat).
+  - Menambahkan proteksi di `submitPresensiRecord` (`src/services/supabase.ts`) agar tap masuk WMS ulang pada hari yang sama tidak lagi menimpa `jam_masuk` & `catatan` tap pagi pertama.
+- **Penanaman Skill Permanen Evaluasi & Double-Check untuk Semua Agen Coding**:
+  - Membuat `.agents/skills/wms-data-evaluation-double-check/SKILL.md` dan mendaftarkannya secara wajib di `GEMINI.md` (§1B) & `WMS_FEATURE_REGISTRY.md` agar seluruh agen (AI Studio & Antigravity) wajib memverifikasi hasil kalkulasi langsung ke data Supabase aktual lintas tabel & seluruh populasi (bukan sampel tunggal atau asumsi kode statis) serta memisahkan perbaikan kode dari mutasi data produksi.
+
+---
+
+## v2.50.1 — 1 Desember 2026
+**Modul**: HR & Penggajian — Potongan Tidak Masuk Kerja Prorate Tetap 26 Hari (`src/utils/hrPayrollUtils.ts`, `src/components/hr/HrRekapView.tsx`, `src/components/hr/PresensiView.tsx`, `src/services/wmsAiExtendedTools.ts`, `src/services/wmsAiKnowledgeBase.ts`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Rumus Prorate Tetap 26 Hari (`PAYROLL_PRORATE_DIVISOR_DAYS = 26`)**:
+  - Mengubah pembagi potongan tidak masuk kerja (Tidak Hadir Tanpa Absen & Cuti/Izin/Sakit Unpaid) di `calculateMonthlyPayroll` agar selalu menggunakan pembagi tetap **26 hari** dengan rumus **`Math.round((Jumlah Hari Tidak Masuk / 26) × Gaji Pokok)`** (mis. tidak masuk 2 hari = `2/26 × Gaji Pokok`), tanpa lagi terdistorsi oleh jumlah hari kerja yang sudah dievaluasi di tengah periode atau variasi 24–27 hari kalender.
+  - Mempertahankan prorata khusus karyawan baru masuk tengah periode (`isProrataKaryawanBaru`) secara terpisah (`pembagiProrataJoin`) agar tidak memengaruhi perhitungan Pra-Join.
+  - Memperbarui label dropdown formula, header & rincian potongan Slip Gaji (baik di `HrRekapView`, tab `Slip Gaji` & cetak `PresensiView`, maupun Excel `.xlsx` payroll), serta menyelaraskan default potongan terlambat (`Rp 5.000/hari`) dan knowledge base Asisten AI WMS.
+
+---
+
+## v2.50.0 — 1 Desember 2026
+**Modul**: Inventory — Filter & Export Lokasi Spesifik (0 Byte Egress) + Denah Blueprint 2D Auto-Sync 3D (`src/utils/locationFilterUtils.ts`, `src/components/inventory/inventoryModel.ts`, `src/components/InventoryView.tsx`, `src/components/InventoryLokasiExportModal.tsx`, `src/components/inventory/Warehouse2DFloorplanEditor.tsx`, `src/components/inventory/Warehouse3DVisualTab.tsx`, `src/components/inventory/RackCapacityDashboard.tsx`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Tahap 1 — Filter & Export Stok Spesifik Lokasi / Rentang / Multi-Blok (0 Byte Supabase Egress)**:
+  - Membuat utilitas parser lokasi `src/utils/locationFilterUtils.ts` yang mendukung rentang (`A001-005`, `A001-A010`), blok tunggal maupun gabungan (`C`, `B`, `B, C`, `B dan C`), kode spesifik, serta `buildSafeLocationFileSlug` untuk penamaan berkas CSV yang rapi.
+  - Memperbarui `filterAreaRows` di `inventoryModel.ts` agar saat filter lokasi/blok aktif, `qty` fisik, daftar `locations`, dan KPI hanya menghitung stok yang benar-benar berada di lokasi hasil filter, serta menambahkan `buildLocationDetailCsv()` untuk ekspor rincian 1 baris per `(LOKASI_RAK + SKU)`.
+  - Menambahkan bilah **Filter Lokasi & Blok** inline di Desktop + **Slide-Up Bottom Sheet** native di Mobile pada `InventoryView.tsx`, tombol **CSV Per Rak**, serta handoff 1-klik lokasi terpilih ke `InventoryLokasiExportModal.tsx` (dilengkapi input cepat rentang/blok & chip multi-blok di dalam modal).
+- **Tahap 2 — Denah Blueprint 2D Interaktif -> Auto-Sync 3D + Watermark Gate (~150B Egress)**:
+  - Meningkatkan `Warehouse2DFloorplanEditor.tsx` menjadi denah arsitektural bergaya blueprint: mode **`Pantau Denah`** (aman untuk inspeksi & geser tampilan) vs **`Atur Tata Letak`** (editor lengkap: tambah/geser/putar/duplikat/kunci **Rak, Koli, Area/Zona, Walkway, Meja QC, Peti/Packing, Dinding, Pintu, Tangga**), kartu rak berkode + `%` + progress bar tersemat + penanda `OVER`, pencarian kode rak/rentang, legenda status interaktif (`Over`, `Hampir Penuh`, `Normal`, `Sangat Sedikit`), kontrol zoom mengambang (`+`/`-`/`Fit`), **Minimap interaktif**, serta **Slide-Up Bottom Sheet** inspeksi rak khusus Mobile.
+  - Memperbarui `Warehouse3DVisualTab.tsx` dengan builder mesh 3D prosedural untuk `walkway`, `qc_desk`, dan `packing_area` agar setiap perubahan di Denah 2D langsung tampil di Visual 3D, menambahkan **Watermark Gate `updated_at` (~150B)** pada `wms_system_docs` (`warehouse_3d_layout_v1`) dengan sinkronisasi lintas perangkat yang akurat (0 byte selama mengedit, simpan ke server hanya via tombol eksplisit), serta tombol pintas **`Denah 2D`** di samping `[Grid | Tabel]` pada `RackCapacityDashboard.tsx`.
+
+---
+
 ## v2.49.0 — 1 Desember 2026
 **Modul**: Optimasi Supabase PostgREST Egress Tahap A + Tahap B (`src/services/supabase.ts`, `onlineFulfilmentService.ts`, `gasManualShipment.ts`, `returBarangService.ts`, `igLiveService.ts`, `PickingTasksView.tsx`, `ReturBarangTab.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `ManualShipmentTab.tsx`, `IGLiveTab.tsx`, `DashboardView.tsx`, `MutasiLogView.tsx`, `PeminjamanView.tsx`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
 - **Tahap A — Strict On-Demand Live Rack Locations (`stok_real_fisik`, Nol Looping & Nol Tarik Full Katalog)**:

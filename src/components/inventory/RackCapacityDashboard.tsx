@@ -34,6 +34,7 @@ import {
   ChevronUp,
   ClipboardList,
   Users,
+  Map as MapIcon,
 } from 'lucide-react';
 import type { StockRealtimeItem, UserSession, LogProdukItem, ProductItem, PutawayTask } from '../../types';
 import { supabaseFetch } from '../../services/supabase';
@@ -109,6 +110,7 @@ interface RackCapacityDashboardProps {
   session?: UserSession | null;
   onNotify?: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
   onOpenPrintModal?: (lokasi: string) => void;
+  onOpenFloorplan2D?: () => void;
   onRefreshStock?: () => void;
   onRelocationSuccess?: () => void;
   isRefreshingStock?: boolean;
@@ -270,6 +272,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   session,
   onNotify,
   onOpenPrintModal,
+  onOpenFloorplan2D,
   onRefreshStock,
   onRelocationSuccess,
   isRefreshingStock,
@@ -3335,8 +3338,19 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
               ))}
             </select>
 
-            {/* Dual View Mode Toggle: Grid vs Table */}
+            {/* View Mode Toggle: Denah 2D | Grid | Tabel */}
             <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#0E1420] rounded-xl border border-slate-200 dark:border-slate-800 flex-1 sm:flex-initial">
+              {onOpenFloorplan2D && (
+                <button
+                  type="button"
+                  onClick={onOpenFloorplan2D}
+                  className="flex-1 sm:flex-initial justify-center px-2.5 py-1 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap text-indigo-600 dark:text-indigo-400 hover:bg-white dark:hover:bg-slate-800"
+                  title="Buka Denah Blueprint 2D & Editor Tata Letak Auto-Sync 3D"
+                >
+                  <MapIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>Denah 2D</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setViewMode('GRID')}

@@ -13,6 +13,14 @@ Sebelum memulai analisis, perencanaan, edit kode, atau perintah apa pun:
 
 ---
 
+## 1B. Mandatory Data Evaluation & HR Integrity Guardrails (`.agents/skills/wms-data-evaluation-double-check/SKILL.md` & `.agents/skills/wms-hr-integrity-guardrails/SKILL.md`)
+- **DILARANG mengklaim rumus/perhitungan/sinkronisasi "sudah benar" hanya dari membaca kode statis.** Setiap kali mengevaluasi laporan, gaji/payroll, absensi, stok, picking, atau rekap, **WAJIB uji langsung dengan data nyata lintas tabel** dan **audit seluruh populasi periode tersebut** (bukan hanya 1 contoh yang disebut pengguna).
+- **Wajib cek 5 titik**: (1) konflik lintas tabel (mis. `perijinan_cuti` Disetujui vs `presensi` Hadir sintetis `08:00-17:00`, atau `lembur` di tanggal cuti/jam kerja shift), (2) duplikat & mismatch nominal (`lembur` ganda / `total ≠ durasi × rate`), (3) mismatch timestamp vs catatan log, (4) toleransi & prioritas jadwal (`roster_shift` aktual + toleransi 15 mnt), dan (5) kelengkapan atribut master (`tgl_bergabung` kosong pada karyawan baru).
+- **HR Preventive Guardrails (`hrValidationUtils.ts`)**: Sistem WAJIB menolak (baik di UI 0-egress maupun di service `supabase.ts` & `HrApprovalView`): (a) lembur duplikat/beririsan di tanggal sama, (b) lembur menabrak jam kerja shift reguler (mis. Shift 1 `08:00–17:00` vs lembur `06:00–09:00`) **kecuali** mode eksplisit **Lembur Jam Istirahat (`[LEMBUR ISTIRAHAT]`, `<= 1 jam` & penuh di dalam shift, wajib masuk antrean Approval Atasan)**, (c) lembur di tanggal Cuti/Izin/Sakit aktif, (d) durasi lembur `<= 0` atau `> 12 jam`, (e) cuti tanggal terbalik/ganda/bentrok lembur aktif, (f) input/ubah/hapus/ACC lembur atau cuti pada periode gaji yang Slip Gajinya sudah di-Publish (`PUBLISHED_PAYROLL_LOCKED`), & (g) pengajuan mandiri lembur backdate `> 31 hari` (`H+3` tampil warning); serta WAJIB menyinkronkan `total_lembur = Math.round(durasi_jam × rate_lembur)` setiap kali lembur dibuat/diedit.
+- **Safe Remediation**: Bug kode wajib diperbaiki + diberi detektor peringatan otomatis (0 byte egress tambahan); data historis produksi di Supabase **dilarang dihapus/ditimpa diam-diam tanpa konfirmasi pengguna** (laporkan rincian per ID/tanggal secara transparan).
+
+---
+
 ## 2. Supabase Migration, Schema & ZERO-TOLERANCE Egress Guardrails
 - **🚨 KEBIJAKAN ZERO-TOLERANCE EGRESS (WAJIB DIPATUHI SEMUA AGEN — PELAJARAN INSIDEN FATAL 3.836 GB/HARI)**:
   - Pada 29–30 Nov 2026 (`v2.45.0` -> diperbaiki di `v2.48.4`), 1 bug *infinite PostgREST loop* (`ManualShipmentTab` `useEffect([orders, productCatalog])` -> `fetchStockForSkus` -> `wms_sku_locations_patched` -> `App.tsx` alokasi array baru tanpa diff) membakar **3,836 GB dalam 1 hari (99,7% PostgREST)** dan mengancam kuota Free Plan (5 GB/bulan). **KESALAHAN SERUPA ATAU PEMBENGKAKAN EGRESS TIDAK EFISIEN DILARANG KERAS TERULANG.**

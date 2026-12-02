@@ -110,7 +110,30 @@ DROP TRIGGER IF EXISTS wms_push_perijinan_cuti ON public.perijinan_cuti;
 CREATE TRIGGER wms_push_perijinan_cuti AFTER INSERT ON public.perijinan_cuti
   REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.wms_push_on_insert_cuti();
 
--- 6. Trigger Live Chat: perubahan index ruang chat (wms_chat_rooms_index_v1)
+-- 5C. Trigger Tugas Picking Baru (picking_list -> Admin & Picker) + Izin Pulang Awal (izin_pulang_awal -> warehouse)
+CREATE OR REPLACE FUNCTION public.wms_push_on_insert_picking() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM public.wms_push_notify(jsonb_build_object('table','picking_list','records',
+    (SELECT COALESCE(jsonb_agg(to_jsonb(n)),'[]'::jsonb) FROM new_rows n)));
+  RETURN NULL;
+END; $$;
+
+DROP TRIGGER IF EXISTS wms_push_picking_list ON public.picking_list;
+CREATE TRIGGER wms_push_picking_list AFTER INSERT ON public.picking_list
+  REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.wms_push_on_insert_picking();
+
+CREATE OR REPLACE FUNCTION public.wms_push_on_insert_izin_pulang() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM public.wms_push_notify(jsonb_build_object('table','izin_pulang_awal','records',
+    (SELECT COALESCE(jsonb_agg(to_jsonb(n)),'[]'::jsonb) FROM new_rows n)));
+  RETURN NULL;
+END; $$;
+
+DROP TRIGGER IF EXISTS wms_push_izin_pulang_awal ON public.izin_pulang_awal;
+CREATE TRIGGER wms_push_izin_pulang_awal AFTER INSERT ON public.izin_pulang_awal
+  REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.wms_push_on_insert_izin_pulang();
+
+-- 6. Trigger Live Chat & Antrean Hitung Ulang: perubahan wms_system_docs
 CREATE OR REPLACE FUNCTION public.wms_push_on_chat_index() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM public.wms_push_notify(
@@ -142,5 +165,8 @@ DROP TRIGGER IF EXISTS wms_push_chat_index ON public.wms_system_docs;
 CREATE TRIGGER wms_push_chat_index
 AFTER INSERT OR UPDATE ON public.wms_system_docs
 FOR EACH ROW
-WHEN (NEW.section_id = 'wms_chat_rooms_index_v1' OR NEW.doc_key = 'wms_chat_rooms_index_v1')
+WHEN (
+  NEW.section_id IN ('wms_chat_rooms_index_v1', 'recount_active_queue')
+  OR NEW.doc_key IN ('wms_chat_rooms_index_v1', 'recount_active_queue')
+)
 EXECUTE FUNCTION public.wms_push_on_chat_index();

@@ -116,9 +116,57 @@ function buildMessages(body) {
         },
       });
     }
+  } else if (table === 'picking_list') {
+    const groups = new Map();
+    for (const r of body.records || []) {
+      const noSj = clean(r.no_sj).toUpperCase();
+      if (!noSj) continue;
+      const g = groups.get(noSj) || { noSj, tujuan: clean(r.tujuan) || 'Gudang', sku: 0 };
+      g.sku += 1;
+      groups.set(noSj, g);
+    }
+    for (const g of groups.values()) {
+      messages.push({
+        audience: { admin: true, picker: true },
+        payload: {
+          title: '📋 Tugas Picking Baru Masuk!',
+          body: `SJ #${g.noSj} (${g.sku} item) - Tujuan: ${g.tujuan}. Buka untuk mulai picking.`,
+          tag: `picking-task-${g.noSj}`,
+          page: 'picking_tasks',
+          url: '/',
+        },
+      });
+    }
   } else if (table === 'wms_system_docs') {
     const rec = body.record || {};
     const docId = clean(rec.section_id || rec.doc_key);
+    if (docId === 'recount_active_queue') {
+      const newMap = parseJsonish(rec.content, {});
+      const oldMap = parseJsonish((body.old_record || {}).content, {});
+      if (newMap && typeof newMap === 'object' && !Array.isArray(newMap)) {
+        for (const [code, val] of Object.entries(newMap)) {
+          const cleanCode = clean(code).toUpperCase();
+          if (!cleanCode || cleanCode === 'DUMMY') continue;
+          if (oldMap && typeof oldMap === 'object' && Object.prototype.hasOwnProperty.call(oldMap, code)) continue;
+          const meta = val && typeof val === 'object' ? val : {};
+          const addedBy = clean(meta.added_by) || 'Buyer / Auditor';
+          const catatan = clean(meta.catatan_petunjuk || (typeof val === 'string' ? val : '')) || 'Perlu verifikasi hitung ulang fisik';
+          messages.push({
+            audience: { admin: true },
+            payload: {
+              title: `🔄 Tugas Hitung Ulang Fisik — Kode ${cleanCode}`,
+              body: `Oleh: ${addedBy} • ${catatan}`,
+              tag: `recount-queue-${cleanCode}`,
+              page: 'produksi',
+              produksiTab: 'audit_hitung_ulang',
+              kodeProduksi: cleanCode,
+              url: '/',
+            },
+          });
+        }
+      }
+      return messages;
+    }
     if (docId !== CHAT_INDEX_KEY) return messages;
     const newRooms = parseJsonish(rec.content, []);
     const oldRooms = parseJsonish((body.old_record || {}).content, []);
@@ -126,13 +174,25 @@ function buildMessages(body) {
     for (const r of Array.isArray(oldRooms) ? oldRooms : []) {
       if (r && r.id) oldLast.set(r.id, clean(r.last_message_id));
     }
+    const whAccounts = ['warehouse', 'chocoadm', 'admwh'];
     for (const room of Array.isArray(newRooms) ? newRooms : []) {
       if (!room || !room.id || !Array.isArray(room.participants)) continue;
       const lastId = clean(room.last_message_id);
       if (!lastId || oldLast.get(room.id) === lastId) continue; // tidak ada pesan baru
       const sender = lower(room.last_message_sender);
       const unread = (Array.isArray(room.unread_by) ? room.unread_by : []).map(lower);
-      const recipients = room.participants.map(lower).filter((u) => u && u !== sender && unread.includes(u));
+      const isOpsRoom =
+        room.system_group_kind === 'store_ops' ||
+        lower(room.id).startsWith('group_ops_') ||
+        lower(room.name).startsWith('[ms & alter]');
+      const isSenderWh = whAccounts.includes(sender);
+      const recipients = room.participants
+        .map(lower)
+        .filter((u) => {
+          if (!u || u === sender || !unread.includes(u)) return false;
+          if (isOpsRoom && isSenderWh && whAccounts.includes(u)) return false;
+          return true;
+        });
       if (!recipients.length) continue;
       const senderLabel = clean(room.last_message_sender_name || room.last_message_sender) || 'Rekan Tim';
       messages.push({
@@ -158,7 +218,7 @@ function buildMessages(body) {
       const empName = clean(r.nama || r.nik) || 'Karyawan';
       const tgl = clean(r.tanggal).slice(0, 10);
       const jam = `${clean(r.jam_mulai || '--:--').slice(0, 5)} - ${clean(r.jam_selesai || '--:--').slice(0, 5)}`;
-      const alasan = clean(r.alasan_lembur) || '-';
+      const alasan = clean(r.deskripsi || r.alasan_lembur) || '-';
       messages.push({
         audience: { users: ['warehouse', 'chocochips.warehouse2@gmail.com'] },
         payload: {
@@ -166,6 +226,7 @@ function buildMessages(body) {
           body: `Tanggal: ${tgl} (${jam}) • Alasan: ${alasan}`,
           tag: `hr-lembur-${id}`,
           page: 'hr_approval',
+          hrSection: 'lembur',
           url: '/hr-approval',
         },
       });
@@ -176,10 +237,10 @@ function buildMessages(body) {
       if (!id) continue;
       const empName = clean(r.nama || r.nik) || 'Karyawan';
       const jenis = clean(r.jenis) || 'Ijin/Cuti';
-      const tglMulai = clean(r.tanggal_mulai).slice(0, 10);
-      const tglSelesai = clean(r.tanggal_selesai).slice(0, 10);
+      const tglMulai = clean(r.tgl_mulai || r.tanggal_mulai).slice(0, 10);
+      const tglSelesai = clean(r.tgl_selesai || r.tanggal_selesai).slice(0, 10);
       const tglLabel = tglSelesai && tglSelesai !== tglMulai ? `${tglMulai} s/d ${tglSelesai}` : tglMulai;
-      const ket = clean(r.keterangan) || '-';
+      const ket = clean(r.alasan || r.keterangan) || '-';
       messages.push({
         audience: { users: ['warehouse', 'chocochips.warehouse2@gmail.com'] },
         payload: {
@@ -187,17 +248,18 @@ function buildMessages(body) {
           body: `Tanggal: ${tglLabel} • Ket: ${ket}`,
           tag: `hr-cuti-${id}`,
           page: 'hr_approval',
+          hrSection: 'cuti',
           url: '/hr-approval',
         },
       });
     }
-  } else if (table === 'izin_pulang_cepat') {
+  } else if (table === 'izin_pulang_awal' || table === 'izin_pulang_cepat') {
     for (const r of body.records || []) {
       const id = clean(r.id);
       if (!id) continue;
       const empName = clean(r.nama || r.nik) || 'Karyawan';
       const tgl = clean(r.tanggal).slice(0, 10);
-      const jamPulang = clean(r.jam_pulang_awal || '--:--').slice(0, 5);
+      const jamPulang = clean(r.jam_pulang_rencana || r.jam_pulang_awal || '--:--').slice(0, 5);
       const alasan = clean(r.alasan) || '-';
       messages.push({
         audience: { users: ['warehouse', 'chocochips.warehouse2@gmail.com'] },
@@ -206,6 +268,7 @@ function buildMessages(body) {
           body: `Tanggal: ${tgl} (Pulang Jam ${jamPulang}) • Ket: ${alasan}`,
           tag: `hr-ipa-${id}`,
           page: 'hr_approval',
+          hrSection: 'izin_pulang',
           url: '/hr-approval',
         },
       });

@@ -4933,7 +4933,7 @@ export default function App() {
               isDesktopViewport && companionPage ? 'wms-split-pane overflow-x-auto' : ''
             } ${
               activePage === 'live_chat'
-                ? 'p-0 pb-[calc(60px+env(safe-area-inset-bottom))] lg:pb-0'
+                ? 'p-0 pb-[calc(76px+env(safe-area-inset-bottom))] lg:pb-0'
                 : isDesktopViewport && companionPage
                 ? 'p-2 sm:p-3 pb-6'
                 : 'px-1 pt-1.5 sm:p-4 lg:p-6 pb-24 lg:pb-6'

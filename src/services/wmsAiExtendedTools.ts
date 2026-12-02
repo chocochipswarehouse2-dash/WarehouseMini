@@ -2201,7 +2201,10 @@ async function execAnalyzeHrKpiAndPayroll(args: any, ctx: ExtendedToolExecutionC
     config: {
       potonganBolosMode,
       potonganBolosNominal: Number(args?.potongan_bolos_nominal) || 0,
-      potonganTerlambatPerKejadian: Number(args?.potongan_terlambat_per_kejadian) || 0,
+      potonganTerlambatPerKejadian:
+        args?.potongan_terlambat_per_kejadian !== undefined
+          ? Number(args.potongan_terlambat_per_kejadian)
+          : undefined,
       sertakanPotonganKasbon: Boolean(args?.sertakan_potongan_kasbon)
     }
   });

@@ -29,6 +29,7 @@ import {
   IzinPulangAwalRecord,
 } from '../../types';
 import { HrApprovalView } from './HrApprovalView';
+import { MobileExpandingTabs, type ExpandingTabItem } from '../common/MobileExpandingTabs';
 import { ShieldCheck, History } from 'lucide-react';
 import { hasPermission, isSuperadmin } from '../../services/permissions';
 import {
@@ -52,6 +53,18 @@ import {
 } from '../../services/supabase';
 import { playSuccessBeep, playErrorBeep } from '../../services/audio';
 import { getUserPersonName, getUserNik } from '../../utils/userResolver';
+import {
+  fetchPublishedPayslipIndex,
+  type PublishedPayslipPeriodMeta,
+} from '../../services/hrPayslipService';
+import {
+  calculateLemburDurationHours,
+  findLockedPublishedPeriod,
+  formatBreakOvertimeDescription,
+  isBreakOvertimeDescription,
+  validateLemburSubmission,
+  validateCutiSubmission,
+} from '../../utils/hrValidationUtils';
 
 interface LemburCutiViewProps {
   session: UserSession | null;
@@ -75,7 +88,9 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
   const [lemburStart, setLemburStart] = useState<string>('17:00');
   const [lemburEnd, setLemburEnd] = useState<string>('19:00');
   const [lemburDesc, setLemburDesc] = useState<string>('');
+  const [isLemburIstirahat, setIsLemburIstirahat] = useState<boolean>(false);
   const [submittingLembur, setSubmittingLembur] = useState<boolean>(false);
+  const [publishedPeriods, setPublishedPeriods] = useState<Record<string, PublishedPayslipPeriodMeta>>({});
 
   // Filter & Search states for Team Cuti
   const [teamSearchQuery, setTeamSearchQuery] = useState<string>("");
@@ -118,13 +133,14 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
       const endRange = new Date(now.getFullYear(), now.getMonth() + 2, 0).toISOString().slice(0, 10);
 
       const lemburPromise = (isAdmin || canApprove) ? fetchLemburRecords() : fetchLemburRecords(userNik);
-      const [lList, cList, pList, rList, mList, ipList] = await Promise.all([
+      const [lList, cList, pList, rList, mList, ipList, payslipIdx] = await Promise.all([
         lemburPromise,
         fetchCutiRecords(),
         fetchPresensiRange(startRange, endRange),
         fetchRosterShiftList(undefined, startRange, endRange),
         fetchMasterShiftList(),
         fetchIzinPulangAwalList(),
+        fetchPublishedPayslipIndex().catch(() => ({ periods: {} })),
       ]);
       setLemburList(lList);
       setCutiList(cList);
@@ -132,6 +148,7 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
       setRosterList(rList);
       setMasterShifts(mList);
       setIzinPulangList(ipList);
+      setPublishedPeriods(payslipIdx?.periods || {});
     } catch (err) {
       console.warn('Gagal memuat data lembur & cuti:', err);
       onShowToast('Gagal memuat data lembur & cuti', 'error');
@@ -226,25 +243,33 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
 
   // Calculate Lembur Duration in Hours
   const calculateDuration = (start: string, end: string): number => {
-    if (!start || !end) return 0;
-    const [h1, m1] = start.split(':').map(Number);
-    const [h2, m2] = end.split(':').map(Number);
-    let diffMinutes = h2 * 60 + m2 - (h1 * 60 + m1);
-    if (diffMinutes < 0) diffMinutes += 24 * 60; // crossover midnight
-    return Math.round((diffMinutes / 60) * 10) / 10;
+    return calculateLemburDurationHours(start, end);
   };
 
-  // Calculate Cuti Days
+  // Calculate Cuti Days (returns 0 if end < start)
   const calculateCutiDays = (start: string, end: string): number => {
     if (!start || !end) return 1;
+    if (end < start) return 0;
     const d1 = new Date(start);
     const d2 = new Date(end);
-    const diffTime = Math.abs(d2.getTime() - d1.getTime());
-    return Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+    const diffTime = d2.getTime() - d1.getTime();
+    return Math.floor(diffTime / (1000 * 60 * 60 * 24)) + 1;
   };
 
   // Handle Batal & Hapus Pengajuan Mandiri (Lembur)
   const handleDeleteMyLembur = async (id: string) => {
+    const target = lemburList.find((l) => l.id === id);
+    if (target) {
+      const locked = findLockedPublishedPeriod(target.nik, target.tanggal, target.tanggal, publishedPeriods);
+      if (locked) {
+        playErrorBeep();
+        onShowToast(
+          `Tidak dapat membatalkan lembur — Periode gaji ${locked.label} sudah di-Publish (Tutup Buku).`,
+          'error'
+        );
+        return;
+      }
+    }
     if (!confirm('Apakah Anda yakin ingin membatalkan & menghapus pengajuan lembur ini?')) return;
     try {
       await deleteLemburRecord(id);
@@ -259,6 +284,18 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
 
   // Handle Batal & Hapus Permohonan Mandiri (Cuti)
   const handleDeleteMyCuti = async (id: string) => {
+    const target = cutiList.find((c) => c.id === id);
+    if (target) {
+      const locked = findLockedPublishedPeriod(target.nik, target.tgl_mulai, target.tgl_selesai, publishedPeriods);
+      if (locked) {
+        playErrorBeep();
+        onShowToast(
+          `Tidak dapat membatalkan cuti — Periode gaji ${locked.label} sudah di-Publish (Tutup Buku).`,
+          'error'
+        );
+        return;
+      }
+    }
     if (!confirm('Apakah Anda yakin ingin membatalkan & menghapus permohonan cuti ini?')) return;
     try {
       await deleteCutiRecord(id);
@@ -279,23 +316,47 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
       return;
     }
 
-    const durasi = calculateDuration(lemburStart, lemburEnd);
-    if (durasi <= 0) {
-      onShowToast('Durasi lembur harus lebih dari 0 jam!', 'warning');
+    const shiftInfo = getEmployeeShiftAndAttendance(userNik, userName, lemburDate);
+    const validation = validateLemburSubmission({
+      nik: userNik,
+      tanggal: lemburDate,
+      jamMulai: lemburStart,
+      jamSelesai: lemburEnd,
+      existingLemburList: lemburList,
+      existingCutiList: cutiList,
+      roster: shiftInfo.roster,
+      presensi: shiftInfo.presensi,
+      masterShifts,
+      isBreakOvertime: isLemburIstirahat,
+      deskripsi: lemburDesc,
+      publishedPeriods,
+      isAdminAction: isAdmin,
+    });
+
+    if (!validation.valid) {
+      playErrorBeep();
+      const firstErr = validation.errors[0];
+      onShowToast(
+        `${firstErr.title}: ${firstErr.message}${firstErr.suggestion ? ` ${firstErr.suggestion}` : ''}`,
+        'error'
+      );
       return;
     }
 
+    const durasi = validation.computedDurationHours;
+
     setSubmittingLembur(true);
     try {
-      const rateLembur = 10000; // default rate
-      const total = durasi * rateLembur;
+      const rateLembur = 10000; // default rate (diselaraskan dengan master bila tersedia)
+      const total = Math.round(durasi * rateLembur);
+      const formattedDesc = formatBreakOvertimeDescription(lemburDesc.trim(), isLemburIstirahat);
 
       const payload: Partial<LemburRecord> = {
         nik: userNik,
         nama: userName,
         divisi: session?.divisi || 'Warehouse',
         tanggal: lemburDate,
-        deskripsi: lemburDesc.trim(),
+        deskripsi: formattedDesc,
         jam_mulai: lemburStart,
         jam_selesai: lemburEnd,
         durasi_jam: durasi,
@@ -307,8 +368,14 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
       const res = await submitLemburRecord(payload);
       setLemburList((prev) => [res, ...prev]);
       setLemburDesc('');
+      setIsLemburIstirahat(false);
       playSuccessBeep();
-      onShowToast(`Pengajuan lembur ${durasi} jam berhasil dikirim ke Admin!`, 'success');
+      onShowToast(
+        isLemburIstirahat
+          ? `Pengajuan Lembur Jam Istirahat (${durasi} jam) berhasil dikirim ke Approval Atasan!`
+          : `Pengajuan lembur ${durasi} jam berhasil dikirim ke Admin!`,
+        'success'
+      );
     } catch (err) {
       playErrorBeep();
       const msg = err instanceof Error ? err.message : 'Gagal mengajukan lembur.';
@@ -333,6 +400,26 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
     }
 
     const effectiveEnd = isPulangCepat ? cutiStart : cutiEnd;
+    const cutiCheck = validateCutiSubmission({
+      nik: userNik,
+      jenis: cutiType,
+      tglMulai: cutiStart,
+      tglSelesai: effectiveEnd,
+      existingCutiList: cutiList,
+      existingLemburList: lemburList,
+      publishedPeriods,
+      isAdminAction: isAdmin,
+    });
+    if (!cutiCheck.valid) {
+      playErrorBeep();
+      const firstErr = cutiCheck.errors[0];
+      onShowToast(
+        `${firstErr.title}: ${firstErr.message}${firstErr.suggestion ? ` ${firstErr.suggestion}` : ''}`,
+        'error'
+      );
+      return;
+    }
+
     const days = isPulangCepat ? 1 : calculateCutiDays(cutiStart, effectiveEnd);
     const shiftInfo = getEmployeeShiftAndAttendance(userNik, userName, cutiStart);
 
@@ -639,6 +726,55 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
   const selectedLemburDateInfo = getEmployeeShiftAndAttendance(userNik, userName, lemburDate);
   const selectedCutiDateInfo = getEmployeeShiftAndAttendance(userNik, userName, cutiStart);
 
+  const lemburFormValidation = React.useMemo(
+    () =>
+      validateLemburSubmission({
+        nik: userNik,
+        tanggal: lemburDate,
+        jamMulai: lemburStart,
+        jamSelesai: lemburEnd,
+        existingLemburList: lemburList,
+        existingCutiList: cutiList,
+        roster: selectedLemburDateInfo.roster,
+        presensi: selectedLemburDateInfo.presensi,
+        masterShifts,
+        isBreakOvertime: isLemburIstirahat,
+        deskripsi: lemburDesc,
+        publishedPeriods,
+        isAdminAction: isAdmin,
+      }),
+    [
+      userNik,
+      lemburDate,
+      lemburStart,
+      lemburEnd,
+      lemburList,
+      cutiList,
+      selectedLemburDateInfo.roster,
+      selectedLemburDateInfo.presensi,
+      masterShifts,
+      isLemburIstirahat,
+      lemburDesc,
+      publishedPeriods,
+      isAdmin,
+    ]
+  );
+
+  const cutiFormValidation = React.useMemo(
+    () =>
+      validateCutiSubmission({
+        nik: userNik,
+        jenis: cutiType,
+        tglMulai: cutiStart,
+        tglSelesai: cutiType === 'Ijin Pulang Cepat' ? cutiStart : cutiEnd,
+        existingCutiList: cutiList,
+        existingLemburList: lemburList,
+        publishedPeriods,
+        isAdminAction: isAdmin,
+      }),
+    [userNik, cutiType, cutiStart, cutiEnd, cutiList, lemburList, publishedPeriods, isAdmin]
+  );
+
   const renderShiftAndAttendanceBar = (nik?: string, nama?: string, tanggal?: string) => {
     const info = getEmployeeShiftAndAttendance(nik, nama, tanggal);
     return (
@@ -685,72 +821,55 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
 
   return (
     <div className="space-y-3 animate-in fade-in duration-200">
-      {/* TOP TAB NAVIGATION */}
-      <div className="flex bg-white dark:bg-[#131d31] p-1.5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 gap-1.5 overflow-x-auto">
-        {canApprove && (
-          <button
-            type="button"
-            onClick={() => setActiveTab("approval")}
-            className={`flex-1 py-3 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === "approval"
-                ? "bg-amber-500 text-white shadow-md shadow-amber-500/25"
-                : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60"
-            }`}
-          >
-            <ShieldCheck className="w-4 h-4 text-amber-400" />
-            <span>Approval Tim</span>
-            {totalPendingCount > 0 && (
-              <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
-                  activeTab === "approval"
-                    ? "bg-white text-amber-600"
-                    : "bg-rose-500 text-white animate-pulse"
-                }`}
-              >
-                {totalPendingCount}
-              </span>
-            )}
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => setActiveTab('lembur')}
-          className={`flex-1 py-3 px-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'lembur'
-              ? 'bg-primary-500 text-white shadow-md shadow-primary-500/25'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60'
-          }`}
-        >
-          <Zap className="w-4 h-4" />
-          <span>Pengajuan Lembur ({myLembur.length})</span>
-        </button>
+      {/* TOP TAB NAVIGATION — Liquid Glass Sliding Pill & Mobile Expanding Tabs */}
+      {(() => {
+        const lcTabs: ExpandingTabItem<'approval' | 'lembur' | 'cuti' | 'team_cuti'>[] = [];
+        if (canApprove) {
+          lcTabs.push({
+            id: 'approval',
+            label: 'Approval Tim',
+            shortLabel: 'Approval',
+            icon: ShieldCheck,
+            badge: totalPendingCount > 0 ? totalPendingCount : null,
+            activePillClassName: 'bg-amber-500 shadow-amber-500/30',
+            activeTextClassName: 'text-white',
+          });
+        }
+        lcTabs.push(
+          {
+            id: 'lembur',
+            label: 'Pengajuan Lembur',
+            shortLabel: 'Lembur',
+            icon: Zap,
+            badge: myLembur.length,
+          },
+          {
+            id: 'cuti',
+            label: 'Ijin & Cuti Saya',
+            shortLabel: 'Cuti',
+            icon: Palmtree,
+            badge: myCuti.length,
+          },
+          {
+            id: 'team_cuti',
+            label: 'Info Cuti Tim',
+            shortLabel: 'Cuti Tim',
+            icon: Users,
+            badge: cutiList.length,
+          }
+        );
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('cuti')}
-          className={`flex-1 py-3 px-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'cuti'
-              ? 'bg-primary-500 text-white shadow-md shadow-primary-500/25'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60'
-          }`}
-        >
-          <Palmtree className="w-4 h-4" />
-          <span>Ijin & Cuti Saya ({myCuti.length})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('team_cuti')}
-          className={`flex-1 py-3 px-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'team_cuti'
-              ? 'bg-primary-500 text-white shadow-md shadow-primary-500/25'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          <span>Info Cuti Tim ({cutiList.length})</span>
-        </button>
-      </div>
+        return (
+          <MobileExpandingTabs
+            ariaLabel="Tab Lembur dan Cuti"
+            variant="pill"
+            fullWidth
+            activeId={activeTab}
+            onChange={(id) => setActiveTab(id)}
+            items={lcTabs}
+          />
+        );
+      })()}
 
       {/* ========================================================================= */}
       {/* TAB 0: APPROVAL & KELOLA TIM (KHUSUS ADMIN/ATASAN) */}
@@ -856,6 +975,66 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
                 </span>
               </div>
 
+              {/* OPSI KHUSUS: LEMBUR JAM ISTIRAHAT (MAKS 1 JAM -> MASUK APPROVAL ATASAN) */}
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors">
+                <input
+                  type="checkbox"
+                  checked={isLemburIstirahat}
+                  onChange={(e) => setIsLemburIstirahat(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                />
+                <div className="space-y-0.5">
+                  <div className="text-[11px] font-extrabold text-slate-800 dark:text-slate-200">
+                    Lembur Jam Istirahat (Khusus Persetujuan Atasan)
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                    Maksimal 1 jam di dalam jam kerja shift (contoh: 12:00–13:00 saat jam istirahat). Tetap wajib ACC Atasan.
+                  </div>
+                </div>
+              </label>
+
+              {/* VALIDASI REALTIME LEMBUR (0 BYTE EGRESS) */}
+              {lemburFormValidation.errors.length > 0 && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 space-y-2">
+                  {lemburFormValidation.errors.map((err, idx) => (
+                    <div key={`${err.code}_${idx}`} className="flex items-start gap-2 text-[11px] text-rose-700 dark:text-rose-300">
+                      <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        <div className="font-extrabold">{err.title}</div>
+                        <div>{err.message}</div>
+                        {err.suggestion && (
+                          <div className="text-[10px] font-semibold text-rose-600/90 dark:text-rose-300/90">
+                            Saran: {err.suggestion}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  {lemburFormValidation.canUseBreakOvertimeMode && !isLemburIstirahat && (
+                    <button
+                      type="button"
+                      onClick={() => setIsLemburIstirahat(true)}
+                      className="w-full py-2 px-3 rounded-lg bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 text-[11px] font-extrabold hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors cursor-pointer"
+                    >
+                      Aktifkan Mode Lembur Jam Istirahat (Masuk Approval Atasan)
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {lemburFormValidation.errors.length === 0 && lemburFormValidation.warnings.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 space-y-1">
+                  {lemburFormValidation.warnings.map((w, idx) => (
+                    <div key={`${w.code}_${idx}`} className="flex items-start gap-2 text-[11px] text-amber-800 dark:text-amber-300">
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold">{w.title}:</span> {w.message}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div>
                 <label className="block text-slate-500 dark:text-slate-400 font-bold mb-1">
                   Keterangan / Pekerjaan Lembur
@@ -872,11 +1051,17 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
 
               <button
                 type="submit"
-                disabled={submittingLembur}
-                className="w-full py-3 px-2 rounded-xl bg-primary-500 hover:bg-primary-600 text-white font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-primary-500/20 cursor-pointer disabled:opacity-50"
+                disabled={submittingLembur || !lemburFormValidation.valid}
+                className="w-full py-3 px-2 rounded-xl bg-primary-500 hover:bg-primary-600 text-white font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-primary-500/20 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Send className="w-4 h-4" />
-                <span>{submittingLembur ? 'Mengirim...' : 'Kirim Pengajuan Lembur'}</span>
+                <span>
+                  {submittingLembur
+                    ? 'Mengirim...'
+                    : !lemburFormValidation.valid
+                    ? 'Jam Lembur Ditolak — Perbaiki Dulu'
+                    : 'Kirim Pengajuan Lembur'}
+                </span>
               </button>
             </form>
           </div>
@@ -921,6 +1106,11 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/10 text-amber-500">
                           {l.durasi_jam} Jam
                         </span>
+                        {isBreakOvertimeDescription(l.deskripsi) && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 border border-indigo-500/20">
+                            Lembur Jam Istirahat
+                          </span>
+                        )}
                       </div>
                       {renderShiftAndAttendanceBar(l.nik, l.nama, l.tanggal)}
                       <p className="text-slate-600 dark:text-slate-400 mt-1.5">{l.deskripsi}</p>
@@ -1100,6 +1290,25 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
                 </div>
               )}
 
+              {cutiFormValidation.errors.length > 0 && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 space-y-1.5">
+                  {cutiFormValidation.errors.map((err, idx) => (
+                    <div key={`${err.code}_${idx}`} className="flex items-start gap-2 text-[11px] text-rose-700 dark:text-rose-300">
+                      <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        <div className="font-extrabold">{err.title}</div>
+                        <div>{err.message}</div>
+                        {err.suggestion && (
+                          <div className="text-[10px] font-semibold text-rose-600/90 dark:text-rose-300/90">
+                            Saran: {err.suggestion}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div>
                 <label className="block text-slate-500 dark:text-slate-400 font-bold mb-1">
                   {cutiType === 'Ijin Pulang Cepat'
@@ -1122,13 +1331,15 @@ export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowT
 
               <button
                 type="submit"
-                disabled={submittingCuti}
-                className="w-full py-3 px-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-teal-600/20 cursor-pointer disabled:opacity-50"
+                disabled={submittingCuti || !cutiFormValidation.valid}
+                className="w-full py-3 px-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-teal-600/20 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Send className="w-4 h-4" />
                 <span>
                   {submittingCuti
                     ? 'Mengirim...'
+                    : !cutiFormValidation.valid
+                    ? 'Pengajuan Bentrok — Perbaiki Tanggal'
                     : cutiType === 'Ijin Pulang Cepat'
                     ? 'Kirim Ijin Pulang Cepat'
                     : 'Kirim Pengajuan Ijin / Cuti'}

@@ -37,7 +37,7 @@ import {
   type ComputedRackSlot,
   type EnrichedCatalogEntry,
 } from '../../services/rackCapacityService';
-import { getSystemDocs, saveSystemDoc } from '../../services/supabase';
+import { getSystemDocs, saveSystemDoc, fetchSupabaseWatermark } from '../../services/supabase';
 import {
   Warehouse2DFloorplanEditor,
   type Warehouse3DLayoutState,
@@ -45,6 +45,7 @@ import {
 
 const WAREHOUSE_3D_DOC_KEY = 'warehouse_3d_layout_v1';
 const LOCAL_STORAGE_3D_KEY = 'wms3d';
+const LOCAL_STORAGE_3D_UPDATED_AT_KEY = 'wms3d_updated_at';
 
 export interface Warehouse3DVisualTabProps {
   stockRows: StockRealtimeItem[];
@@ -54,6 +55,7 @@ export interface Warehouse3DVisualTabProps {
   onOpenPrintModal?: (lokasi: string) => void;
   onRefreshStock?: () => void;
   isRefreshingStock?: boolean;
+  initialViewMode?: '2d' | '3d';
 }
 
 export interface Selected3DRackInfo {
@@ -289,7 +291,7 @@ textarea{width:100%;height:60px;font:11px monospace;background:var(--inp);color:
 <script>window.__SEED=${safeSeed};</script>
 <script>
 const T=THREE,$=i=>document.getElementById(i),esc=s=>String(s).replace(/"/g,'&quot;').replace(/</g,'&lt;');
-const D={rack:{n:'Rak Gantung',w:1.8,d:.6,h:1.7,c:'#8d939a'},shelf:{n:'Rak Bertingkat',w:1.2,d:.5,h:2.2,c:'#c9a26b',lv:5},table:{n:'Meja',w:1.6,d:.8,h:.75,c:'#a9774b'},wall:{n:'Dinding Partisi',w:3,d:.12,h:2.6,c:'#e8e4dc'},window:{n:'Jendela',w:1.5,d:.12,h:1.2,c:'#3d3d3d',y:1},door:{n:'Pintu',w:.9,d:.12,h:2.1,c:'#7a5230'},bench:{n:'Bangku',w:1.4,d:.4,h:.45,c:'#6d4c2f'},stairs:{n:'Tangga L',w:1.2,d:3.5,h:4,c:'#b9b2a6',s2:3,hl:1},room:{n:'Ruangan Tambahan',w:4,d:3,h:2.8,c:'#cfd2d4'},bath:{n:'Kamar Mandi',w:2.5,d:2.5,h:2.8,c:'#cfd2d4'},laptop:{n:'Laptop',w:.34,d:.24,h:.22,c:'#9aa3ad'},printer:{n:'Printer',w:.45,d:.38,h:.25,c:'#f0f0f0'},koli:{n:'Koli Baju',w:.3,d:.4,h:.3,c:'#9fb8d6'},shoerack:{n:'Rak Sepatu/Sandal',w:1,d:.3,h:1,c:'#8a6a4a',lv:4},sewrack:{n:'Rak Alat Jahit',w:1.2,d:.4,h:1.8,c:'#d9d2c5',lv:5},chair:{n:'Kursi Kantor',w:.6,d:.6,h:.95,c:'#2f3a4a'},sewing:{n:'Mesin Jahit',w:1.05,d:.55,h:1.15,c:'#cfd6dc'},serger:{n:'Mesin Obras',w:1.05,d:.55,h:1.4,c:'#8aa0b4'},zone:{n:'Zona QC',w:4,d:3,h:.02,c:'#3b82f6'}};
+const D={rack:{n:'Rak Gantung',w:1.8,d:.6,h:1.7,c:'#8d939a'},shelf:{n:'Rak Bertingkat',w:1.2,d:.5,h:2.2,c:'#c9a26b',lv:5},table:{n:'Meja',w:1.6,d:.8,h:.75,c:'#a9774b'},qc_desk:{n:'Meja QC & Sortir',w:2.2,d:.85,h:.78,c:'#64748b'},packing_area:{n:'Area Peti / Packing',w:2.6,d:1.8,h:.8,c:'#94a3b8'},walkway:{n:'Akses Jalan / Walkway',w:4,d:1.1,h:.02,c:'#cbd5e1'},wall:{n:'Dinding Partisi',w:3,d:.12,h:2.6,c:'#e8e4dc'},window:{n:'Jendela',w:1.5,d:.12,h:1.2,c:'#3d3d3d',y:1},door:{n:'Pintu',w:.9,d:.12,h:2.1,c:'#7a5230'},bench:{n:'Bangku',w:1.4,d:.4,h:.45,c:'#6d4c2f'},stairs:{n:'Tangga L',w:1.2,d:3.5,h:4,c:'#b9b2a6',s2:3,hl:1},room:{n:'Ruangan Tambahan',w:4,d:3,h:2.8,c:'#cfd2d4'},bath:{n:'Kamar Mandi',w:2.5,d:2.5,h:2.8,c:'#cfd2d4'},laptop:{n:'Laptop',w:.34,d:.24,h:.22,c:'#9aa3ad'},printer:{n:'Printer',w:.45,d:.38,h:.25,c:'#f0f0f0'},koli:{n:'Koli Baju',w:.3,d:.4,h:.3,c:'#9fb8d6'},shoerack:{n:'Rak Sepatu/Sandal',w:1,d:.3,h:1,c:'#8a6a4a',lv:4},sewrack:{n:'Rak Alat Jahit',w:1.2,d:.4,h:1.8,c:'#d9d2c5',lv:5},chair:{n:'Kursi Kantor',w:.6,d:.6,h:.95,c:'#2f3a4a'},sewing:{n:'Mesin Jahit',w:1.05,d:.55,h:1.15,c:'#cfd6dc'},serger:{n:'Mesin Obras',w:1.05,d:.55,h:1.4,c:'#8aa0b4'},zone:{n:'Zona QC',w:4,d:3,h:.02,c:'#3b82f6'}};
 const ZN=['Zona Inbound','Zona QC','Lolos QC','Reject / Defect','Perbaikan','Ready Jual','Packing Order Online','Area Live','Photoshoot','Tarikan Store','Kirim Store','Section A - DRESS','Section B - BOTTOM'];
 const TGS=['Meja QC','Meja Packing','Meja Jahit','Meja Photoshoot','Rak Storage','Rak Inbound','Rak Ready Jual','Rak Reject/Defect','Rak Perbaikan','Rak Live','Area Retur'];
 
@@ -566,9 +568,18 @@ function mk(o){
   bx(g,w*.28,h*.1,.01,'#222222',w*.25,h*.68,d*.47);bx(g,.01,.01,.005,'#3ddc84',w*.2,h*.71,d*.475,{emissive:'#3ddc84'});bx(g,w*.7,.012,.01,'#111111',0,h*.36,d/2-.003);
   bx(g,w*.8,.012,d*.22,'#dcdcdc',0,h*.18,d/2+d*.05);bx(g,w*.7,.003,d*.2,'#ffffff',0,h*.18+.012,d/2+d*.05)}
  else if(t==='koli'){koliNorm(o);const tot=o.nx*o.nz*o.ny,lite=tot>60;for(let i=0;i<o.ny;i++)for(let k=0;k<o.nz;k++)for(let j=0;j<o.nx;j++)koliBox(g,-o.w/2+(j+.5)*o.kw,i*o.kh,-o.d/2+(k+.5)*o.kd,o.kw,o.kh,o.kd,o,o.id+i+j+k,c,lite)}
+ else if(t==='walkway'){const cw=512,chh=Math.max(128,Math.min(512,Math.round(512*d/Math.max(.4,w)))),cn=document.createElement('canvas');cn.width=cw;cn.height=chh;const x=cn.getContext('2d');x.fillStyle='rgba(226,232,240,.55)';x.fillRect(0,0,cw,chh);x.strokeStyle='#94a3b8';x.lineWidth=8;x.setLineDash([22,16]);x.strokeRect(6,6,cw-12,chh-12);x.setLineDash([]);x.fillStyle='#334155';x.font='bold 34px system-ui';x.textAlign='center';x.textBaseline='middle';x.fillText(o.tg||o.n||'Walkway',cw/2,chh/2,cw-36);
+  const p=new T.Mesh(new T.PlaneGeometry(w,d),new T.MeshBasicMaterial({map:new T.CanvasTexture(cn),transparent:true,side:T.DoubleSide}));p.rotation.x=-Math.PI/2;p.position.y=.018;g.add(p)}
+ else if(t==='qc_desk'){const th=Math.max(.65,Math.min(.9,h||.78));bx(g,w,.045,d,'#e2e8f0',0,th-.045,0,{roughness:.5});[-1,1].forEach(a=>[-1,1].forEach(b=>bx(g,.05,th-.045,.05,'#475569',a*(w/2-.06),0,b*(d/2-.06),{metalness:.4})));
+  const monN=w>=1.8?2:1;for(let m=0;m<monN;m++){const mx=monN===2?(m===0?-w*.24:w*.24):0;bx(g,.42,.26,.025,'#1e293b',mx,th+.08,-d*.15,{roughness:.3});bx(g,.05,.08,.05,'#475569',mx,th,-d*.15);bx(g,.22,.015,.1,'#334155',mx,th,d*.1)}
+  const chN=w>=1.6?2:1;for(let ci=0;ci<chN;ci++){const cx=chN===2?(ci===0?-w*.24:w*.24):0;bx(g,.38,.06,.38,'#334155',cx,.42,d/2+.22);bx(g,.05,.42,.05,'#475569',cx,0,d/2+.22);bx(g,.36,.38,.05,'#1e293b',cx,.48,d/2+.39)}}
+ else if(t==='packing_area'){const cw=512,chh=Math.max(128,Math.min(512,Math.round(512*d/Math.max(.5,w)))),cn=document.createElement('canvas');cn.width=cw;cn.height=chh;const x=cn.getContext('2d');x.fillStyle='rgba(203,213,225,.42)';x.fillRect(0,0,cw,chh);x.strokeStyle='#64748b';x.lineWidth=10;x.setLineDash([24,14]);x.strokeRect(8,8,cw-16,chh-16);
+  const p=new T.Mesh(new T.PlaneGeometry(w,d),new T.MeshBasicMaterial({map:new T.CanvasTexture(cn),transparent:true,side:T.DoubleSide}));p.rotation.x=-Math.PI/2;p.position.y=.018;g.add(p);
+  const tw=Math.min(w*.55,1.5),td=Math.min(d*.45,.75),th=.76;bx(g,tw,.04,td,'#b08b5a',-w*.18,th-.04,0);[-1,1].forEach(a=>[-1,1].forEach(b=>bx(g,.045,th-.04,.045,'#475569',-w*.18+a*(tw/2-.05),0,b*(td/2-.05))));
+  bx(g,.42,.38,.36,'#c8a46a',w*.25,0,-d*.15,{roughness:.85});bx(g,.38,.34,.34,'#c19c60',w*.25,.38,-d*.15,{roughness:.85});bx(g,.4,.36,.36,'#cfae74',w*.22,0,d*.22,{roughness:.85})}
  else if(t==='zone'){const cw=512,chh=Math.max(128,Math.min(1024,Math.round(512*d/w))),cn=document.createElement('canvas');cn.width=cw;cn.height=chh;const x=cn.getContext('2d');x.globalAlpha=.5;x.fillStyle=c;x.fillRect(0,0,cw,chh);x.globalAlpha=1;x.strokeStyle=c;x.lineWidth=8;x.strokeRect(4,4,cw-8,chh-8);x.fillStyle='#111';x.font='bold 44px system-ui';x.textAlign='center';x.textBaseline='middle';x.fillText(o.n,cw/2,chh/2,cw-30);
   const p=new T.Mesh(new T.PlaneGeometry(w,d),new T.MeshBasicMaterial({map:new T.CanvasTexture(cn),transparent:true,side:T.DoubleSide}));p.rotation.x=-Math.PI/2;p.position.y=.015;g.add(p)}
- if(o.kl&&t!=='shelf'&&KS.includes(t))koliFill(g,o,0,0);flush(g);if(o.lk){const k=new T.Mesh(new T.SphereGeometry(.07,10,8),new T.MeshBasicMaterial({color:0xf5a623}));k.position.set(0,(o.type==='zone'?.2:+o.h)+.15,0);g.add(k)}
+ if(o.kl&&t!=='shelf'&&KS.includes(t))koliFill(g,o,0,0);flush(g);if(o.lk){const k=new T.Mesh(new T.SphereGeometry(.07,10,8),new T.MeshBasicMaterial({color:0xf5a623}));k.position.set(0,(o.type==='zone'||o.type==='walkway'?.2:+o.h)+.15,0);g.add(k)}
  g.position.set(o.x+fo(o.floor).x,elev(o.floor)+(+o.y||0),o.z+fo(o.floor).z);g.rotation.y=o.rot*Math.PI/180;if(o.mir)g.scale.x=-1;g.userData.id=o.id;return g}
 function tagSprite(txt,col){const cn=document.createElement('canvas'),x=cn.getContext('2d'),F0='bold 42px system-ui,sans-serif';x.font=F0;const W=Math.ceil(Math.min(920,x.measureText(txt).width)+56),H=94;cn.width=W;cn.height=H;x.font=F0;x.fillStyle='rgba(15,23,42,.92)';x.strokeStyle=col;x.lineWidth=6;const r=22;x.beginPath();x.moveTo(r+3,3);x.arcTo(W-3,3,W-3,H-3,r);x.arcTo(W-3,H-3,3,H-3,r);x.arcTo(3,H-3,3,3,r);x.arcTo(3,3,W-3,3,r);x.closePath();x.fill();x.stroke();x.fillStyle='#f8fafc';x.textAlign='center';x.textBaseline='middle';x.fillText(txt,W/2,H/2+2,W-40);const sp=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(cn),depthTest:false,transparent:true}));sp.scale.set(.34*W/H,.34,1);sp.renderOrder=8;return sp}
 function renderObjs(){inv();if(ssig()!==SSig)buildB();
@@ -579,7 +590,7 @@ function renderObjs(){inv();if(ssig()!==SSig)buildB();
   const ws = getObjWmsStats(o);
   const labelTxt = o.tg ? o.tg : (WMS_SHOW_RACK_TAGS && ws && (o.floor===S.cur || S.all) ? \`\${ws.code} (\${ws.pct}%)\` : '');
   const labelCol = ws ? ws.col : (o.tc||'#6366f1');
-  if(labelTxt&&S.tags!==false){const sp=tagSprite(labelTxt,labelCol);sp.userData.id=o.id;sp.position.set(o.x+fo(o.floor).x,elev(o.floor)+(+o.y||0)+(o.type==='zone'?.05:+o.h)+.3,o.z+fo(o.floor).z);TG.add(sp)}
+  if(labelTxt&&S.tags!==false){const sp=tagSprite(labelTxt,labelCol);sp.userData.id=o.id;sp.position.set(o.x+fo(o.floor).x,elev(o.floor)+(+o.y||0)+(o.type==='zone'||o.type==='walkway'?.05:+o.h)+.3,o.z+fo(o.floor).z);TG.add(sp)}
   if(S.ms.includes(o.id)){const b=new T.BoxHelper(g,o.lk?0x888888:o.id===S.sel?0xff6a00:0x2f9bff);BHs.push(b);sc.add(b)}
  });
  sc.remove(HG);disp(HG);HG=new T.Group();sc.add(HG);if(S.ms.length===1){const o=cur();if(o&&!o.lk&&(S.all||o.floor<=S.cur)&&o.floor<S.floors.length)addHandles(o)}sc.remove(FH);disp(FH);FH=new T.Group();sc.add(FH);if(!S.ms.length&&S.fh!==false)addFH();sum();drawIC();notifySelectedToParent()}
@@ -913,12 +924,13 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
   onOpenPrintModal,
   onRefreshStock,
   isRefreshingStock,
+  initialViewMode,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
+  const [viewMode, setViewMode] = useState<'3d' | '2d'>(initialViewMode || '2d');
   const [config, setConfig] = useState<RackCapacityConfig>(() => loadLocalRackCapacityConfig());
-  const [heatmapActive, setHeatmapActive] = useState(false);
+  const [heatmapActive, setHeatmapActive] = useState(true);
   const [showTags, setShowTags] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isSidePanelHidden, setIsSidePanelHidden] = useState(false);
@@ -927,8 +939,17 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
   const [activeFloor, setActiveFloor] = useState<'ALL' | number>('ALL');
   const [activeCameraPreset, setActiveCameraPreset] = useState<number>(0);
   const [isSavingCloud, setIsSavingCloud] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const hasUnsavedChangesRef = useRef(false);
+  const hasCheckedCloudWatermarkRef = useRef(false);
   const [selectedRackInfo, setSelectedRackInfo] = useState<Selected3DRackInfo | null>(null);
   const latest3DStateRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (initialViewMode) {
+      setViewMode(initialViewMode);
+    }
+  }, [initialViewMode]);
   const [layoutState, setLayoutState] = useState<Warehouse3DLayoutState>(() => {
     try {
       const stored = localStorage.getItem(LOCAL_STORAGE_3D_KEY);
@@ -1069,37 +1090,78 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
 
       if (data.type === 'WMS_3D_READY') {
         syncCapacityToIframe();
-        // Also check if there is a saved layout in Supabase wms_system_docs
-        getSystemDocs(WAREHOUSE_3D_DOC_KEY)
-          .then((docs) => {
-            const found = Array.isArray(docs) ? docs.find((d) => d.section_id === WAREHOUSE_3D_DOC_KEY) : null;
-            let remoteLayout: any = null;
-            if (found && found.content) {
-              try {
-                remoteLayout = typeof found.content === 'string' ? JSON.parse(found.content) : found.content;
-              } catch {}
-            }
-            let hasValidLocal = false;
+        iframeRef.current?.contentWindow?.postMessage(
+          { type: 'WMS_SET_HEATMAP', payload: heatmapActive },
+          '*'
+        );
+        // Watermark Gate (~150B) before downloading full layout JSON from wms_system_docs
+        if (!hasCheckedCloudWatermarkRef.current) {
+          hasCheckedCloudWatermarkRef.current = true;
+          (async () => {
             try {
-              const stored = localStorage.getItem(LOCAL_STORAGE_3D_KEY);
-              if (stored) {
-                const parsedLocal = JSON.parse(stored);
-                if (parsedLocal && Array.isArray(parsedLocal.objs) && parsedLocal.objs.length >= 10) {
-                  hasValidLocal = true;
+              let hasValidLocal = false;
+              let localUpdatedAt = '';
+              try {
+                const stored = localStorage.getItem(LOCAL_STORAGE_3D_KEY);
+                localUpdatedAt = localStorage.getItem(LOCAL_STORAGE_3D_UPDATED_AT_KEY) || '';
+                if (stored) {
+                  const parsedLocal = JSON.parse(stored);
+                  if (parsedLocal && Array.isArray(parsedLocal.objs) && parsedLocal.objs.length >= 1) {
+                    hasValidLocal = true;
+                  }
                 }
-              }
-            } catch (e) {}
-            if (remoteLayout && !hasValidLocal) {
-              setLayoutState(remoteLayout);
-              iframeRef.current?.contentWindow?.postMessage(
-                { type: 'WMS_LOAD_CLOUD_STATE', payload: remoteLayout },
-                '*'
+              } catch {}
+
+              const wm = await fetchSupabaseWatermark(
+                'wms_system_docs',
+                'updated_at',
+                `section_id=eq.${WAREHOUSE_3D_DOC_KEY}`
               );
-            }
-          })
-          .catch(() => {});
+              if (!wm || wm.totalCount === 0) return;
+
+              const serverNewer = Boolean(
+                wm.latestMarker && (!localUpdatedAt || wm.latestMarker > localUpdatedAt)
+              );
+              if (hasValidLocal && !serverNewer) {
+                return; // Cache lokal sudah sinkron dengan server -> 0 byte full fetch
+              }
+              if (hasUnsavedChangesRef.current) {
+                return; // Jangan menimpa perubahan lokal yang belum disimpan
+              }
+
+              const docs = await getSystemDocs(WAREHOUSE_3D_DOC_KEY);
+              const found = Array.isArray(docs)
+                ? docs.find((d) => d.section_id === WAREHOUSE_3D_DOC_KEY)
+                : null;
+              if (!found || !found.content) return;
+              const remoteLayout =
+                typeof found.content === 'string' ? JSON.parse(found.content) : found.content;
+              if (
+                remoteLayout &&
+                Array.isArray(remoteLayout.floors) &&
+                Array.isArray(remoteLayout.objs) &&
+                remoteLayout.objs.length >= 1
+              ) {
+                setLayoutState(remoteLayout);
+                try {
+                  const str = JSON.stringify(remoteLayout);
+                  latest3DStateRef.current = str;
+                  localStorage.setItem(LOCAL_STORAGE_3D_KEY, str);
+                  const marker = String(found.updated_at || wm.latestMarker || '');
+                  if (marker) localStorage.setItem(LOCAL_STORAGE_3D_UPDATED_AT_KEY, marker);
+                } catch {}
+                iframeRef.current?.contentWindow?.postMessage(
+                  { type: 'WMS_LOAD_CLOUD_STATE', payload: remoteLayout, skipAutoMap: true },
+                  '*'
+                );
+              }
+            } catch {}
+          })();
+        }
       } else if (data.type === 'WMS_3D_STATE_CHANGED') {
         latest3DStateRef.current = data.payload;
+        hasUnsavedChangesRef.current = true;
+        setHasUnsavedChanges(true);
         try {
           const parsed = typeof data.payload === 'string' ? JSON.parse(data.payload) : data.payload;
           if (parsed && Array.isArray(parsed.floors) && Array.isArray(parsed.objs)) {
@@ -1288,14 +1350,18 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
     const freshSeed: Warehouse3DLayoutState = JSON.parse(JSON.stringify(DEFAULT_WAREHOUSE_3D_SEED));
     setLayoutState(freshSeed);
     latest3DStateRef.current = JSON.stringify(freshSeed);
+    hasUnsavedChangesRef.current = true;
+    setHasUnsavedChanges(true);
     iframeRef.current?.contentWindow?.postMessage({ type: 'WMS_RESET_SEED' }, '*');
     if (onNotify) {
-      onNotify('Layout 3D dikembalikan ke tata letak gedung 4 lantai awal.', 'info');
+      onNotify('Layout 2D & 3D dikembalikan ke tata letak gedung 4 lantai awal.', 'info');
     }
   };
 
   const handleChange2DLayout = useCallback((nextLayout: Warehouse3DLayoutState) => {
     setLayoutState(nextLayout);
+    hasUnsavedChangesRef.current = true;
+    setHasUnsavedChanges(true);
     try {
       const str = JSON.stringify(nextLayout);
       latest3DStateRef.current = str;
@@ -1325,22 +1391,28 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
         layoutState ||
         DEFAULT_WAREHOUSE_3D_SEED;
       const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const nowIso = new Date().toISOString();
       await saveSystemDoc({
         section_id: WAREHOUSE_3D_DOC_KEY,
         content: JSON.stringify({
           ...parsed,
-          updatedAt: new Date().toISOString(),
+          updatedAt: nowIso,
           updatedBy: session?.username || 'admin',
         }),
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
         updated_by: session?.username || 'admin',
       });
+      try {
+        localStorage.setItem(LOCAL_STORAGE_3D_UPDATED_AT_KEY, nowIso);
+      } catch {}
+      hasUnsavedChangesRef.current = false;
+      setHasUnsavedChanges(false);
       if (onNotify) {
-        onNotify('Tata letak Gudang 2D & 3D berhasil disimpan ke database server!', 'success');
+        onNotify('Tata letak Gudang 2D & 3D berhasil disimpan ke server!', 'success');
       }
     } catch (err: any) {
       if (onNotify) {
-        onNotify(err?.message || 'Gagal menyimpan tata letak 3D ke server', 'error');
+        onNotify(err?.message || 'Gagal menyimpan tata letak ke server', 'error');
       }
     } finally {
       setIsSavingCloud(false);
@@ -1811,15 +1883,15 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
                 type="button"
                 disabled={isSavingCloud}
                 onClick={handleSaveCloud}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 shadow-2xs ${
+                className={`relative px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 shadow-2xs ${
                   viewMode === '2d'
                     ? 'bg-indigo-600 hover:bg-indigo-500 text-white'
                     : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
                 }`}
-                title="Simpan perubahan desain 2D & 3D ke database server"
+                title="Simpan perubahan tata letak 2D & 3D ke server (0 egress selama mengedit)"
               >
                 <CloudUpload className={`w-3.5 h-3.5 ${viewMode === '2d' ? 'text-white' : 'text-emerald-500'} ${isSavingCloud ? 'animate-bounce' : ''}`} />
-                <span>{isSavingCloud ? 'Menyimpan...' : 'Simpan Cloud'}</span>
+                <span>{isSavingCloud ? 'Menyimpan...' : hasUnsavedChanges ? 'Simpan Perubahan*' : 'Simpan ke Server'}</span>
               </button>
 
               <button

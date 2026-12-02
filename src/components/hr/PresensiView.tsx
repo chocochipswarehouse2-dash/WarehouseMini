@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { NumberInput } from '../common/NumberInput';
+import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
 import {
   Edit2,
   Save,
@@ -567,8 +568,8 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
         <table>
           <tr><th>Komponen Potongan</th><th class="right">Nominal</th></tr>
           <tr><td>Denda Datang Tidak Absen Pulang (${slip.totalTidakAbsenPulang}x)</td><td class="right">-Rp ${slip.potonganTidakAbsenPulang.toLocaleString('id-ID')}</td></tr>
-          <tr><td>Potongan Tidak Hadir Tanpa Absen (${slip.totalTidakHadirTanpaAbsen} hari)</td><td class="right">-Rp ${slip.potonganTidakHadir.toLocaleString('id-ID')}</td></tr>
-          <tr><td>Potongan Cuti / Izin / Sakit Unpaid (${slip.totalHariCutiIzinSakit} hari)</td><td class="right">-Rp ${slip.potonganCutiIzinSakit.toLocaleString('id-ID')}</td></tr>
+          <tr><td>Potongan Tidak Hadir Tanpa Absen (${slip.totalTidakHadirTanpaAbsen}/26 × Gaji Pokok)</td><td class="right">-Rp ${slip.potonganTidakHadir.toLocaleString('id-ID')}</td></tr>
+          <tr><td>Potongan Cuti / Izin / Sakit Unpaid (${slip.totalHariCutiIzinSakit}/26 × Gaji Pokok)</td><td class="right">-Rp ${slip.potonganCutiIzinSakit.toLocaleString('id-ID')}</td></tr>
           <tr><td>Potongan Terlambat &gt;${slip.toleransiTerlambatMenit} mnt (${slip.totalHariTerlambatDipotong} hari)</td><td class="right">-Rp ${slip.potonganTerlambat.toLocaleString('id-ID')}</td></tr>
           <tr><td>Potongan Kasbon</td><td class="right">-Rp ${slip.potonganKasbon.toLocaleString('id-ID')}</td></tr>
           <tr class="total"><td>Total Potongan</td><td class="right">-Rp ${slip.totalPotongan.toLocaleString('id-ID')}</td></tr>
@@ -1079,57 +1080,50 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
 
   return (
     <div className="space-y-4 animate-in fade-in duration-200">
-      {/* Tabs */}
-      <div className="flex border-b border-slate-200 dark:border-slate-800 overflow-x-auto no-scrollbar items-center justify-between gap-2">
-        <div className="flex items-center">
-          <button
-            onClick={() => setActiveTab('harian')}
-            className={`px-4 py-3 text-sm font-bold border-b-2 whitespace-nowrap flex items-center gap-2 cursor-pointer transition-colors ${activeTab === 'harian' ? 'border-primary-500 text-primary-500' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
-          >
-            <Clock className="w-4 h-4" />
-            <span>Presensi Harian</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('kpi')}
-            className={`px-4 py-3 text-sm font-bold border-b-2 whitespace-nowrap flex items-center gap-2 cursor-pointer transition-colors ${activeTab === 'kpi' ? 'border-primary-500 text-primary-500' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
-          >
-            <Award className="w-4 h-4" />
-            <span>KPI Absensi Saya</span>
-            {myKpiSummary && (
-              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${myKpiSummary.grade === 'A+' || myKpiSummary.grade === 'A' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400' : myKpiSummary.grade === 'B' ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-400' : 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400'}`}>
-                Grade {myKpiSummary.grade} ({myKpiSummary.nilaiKpiAbsensi} Pts)
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => setActiveTab('tukar_shift')}
-            className={`px-4 py-3 text-sm font-bold border-b-2 whitespace-nowrap flex items-center gap-2 cursor-pointer transition-colors ${activeTab === 'tukar_shift' ? 'border-primary-500 text-primary-500' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
-          >
-            <ArrowRightLeft className="w-4 h-4" />
-            <span>Pengajuan Tukar Shift</span>
-            {tukarShiftList.filter((t) => t.status === 'Diajukan').length > 0 && (
-              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-            )}
-          </button>
-          <button
-            onClick={() => setActiveTab('log')}
-            className={`px-4 py-3 text-sm font-bold border-b-2 whitespace-nowrap flex items-center gap-2 cursor-pointer transition-colors ${activeTab === 'log' ? 'border-primary-500 text-primary-500' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
-          >
-            <FileText className="w-4 h-4" />
-            <span>Log Presensi</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('slip_gaji')}
-            className={`px-4 py-3 text-sm font-bold border-b-2 whitespace-nowrap flex items-center gap-2 cursor-pointer transition-colors ${activeTab === 'slip_gaji' ? 'border-primary-500 text-primary-500' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
-          >
-            <Wallet className="w-4 h-4" />
-            <span>Slip Gaji</span>
-            {publishedPeriods.length > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 font-mono">
-                {publishedPeriods.length}
-              </span>
-            )}
-          </button>
+      {/* Tabs — Liquid Glass Sliding Pill & Mobile Expanding Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+        <div className="min-w-0 max-w-full flex-1">
+          <MobileExpandingTabs
+            ariaLabel="Tab Presensi"
+            variant="pill"
+            activeId={activeTab}
+            onChange={(id) => setActiveTab(id as typeof activeTab)}
+            items={[
+              {
+                id: 'harian',
+                label: 'Presensi Harian',
+                shortLabel: 'Harian',
+                icon: Clock,
+              },
+              {
+                id: 'kpi',
+                label: 'KPI Absensi Saya',
+                shortLabel: 'KPI',
+                icon: Award,
+                badge: myKpiSummary ? `${myKpiSummary.grade}` : null,
+              },
+              {
+                id: 'tukar_shift',
+                label: 'Pengajuan Tukar Shift',
+                shortLabel: 'Tukar Shift',
+                icon: ArrowRightLeft,
+                badgeDot: tukarShiftList.filter((t) => t.status === 'Diajukan').length > 0,
+              },
+              {
+                id: 'log',
+                label: 'Log Presensi',
+                shortLabel: 'Log',
+                icon: FileText,
+              },
+              {
+                id: 'slip_gaji',
+                label: 'Slip Gaji',
+                shortLabel: 'Slip Gaji',
+                icon: Wallet,
+                badge: publishedPeriods.length > 0 ? publishedPeriods.length : null,
+              },
+            ]}
+          />
         </div>
 
         {userIsAdmin && (
@@ -2745,7 +2739,7 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
                   </div>
                   <div className="flex justify-between gap-2">
                     <span className="text-slate-600 dark:text-slate-300">
-                      Tidak Hadir Tanpa Absen ({myPublishedPayslip.totalTidakHadirTanpaAbsen} hari)
+                      Tidak Hadir Tanpa Absen ({myPublishedPayslip.totalTidakHadirTanpaAbsen}/26 × Gaji Pokok)
                     </span>
                     <span className="font-mono font-bold text-rose-600 dark:text-rose-400 shrink-0">
                       -Rp {myPublishedPayslip.potonganTidakHadir.toLocaleString('id-ID')}
@@ -2753,7 +2747,7 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
                   </div>
                   <div className="flex justify-between gap-2">
                     <span className="text-slate-600 dark:text-slate-300">
-                      Cuti / Izin / Sakit Unpaid ({myPublishedPayslip.totalHariCutiIzinSakit} hari)
+                      Cuti / Izin / Sakit Unpaid ({myPublishedPayslip.totalHariCutiIzinSakit}/26 × Gaji Pokok)
                     </span>
                     <span className="font-mono font-bold text-rose-600 dark:text-rose-400 shrink-0">
                       -Rp {myPublishedPayslip.potonganCutiIzinSakit.toLocaleString('id-ID')}

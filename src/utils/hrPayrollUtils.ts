@@ -9,6 +9,15 @@ import {
 } from '../types';
 import { buildDetailedHrReport, getDatesInRange, SummaryKaryawanRow } from './hrExportUtils';
 import { calculateKpiAbsensiBatch } from './kpiCalculator';
+import {
+  formatMinutesToHHMM,
+  getIntervalsOverlapMinutes,
+  isBreakOvertimeDescription,
+  isEligibleBreakOvertimeInterval,
+  normalizeTimeToHHMM,
+  resolveWorkShiftWindow,
+  toNormalizedTimeInterval,
+} from './hrValidationUtils';
 
 /**
  * Siklus periode administrasi & penggajian karyawan WMS:
@@ -18,6 +27,8 @@ import { calculateKpiAbsensiBatch } from './kpiCalculator';
  */
 export const PAYROLL_CUTOFF_START_DAY = 26;
 export const PAYROLL_CUTOFF_END_DAY = 25;
+/** Pembagi standar prorata potongan tidak masuk kerja: 26 hari kerja/bulan (N/26 × Gaji Pokok) */
+export const PAYROLL_PRORATE_DIVISOR_DAYS = 26;
 
 export const INDONESIAN_MONTHS = [
   'Januari',
@@ -109,6 +120,32 @@ export interface PayrollLateDetailItem {
   keterangan: string;
 }
 
+export type PayrollAuditWarningType =
+  | 'CUTI_CONFLICT'
+  | 'LEMBUR_DUPLICATE'
+  | 'LEMBUR_NOMINAL_MISMATCH'
+  | 'LEMBUR_OVERLAP_WORK'
+  | 'LEMBUR_ON_CUTI'
+  | 'PRESENSI_TIME_MISMATCH'
+  | 'MISSING_JOIN_DATE';
+
+export interface PayrollAuditWarning {
+  id: string;
+  type: PayrollAuditWarningType;
+  severity: 'error' | 'warning';
+  tanggal: string;
+  title: string;
+  detail: string;
+  presensiId?: string | number;
+  rosterId?: string | number;
+  lemburId?: string | number;
+  cutiId?: string | number;
+  cutiSubtype?: 'Cuti' | 'Izin' | 'Sakit';
+  cutiAlasan?: string;
+  recoveredJamMasuk?: string;
+  isSyntheticPresensi?: boolean;
+}
+
 export interface MonthlyPayrollConfig {
   /** Cara menghitung potongan tidak hadir (tanpa absen & cuti/izin/sakit): proporsional gaji pokok / hari kerja, nominal tetap, atau tanpa potongan */
   potonganBolosMode?: BolosDeductionMode;
@@ -124,7 +161,7 @@ export interface MonthlyPayrollConfig {
   potonganTerlambatPerKejadian?: number;
   /** Jika true, saldo_kasbon karyawan otomatis diperhitungkan sebagai potongan kasbon bulan ini */
   sertakanPotonganKasbon?: boolean;
-  /** Pembagi hari kerja standar jika karyawan belum memiliki jadwal roster di periode ini (default 26 hari) */
+  /** Pembagi hari kerja standar untuk prorate potongan tidak masuk kerja (default tetap 26 hari -> N/26 × Gaji Pokok) */
   defaultWorkingDaysDivisor?: number;
 }
 
@@ -197,6 +234,8 @@ export interface EmployeeMonthlyPayrollRow {
   gajiBersih: number;
   detailTidakHadirItems: PayrollAbsenceDetailItem[];
   detailTerlambatItems: PayrollLateDetailItem[];
+  /** Peringatan evaluasi & double-check otomatis lintas tabel (0 byte egress tambahan) */
+  auditWarnings: PayrollAuditWarning[];
   summaryRow: SummaryKaryawanRow;
 }
 
@@ -225,6 +264,8 @@ export interface MonthlyPayrollSummaryTotals {
   totalPotongan: number;
   totalPendapatanKotor: number;
   totalGajiBersih: number;
+  totalAuditWarnings: number;
+  totalEmployeesWithAuditWarnings: number;
 }
 
 export interface MonthlyPayrollResult {
@@ -445,8 +486,8 @@ function extractOrComputeLateMinutes(
   if (act !== null) {
     const sched = resolveScheduledStartMinutes(r, p);
     const diff = act - sched;
-    if (diff <= 0) return 0;
-    if (diff > 15 || ((p.status || '').toLowerCase() === 'terlambat' && diff > 0)) {
+    // Toleransi kedatangan 15 menit terhadap jadwal Roster aktual (jangan terpicu status 'Terlambat' lama dari shift salah)
+    if (diff > 15) {
       return diff;
     }
     return 0;
@@ -454,7 +495,8 @@ function extractOrComputeLateMinutes(
   const note = p.catatan || '';
   const match = note.match(/Terlambat\s+(\d+)\s*mnt/i);
   if (match && match[1]) {
-    return parseInt(match[1], 10) || 0;
+    const parsed = parseInt(match[1], 10) || 0;
+    return parsed > 15 ? parsed : 0;
   }
   return 0;
 }
@@ -472,8 +514,8 @@ function classifyLeaveSubtype(rawText: string): 'CUTI' | 'SAKIT' | 'IZIN' | null
  * Fungsi utama kalkulasi gaji bulanan karyawan dengan siklus periode 26 bulan sebelumnya s/d 25 bulan berjalan.
  * Aturan potongan:
  * 1) Datang tapi tidak absen pulang -> denda Rp 10.000/kejadian, tetap dibayar gaji harian.
- * 2) Tidak ada absen (kecuali Libur/Off) -> potong gaji harian + rincian tanggal.
- * 3) Cuti / Izin / Sakit -> tidak dibayar gaji (potong upah harian) + rincian tanggal.
+ * 2) Tidak ada absen (kecuali Libur/Off) -> potong gaji prorate 26 hari (N/26 × Gaji Pokok) + rincian tanggal.
+ * 3) Cuti / Izin / Sakit -> tidak dibayar gaji (prorate 26 hari: N/26 × Gaji Pokok) + rincian tanggal.
  * 4) Terlambat -> toleransi akumulasi 30 menit/periode; keterlambatan setelah >30 menit kena Rp 5.000/hari.
  */
 export function calculateMonthlyPayroll({
@@ -541,7 +583,10 @@ export function calculateMonthlyPayroll({
         ? Math.max(0, Number(config.potonganTerlambatPerKejadian) || 0)
         : 5000,
     sertakanPotonganKasbon: Boolean(config.sertakanPotonganKasbon),
-    defaultWorkingDaysDivisor: Math.max(1, Number(config.defaultWorkingDaysDivisor) || 26),
+    defaultWorkingDaysDivisor: Math.max(
+      1,
+      Number(config.defaultWorkingDaysDivisor) || PAYROLL_PRORATE_DIVISOR_DAYS
+    ),
   };
 
   const todayStr = formatLocalIsoDate(new Date());
@@ -604,6 +649,17 @@ export function calculateMonthlyPayroll({
     const arr = cutiByNik.get(key);
     if (arr) arr.push(c);
     else cutiByNik.set(key, [c]);
+  }
+
+  const lemburApprovedByNik = new Map<string, LemburRecord[]>();
+  for (const l of lemburList) {
+    if (l.status !== 'Disetujui') continue;
+    if (l.tanggal < period.startDate || l.tanggal > effectiveEvalEndDate) continue;
+    const key = (l.nik || '').trim().toUpperCase();
+    if (!key) continue;
+    const arr = lemburApprovedByNik.get(key);
+    if (arr) arr.push(l);
+    else lemburApprovedByNik.set(key, [l]);
   }
 
   const isOffText = (val?: string | null) => {
@@ -711,22 +767,26 @@ export function calculateMonthlyPayroll({
       ? totalJadwalKerja + preJoinWorkDaysCount
       : totalJadwalKerja;
 
-    const pembagiHari =
+    // Pembagi prorate potongan tidak masuk kerja WAJIB tetap 26 hari (misal tidak masuk 2 hari = 2/26 × Gaji Pokok)
+    const pembagiPotonganTidakMasuk = resolvedConfig.defaultWorkingDaysDivisor;
+    const upahHarian = gajiPokokBulanan > 0 ? Math.round(gajiPokokBulanan / pembagiPotonganTidakMasuk) : 0;
+
+    // Pembagi prorata khusus karyawan baru masuk di tengah periode
+    const pembagiProrataJoin =
       totalHariKerjaPeriodePenuh > 0
         ? totalHariKerjaPeriodePenuh
-        : resolvedConfig.defaultWorkingDaysDivisor;
-    const upahHarian = gajiPokokBulanan > 0 ? Math.round(gajiPokokBulanan / pembagiHari) : 0;
+        : pembagiPotonganTidakMasuk;
 
     // Prorata Gaji Pokok & Tunjangan jika karyawan baru masuk di tengah periode
     const gajiPokok = isProrataKaryawanBaru
       ? totalJadwalKerja > 0
-        ? Math.min(gajiPokokBulanan, Math.round((gajiPokokBulanan * totalJadwalKerja) / pembagiHari))
+        ? Math.min(gajiPokokBulanan, Math.round((gajiPokokBulanan * totalJadwalKerja) / pembagiProrataJoin))
         : 0
       : gajiPokokBulanan;
 
     const tunjangan = isProrataKaryawanBaru
       ? totalJadwalKerja > 0
-        ? Math.min(tunjanganBulanan, Math.round((tunjanganBulanan * totalJadwalKerja) / pembagiHari))
+        ? Math.min(tunjanganBulanan, Math.round((tunjanganBulanan * totalJadwalKerja) / pembagiProrataJoin))
         : 0
       : tunjanganBulanan;
 
@@ -745,6 +805,7 @@ export function calculateMonthlyPayroll({
 
     const detailTidakHadirItems: PayrollAbsenceDetailItem[] = [];
     const detailTerlambatItems: PayrollLateDetailItem[] = [];
+    const auditWarnings: PayrollAuditWarning[] = [];
 
     const checkLatenessForDate = (
       tgl: string,
@@ -776,6 +837,39 @@ export function calculateMonthlyPayroll({
       });
     };
 
+    const checkPresensiTimeAnomalies = (tgl: string, p: PresensiRecord) => {
+      const note = p.catatan || '';
+      const wmsMatch = note.match(/Presensi Masuk via WMS \((\d{2}:\d{2}(?::\d{2})?)\)/i);
+      const actIn = parsePayrollTimeToMinutes(p.jam_masuk);
+      if (wmsMatch && wmsMatch[1] && actIn !== null) {
+        const noteIn = parsePayrollTimeToMinutes(wmsMatch[1]);
+        if (noteIn !== null && Math.abs(actIn - noteIn) >= 2) {
+          auditWarnings.push({
+            id: `TIME_${tgl}_${p.id || 'x'}`,
+            type: 'PRESENSI_TIME_MISMATCH',
+            severity: 'error',
+            tanggal: tgl,
+            title: `Jam Masuk (${(p.jam_masuk || '').slice(0, 5)}) ≠ Catatan Tap Asli (${wmsMatch[1].slice(0, 5)})`,
+            detail: `Log presensi mencatat tap WMS asli pukul ${wmsMatch[1]}, tetapi kolom jam_masuk tersimpan ${p.jam_masuk}. Periksa agar tidak kena denda telat keliru.`,
+            presensiId: p.id,
+            recoveredJamMasuk: wmsMatch[1],
+          });
+        }
+      }
+      const actOut = parsePayrollTimeToMinutes(p.jam_pulang);
+      if (actIn !== null && actOut !== null && Math.abs(actOut - actIn) < 5) {
+        auditWarnings.push({
+          id: `SAME_INOUT_${tgl}_${p.id || 'x'}`,
+          type: 'PRESENSI_TIME_MISMATCH',
+          severity: 'warning',
+          tanggal: tgl,
+          title: `Jam Masuk & Pulang Hampir Identik (${(p.jam_masuk || '').slice(0, 5)} – ${(p.jam_pulang || '').slice(0, 5)})`,
+          detail: `Selisih absen masuk dan pulang kurang dari 5 menit. Kemungkinan lupa absen pagi lalu tap 2x saat pulang.`,
+          presensiId: p.id,
+        });
+      }
+    };
+
     evaluatedDates.forEach((tgl) => {
       const meta = scheduledDatesMap.get(tgl)!;
       const p = empPresensiMap.get(tgl);
@@ -801,6 +895,35 @@ export function calculateMonthlyPayroll({
         totalHadir++;
         totalHariDibayar++;
         checkLatenessForDate(tgl, p, r, shiftJadwal);
+        checkPresensiTimeAnomalies(tgl, p);
+
+        // Double-Check Konflik: Ada Cuti/Izin/Sakit Disetujui di tanggal ini, tapi di tabel presensi tercatat Hadir!
+        if (matchingCuti) {
+          const isSynthetic =
+            !(p.catatan || '').includes('Presensi Masuk via WMS') &&
+            (p.jam_masuk === '08:00:00' || p.jam_masuk === '09:00:00') &&
+            (p.jam_pulang === '17:00:00' || p.jam_pulang === '18:00:00');
+          const cutiSubtype: 'Cuti' | 'Izin' | 'Sakit' =
+            leaveFromForm === 'SAKIT' ? 'Sakit' : leaveFromForm === 'IZIN' ? 'Izin' : 'Cuti';
+          auditWarnings.push({
+            id: `CUTI_CONFLICT_${tgl}_${p.id || 'x'}`,
+            type: 'CUTI_CONFLICT',
+            severity: 'error',
+            tanggal: tgl,
+            title: isSynthetic
+              ? `Konflik Cuti vs Presensi Manual (${matchingCuti.jenis || cutiSubtype} Disetujui)`
+              : `Konflik ${matchingCuti.jenis || cutiSubtype} Disetujui vs Tap Presensi Hadir`,
+            detail: isSynthetic
+              ? `Pengajuan ${matchingCuti.jenis} (${matchingCuti.tgl_mulai} s/d ${matchingCuti.tgl_selesai}) berstatus Disetujui, namun tertimpa input manual Hadir (${(p.jam_masuk || '').slice(0, 5)}–${(p.jam_pulang || '').slice(0, 5)}, "${p.catatan || '-'}") sehingga cuti tidak terpotong.`
+              : `Pengajuan ${matchingCuti.jenis} berstatus Disetujui, namun terdapat tap presensi masuk ${(p.jam_masuk || '').slice(0, 5)}–${(p.jam_pulang || '').slice(0, 5)}. Konfirmasi apakah karyawan batal ${cutiSubtype.toLowerCase()} atau tetap dipotong.`,
+            presensiId: p.id,
+            rosterId: r?.id,
+            cutiId: matchingCuti.id,
+            cutiSubtype,
+            cutiAlasan: matchingCuti.alasan || matchingCuti.jenis || cutiSubtype,
+            isSyntheticPresensi: isSynthetic,
+          });
+        }
         return;
       }
 
@@ -893,14 +1016,14 @@ export function calculateMonthlyPayroll({
     const potonganTidakHadir =
       totalTidakHadirTanpaAbsen > 0
         ? resolvedConfig.potonganBolosMode === 'proporsional'
-          ? Math.round(upahHarian * totalTidakHadirTanpaAbsen)
+          ? Math.round((totalTidakHadirTanpaAbsen / pembagiPotonganTidakMasuk) * gajiPokokBulanan)
           : resolvedConfig.potonganBolosMode === 'nominal'
           ? Math.round(resolvedConfig.potonganBolosNominal * totalTidakHadirTanpaAbsen)
           : 0
         : 0;
     const potonganCutiIzinSakit =
       resolvedConfig.potongGajiCutiIzinSakit && totalHariCutiIzinSakit > 0
-        ? Math.round(upahHarian * totalHariCutiIzinSakit)
+        ? Math.round((totalHariCutiIzinSakit / pembagiPotonganTidakMasuk) * gajiPokokBulanan)
         : 0;
 
     const potonganBolos = potonganTidakHadir + potonganCutiIzinSakit + potonganTidakAbsenPulang;
@@ -916,6 +1039,127 @@ export function calculateMonthlyPayroll({
       potonganTerlambat +
       potonganKasbon;
     const gajiBersih = Math.max(0, totalPendapatanKotor - totalPotongan);
+
+    // Double-Check Lembur: deteksi duplikat/irisan jam, nominal ≠ durasi × rate, lembur menabrak jam kerja shift, & lembur di hari Cuti
+    const empApprovedLemburs = lemburApprovedByNik.get(nikUpper) || [];
+    const seenByDate = new Map<string, Array<{ rec: LemburRecord; interval: [number, number] | null }>>();
+    for (const l of empApprovedLemburs) {
+      const dur = Number(l.durasi_jam) || 0;
+      const rate = Number(l.rate_lembur) || rateLembur || 10000;
+      const tot = Number(l.total_lembur) || 0;
+      const expected = Math.round(dur * rate);
+      const startStr = normalizeTimeToHHMM(l.jam_mulai) || (l.jam_mulai || '').slice(0, 5);
+      const endStr = normalizeTimeToHHMM(l.jam_selesai) || (l.jam_selesai || '').slice(0, 5);
+      const lemInterval = toNormalizedTimeInterval(l.jam_mulai, l.jam_selesai);
+
+      // 1. Cek duplikat atau jam beririsan pada tanggal yang sama
+      const prevList = seenByDate.get(l.tanggal) || [];
+      const overlappingPrev = prevList.find((prev) => {
+        if (
+          (normalizeTimeToHHMM(prev.rec.jam_mulai) || '') === startStr &&
+          (normalizeTimeToHHMM(prev.rec.jam_selesai) || '') === endStr
+        ) {
+          return true;
+        }
+        if (lemInterval && prev.interval) {
+          return Boolean(getIntervalsOverlapMinutes(lemInterval, prev.interval));
+        }
+        return false;
+      });
+      if (overlappingPrev) {
+        const prevStart = normalizeTimeToHHMM(overlappingPrev.rec.jam_mulai);
+        const prevEnd = normalizeTimeToHHMM(overlappingPrev.rec.jam_selesai);
+        const isExact = prevStart === startStr && prevEnd === endStr;
+        auditWarnings.push({
+          id: `LEMBUR_DUP_${l.id}`,
+          type: 'LEMBUR_DUPLICATE',
+          severity: 'error',
+          tanggal: l.tanggal,
+          title: isExact
+            ? `Duplikat Lembur Disetujui (${startStr}–${endStr})`
+            : `Jam Lembur Bentrok (${startStr}–${endStr} vs ${prevStart}–${prevEnd})`,
+          detail: `Terdapat 2 pengajuan lembur Disetujui pada tanggal sama yang beririsan (${dur} jam, Rp ${tot.toLocaleString('id-ID')}). Periksa tab Lembur untuk menghapus duplikatnya.`,
+          lemburId: l.id,
+        });
+      }
+      prevList.push({ rec: l, interval: lemInterval });
+      seenByDate.set(l.tanggal, prevList);
+
+      // 2. Cek nominal lembur ≠ durasi × rate
+      if (tot > 0 && expected > 0 && Math.abs(tot - expected) > 100) {
+        auditWarnings.push({
+          id: `LEMBUR_NOMINAL_${l.id}`,
+          type: 'LEMBUR_NOMINAL_MISMATCH',
+          severity: 'error',
+          tanggal: l.tanggal,
+          title: `Nominal Lembur Tidak Sesuai (${dur}j × Rp ${rate.toLocaleString('id-ID')})`,
+          detail: `Tersimpan Rp ${tot.toLocaleString('id-ID')}, seharusnya Rp ${expected.toLocaleString('id-ID')} (${startStr}–${endStr}). Edit di tab Lembur.`,
+          lemburId: l.id,
+        });
+      }
+
+      // 3. Cek lembur di tanggal Cuti/Izin/Sakit Disetujui
+      const cutiOnLemburDate = empCutiList.find((c) => {
+        const jLow = (c.jenis || '').toLowerCase();
+        if (jLow.includes('pulang cepat') || jLow.includes('pulang awal')) return false;
+        return l.tanggal >= c.tgl_mulai && l.tanggal <= c.tgl_selesai;
+      });
+      if (cutiOnLemburDate) {
+        auditWarnings.push({
+          id: `LEMBUR_CUTI_${l.id}`,
+          type: 'LEMBUR_ON_CUTI',
+          severity: 'error',
+          tanggal: l.tanggal,
+          title: `Lembur di Hari ${cutiOnLemburDate.jenis || 'Cuti/Izin'} (${startStr}–${endStr})`,
+          detail: `Karyawan tercatat ${cutiOnLemburDate.jenis} Disetujui pada ${l.tanggal}, tetapi juga memiliki lembur ${dur} jam (Rp ${tot.toLocaleString('id-ID')}). Verifikasi di tab Lembur / Cuti.`,
+          lemburId: l.id,
+          cutiId: cutiOnLemburDate.id,
+        });
+      }
+
+      // 4. Cek lembur menabrak jam kerja shift reguler (kecuali Lembur Jam Istirahat resmi <= 1 jam yang sudah disetujui)
+      if (lemInterval) {
+        const shiftResolved = resolveWorkShiftWindow({
+          roster: empRosterMap.get(l.tanggal) || null,
+          presensi: empPresensiMap.get(l.tanggal) || null,
+        });
+        if (shiftResolved.interval && !shiftResolved.isOff && !shiftResolved.isLeave) {
+          const workOv = getIntervalsOverlapMinutes(lemInterval, shiftResolved.interval);
+          const isValidBreakOt =
+            isBreakOvertimeDescription(l.deskripsi) &&
+            isEligibleBreakOvertimeInterval(lemInterval, shiftResolved.interval);
+          if (workOv && !isValidBreakOt) {
+            auditWarnings.push({
+              id: `LEMBUR_WORK_${l.id}`,
+              type: 'LEMBUR_OVERLAP_WORK',
+              severity: 'error',
+              tanggal: l.tanggal,
+              title: `Lembur Menabrak Jam Kerja ${shiftResolved.shiftName} (${startStr}–${endStr})`,
+              detail: `Jam lembur beririsan ${workOv.overlapMinutes} menit (${formatMinutesToHHMM(workOv.overlapStart)}–${formatMinutesToHHMM(workOv.overlapEnd)}) dengan jam kerja ${shiftResolved.shiftName} (${shiftResolved.windowLabel}). Verifikasi di tab Lembur.`,
+              lemburId: l.id,
+            });
+          }
+        }
+      }
+    }
+
+    // Double-Check Karyawan Baru: tgl_bergabung kosong namun ada >= 3 hari beruntun tanpa absen sebelum tap pertama
+    if (!joinDate && gajiPokokBulanan > 0 && empPresensiMap.size > 0 && totalTidakHadirTanpaAbsen >= 3) {
+      const firstTapDate = Array.from(empPresensiMap.keys()).sort()[0];
+      const leadingMissing = detailTidakHadirItems.filter(
+        (item) => item.tipe === 'TIDAK_HADIR' && item.tanggal < firstTapDate
+      );
+      if (leadingMissing.length >= 3) {
+        auditWarnings.push({
+          id: `MISSING_JOIN_${nikUpper}`,
+          type: 'MISSING_JOIN_DATE',
+          severity: 'warning',
+          tanggal: firstTapDate,
+          title: `Kemungkinan Karyawan Baru (${leadingMissing.length} Hari Tanpa Absen Sebelum ${firstTapDate})`,
+          detail: `Tanggal bergabung (tgl_bergabung) masih kosong di Master Karyawan, sehingga ${leadingMissing.length} hari sebelum presensi pertama dihitung Tidak Hadir/Bolos. Isi tgl_bergabung di menu Karyawan jika karyawan baru masuk tengah periode.`,
+        });
+      }
+    }
 
     return {
       no: index + 1,
@@ -970,6 +1214,7 @@ export function calculateMonthlyPayroll({
       gajiBersih,
       detailTidakHadirItems,
       detailTerlambatItems,
+      auditWarnings,
       summaryRow: summary,
     };
   });
@@ -1000,6 +1245,8 @@ export function calculateMonthlyPayroll({
       acc.totalPotongan += r.totalPotongan;
       acc.totalPendapatanKotor += r.totalPendapatanKotor;
       acc.totalGajiBersih += r.gajiBersih;
+      acc.totalAuditWarnings += r.auditWarnings.length;
+      if (r.auditWarnings.length > 0) acc.totalEmployeesWithAuditWarnings += 1;
       return acc;
     },
     {
@@ -1027,6 +1274,8 @@ export function calculateMonthlyPayroll({
       totalPotongan: 0,
       totalPendapatanKotor: 0,
       totalGajiBersih: 0,
+      totalAuditWarnings: 0,
+      totalEmployeesWithAuditWarnings: 0,
     }
   );
 
@@ -1048,7 +1297,7 @@ export function exportMonthlyPayrollToXlsx(result: MonthlyPayrollResult): void {
 
   const bolosModeLabel =
     config.potonganBolosMode === 'proporsional'
-      ? 'Proporsional (Gaji Pokok / Hari Kerja)'
+      ? `Prorate ${config.defaultWorkingDaysDivisor} Hari (Tidak Masuk / ${config.defaultWorkingDaysDivisor} × Gaji Pokok)`
       : config.potonganBolosMode === 'nominal'
       ? `Nominal Tetap Rp ${config.potonganBolosNominal.toLocaleString('id-ID')} / hari`
       : 'Tanpa Potongan Tidak Hadir';
@@ -1060,7 +1309,7 @@ export function exportMonthlyPayrollToXlsx(result: MonthlyPayrollResult): void {
       `Sumber Jadwal Shift (Kalender 1–Akhir Bulan): ${shiftCalendarMonths.previousMonth.label} (${shiftCalendarMonths.previousMonth.startDate}..${shiftCalendarMonths.previousMonth.endDate}) & ${shiftCalendarMonths.currentMonth.label} (${shiftCalendarMonths.currentMonth.startDate}..${shiftCalendarMonths.currentMonth.endDate})`,
     ],
     [
-      `Aturan Potongan: Datang Tak Pulang = Rp ${config.potonganTidakAbsenPulangNominal.toLocaleString('id-ID')}/kejadian (gaji dibayar) | Tidak Hadir = ${bolosModeLabel} | Cuti/Izin/Sakit = ${config.potongGajiCutiIzinSakit ? 'Unpaid (Potong Upah Harian)' : 'Dibayar'} | Telat = Toleransi ${config.toleransiTerlambatMenit} mnt/bln lalu Rp ${config.potonganTerlambatPerKejadian.toLocaleString('id-ID')}/hari`,
+      `Aturan Potongan: Datang Tak Pulang = Rp ${config.potonganTidakAbsenPulangNominal.toLocaleString('id-ID')}/kejadian (gaji dibayar) | Tidak Hadir = ${bolosModeLabel} | Cuti/Izin/Sakit = ${config.potongGajiCutiIzinSakit ? `Unpaid (Prorate ${config.defaultWorkingDaysDivisor} Hari)` : 'Dibayar'} | Telat = Toleransi ${config.toleransiTerlambatMenit} mnt/bln lalu Rp ${config.potonganTerlambatPerKejadian.toLocaleString('id-ID')}/hari`,
     ],
     [`Dicetak pada: ${new Date().toLocaleString('id-ID')}`],
     [],

@@ -15,18 +15,95 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.49.0",
-  "versionCode": 690,
-  "buildDate": "1 Desember 2026",
-  "buildHash": "wms-261201-v690-0120",
-  "releaseTitle": "WMS v2.49.0 — Optimasi Supabase Egress Tahap A & B (On-Demand Lokasi Rak + Delta Sync Pesanan Saya & Resolusi)",
+  "version": "v2.50.6",
+  "versionCode": 706,
+  "buildDate": "2 Desember 2026",
+  "buildHash": "wms-261202-v706-0339",
+  "releaseTitle": "WMS v2.50.6 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tahap A strict on-demand rack locations (stok_real_fisik) dan Tahap B IndexedDB + watermark + incremental updated_at delta sync pada online_orders, manual_shipment, retur_barang, dan ig_live_orders"
+    "Menolak otomatis pengajuan/edit/approval lembur duplikat atau beririsan jam di tanggal sama, lembur menabrak jam kerja shift (mis. 06:00-09:00 pada Shift 1 08:00-17:00), lembur di tanggal Cuti/Izin/Sakit aktif, durasi tidak wajar (>12 jam), serta cuti ganda/terbalik; menyinkronkan otomatis total_lembur = durasi × rate saat edit; memperluas detektor audit payroll; serta menanamkan skill permanen wms-hr-integrity-guardrails."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.50.5",
+    "versionCode": 705,
+    "buildDate": "2 Desember 2026",
+    "buildHash": "wms-261202-v705-0259",
+    "releaseTitle": "WMS v2.50.5 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menolak otomatis pengajuan/edit/approval lembur duplikat atau beririsan jam di tanggal sama, lembur menabrak jam kerja shift (mis. 06:00-09:00 pada Shift 1 08:00-17:00), lembur di tanggal Cuti/Izin/Sakit aktif, durasi tidak wajar (>12 jam), serta cuti ganda/terbalik; menyinkronkan otomatis total_lembur = durasi × rate saat edit; memperluas detektor audit payroll; serta menanamkan skill permanen wms-hr-integrity-guardrails."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
+  {
+    "version": "v2.50.4",
+    "versionCode": 704,
+    "buildDate": "2 Desember 2026",
+    "buildHash": "wms-261202-v704-0151",
+    "releaseTitle": "WMS v2.50.4 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menolak otomatis pengajuan/edit/approval lembur duplikat atau beririsan jam di tanggal sama, lembur menabrak jam kerja shift (mis. 06:00-09:00 pada Shift 1 08:00-17:00), lembur di tanggal Cuti/Izin/Sakit aktif, durasi tidak wajar (>12 jam), serta cuti ganda/terbalik; menyinkronkan otomatis total_lembur = durasi × rate saat edit; memperluas detektor audit payroll; serta menanamkan skill permanen wms-hr-integrity-guardrails."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
+  {
+    "version": "v2.50.3",
+    "versionCode": 703,
+    "buildDate": "2 Desember 2026",
+    "buildHash": "wms-261202-v703-0031",
+    "releaseTitle": "WMS v2.50.3 — HR: Validasi Preventif Lembur & Cuti + Skill Integritas HR",
+    "releaseNotes": [
+      "Menolak otomatis pengajuan/edit/approval lembur duplikat atau beririsan jam di tanggal sama, lembur menabrak jam kerja shift (mis. 06:00-09:00 pada Shift 1 08:00-17:00), lembur di tanggal Cuti/Izin/Sakit aktif, durasi tidak wajar (>12 jam), serta cuti ganda/terbalik; menyinkronkan otomatis total_lembur = durasi × rate saat edit; memperluas detektor audit payroll; serta menanamkan skill permanen wms-hr-integrity-guardrails."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
+  {
+    "version": "v2.50.2",
+    "versionCode": 702,
+    "buildDate": "2 Desember 2026",
+    "buildHash": "wms-261202-v702-0004",
+    "releaseTitle": "WMS v2.50.2 — HR Payroll: Audit & Double-Check Otomatis + Guardrail Evaluasi Data",
+    "releaseNotes": [
+      "Menambahkan detektor Evaluasi & Double-Check Data lintas tabel otomatis (0 byte egress) di Kalkulasi Gaji & Slip Gaji lengkap dengan tombol pemulihan 1-klik (konflik cuti tertimpa presensi, duplikat/salah nominal lembur, mismatch jam masuk WMS, & tgl_bergabung kosong), memperbaiki bug false-late <= 15 menit & overwrite tap masuk ganda, serta menanamkan skill evaluasi data permanen untuk seluruh agen."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
+  {
+    "version": "v2.50.1",
+    "versionCode": 701,
+    "buildDate": "1 Desember 2026",
+    "buildHash": "wms-261201-v701-2253",
+    "releaseTitle": "WMS v2.50.1 — HR Payroll: Potongan Tidak Masuk Kerja Prorate Tetap 26 Hari",
+    "releaseNotes": [
+      "Rumus potongan tidak hadir & cuti/izin/sakit unpaid kini memakai pembagi tetap 26 hari (Jumlah Hari Tidak Masuk / 26 x Gaji Pokok), termasuk pembaruan label Slip Gaji, ekspor Excel, dan Asisten AI."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
+  {
+    "version": "v2.50.0",
+    "versionCode": 700,
+    "buildDate": "1 Desember 2026",
+    "buildHash": "wms-261201-v700-2211",
+    "releaseTitle": "WMS v2.50.0 — Filter & Export Lokasi Spesifik + Denah Blueprint 2D Auto-Sync 3D",
+    "releaseNotes": [
+      "Filter rentang & multi-blok (A001-005, B, C, B & C) 0-egress dengan CSV Per Rak + Denah Blueprint 2D interaktif (Rak, Walkway, Meja QC, Packing, Dinding, Pintu, Tangga, Minimap, Mobile Sheet) yang otomatis sinkron ke Visual 3D dengan Watermark Gate ~150B."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
+  {
+    "version": "v2.49.0",
+    "versionCode": 690,
+    "buildDate": "1 Desember 2026",
+    "buildHash": "wms-261201-v690-0120",
+    "releaseTitle": "WMS v2.49.0 — Optimasi Supabase Egress Tahap A & B (On-Demand Lokasi Rak + Delta Sync Pesanan Saya & Resolusi)",
+    "releaseNotes": [
+      "Tahap A strict on-demand rack locations (stok_real_fisik) dan Tahap B IndexedDB + watermark + incremental updated_at delta sync pada online_orders, manual_shipment, retur_barang, dan ig_live_orders"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.48.4",
     "versionCode": 684,
@@ -35,97 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.48.4 — Perbaikan Darurat Kebocoran Egress PostgREST",
     "releaseNotes": [
       "Memutus infinite loop PostgREST antara ManualShipmentTab dan App.tsx (penyebab lonjakan 3.836 GB/hari), menambahkan diff guard + cache 15s + dedup pada fetchStockForSkus, membatasi query live ke pesanan aktif, serta menambahkan debounce dan cooldown pada realtime listener."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.48.3",
-    "versionCode": 683,
-    "buildDate": "30 November 2026",
-    "buildHash": "wms-261130-v683-1537",
-    "releaseTitle": "WMS v2.48.3 — Penyempurnaan UI/UX Desktop & Mobile Native",
-    "releaseNotes": [
-      "Perbaikan menu utilitas agar tidak terpotong di layar HP melalui ResponsiveMenuPopover (Bottom Sheet di mobile, viewport-clamped popover di desktop)",
-      "Filter Rekap Manual Shipment versi seluler menggunakan Slide-Up Bottom Sheet native & header aksi seimbang",
-      "Sub-tab Manual Shipment, Bottom Navigation (Loading), dan badge rak kosong dirapikan agar bebas terpotong di layar sempit"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.48.2",
-    "versionCode": 682,
-    "buildDate": "30 November 2026",
-    "buildHash": "wms-261130-v682-1136",
-    "releaseTitle": "WMS v2.48.2 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
-      "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",
-      "Pesan kiriman sendiri maupun notifikasi sistem keluar (konfirmasi pesanan, update resi, jadwal kirim, reminder) tidak lagi dihitung belum dibaca atau memunculkan bubble chat"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.48.1",
-    "versionCode": 681,
-    "buildDate": "30 November 2026",
-    "buildHash": "wms-261130-v681-1133",
-    "releaseTitle": "WMS v2.48.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
-      "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",
-      "Pesan kiriman sendiri maupun notifikasi sistem keluar (konfirmasi pesanan, update resi, jadwal kirim, reminder) tidak lagi dihitung belum dibaca atau memunculkan bubble chat"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.48.0",
-    "versionCode": 680,
-    "buildDate": "30 November 2026",
-    "buildHash": "wms-261130-v680-0544",
-    "releaseTitle": "WMS v2.48.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
-      "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",
-      "Pesan kiriman sendiri maupun notifikasi sistem keluar (konfirmasi pesanan, update resi, jadwal kirim, reminder) tidak lagi dihitung belum dibaca atau memunculkan bubble chat"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.47.0",
-    "versionCode": 670,
-    "buildDate": "30 November 2026",
-    "buildHash": "wms-261130-v670-0310",
-    "releaseTitle": "WMS v2.47.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
-      "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",
-      "Pesan kiriman sendiri maupun notifikasi sistem keluar (konfirmasi pesanan, update resi, jadwal kirim, reminder) tidak lagi dihitung belum dibaca atau memunculkan bubble chat"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.46.6",
-    "versionCode": 666,
-    "buildDate": "30 November 2026",
-    "buildHash": "wms-261130-v666-0238",
-    "releaseTitle": "WMS v2.46.6 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
-      "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",
-      "Pesan kiriman sendiri maupun notifikasi sistem keluar (konfirmasi pesanan, update resi, jadwal kirim, reminder) tidak lagi dihitung belum dibaca atau memunculkan bubble chat"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.46.5",
-    "versionCode": 665,
-    "buildDate": "30 November 2026",
-    "buildHash": "wms-261130-v665-0113",
-    "releaseTitle": "WMS v2.46.5 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tampilan Admin/Warehouse di menu aksi pesanan kini menampilkan Chat Toko / Tanya Pesanan (bukan Chat Gudang) dengan auto-target akun Store terkait",
-      "Menambahkan tombol tutup (×) langsung di bubble Live Chat (Desktop & Mobile) tanpa harus membuka obrolan",
-      "Pesan kiriman sendiri maupun notifikasi sistem keluar (konfirmasi pesanan, update resi, jadwal kirim, reminder) tidak lagi dihitung belum dibaca atau memunculkan bubble chat"
     ],
     "minSupportedVersion": "v2.0.0"
   }

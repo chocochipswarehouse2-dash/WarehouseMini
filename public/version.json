@@ -1,11 +1,11 @@
 {
-  "version": "v2.49.0",
-  "versionCode": 690,
-  "buildDate": "1 Desember 2026",
-  "buildHash": "wms-261201-v690-0120",
-  "releaseTitle": "WMS v2.49.0 — Optimasi Supabase Egress Tahap A & B (On-Demand Lokasi Rak + Delta Sync Pesanan Saya & Resolusi)",
+  "version": "v2.50.6",
+  "versionCode": 706,
+  "buildDate": "2 Desember 2026",
+  "buildHash": "wms-261202-v706-0339",
+  "releaseTitle": "WMS v2.50.6 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tahap A strict on-demand rack locations (stok_real_fisik) dan Tahap B IndexedDB + watermark + incremental updated_at delta sync pada online_orders, manual_shipment, retur_barang, dan ig_live_orders"
+    "Menolak otomatis pengajuan/edit/approval lembur duplikat atau beririsan jam di tanggal sama, lembur menabrak jam kerja shift (mis. 06:00-09:00 pada Shift 1 08:00-17:00), lembur di tanggal Cuti/Izin/Sakit aktif, durasi tidak wajar (>12 jam), serta cuti ganda/terbalik; menyinkronkan otomatis total_lembur = durasi × rate saat edit; memperluas detektor audit payroll; serta menanamkan skill permanen wms-hr-integrity-guardrails."
   ],
   "minSupportedVersion": "v2.0.0"
 }

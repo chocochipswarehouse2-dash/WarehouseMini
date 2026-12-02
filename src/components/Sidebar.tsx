@@ -1,4 +1,5 @@
 import React from 'react';
+import { MobileLiquidBottomDock } from './common/MobileLiquidBottomDock';
 import {
   ScanBarcode,
   Package,
@@ -1070,111 +1071,69 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         return (
           <>
-            {/* A. FIXED NATIVE MOBILE BOTTOM TAB BAR (< 1024px) */}
-            <nav
-              aria-label="Navigasi Utama Aplikasi"
-              className="fixed bottom-0 left-0 right-0 z-40 lg:hidden print:hidden bg-white/95 dark:bg-[#0d1424]/95 backdrop-blur-xl border-t border-slate-200/80 dark:border-slate-800/80 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(15,23,42,0.06)] dark:shadow-[0_-4px_24px_rgba(0,0,0,0.45)]"
-            >
-              <div
-                className="grid items-center h-[60px] px-1"
-                style={{ gridTemplateColumns: `repeat(${bottomQuickTabs.length + 1}, minmax(0, 1fr))` }}
-              >
-                {bottomQuickTabs.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = !isMobileOpen && activePage === item.id;
-                  const showAlertDot =
-                    (item.id === 'loading_dock' && hasNewPickingAlert) ||
-                    (item.id === 'pesanan_saya' && hasNewPesananAlert);
-                  const tabBadgeCount =
-                    item.id === 'live_chat' && chatUnreadCount > 0
-                      ? chatUnreadCount > 99
-                        ? '99+'
-                        : String(chatUnreadCount)
-                      : item.id === 'inventory' && totalScannedCount > 0
-                      ? String(totalScannedCount)
-                      : null;
+            {/* A. FLOATING LIQUID GLASS MOBILE BOTTOM DOCK (< 1024px) */}
+            {(() => {
+              const activeLauncherMeta = isCurrentPageInLauncherOnly
+                ? allAccessible.find((i) => i.id === activePage)
+                : null;
+              const hiddenChatCount =
+                !bottomTabIds.has('live_chat') && chatUnreadCount > 0
+                  ? chatUnreadCount > 99
+                    ? '99+'
+                    : String(chatUnreadCount)
+                  : null;
+              const showMenuDot =
+                hasUpdatePending ||
+                (!bottomTabIds.has('loading_dock') && hasNewPickingAlert) ||
+                (!bottomTabIds.has('pesanan_saya') && hasNewPesananAlert) ||
+                (!bottomTabIds.has('live_chat') && chatUnreadCount > 0);
 
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        if (isMobileOpen) onCloseMobile();
-                        handleNavClick(item.id);
-                      }}
-                      className="min-h-[52px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 px-1 cursor-pointer active:scale-95 transition-transform"
-                    >
-                      <div
-                        className={`relative px-3.5 py-1 rounded-full flex items-center justify-center transition-colors ${
-                          isActive
-                            ? 'bg-primary-500/12 dark:bg-primary-400/15 text-primary-600 dark:text-primary-400'
-                            : 'text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
-                        <Icon className="w-[20px] h-[20px]" />
-                        {tabBadgeCount && (
-                          <span className="absolute -top-0.5 right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-black tabular-nums flex items-center justify-center ring-2 ring-white dark:ring-[#0d1424]">
-                            {tabBadgeCount}
-                          </span>
-                        )}
-                        {!tabBadgeCount && showAlertDot && (
-                          <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#0d1424]" />
-                        )}
-                      </div>
-                      <span
-                        className={`text-[10.5px] leading-none whitespace-nowrap truncate max-w-full tracking-tight ${
-                          isActive
-                            ? 'font-extrabold text-primary-600 dark:text-primary-400'
-                            : 'font-medium text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
-                        {item.shortLabel}
-                      </span>
-                    </button>
-                  );
-                })}
+              const dockTabs = bottomQuickTabs.map((item) => {
+                const showAlertDot =
+                  (item.id === 'loading_dock' && hasNewPickingAlert) ||
+                  (item.id === 'pesanan_saya' && hasNewPesananAlert);
+                const badgeCount =
+                  item.id === 'live_chat' && chatUnreadCount > 0
+                    ? chatUnreadCount > 99
+                      ? '99+'
+                      : String(chatUnreadCount)
+                    : item.id === 'inventory' && totalScannedCount > 0
+                    ? String(totalScannedCount)
+                    : null;
+                return {
+                  id: item.id,
+                  label: item.label,
+                  shortLabel: item.shortLabel,
+                  icon: item.icon,
+                  badgeCount,
+                  showAlertDot,
+                };
+              });
 
-                {/* 5th Fixed Slot: Semua Menu (App Launcher Bottom Sheet Trigger) */}
-                <button
-                  type="button"
-                  onClick={() => {
+              return (
+                <MobileLiquidBottomDock
+                  tabs={dockTabs}
+                  activePage={activePage}
+                  isMobileOpen={isMobileOpen}
+                  isCurrentPageInLauncherOnly={isCurrentPageInLauncherOnly}
+                  activeLauncherIcon={activeLauncherMeta?.icon || null}
+                  activeLauncherLabel={activeLauncherMeta?.shortLabel}
+                  menuBadgeCount={hiddenChatCount}
+                  showMenuDot={showMenuDot}
+                  onSelectTab={(id) => {
+                    if (isMobileOpen) onCloseMobile();
+                    handleNavClick(id as ActivePage);
+                  }}
+                  onToggleMenu={() => {
                     if (isMobileOpen) {
                       onCloseMobile();
                     } else {
                       onOpenMobile?.();
                     }
                   }}
-                  aria-expanded={isMobileOpen}
-                  aria-label="Buka Semua Menu Aplikasi"
-                  className="min-h-[52px] min-w-[44px] flex flex-col items-center justify-center gap-0.5 px-1 cursor-pointer active:scale-95 transition-transform"
-                >
-                  <div
-                    className={`relative px-3.5 py-1 rounded-full flex items-center justify-center transition-colors ${
-                      isMobileOpen || isCurrentPageInLauncherOnly
-                        ? 'bg-primary-500/12 dark:bg-primary-400/15 text-primary-600 dark:text-primary-400'
-                        : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    <LayoutGrid className="w-[20px] h-[20px]" />
-                    {(hasUpdatePending ||
-                      (!bottomTabIds.has('loading_dock') && hasNewPickingAlert) ||
-                      (!bottomTabIds.has('pesanan_saya') && hasNewPesananAlert) ||
-                      (!bottomTabIds.has('live_chat') && chatUnreadCount > 0)) && (
-                      <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white dark:ring-[#0d1424]" />
-                    )}
-                  </div>
-                  <span
-                    className={`text-[10.5px] leading-none whitespace-nowrap truncate max-w-full tracking-tight ${
-                      isMobileOpen || isCurrentPageInLauncherOnly
-                        ? 'font-extrabold text-primary-600 dark:text-primary-400'
-                        : 'font-medium text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    Menu
-                  </span>
-                </button>
-              </div>
-            </nav>
+                />
+              );
+            })()}
 
             {/* B. NATIVE APP LAUNCHER BOTTOM SHEET (Replaces Web Left-Sidebar Drawer) */}
             <div

@@ -42,6 +42,11 @@ import {
   extractSizeFromSku,
   cleanProductName,
 } from '../utils/sortUtils';
+import {
+  LOCATION_BLOCK_OPTIONS,
+  selectMatchingLocations,
+  buildSafeLocationFileSlug,
+} from '../utils/locationFilterUtils';
 
 export interface LocationStockItem {
   sku: string;
@@ -61,6 +66,7 @@ export interface InventoryLokasiExportModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialLocation?: string;
+  initialLocations?: string[];
   stockList: StockRealtimeItem[];
   productCatalog?: ProductItem[];
   currentLocations?: string[];
@@ -72,6 +78,7 @@ export const InventoryLokasiExportModal: React.FC<InventoryLokasiExportModalProp
   isOpen,
   onClose,
   initialLocation = '',
+  initialLocations,
   stockList = [],
   productCatalog = [],
   currentLocations = [],
@@ -81,6 +88,7 @@ export const InventoryLokasiExportModal: React.FC<InventoryLokasiExportModalProp
   // Selected Locations (Support single or multiple)
   const [selectedLocations, setSelectedLocations] = useState<string[]>([]);
   const [searchLocationQuery, setSearchLocationQuery] = useState<string>('');
+  const [quickRangeInput, setQuickRangeInput] = useState<string>('');
   const [itemSearchQuery, setItemSearchQuery] = useState<string>('');
   const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'TABLE' | 'PRINT_PREVIEW'>('TABLE');
@@ -164,10 +172,25 @@ export const InventoryLokasiExportModal: React.FC<InventoryLokasiExportModalProp
   // Set initial location on open & smart document type detection
   useEffect(() => {
     if (isOpen) {
+      const preList = Array.isArray(initialLocations)
+        ? initialLocations.map((l) => String(l || '').trim()).filter(Boolean)
+        : [];
       const loc = (initialLocation || '').trim();
-      const initialList = loc ? [loc] : allAvailableLocations.length > 0 ? [allAvailableLocations[0].lokasi] : [];
+      const initialList =
+        preList.length > 0
+          ? preList
+          : loc
+          ? [loc]
+          : allAvailableLocations.length > 0
+          ? [allAvailableLocations[0].lokasi]
+          : [];
       setSelectedLocations(initialList);
+      setIsMultiSelectMode(initialList.length > 1);
+      if (initialList.length > 1) {
+        setMultiPrintMode('CONSOLIDATED');
+      }
       setSearchLocationQuery('');
+      setQuickRangeInput('');
       setItemSearchQuery('');
       setViewMode('TABLE');
       setIsDropdownOpen(false);
@@ -178,15 +201,15 @@ export const InventoryLokasiExportModal: React.FC<InventoryLokasiExportModalProp
 
       // Smart Document Type & Default Vendor detection based on location prefix
       const firstLocUpper = (initialList[0] || '').toUpperCase();
-      if (firstLocUpper.startsWith('CC')) {
+      if (initialList.length === 1 && firstLocUpper.startsWith('CC')) {
         setDocType('SURAT_JALAN');
         setRecipientVendor('Vendor Laundry / Cuci');
         setSjNotes('Barang butuh cuci / laundry. Harap konfirmasi kondisi saat serah terima.');
-      } else if (firstLocUpper.startsWith('PMK')) {
+      } else if (initialList.length === 1 && firstLocUpper.startsWith('PMK')) {
         setDocType('SURAT_JALAN');
         setRecipientVendor('Penjahit Permak / Alteration');
         setSjNotes('Barang butuh permak / jahit ulang. Harap pastikan jumlah fisik sesuai.');
-      } else if (firstLocUpper.startsWith('DF')) {
+      } else if (initialList.length === 1 && firstLocUpper.startsWith('DF')) {
         setDocType('SURAT_JALAN');
         setRecipientVendor('QC & Workshop Defect / Repair');
         setSjNotes('Barang cacat / butuh ACC perbaikan defect QC.');
@@ -202,7 +225,7 @@ export const InventoryLokasiExportModal: React.FC<InventoryLokasiExportModalProp
       const randomSuffix = Math.floor(100 + Math.random() * 900);
       setCustomSJNumber(`SJ/WMS/${locCode}/${dateCode}-${randomSuffix}`);
     }
-  }, [isOpen, initialLocation, allAvailableLocations, session]);
+  }, [isOpen, initialLocation, initialLocations, allAvailableLocations, session]);
 
   // When selectedLocations changes, update SJ Number and defaults if empty
   const handleToggleLocation = (loc: string) => {
@@ -250,6 +273,64 @@ export const InventoryLokasiExportModal: React.FC<InventoryLokasiExportModalProp
       setDocType('SURAT_JALAN');
       onNotify?.(`Memilih ${processLocs.length} lokasi proses perbaikan (CC, PMK, DF)!`, 'info');
     }
+  };
+
+  // Pilih / batalkan seluruh rak di 1 blok huruf (mis. Blok A, B, C, D, E, R, V, Z, Blok F)
+  const handleToggleBlockLocations = (blockId: string, additive: boolean = true) => {
+    const allLocNames = allAvailableLocations.map((l) => l.lokasi);
+    const blockLocs = selectMatchingLocations(allLocNames, '', [blockId]);
+    if (blockLocs.length === 0) {
+      onNotify?.(`Tidak ada rak aktif di Blok ${blockId} pada stok saat ini.`, 'warning');
+      return;
+    }
+
+    const blockSet = new Set(blockLocs);
+    const allAlreadySelected = blockLocs.every((l) => selectedLocations.includes(l));
+
+    if (allAlreadySelected) {
+      const remaining = selectedLocations.filter((l) => !blockSet.has(l));
+      if (remaining.length > 0) {
+        setSelectedLocations(remaining);
+        onNotify?.(`Blok ${blockId} dilepas (${remaining.length} lokasi masih terpilih).`, 'info');
+      } else {
+        onNotify?.(`Minimal 1 lokasi harus tetap dipilih.`, 'info');
+      }
+      return;
+    }
+
+    setIsMultiSelectMode(true);
+    setMultiPrintMode('CONSOLIDATED');
+    setDocType('LIST_DATA');
+    if (additive && isMultiSelectMode) {
+      const merged = Array.from(new Set([...selectedLocations, ...blockLocs])).sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+      );
+      setSelectedLocations(merged);
+      onNotify?.(`Ditambahkan ${blockLocs.length} rak dari Blok ${blockId} (total ${merged.length} lokasi).`, 'success');
+    } else {
+      setSelectedLocations(blockLocs);
+      onNotify?.(`Memilih ${blockLocs.length} rak aktif di Blok ${blockId}.`, 'success');
+    }
+  };
+
+  // Terapkan ekspresi rentang/multi-blok (mis. "A001-005", "B, C", "A001-010, B001-005")
+  const handleApplyRangeExpression = (exprOverride?: string) => {
+    const expr = (exprOverride ?? quickRangeInput).trim();
+    if (!expr) return;
+    const allLocNames = allAvailableLocations.map((l) => l.lokasi);
+    const matched = selectMatchingLocations(allLocNames, expr, []);
+    if (matched.length === 0) {
+      onNotify?.(`Tidak ada lokasi aktif yang cocok dengan "${expr}".`, 'warning');
+      return;
+    }
+    setIsMultiSelectMode(matched.length > 1);
+    if (matched.length > 1) {
+      setMultiPrintMode('CONSOLIDATED');
+      setDocType('LIST_DATA');
+    }
+    setSelectedLocations(matched);
+    setIsDropdownOpen(false);
+    onNotify?.(`Berhasil memilih ${matched.length} lokasi sesuai filter "${expr.toUpperCase()}"!`, 'success');
   };
 
   // Filtered dropdown location list based on search input
@@ -673,16 +754,22 @@ export const InventoryLokasiExportModal: React.FC<InventoryLokasiExportModalProp
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    const locNames = selectedLocations.join('_').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const locNames = buildSafeLocationFileSlug(selectedLocations, quickRangeInput || undefined);
     const dateStr = new Date().toISOString().slice(0, 10);
     link.setAttribute('href', url);
     link.setAttribute('download', `WMS_INVENTORY_LOKASI_${locNames}_${dateStr}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    const locPreview =
+      selectedLocations.length > 5
+        ? `${selectedLocations.slice(0, 4).join(', ')} +${selectedLocations.length - 4} lokasi`
+        : selectedLocations.join(', ');
 
     onNotify?.(
-      `Berhasil mengunduh CSV (${selectedLocations.join(', ')}) - ${allSelectedLocationItems.length} baris, ${summary.totalPcs} pcs!`,
+      `Berhasil mengunduh CSV (${locPreview}) - ${allSelectedLocationItems.length} baris, ${summary.totalPcs} pcs!`,
       'success'
     );
   };
@@ -1141,9 +1228,9 @@ export const InventoryLokasiExportModal: React.FC<InventoryLokasiExportModalProp
                 <MapPin className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-slate-100 flex items-center gap-2 flex-wrap">
+                <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
                   <span>Cetak & Ekspor Lokasi Rak</span>
-                  {selectedLocations.map((loc) => (
+                  {selectedLocations.slice(0, 6).map((loc) => (
                     <span
                       key={loc}
                       className="px-2 py-0.5 text-xs font-mono font-black bg-amber-500 text-black rounded-lg shadow-xs flex items-center gap-1"
@@ -1153,7 +1240,7 @@ export const InventoryLokasiExportModal: React.FC<InventoryLokasiExportModalProp
                         <button
                           type="button"
                           onClick={() => handleToggleLocation(loc)}
-                          className="hover:text-red-700 ml-0.5 font-bold"
+                          className="hover:text-red-700 ml-0.5 font-bold cursor-pointer"
                           title="Hapus lokasi"
                         >
                           ×
@@ -1161,9 +1248,14 @@ export const InventoryLokasiExportModal: React.FC<InventoryLokasiExportModalProp
                       )}
                     </span>
                   ))}
+                  {selectedLocations.length > 6 && (
+                    <span className="px-2 py-0.5 text-xs font-mono font-bold bg-indigo-600 text-white rounded-lg shadow-xs">
+                      +{selectedLocations.length - 6} lokasi ({selectedLocations.length} total)
+                    </span>
+                  )}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Cetak Surat Jalan Proses (Cuci / Permak / Defect), Lembar Stok Opname, atau Printout Data Stok Lokasi.
+                  Pilih rentang (mis. A001-005), pilih blok huruf (B, C, atau B+C), lalu ekspor CSV atau cetak dokumen A4.
                 </p>
               </div>
             </div>
@@ -1288,50 +1380,91 @@ export const InventoryLokasiExportModal: React.FC<InventoryLokasiExportModalProp
               )}
             </div>
 
-            {/* Quick Chips & Mode Toggles */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
+            {/* Quick Range Input (e.g. A001-005, B, C) */}
+            <div className="flex items-center gap-1.5 sm:w-72 shrink-0">
+              <div className="flex items-center gap-1.5 flex-1 bg-white dark:bg-[#1E293B] border border-slate-300 dark:border-slate-700 rounded-xl px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-indigo-500">
+                <Filter className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                <input
+                  type="text"
+                  value={quickRangeInput}
+                  onChange={(e) => setQuickRangeInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleApplyRangeExpression();
+                    }
+                  }}
+                  placeholder="Rentang / Blok: A001-005, B, C"
+                  className="bg-transparent border-none outline-none text-xs font-mono font-bold text-slate-900 dark:text-slate-100 w-full placeholder:text-slate-400 placeholder:font-sans uppercase"
+                />
+              </div>
               <button
                 type="button"
-                onClick={() => setIsMultiSelectMode(!isMultiSelectMode)}
-                className={`text-[11px] px-2.5 py-1.5 rounded-lg font-bold transition-all shrink-0 cursor-pointer border flex items-center gap-1 ${
-                  isMultiSelectMode
-                    ? 'bg-amber-500 text-black border-amber-600 shadow-xs'
-                    : 'bg-white dark:bg-[#1E293B] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-amber-500'
-                }`}
-                title="Beralih antara pilihan 1 lokasi atau banyak lokasi sekaligus"
+                onClick={() => handleApplyRangeExpression()}
+                disabled={!quickRangeInput.trim()}
+                className="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white transition-colors cursor-pointer shrink-0"
+                title="Pilih semua lokasi sesuai rentang atau blok yang diketik"
               >
-                <Tag className="w-3.5 h-3.5" />
-                <span>{isMultiSelectMode ? 'Multi-Lokasi (Aktif)' : '+ Multi-Lokasi'}</span>
+                Pilih
               </button>
-
-              <button
-                type="button"
-                onClick={handleSelectAllProcessLocations}
-                className="text-[11px] px-2.5 py-1.5 rounded-lg font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 transition-all shrink-0 cursor-pointer flex items-center gap-1"
-                title="Pilih semua lokasi perbaikan: CC001, PMK01, DF01"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                <span>Semua Reparasi (CC+PMK+DF)</span>
-              </button>
-
-              {['CC001', 'PMK01', 'DF01', 'A01', 'B01', 'R01'].map((quickLoc) => {
-                const isSel = selectedLocations.includes(quickLoc);
-                return (
-                  <button
-                    key={quickLoc}
-                    type="button"
-                    onClick={() => handleToggleLocation(quickLoc)}
-                    className={`text-[11px] px-2.5 py-1.5 rounded-lg font-mono font-bold transition-all shrink-0 cursor-pointer border ${
-                      isSel
-                        ? 'bg-amber-500 text-black border-amber-600 shadow-xs'
-                        : 'bg-white dark:bg-[#1E293B] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-amber-500'
-                    }`}
-                  >
-                    {quickLoc}
-                  </button>
-                );
-              })}
             </div>
+          </div>
+
+          {/* Quick Multi-Block Chips & Mode Toggles */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+            <button
+              type="button"
+              onClick={() => setIsMultiSelectMode(!isMultiSelectMode)}
+              className={`text-[11px] px-2.5 py-1 rounded-lg font-bold transition-all shrink-0 cursor-pointer border flex items-center gap-1 ${
+                isMultiSelectMode
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 border-slate-900 dark:border-white'
+                  : 'bg-white dark:bg-[#1E293B] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+              }`}
+              title="Aktifkan untuk menggabungkan beberapa blok atau rak sekaligus (mis. Blok B + Blok C)"
+            >
+              <Tag className="w-3 h-3" />
+              <span>{isMultiSelectMode ? 'Multi-Pilih: ON' : 'Multi-Pilih'}</span>
+            </button>
+
+            <span className="text-slate-300 dark:text-slate-700 select-none shrink-0">|</span>
+
+            {LOCATION_BLOCK_OPTIONS.filter((b) => b.id !== 'TRANSIT_AKS').map((blk) => {
+              const allLocNames = allAvailableLocations.map((l) => l.lokasi);
+              const blkMatches = selectMatchingLocations(allLocNames, '', [blk.id]);
+              if (blkMatches.length === 0) return null;
+              const isAllSelected = blkMatches.every((l) => selectedLocations.includes(l));
+              const isSomeSelected = !isAllSelected && blkMatches.some((l) => selectedLocations.includes(l));
+              return (
+                <button
+                  key={blk.id}
+                  type="button"
+                  onClick={() => handleToggleBlockLocations(blk.id, true)}
+                  className={`text-[11px] px-2.5 py-1 rounded-lg font-bold transition-all shrink-0 cursor-pointer border flex items-center gap-1 ${
+                    isAllSelected
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                      : isSomeSelected
+                      ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-700'
+                      : 'bg-white dark:bg-[#1E293B] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                  }`}
+                  title={`${blk.description} (${blkMatches.length} rak aktif)`}
+                >
+                  <span className="font-mono">{blk.label}</span>
+                  <span className={`text-[10px] font-mono ${isAllSelected ? 'text-indigo-100' : 'text-slate-400'}`}>
+                    {blkMatches.length}
+                  </span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={handleSelectAllProcessLocations}
+              className="text-[11px] px-2.5 py-1 rounded-lg font-bold bg-white dark:bg-[#1E293B] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-all shrink-0 cursor-pointer flex items-center gap-1"
+              title="Pilih semua lokasi perbaikan: CC, PMK, DF"
+            >
+              <Sparkles className="w-3 h-3 text-amber-500" />
+              <span>Reparasi (CC+PMK+DF)</span>
+            </button>
           </div>
         </div>
 
