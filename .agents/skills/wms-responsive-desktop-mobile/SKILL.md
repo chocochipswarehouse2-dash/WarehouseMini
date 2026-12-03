@@ -122,16 +122,29 @@ Use Tailwind CSS responsive prefixes consistently across all components:
    - Sembunyikan subjudul instruksional panjang 2–3 baris atau petunjuk shortcut keyboard (`Ctrl+V`) pada mobile (`hidden sm:flex` / `hidden sm:block`) agar daftar pesanan langsung tampil di atas lipatan layar (*above the fold*).
 3. **Filter Sekunder Mobile Wajib Slide-Up Bottom Sheet**:
    - Modul dengan lebih dari 4 dropdown filter (seperti `RekapToolbar` Manual Shipment) WAJIB merender panel filter inline khusus Desktop (`hidden sm:block`) dan **Slide-Up Bottom Sheet** khusus Mobile (`sm:hidden fixed inset-0`, portal ke `document.body`) lengkap dengan tombol sticky `Reset` & `Tampilkan N Pesanan`.
-4. **Liquid Glass Sliding-Pill Tabs & Floating Mobile Bottom Dock (`v2.50.6`)**:
-   - **Floating Liquid Glass Mobile Bottom Dock (`src/components/common/MobileLiquidBottomDock.tsx` dipakai `Sidebar.tsx`, `< 1024px`)**:
-     - Kiri: Kapsul kaca mengambang (`wms-liquid-glass-bar`, `rounded-full`, `h-[56px]`) berisi 4 tab cepat + **3D Sliding Liquid Glass Lens (`wms-liquid-glass-lens`)** yang dapat **diketuk maupun digeser dengan jempol (drag-to-scrub)** melintasi ikon; tab aktif melebar halus (`flex-[1.95]` + CSS Grid `0fr -> 1fr`) menampilkan `[Ikon] Label`, sedangkan tab non-aktif tampil ringkas sebagai ikon ber-hitbox `>= 44px`. Dilengkapi *tactile landing micro-nudge* (`wms-animate-nudge-*`), *3D glass flip* (`wms-animate-lens-flip-*`), & *icon land spring* (`wms-animate-icon-land`) yang otomatis nonaktif pada `prefers-reduced-motion`.
-     - Kanan: **Detached Circular Liquid Glass Orb (`w-[56px] h-[56px] rounded-full wms-liquid-glass-orb`)** untuk pemicu **Semua Menu (App Launcher)** lengkap dengan badge angka/dot di sudut kanan atas orb. Saat halaman aktif berasal dari App Launcher, orb menyala kontras tinggi (`wms-liquid-glass-pill`) menampilkan ikon halaman aktif.
-     - Tinggi total dock melayang (`56px + ~10px` jarak bawah) menjaga batas ketat `<= 15%` sticky cap; halaman fullscreen seperti `live_chat` wajib menyisakan `pb-[calc(76px+env(safe-area-inset-bottom))] lg:pb-0`.
-   - **Liquid Glass Sliding Pill + Mobile Expanding Sub-Tabs (`src/components/common/MobileExpandingTabs.tsx`)**:
-     - Diterapkan lintas modul utama (`PesananSayaView`, `InventoryView`, `HrRekapView`, `PresensiView`, `LemburCutiView`).
-     - Memakai **GPU sliding pill (`translate3d`)** ber-`ResizeObserver` (tidak boleh me-remount container via React `key` agar transisi glide kontinu tidak putus!), **live text color switching** saat pill/lens digeser, **drag-to-scrub** (pada strip yang dapat di-scroll horizontal, drag aktif saat memegang pill aktif agar tidak bentrok dengan scroll jari), mode **Expanding Mobile (`< 640px`)**, dan **Full-Label Web Desktop (`>= 640px`)**.
-   - Untuk 3 sub-tab sejajar (seperti `ManualShipmentTab`), gunakan `grid grid-cols-3 sm:inline-flex` dengan label ringkas di mobile (`Form`, `Alterasi`, `Rekap`) dan label penuh di desktop (`sm:inline`) agar ketiga tab terlihat utuh tanpa terpotong `Rek...`.
-   - Pastikan `shortLabel` setiap item Bottom Dock maksimal 1 kata ringkas (`<= 9` karakter, mis. `'Loading'` bukan `'Loading Dock'`).
+4. **Unified Frosted Capsule Tabs & Floating Mobile Bottom Dock (`v2.54.0`)**:
+   - **Floating Mobile Bottom Dock (`src/components/common/MobileLiquidBottomDock.tsx` dipakai `Sidebar.tsx`, `< 1024px`)**:
+     - Kiri: Kapsul frosted ringan (`wms-liquid-glass-bar`, `rounded-full`, `h-[52px]`, `blur(10px)`) berisi 4 tab cepat + **Compositor-Only Sliding Pill (`wms-liquid-glass-lens`)** yang mendukung klik maupun geser jempol (*drag-to-scrub*); tab aktif menampilkan `[Ikon] Label` (`text-[11px] leading-none font-bold truncate max-w-[78px]`) agar tidak pernah berdesakan bahkan ketika pengguna memilih font `JetBrains Mono` atau skala font `large`.
+     - Kanan: **Detached Circular Orb (`w-[52px] h-[52px] rounded-full wms-liquid-glass-orb`)** untuk pemicu **Semua Menu (App Launcher)** lengkap dengan badge angka/dot di sudut kanan atas.
+     - Tinggi total dock melayang (`52px + ~10px` jarak bawah + `env(safe-area-inset-bottom)`) menjaga batas ketat `<= 15%` sticky cap; halaman fullscreen seperti `live_chat` wajib menyisakan `pb-[calc(76px+env(safe-area-inset-bottom))] lg:pb-0`.
+   - **Unified Module Tab Bar (`src/components/common/MobileExpandingTabs.tsx`)**:
+     - **WAJIB** dipakai seragam untuk semua tab navigasi tingkat modul (`PesananSayaView`, `PusatResolusiView`, `InventoryView`, `JneRekapView`, `PenerimaanProduksiView`, `PengirimanView`, `PenerimaanBarangView`, `PeminjamanView`, `DistribusiStoreTab`, `AgendaView`, `PerbaikanView`, `HrRekapView`, `PresensiView`, `LemburCutiView`). Dilarang membuat bar tab kotak/pelangi custom baru di tiap modul.
+     - Gunakan `expandOnMobile={true}` untuk 4+ tab dan `expandOnMobile={false}` untuk 2–3 tab pendek agar label tetap terbaca utuh.
+     - **Mobile Tab Typography & Badge Anti-Overlap**: Wajib `text-[11px] sm:text-[12.5px] leading-none font-bold`, label mobile dibatasi `truncate max-w-[126px]`, dan badge tab non-aktif di mobile diletakkan inline di dalam batas tombol (**DILARANG** `absolute -top-1.5 -right-2` di dalam container `overflow-x-auto` karena pasti terpotong tepi atas!).
+     - Pastikan `shortLabel` setiap item Bottom Dock maksimal 1 kata ringkas (`<= 9` karakter, mis. `'Loading'` bukan `'Loading Dock'`).
 
+---
 
+## 9. Zero Bottom-Bar Collision & Lightweight 60fps Motion Guardrails (HARD CONSTRAINT — `v2.54.0`)
 
+1. **DILARANG MENUMPUK BAR TETAP KE-2 DI BAWAH LAYAR MOBILE (`< 1024px`)**:
+   - **Pelajaran Bug Nyata (`RackCapacityMobileView.tsx` & `QcPengerjaanWorkspace.tsx`)**: Karena `MobileLiquidBottomDock` sudah menempati `fixed bottom-0 z-40` (tinggi ~`68px–74px + env(safe-area-inset-bottom)`) pada layar `< 1024px`, modul **DILARANG KERAS** menambahkan bar navigasi / bar aksi permanen lain di `fixed bottom-0` atau `fixed bottom-[64px]` karena akan bertabrakan atau tertutup langsung oleh Bottom Dock!
+   - **Aksi cepat permanen** (seperti `Relokasi`, `Putaway`, `Saran Rak`, `Pilih Rak` di `RackCapacityMobileView.tsx`) **WAJIB** diletakkan inline di dalam kartu header/hero atas atau melalui overflow sheet — BUKAN `fixed bottom`.
+   - **Bar aksi kondisional sementara** (hanya muncul saat user mencentang item / memiliki draft belum tersimpan, mis. `Multi-Select` di `RackCapacityMobileView`, `DistribusiStoreTab`, `MutasiLogView`, `PengirimanStoreTab`, `RosterShiftView`, atau action bar `QcPengerjaanWorkspace`) **WAJIB** menggunakan posisi aman:
+     `fixed bottom-[calc(76px+env(safe-area-inset-bottom))] lg:bottom-5 z-[45]`
+     sehingga selalu melayang bersih di atas Bottom Dock tanpa bentrok sentuhan maupun menutupi navigasi utama.
+2. **Anggaran Animasi Ringan 60fps (Anti-Lag Mobile Chrome/Safari)**:
+   - **DILARANG** memanggil *forced synchronous reflow* (`void el.offsetWidth`) di `useEffect` setiap klik tab.
+   - **DILARANG** me-remount komponen ikon (`<Icon key={motionTick} />`) atau menjalankan animasi 3D `perspective(...) rotateY(...)` / `backdrop-filter: blur(22px) saturate(180%)` berat pada setiap klik tab.
+   - **DILARANG** memberi `transform: translate3d(0, 12px, 0)` pada `.wms-page-enter` yang membungkus seluruh pohon DOM halaman besar (gunakan fade `opacity` murni `<= 120ms ease-out`).
+   - Transisi sliding pill tab & bottom dock wajib compositor-only (`transform` + `width`, `<= 180ms cubic-bezier(0.2, 0.9, 0.3, 1)`) dengan `backdrop-filter <= blur(10px)` dan `ResizeObserver` hanya pada container track (bukan setiap tombol individu).

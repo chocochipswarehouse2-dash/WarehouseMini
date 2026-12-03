@@ -10,6 +10,7 @@ import {
   supabaseFetch,
   fetchSupabaseWatermark,
   createPickingSuratJalanSupabase,
+  ensurePickingInvoiceForSjSupabase,
   fetchStockForSkus,
   isWarehouseLocation,
   getPickingPriority,
@@ -1240,7 +1241,6 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
   const parsedDailySeqDate = String(store_metadata?.daily_seq_date || (item as any).daily_seq_date || '').trim();
   const parsedBatchId = String(store_metadata?.batch_id || (item as any).batch_id || '').trim();
   const parsedPickingInvoice = String(store_metadata?.picking_invoice || (item as any).picking_invoice || '').trim();
-  const hasBatchProcessed = Boolean(parsedBatchId || (parsedDailySeqNo && parsedDailySeqNo > 0));
 
   const rawOrderStatus = String(item.status || '').toLowerCase().trim();
   const needsResi = orderNeedsResi({
@@ -1264,11 +1264,13 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
     ['diterima_warehouse', 'dalam_pengerjaan', 'selesai_qc', 'siap_dikirim', 'dikirim_kembali', 'selesai'].includes(flowStageStr);
   const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStageStr);
 
+  // Prinsip Manual/Alter: batch_id & #daily_seq_no berfungsi sebagai penanda batch;
+  // perpindahan dari Baru ('diterima') ke 'diproses' otomatis saat Picking A4 & Label A6 keduanya dicetak (atau flow alterasi aktif).
   let normalizedStatus: ManualShipmentOrder['status'] = item.status;
   if (rawOrderStatus !== 'batal') {
     if (isOrderShippedOrDone) {
       normalizedStatus = rawOrderStatus === 'selesai' ? 'selesai' : 'dikirim';
-    } else if (hasBatchProcessed || rawOrderStatus === 'diproses' || bothPrinted || isFlowAktif || isOrderWarehouseReceived) {
+    } else if (rawOrderStatus === 'diproses' || bothPrinted || isFlowAktif || isOrderWarehouseReceived) {
       normalizedStatus = 'diproses';
     } else if (rawOrderStatus === 'dikirim' || rawOrderStatus === 'selesai') {
       normalizedStatus = 'diterima';
@@ -1675,11 +1677,7 @@ export async function editManualShipment(payload: ManualShipmentOrder): Promise<
         !(payload.no_resi && String(payload.no_resi).trim())
       ) {
         patchPayload.status =
-          payload.batch_id ||
-          payload.daily_seq_no ||
-          (payload.is_picking_printed && payload.is_label_printed)
-            ? 'diproses'
-            : 'diterima';
+          payload.is_picking_printed && payload.is_label_printed ? 'diproses' : 'diterima';
       }
     }
 
@@ -1778,14 +1776,23 @@ export async function updateJadwalKirimStore(
   }
 }
 
+export interface OrderPrintMetadataOverride {
+  daily_seq_no?: number;
+  daily_seq_date?: string;
+  batch_id?: string;
+  courier_group?: ManualCourierGroup;
+  picking_invoice?: string;
+}
+
 /**
- * Update status cetak picking list atau label paket pesanan.
- * ATURAN 2 TAHAP CETAK: Pesanan baru ('diterima' / 'pending') hanya berpindah ke 'diproses'
- * apabila KEDUA tahapan cetak (Cetak Picking List DAN Cetak Label Paket) telah diselesaikan.
+ * Update status cetak picking list atau label paket pesanan sekaligus menyematkan penanda Batch secara atomik.
+ * ATURAN 2 TAHAP CETAK MANUAL/ALTER: Pesanan baru ('diterima' / 'pending') berpindah otomatis ke 'diproses'
+ * apabila KEDUA tahapan cetak (Cetak Picking List A4 DAN Cetak Label Paket A6) telah diselesaikan.
  */
 export async function updateOrderPrintStatus(
   orderIds: string[],
-  type: 'picking' | 'label' | 'spk'
+  type: 'picking' | 'label' | 'spk',
+  metadataByOrderKey?: Map<string, OrderPrintMetadataOverride>
 ): Promise<{ success: boolean; message: string }> {
   try {
     if (type === 'spk') {
@@ -1800,12 +1807,20 @@ export async function updateOrderPrintStatus(
           const targetOrder = await fetchManualShipmentByOrderId(idOrNo);
           if (!targetOrder) return;
 
+          const metaOverride =
+            metadataByOrderKey?.get(String(targetOrder.no_pesanan || '').trim()) ||
+            metadataByOrderKey?.get(String(targetOrder.id || '').trim()) ||
+            metadataByOrderKey?.get(idOrNo);
+
           const nextPickingPrinted = type === 'picking' ? true : !!targetOrder.is_picking_printed;
           const nextLabelPrinted = type === 'label' ? true : !!targetOrder.is_label_printed;
           const bothPrinted = nextPickingPrinted && nextLabelPrinted;
 
           const currentStatus = (targetOrder.status || 'diterima').toLowerCase().trim();
           const flowStr = (targetOrder.alteration_repair_data?.status_flow || '').toLowerCase();
+          const isOrderWarehouseReceived =
+            Boolean(targetOrder.alteration_repair_data?.tgl_terima_warehouse) ||
+            ['diterima_warehouse', 'dalam_pengerjaan', 'selesai_qc', 'siap_dikirim'].includes(flowStr);
           const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStr);
           const needsResi = orderNeedsResi(targetOrder);
           const isAlreadyShipped = needsResi
@@ -1813,10 +1828,10 @@ export async function updateOrderPrintStatus(
             : !!(targetOrder.tgl_jadwal_kirim_store && targetOrder.tgl_jadwal_kirim_store.trim()) ||
               currentStatus === 'dikirim' ||
               currentStatus === 'selesai';
-          const hasBatchProcessed = Boolean(targetOrder.batch_id || targetOrder.daily_seq_no);
+
           let nextStatus: ManualShipmentOrder['status'] = targetOrder.status;
           if (currentStatus !== 'batal' && !isAlreadyShipped) {
-            if (hasBatchProcessed || currentStatus === 'diproses' || bothPrinted || isFlowAktif) {
+            if (bothPrinted || currentStatus === 'diproses' || isFlowAktif || isOrderWarehouseReceived) {
               nextStatus = 'diproses';
             } else {
               nextStatus = 'diterima';
@@ -1828,13 +1843,27 @@ export async function updateOrderPrintStatus(
             nextStatus = 'diterima';
           }
 
+          const resolvedBatchId = metaOverride?.batch_id || targetOrder.batch_id || undefined;
+          const resolvedSeqNo =
+            typeof metaOverride?.daily_seq_no === 'number' && metaOverride.daily_seq_no > 0
+              ? metaOverride.daily_seq_no
+              : targetOrder.daily_seq_no;
+          const resolvedSeqDate = metaOverride?.daily_seq_date || targetOrder.daily_seq_date || undefined;
+          const resolvedCourierGroup = metaOverride?.courier_group || targetOrder.courier_group || undefined;
+          const resolvedPickingInv = metaOverride?.picking_invoice || targetOrder.picking_invoice || undefined;
+
           const updatedOrder: ManualShipmentOrder = {
             ...targetOrder,
             status: nextStatus,
             is_picking_printed: nextPickingPrinted,
             is_label_printed: nextLabelPrinted,
-            tgl_cetak_picking: type === 'picking' ? now : (targetOrder.tgl_cetak_picking || ''),
-            tgl_cetak_label: type === 'label' ? now : (targetOrder.tgl_cetak_label || ''),
+            tgl_cetak_picking: type === 'picking' ? (targetOrder.tgl_cetak_picking || now) : (targetOrder.tgl_cetak_picking || ''),
+            tgl_cetak_label: type === 'label' ? (targetOrder.tgl_cetak_label || now) : (targetOrder.tgl_cetak_label || ''),
+            batch_id: resolvedBatchId,
+            daily_seq_no: resolvedSeqNo,
+            daily_seq_date: resolvedSeqDate,
+            courier_group: resolvedCourierGroup,
+            picking_invoice: resolvedPickingInv,
           };
 
           const nextNotes = serializeNotesPaketWithMetadata(updatedOrder);
@@ -2722,12 +2751,22 @@ export function getNextManualDailySeqStart(allOrders: ManualShipmentOrder[], seq
 
 export function getNextManualBatchIndexForDate(allOrders: ManualShipmentOrder[], seqDate: string): number {
   const existingBatches = new Set<string>();
+  const dateCompact = seqDate.replace(/-/g, '').slice(2); // YYMMDD
+  let maxParsedNum = 0;
+
   for (const o of allOrders) {
-    if (o.daily_seq_date === seqDate && o.batch_id) {
-      existingBatches.add(o.batch_id);
+    if (!o.batch_id) continue;
+    const upperBatch = String(o.batch_id).trim().toUpperCase();
+    const matchesDate = o.daily_seq_date === seqDate || upperBatch.startsWith(`MS-${dateCompact}-`);
+    if (!matchesDate) continue;
+    existingBatches.add(upperBatch);
+    const m = upperBatch.match(/-B(\d+)-/);
+    if (m) {
+      const n = Number(m[1]) || 0;
+      if (n > maxParsedNum) maxParsedNum = n;
     }
   }
-  return existingBatches.size + 1;
+  return Math.max(existingBatches.size, maxParsedNum) + 1;
 }
 
 export function buildManualPlannedCourierBlocks(
@@ -2742,30 +2781,66 @@ export function buildManualPlannedCourierBlocks(
   seqEnd: number;
 } {
   const sorted = sortManualOrdersForProcessing(selectedOrders);
-  const seqStart = getNextManualDailySeqStart(allOrders, seqDate);
-  const plannedOrders: ManualPlannedOrderWithSeq[] = sorted.map((order, idx) => ({
-    order,
-    seqNo: seqStart + idx,
-    seqDate,
-  }));
+  let nextNewSeq = getNextManualDailySeqStart(allOrders, seqDate);
+  const plannedOrders: ManualPlannedOrderWithSeq[] = sorted.map((order) => {
+    const hasExistingSeq = typeof order.daily_seq_no === 'number' && order.daily_seq_no > 0;
+    const seqNo = hasExistingSeq ? Number(order.daily_seq_no) : nextNewSeq++;
+    const resolvedDate = order.daily_seq_date || seqDate;
+    return {
+      order,
+      seqNo,
+      seqDate: resolvedDate,
+      courierGroup: order.courier_group || classifyManualCourierGroup(order),
+      batchId: order.batch_id,
+    };
+  });
 
-  const byGroup = new Map<ManualCourierGroup, ManualPlannedOrderWithSeq[]>();
+  // Kelompokkan berdasarkan existing batch_id (jika sudah ada) ATAU courier group baru
+  const byBucket = new Map<
+    string,
+    { group: ManualCourierGroup; existingBatchId?: string; existingInvoice?: string; list: ManualPlannedOrderWithSeq[] }
+  >();
   for (const entry of plannedOrders) {
-    const g = classifyManualCourierGroup(entry.order);
-    if (!byGroup.has(g)) byGroup.set(g, []);
-    byGroup.get(g)!.push(entry);
+    const g = entry.courierGroup || classifyManualCourierGroup(entry.order);
+    const existingBatchId = entry.order.batch_id ? String(entry.order.batch_id).trim().toUpperCase() : '';
+    const bucketKey = existingBatchId ? `EXISTING::${existingBatchId}` : `NEW::${g}`;
+    if (!byBucket.has(bucketKey)) {
+      byBucket.set(bucketKey, {
+        group: g,
+        existingBatchId: existingBatchId || undefined,
+        existingInvoice: entry.order.picking_invoice || undefined,
+        list: [],
+      });
+    }
+    const bucket = byBucket.get(bucketKey)!;
+    if (!bucket.existingInvoice && entry.order.picking_invoice) {
+      bucket.existingInvoice = entry.order.picking_invoice;
+    }
+    bucket.list.push(entry);
   }
 
   const dateCompact = seqDate.replace(/-/g, '').slice(2); // YYMMDD
   let batchIdx = getNextManualBatchIndexForDate(allOrders, seqDate);
   const blocks: ManualPlannedCourierBlock[] = [];
 
-  for (const group of MANUAL_COURIER_GROUP_ORDER) {
-    const list = byGroup.get(group);
+  const priorityIndex = new Map<ManualCourierGroup, number>();
+  MANUAL_COURIER_GROUP_ORDER.forEach((g, idx) => priorityIndex.set(g, idx));
+  const sortedBuckets = Array.from(byBucket.values()).sort((a, b) => {
+    const pa = priorityIndex.get(a.group) ?? 99;
+    const pb = priorityIndex.get(b.group) ?? 99;
+    if (pa !== pb) return pa - pb;
+    return (a.list[0]?.seqNo || 0) - (b.list[0]?.seqNo || 0);
+  });
+
+  for (const bucket of sortedBuckets) {
+    const { group, existingBatchId, existingInvoice, list } = bucket;
     if (!list || list.length === 0) continue;
 
-    const batchNoSj = `MS-${dateCompact}-B${batchIdx}-${group}`;
-    batchIdx += 1;
+    const batchNoSj = existingBatchId || `MS-${dateCompact}-B${batchIdx++}-${group}`;
+    for (const entry of list) {
+      entry.batchId = batchNoSj;
+      entry.courierGroup = group;
+    }
 
     const itemMap = new Map<string, ManualPlannedPickingAggregateItem>();
     for (const entry of list) {
@@ -2800,13 +2875,15 @@ export function buildManualPlannedCourierBlocks(
     }
 
     const pickingItems = Array.from(itemMap.values());
+    const seqs = list.map((l) => l.seqNo);
     blocks.push({
       courierGroup: group,
       label: MANUAL_COURIER_GROUP_LABELS[group],
       batchNoSj,
+      plannedInvoice: existingInvoice,
       seqDate,
-      seqStart: list[0].seqNo,
-      seqEnd: list[list.length - 1].seqNo,
+      seqStart: Math.min(...seqs),
+      seqEnd: Math.max(...seqs),
       plannedOrders: list,
       pickingItems,
       totalOrders: list.length,
@@ -2814,11 +2891,139 @@ export function buildManualPlannedCourierBlocks(
     });
   }
 
+  const allSeqs = plannedOrders.map((p) => p.seqNo);
   return {
     plannedOrders,
     blocks,
-    seqStart,
-    seqEnd: plannedOrders.length > 0 ? plannedOrders[plannedOrders.length - 1].seqNo : seqStart,
+    seqStart: allSeqs.length > 0 ? Math.min(...allSeqs) : nextNewSeq,
+    seqEnd: allSeqs.length > 0 ? Math.max(...allSeqs) : nextNewSeq,
+  };
+}
+
+/**
+ * Menetapkan atau menggunakan kembali penanda Batch (batch_id, #daily_seq_no, courier_group)
+ * saat admin mencetak Picking A4 atau Label A6 (atau Proses Batch).
+ * Jika pesanan sudah punya batch_id yang telah dikirim ke picking (atau seluruh anggota batch ikut dicetak),
+ * penanda batch tersebut dipakai kembali. Jika sebuah batch hasil cetak Label-saja dipecah saat cetak Picking A4,
+ * subset baru mendapatkan batch_id baru agar saudara batch lainnya tetap bisa dibuatkan Tugas Picking nanti.
+ */
+export function assignOrReuseManualBatchMetadata(params: {
+  targetOrders: ManualShipmentOrder[];
+  allOrders: ManualShipmentOrder[];
+  seqDate?: string;
+  productCatalog?: ProductItem[];
+  forPicking?: boolean;
+}): {
+  ordersWithBatch: ManualShipmentOrder[];
+  blocks: ManualPlannedCourierBlock[];
+  metadataMap: Map<string, OrderPrintMetadataOverride>;
+  seqDate: string;
+} {
+  const { targetOrders, allOrders, productCatalog = [], forPicking = false } = params;
+  const resolvedSeqDate = params.seqDate || getManualDefaultSeqDate('19:00').recommendedDate;
+  const dateCompact = resolvedSeqDate.replace(/-/g, '').slice(2);
+
+  // Hitung jumlah anggota aktif tiap batch eksisting di allOrders untuk deteksi split-batch sebelum picking
+  const targetKeySet = new Set(
+    targetOrders.map((o) => String(o.no_pesanan || o.id || '').trim()).filter(Boolean)
+  );
+  const unpickedSiblingsByBatch = new Map<string, number>();
+  if (forPicking) {
+    for (const o of allOrders) {
+      if (!o.batch_id || o.status === 'batal') continue;
+      const bKey = String(o.batch_id).trim().toUpperCase();
+      const oKey = String(o.no_pesanan || o.id || '').trim();
+      if (!targetKeySet.has(oKey) && !o.picking_invoice && !o.is_picking_printed) {
+        unpickedSiblingsByBatch.set(bKey, (unpickedSiblingsByBatch.get(bKey) || 0) + 1);
+      }
+    }
+  }
+
+  // Untuk subset dari batch Label-saja yang saudara batchnya belum dipicking & belum punya picking_invoice,
+  // lepaskan batch_id lama agar subset ini mendapat batch baru & tidak menghalangi picking saudaranya nanti.
+  const normalizedInputs = targetOrders.map((o) => {
+    const bKey = String(o.batch_id || '').trim().toUpperCase();
+    if (
+      forPicking &&
+      bKey &&
+      !o.picking_invoice &&
+      !o.is_picking_printed &&
+      (unpickedSiblingsByBatch.get(bKey) || 0) > 0
+    ) {
+      return { ...o, batch_id: undefined };
+    }
+    return o;
+  });
+
+  // Pastikan semua order tetap mendapat nomor urut & batch_id (termasuk mempertimbangkan allOrders + target baru)
+  const combinedOrdersPool = [...allOrders];
+  let nextNewSeq = getNextManualDailySeqStart(combinedOrdersPool, resolvedSeqDate);
+  let nextBatchIdx = getNextManualBatchIndexForDate(combinedOrdersPool, resolvedSeqDate);
+
+  // Cek apakah target tanpa batch_id berasal dari tanggal/grup kurir yang sama
+  const sortedNeedBatch = sortManualOrdersForProcessing(normalizedInputs.filter((o) => !o.batch_id));
+  const assignedBatchByOrderKey = new Map<
+    string,
+    { batch_id: string; daily_seq_no: number; daily_seq_date: string; courier_group: ManualCourierGroup }
+  >();
+
+  const newBatchIdByGroup = new Map<ManualCourierGroup, string>();
+  for (const ord of sortedNeedBatch) {
+    const k = String(ord.no_pesanan || ord.id || '').trim();
+    const g = classifyManualCourierGroup(ord);
+    if (!newBatchIdByGroup.has(g)) {
+      newBatchIdByGroup.set(g, `MS-${dateCompact}-B${nextBatchIdx++}-${g}`);
+    }
+    const seqNo = typeof ord.daily_seq_no === 'number' && ord.daily_seq_no > 0 ? ord.daily_seq_no : nextNewSeq++;
+    const sDate = ord.daily_seq_date || resolvedSeqDate;
+    assignedBatchByOrderKey.set(k, {
+      batch_id: newBatchIdByGroup.get(g)!,
+      daily_seq_no: seqNo,
+      daily_seq_date: sDate,
+      courier_group: g,
+    });
+  }
+
+  const metadataMap = new Map<string, OrderPrintMetadataOverride>();
+  const ordersWithBatch = normalizedInputs.map((ord) => {
+    const k = String(ord.no_pesanan || ord.id || '').trim();
+    const newlyAssigned = assignedBatchByOrderKey.get(k);
+    const seqNo =
+      typeof ord.daily_seq_no === 'number' && ord.daily_seq_no > 0
+        ? ord.daily_seq_no
+        : newlyAssigned?.daily_seq_no || nextNewSeq++;
+    const sDate = ord.daily_seq_date || newlyAssigned?.daily_seq_date || resolvedSeqDate;
+    const cGroup = ord.courier_group || newlyAssigned?.courier_group || classifyManualCourierGroup(ord);
+    const bId = (ord.batch_id ? String(ord.batch_id).trim().toUpperCase() : '') || newlyAssigned?.batch_id || `MS-${dateCompact}-B${nextBatchIdx++}-${cGroup}`;
+
+    const enrichedOrder: ManualShipmentOrder = {
+      ...ord,
+      daily_seq_no: seqNo,
+      daily_seq_date: sDate,
+      batch_id: bId,
+      courier_group: cGroup,
+    };
+
+    const meta: OrderPrintMetadataOverride = {
+      daily_seq_no: seqNo,
+      daily_seq_date: sDate,
+      batch_id: bId,
+      courier_group: cGroup,
+      picking_invoice: ord.picking_invoice || undefined,
+    };
+    if (ord.no_pesanan) metadataMap.set(String(ord.no_pesanan).trim(), meta);
+    if (ord.id) metadataMap.set(String(ord.id).trim(), meta);
+    if (k) metadataMap.set(k, meta);
+
+    return enrichedOrder;
+  });
+
+  const plan = buildManualPlannedCourierBlocks(ordersWithBatch, allOrders, resolvedSeqDate, productCatalog);
+  return {
+    ordersWithBatch,
+    blocks: plan.blocks,
+    metadataMap,
+    seqDate: resolvedSeqDate,
   };
 }
 
@@ -2975,6 +3180,248 @@ export function generateManualPickingWaMessage(
   return lines.join('\n');
 }
 
+export interface EnsureManualBatchPickingResult {
+  invoicePicking?: string;
+  created: boolean;
+  alreadyExists: boolean;
+  skippedAlreadyHandledOrders: string[];
+}
+
+const inflightManualBatchPickingMap = new Map<string, Promise<EnsureManualBatchPickingResult>>();
+
+/**
+ * Guard Idempoten Ketat Pencegahan Kirim 2x ke Tugas Picking (App) untuk Manual Shipment & Alter:
+ * 1. Deduplikasi in-flight per batchNoSj (anti double-click).
+ * 2. Cek tabel picking_list berdasarkan batchNoSj ATAU picking_invoice yang tersimpan pada order.
+ *    Jika baris SUDAH ada (status PENDING / SEDANG PICKING / SELESAI): JANGAN timpa atau kirim ulang — pakai invoice_picking yang ada!
+ * 3. Jika belum ada task batch: cek task per-order lama (no_sj = no_pesanan).
+ *    Yang masih PENDING (qty_picked = 0) dibersihkan sebelum membuat batch; yang sudah SEDANG PICKING / SELESAI dikecualikan agar tidak dobel.
+ * 4. Pesanan berstatus batal/dikirim/selesai tidak akan dibuatkan tugas picking baru saat cetak ulang.
+ */
+export async function ensureManualBatchPickingTaskOnce(params: {
+  batchNoSj: string;
+  tujuan: string;
+  orders: ManualShipmentOrder[];
+  stockMap?: Map<string, ManualSkuAvailabilityInfo>;
+  productCatalog?: ProductItem[];
+  readOnlyLookup?: boolean;
+}): Promise<EnsureManualBatchPickingResult> {
+  const cleanBatchNoSj = String(params.batchNoSj || '').trim().toUpperCase();
+  if (!cleanBatchNoSj) {
+    return { created: false, alreadyExists: false, skippedAlreadyHandledOrders: [] };
+  }
+
+  const existingPromise = inflightManualBatchPickingMap.get(cleanBatchNoSj);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const runPromise = (async (): Promise<EnsureManualBatchPickingResult> => {
+    // 1. Cek apakah tugas picking batch ini SUDAH terdaftar di picking_list Supabase
+    const existingBatchRows = await supabaseFetch<
+      Array<{ id: number; invoice_picking?: string; no_sj?: string; status?: string; qty_picked?: number }>
+    >(
+      'picking_list',
+      'GET',
+      null,
+      `no_sj=ilike.${encodeURIComponent(cleanBatchNoSj)}&select=id,invoice_picking,no_sj,status,qty_picked&limit=250`
+    );
+
+    if (Array.isArray(existingBatchRows) && existingBatchRows.length > 0) {
+      let existingInv =
+        existingBatchRows
+          .map((r) => String(r.invoice_picking || '').trim().toUpperCase())
+          .find((inv) => inv.startsWith('WA')) || '';
+
+      if (!existingInv) {
+        const patched = await ensurePickingInvoiceForSjSupabase(cleanBatchNoSj, params.tujuan).catch(() => ({
+          invoice_picking: '',
+          created: false,
+        }));
+        if (patched.invoice_picking && patched.invoice_picking.startsWith('WA')) {
+          existingInv = patched.invoice_picking;
+        }
+      }
+
+      // Bersihkan sisa task single-order PENDING yang tidak terpakai (zero progress) agar tidak ada residu dobel
+      await Promise.all(
+        params.orders.map((ord) =>
+          ord.no_pesanan ? removePendingAutoPickingTask(ord.no_pesanan).catch(() => false) : Promise.resolve(false)
+        )
+      );
+
+      return {
+        invoicePicking: existingInv || undefined,
+        created: false,
+        alreadyExists: true,
+        skippedAlreadyHandledOrders: [],
+      };
+    }
+
+    // 2. Safety net: cek berdasarkan saved picking_invoice (`WA...`) bila ada
+    const savedInvs = Array.from(
+      new Set(
+        params.orders
+          .map((o) => String(o.picking_invoice || '').trim().toUpperCase())
+          .filter((inv) => inv.startsWith('WA'))
+      )
+    );
+    if (savedInvs.length > 0) {
+      const invClause = savedInvs.map((inv) => `"${inv.replace(/"/g, '""')}"`).join(',');
+      const byInvRows = await supabaseFetch<
+        Array<{ id: number; invoice_picking?: string; no_sj?: string; status?: string }>
+      >(
+        'picking_list',
+        'GET',
+        null,
+        `invoice_picking=in.(${encodeURIComponent(invClause)})&select=id,invoice_picking,no_sj,status&limit=100`
+      );
+      if (Array.isArray(byInvRows) && byInvRows.length > 0) {
+        const matchedInv =
+          byInvRows.map((r) => String(r.invoice_picking || '').trim().toUpperCase()).find((v) => v.startsWith('WA')) ||
+          savedInvs[0];
+        return {
+          invoicePicking: matchedInv,
+          created: false,
+          alreadyExists: true,
+          skippedAlreadyHandledOrders: [],
+        };
+      }
+    }
+
+    if (params.readOnlyLookup) {
+      return {
+        invoicePicking: savedInvs[0],
+        created: false,
+        alreadyExists: false,
+        skippedAlreadyHandledOrders: [],
+      };
+    }
+
+    // 3. Cek legacy single-order tasks untuk pesanan dalam blok ini dalam 1 query ringan
+    const orderNos = Array.from(
+      new Set(
+        params.orders
+          .map((o) => String(o.no_pesanan || '').trim().toUpperCase())
+          .filter(Boolean)
+      )
+    );
+    const skippedAlreadyHandledOrders: string[] = [];
+    const pendingToRemoveOrderNos: string[] = [];
+    let fallbackSingleInv: string | undefined;
+
+    if (orderNos.length > 0) {
+      const ordInClause = orderNos.map((n) => `"${n.replace(/"/g, '""')}"`).join(',');
+      const singleRows = await supabaseFetch<
+        Array<{ id: number; invoice_picking?: string; no_sj?: string; status?: string; qty_picked?: number }>
+      >(
+        'picking_list',
+        'GET',
+        null,
+        `no_sj=in.(${encodeURIComponent(ordInClause)})&select=id,invoice_picking,no_sj,status,qty_picked&limit=250`
+      );
+
+      if (Array.isArray(singleRows) && singleRows.length > 0) {
+        const bySingleSj = new Map<string, typeof singleRows>();
+        for (const r of singleRows) {
+          const sj = String(r.no_sj || '').trim().toUpperCase();
+          if (!sj) continue;
+          if (!bySingleSj.has(sj)) bySingleSj.set(sj, []);
+          bySingleSj.get(sj)!.push(r);
+        }
+
+        for (const [sj, rows] of bySingleSj.entries()) {
+          const hasProgress = rows.some((r) => {
+            const st = String(r.status || '').trim().toUpperCase();
+            return (Number(r.qty_picked) || 0) > 0 || st === 'SEDANG PICKING' || st === 'SELESAI';
+          });
+          if (hasProgress) {
+            skippedAlreadyHandledOrders.push(sj);
+            if (!fallbackSingleInv) {
+              const foundInv = rows.map((r) => String(r.invoice_picking || '').trim().toUpperCase()).find((v) => v.startsWith('WA'));
+              if (foundInv) fallbackSingleInv = foundInv;
+            }
+          } else {
+            pendingToRemoveOrderNos.push(sj);
+          }
+        }
+      }
+    }
+
+    if (pendingToRemoveOrderNos.length > 0) {
+      await Promise.all(pendingToRemoveOrderNos.map((no) => removePendingAutoPickingTask(no).catch(() => false)));
+    }
+
+    // 4. Agregasi item Gudang/Marketplace HANYA dari pesanan aktif yang belum memiliki tugas picking aktif/selesai
+    const skippedSet = new Set(skippedAlreadyHandledOrders);
+    const eligibleOrders = params.orders.filter((ord) => {
+      const st = String(ord.status || '').trim().toLowerCase();
+      if (st === 'batal' || st === 'deleted' || st === 'dikirim' || st === 'selesai') return false;
+      const ordNo = String(ord.no_pesanan || '').trim().toUpperCase();
+      if (ordNo && skippedSet.has(ordNo)) return false;
+      return true;
+    });
+
+    const itemMap = new Map<string, { sku: string; nama_produk: string; size: string; lokasi: string; qty_req: number }>();
+    for (const ord of eligibleOrders) {
+      for (const it of ord.items || []) {
+        if (!isMarketplaceFulfillmentItem(it)) continue;
+        const cleanSku = String(it.sku || '').trim().toUpperCase();
+        if (!cleanSku) continue;
+        const qty = Math.max(1, Number(it.qty) || 1);
+        const master = lookupProductBySku(cleanSku, params.productCatalog || [], it.nama_produk, it.size);
+        const officialName = master && master.found ? master.nama_produk : String(it.nama_produk || cleanSku);
+        const officialSize = master && master.found && master.size ? master.size : String(it.size || '-');
+        const avail = params.stockMap?.get(cleanSku);
+        const resolvedLoc = avail?.primaryLokasi && avail.primaryLokasi !== '-'
+          ? avail.primaryLokasi
+          : String(it.lokasi || '').split('(')[0].trim() || '-';
+
+        const prev = itemMap.get(cleanSku);
+        if (prev) {
+          prev.qty_req += qty;
+          if ((prev.lokasi === '-' || !prev.lokasi) && resolvedLoc && resolvedLoc !== '-') {
+            prev.lokasi = resolvedLoc;
+          }
+        } else {
+          itemMap.set(cleanSku, {
+            sku: cleanSku,
+            nama_produk: officialName,
+            size: officialSize || '-',
+            lokasi: resolvedLoc || '-',
+            qty_req: qty,
+          });
+        }
+      }
+    }
+
+    const pickingPayload = sortManualPickingItemsByLocation(Array.from(itemMap.values()), (it) => it.lokasi);
+    if (pickingPayload.length === 0) {
+      return {
+        invoicePicking: fallbackSingleInv,
+        created: false,
+        alreadyExists: skippedAlreadyHandledOrders.length > 0,
+        skippedAlreadyHandledOrders,
+      };
+    }
+
+    const appRes = await createPickingSuratJalanSupabase(cleanBatchNoSj, params.tujuan, pickingPayload);
+    return {
+      invoicePicking: appRes.invoice_picking,
+      created: true,
+      alreadyExists: false,
+      skippedAlreadyHandledOrders,
+    };
+  })();
+
+  inflightManualBatchPickingMap.set(cleanBatchNoSj, runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    inflightManualBatchPickingMap.delete(cleanBatchNoSj);
+  }
+}
+
 export async function commitManualBatchPicking(params: {
   blocks: ManualPlannedCourierBlock[];
   stockMap: Map<string, ManualSkuAvailabilityInfo>;
@@ -2989,6 +3436,7 @@ export async function commitManualBatchPicking(params: {
     seqStart: number;
     seqEnd: number;
     invoicePicking?: string;
+    alreadyExistedInApp?: boolean;
     waText: string;
     waSent: boolean;
     waError?: string;
@@ -3002,6 +3450,7 @@ export async function commitManualBatchPicking(params: {
     seqStart: number;
     seqEnd: number;
     invoicePicking?: string;
+    alreadyExistedInApp?: boolean;
     waText: string;
     waSent: boolean;
     waError?: string;
@@ -3011,38 +3460,18 @@ export async function commitManualBatchPicking(params: {
 
   for (const block of blocks) {
     let invoicePicking: string | undefined;
+    let alreadyExistedInApp = false;
 
-    // Bersihkan tugas picking single-order yang masih PENDING (belum dipick) agar tidak duplikat dengan batch baru
-    await Promise.all(
-      block.plannedOrders.map(async (entry) => {
-        if (entry.order.no_pesanan) {
-          await removePendingAutoPickingTask(entry.order.no_pesanan).catch(() => {});
-        }
-      })
-    );
-
-    // WAJIB buat tugas picking di App Tugas Picking (picking_list) untuk item Gudang/Marketplace
+    // WAJIB idempoten: buat atau pakai tugas picking di App Tugas Picking (picking_list) tanpa pernah mengirim 2x
     if (block.pickingItems.length > 0) {
-      const pickingPayload = sortManualPickingItemsByLocation(
-        block.pickingItems.map((it) => {
-          const avail = stockMap.get(it.sku);
-          return {
-            sku: it.sku,
-            nama_produk: it.nama_produk,
-            size: it.size || '-',
-            lokasi: avail?.primaryLokasi || '-',
-            qty_req: it.qty_req,
-          };
-        }),
-        (it) => it.lokasi
-      );
-
-      const appRes = await createPickingSuratJalanSupabase(
-        block.batchNoSj,
-        `Manual Shipment - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
-        pickingPayload
-      );
-      invoicePicking = appRes.invoice_picking;
+      const ensureRes = await ensureManualBatchPickingTaskOnce({
+        batchNoSj: block.batchNoSj,
+        tujuan: `Manual Shipment - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
+        orders: block.plannedOrders.map((p) => p.order),
+        stockMap,
+      });
+      invoicePicking = ensureRes.invoicePicking;
+      alreadyExistedInApp = ensureRes.alreadyExists;
     }
 
     const waText = generateManualPickingWaMessage(block, stockMap, invoicePicking);
@@ -3070,6 +3499,7 @@ export async function commitManualBatchPicking(params: {
       seqStart: block.seqStart,
       seqEnd: block.seqEnd,
       invoicePicking,
+      alreadyExistedInApp,
       waText,
       waSent,
       waError,
@@ -3105,10 +3535,21 @@ export async function commitManualBatchPicking(params: {
           const hasResi = Boolean(ord.no_resi && String(ord.no_resi).trim());
           const hasJadwal = Boolean(ord.tgl_jadwal_kirim_store && String(ord.tgl_jadwal_kirim_store).trim());
           const isDone = needsResi ? hasResi : hasJadwal || ord.status === 'dikirim' || ord.status === 'selesai';
+          const bothDone = Boolean(ord.is_label_printed); // picking menjadi true pada blok ini
+          const flowStr = String(ord.alteration_repair_data?.status_flow || '').toLowerCase();
+          const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStr);
+          const nextStatus: ManualShipmentOrder['status'] =
+            ord.status === 'batal'
+              ? 'batal'
+              : isDone
+              ? 'dikirim'
+              : bothDone || ord.status === 'diproses' || isFlowAktif
+              ? 'diproses'
+              : 'diterima';
 
           const nextOrder: ManualShipmentOrder = {
             ...ord,
-            status: ord.status === 'batal' ? 'batal' : isDone ? 'dikirim' : 'diproses',
+            status: nextStatus,
             daily_seq_no: entry.seqNo,
             daily_seq_date: entry.seqDate,
             batch_id: block.batchNoSj,

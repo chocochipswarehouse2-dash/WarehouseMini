@@ -470,41 +470,41 @@ export const INITIAL_STORE_FAQS: StoreFaqItem[] = [
     id: 'faq-two-step-print-diproses',
     category: 'manual_shipment',
     is_pinned: true,
-    question: 'Bagaimana mekanisme penguncian No. Urut Pesanan (#1, #2, ...), perpindahan dari tab "Baru" ke "Diproses", serta pencetakan Lembar Ceklis Admin A4 dan SJ Picking ber-QR #OUT pada Manual Shipment?',
-    answer: 'Pesanan di tab "Baru" menampilkan estimasi No. Urut Harian (#1, #2, ...) dan berpindah ke tab "Diproses" saat Admin Gudang memproses batch melalui tombol "Proses Batch, Ceklis & Kirim Picking" (atau setelah Cetak Picking List & Label Paket A6). Proses Batch mengunci #No. Urut Harian resmi (#1..#N) beserta kode Batch (MS-YYMMDD-Bxx-...), menyediakan "Lembar Ceklis Admin A4" (memuat seluruh item Gudang + item Store + catatan Alterasi), serta mengirim item fulfillment Gudang/Marketplace ke Tugas Picking dengan 3 pilihan metode: (1) App Tugas Picking (default paperless), (2) Grup WA + App Tugas Picking, atau (3) Print SJ Picking A4 ber-QR #OUT + App Tugas Picking.',
+    question: 'Bagaimana aturan perpindahan dari "Baru" ke "Diproses", penanda Batch pesanan, serta auto-kirim 1x ke Tugas Picking saat Cetak Picking A4 pada Manual Shipment & Alter?',
+    answer: 'Pada Manual Shipment & Alter berlaku prinsip 2-cetak klasik dengan penanda batch: pesanan di tab "Baru" berpindah otomatis ke tab "Diproses" setelah Admin mencetak KEDUANYA yaitu Picking List A4 DAN Label Paket A6, dengan tetap menggunakan Batch Pesanan (MS-YYMMDD-Bxx-...) & #No. Urut Harian (#1, #2, ...) sebagai penanda resmi. Saat Admin klik "Cetak Picking A4", item fulfillment Gudang/Marketplace otomatis terkirim ke App Tugas Picking maksimal 1 kali per batch (dilindungi anti-kirim 2x apabila Admin mencetak ulang SJ batch tersebut).',
     target_audience: 'all',
 
     // PERSPEKTIF ADMIN GUDANG
-    answer_admin: 'Sebagai Admin Gudang / Superadmin, alur pemrosesan Manual Shipment kini seragam dengan Marketplace Fulfilment. Di tab "Baru", centang pesanan (atau langsung klik "Proses Batch, Ceklis & Kirim Picking") untuk membuka modal Proses Batch. Di Langkah 1 Anda dapat mencetak "Lembar Ceklis Admin A4" (berurutan #1..#N mencakup item Gudang, item Store, dan instruksi Alterasi). Di Langkah 2 Anda memilih metode pengiriman Tugas Picking ke tim gudang (khusus item fulfillment Gudang/Marketplace): "App Tugas Picking" (default paperless), "Grup WA + App", atau "Print SJ + App" (opsional cetak fisik SJ Picking A4 lengkap dengan QR Code #OUT [invoice_picking]). Tersedia juga tombol "Cetak Ulang Ceklis" dan "Cetak Ulang SJ Picking" multi-batch di tab Diproses / Selesai / Semua.',
+    answer_admin: 'Sebagai Admin Gudang / Superadmin, Manual Shipment & Alter memakai prinsip lama 2-cetak dengan Batch sebagai penanda: (1) Pesanan baru dari form Manual Shipment maupun Alterasi tetap berada di tab "Baru" bersama estimasi #No. Urut Harian. (2) Klik "Cetak Picking A4" (atau tombol utama per baris) akan mengunci Batch Pesanan (MS-...) & #No. Urut Harian, mencetak Picking A4 ber-QR #OUT [invoice_picking] per batch, dan OTOMATIS mengirim item Gudang/Marketplace ke App Tugas Picking hanya 1 kali (cetak ulang SJ A4 / sebagian / klik ganda / lewat "Ceklis / Batch" dicegah mengirim 2x dan tidak akan menimpa progres picker). (3) Pesanan berpindah otomatis dari "Baru" ke "Diproses" setelah Picking List A4 DAN Label Paket A6 selesai dicetak.',
     action_steps_admin: [
-      { step: 1, title: 'Pilih Pesanan di Tab "Baru" & Klik Proses Batch', desc: 'Pada tab "Baru", setiap pesanan menampilkan estimasi #No. Urut Harian (#1, #2, ...). Klik tombol "Proses Batch, Ceklis & Kirim Picking" untuk mengunci nomor urut resmi dan kode Batch (MS-...).' },
-      { step: 2, title: 'Langkah 1: Cetak Lembar Ceklis Admin A4', desc: 'Di dalam modal Proses Batch, klik "Cetak Lembar Ceklis A4" per grup kurir atau "Cetak Semua Ceklis A4". Dokumen ini memuat seluruh produk pesanan (Gudang & Store) untuk verifikasi QC/Packing.' },
-      { step: 3, title: 'Langkah 2: Kirim Tugas Picking (Paperless / WA / Print SJ QR #OUT)', desc: 'Pilih metode distribusi picking item Gudang/Marketplace: "App Tugas Picking" (default tanpa kertas), "Grup WA + App Tugas Picking", atau "Print SJ + App Tugas Picking" (cetak SJ Picking A4 ber-QR #OUT).' },
-      { step: 4, title: 'Cetak Label Paket A6 & Cetak Ulang Multi-Batch', desc: 'Cetak Label Paket A6 (100x150mm) untuk ditempel di paket. Jika perlu mencetak ulang dokumen batch sebelumnya, gunakan tombol "Cetak Ulang Ceklis" atau "Cetak Ulang SJ Picking".' }
+      { step: 1, title: 'Cetak Picking A4 dari Tab "Baru" (Otomatis Buat Batch & Tugas Picking 1x)', desc: 'Centang pesanan di tab "Baru" lalu klik "Cetak Picking A4" (atau klik tombol aksi "Cetak Picking A4" pada baris pesanan). Sistem mengunci penanda Batch (MS-...) + #Urut Harian dan otomatis mengirim item Gudang ke App Tugas Picking sekali saja.' },
+      { step: 2, title: 'Cetak Label A6 agar Otomatis Pindah ke "Diproses"', desc: 'Setelah Picking A4 dan Label A6 keduanya selesai dicetak, status pesanan otomatis berpindah ke tab "Diproses" dengan penanda Batch tetap terjaga pada dokumen A4 maupun A6.' },
+      { step: 3, title: 'Cetak Ulang Aman Tanpa Kirim 2x ke Tugas Picking', desc: 'Jika Admin mencetak ulang SJ Picking A4, mencetak per-batch via "Cetak Ulang SJ Picking", atau membuka modal "Ceklis / Batch", sistem mengenali batch/invoice yang sudah ada sehingga Tugas Picking tidak dibuat ganda dan progres scan tidak ter-reset.' },
+      { step: 4, title: 'Opsional: Modal "Ceklis / Batch" & Pengiriman WA', desc: 'Gunakan tombol "Ceklis / Batch" bila ingin mencetak Lembar Ceklis Admin A4, mengirim salinan ke Grup WA Picking, atau memastikan pengiriman Tugas App dalam satu panel.' }
     ],
     button_badges_admin: [
-      { label: 'Proses Batch, Ceklis & Kirim Picking', color: 'indigo', icon: 'Layers' },
-      { label: 'Cetak Lembar Ceklis A4', color: 'indigo', icon: 'Printer' },
-      { label: 'Print SJ + App Tugas Picking (QR #OUT)', color: 'emerald', icon: 'QrCode' },
-      { label: 'Cetak Ulang Ceklis / SJ Picking', color: 'slate', icon: 'FileText' }
+      { label: 'Cetak Picking A4 (Auto Tugas App 1x)', color: 'indigo', icon: 'Printer' },
+      { label: 'Label A6 (Selesaikan 2-Cetak)', color: 'slate', icon: 'Tag' },
+      { label: 'Ceklis / Batch', color: 'slate', icon: 'Layers' },
+      { label: 'Cetak Ulang SJ Picking (Anti-2x)', color: 'emerald', icon: 'QrCode' }
     ],
-    admin_notes: '💡 Hanya item dengan fulfillment Gudang / Marketplace yang masuk ke Tugas Picking & SJ Picking A4 ber-QR #OUT. Item dari Store tetap tampil di tabel dan Lembar Ceklis Admin A4 sebagai panduan penerimaan barang toko di WH.',
+    admin_notes: '💡 Hanya item fulfillment Gudang / Marketplace yang otomatis masuk ke Tugas Picking saat Cetak Picking A4. Item dari Store tetap tampil di tabel & dokumen A4 sebagai panduan penerimaan barang toko di WH, dan tidak dibuatkan tugas picking gudang.',
 
     // PERSPEKTIF TIM STORE / OUTLET
-    answer_store: 'Tim Store dapat memantau progres penyiapan pesanan di Gudang Pusat melalui nomor urut harian (#1, #2, ...), kode Batch (MS-...), dan indikator status pada tabel/kartu pesanan. Pesanan yang baru Anda submit berada di tab "Baru" dan otomatis berpindah ke tab "Diproses" setelah Admin Gudang memproses batch picking atau mencetak dokumen gudang. Tim Store cukup mencetak "SJ Struk Rangkap 2" dan klik "Kirim ke Gudang" apabila mengirimkan fisik barang dari toko ke gudang.',
+    answer_store: 'Tim Store dapat memantau penanda #No. Urut Harian (#1, #2, ...) serta kode Batch (MS-...) dan status pencetakan dokumen Gudang di Rekap Pesanan. Pesanan yang baru disubmit berada di tab "Baru" dan otomatis berpindah ke tab "Diproses" setelah Admin Gudang mencetak Picking List A4 dan Label Paket A6. Tim Store cukup mencetak "SJ Struk Rangkap 2" dan klik "Kirim ke Gudang" apabila mengirimkan fisik barang dari toko ke gudang.',
     action_steps_store: [
-      { step: 1, title: 'Pantau #No. Urut & Status Pesanan (View-Only)', desc: 'Pada tab Rekap Pesanan, Anda dapat melihat #No. Urut Harian, status tahapan (Baru / Diproses / Selesai), serta progres penerimaan barang toko di Gudang.' },
-      { step: 2, title: 'Otomatis Pindah ke Tab "Diproses"', desc: 'Saat Admin Gudang memproses batch pesanan Anda ke antrean picking gudang, status pesanan otomatis berpindah ke tab "Diproses".' },
+      { step: 1, title: 'Pantau #No. Urut, Penanda Batch & Status (View-Only)', desc: 'Pada tab Rekap Pesanan, Anda dapat melihat #No. Urut Harian, penanda Batch pesanan, status tahapan (Baru / Diproses / Selesai), serta progres penerimaan barang toko di Gudang.' },
+      { step: 2, title: 'Otomatis Pindah ke Tab "Diproses" Setelah 2 Cetak Gudang', desc: 'Setelah Admin Gudang mencetak Picking A4 dan Label A6 untuk batch pesanan Anda, status pesanan otomatis berpindah ke tab "Diproses".' },
       { step: 3, title: 'Cetak SJ Struk & Konfirmasi Kirim ke Gudang (Khusus Barang Toko)', desc: 'Jika pesanan menggunakan stok fisik dari toko Anda, cetak "SJ Struk" untuk pengantaran ke gudang dan klik "Kirim ke Gudang" saat barang dikirim.' }
     ],
     button_badges_store: [
-      { label: '#No. Urut Harian (View Only)', color: 'indigo', icon: 'Hash' },
-      { label: 'Diproses Gudang', color: 'blue', icon: 'Clock' },
+      { label: '#No. Urut & Batch (View Only)', color: 'indigo', icon: 'Hash' },
+      { label: 'Diproses Setelah Picking + Label', color: 'blue', icon: 'Clock' },
       { label: 'SJ Struk (Khusus Store)', color: 'amber', icon: 'Printer' }
     ],
-    store_notes: 'ℹ️ Tombol pemrosesan batch, cetak ceklis admin, dan SJ picking gudang dikelola khusus oleh Admin Gudang. Tim Store hanya perlu fokus pada pengiriman fisik barang toko (jika ada) dan pemantauan resi.',
+    store_notes: 'ℹ️ Pencetakan Picking A4, Label A6, dan pengiriman Tugas Picking ke tim gudang dikelola khusus oleh Admin Gudang. Tim Store cukup memantau progres dan mengirim fisik barang toko bila ada.',
 
-    keywords: ['proses batch', 'no urut', 'daily seq', 'lembar ceklis a4', 'sj picking', 'qr out', 'tugas picking', 'cetak ulang ceklis', 'cetak ulang sj', 'belum cetak label', 'cetak label massal', 'picking list', 'picking wa grup', 'fonnte', 'pesanan baru', 'sedang diproses'],
+    keywords: ['2 cetak', 'picking a4', 'label a6', 'batch pesanan', 'penanda batch', 'no urut', 'daily seq', 'ceklis batch', 'sj picking', 'qr out', 'tugas picking', 'anti double', 'cetak ulang sj', 'pesanan baru', 'sedang diproses'],
     view_count: 155
   },
 
@@ -522,7 +522,7 @@ export const INITIAL_STORE_FAQS: StoreFaqItem[] = [
       { step: 1, title: 'Pilih Tab Status (Baru / Diproses / Selesai / Batal / Semua)', desc: 'Gunakan 5 pill tab tahapan di bagian atas untuk memantau antrean pesanan baru maupun batch yang sedang diproses.' },
       { step: 2, title: 'Gunakan Panel Filter Gaya Marketplace', desc: 'Klik tombol "Filter" untuk menyaring berdasarkan pill Opsi Pengiriman (Instan / Same Day / JNE / Kirim Store / Lainnya), Store Pengirim, Status Resi, SJ DealPOS, Tgl Proses, Kode Batch, atau Status Stok.' },
       { step: 3, title: 'Pantau Lokasi Rak Live & Status Picking di Tabel 12-Kolom', desc: 'Setiap baris SKU menampilkan lokasi rak gudang live (mis. A001 [5]) atau tombol "Terima WH" untuk item Store, beserta badge progres Tugas Picking secara realtime.' },
-      { step: 4, title: 'Gunakan Tombol Aksi Utama & Menu [⋯]', desc: 'Klik tombol aksi utama di kolom kanan (Reminder Store, Terima WH, Proses Batch, Label A6, atau Input Resi), atau klik "⋯" untuk membuka seluruh opsi cetak dan pengelolaan.' }
+      { step: 4, title: 'Gunakan Tombol Aksi Utama & Menu [⋯]', desc: 'Klik tombol aksi utama di kolom kanan (Reminder Store, Terima WH, Cetak Picking A4, Cetak Label A6, atau Input Resi), atau klik "⋯" untuk membuka seluruh opsi cetak dan pengelolaan.' }
     ],
     button_badges_admin: [
       { label: 'Tabel | Kartu', color: 'indigo', icon: 'Table' },
@@ -555,37 +555,37 @@ export const INITIAL_STORE_FAQS: StoreFaqItem[] = [
     id: 'faq-auto-picking-marketplace-submit',
     category: 'manual_shipment',
     is_pinned: true,
-    question: 'Apakah produk dengan fulfillment Marketplace pada Manual Shipment / Alter otomatis memunculkan Tugas Picking?',
-    answer: 'Ya! Setiap kali pesanan Manual Shipment atau Request Alteration & Repair (sumber Stok Gudang) disubmit, seluruh item produk dengan fulfillment Marketplace / Gudang otomatis membuat Tugas Picking di menu Tugas Picking (kategori Manual shipment/alter) lengkap dengan lokasi rak gudang live dari database.',
+    question: 'Kapan item fulfillment Gudang/Marketplace pada Manual Shipment & Alter otomatis masuk ke Tugas Picking, dan bagaimana pencegahannya agar tidak terkirim 2x?',
+    answer: 'Pada Manual Shipment & Request Alteration/Repair, pesanan yang baru disubmit masuk ke tab "Baru" terlebih dahulu dan item fulfillment Gudang/Marketplace otomatis terkirim ke menu Tugas Picking (kategori Manual shipment/alter) tepat saat Admin Gudang mengklik "Cetak Picking A4" (atau memproses Batch). Sistem mengunci Batch & invoice_picking per batch sehingga cetak ulang SJ A4 dijamin tidak pernah mengirim tugas 2x atau menimpa progres picker.',
     target_audience: 'all',
 
     // PERSPEKTIF ADMIN GUDANG
-    answer_admin: 'Begitu pesanan Manual Shipment atau Alter & Repair (Stok Gudang) disubmit, sistem otomatis menyaring item dengan fulfillment Marketplace/Gudang (item fulfillment Store dikecualikan), mengambil lokasi rak fisik prioritas dari Supabase (Warehouse -> Kolian -> Blok F, mengecualikan Perbaikan/Anomali), dan langsung membuat Tugas Picking di menu Tugas Picking ➔ kategori "Manual shipment/alter". Jika pesanan diedit, ditandai Sold Out, atau dibatalkan sebelum dipick (status masih PENDING / qty_picked = 0), tugas picking otomatis disinkronkan/dihapus. Tugas yang sudah mulai dipick tidak akan tertimpa otomatis.',
+    answer_admin: 'Saat Admin Gudang mengklik "Cetak Picking A4" pada Manual Shipment / Alter, sistem melakukan 3 hal sekaligus secara aman: (1) Mengunci penanda Batch (MS-...) & #No. Urut Harian per kelompok kurir; (2) Menyaring hanya item fulfillment Marketplace/Gudang (item Store dikecualikan) beserta lokasi rak fisik prioritas terbaru dari Supabase lalu membuatkan 1 Tugas Picking di menu Tugas Picking ➔ kategori "Manual shipment/alter"; (3) Menjalankan penjagaan anti-duplikat (cek inflight + cek no_sj batch & invoice_picking eksisting) sehingga jika Admin mencetak ulang Picking A4 untuk batch yang sama atau klik via "Ceklis / Batch", tugas picking tidak dibuat 2x dan progres scan tidak terganggu. Jika pesanan aktif yang sudah punya tugas picking kemudian diedit, Sold Out, atau dibatalkan sebelum dipick (qty_picked = 0), sistem menyinkronkan tugas terkait secara otomatis.',
     action_steps_admin: [
-      { step: 1, title: 'Buka Menu Tugas Picking', desc: 'Masuk ke menu Tugas Picking dan pilih filter kategori "Manual shipment/alter".' },
-      { step: 2, title: 'Kerjakan Antrean Otomatis', desc: 'Setiap pesanan baru dengan item Marketplace/Gudang otomatis muncul sesuai No. Pesanan (MS... / AR-WH-...) lengkap dengan rekomendasi rak fisik.' },
-      { step: 3, title: 'Sinkron Aman Saat Edit/Batal', desc: 'Jika pesanan diedit atau dibatalkan sebelum discan picker, tugas picking PENDING otomatis diperbarui atau dihapus. Tugas yang sudah berjalan tetap terjaga progresnya.' }
+      { step: 1, title: 'Cetak Picking A4 dari Tab "Baru"', desc: 'Submit pesanan baru masuk ke tab "Baru". Klik "Cetak Picking A4" untuk mengunci Batch & otomatis membuat Tugas Picking item Gudang/Marketplace di App.' },
+      { step: 2, title: 'Kerjakan Antrean di Menu Tugas Picking', desc: 'Masuk ke menu Tugas Picking dan pilih filter kategori "Manual shipment/alter". Tugas tampil sesuai Batch SJ (MS-...) atau kode invoice_picking (WA...MNS...).' },
+      { step: 3, title: 'Aman Saat Cetak Ulang / Edit / Batal', desc: 'Cetak ulang SJ A4 menggunakan invoice_picking batch yang sama (anti-kirim 2x). Perubahan item / Sold Out / Batal pada pesanan yang sudah masuk picking (selama qty_picked = 0) otomatis tersinkronisasi.' }
     ],
     button_badges_admin: [
-      { label: 'Tugas Picking', color: 'indigo', icon: 'PackageCheck' },
-      { label: 'Manual shipment/alter', color: 'emerald', icon: 'Layers' }
+      { label: 'Cetak Picking A4 ➔ Auto Tugas', color: 'indigo', icon: 'Printer' },
+      { label: 'Tugas Picking (Anti-2x)', color: 'emerald', icon: 'PackageCheck' }
     ],
     admin_notes: 'ℹ️ Item fulfillment Store tidak dimasukkan ke antrean Tugas Picking gudang karena barang dikirim oleh Store terkait melalui alur Live Chat WMS.',
 
     // PERSPEKTIF TIM STORE / OUTLET
-    answer_store: 'Ya! Saat Tim Store mensubmit pesanan Manual Shipment yang memilih fulfillment "Marketplace" (atau membuat tiket Alter & Repair dengan sumber "Ambil Stok Gudang"), sistem otomatis meneruskan item tersebut ke antrean Tugas Picking tim gudang. Tim Store tidak perlu melakukan langkah tambahan apa pun untuk memicu picking gudang.',
+    answer_store: 'Saat Tim Store mensubmit pesanan Manual Shipment dengan fulfillment "Marketplace" (atau membuat tiket Alter & Repair dengan sumber "Ambil Stok Gudang"), pesanan Anda masuk terlebih dahulu ke daftar "Baru" untuk diverifikasi Admin Gudang. Begitu Admin Gudang mencetak Picking List A4, item gudang otomatis diteruskan ke perangkat tim picker gudang — Tim Store tidak perlu langkah tambahan apa pun untuk memicu picking.',
     action_steps_store: [
       { step: 1, title: 'Pilih Fulfillment "Marketplace" / "Stok Gudang"', desc: 'Pada form Manual Shipment pilih Fulfillment "Marketplace" untuk item yang diambil dari gudang, atau pilih "Ambil Stok Gudang" pada form Alter & Repair.' },
-      { step: 2, title: 'Klik [Submit Pesanan]', desc: 'Begitu pesanan berhasil disubmit, antrean picking otomatis masuk ke perangkat tim picker gudang.' },
-      { step: 3, title: 'Pantau di Rekap Pesanan & Live Chat WMS', desc: 'Anda cukup memantau progres pemrosesan, No. SJ Delivery (MKT ➔ Store), dan nomor resi di Rekap Pesanan atau Grup Live Chat WMS.' }
+      { step: 2, title: 'Klik [Submit Pesanan]', desc: 'Pesanan masuk ke tab "Baru". Ketika Admin Gudang mencetak Picking A4, batch & antrean picking otomatis terbentuk untuk tim gudang.' },
+      { step: 3, title: 'Pantau di Rekap Pesanan & Live Chat WMS', desc: 'Anda cukup memantau #No. Urut, penanda Batch, status (Baru ➔ Diproses setelah Picking A4 + Label A6 dicetak), dan nomor resi di Rekap Pesanan atau Live Chat WMS.' }
     ],
     button_badges_store: [
       { label: 'Fulfillment: Marketplace', color: 'emerald', icon: 'Store' },
       { label: 'Submit Pesanan', color: 'indigo', icon: 'Send' }
     ],
-    store_notes: '💡 Jika dalam 1 pesanan ada item dari Marketplace dan item dari Store (Split Fulfil), hanya item Marketplace yang otomatis masuk ke Tugas Picking Gudang; item Store tetap perlu Anda siapkan dan kirim dari toko.',
+    store_notes: '💡 Jika dalam 1 pesanan ada item dari Marketplace dan item dari Store (Split Fulfil), hanya item Marketplace yang masuk ke Tugas Picking Gudang saat Admin mencetak Picking A4; item Store tetap perlu Anda siapkan dan kirim dari toko.',
 
-    keywords: ['auto picking', 'tugas picking', 'otomatis', 'marketplace', 'manual shipment', 'alter', 'submit pesanan', 'picking list', 'stok gudang'],
+    keywords: ['auto picking', 'cetak picking a4', 'anti 2x', 'tugas picking', 'otomatis', 'marketplace', 'manual shipment', 'alter', 'submit pesanan', 'picking list', 'stok gudang'],
     view_count: 100
   }
 ];

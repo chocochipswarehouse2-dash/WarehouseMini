@@ -88,3 +88,13 @@ Wajib dibaca dan dipatuhi oleh **SEMUA agen coding** setiap kali mengubah modul 
 3. **Proteksi Leading Zero `0191...` & Format Tanggal Bernama Bulan di GAS**:
    - `cleanResi` (`jneRekapParser.ts`) dan `cleanCnote` (`gas/jne_tagihan_backend.js`) wajib memulihkan `0` di depan untuk pola `^191\d{12,13}$` (selain `1379\d{10}` dan `14819\d{10,12}`) serta `pickResiFromCells` menangani fallback angka biner bila file `.xls` HTML sempat dibuka lalu di-save ulang menjadi `.xlsx`.
    - `normalizeDate` (`jneRekapParser.ts`) serta `normalizeSheetDateToIso` & `parseIsoToSheetDateCell` (`gas/jne_tagihan_backend.js`) wajib mendukung format tanggal bernama bulan dengan pemisah tanda hubung seperti `28-NOV-2026 20:02`.
+
+---
+
+## 5. Export Tagihan JNE Resmi untuk Finance (`src/services/jneBillingExport.ts`, `v2.54.0`)
+- **0 Byte Extra Egress**: Berjalan 100% client-side dari state data yang sudah termuat di `JneRekapView` (tanpa query Supabase/GAS tambahan) dengan dynamic import `exceljs`, `jspdf`, & `jspdf-autotable`.
+- **Pilihan Periode & Cakupan**: Pengguna dapat memilih preset cepat (`Bulan Ini`, `Bulan Lalu`, `14 Hari`, `7 Hari`, `Semua Tanggal`) atau rentang tanggal custom (`Dari Tanggal` s/d `Sampai Tanggal`), cakupan (`Semua Resi di Periode` vs `Ikuti Filter Tabel Aktif`, plus opsi `Hanya Belum Ada Tagihan` untuk Corporate), No. Dokumen, & Catatan Finance, disertai live preview total resi, total ongkir/asuransi, dan peringatan bila masih ada deskripsi kosong.
+- **Standar Format Formal Anti-AI-Slop (Monokrom Slate/Korporat, Bebas Emoji/Pelangi)**:
+  - **PDF (`.pdf` Landscape A4)**: Kop `CHOCOCHIPS` + `REKAPITULASI TAGIHAN PENGIRIMAN JNE MEMBER/CORPORATE`, kotak metadata + ringkasan tagihan ber-border, tabel grid full-border ber-header gelap `#1E293B` berulang per halaman, `No. Resi` monospace, angka Rupiah rata kanan, baris `TOTAL TAGIHAN`, blok tanda tangan 3 kolom (`Diajukan Oleh`, `Diperiksa Oleh / Tim Finance`, `Disetujui Oleh / Finance Manager`) anti-terpotong halaman, serta footer `Halaman X dari Y`.
+  - **Excel (`.xlsx` via `exceljs`)**: Landscape A4 print setup (`fitToWidth: 1`, repeating header row 9, frozen pane), kop dokumen & kotak ringkasan ber-border, full border setiap sel (`#CBD5E1` / `#1E293B`), `No. Resi` wajib format teks `'@'` (anti hilang nol depan), kolom nominal format `'"Rp "#,##0'`, rumus `=SUM(...)` aktif pada baris Grand Total & kotak ringkasan (serta `=I{r}+J{r}` untuk Total Corporate), dan blok tanda tangan Finance di bagian bawah.
+

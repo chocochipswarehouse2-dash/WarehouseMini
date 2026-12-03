@@ -28,11 +28,23 @@ import {
   ClipboardPaste,
   Settings,
   Loader2,
+  FileText,
+  Calendar,
+  Building2,
 } from 'lucide-react';
 import { UserSession } from '../types';
 import { canManageJneRekap } from '../services/permissions';
 import { AppActionSheet, AppActionGroup } from './common/AppActionSheet';
 import { ResponsiveMenuPopover } from './common/ResponsiveMenuPopover';
+import { MobileExpandingTabs } from './common/MobileExpandingTabs';
+import {
+  JneBillingExportFormat,
+  buildDefaultBillingDocNo,
+  exportJneBillingStatement,
+  formatIndonesianDateShort,
+  formatRupiahId,
+  prepareJneBillingData,
+} from '../services/jneBillingExport';
 import {
   JneDetectedRecord,
   JneDeskripsiCategory,
@@ -228,6 +240,56 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
 
   // Delete Confirmation Modal (Admin & Warehouse)
   const [deleteTargetResis, setDeleteTargetResis] = useState<string[] | null>(null);
+
+  // Finance Billing Export Modal (PDF / Excel dengan pilih periode tanggal)
+  const [isBillingExportOpen, setIsBillingExportOpen] = useState<boolean>(false);
+  const [billingFormat, setBillingFormat] = useState<JneBillingExportFormat>('pdf');
+  const [billingStartDate, setBillingStartDate] = useState<string>('');
+  const [billingEndDate, setBillingEndDate] = useState<string>('');
+  const [billingScope, setBillingScope] = useState<'all_period' | 'filtered_table'>('all_period');
+  const [billingOnlyUnpaidCorp, setBillingOnlyUnpaidCorp] = useState<boolean>(false);
+  const [billingDocNo, setBillingDocNo] = useState<string>('');
+  const [billingFinanceNote, setBillingFinanceNote] = useState<string>('');
+  const [isExportingBilling, setIsExportingBilling] = useState<boolean>(false);
+
+  const openBillingExportModal = (preferredFormat: JneBillingExportFormat = 'pdf') => {
+    const now = new Date();
+    const defaultStart = startDate || normalizeDate(new Date(now.getFullYear(), now.getMonth(), 1));
+    const defaultEnd = endDate || normalizeDate(now);
+    setBillingFormat(preferredFormat);
+    setBillingStartDate(defaultStart);
+    setBillingEndDate(defaultEnd);
+    setBillingScope('all_period');
+    setBillingOnlyUnpaidCorp(false);
+    setBillingDocNo(buildDefaultBillingDocNo(activeSheetTab, defaultStart, defaultEnd));
+    setBillingFinanceNote('');
+    setIsBillingExportOpen(true);
+  };
+
+  const applyBillingDatePreset = (preset: 'this_month' | 'last_month' | '7d' | '14d' | 'all') => {
+    if (preset === 'all') {
+      setBillingStartDate('');
+      setBillingEndDate('');
+      setBillingDocNo(buildDefaultBillingDocNo(activeSheetTab, '', ''));
+      return;
+    }
+    const now = new Date();
+    let s = '';
+    let e = normalizeDate(now);
+    if (preset === 'this_month') {
+      s = normalizeDate(new Date(now.getFullYear(), now.getMonth(), 1));
+    } else if (preset === 'last_month') {
+      s = normalizeDate(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+      e = normalizeDate(new Date(now.getFullYear(), now.getMonth(), 0));
+    } else if (preset === '7d') {
+      s = normalizeDate(new Date(now.getTime() - 6 * 86400 * 1000));
+    } else if (preset === '14d') {
+      s = normalizeDate(new Date(now.getTime() - 13 * 86400 * 1000));
+    }
+    setBillingStartDate(s);
+    setBillingEndDate(e);
+    setBillingDocNo(buildDefaultBillingDocNo(activeSheetTab, s, e));
+  };
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
   // GAS Endpoint Settings Modal
@@ -630,6 +692,64 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
       filteredRecords.length > 0 ? Math.round(totalAmount / filteredRecords.length) : 0;
     return { totalAmount, totalAsuransi, emptyCount, filledCount, avgAmount };
   }, [filteredRecords]);
+
+  // Live preview dataset for Finance Billing Export Modal
+  const billingExportSourceRecords = useMemo(() => {
+    const base = billingScope === 'filtered_table' ? filteredRecords : records;
+    if (isCorporate && billingOnlyUnpaidCorp) {
+      return base.filter((r) => {
+        const st = (r.status_pembayaran || '').trim().toLowerCase();
+        return !st || st.includes('belum') || st.includes('pending');
+      });
+    }
+    return base;
+  }, [billingScope, filteredRecords, records, isCorporate, billingOnlyUnpaidCorp]);
+
+  const billingPreview = useMemo(() => {
+    if (!isBillingExportOpen) return null;
+    return prepareJneBillingData(billingExportSourceRecords, billingStartDate, billingEndDate);
+  }, [isBillingExportOpen, billingExportSourceRecords, billingStartDate, billingEndDate]);
+
+  const handleRunBillingExport = async () => {
+    if (!billingPreview || billingPreview.totalResi === 0) {
+      onShowToast('Tidak ada resi pada periode tanggal yang dipilih.', 'warning');
+      return;
+    }
+    setIsExportingBilling(true);
+    try {
+      const scopeDescParts: string[] = [];
+      scopeDescParts.push(
+        billingScope === 'filtered_table'
+          ? 'Mengikuti filter tabel aktif'
+          : `Seluruh data ${activeConfig.label} pada periode terpilih`
+      );
+      if (isCorporate && billingOnlyUnpaidCorp) {
+        scopeDescParts.push('Hanya status Belum Ada Tagihan');
+      }
+      const { filename, summary } = await exportJneBillingStatement({
+        records: billingExportSourceRecords,
+        sheetTab: activeSheetTab,
+        startDate: billingStartDate,
+        endDate: billingEndDate,
+        format: billingFormat,
+        documentNo: billingDocNo.trim(),
+        preparedBy: operatorName,
+        financeNote: billingFinanceNote.trim(),
+        filterSummary: scopeDescParts.join(' · '),
+      });
+      setIsBillingExportOpen(false);
+      onShowToast(
+        `Tagihan Finance (${summary.totalResi} resi · ${formatRupiahId(
+          isCorporate ? summary.grandTotal : summary.totalOngkir
+        )}) berhasil diunduh: ${filename}`,
+        'success'
+      );
+    } catch (err: any) {
+      onShowToast(err?.message || 'Gagal membuat dokumen tagihan JNE.', 'error');
+    } finally {
+      setIsExportingBilling(false);
+    }
+  };
 
   const activeAdvancedFilterCount = useMemo(() => {
     let cnt = 0;
@@ -1247,6 +1367,18 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                 <span className="hidden sm:inline">{isLoading ? 'Memuat...' : 'Sinkron'}</span>
               </button>
 
+              {/* Tombol Export Tagihan Finance (PDF / Excel dengan pilih periode) */}
+              <button
+                type="button"
+                onClick={() => openBillingExportModal('pdf')}
+                disabled={records.length === 0}
+                title="Export Tagihan JNE untuk Finance (PDF / Excel)"
+                className="inline-flex items-center justify-center gap-1.5 h-9 sm:h-8 px-2.5 sm:px-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-bold shadow-2xs disabled:opacity-50 cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <FileText className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0" />
+                <span className="hidden sm:inline">Export Tagihan</span>
+              </button>
+
               {/* Menu Utilitas `⋯` */}
               <div className="relative" ref={utilityMenuRef}>
                 <button
@@ -1266,8 +1398,21 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                   triggerRef={utilityMenuRef}
                   title="Utilitas Tagihan JNE"
                   subtitle="Ekspor, muat ulang & pengaturan Google Sheets"
-                  desktopWidth={236}
+                  desktopWidth={248}
                 >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUtilityMenuOpen(false);
+                      openBillingExportModal('pdf');
+                    }}
+                    disabled={records.length === 0}
+                    className="w-full px-3 py-2 text-left text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 disabled:opacity-40 cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                    <span>Export Tagihan Finance (PDF / Excel)</span>
+                  </button>
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
                   <button
                     type="button"
                     onClick={() => {
@@ -1278,7 +1423,7 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                         activeSheetTab
                       );
                       onShowToast(
-                        `Mengunduh ${filteredRecords.length} baris ke Excel (.xlsx)`,
+                        `Mengunduh ${filteredRecords.length} baris mentah ke Excel (.xlsx)`,
                         'success'
                       );
                     }}
@@ -1286,7 +1431,7 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                     className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 disabled:opacity-40 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Export Excel (.xlsx)</span>
+                    <span>Export Data Mentah Excel (.xlsx)</span>
                   </button>
                   <button
                     type="button"
@@ -1381,41 +1526,44 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
           </div>
         </div>
 
-        {/* 2 Primary JNE Account Tabs (`JNEmember` | `JNECorporated`) */}
-        <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 overflow-x-auto no-scrollbar">
-          {(['member', 'corporate'] as JneSheetTab[]).map((tabId) => {
-            const cfg = getJneTabConfig(tabId);
-            const active = activeSheetTab === tabId;
-            const countVal = active ? records.length : tabCounts[tabId];
-            return (
-              <button
-                key={tabId}
-                type="button"
-                onClick={() => handleSwitchSheetTab(tabId)}
-                className={`shrink-0 whitespace-nowrap inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
-                  active
-                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-amber-500 dark:text-black dark:border-amber-500 shadow-xs'
-                    : 'bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <span>{cfg.label}</span>
-                {countVal > 0 && (
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums ${
-                      active
-                        ? 'bg-white/20 text-white dark:bg-black/20 dark:text-black'
-                        : 'bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {countVal.toLocaleString('id-ID')}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-          <span className="hidden md:inline text-[11px] text-slate-400 dark:text-slate-500 pl-1">
+        {/* 2 Primary JNE Account Tabs (`JNEmember` | `JNECorporated`) — Unified Sliding Pill */}
+        <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2.5">
+          <MobileExpandingTabs<JneSheetTab>
+            ariaLabel="Tab Akun JNE"
+            activeId={activeSheetTab}
+            onChange={handleSwitchSheetTab}
+            expandOnMobile={false}
+            items={[
+              {
+                id: 'member',
+                label: 'JNEmember',
+                shortLabel: 'JNEmember',
+                icon: Receipt,
+                badge:
+                  (activeSheetTab === 'member' ? records.length : tabCounts.member) > 0
+                    ? (activeSheetTab === 'member' ? records.length : tabCounts.member).toLocaleString(
+                        'id-ID'
+                      )
+                    : undefined,
+              },
+              {
+                id: 'corporate',
+                label: 'JNECorporated',
+                shortLabel: 'JNECorporate',
+                icon: Building2,
+                badge:
+                  (activeSheetTab === 'corporate' ? records.length : tabCounts.corporate) > 0
+                    ? (activeSheetTab === 'corporate'
+                        ? records.length
+                        : tabCounts.corporate
+                      ).toLocaleString('id-ID')
+                    : undefined,
+              },
+            ]}
+          />
+          <span className="hidden md:inline text-[11px] text-slate-400 dark:text-slate-500">
             {isCorporate
-              ? 'Sheet JNECorporate · disertai alamat lengkap, asuransi & status tagihan'
+              ? 'Sheet JNECorporate · alamat lengkap, asuransi & status tagihan'
               : 'Sheet JNEmember · resi harian reguler Member JNE'}
           </span>
         </div>
@@ -3443,6 +3591,320 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                 className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
               >
                 Simpan &amp; Tes Koneksi
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL EXPORT TAGIHAN JNE UNTUK FINANCE (PDF & EXCEL DENGAN PILIH PERIODE) */}
+      {isBillingExportOpen && (
+        <div
+          className="fixed inset-0 z-[120] bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => {
+            if (!isExportingBilling) setIsBillingExportOpen(false);
+          }}
+        >
+          <div
+            className="w-full sm:max-w-xl max-h-[92vh] bg-white dark:bg-slate-900 rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
+                  Export Tagihan {activeConfig.label}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Format dokumen tagihan resmi lengkap dengan border, format Rupiah &amp; kolom persetujuan Finance
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isExportingBilling}
+                onClick={() => setIsBillingExportOpen(false)}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                aria-label="Tutup modal export tagihan"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
+              {/* 1. Pilih Format Output */}
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Format Dokumen
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBillingFormat('pdf')}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      billingFormat === 'pdf'
+                        ? 'border-slate-900 dark:border-white bg-slate-900/5 dark:bg-white/10 ring-1 ring-slate-900/20 dark:ring-white/25'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 hover:border-slate-300 dark:hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-900 dark:text-white">
+                        <FileText className="w-4 h-4 text-rose-600 shrink-0" />
+                        <span>PDF Tagihan (.pdf)</span>
+                      </span>
+                      {billingFormat === 'pdf' && (
+                        <CheckCircle2 className="w-4 h-4 text-slate-900 dark:text-white shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
+                      Siap cetak &amp; lampirkan ke Finance, kop dokumen, border tabel &amp; nomor halaman.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setBillingFormat('excel')}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      billingFormat === 'excel'
+                        ? 'border-slate-900 dark:border-white bg-slate-900/5 dark:bg-white/10 ring-1 ring-slate-900/20 dark:ring-white/25'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 hover:border-slate-300 dark:hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-900 dark:text-white">
+                        <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>Excel Tagihan (.xlsx)</span>
+                      </span>
+                      {billingFormat === 'excel' && (
+                        <CheckCircle2 className="w-4 h-4 text-slate-900 dark:text-white shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
+                      Full border sel, format Rupiah, rumus SUM aktif &amp; No. Resi anti hilang nol.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* 2. Pilih Periode Tanggal Tagihan */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5" />
+                    <span>Periode Tanggal Pengiriman</span>
+                  </label>
+                </div>
+
+                {/* Preset Periode */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {[
+                    { id: 'this_month' as const, label: 'Bulan Ini' },
+                    { id: 'last_month' as const, label: 'Bulan Lalu' },
+                    { id: '14d' as const, label: '14 Hari' },
+                    { id: '7d' as const, label: '7 Hari' },
+                    { id: 'all' as const, label: 'Semua Tanggal' },
+                  ].map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => applyBillingDatePreset(p.id)}
+                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200/80 dark:border-slate-700 cursor-pointer"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Date Range Inputs */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Dari Tanggal
+                    </label>
+                    <input
+                      type="date"
+                      value={billingStartDate}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setBillingStartDate(val);
+                        setBillingDocNo(buildDefaultBillingDocNo(activeSheetTab, val, billingEndDate));
+                      }}
+                      className="w-full h-10 px-3 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                      Sampai Tanggal
+                    </label>
+                    <input
+                      type="date"
+                      value={billingEndDate}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setBillingEndDate(val);
+                        setBillingDocNo(buildDefaultBillingDocNo(activeSheetTab, billingStartDate, val));
+                      }}
+                      className="w-full h-10 px-3 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Cakupan Data */}
+              <div className="space-y-2">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Cakupan Data
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBillingScope('all_period')}
+                    className={`px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer transition-colors ${
+                      billingScope === 'all_period'
+                        ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    Semua Resi di Periode
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBillingScope('filtered_table')}
+                    className={`px-3 py-2 rounded-xl border text-left text-xs font-bold cursor-pointer transition-colors ${
+                      billingScope === 'filtered_table'
+                        ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    Ikuti Filter Tabel Aktif
+                  </button>
+                </div>
+
+                {isCorporate && (
+                  <label className="flex items-center gap-2 pt-1 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={billingOnlyUnpaidCorp}
+                      onChange={(e) => setBillingOnlyUnpaidCorp(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>Hanya sertakan resi dengan status Belum Ada Tagihan</span>
+                  </label>
+                )}
+              </div>
+
+              {/* 4. Nomor Dokumen & Catatan Finance (Opsional) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    No. Dokumen Tagihan
+                  </label>
+                  <input
+                    type="text"
+                    value={billingDocNo}
+                    onChange={(e) => setBillingDocNo(e.target.value)}
+                    placeholder="TAG-JNEM-202612-01"
+                    className="w-full h-9 px-3 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Catatan Finance (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={billingFinanceNote}
+                    onChange={(e) => setBillingFinanceNote(e.target.value)}
+                    placeholder="Mis. Pengajuan reimbursement mingguan"
+                    className="w-full h-9 px-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              {/* 5. Live Ringkasan Tagihan yang Akan Diexport */}
+              {billingPreview && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    <span>RINGKASAN DOKUMEN TAGIHAN</span>
+                    <span className="font-mono text-slate-700 dark:text-slate-200">
+                      {billingPreview.effectiveStartDate
+                        ? `${formatIndonesianDateShort(
+                            billingPreview.effectiveStartDate
+                          )} s/d ${formatIndonesianDateShort(billingPreview.effectiveEndDate)}`
+                        : 'Belum ada data'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                    <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200/80 dark:border-slate-700/80 p-2.5">
+                      <div className="text-[10px] font-bold uppercase text-slate-400">Jumlah Resi</div>
+                      <div className="text-sm font-extrabold font-mono tabular-nums text-slate-900 dark:text-white mt-0.5">
+                        {billingPreview.totalResi.toLocaleString('id-ID')}
+                      </div>
+                    </div>
+                    <div className="bg-white dark:bg-slate-900 rounded-lg border border-slate-200/80 dark:border-slate-700/80 p-2.5">
+                      <div className="text-[10px] font-bold uppercase text-slate-400">Total Ongkir</div>
+                      <div className="text-sm font-extrabold font-mono tabular-nums text-slate-900 dark:text-white mt-0.5">
+                        {formatRupiahId(billingPreview.totalOngkir)}
+                      </div>
+                    </div>
+                    <div className="col-span-2 sm:col-span-1 bg-slate-900 dark:bg-white rounded-lg p-2.5 text-white dark:text-slate-950">
+                      <div className="text-[10px] font-bold uppercase opacity-75">
+                        {isCorporate ? 'Total + Asuransi' : 'Total Tagihan'}
+                      </div>
+                      <div className="text-sm font-extrabold font-mono tabular-nums mt-0.5">
+                        {formatRupiahId(
+                          isCorporate ? billingPreview.grandTotal : billingPreview.totalOngkir
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {billingPreview.totalResi === 0 ? (
+                    <div className="flex items-center gap-2 text-[11px] font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 rounded-lg px-2.5 py-2">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>Tidak ditemukan resi pada rentang tanggal tersebut. Ubah periode tanggal di atas.</span>
+                    </div>
+                  ) : billingPreview.emptyDeskripsiCount > 0 ? (
+                    <div className="flex items-center gap-2 text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-lg px-2.5 py-2">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        Perhatian: {billingPreview.emptyDeskripsiCount} dari {billingPreview.totalResi} resi di periode ini belum memiliki deskripsi pengiriman.
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={isExportingBilling}
+                onClick={() => setIsBillingExportOpen(false)}
+                className="h-10 px-4 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isExportingBilling || !billingPreview || billingPreview.totalResi === 0}
+                onClick={() => void handleRunBillingExport()}
+                className="h-10 px-4 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {isExportingBilling ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                <span>
+                  {isExportingBilling
+                    ? 'Menyiapkan Dokumen...'
+                    : billingFormat === 'pdf'
+                    ? 'Unduh PDF Tagihan'
+                    : 'Unduh Excel Tagihan'}
+                </span>
               </button>
             </div>
           </div>

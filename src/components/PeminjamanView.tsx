@@ -1,5 +1,6 @@
 import { getLocalUsers } from '../utils/localStore';
 import { NumberInput } from './common/NumberInput';
+import { MobileExpandingTabs } from './common/MobileExpandingTabs';
 import React, { useState, useEffect, useMemo, useDeferredValue, useRef } from 'react';
 import { showGlobalLoading, hideGlobalLoading } from '../utils/globalLoading';
 import {
@@ -2197,86 +2198,41 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
 
   return (
     <div id="peminjamanContainer" className="flex-1 p-2 sm:p-4 w-full max-w-full w-full space-y-3 sm:space-y-2">
-      {/* 3 Tabs Peminjaman Sementara - Standar Style Quality Control */}
-      <div className="bg-slate-100/90 dark:bg-[#09090b]/90 p-1 sm:p-1.5 rounded-xl sm:rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
-        <div className="grid grid-cols-3 sm:flex sm:items-center gap-1 sm:gap-1.5">
-          {/* Tab 1: Form Pengajuan */}
-          <button
-            type="button"
-            id="tab-peminjaman-form"
-            onClick={() => setActiveTab('form')}
-            className={`w-full flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 px-1 sm:px-3.5 py-2 sm:py-2.5 rounded-lg sm:rounded-xl font-bold text-center transition-all duration-200 cursor-pointer ${
-              activeTab === 'form'
-                ? 'bg-blue-600 text-white shadow-md shadow-blue-600/25 ring-1 ring-blue-500/50'
-                : 'bg-white/70 dark:bg-[#131d31]/70 text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-[#131d31] hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <FileText className="w-4 h-4 shrink-0" />
-            <span className="text-[11px] sm:text-xs md:text-sm leading-tight">
-              <span className="sm:hidden">Form</span>
-              <span className="hidden sm:inline">Form Pengajuan</span>
-            </span>
-          </button>
-
-          {/* Tab 2: Stok Live Channel */}
-          <button
-            type="button"
-            id="tab-peminjaman-stok"
-            onClick={() => setActiveTab('stok')}
-            className={`w-full flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 px-1 sm:px-3.5 py-2 sm:py-2.5 rounded-lg sm:rounded-xl font-bold text-center transition-all duration-200 cursor-pointer ${
-              activeTab === 'stok'
-                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/25 ring-1 ring-emerald-500/50'
-                : 'bg-white/70 dark:bg-[#131d31]/70 text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-[#131d31] hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Layers className="w-4 h-4 shrink-0" />
-            <div className="flex items-center justify-center gap-1 min-w-0">
-              <span className="text-[11px] sm:text-xs md:text-sm leading-tight">
-                <span className="sm:hidden">Stok</span>
-                <span className="hidden sm:inline">Stok Live</span>
-              </span>
-              <span
-                className={`px-1.5 py-0.2 text-[9px] sm:text-[10px] font-mono rounded-full font-bold transition-colors shrink-0 ${
-                  activeTab === 'stok'
-                    ? 'bg-white/25 text-white'
-                    : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/80 dark:text-emerald-300'
-                }`}
-              >
-                {totalStockPcs}
-              </span>
-            </div>
-          </button>
-
-          {/* Tab 3: Riwayat */}
-          <button
-            type="button"
-            id="tab-peminjaman-riwayat"
-            onClick={() => setActiveTab('riwayat')}
-            className={`w-full flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 px-1 sm:px-3.5 py-2 sm:py-2.5 rounded-lg sm:rounded-xl font-bold text-center transition-all duration-200 cursor-pointer ${
-              activeTab === 'riwayat'
-                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/25 ring-1 ring-indigo-500/50'
-                : 'bg-white/70 dark:bg-[#131d31]/70 text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-[#131d31] hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Clock className="w-4 h-4 shrink-0" />
-            <div className="flex items-center justify-center gap-1 min-w-0">
-              <span className="text-[11px] sm:text-xs md:text-sm leading-tight">
-                <span className="sm:hidden">Riwayat</span>
-                <span className="hidden sm:inline">Riwayat Peminjaman</span>
-              </span>
-              <span
-                className={`px-1.5 py-0.2 text-[9px] sm:text-[10px] font-mono rounded-full font-bold transition-colors shrink-0 ${
-                  activeTab === 'riwayat'
-                    ? 'bg-white/25 text-white'
-                    : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-300'
-                }`}
-              >
-                {records.length}
-              </span>
-            </div>
-          </button>
-        </div>
-      </div>
+      {/* 3 Tabs Peminjaman Sementara — Unified Sliding Pill */}
+      <MobileExpandingTabs<'form' | 'stok' | 'riwayat'>
+        ariaLabel="Tab Peminjaman Sementara"
+        activeId={activeTab}
+        onChange={setActiveTab}
+        expandOnMobile={false}
+        items={[
+          {
+            id: 'form',
+            label: 'Form Pengajuan',
+            shortLabel: 'Form',
+            desktopLabel: 'Form Pengajuan',
+            icon: FileText,
+            buttonId: 'tab-peminjaman-form',
+          },
+          {
+            id: 'stok',
+            label: 'Stok Live',
+            shortLabel: 'Stok',
+            desktopLabel: 'Stok Live',
+            icon: Layers,
+            badge: totalStockPcs,
+            buttonId: 'tab-peminjaman-stok',
+          },
+          {
+            id: 'riwayat',
+            label: 'Riwayat Peminjaman',
+            shortLabel: 'Riwayat',
+            desktopLabel: 'Riwayat Peminjaman',
+            icon: Clock,
+            badge: records.length,
+            buttonId: 'tab-peminjaman-riwayat',
+          },
+        ]}
+      />
 
       {/* Main 2-Panel Split Container for Desktop & Responsive Mobile */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 sm:gap-5 items-start">

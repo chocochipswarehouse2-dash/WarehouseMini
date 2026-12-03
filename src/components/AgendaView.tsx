@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { NumberInput } from './common/NumberInput';
 import { ResponsiveMenuPopover } from './common/ResponsiveMenuPopover';
+import { MobileExpandingTabs, ExpandingTabItem } from './common/MobileExpandingTabs';
 import { 
   Calendar, Briefcase, Plus, X, UploadCloud, FileText, Image as ImageIcon, 
   CheckCircle2, ChevronLeft, ChevronRight, Clock, MapPin, User, Tag, 
@@ -1831,80 +1832,56 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ session, onShowToast, in
           </div>
         </div>
 
-        {/* Row 2: Segmented Tabs (Kalender, Task, Project, Catatan — Terpisah) */}
-        <div className="flex items-center overflow-x-auto no-scrollbar bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200/60 dark:border-slate-700/60 gap-1">
-          {canViewCalendar && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('calendar')}
-              className={`flex-1 min-w-[92px] flex items-center justify-center gap-1.5 sm:gap-2 py-2 px-2 sm:px-4 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                activeTab === 'calendar'
-                  ? 'bg-white dark:bg-[#101726] text-indigo-600 dark:text-indigo-400 shadow-xs font-black'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <Calendar className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>Kalender</span>
-              <span className="text-[10px] font-mono tabular-nums bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 rounded-full font-bold shrink-0">
-                {filteredEvents.length}
-              </span>
-            </button>
-          )}
-
-          {canViewTasks && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('tasks')}
-              className={`flex-1 min-w-[84px] flex items-center justify-center gap-1.5 sm:gap-2 py-2 px-2 sm:px-4 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                activeTab === 'tasks'
-                  ? 'bg-white dark:bg-[#101726] text-indigo-600 dark:text-indigo-400 shadow-xs font-black'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <CheckSquare className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>Task</span>
-              <span className="text-[10px] font-mono tabular-nums bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 rounded-full font-bold shrink-0">
-                {delegatedTasks.filter((t) => t.status !== 'completed').length}
-              </span>
-            </button>
-          )}
-
-          {canViewProject && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('project')}
-              className={`flex-1 min-w-[92px] flex items-center justify-center gap-1.5 sm:gap-2 py-2 px-2 sm:px-4 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                activeTab === 'project'
-                  ? 'bg-white dark:bg-[#101726] text-indigo-600 dark:text-indigo-400 shadow-xs font-black'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <Briefcase className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>Project</span>
-              <span className="text-[10px] font-mono tabular-nums bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 rounded-full font-bold shrink-0">
-                {filteredProjects.length}
-              </span>
-            </button>
-          )}
-
-          {canViewNotes && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('notes')}
-              className={`flex-1 min-w-[92px] flex items-center justify-center gap-1.5 sm:gap-2 py-2 px-2 sm:px-4 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                activeTab === 'notes'
-                  ? 'bg-white dark:bg-[#101726] text-indigo-600 dark:text-indigo-400 shadow-xs font-black'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <StickyNote className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>Catatan</span>
-              <span className="text-[10px] font-mono tabular-nums bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 rounded-full font-bold shrink-0">
-                {filteredNotes.length}
-              </span>
-            </button>
-          )}
-        </div>
+        {/* Row 2: Unified Tab Switcher (Kalender, Task, Project, Catatan) */}
+        <MobileExpandingTabs<'calendar' | 'tasks' | 'project' | 'notes'>
+          ariaLabel="Tab Agenda & Project"
+          activeId={activeTab}
+          onChange={setActiveTab}
+          expandOnMobile
+          fullWidth
+          items={[
+            ...(canViewCalendar
+              ? [
+                  {
+                    id: 'calendar' as const,
+                    label: 'Kalender',
+                    icon: Calendar,
+                    badge: filteredEvents.length,
+                  },
+                ]
+              : []),
+            ...(canViewTasks
+              ? [
+                  {
+                    id: 'tasks' as const,
+                    label: 'Task',
+                    icon: CheckSquare,
+                    badge: delegatedTasks.filter((t) => t.status !== 'completed').length,
+                  },
+                ]
+              : []),
+            ...(canViewProject
+              ? [
+                  {
+                    id: 'project' as const,
+                    label: 'Project',
+                    icon: Briefcase,
+                    badge: filteredProjects.length,
+                  },
+                ]
+              : []),
+            ...(canViewNotes
+              ? [
+                  {
+                    id: 'notes' as const,
+                    label: 'Catatan',
+                    icon: StickyNote,
+                    badge: filteredNotes.length,
+                  },
+                ]
+              : []),
+          ] as ExpandingTabItem<'calendar' | 'tasks' | 'project' | 'notes'>[]}
+        />
 
         {loadError && (
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 text-xs text-amber-800 dark:text-amber-300">

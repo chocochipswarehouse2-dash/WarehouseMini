@@ -4009,7 +4009,7 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
 
           {/* STICKY FLOATING SAVE BAR AT BOTTOM OF SCREEN WHEN DRAFTS EXIST (Hanya Mode Jadwal Shift) */}
           {userIsAdmin && rosterMode === 'jadwal' && Object.keys(matrixDrafts).length > 0 && (
-            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[94%] max-w-2xl bg-slate-900/95 dark:bg-slate-950/95 text-white px-4 py-3 rounded-2xl shadow-2xl border border-emerald-500/50 flex flex-wrap items-center justify-between gap-3 backdrop-blur-md">
+            <div className="fixed bottom-[calc(76px+env(safe-area-inset-bottom))] lg:bottom-4 left-1/2 -translate-x-1/2 z-[45] w-[94%] max-w-2xl bg-slate-900/95 dark:bg-slate-950/95 text-white px-4 py-3 rounded-2xl shadow-2xl border border-emerald-500/50 flex flex-wrap items-center justify-between gap-3 backdrop-blur-sm">
               <div className="flex items-center gap-2.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping shrink-0" />
                 <div className="text-xs">

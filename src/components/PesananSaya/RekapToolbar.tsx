@@ -22,6 +22,7 @@ import {
   CheckSquare,
   Square,
   SlidersHorizontal,
+  Layers,
 } from 'lucide-react';
 import { ManualCourierGroup } from '../../types';
 import { MANUAL_COURIER_GROUP_LABELS, MANUAL_COURIER_GROUP_ORDER } from '../../services/gasManualShipment';
@@ -244,6 +245,7 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
   onOpenReprintChecklistModal,
   onOpenReprintPickingSjModal,
   onQuickPrintMassLabel,
+  onQuickPrintMassPicking,
   onQuickSendPickingWaGroup,
   selectedCount,
   selectedAlterCount,
@@ -251,6 +253,7 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
   onToggleSelectAllFiltered,
   onUnselectAll,
   onBatchPrintSjStruk,
+  onBatchPrintPicking,
   onBatchSendPickingWaGroup,
   onBatchPrintLabel,
   onBatchPrintAlterSpk,
@@ -305,8 +308,8 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
           </div>
           <div className="hidden sm:flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
             <span>
-              Alur proses seragam Marketplace: Kunci <b>#Urut Harian</b> · <b>Lembar Ceklis Admin A4</b> ·{' '}
-              <b>Tugas Picking &amp; SJ Picking QR #OUT</b>
+              Alur Manual/Alter: <b>Cetak Picking A4</b> (auto-kirim Tugas Picking App, anti-duplikat) +{' '}
+              <b>Label A6</b> ➔ otomatis ke <b>Diproses</b> dengan penanda <b>Batch &amp; #Urut Harian</b>
             </span>
           </div>
         </div>
@@ -1200,27 +1203,35 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
 
                   {stageTab === 'baru' ? (
                     <>
-                      {selectedCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={onBatchPrintLabel}
-                          className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1 cursor-pointer"
-                        >
-                          <Printer className="w-3.5 h-3.5 text-slate-400" />
-                          <span>Label A6 ({selectedCount})</span>
-                        </button>
-                      )}
-
                       <button
                         type="button"
                         onClick={onOpenProcessBatchModal}
+                        className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1 cursor-pointer"
+                        title="Buka modal Proses Batch & Lembar Ceklis Admin A4"
+                      >
+                        <Layers className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Ceklis / Batch</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={selectedCount > 0 ? onBatchPrintLabel : onQuickPrintMassLabel}
+                        className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1 cursor-pointer"
+                        title="Cetak Label Pengiriman A6 (tetap menandai Batch)"
+                      >
+                        <Printer className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Label A6 ({selectedCount > 0 ? selectedCount : filteredOrdersCount})</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={selectedCount > 0 ? onBatchPrintPicking : onQuickPrintMassPicking}
                         className="py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                        title="Cetak Picking List A4 & otomatis kirim Tugas Picking di App (anti kirim 2x)"
                       >
                         <Printer className="w-3.5 h-3.5" />
                         <span>
-                          {selectedCount > 0
-                            ? `Cetak Ceklis & Kirim Picking (${selectedCount})`
-                            : `Proses Batch, Ceklis & Kirim Picking (${filteredOrdersCount})`}
+                          Cetak Picking A4 ({selectedCount > 0 ? selectedCount : filteredOrdersCount})
                         </span>
                       </button>
                     </>
@@ -1257,14 +1268,26 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
                       )}
 
                       {selectedCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={onBatchPrintLabel}
-                          className="py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          <span>Cetak Label A6 ({selectedCount})</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={onBatchPrintPicking}
+                            className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1 cursor-pointer"
+                            title="Cetak Picking A4 pesanan terpilih (aman dari duplikat Tugas Picking)"
+                          >
+                            <Printer className="w-3.5 h-3.5 text-slate-400" />
+                            <span>Picking A4 ({selectedCount})</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={onBatchPrintLabel}
+                            className="py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>Cetak Label A6 ({selectedCount})</span>
+                          </button>
+                        </>
                       )}
                     </>
                   )}

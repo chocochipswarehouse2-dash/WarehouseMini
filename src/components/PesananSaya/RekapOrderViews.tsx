@@ -181,7 +181,6 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   onKirimKeGudang,
   onReceiveAllStoreItems,
   onSendStoreReminder,
-  onProcessSingleOrderBatch,
   onPrintLabel,
   onPrintPicking,
   onPrintSjStruk,
@@ -241,7 +240,6 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
     const isSendingReminder = sendingReminderOrderKey === orderKey;
     const hasPendingStore = Boolean(hasPendingStoreFulfillment?.(order));
     const sentToWh = isOrderSentToWarehouse(order);
-    const hasBatchOrPicking = Boolean(order.batch_id || order.daily_seq_no || order.is_picking_printed);
 
     if (order.status !== 'batal') {
       // STRICT ROLE: "Kirim ke Gudang" HANYA untuk Store (bukan Admin)
@@ -281,14 +279,13 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
         }
       }
       if (!isStoreUser) {
-        if (!hasBatchOrPicking) {
+        if (!order.is_picking_printed) {
           return {
-            label: 'Proses Batch',
-            shortLabel: 'Proses Batch',
-            icon: <FileText className="w-3.5 h-3.5 shrink-0" />,
+            label: 'Cetak Picking A4',
+            shortLabel: 'Picking A4',
+            icon: <Printer className="w-3.5 h-3.5 shrink-0" />,
             variant: 'primary',
-            onClick: () =>
-              onProcessSingleOrderBatch ? onProcessSingleOrderBatch(order) : onPrintPicking(order),
+            onClick: () => onPrintPicking(order),
           };
         }
         if (!order.is_label_printed) {

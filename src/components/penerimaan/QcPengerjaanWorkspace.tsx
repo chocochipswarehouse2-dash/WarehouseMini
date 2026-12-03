@@ -1560,8 +1560,8 @@ export const QcPengerjaanWorkspace: React.FC<QcPengerjaanWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Mobile Sticky Bottom Action Bar */}
-      <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-3 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(0,0,0,0.06)]">
+      {/* Mobile Sticky Bottom Action Bar (Safely Above Floating Bottom Dock) */}
+      <div className="sm:hidden fixed bottom-[calc(72px+env(safe-area-inset-bottom))] left-2.5 right-2.5 z-[42] bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm rounded-2xl border border-slate-200 dark:border-slate-700 px-3 py-2 shadow-lg">
         <div className="flex items-center gap-2">
           <button
             type="button"

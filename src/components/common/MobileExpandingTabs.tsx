@@ -25,26 +25,24 @@ interface MobileExpandingTabsProps<T extends string = string> {
   activeId: T;
   onChange: (id: T) => void;
   ariaLabel?: string;
-  /** 'pill' = high-contrast sliding pill (dark in light mode, pearl in dark mode); 'lens' = frosted 3D liquid glass lens. */
+  /** 'pill' = high-contrast sliding pill (dark in light mode, pearl in dark mode); 'lens' = light elevated lens. */
   variant?: 'pill' | 'lens';
   /** Expand only active tab label on mobile (< 640px), always full labels on desktop (>= 640px). */
   expandOnMobile?: boolean;
-  /** Allow grabbing the active pill/lens and dragging smoothly across tabs. */
+  /** Allow grabbing the active pill and dragging smoothly across tabs. */
   draggable?: boolean;
-  /** Stretch tabs evenly across container width (best for 3-4 tabs). */
+  /** Stretch tabs evenly across container width (best for 2-4 tabs). */
   fullWidth?: boolean;
   containerClassName?: string;
   trackClassName?: string;
 }
 
 /**
- * Liquid Glass Sliding-Pill & Mobile Expanding Tab Bar.
- * - Frosted glass capsule track with crisp specular rim.
- * - GPU-accelerated sliding pill / 3D frosted liquid lens with live text colour switching.
- * - Interactive drag-to-scrub: grab the active pill & slide across icons to switch tabs smoothly.
- * - Tactile landing micro-nudge & subtle 3D glass flip + icon spring settle.
- * - Mobile (< 640px): compact icons for inactive tabs, smoothly expanding label for active tab.
- * - Desktop (>= 640px): full web labels with silky sliding pill behind active tab.
+ * Unified Frosted Capsule Sliding-Pill & Mobile Expanding Tab Bar (v2.52.0).
+ * - Standardized tab design across all WMS modules.
+ * - Compositor-only sliding pill (180ms cubic-bezier), zero forced reflows, zero 3D flip jank.
+ * - Mobile (< 640px): crisp 11px-11.5px typography with truncation safety & non-clipping badges.
+ * - Desktop (>= 640px): full labels with crisp sliding pill behind active tab.
  */
 export function MobileExpandingTabs<T extends string = string>({
   items,
@@ -58,8 +56,6 @@ export function MobileExpandingTabs<T extends string = string>({
   containerClassName = '',
   trackClassName = '',
 }: MobileExpandingTabsProps<T>) {
-  const outerRef = useRef<HTMLDivElement | null>(null);
-  const flipRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
   const btnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -70,28 +66,19 @@ export function MobileExpandingTabs<T extends string = string>({
     ready: false,
   });
 
-  // Direction & tactile micro-animation trigger
-  const prevIndexRef = useRef<number>(items.findIndex((i) => i.id === activeId));
-  const [motionTick, setMotionTick] = useState<{ dir: 'left' | 'right' | null; key: number }>({
-    dir: null,
-    key: 0,
-  });
-
-  // Drag-to-scrub liquid lens state
+  // Drag-to-scrub state
   const dragStateRef = useRef<{
     pointerId: number | null;
     startX: number;
     startPillLeft: number;
     pillWidth: number;
     hasMoved: boolean;
-    startedOnActive: boolean;
   }>({
     pointerId: null,
     startX: 0,
     startPillLeft: 0,
     pillWidth: 0,
     hasMoved: false,
-    startedOnActive: false,
   });
   const [isDragging, setIsDragging] = useState(false);
   const [dragLeft, setDragLeft] = useState<number | null>(null);
@@ -115,74 +102,33 @@ export function MobileExpandingTabs<T extends string = string>({
     });
   }, [activeId]);
 
-  // Measure immediately on activeId/items change + during mobile expand transition
+  // Measure immediately on activeId/items change (no heavy layout loops)
   useLayoutEffect(() => {
     measureActivePill();
-    let raf1 = 0;
-    let raf2 = 0;
-    raf1 = requestAnimationFrame(() => {
-      measureActivePill();
-      raf2 = requestAnimationFrame(measureActivePill);
-    });
-    const t1 = window.setTimeout(measureActivePill, 140);
-    const t2 = window.setTimeout(measureActivePill, 320);
+    const raf = requestAnimationFrame(measureActivePill);
+    const t1 = window.setTimeout(measureActivePill, 180);
     return () => {
-      cancelAnimationFrame(raf1);
-      cancelAnimationFrame(raf2);
+      cancelAnimationFrame(raf);
       window.clearTimeout(t1);
-      window.clearTimeout(t2);
     };
   }, [measureActivePill, items.length]);
 
-  // ResizeObserver keeps the sliding pill pixel-locked as mobile labels expand or window resizes
+  // Observe container resize only (avoids per-frame layout thrash)
   useEffect(() => {
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => {
-      measureActivePill();
-    });
-    if (innerRef.current) ro.observe(innerRef.current);
-    items.forEach((tab) => {
-      const el = btnRefs.current[tab.id];
-      if (el) ro.observe(el);
-    });
+    if (typeof ResizeObserver === 'undefined' || !innerRef.current) return;
+    const ro = new ResizeObserver(() => measureActivePill());
+    ro.observe(innerRef.current);
     return () => ro.disconnect();
-  }, [items, measureActivePill]);
+  }, [measureActivePill]);
 
-  // Trigger subtle directional bar nudge + 3D lens flip cleanly without remounting DOM
-  useEffect(() => {
-    const nextIdx = items.findIndex((i) => i.id === activeId);
-    const prevIdx = prevIndexRef.current;
-    if (prevIdx !== -1 && nextIdx !== -1 && nextIdx !== prevIdx) {
-      const dir: 'left' | 'right' = nextIdx > prevIdx ? 'right' : 'left';
-      setMotionTick((prev) => ({ dir, key: prev.key + 1 }));
-
-      const outerEl = outerRef.current;
-      if (outerEl) {
-        outerEl.classList.remove('wms-animate-nudge-right', 'wms-animate-nudge-left');
-        void outerEl.offsetWidth;
-        outerEl.classList.add(dir === 'right' ? 'wms-animate-nudge-right' : 'wms-animate-nudge-left');
-      }
-      const flipEl = flipRef.current;
-      if (flipEl) {
-        flipEl.classList.remove('wms-animate-lens-flip-right', 'wms-animate-lens-flip-left');
-        void flipEl.offsetWidth;
-        flipEl.classList.add(
-          dir === 'right' ? 'wms-animate-lens-flip-right' : 'wms-animate-lens-flip-left'
-        );
-      }
-    }
-    prevIndexRef.current = nextIdx;
-  }, [activeId, items]);
-
-  // Auto-center active tab smoothly on narrow mobile viewports
+  // Auto-center active tab smoothly on narrow mobile viewports when horizontally scrollable
   useEffect(() => {
     const btn = btnRefs.current[activeId];
-    if (!btn || typeof window === 'undefined' || window.innerWidth >= 640) return;
-    try {
-      btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-    } catch {
-      // ignore older browsers
-    }
+    const scrollEl = scrollRef.current;
+    if (!btn || !scrollEl || typeof window === 'undefined' || window.innerWidth >= 640) return;
+    if (scrollEl.scrollWidth <= scrollEl.clientWidth + 4) return;
+    const targetScrollLeft = btn.offsetLeft - (scrollEl.clientWidth - btn.offsetWidth) / 2;
+    scrollEl.scrollTo({ left: Math.max(0, targetScrollLeft), behavior: 'smooth' });
   }, [activeId]);
 
   const findTabIdAtX = useCallback(
@@ -218,7 +164,6 @@ export function MobileExpandingTabs<T extends string = string>({
       pointerLocalX >= activeBtn.offsetLeft - 4 &&
       pointerLocalX <= activeBtn.offsetLeft + activeBtn.offsetWidth + 4;
 
-    // On horizontally scrollable strips, require grabbing the active pill so normal swipe-scroll stays smooth.
     if (isScrollable && !startedOnActive) return;
 
     dragStateRef.current = {
@@ -227,7 +172,6 @@ export function MobileExpandingTabs<T extends string = string>({
       startPillLeft: activeBtn.offsetLeft,
       pillWidth: activeBtn.offsetWidth,
       hasMoved: false,
-      startedOnActive,
     };
   };
 
@@ -239,13 +183,13 @@ export function MobileExpandingTabs<T extends string = string>({
 
     const deltaX = e.clientX - st.startX;
     if (!st.hasMoved) {
-      if (Math.abs(deltaX) < 7) return;
+      if (Math.abs(deltaX) < 8) return;
       st.hasMoved = true;
       setIsDragging(true);
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
-        // ignore if unsupported
+        // ignore
       }
     }
 
@@ -286,7 +230,7 @@ export function MobileExpandingTabs<T extends string = string>({
 
   const customPillBg = activeItem?.activePillClassName || activeItem?.activeClassName || '';
   const pillSurfaceClass = customPillBg
-    ? `${customPillBg} border border-white/25 shadow-[0_6px_18px_-4px_rgba(15,23,42,0.38),inset_0_1px_0.5px_rgba(255,255,255,0.32)]`
+    ? `${customPillBg} border border-white/20 shadow-xs`
     : variant === 'lens'
     ? 'wms-liquid-glass-lens'
     : 'wms-liquid-glass-pill';
@@ -295,13 +239,10 @@ export function MobileExpandingTabs<T extends string = string>({
   const currentWidth = isDragging ? dragStateRef.current.pillWidth || pillRect.width : pillRect.width;
 
   return (
-    <div
-      ref={outerRef}
-      className={`${fullWidth ? 'w-full' : 'max-w-full'} ${containerClassName}`}
-    >
+    <div className={`${fullWidth ? 'w-full' : 'max-w-full'} ${containerClassName}`}>
       <div
         ref={scrollRef}
-        className={`wms-liquid-glass-track rounded-full p-1 overflow-x-auto no-scrollbar scroll-smooth ${
+        className={`wms-liquid-glass-track rounded-full p-1 overflow-x-auto no-scrollbar ${
           fullWidth ? 'w-full' : 'inline-flex max-w-full'
         } ${trackClassName}`}
       >
@@ -317,21 +258,20 @@ export function MobileExpandingTabs<T extends string = string>({
             fullWidth ? 'w-full' : 'w-max'
           } ${isDragging ? 'cursor-grabbing touch-none' : ''}`}
         >
-          {/* GPU Sliding Pill / 3D Liquid Glass Lens */}
+          {/* Compositor-Only Sliding Pill */}
           {pillRect.ready && currentWidth > 0 && (
             <div
               aria-hidden="true"
               style={{
                 width: `${currentWidth}px`,
-                transform: `translate3d(${currentLeft}px, 0, 0)${isDragging ? ' scale(1.045)' : ''}`,
+                transform: `translate3d(${currentLeft}px, 0, 0)${isDragging ? ' scale(1.02)' : ''}`,
                 transition: isDragging
-                  ? 'transform 45ms linear, width 180ms ease-out'
-                  : 'transform 340ms cubic-bezier(0.26, 1.12, 0.36, 1), width 300ms cubic-bezier(0.22, 1, 0.36, 1), background-color 220ms ease',
+                  ? 'transform 32ms linear'
+                  : 'transform 180ms cubic-bezier(0.2, 0.9, 0.3, 1), width 180ms cubic-bezier(0.2, 0.9, 0.3, 1)',
               }}
               className="pointer-events-none absolute top-0 bottom-0 left-0 z-0 will-change-transform"
             >
               <div
-                ref={flipRef}
                 data-dragging={isDragging ? 'true' : 'false'}
                 className={`w-full h-full rounded-full ${pillSurfaceClass}`}
               />
@@ -360,6 +300,8 @@ export function MobileExpandingTabs<T extends string = string>({
               tab.inactiveClassName ||
               'text-slate-600 dark:text-slate-300/85 hover:text-slate-950 dark:hover:text-white';
 
+            const showMobileLabel = !expandOnMobile || isActive;
+
             return (
               <button
                 key={tab.id}
@@ -376,77 +318,73 @@ export function MobileExpandingTabs<T extends string = string>({
                   if (isDragging) return;
                   if (tab.id !== activeId) onChange(tab.id);
                 }}
-                className={`relative z-10 flex items-center justify-center min-h-[38px] sm:min-h-[36px] min-w-[44px] sm:min-w-0 rounded-full font-bold text-xs sm:text-[13px] whitespace-nowrap shrink-0 cursor-pointer transition-[color,padding,transform] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:scale-[0.96] ${
-                  fullWidth ? 'flex-1' : ''
+                className={`relative z-10 flex items-center justify-center min-h-[36px] sm:min-h-[36px] rounded-full font-bold text-[11px] sm:text-[12.5px] leading-none whitespace-nowrap cursor-pointer transition-colors duration-150 active:scale-[0.97] ${
+                  fullWidth
+                    ? showMobileLabel
+                      ? 'flex-[1.5] sm:flex-1 min-w-0'
+                      : 'flex-1 min-w-[40px] sm:min-w-0'
+                    : 'shrink-0 min-w-[40px] sm:min-w-0'
                 } ${
                   isHighlighted
-                    ? `px-3.5 sm:px-4 py-1.5 ${activeTextClass}`
-                    : `${expandOnMobile ? 'px-2.5 sm:px-3.5' : 'px-3 sm:px-3.5'} py-1.5 ${inactiveTextClass}`
+                    ? `px-2.5 sm:px-3.5 py-1.5 ${activeTextClass}`
+                    : `${expandOnMobile ? 'px-2 sm:px-3' : 'px-2.5 sm:px-3'} py-1.5 ${inactiveTextClass}`
                 }`}
               >
                 <span className="relative flex items-center justify-center shrink-0">
-                  <Icon
-                    key={isActive ? `ic-${motionTick.key}` : 'ic-idle'}
-                    className={`w-4 h-4 shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
-                      isActive ? 'wms-animate-icon-land' : isHighlighted ? 'scale-[1.06]' : 'scale-100'
-                    }`}
-                  />
-                  {expandOnMobile && hasBadge && !isActive && (
-                    <span className="sm:hidden absolute -top-1.5 -right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-black font-mono tabular-nums flex items-center justify-center ring-2 ring-white/90 dark:ring-[#242830]">
+                  <Icon className="w-[15px] h-[15px] sm:w-4 sm:h-4 shrink-0" />
+                  {/* Compact inline indicator for collapsed mobile tabs — positioned safely inside button bounds so overflow-x-auto never clips */}
+                  {expandOnMobile && !isActive && hasBadge && (
+                    <span className="sm:hidden ml-1 px-1 py-0.5 min-w-[15px] rounded-full bg-rose-500 text-white text-[9px] leading-none font-bold font-mono tabular-nums">
                       {tab.badge}
                     </span>
                   )}
-                  {expandOnMobile && !hasBadge && tab.badgeDot && !isActive && (
-                    <span className="sm:hidden absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white/90 dark:ring-[#242830]" />
+                  {expandOnMobile && !isActive && !hasBadge && tab.badgeDot && (
+                    <span className="sm:hidden ml-1 w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
                   )}
                 </span>
 
-                {/* Expanding label on mobile (< 640px), always visible on desktop (>= 640px) */}
+                {/* Label: always visible on desktop (>= 640px); on mobile shown when active or !expandOnMobile */}
                 <span
-                  className={`grid transition-[grid-template-columns,opacity,margin] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none sm:grid-cols-[1fr] sm:opacity-100 sm:ml-2 ${
-                    !expandOnMobile || isActive
-                      ? 'grid-cols-[1fr] opacity-100 ml-1.5'
-                      : 'grid-cols-[0fr] opacity-0 ml-0'
-                  }`}
+                  className={`${
+                    showMobileLabel ? 'inline-flex ml-1.5' : 'hidden sm:inline-flex sm:ml-1.5'
+                  } items-center gap-1 min-w-0`}
                 >
-                  <span className="overflow-hidden flex items-center gap-1.5">
-                    <span className="sm:hidden">{mobileLabel}</span>
-                    {xlLabel ? (
-                      <>
-                        <span className="hidden sm:inline xl:hidden">{desktopLabel}</span>
-                        <span className="hidden xl:inline">{xlLabel}</span>
-                      </>
-                    ) : (
-                      <span className="hidden sm:inline">{desktopLabel}</span>
-                    )}
-                    {hasBadge && (
-                      <span
-                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-black font-mono tabular-nums transition-colors duration-200 ${
-                          isHighlighted
-                            ? variant === 'lens' && !customPillBg
-                              ? 'bg-slate-900/12 text-slate-900 dark:bg-white/20 dark:text-white'
-                              : 'bg-white/22 text-current dark:bg-slate-950/15'
-                            : 'bg-slate-900/10 text-slate-700 dark:bg-white/12 dark:text-slate-200'
-                        }`}
-                      >
-                        {tab.badge}
-                      </span>
-                    )}
-                    {!hasBadge && tab.badgeDot && (
-                      <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-                    )}
-                    {tab.isComingSoon && (
-                      <span
-                        className={`text-[9px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
-                          isHighlighted
-                            ? 'bg-white/25 text-current'
-                            : 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
-                        }`}
-                      >
-                        Soon
-                      </span>
-                    )}
-                  </span>
+                  <span className="sm:hidden truncate max-w-[126px]">{mobileLabel}</span>
+                  {xlLabel ? (
+                    <>
+                      <span className="hidden sm:inline xl:hidden">{desktopLabel}</span>
+                      <span className="hidden xl:inline">{xlLabel}</span>
+                    </>
+                  ) : (
+                    <span className="hidden sm:inline">{desktopLabel}</span>
+                  )}
+                  {hasBadge && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[9.5px] leading-none font-bold font-mono tabular-nums shrink-0 ${
+                        isHighlighted
+                          ? variant === 'lens' && !customPillBg
+                            ? 'bg-slate-900/10 text-slate-900 dark:bg-white/20 dark:text-white'
+                            : 'bg-white/22 text-current dark:bg-slate-950/15'
+                          : 'bg-slate-900/10 text-slate-700 dark:bg-white/12 dark:text-slate-200'
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                  {!hasBadge && tab.badgeDot && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                  )}
+                  {tab.isComingSoon && (
+                    <span
+                      className={`text-[9px] leading-none px-1.5 py-0.5 rounded-full font-mono font-bold shrink-0 ${
+                        isHighlighted
+                          ? 'bg-white/25 text-current'
+                          : 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
+                      }`}
+                    >
+                      Soon
+                    </span>
+                  )}
                 </span>
               </button>
             );

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
 import { NumberInput } from './common/NumberInput';
+import { MobileExpandingTabs } from './common/MobileExpandingTabs';
 import {
   Wrench,
   Scissors,
@@ -2221,73 +2222,54 @@ export const PerbaikanView: React.FC<PerbaikanViewProps> = React.memo(({
         </div>
       </div>
 
-      {/* 3. Tab Bar Navigation */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-200 dark:border-slate-800 scrollbar-none">
-        <button
-          type="button"
-          onClick={() => setActiveTab('reject')}
-          className={`px-2 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer ${
-            activeTab === 'reject'
-              ? 'bg-primary-600 text-white shadow-md shadow-primary-600/25'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          <AlertTriangle className="w-4 h-4" />
-          <span>1. Antrean Reject ({stats.totalReject})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('cuci')}
-          className={`px-2 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer ${
-            activeTab === 'cuci'
-              ? 'bg-blue-600 text-white shadow-md shadow-blue-600/25'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          <Sparkles className="w-4 h-4" />
-          <span>2. Pengerjaan Cuci [CC] ({stats.totalCuci})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('permak')}
-          className={`px-2 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer ${
-            activeTab === 'permak'
-              ? 'bg-amber-600 text-white shadow-md shadow-amber-600/25'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          <Scissors className="w-4 h-4" />
-          <span>3. Pengerjaan Permak [PMK] ({stats.totalPermak})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('defect')}
-          className={`px-2 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer ${
-            activeTab === 'defect'
-              ? 'bg-purple-600 text-white shadow-md shadow-purple-600/25'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          <Tag className="w-4 h-4" />
-          <span>4. Ruang Defect [DF] ({stats.totalDefect})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('input')}
-          className={`px-2 py-2.5 rounded-xl text-xs font-extrabold flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer ml-auto ${
-            activeTab === 'input'
-              ? 'bg-primary-500 text-white shadow-md shadow-primary-500/25'
-              : 'text-primary-500 bg-primary-500/10 hover:bg-primary-500/20'
-          }`}
-        >
-          <Plus className="w-4 h-4" />
-          <span>+ Pendataan & Sortir Reject</span>
-        </button>
-      </div>
+      {/* 3. Tab Bar Navigation — Unified MobileExpandingTabs */}
+      <MobileExpandingTabs<'reject' | 'cuci' | 'permak' | 'defect' | 'input'>
+        ariaLabel="Tab Perbaikan & Sortir Reject"
+        activeId={activeTab}
+        onChange={setActiveTab}
+        expandOnMobile
+        items={[
+          {
+            id: 'reject',
+            label: 'Antrean Reject',
+            shortLabel: 'Reject',
+            desktopLabel: '1. Antrean Reject',
+            icon: AlertTriangle,
+            badge: stats.totalReject,
+          },
+          {
+            id: 'cuci',
+            label: 'Pengerjaan Cuci',
+            shortLabel: 'Cuci [CC]',
+            desktopLabel: '2. Cuci [CC]',
+            icon: Sparkles,
+            badge: stats.totalCuci,
+          },
+          {
+            id: 'permak',
+            label: 'Pengerjaan Permak',
+            shortLabel: 'Permak [PMK]',
+            desktopLabel: '3. Permak [PMK]',
+            icon: Scissors,
+            badge: stats.totalPermak,
+          },
+          {
+            id: 'defect',
+            label: 'Ruang Defect',
+            shortLabel: 'Defect [DF]',
+            desktopLabel: '4. Defect [DF]',
+            icon: Tag,
+            badge: stats.totalDefect,
+          },
+          {
+            id: 'input',
+            label: 'Pendataan Reject',
+            shortLabel: 'Input Reject',
+            desktopLabel: '+ Pendataan Reject',
+            icon: Plus,
+          },
+        ]}
+      />
         </>
       )}
 

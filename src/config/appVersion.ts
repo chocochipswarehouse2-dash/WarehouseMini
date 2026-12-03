@@ -15,15 +15,16 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.53.1",
-  "versionCode": 731,
+  "version": "v2.54.0",
+  "versionCode": 740,
   "buildDate": "3 Desember 2026",
-  "buildHash": "wms-261203-v731-1026",
-  "releaseTitle": "WMS v2.53.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261203-v740-0250",
+  "releaseTitle": "WMS v2.54.0 — Export Tagihan JNE Finance (PDF & Excel) + Audit UI/UX Tab, Anti-Tabrakan Mobile & Animasi 60fps",
   "releaseNotes": [
-    "Audit tampilan & ukuran modal Pengaturan Email & Pusat Resolusi agar anti-terpotong",
-    "Tambah opsi Link Google Spreadsheet & tombol Export Data CSV di Retur Barang",
-    "Desain ulang tabel/kartu & toolbar Retur Barang seragam tema Pesanan Saya (12-kolom rowSpan, Sticky Header, Mobile Compact List, & Action Sheet)"
+    "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
+    "Menghapus tombol + Chat Baru ganda di Live Chat",
+    "Audit anti-tabrakan bottom bar mobile (< 1024px) lintas modul",
+    "Menyeragamkan semua tab modul ke MobileExpandingTabs dengan tipografi anti-overlap & transisi 60fps"
   ],
   "minSupportedVersion": "v2.0.0"
 };

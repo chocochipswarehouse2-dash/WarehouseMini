@@ -8476,6 +8476,11 @@ export async function createPickingSuratJalanSupabase(
  * - Jika baris ada namun `invoice_picking` masih kosong: lengkapi `invoice_picking` baru via PATCH.
  * - Jika belum ada di `picking_list` (dan `items` tersedia): daftarkan ke Tugas Picking via `createPickingSuratJalanSupabase`.
  */
+const inflightEnsurePickingInvoiceMap = new Map<
+  string,
+  Promise<{ invoice_picking: string; created: boolean }>
+>();
+
 export async function ensurePickingInvoiceForSjSupabase(
   no_sj: string,
   tujuan: string,
@@ -8484,57 +8489,73 @@ export async function ensurePickingInvoiceForSjSupabase(
   const cleanNoSj = String(no_sj || '').trim().toUpperCase();
   if (!cleanNoSj) return { invoice_picking: '', created: false };
 
-  try {
-    const existingRows = await supabaseFetch<Array<{ id: number; invoice_picking?: string }>>(
-      'picking_list',
-      'GET',
-      null,
-      `no_sj=ilike.${encodeURIComponent(cleanNoSj)}&select=id,invoice_picking&limit=100`
-    );
-
-    if (Array.isArray(existingRows) && existingRows.length > 0) {
-      const existingInv = existingRows
-        .map((r) => String(r.invoice_picking || '').trim().toUpperCase())
-        .find((inv) => inv.startsWith('WA'));
-      if (existingInv) {
-        return { invoice_picking: existingInv, created: false };
-      }
-
-      // Baris SJ sudah ada di picking_list tetapi kolom invoice_picking masih kosong -> assign tanpa reset progres
-      const dateStr = new Date().toISOString().slice(2, 10).replace(/-/g, '');
-      const tipeCode = cleanNoSj.includes('SPS')
-        ? 'SPS'
-        : cleanNoSj.startsWith('RTR')
-        ? 'RTR'
-        : cleanNoSj.startsWith('MS')
-        ? 'MNS'
-        : 'SJL';
-      const randomStr = Math.random().toString(36).substring(2, 6).toUpperCase();
-      const assignedInv = `WA${dateStr}${tipeCode}${randomStr}`;
-      await supabaseFetch(
-        'picking_list',
-        'PATCH',
-        { invoice_picking: assignedInv },
-        `no_sj=ilike.${encodeURIComponent(cleanNoSj)}`
-      ).catch(() => {});
-      return { invoice_picking: assignedInv, created: false };
-    }
-  } catch (err) {
-    console.warn('[ensurePickingInvoiceForSjSupabase] Lookup warning:', err);
+  const existingInflight = inflightEnsurePickingInvoiceMap.get(cleanNoSj);
+  if (existingInflight) {
+    return existingInflight;
   }
 
-  if (items && items.length > 0) {
+  const runPromise = (async (): Promise<{ invoice_picking: string; created: boolean }> => {
+    let lookupSucceeded = false;
     try {
-      const res = await createPickingSuratJalanSupabase(cleanNoSj, tujuan, items);
-      if (res.invoice_picking) {
-        return { invoice_picking: res.invoice_picking, created: true };
+      const existingRows = await supabaseFetch<Array<{ id: number; invoice_picking?: string }>>(
+        'picking_list',
+        'GET',
+        null,
+        `no_sj=ilike.${encodeURIComponent(cleanNoSj)}&select=id,invoice_picking&limit=100`
+      );
+      lookupSucceeded = true;
+
+      if (Array.isArray(existingRows) && existingRows.length > 0) {
+        const existingInv = existingRows
+          .map((r) => String(r.invoice_picking || '').trim().toUpperCase())
+          .find((inv) => inv.startsWith('WA'));
+        if (existingInv) {
+          return { invoice_picking: existingInv, created: false };
+        }
+
+        // Baris SJ sudah ada di picking_list tetapi kolom invoice_picking masih kosong -> assign tanpa reset progres
+        const dateStr = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+        const tipeCode = cleanNoSj.includes('SPS')
+          ? 'SPS'
+          : cleanNoSj.startsWith('RTR')
+          ? 'RTR'
+          : cleanNoSj.startsWith('MS')
+          ? 'MNS'
+          : 'SJL';
+        const randomStr = Math.random().toString(36).substring(2, 6).toUpperCase();
+        const assignedInv = `WA${dateStr}${tipeCode}${randomStr}`;
+        await supabaseFetch(
+          'picking_list',
+          'PATCH',
+          { invoice_picking: assignedInv },
+          `no_sj=ilike.${encodeURIComponent(cleanNoSj)}`
+        ).catch(() => {});
+        return { invoice_picking: assignedInv, created: false };
       }
     } catch (err) {
-      console.warn('[ensurePickingInvoiceForSjSupabase] Auto-create warning:', err);
+      console.warn('[ensurePickingInvoiceForSjSupabase] Lookup warning:', err);
     }
-  }
 
-  return { invoice_picking: cleanNoSj, created: false };
+    if (lookupSucceeded && items && items.length > 0) {
+      try {
+        const res = await createPickingSuratJalanSupabase(cleanNoSj, tujuan, items);
+        if (res.invoice_picking) {
+          return { invoice_picking: res.invoice_picking, created: true };
+        }
+      } catch (err) {
+        console.warn('[ensurePickingInvoiceForSjSupabase] Auto-create warning:', err);
+      }
+    }
+
+    return { invoice_picking: cleanNoSj, created: false };
+  })();
+
+  inflightEnsurePickingInvoiceMap.set(cleanNoSj, runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    inflightEnsurePickingInvoiceMap.delete(cleanNoSj);
+  }
 }
 
 export async function updatePickingSuratJalanDetailsSupabase(

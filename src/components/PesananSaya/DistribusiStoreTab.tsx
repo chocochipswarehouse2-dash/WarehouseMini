@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { NumberInput } from '../common/NumberInput';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
 import {
   Upload, RefreshCw, Send, ChevronDown, ChevronUp, CheckCircle2,
   AlertTriangle, Package, FileText, Trash2, ClipboardCheck, X,
@@ -2220,54 +2221,29 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
           </div>
         )}
 
-        {/* TABS SELECTOR — NATIVE APP SEGMENTED CONTROL */}
-        <div className="bg-slate-100 dark:bg-slate-800/80 rounded-2xl p-1 grid grid-cols-2 sm:inline-flex gap-1">
-          <button
-            type="button"
-            id="tab-distribusi-pengecekan"
-            onClick={() => setActiveTab('pengecekan')}
-            className={`h-10 sm:h-9 px-3 sm:px-4 text-xs font-extrabold flex items-center justify-center gap-2 rounded-xl transition-all cursor-pointer select-none whitespace-nowrap ${activeTab === 'pengecekan'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <ScanLine className={`w-4 h-4 shrink-0 ${activeTab === 'pengecekan' ? 'text-emerald-600 dark:text-emerald-400' : ''}`} />
-            <span>Pengecekan</span>
-            {drafts.length > 0 && (
-              <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none tabular-nums ${activeTab === 'pengecekan'
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                {drafts.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            id="tab-distribusi-riwayat"
-            onClick={() => setActiveTab('riwayat')}
-            className={`h-10 sm:h-9 px-3 sm:px-4 text-xs font-extrabold flex items-center justify-center gap-2 rounded-xl transition-all cursor-pointer select-none whitespace-nowrap ${activeTab === 'riwayat'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <FileText className={`w-4 h-4 shrink-0 ${activeTab === 'riwayat' ? 'text-indigo-600 dark:text-indigo-400' : ''}`} />
-            <span>Riwayat</span>
-            {records.length > 0 && (
-              <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none tabular-nums ${activeTab === 'riwayat'
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                {records.length}
-              </span>
-            )}
-          </button>
-        </div>
+        {/* TABS SELECTOR — UNIFIED SLIDING PILL */}
+        <MobileExpandingTabs<'pengecekan' | 'riwayat'>
+          ariaLabel="Tab Pengecekan Surat Jalan"
+          activeId={activeTab}
+          onChange={setActiveTab}
+          expandOnMobile={false}
+          items={[
+            {
+              id: 'pengecekan',
+              label: 'Pengecekan',
+              icon: ScanLine,
+              badge: drafts.length > 0 ? drafts.length : undefined,
+              buttonId: 'tab-distribusi-pengecekan',
+            },
+            {
+              id: 'riwayat',
+              label: 'Riwayat',
+              icon: FileText,
+              badge: records.length > 0 ? records.length : undefined,
+              buttonId: 'tab-distribusi-riwayat',
+            },
+          ]}
+        />
       </div>
 
       {/* ---- TAB CONTENT BODY ---- */}
@@ -4867,7 +4843,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
 
             {/* MOBILE STICKY BOTTOM SELECTION DOCK */}
             {(userIsAdmin || canAction) && selectedRecords.size > 0 && (
-              <div className="fixed inset-x-3 bottom-3 z-40 sm:hidden">
+              <div className="fixed inset-x-3 bottom-[calc(76px+env(safe-area-inset-bottom))] z-[45] sm:hidden">
                 <div className="bg-slate-900 dark:bg-slate-950 text-white rounded-2xl px-3 py-2.5 shadow-2xl border border-slate-700/80 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <button

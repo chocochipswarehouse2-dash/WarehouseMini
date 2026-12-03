@@ -2307,7 +2307,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
 
       {/* Floating Selection Bar */}
       {selectedIds.size > 0 && (
-        <div className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-md animate-in slide-in-from-bottom-5 fade-in duration-200">
+        <div className="fixed bottom-[calc(76px+env(safe-area-inset-bottom))] lg:bottom-5 left-1/2 -translate-x-1/2 z-[45] w-[92%] max-w-md">
           <div className="bg-slate-900 dark:bg-slate-800 text-white border border-slate-700 shadow-2xl rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2.5">
             <div className="text-xs sm:text-sm font-bold flex items-center gap-1.5 min-w-0 font-mono tabular-nums">
               <span className="text-indigo-400 font-black">{selectedIds.size}</span>

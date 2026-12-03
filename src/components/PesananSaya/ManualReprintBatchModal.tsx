@@ -20,6 +20,7 @@ interface BatchSummaryItem {
   orderCount: number;
   totalPcs: number;
   warehousePcs: number;
+  pickingInvoice?: string;
   orders: ManualShipmentOrder[];
 }
 
@@ -83,6 +84,7 @@ export const ManualReprintBatchModal: React.FC<ManualReprintBatchModalProps> = (
         orderCount: sorted.length,
         totalPcs,
         warehousePcs,
+        pickingInvoice: sorted.find((o) => o.picking_invoice)?.picking_invoice,
         orders: sorted,
       });
     }
@@ -294,6 +296,11 @@ export const ManualReprintBatchModal: React.FC<ManualReprintBatchModalProps> = (
                         <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold text-[10.5px]">
                           {b.courierLabel}
                         </span>
+                        {b.pickingInvoice && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-mono font-bold text-[10px]">
+                            Tugas App: {b.pickingInvoice} ✓
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                         Tanggal Urut: <b className="font-mono">{b.seqDate}</b> · {b.orderCount} pesanan ·{' '}

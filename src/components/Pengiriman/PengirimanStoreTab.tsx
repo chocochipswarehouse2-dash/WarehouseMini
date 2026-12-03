@@ -2602,7 +2602,7 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
 
           {/* Floating Sticky Action Bar saat ada Laporan Dispatched Terpilih */}
           {selectedDispatchedIds.length > 0 && (
-            <div className="fixed bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[94%] max-w-2xl bg-slate-900/95 dark:bg-slate-950/95 text-white backdrop-blur-md px-3.5 py-2.5 rounded-2xl border border-slate-700 shadow-2xl flex flex-wrap items-center justify-between gap-2.5">
+            <div className="fixed bottom-[calc(76px+env(safe-area-inset-bottom))] lg:bottom-6 left-1/2 -translate-x-1/2 z-[45] w-[94%] max-w-2xl bg-slate-900/95 dark:bg-slate-950/95 text-white backdrop-blur-sm px-3.5 py-2.5 rounded-2xl border border-slate-700 shadow-2xl flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
                   <CheckSquare className="w-4 h-4" />

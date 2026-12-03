@@ -51,7 +51,8 @@ Before rendering any of the 5 formats, the data pipeline MUST enforce the exact 
 - **Header Block & Universal Shopee-Standard QR Code (`#OUT [invoice_picking]`)**:
   - **MANDATORY ACROSS ALL SJ PICKING A4 DOCUMENTS** (Shopee, TikTok, Website/WooCommerce, IG Live, Manual Shipment Batch & Satuan/Massal, Refill/SJ Pengiriman di `DistribusiPickingModal` & `FulfillmentRefillModal`, SPS Peminjaman di `PeminjamanView`, Retur Barang di `ReturBarangTab`, dan tombol universal `Cetak SJ` di `PickingTasksView`):
     - **WAJIB** menggunakan generator QR lokal (`QRCode.toDataURL` dari package `qrcode`) — **DILARANG** memakai URL eksternal `api.qrserver.com`.
-    - **WAJIB** menyamakan `invoice_picking` (`WA...`) dengan baris `picking_list` di Tugas Picking via `ensurePickingInvoiceForSjSupabase(no_sj, tujuan, items?)` sehingga tidak membuat duplikat tugas maupun mereset progres.
+    - **WAJIB** menyamakan `invoice_picking` (`WA...`) dengan baris `picking_list` di Tugas Picking via `ensurePickingInvoiceForSjSupabase(no_sj, tujuan, items?)` atau `ensureManualBatchPickingTaskOnce` (khusus Manual/Alter) sehingga tidak membuat duplikat tugas maupun mereset progres saat cetak ulang.
+    - Pada `ManualShipmentTab`, `Cetak Picking A4` merender header QR per kelompok batch (`pickingBatchGroups`: `BATCH: MS-...`, `URUT: #...`, `INVOICE PICKING: WA...`, QR `#OUT WA...`), sekaligus Label A6 ikut menampilkan penanda `#daily_seq_no · batch_id` bila sudah terbit.
     - **Payload QR & Label Kotak Standar**: Encode tepat `#OUT [invoice_picking]` di dalam kotak bingkai hitam kanan atas (`width: 125–132px`) dengan label `Scan WA:` + teks monospace `#OUT [invoice_picking]`, serta baris `INVOICE PICKING: [invoice_picking]` pada header kiri.
     - Untuk fungsi print berbasis popup `window.open` yang `async`, **WAJIB** membuka `window.open('', '_blank')` secara sinkron SEBELUM `await` agar tidak pernah diblokir popup blocker browser.
 - **Pengecualian SJ Penerimaan & Cetak Selektif di Pengecekan SJ (`DistribusiStoreTab` & `DistribusiPickingModal`)**:
@@ -75,8 +76,9 @@ Before rendering any of the 5 formats, the data pipeline MUST enforce the exact 
 - **Header & Footer Metadata**:
   - Header: Document Title (`*🚨 PICKING LIST [MODUL]*`), Document ID (`No. Pesanan` / `No. SJ` in backticks), Store/Customer info, PIC, Date/Time (`WIB`), Operator, and `Kode Antrian` (`invoice_picking` if applicable).
   - Summary: `📋 *DAFTAR ITEM UNTUK PICKING ([X] Item / [Y] Pcs):*`
-- **Role & State Rule**:
-  - Sending Picking WA Grup is an **Admin helper broadcast**; in `ManualShipmentTab`, it does **NOT** replace the mandatory 2-step physical print (`is_picking_printed` A4 + `is_label_printed` A6) required to transition an order from `Pesanan Baru` to `Sedang Diproses`.
+- **Role & State Rule (`ManualShipmentTab` & `AlterationRepairTab`)**:
+  - **Prinsip 2-Cetak + Penanda Batch**: Di `ManualShipmentTab`, pesanan tetap di `Baru` hingga **Picking List A4 (`is_picking_printed`) DAN Label Paket A6 (`is_label_printed`)** keduanya tercetak, sambil mengunci **Batch Pesanan (`batch_id`, `#daily_seq_no`)** sebagai penanda bersama di A4 maupun A6.
+  - **`Cetak Picking A4` Auto-Kirim 1x ke Tugas Picking App**: Saat Admin klik `Cetak Picking A4`, item Gudang/Marketplace otomatis dikirim ke `picking_list` via `ensureManualBatchPickingTaskOnce` (dilindungi anti-kirim 2x pada cetak ulang/klik ganda). Mengirim Picking WA Grup tetap opsional (via modal `Ceklis / Batch` atau helper) dan tidak menggantikan 2-step physical print.
 
 ### Format 3: Picking List Tugas Picking (`PickingTasksView.tsx`)
 - **Dual Identifier Standard (`no_sj` + `invoice_picking`) & Universal `Cetak SJ`**:

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { NumberInput } from './common/NumberInput';
+import { MobileExpandingTabs } from './common/MobileExpandingTabs';
 import {
   Truck,
   Package,
@@ -2131,91 +2132,51 @@ export const PenerimaanProduksiView: React.FC<PenerimaanProduksiViewProps> = ({
       {popupMode !== 'input' && (
       <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl sm:rounded-2xl p-1.5 sm:p-2.5 shadow-xs">
         <div className="flex items-center justify-between gap-2">
-          {/* Top-Level Tab Switcher (Single-Line Swipeable Horizontal Bar on Mobile) */}
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar scroll-smooth flex-nowrap min-w-0 flex-1">
-            <button
-              type="button"
-              onClick={() => {
+          {/* Top-Level Tab Switcher — Unified MobileExpandingTabs */}
+          <div className="min-w-0 flex-1">
+            <MobileExpandingTabs<'riwayat' | 'input' | 'qc_pengerjaan' | 'audit_hitung_ulang'>
+              ariaLabel="Tab Penerimaan Produksi"
+              activeId={activeTab}
+              onChange={(nextTab) => {
                 setSelectedQcTargetCode(undefined);
-                setActiveTab('riwayat');
+                setActiveTab(nextTab);
               }}
-              className={`min-h-[40px] flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-                activeTab === 'riwayat'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>Riwayat</span>
-              <span
-                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums shrink-0 ${
-                  activeTab === 'riwayat'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                {filteredData.length}
-              </span>
-            </button>
-
-            <button
-              id="btn-tab-form-penerimaan"
-              type="button"
-              onClick={() => {
-                setSelectedQcTargetCode(undefined);
-                setActiveTab('input');
-              }}
-              className={`min-h-[40px] flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-                activeTab === 'input'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="sm:hidden">Input</span>
-              <span className="hidden sm:inline">Form Penerimaan</span>
-            </button>
-
-            <button
-              id="btn-tab-qc-pengerjaan"
-              type="button"
-              onClick={() => {
-                setSelectedQcTargetCode(undefined);
-                setActiveTab('qc_pengerjaan');
-              }}
-              className={`min-h-[40px] flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-                activeTab === 'qc_pengerjaan'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <CheckSquare className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="sm:hidden">QC</span>
-              <span className="hidden sm:inline">Pengerjaan QC</span>
-            </button>
-
-            <button
-              id="btn-tab-audit-hitung-ulang"
-              type="button"
-              onClick={() => {
-                setSelectedQcTargetCode(undefined);
-                setActiveTab('audit_hitung_ulang');
-              }}
-              className={`min-h-[40px] flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl font-bold text-xs sm:text-sm transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-                activeTab === 'audit_hitung_ulang'
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Scale className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="sm:hidden">Audit</span>
-              <span className="hidden sm:inline">Audit Hitung Ulang</span>
-              {recountCounts.diff > 0 ? (
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-rose-500 text-white tabular-nums shrink-0">
-                  {recountCounts.diff}
-                </span>
-              ) : null}
-            </button>
+              expandOnMobile
+              items={[
+                {
+                  id: 'riwayat',
+                  label: 'Riwayat',
+                  shortLabel: 'Riwayat',
+                  icon: Layers,
+                  badge: filteredData.length,
+                },
+                {
+                  id: 'input',
+                  label: 'Form Penerimaan',
+                  shortLabel: 'Input',
+                  desktopLabel: 'Form Penerimaan',
+                  icon: Plus,
+                  buttonId: 'btn-tab-form-penerimaan',
+                },
+                {
+                  id: 'qc_pengerjaan',
+                  label: 'Pengerjaan QC',
+                  shortLabel: 'QC',
+                  desktopLabel: 'Pengerjaan QC',
+                  icon: CheckSquare,
+                  buttonId: 'btn-tab-qc-pengerjaan',
+                },
+                {
+                  id: 'audit_hitung_ulang',
+                  label: 'Audit Hitung Ulang',
+                  shortLabel: 'Audit',
+                  desktopLabel: 'Audit Hitung Ulang',
+                  icon: Scale,
+                  badge: recountCounts.diff > 0 ? recountCounts.diff : undefined,
+                  buttonId: 'btn-tab-audit-hitung-ulang',
+                },
+              ]}
+            />
           </div>
 
           {/* Right Utilities: Clean Desktop Neutral Controls + Mobile Single Overflow Menu */}

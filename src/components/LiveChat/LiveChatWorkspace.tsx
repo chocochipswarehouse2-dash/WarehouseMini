@@ -1290,20 +1290,6 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
               </>
             )}
           </div>
-
-          {/* WhatsApp-style Floating '+ Chat Baru' Button in bottom-right of Left Pane */}
-          {activeTab !== 'online' && (
-            <button
-              type="button"
-              onClick={handleOpenNewChatModal}
-              className="absolute bottom-3.5 right-3.5 z-10 px-3.5 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md transition-all cursor-pointer"
-              title="Mulai Chat Baru"
-            >
-              <MessageSquare className="w-4 h-4" />
-              <Plus className="w-3.5 h-3.5 -ml-1" />
-              <span>Chat Baru</span>
-            </button>
-          )}
         </div>
 
         {/* RIGHT PANE: ACTIVE CONVERSATION WORKSPACE */}

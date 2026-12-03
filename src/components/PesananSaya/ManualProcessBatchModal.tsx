@@ -160,15 +160,24 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
         }
       }
 
+      const allDiproses = res.updatedOrders.every(
+        (o) => o.status === 'diproses' || o.status === 'dikirim' || o.status === 'selesai'
+      );
+      const anyReused = res.createdBatches.some((b) => b.alreadyExistedInApp);
       const waFailed = res.createdBatches.find((b) => shouldSendWa && !b.waSent && b.waError);
       if (waFailed) {
         onShowToast(
           `Batch #${plan.seqStart}–#${plan.seqEnd} terkirim ke Tugas Picking, namun WA gagal: ${waFailed.waError}`,
           'warning'
         );
+      } else if (allDiproses) {
+        onShowToast(
+          `Berhasil memproses ${plan.plannedOrders.length} pesanan (#${plan.seqStart}–#${plan.seqEnd}) ke Diproses${anyReused ? ' (Tugas App existing dipakai ulang aman)' : ''}`,
+          'success'
+        );
       } else {
         onShowToast(
-          `Berhasil memproses ${plan.plannedOrders.length} pesanan (#${plan.seqStart}–#${plan.seqEnd}) ke Sedang Diproses`,
+          `Batch #${plan.seqStart}–#${plan.seqEnd} terkunci & Tugas Picking terkirim${anyReused ? ' (existing dipakai ulang)' : ''}. Cetak Label A6 agar pindah ke Diproses.`,
           'success'
         );
       }
@@ -262,6 +271,15 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
               </button>
             </div>
           </div>
+
+          {selectedOrders.some((o) => o.batch_id || o.picking_invoice) && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 dark:border-emerald-800/70 dark:bg-emerald-950/30 p-3 flex items-start gap-2.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+              <div className="text-[11px] text-emerald-900 dark:text-emerald-200">
+                <b>Pencegahan Kirim 2x Aktif:</b> Sebagian/seluruh pesanan sudah memiliki penanda Batch atau Tugas Picking di App. Sistem otomatis menggunakan ulang Tugas Picking yang sudah ada tanpa membuat duplikat.
+              </div>
+            </div>
+          )}
 
           {/* Info Pemisahan Item Gudang vs Store */}
           {storeFulfilledCount > 0 && (

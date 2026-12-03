@@ -64,6 +64,8 @@ import {
   sortManualOrdersForProcessing,
   getNextManualDailySeqStart,
   buildManualPlannedCourierBlocks,
+  assignOrReuseManualBatchMetadata,
+  ensureManualBatchPickingTaskOnce,
   fetchManualLiveAvailability,
   fetchManualPickingProgress,
   sortManualPickingItemsByLocation,
@@ -74,7 +76,7 @@ import {
 } from '../../services/gasManualShipment';
 import { clearDeltaSyncCache } from '../../services/gasSync';
 import { sendFonnteMessage, getFonnteConfig } from '../../services/whatsapp';
-import { supabaseFetch, fetchStockForSkus, isWarehouseLocation, getPickingPriority, StockRealtimeItem, searchActiveProductsLive, syncSmartLowEgressCache, ensurePickingInvoiceForSjSupabase } from '../../services/supabase';
+import { supabaseFetch, fetchStockForSkus, isWarehouseLocation, getPickingPriority, StockRealtimeItem, searchActiveProductsLive, syncSmartLowEgressCache } from '../../services/supabase';
 import QRCode from 'qrcode';
 import {
   generateCustomerTransactionNumber,
@@ -891,6 +893,15 @@ _WMS Warehouse System_`;
     invoiceMap?: Map<string, string>;
     pickingInvoice?: string;
     pickingQrDataUrl?: string;
+    pickingBatchGroups?: Array<{
+      batchNoSj: string;
+      courierLabel: string;
+      seqStart: number;
+      seqEnd: number;
+      invoicePicking?: string;
+      qrDataUrl?: string;
+      orders: ManualShipmentOrder[];
+    }>;
   } | null>(null);
 
   // Auto-trigger window.print saat payload cetak siap
@@ -1660,35 +1671,33 @@ _WMS Warehouse System_`;
         );
       }
 
-      // OTOMATIS TUGAS PICKING (Kategori Manual shipment/alter) untuk item fulfillment Marketplace / Gudang
-      try {
-        const pickRes = await syncAutoPickingTaskForManualOrder(orderData, {
-          isEdit: Boolean(editingOrder),
-          productCatalog,
-        });
-        if (pickRes.status === 'created') {
-          onShowToast(
-            `📋 Tugas Picking otomatis dibuat untuk ${pickRes.itemCount} SKU Marketplace (${orderData.no_pesanan})`,
-            'info'
-          );
-        } else if (pickRes.status === 'updated') {
-          onShowToast(
-            `📋 Tugas Picking ${orderData.no_pesanan} ikut diperbarui (${pickRes.itemCount} SKU Marketplace)`,
-            'info'
-          );
-        } else if (pickRes.status === 'removed') {
-          onShowToast(
-            `📋 Tugas Picking PENDING ${orderData.no_pesanan} dihapus (tidak ada item Marketplace)`,
-            'info'
-          );
-        } else if (pickRes.status === 'error') {
-          onShowToast(
-            `⚠️ Pesanan tersimpan, namun Tugas Picking otomatis gagal dibuat: ${pickRes.message || 'Cek koneksi'}`,
-            'warning'
-          );
+      // SINKRONISASI TUGAS PICKING SAAT EDIT (Prinsip Manual/Alter: order baru menunggu Admin Cetak Picking A4 / Proses Batch;
+      // saat edit order lama yang sudah punya Tugas Picking PENDING, tetap disinkronkan/dihapus bila perlu)
+      if (editingOrder) {
+        try {
+          const pickRes = await syncAutoPickingTaskForManualOrder(orderData, {
+            isEdit: true,
+            productCatalog,
+          });
+          if (pickRes.status === 'updated') {
+            onShowToast(
+              `📋 Tugas Picking ${orderData.no_pesanan} ikut diperbarui (${pickRes.itemCount} SKU Marketplace)`,
+              'info'
+            );
+          } else if (pickRes.status === 'removed') {
+            onShowToast(
+              `📋 Tugas Picking PENDING ${orderData.no_pesanan} dihapus (tidak ada item Marketplace)`,
+              'info'
+            );
+          } else if (pickRes.status === 'error') {
+            onShowToast(
+              `⚠️ Pesanan tersimpan, namun Tugas Picking gagal disinkronkan: ${pickRes.message || 'Cek koneksi'}`,
+              'warning'
+            );
+          }
+        } catch (pickErr) {
+          console.warn('Auto picking sync error:', pickErr);
         }
-      } catch (pickErr) {
-        console.warn('Auto picking sync error:', pickErr);
       }
 
       // NOTIFIKASI EMAIL (Chocochips Official) ke Store PIC & Customer jika email dilampirkan
@@ -2853,154 +2862,222 @@ _WMS Warehouse System_`;
         });
 
     if (itemsToPrint.length === 0) {
-      onShowToast('Pilih setidaknya satu pesanan yang tampil untuk mencetak picking list', 'info');
+      onShowToast('Pilih setidaknya satu pesanan yang tampil untuk mencetak Picking A4', 'info');
       return;
     }
 
-    // Validasi pesanan memiliki rincian item sebelum diproses cetak
-    const validOrdersToPrint = itemsToPrint.filter(o => ensureOrderItems(o).length > 0);
+    // Validasi pesanan aktif & memiliki rincian item sebelum diproses cetak
+    const activeItemsToPrint = itemsToPrint.filter(o => o.status !== 'batal');
+    const validOrdersToPrint = activeItemsToPrint.filter(o => ensureOrderItems(o).length > 0);
     if (validOrdersToPrint.length === 0) {
-      onShowToast('Pesanan yang dipilih tidak memiliki rincian item produk untuk dipicking', 'warning');
+      onShowToast('Pesanan yang dipilih berstatus Batal atau tidak memiliki rincian item produk', 'warning');
       return;
     }
 
     setLoading(true);
-    const liveOrdersToPrint = await refreshOrdersLiveBeforePrint(validOrdersToPrint);
-    const enrichedOrders = await enrichOrdersWithLocations(liveOrdersToPrint);
-    
-    // Tandai picking list sudah dicetak; hanya pindah ke 'diproses' jika Label Paket JUGA sudah dicetak
-    const orderIds = enrichedOrders.map(o => o.no_pesanan || (o as any).id).filter(Boolean);
-    const nowIso = new Date().toISOString();
-    let movedToDiprosesCount = 0;
-
-    // Update local state immediately for instant responsive UI
-    setOrders(prev => prev.map(o => {
-      const id = o.no_pesanan || (o as any).id;
-      if (orderIds.includes(id) || (o.no_pesanan && orderIds.includes(o.no_pesanan))) {
-        const bothDone = !!o.is_label_printed;
-        const flowStr = (o.alteration_repair_data?.status_flow || '').toLowerCase();
-        const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStr);
-        const canTransition = o.status !== 'batal' && !isOrderSelesai(o);
-        if (bothDone && canTransition && o.status !== 'diproses') movedToDiprosesCount++;
-        return {
-          ...o,
-          status: canTransition ? ((bothDone || isFlowAktif) ? 'diproses' : 'diterima') : o.status,
-          is_picking_printed: true,
-          tgl_cetak_picking: nowIso,
-        };
-      }
-      return o;
-    }));
-
-    if (selectedOrderDetails) {
-      const detailId = selectedOrderDetails.no_pesanan || (selectedOrderDetails as any).id;
-      if (orderIds.includes(detailId) || (selectedOrderDetails.no_pesanan && orderIds.includes(selectedOrderDetails.no_pesanan))) {
-        setSelectedOrderDetails(prev => {
-          if (!prev) return null;
-          const bothDone = !!prev.is_label_printed;
-          const flowStr = (prev.alteration_repair_data?.status_flow || '').toLowerCase();
-          const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStr);
-          const canTransition = prev.status !== 'batal' && !isOrderSelesai(prev);
-          return {
-            ...prev,
-            status: canTransition ? ((bothDone || isFlowAktif) ? 'diproses' : 'diterima') : prev.status,
-            is_picking_printed: true,
-            tgl_cetak_picking: nowIso,
-          };
-        });
-      }
-    }
-
-    updateOrderPrintStatus(orderIds, 'picking').catch(err => console.warn('Async print status error:', err));
-
-    // Resolusi Invoice Picking & QR #OUT standar Shopee (terhubung otomatis ke Tugas Picking & scan WA)
-    let pickingInvoice = '';
-    let pickingQrDataUrl = '';
     try {
-      const whAggMap = new Map<string, { sku: string; nama_produk: string; size?: string; lokasi?: string; qty_req: number }>();
-      let existingInvFromMeta = '';
-      const batchIds = new Set<string>();
+      const liveOrdersToPrint = await refreshOrdersLiveBeforePrint(validOrdersToPrint);
+      const enrichedOrders = await enrichOrdersWithLocations(liveOrdersToPrint);
 
-      enrichedOrders.forEach((ord) => {
-        if (ord.batch_id) batchIds.add(String(ord.batch_id).trim().toUpperCase());
-        const items = ensureOrderItems(ord);
-        items.forEach((it) => {
-          const metaInv = String((it as any)?._ms_meta?.picking_invoice || '').trim().toUpperCase();
-          if (metaInv.startsWith('WA') && !existingInvFromMeta) existingInvFromMeta = metaInv;
-          if ((it as any).is_sold_out) return;
-          const ful = (it.fulfillment || (it as any).toko_asal || (it as any).store_name || '').trim().toLowerCase();
-          const isStore = Boolean(ful && !ful.includes('marketplace') && !ful.includes('gudang') && !ful.includes('warehouse'));
-          if (isStore) return;
-          const sku = String(it.sku || '').trim().toUpperCase();
-          const qty = Number(it.qty) || 0;
-          if (!sku || qty <= 0) return;
-          const prev = whAggMap.get(sku);
-          if (prev) {
-            prev.qty_req += qty;
-          } else {
-            whAggMap.set(sku, {
-              sku,
-              nama_produk: it.nama_produk || sku,
-              size: it.size || '-',
-              lokasi: it.lokasi || stockMap.get(sku)?.primaryLokasi || '-',
-              qty_req: qty,
-            });
-          }
-        });
+      // Sematkan atau gunakan kembali penanda Batch (batch_id, #daily_seq_no, courier_group)
+      const { ordersWithBatch, blocks, metadataMap } = assignOrReuseManualBatchMetadata({
+        targetOrders: enrichedOrders,
+        allOrders: orders,
+        productCatalog: productCatalogRef.current,
+        forPicking: true,
       });
 
-      const whItems = Array.from(whAggMap.values());
-      if (whItems.length > 0) {
-        if (existingInvFromMeta) {
-          pickingInvoice = existingInvFromMeta;
-        } else {
-          const uniformBatch = batchIds.size === 1 ? Array.from(batchIds)[0] : '';
-          const dateCode = new Date().toISOString().slice(2, 10).replace(/-/g, '');
-          const resolvedNoSj =
-            uniformBatch ||
-            (enrichedOrders.length === 1
-              ? String(enrichedOrders[0].no_pesanan || '').trim().toUpperCase()
-              : `MNS-PRINT-${dateCode}-${enrichedOrders.length}`);
-          const ensured = await ensurePickingInvoiceForSjSupabase(
-            resolvedNoSj,
-            enrichedOrders.length === 1
-              ? `Manual Shipment • ${enrichedOrders[0].nama_tujuan || enrichedOrders[0].no_pesanan}`
-              : `Manual Shipment (${enrichedOrders.length} Order)`,
-            whItems
-          );
-          pickingInvoice = ensured.invoice_picking || '';
+      const nowIso = new Date().toISOString();
+      let createdTaskCount = 0;
+      let reusedTaskCount = 0;
+      let pickingSyncErrorMsg = '';
+      const pickingBatchGroups: Array<{
+        batchNoSj: string;
+        courierLabel: string;
+        seqStart: number;
+        seqEnd: number;
+        invoicePicking?: string;
+        qrDataUrl?: string;
+        orders: ManualShipmentOrder[];
+      }> = [];
+
+      const invoiceByBatch = new Map<string, string>();
+
+      for (const block of blocks) {
+        const blockOrders = block.plannedOrders.map((p) => p.order);
+        let batchInv = block.plannedInvoice || '';
+        let qrDataUrl = '';
+
+        if (block.pickingItems.length > 0) {
+          try {
+            const ensureRes = await ensureManualBatchPickingTaskOnce({
+              batchNoSj: block.batchNoSj,
+              tujuan: `Manual Shipment - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
+              orders: blockOrders,
+              stockMap,
+              productCatalog: productCatalogRef.current,
+            });
+            if (ensureRes.invoicePicking) {
+              batchInv = ensureRes.invoicePicking;
+              invoiceByBatch.set(block.batchNoSj, batchInv);
+            }
+            if (ensureRes.created) createdTaskCount++;
+            else if (ensureRes.alreadyExists) reusedTaskCount++;
+          } catch (syncErr: any) {
+            console.warn('Idempotent Tugas Picking sync error:', syncErr);
+            pickingSyncErrorMsg = syncErr?.message || 'Gagal verifikasi Tugas Picking App';
+          }
         }
 
-        if (pickingInvoice) {
-          pickingQrDataUrl = await QRCode.toDataURL(`#OUT ${pickingInvoice}`, {
-            width: 140,
-            margin: 1,
-            errorCorrectionLevel: 'M',
+        if (batchInv) {
+          try {
+            qrDataUrl = await QRCode.toDataURL(`#OUT ${batchInv}`, {
+              width: 140,
+              margin: 1,
+              errorCorrectionLevel: 'M',
+            });
+          } catch (qrErr) {
+            console.warn('Gagal generate QR #OUT batch:', qrErr);
+          }
+        }
+
+        // Propagasi invoice_picking ke order & metadataMap di batch ini
+        const finalizedBlockOrders = blockOrders.map((ord) => {
+          const resolvedInv = batchInv || ord.picking_invoice || undefined;
+          const k1 = ord.no_pesanan ? String(ord.no_pesanan).trim() : '';
+          const k2 = (ord as any).id ? String((ord as any).id).trim() : '';
+          if (resolvedInv) {
+            if (k1 && metadataMap.has(k1)) metadataMap.get(k1)!.picking_invoice = resolvedInv;
+            if (k2 && metadataMap.has(k2)) metadataMap.get(k2)!.picking_invoice = resolvedInv;
+          }
+          return {
+            ...ord,
+            picking_invoice: resolvedInv,
+          };
+        });
+
+        pickingBatchGroups.push({
+          batchNoSj: block.batchNoSj,
+          courierLabel: block.label,
+          seqStart: block.seqStart,
+          seqEnd: block.seqEnd,
+          invoicePicking: batchInv || undefined,
+          qrDataUrl: qrDataUrl || undefined,
+          orders: finalizedBlockOrders,
+        });
+      }
+
+      const finalOrdersToPrint = ordersWithBatch.map((ord) => {
+        const bKey = String(ord.batch_id || '').trim().toUpperCase();
+        const inv = (bKey && invoiceByBatch.get(bKey)) || ord.picking_invoice || undefined;
+        return { ...ord, picking_invoice: inv };
+      });
+      const orderIds = finalOrdersToPrint.map(o => o.no_pesanan || (o as any).id).filter(Boolean);
+      let movedToDiprosesCount = 0;
+
+      // Update local state dengan penanda Batch + status cetak; pindah ke 'diproses' otomatis saat Picking & Label keduanya selesai
+      setOrders(prev => prev.map(o => {
+        const k1 = o.no_pesanan ? String(o.no_pesanan).trim() : '';
+        const k2 = (o as any).id ? String((o as any).id).trim() : '';
+        const meta = (k1 && metadataMap.get(k1)) || (k2 && metadataMap.get(k2));
+        if (meta || orderIds.includes(k2) || (k1 && orderIds.includes(k1))) {
+          const bothDone = !!o.is_label_printed;
+          const flowStr = (o.alteration_repair_data?.status_flow || '').toLowerCase();
+          const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStr);
+          const isWhRec = Boolean(o.alteration_repair_data?.tgl_terima_warehouse);
+          const canTransition = o.status !== 'batal' && !isOrderSelesai(o);
+          if (bothDone && canTransition && o.status !== 'diproses') movedToDiprosesCount++;
+          const nextStatus = canTransition
+            ? ((bothDone || o.status === 'diproses' || isFlowAktif || isWhRec) ? 'diproses' : 'diterima')
+            : o.status;
+          return {
+            ...o,
+            status: nextStatus,
+            is_picking_printed: true,
+            tgl_cetak_picking: o.tgl_cetak_picking || nowIso,
+            batch_id: meta?.batch_id || o.batch_id,
+            daily_seq_no: meta?.daily_seq_no || o.daily_seq_no,
+            daily_seq_date: meta?.daily_seq_date || o.daily_seq_date,
+            courier_group: meta?.courier_group || o.courier_group,
+            picking_invoice: meta?.picking_invoice || o.picking_invoice,
+          };
+        }
+        return o;
+      }));
+
+      if (selectedOrderDetails) {
+        const d1 = selectedOrderDetails.no_pesanan ? String(selectedOrderDetails.no_pesanan).trim() : '';
+        const d2 = (selectedOrderDetails as any).id ? String((selectedOrderDetails as any).id).trim() : '';
+        const dMeta = (d1 && metadataMap.get(d1)) || (d2 && metadataMap.get(d2));
+        if (dMeta || orderIds.includes(d2) || (d1 && orderIds.includes(d1))) {
+          setSelectedOrderDetails(prev => {
+            if (!prev) return null;
+            const bothDone = !!prev.is_label_printed;
+            const flowStr = (prev.alteration_repair_data?.status_flow || '').toLowerCase();
+            const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStr);
+            const isWhRec = Boolean(prev.alteration_repair_data?.tgl_terima_warehouse);
+            const canTransition = prev.status !== 'batal' && !isOrderSelesai(prev);
+            return {
+              ...prev,
+              status: canTransition
+                ? ((bothDone || prev.status === 'diproses' || isFlowAktif || isWhRec) ? 'diproses' : 'diterima')
+                : prev.status,
+              is_picking_printed: true,
+              tgl_cetak_picking: prev.tgl_cetak_picking || nowIso,
+              batch_id: dMeta?.batch_id || prev.batch_id,
+              daily_seq_no: dMeta?.daily_seq_no || prev.daily_seq_no,
+              daily_seq_date: dMeta?.daily_seq_date || prev.daily_seq_date,
+              courier_group: dMeta?.courier_group || prev.courier_group,
+              picking_invoice: dMeta?.picking_invoice || prev.picking_invoice,
+            };
           });
         }
       }
-    } catch (qrErr) {
-      console.warn('Gagal menghasilkan QR #OUT Manual Shipment:', qrErr);
-    }
 
-    // Set payload cetak in-page (100% didukung di HP dan desktop)
-    setPrintPayload({
-      mode: 'PICKING',
-      orders: enrichedOrders,
-      qrMap: {},
-      pickingInvoice: pickingInvoice || undefined,
-      pickingQrDataUrl: pickingQrDataUrl || undefined,
-      timestamp: Date.now(),
-    });
-    
-    if (!isRealOrder && !isOrderArray) {
-      setSelectedOrders(new Set());
-    }
-    setLoading(false);
-    if (movedToDiprosesCount > 0) {
-      onShowToast(`Menyiapkan cetak ${enrichedOrders.length} Picking List (2/2 tahap selesai — pesanan pindah ke Sedang Diproses)`, 'success');
-    } else {
-      onShowToast(`Menyiapkan cetak ${enrichedOrders.length} Picking List (Tahap 1/2 — cetak Label Paket juga agar pindah ke Sedang Diproses)`, 'info');
+      // Persist penanda Batch + status cetak ke Supabase secara atomik
+      await updateOrderPrintStatus(orderIds, 'picking', metadataMap).catch(err =>
+        console.warn('Async print status error:', err)
+      );
+
+      const primaryBatch = pickingBatchGroups.find(g => g.invoicePicking) || pickingBatchGroups[0];
+      setPrintPayload({
+        mode: 'PICKING',
+        orders: finalOrdersToPrint,
+        qrMap: {},
+        pickingInvoice: primaryBatch?.invoicePicking || undefined,
+        pickingQrDataUrl: primaryBatch?.qrDataUrl || undefined,
+        pickingBatchGroups,
+        timestamp: Date.now(),
+      });
+
+      if (!isRealOrder && !isOrderArray) {
+        setSelectedOrders(new Set());
+      }
+
+      const batchSummary = blocks.map(b => b.batchNoSj).join(', ');
+      const taskNote = pickingSyncErrorMsg
+        ? ` ⚠️ (${pickingSyncErrorMsg})`
+        : createdTaskCount > 0 && reusedTaskCount > 0
+        ? ` · ${createdTaskCount} tugas App baru + ${reusedTaskCount} cetak ulang aman (anti-duplikat)`
+        : createdTaskCount > 0
+        ? ` · Tugas Picking App terkirim (${primaryBatch?.invoicePicking || batchSummary})`
+        : reusedTaskCount > 0
+        ? ` · Cetak ulang aman: Tugas Picking sudah ada di App (tidak dikirim 2x)`
+        : '';
+
+      if (movedToDiprosesCount > 0) {
+        onShowToast(
+          `Siap cetak ${finalOrdersToPrint.length} Picking A4 [${batchSummary}] (${movedToDiprosesCount} pesanan pindah ke Diproses)${taskNote}`,
+          'success'
+        );
+      } else {
+        onShowToast(
+          `Siap cetak ${finalOrdersToPrint.length} Picking A4 [${batchSummary}] — cetak Label A6 untuk pindah ke Diproses${taskNote}`,
+          pickingSyncErrorMsg ? 'warning' : 'info'
+        );
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -4014,84 +4091,120 @@ _WMS Warehouse System_`;
       return;
     }
 
+    const activeItemsToPrint = itemsToPrint.filter(o => o.status !== 'batal');
+    if (activeItemsToPrint.length === 0) {
+      onShowToast('Pesanan yang dipilih berstatus Batal', 'warning');
+      return;
+    }
+
     setLoading(true);
-    const liveItemsToPrint = await refreshOrdersLiveBeforePrint(itemsToPrint);
-    const enrichedOrders = await enrichOrdersWithLocations(liveItemsToPrint);
+    try {
+      const liveItemsToPrint = await refreshOrdersLiveBeforePrint(activeItemsToPrint);
+      const enrichedOrders = await enrichOrdersWithLocations(liveItemsToPrint);
 
-    const orderIds = enrichedOrders.map(o => o.no_pesanan || (o as any).id).filter(Boolean);
-    const nowIso = new Date().toISOString();
-    let movedToDiprosesCount = 0;
+      // Tetap gunakan batch pesanan sebagai penanda (#Urut + Batch ID) meski Label A6 dicetak terlebih dahulu
+      const { ordersWithBatch, metadataMap } = assignOrReuseManualBatchMetadata({
+        targetOrders: enrichedOrders,
+        allOrders: orders,
+        productCatalog: productCatalogRef.current,
+        forPicking: false,
+      });
 
-    // Tandai label sudah dicetak; hanya pindah ke 'diproses' jika Picking List JUGA sudah dicetak
-    setOrders(prev => prev.map(o => {
-      const id = o.no_pesanan || (o as any).id;
-      if (orderIds.includes(id) || (o.no_pesanan && orderIds.includes(o.no_pesanan))) {
-        const bothDone = !!o.is_picking_printed;
-        const flowStr = (o.alteration_repair_data?.status_flow || '').toLowerCase();
-        const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStr);
-        const canTransition = o.status !== 'batal' && !isOrderSelesai(o);
-        if (bothDone && canTransition && o.status !== 'diproses') movedToDiprosesCount++;
-        return {
-          ...o,
-          status: canTransition ? ((bothDone || isFlowAktif) ? 'diproses' : 'diterima') : o.status,
-          is_label_printed: true,
-          tgl_cetak_label: nowIso,
-        };
-      }
-      return o;
-    }));
+      const orderIds = ordersWithBatch.map(o => o.no_pesanan || (o as any).id).filter(Boolean);
+      const nowIso = new Date().toISOString();
+      let movedToDiprosesCount = 0;
 
-    if (selectedOrderDetails) {
-      const detailId = selectedOrderDetails.no_pesanan || (selectedOrderDetails as any).id;
-      if (orderIds.includes(detailId) || (selectedOrderDetails.no_pesanan && orderIds.includes(selectedOrderDetails.no_pesanan))) {
-        setSelectedOrderDetails(prev => {
-          if (!prev) return null;
-          const bothDone = !!prev.is_picking_printed;
-          const flowStr = (prev.alteration_repair_data?.status_flow || '').toLowerCase();
+      // Tandai label sudah dicetak; pindah ke 'diproses' otomatis apabila Picking List A4 JUGA sudah dicetak
+      setOrders(prev => prev.map(o => {
+        const k1 = o.no_pesanan ? String(o.no_pesanan).trim() : '';
+        const k2 = (o as any).id ? String((o as any).id).trim() : '';
+        const meta = (k1 && metadataMap.get(k1)) || (k2 && metadataMap.get(k2));
+        if (meta || orderIds.includes(k2) || (k1 && orderIds.includes(k1))) {
+          const bothDone = !!o.is_picking_printed;
+          const flowStr = (o.alteration_repair_data?.status_flow || '').toLowerCase();
           const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStr);
-          const canTransition = prev.status !== 'batal' && !isOrderSelesai(prev);
+          const isWhRec = Boolean(o.alteration_repair_data?.tgl_terima_warehouse);
+          const canTransition = o.status !== 'batal' && !isOrderSelesai(o);
+          if (bothDone && canTransition && o.status !== 'diproses') movedToDiprosesCount++;
           return {
-            ...prev,
-            status: canTransition ? ((bothDone || isFlowAktif) ? 'diproses' : 'diterima') : prev.status,
+            ...o,
+            status: canTransition
+              ? ((bothDone || o.status === 'diproses' || isFlowAktif || isWhRec) ? 'diproses' : 'diterima')
+              : o.status,
             is_label_printed: true,
-            tgl_cetak_label: nowIso,
+            tgl_cetak_label: o.tgl_cetak_label || nowIso,
+            batch_id: meta?.batch_id || o.batch_id,
+            daily_seq_no: meta?.daily_seq_no || o.daily_seq_no,
+            daily_seq_date: meta?.daily_seq_date || o.daily_seq_date,
+            courier_group: meta?.courier_group || o.courier_group,
           };
-        });
+        }
+        return o;
+      }));
+
+      if (selectedOrderDetails) {
+        const d1 = selectedOrderDetails.no_pesanan ? String(selectedOrderDetails.no_pesanan).trim() : '';
+        const d2 = (selectedOrderDetails as any).id ? String((selectedOrderDetails as any).id).trim() : '';
+        const dMeta = (d1 && metadataMap.get(d1)) || (d2 && metadataMap.get(d2));
+        if (dMeta || orderIds.includes(d2) || (d1 && orderIds.includes(d1))) {
+          setSelectedOrderDetails(prev => {
+            if (!prev) return null;
+            const bothDone = !!prev.is_picking_printed;
+            const flowStr = (prev.alteration_repair_data?.status_flow || '').toLowerCase();
+            const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStr);
+            const isWhRec = Boolean(prev.alteration_repair_data?.tgl_terima_warehouse);
+            const canTransition = prev.status !== 'batal' && !isOrderSelesai(prev);
+            return {
+              ...prev,
+              status: canTransition
+                ? ((bothDone || prev.status === 'diproses' || isFlowAktif || isWhRec) ? 'diproses' : 'diterima')
+                : prev.status,
+              is_label_printed: true,
+              tgl_cetak_label: prev.tgl_cetak_label || nowIso,
+              batch_id: dMeta?.batch_id || prev.batch_id,
+              daily_seq_no: dMeta?.daily_seq_no || prev.daily_seq_no,
+              daily_seq_date: dMeta?.daily_seq_date || prev.daily_seq_date,
+              courier_group: dMeta?.courier_group || prev.courier_group,
+            };
+          });
+        }
       }
-    }
 
-    updateOrderPrintStatus(orderIds, 'label').catch(err => console.warn('Async print status error:', err));
+      await updateOrderPrintStatus(orderIds, 'label', metadataMap).catch(err =>
+        console.warn('Async print status error:', err)
+      );
 
-    const qrMap: Record<string, string> = {};
-    for (const order of enrichedOrders) {
-      try {
-        const qrDataUrl = await QRCode.toDataURL(order.no_pesanan || 'UNKNOWN', { 
-          errorCorrectionLevel: 'M', 
-          margin: 1, 
-          width: 180 
-        });
-        qrMap[order.no_pesanan || ''] = qrDataUrl;
-      } catch (err) {
-        console.error('QR generation error:', err);
+      const qrMap: Record<string, string> = {};
+      for (const order of ordersWithBatch) {
+        try {
+          const qrDataUrl = await QRCode.toDataURL(order.no_pesanan || 'UNKNOWN', {
+            errorCorrectionLevel: 'M',
+            margin: 1,
+            width: 180
+          });
+          qrMap[order.no_pesanan || ''] = qrDataUrl;
+        } catch (err) {
+          console.error('QR generation error:', err);
+        }
       }
-    }
-    setLoading(false);
 
-    // Set payload cetak in-page (100% didukung di HP / mobile dan desktop)
-    setPrintPayload({
-      mode: 'LABEL',
-      orders: enrichedOrders,
-      qrMap,
-      timestamp: Date.now(),
-    });
+      setPrintPayload({
+        mode: 'LABEL',
+        orders: ordersWithBatch,
+        qrMap,
+        timestamp: Date.now(),
+      });
 
-    if (!isRealOrder && !isOrderArray) {
-      setSelectedOrders(new Set());
-    }
-    if (movedToDiprosesCount > 0) {
-      onShowToast(`Menyiapkan cetak label A6 ${itemsToPrint.length} paket (2/2 tahap selesai — pesanan pindah ke Sedang Diproses)`, 'success');
-    } else {
-      onShowToast(`Menyiapkan cetak label A6 ${itemsToPrint.length} paket (Tahap 1/2 — cetak Picking List juga agar pindah ke Sedang Diproses)`, 'info');
+      if (!isRealOrder && !isOrderArray) {
+        setSelectedOrders(new Set());
+      }
+      if (movedToDiprosesCount > 0) {
+        onShowToast(`Menyiapkan cetak Label A6 ${ordersWithBatch.length} paket (2/2 tahap selesai — pesanan pindah ke Diproses)`, 'success');
+      } else {
+        onShowToast(`Menyiapkan cetak Label A6 ${ordersWithBatch.length} paket (Tahap 1/2 — cetak Picking A4 juga agar pindah ke Diproses)`, 'info');
+      }
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -4337,21 +4450,21 @@ _WMS Warehouse System_`;
     }
   };
 
-  // Helper: Tahap Sedang Diproses
+  // Helper: Tahap Sedang Diproses (Prinsip Manual/Alter tetap dipertahankan)
   // Pindah dari Pesanan Baru ke Sedang Diproses saat:
-  // 1. Diproses lewat Proses Batch Marketplace-style (batch_id / daily_seq_no terkunci atau status === 'diproses')
-  // 2. Atau Cetak Picking List & Cetak Label Paket keduanya sudah dicetak
-  // 3. Atau flow pengerjaan alterasi sudah aktif
+  // 1. Cetak Picking List A4 & Cetak Label Paket A6 keduanya sudah dicetak (batch_id/daily_seq_no tetap jadi penanda batch)
+  // 2. Atau status eksplisit sudah 'diproses' / flow pengerjaan alterasi sudah aktif di Warehouse
   const isOrderSedangDiproses = (order: ManualShipmentOrder): boolean => {
     if (order.status === 'batal') return false;
     if (isOrderSelesai(order)) return false;
 
-    const hasBatchProcessed = Boolean(order.batch_id || order.daily_seq_no || order.status === 'diproses');
+    const hasExplicitDiproses = order.status === 'diproses';
     const hasBothPrinted = !!(order.is_picking_printed && order.is_label_printed);
     const flowStr = (order.alteration_repair_data?.status_flow || '').toLowerCase();
     const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStr);
+    const isWhReceived = Boolean(order.alteration_repair_data?.tgl_terima_warehouse);
 
-    return hasBatchProcessed || hasBothPrinted || isFlowAktif;
+    return hasExplicitDiproses || hasBothPrinted || isFlowAktif || isWhReceived;
   };
 
   // Helper: Tahap Pesanan Baru
@@ -5616,28 +5729,48 @@ _WMS Warehouse System_`;
       return;
     }
 
-    // Mode picking_sj: bangun blok per batch_id / courierGroup lengkap dengan invoice_picking asli
+    // Mode picking_sj: bangun blok per batch_id lengkap dengan invoice_picking asli (idempoten, anti kirim 2x saat cetak ulang!)
     const plan = buildManualPlannedCourierBlocks(
       sorted,
       orders,
       seqDate,
       productCatalog
     );
-    const blocks = plan.blocks.map((b) => {
-      const existingBatchId =
-        b.plannedOrders.find((p) => p.order.batch_id)?.order.batch_id || b.batchNoSj;
-      const existingInvoice =
-        b.plannedOrders.find((p) => p.order.picking_invoice)?.order.picking_invoice ||
-        pickingProgress.batchMetaMap.get(existingBatchId.toUpperCase())?.invoicePicking ||
-        existingBatchId;
-      return {
-        ...b,
-        batchNoSj: existingBatchId,
-        plannedInvoice: existingInvoice,
-      };
-    });
+    const resolvedBlocks = await Promise.all(
+      plan.blocks.map(async (b) => {
+        const existingBatchId =
+          b.plannedOrders.find((p) => p.order.batch_id)?.order.batch_id || b.batchNoSj;
+        let existingInvoice =
+          b.plannedOrders.find((p) => p.order.picking_invoice)?.order.picking_invoice ||
+          pickingProgress.batchMetaMap.get(existingBatchId.toUpperCase())?.invoicePicking ||
+          '';
 
-    await handlePrintPickingSjA4(blocks);
+        if (!existingInvoice && b.pickingItems.length > 0) {
+          try {
+            const ensureRes = await ensureManualBatchPickingTaskOnce({
+              batchNoSj: existingBatchId,
+              tujuan: `Manual Shipment - ${b.label} (No #${b.seqStart}-#${b.seqEnd})`,
+              orders: b.plannedOrders.map((p) => p.order),
+              stockMap,
+              productCatalog: productCatalogRef.current,
+            });
+            if (ensureRes.invoicePicking) {
+              existingInvoice = ensureRes.invoicePicking;
+            }
+          } catch (err) {
+            console.warn('[ReprintSJ] Gagal lookup invoice picking batch:', err);
+          }
+        }
+
+        return {
+          ...b,
+          batchNoSj: existingBatchId,
+          plannedInvoice: existingInvoice || existingBatchId,
+        };
+      })
+    );
+
+    await handlePrintPickingSjA4(resolvedBlocks);
   };
 
   const handlePrintBatchSjStruk = (targetOrder?: ManualShipmentOrder) => {
@@ -6712,7 +6845,7 @@ _WMS Warehouse System_`;
                             </div>
                           </div>
                   
-                          {/* QR Code and ID */}
+                          {/* QR Code and ID + Penanda Batch */}
                           <div className="w-[110px] p-2 flex flex-col items-center justify-center shrink-0">
                             {qrDataUrl && (
                               <img
@@ -6724,6 +6857,13 @@ _WMS Warehouse System_`;
                             <div className="text-[10px] font-black text-center break-all mb-0.5 text-black leading-tight">
                               ID: {order.no_pesanan || order.no_transaksi_customer || ''}
                             </div>
+                            {(order.daily_seq_no || order.batch_id) && (
+                              <div className="mt-0.5 px-1 py-0.5 border border-black text-[8px] font-mono font-black text-center leading-tight break-all bg-gray-100 w-full">
+                                {order.daily_seq_no ? `#${order.daily_seq_no}` : ''}
+                                {order.daily_seq_no && order.batch_id ? ' · ' : ''}
+                                {order.batch_id || ''}
+                              </div>
+                            )}
                           </div>
                        </div>
                   
@@ -7499,198 +7639,238 @@ _WMS Warehouse System_`;
               );
             })
           ) : (
-            // Massal Multi-Order Picking List Mode (Shopee Tabular Style)
+            // Massal Multi-Order / Multi-Batch Picking List A4 (Prinsip Manual/Alter + Penanda Batch + QR #OUT per Batch)
             (() => {
               const todayStr = new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
-              const totalOrders = printPayload.orders.length;
-              const totalAllQty = printPayload.orders.reduce((acc, o) => {
-                const items = ensureOrderItems(o);
-                return acc + items.reduce((q, it) => q + (Number(it.qty) || 0), 0);
-              }, 0);
               const operatorName = session?.name || getUserPersonName(session?.username) || 'Petugas Gudang';
+              const batchGroupsToRender =
+                printPayload.pickingBatchGroups && printPayload.pickingBatchGroups.length > 0
+                  ? printPayload.pickingBatchGroups
+                  : [
+                      {
+                        batchNoSj: printPayload.orders[0]?.batch_id || 'MANUAL-BATCH',
+                        courierLabel: MANUAL_COURIER_GROUP_LABELS[classifyManualCourierGroup(printPayload.orders[0])],
+                        seqStart: printPayload.orders[0]?.daily_seq_no || 1,
+                        seqEnd: printPayload.orders[printPayload.orders.length - 1]?.daily_seq_no || printPayload.orders.length,
+                        invoicePicking: printPayload.pickingInvoice,
+                        qrDataUrl: printPayload.pickingQrDataUrl,
+                        orders: printPayload.orders,
+                      },
+                    ];
 
-              return (
-                <div className="bg-white w-full text-black p-2 max-w-[850px] mx-auto text-[9.5px]">
-                  {/* Print Header dengan QR #OUT [invoice_picking] Standar Shopee */}
-                  <div className="border-b-2 border-black pb-2 mb-3">
-                    <div className="flex justify-between items-start gap-4">
-                      <div className="flex-1">
-                        <h1 className="text-base font-black tracking-tight uppercase">
-                          SURAT JALAN & PICKING LIST MANUAL SHIPMENT
-                        </h1>
-                        {printPayload.pickingInvoice && (
-                          <div className="text-xs font-black font-mono mt-0.5">
-                            INVOICE PICKING: {printPayload.pickingInvoice}
+              return batchGroupsToRender.map((grp, gIdx) => {
+                const totalOrders = grp.orders.length;
+                const totalAllQty = grp.orders.reduce((acc, o) => {
+                  const items = ensureOrderItems(o);
+                  return acc + items.reduce((q, it) => q + (Number(it.qty) || 0), 0);
+                }, 0);
+
+                return (
+                  <div
+                    key={`${grp.batchNoSj}-${gIdx}`}
+                    className="page-break bg-white w-full text-black p-2 max-w-[850px] mx-auto text-[9.5px]"
+                    style={{
+                      pageBreakAfter: gIdx < batchGroupsToRender.length - 1 ? 'always' : 'auto',
+                      breakAfter: gIdx < batchGroupsToRender.length - 1 ? 'page' : 'auto',
+                    }}
+                  >
+                    {/* Print Header dengan Batch Penanda & QR #OUT [invoice_picking] */}
+                    <div className="border-b-2 border-black pb-2 mb-3">
+                      <div className="flex justify-between items-start gap-4">
+                        <div className="flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h1 className="text-base font-black tracking-tight uppercase">
+                              SURAT JALAN &amp; PICKING LIST MANUAL SHIPMENT
+                            </h1>
+                            <span className="font-mono font-black text-[10px] border border-black px-1.5 py-0.5 bg-gray-100">
+                              {grp.courierLabel}
+                            </span>
                           </div>
-                        )}
-                        <div className="text-[10px] text-gray-700 mt-0.5">
-                          WMS Warehouse Management System • Format A4 Portrait • Tgl Cetak: {todayStr}
+                          <div className="text-[11px] font-black font-mono mt-0.5 flex flex-wrap items-center gap-3">
+                            <span>BATCH: {grp.batchNoSj}</span>
+                            <span>
+                              URUT: #{grp.seqStart}
+                              {grp.seqEnd !== grp.seqStart ? `–#${grp.seqEnd}` : ''}
+                            </span>
+                            {grp.invoicePicking && <span>INVOICE PICKING: {grp.invoicePicking}</span>}
+                          </div>
+                          <div className="text-[10px] text-gray-700 mt-0.5">
+                            WMS Warehouse Management System • Format A4 Portrait • Tgl Cetak: {todayStr}
+                          </div>
+                          {grp.invoicePicking && (
+                            <div className="text-[8.5px] text-gray-600 mt-0.5">
+                              Scan QR di kanan atas saat input scan keluar via WA (<b>#OUT {grp.invoicePicking}</b>) agar Tugas Picking App otomatis selesai.
+                            </div>
+                          )}
                         </div>
-                        {printPayload.pickingInvoice && (
-                          <div className="text-[8.5px] text-gray-600 mt-0.5">
-                            Scan QR di kanan atas saat input scan keluar via WA (<b>#OUT {printPayload.pickingInvoice}</b>) agar Tugas Picking otomatis selesai.
+                        {grp.qrDataUrl && grp.invoicePicking ? (
+                          <div className="border-2 border-black p-1.5 flex flex-col items-center justify-center shrink-0 bg-white w-[125px]">
+                            <img
+                              src={grp.qrDataUrl}
+                              alt={`#OUT ${grp.invoicePicking}`}
+                              className="w-[84px] h-[84px] object-contain block"
+                            />
+                            <div className="text-[7.5px] font-bold uppercase text-gray-600 mt-0.5">Scan WA:</div>
+                            <div className="text-[8.5px] font-mono font-black text-center leading-tight break-all">
+                              #OUT {grp.invoicePicking}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-right text-[10px] font-mono">
+                            <div><b>Tgl Cetak:</b> {todayStr}</div>
+                            <div><b>Batch:</b> {grp.batchNoSj}</div>
                           </div>
                         )}
                       </div>
-                      {printPayload.pickingQrDataUrl && printPayload.pickingInvoice ? (
-                        <div className="border-2 border-black p-1.5 flex flex-col items-center justify-center shrink-0 bg-white w-[125px]">
-                          <img
-                            src={printPayload.pickingQrDataUrl}
-                            alt={`#OUT ${printPayload.pickingInvoice}`}
-                            className="w-[84px] h-[84px] object-contain block"
-                          />
-                          <div className="text-[7.5px] font-bold uppercase text-gray-600 mt-0.5">Scan WA:</div>
-                          <div className="text-[8.5px] font-mono font-black text-center leading-tight break-all">
-                            #OUT {printPayload.pickingInvoice}
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="text-right text-[10px] font-mono">
-                          <div><b>Tgl Cetak:</b> {todayStr}</div>
-                          <div><b>Filter:</b> Manual Shipment</div>
-                        </div>
-                      )}
                     </div>
-                  </div>
 
-                  {/* Summary Info */}
-                  <div className="flex justify-between items-center text-[10px] mb-3 bg-gray-100 p-2 border border-gray-300 rounded">
-                    <div><b>Total Pesanan:</b> {totalOrders} Pesanan</div>
-                    <div><b>Total Barang:</b> {totalAllQty} Pcs</div>
-                    <div><b>Petugas Picking:</b> {operatorName}</div>
-                    <div><b>Petugas QC / Packing:</b> ____________________</div>
-                  </div>
+                    {/* Summary Info */}
+                    <div className="flex justify-between items-center text-[10px] mb-3 bg-gray-100 p-2 border border-gray-300 rounded">
+                      <div><b>Total Pesanan:</b> {totalOrders} Pesanan</div>
+                      <div><b>Total Barang:</b> {totalAllQty} Pcs</div>
+                      <div><b>Petugas Picking:</b> {operatorName}</div>
+                      <div><b>Petugas QC / Packing:</b> ____________________</div>
+                    </div>
 
-                  {/* Orders Table */}
-                  <table className="w-full border-collapse text-[9.5px]">
-                    <thead>
-                      <tr className="bg-gray-200">
-                        <th className="border border-black p-1 text-center font-black w-[4%]">No</th>
-                        <th className="border border-black p-1 text-center font-black w-[15%]">No. Pesanan & Resi</th>
-                        <th className="border border-black p-1 text-center font-black w-[12%]">Opsi Pengiriman</th>
-                        <th className="border border-black p-1 text-center font-black w-[15%]">Nama Penerima & HP</th>
-                        <th className="border border-black p-1 text-center font-black w-[10%]">Lokasi Rak</th>
-                        <th className="border border-black p-1 text-left font-black w-[25%]">SKU & Nama Barang</th>
-                        <th className="border border-black p-1 text-center font-black w-[5%]">Qty</th>
-                        <th className="border border-black p-1 text-center font-black w-[4%]">Pick</th>
-                        <th className="border border-black p-1 text-left font-black w-[10%]">Catatan</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {printPayload.orders.map((order, orderIdx) => {
-                        const items = ensureOrderItems(order);
-                        const rowCount = items.length || 1;
-                        
-                        return items.map((item, itemIdx) => (
-                          <tr key={`${order.no_pesanan}-${itemIdx}`}>
-                            {/* Order-level merged columns */}
-                            {itemIdx === 0 && (
-                              <>
-                                <td rowSpan={rowCount} className="border border-black p-1 text-center align-middle font-bold">
-                                  {orderIdx + 1}
-                                </td>
-                                <td rowSpan={rowCount} className="border border-black p-1 text-center align-middle font-mono">
-                                  <div className="font-black text-[10px]">{order.no_pesanan}</div>
-                                  {order.no_resi && <div className="text-[8.5px] text-gray-700 mt-0.5">{order.no_resi}</div>}
-                                </td>
-                                <td rowSpan={rowCount} className="border border-black p-1 text-center align-middle font-bold text-[9px]">
-                                  {order.jasa_kirim || '-'}
-                                  {order.no_transaksi_pengirim && order.no_transaksi_pengirim.length > 0 && (
-                                    <div className="text-[8px] text-gray-600 mt-0.5">
-                                      DealPOS: {order.no_transaksi_pengirim.join(', ')}
+                    {/* Orders Table */}
+                    <table className="w-full border-collapse text-[9.5px]">
+                      <thead>
+                        <tr className="bg-gray-200">
+                          <th className="border border-black p-1 text-center font-black w-[5%]">No / Urut</th>
+                          <th className="border border-black p-1 text-center font-black w-[15%]">No. Pesanan &amp; Resi</th>
+                          <th className="border border-black p-1 text-center font-black w-[12%]">Opsi Pengiriman</th>
+                          <th className="border border-black p-1 text-center font-black w-[15%]">Nama Penerima &amp; HP</th>
+                          <th className="border border-black p-1 text-center font-black w-[10%]">Lokasi Rak</th>
+                          <th className="border border-black p-1 text-left font-black w-[24%]">SKU &amp; Nama Barang</th>
+                          <th className="border border-black p-1 text-center font-black w-[5%]">Qty</th>
+                          <th className="border border-black p-1 text-center font-black w-[4%]">Pick</th>
+                          <th className="border border-black p-1 text-left font-black w-[10%]">Catatan</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {grp.orders.map((order, orderIdx) => {
+                          const items = ensureOrderItems(order);
+                          const rowCount = items.length || 1;
+
+                          return items.map((item, itemIdx) => (
+                            <tr key={`${order.no_pesanan}-${itemIdx}`}>
+                              {/* Order-level merged columns */}
+                              {itemIdx === 0 && (
+                                <>
+                                  <td rowSpan={rowCount} className="border border-black p-1 text-center align-middle font-mono">
+                                    <div className="font-black text-[10.5px]">
+                                      {order.daily_seq_no ? `#${order.daily_seq_no}` : orderIdx + 1}
                                     </div>
-                                  )}
-                                </td>
-                                <td rowSpan={rowCount} className="border border-black p-1 align-middle">
-                                  <div className="font-bold">{order.nama_tujuan}</div>
-                                  {order.no_telp_tujuan && <div className="font-mono text-[8.5px] text-gray-700">{order.no_telp_tujuan}</div>}
-                                </td>
-                              </>
-                            )}
-
-                            {/* Item-level Lokasi Rak */}
-                            <td className="border border-black p-1 text-center align-middle font-black text-[10px] bg-gray-50">
-                              {(() => {
-                                const ful = (item.fulfillment || (item as any).toko_asal || (item as any).store_name || '').trim();
-                                const fulLower = ful.toLowerCase();
-                                const isStoreFulfillment = ful && 
-                                  !fulLower.includes('marketplace') && 
-                                  !fulLower.includes('gudang') && 
-                                  !fulLower.includes('warehouse');
-
-                                if (isStoreFulfillment) {
-                                  const code = getStoreCode(ful) || ful;
-                                  return (
-                                    <span className="text-blue-900 font-black uppercase text-[10px]">
-                                      {code}
-                                    </span>
-                                  );
-                                }
-                                const cleanSku = String(item.sku || '').trim().toUpperCase();
-                                const avail = stockMap.get(cleanSku);
-                                const reqQty = Number(item.qty) || 1;
-                                const storeFallback =
-                                  avail && avail.warehouseTotalQty < reqQty && avail.storeStocks.length > 0
-                                    ? `Store: ${avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')}`
-                                    : '';
-                                return (
-                                  <>
-                                    <div>{item.lokasi || (avail && avail.locations.length > 0 ? avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ') : '-')}</div>
-                                    {storeFallback && (
-                                      <div className="text-[7.5px] font-bold text-gray-700 mt-0.5 leading-tight">
-                                        {storeFallback}
+                                    {order.daily_seq_no && (
+                                      <div className="text-[7.5px] text-gray-600">({orderIdx + 1})</div>
+                                    )}
+                                  </td>
+                                  <td rowSpan={rowCount} className="border border-black p-1 text-center align-middle font-mono">
+                                    <div className="font-black text-[10px]">{order.no_pesanan}</div>
+                                    {order.batch_id && (
+                                      <div className="text-[7.5px] font-bold text-gray-700 mt-0.5">{order.batch_id}</div>
+                                    )}
+                                    {order.no_resi && <div className="text-[8.5px] text-gray-700 mt-0.5">{order.no_resi}</div>}
+                                  </td>
+                                  <td rowSpan={rowCount} className="border border-black p-1 text-center align-middle font-bold text-[9px]">
+                                    {order.jasa_kirim || '-'}
+                                    {order.no_transaksi_pengirim && order.no_transaksi_pengirim.length > 0 && (
+                                      <div className="text-[8px] text-gray-600 mt-0.5">
+                                        DealPOS: {order.no_transaksi_pengirim.join(', ')}
                                       </div>
                                     )}
-                                  </>
-                                );
-                              })()}
-                            </td>
-
-                            {/* Item SKU & Nama */}
-                            <td className="border border-black p-1 align-middle">
-                              <div className="font-black text-[9.5px]">{item.sku}</div>
-                              <div className="text-gray-800 text-[8.5px]">{item.nama_produk}</div>
-                              {item.size && (
-                                <div className="text-gray-600 italic text-[8px]">Var: {item.size}</div>
+                                  </td>
+                                  <td rowSpan={rowCount} className="border border-black p-1 align-middle">
+                                    <div className="font-bold">{order.nama_tujuan}</div>
+                                    {order.no_telp_tujuan && <div className="font-mono text-[8.5px] text-gray-700">{order.no_telp_tujuan}</div>}
+                                  </td>
+                                </>
                               )}
-                              {(() => {
-                                const ful = (item.fulfillment || '').trim();
-                                const isStore = ful && !ful.toLowerCase().includes('marketplace') && !ful.toLowerCase().includes('gudang') && !ful.toLowerCase().includes('warehouse');
-                                if (isStore) {
+
+                              {/* Item-level Lokasi Rak */}
+                              <td className="border border-black p-1 text-center align-middle font-black text-[10px] bg-gray-50">
+                                {(() => {
+                                  const ful = (item.fulfillment || (item as any).toko_asal || (item as any).store_name || '').trim();
+                                  const fulLower = ful.toLowerCase();
+                                  const isStoreFulfillment = ful &&
+                                    !fulLower.includes('marketplace') &&
+                                    !fulLower.includes('gudang') &&
+                                    !fulLower.includes('warehouse');
+
+                                  if (isStoreFulfillment) {
+                                    const code = getStoreCode(ful) || ful;
+                                    return (
+                                      <span className="text-blue-900 font-black uppercase text-[10px]">
+                                        {code}
+                                      </span>
+                                    );
+                                  }
+                                  const cleanSku = String(item.sku || '').trim().toUpperCase();
+                                  const avail = stockMap.get(cleanSku);
+                                  const reqQty = Number(item.qty) || 1;
+                                  const storeFallback =
+                                    avail && avail.warehouseTotalQty < reqQty && avail.storeStocks.length > 0
+                                      ? `Store: ${avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')}`
+                                      : '';
                                   return (
-                                    <div className="text-blue-700 font-bold text-[8px] mt-0.5">
-                                      Fulfill: {ful}
-                                    </div>
+                                    <>
+                                      <div>{item.lokasi || (avail && avail.locations.length > 0 ? avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ') : '-')}</div>
+                                      {storeFallback && (
+                                        <div className="text-[7.5px] font-bold text-gray-700 mt-0.5 leading-tight">
+                                          {storeFallback}
+                                        </div>
+                                      )}
+                                    </>
                                   );
-                                }
-                                return null;
-                              })()}
-                              {(item.needs_alteration || !!item.id_form_alter) && (
-                                <div className="text-rose-600 font-bold text-[8px] mt-0.5">Wajib Alterasi!</div>
-                              )}
-                            </td>
+                                })()}
+                              </td>
 
-                            {/* Qty */}
-                            <td className="border border-black p-1 text-center align-middle font-black text-[11px]">
-                              {item.qty}
-                            </td>
+                              {/* Item SKU & Nama */}
+                              <td className="border border-black p-1 align-middle">
+                                <div className="font-black text-[9.5px]">{item.sku}</div>
+                                <div className="text-gray-800 text-[8.5px]">{item.nama_produk}</div>
+                                {item.size && (
+                                  <div className="text-gray-600 italic text-[8px]">Var: {item.size}</div>
+                                )}
+                                {(() => {
+                                  const ful = (item.fulfillment || '').trim();
+                                  const isStore = ful && !ful.toLowerCase().includes('marketplace') && !ful.toLowerCase().includes('gudang') && !ful.toLowerCase().includes('warehouse');
+                                  if (isStore) {
+                                    return (
+                                      <div className="text-blue-700 font-bold text-[8px] mt-0.5">
+                                        Fulfill: {ful}
+                                      </div>
+                                    );
+                                  }
+                                  return null;
+                                })()}
+                                {(item.needs_alteration || !!item.id_form_alter) && (
+                                  <div className="text-rose-600 font-bold text-[8px] mt-0.5">Wajib Alterasi!</div>
+                                )}
+                              </td>
 
-                            {/* Checkbox */}
-                            <td className="border border-black p-1 align-middle text-center">
-                              <div className="w-3.5 h-3.5 border border-black mx-auto"></div>
-                            </td>
+                              {/* Qty */}
+                              <td className="border border-black p-1 text-center align-middle font-black text-[11px]">
+                                {item.qty}
+                              </td>
 
-                            {/* Catatan / Keterangan */}
-                            <td className="border border-black p-1 text-[8px] align-middle">
-                              {itemIdx === 0 && order.notes_paket ? order.notes_paket : ''}
-                            </td>
-                          </tr>
-                        ));
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              );
+                              {/* Checkbox */}
+                              <td className="border border-black p-1 align-middle text-center">
+                                <div className="w-3.5 h-3.5 border border-black mx-auto"></div>
+                              </td>
+
+                              {/* Catatan / Keterangan */}
+                              <td className="border border-black p-1 text-[8px] align-middle">
+                                {itemIdx === 0 && order.notes_paket ? order.notes_paket : ''}
+                              </td>
+                            </tr>
+                          ));
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              });
             })()
           )}
         </div>
@@ -7711,10 +7891,16 @@ _WMS Warehouse System_`;
           onPrintPickingSj={(blocks, invoiceMap) => {
             void handlePrintPickingSjA4(blocks, invoiceMap);
           }}
-          onCommitted={async () => {
+          onCommitted={async (committedOrders) => {
             setSelectedOrders(new Set());
             await loadOrders(true);
-            setStageTab('diproses');
+            const allMovedToDiproses =
+              Array.isArray(committedOrders) &&
+              committedOrders.length > 0 &&
+              committedOrders.every((o) => o.status === 'diproses' || o.status === 'dikirim' || o.status === 'selesai');
+            if (allMovedToDiproses) {
+              setStageTab('diproses');
+            }
           }}
         />
       )}
