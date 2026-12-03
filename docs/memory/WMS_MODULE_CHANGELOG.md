@@ -4,6 +4,14 @@
 
 ---
 
+## v2.58.2 — 3 Desember 2026
+**Modul**: Analisa & Balancing Stock — Format `pcs / SKU Unik` (`src/utils/balancingAnalyticsEngine.ts`, `src/components/analytics/BalancingAnalyticsView.tsx`)
+- **Label KPI & Header Tabel Lebih Informatif (`X pcs / Y SKU` & `X rute · Y SKU`)**:
+  - Menambahkan penghitungan jumlah SKU unik (`interstore_skus`, `pull_skus`, `replenish_mp_skus`) langsung ke `balancing_summary` di `balancingAnalyticsEngine.ts` agar kartu **Replenish MP** juga menampilkan jumlah SKU unik sejak dimuat tanpa menunggu tier Heavy diunduh.
+  - Mengganti singkatan `(brs)` pada kartu KPI & header tabel `BalancingAnalyticsView.tsx` menjadi `pcs / SKU` di kartu KPI dan `rute · SKU` di header tabel.
+
+---
+
 ## v2.58.1 — 3 Desember 2026
 **Modul**: Analisa & Balancing Stock — Hide / Unhide Ringkasan (`src/components/analytics/BalancingAnalyticsView.tsx`)
 - **Toggle Sembunyikan / Tampilkan Ringkasan Persisten (`wms_balancing_hide_summary_v1`)**:

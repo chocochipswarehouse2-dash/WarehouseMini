@@ -515,6 +515,24 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
   };
 
   const summary = core?.metadata?.balancing_summary;
+  const interstoreSkus = useMemo(
+    () =>
+      summary?.interstore_skus ??
+      (core ? new Set(core.interstore_recommendations.map((r) => r.sku)).size : 0),
+    [summary?.interstore_skus, core]
+  );
+  const pullSkus = useMemo(
+    () =>
+      summary?.pull_skus ??
+      (core ? new Set(core.pull_recommendations.map((r) => r.sku)).size : 0),
+    [summary?.pull_skus, core]
+  );
+  const replenishSkus = useMemo(
+    () =>
+      summary?.replenish_mp_skus ??
+      (heavy ? new Set(heavy.replenish_mp_recommendations.map((r) => r.sku)).size : null),
+    [summary?.replenish_mp_skus, heavy]
+  );
 
   if (loadingCore) {
     return (
@@ -760,7 +778,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
               <div className="text-[11px] font-bold text-slate-500">Mutasi Antar Toko</div>
               <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
                 {formatNum(summary?.interstore_qty)} pcs{' '}
-                <span className="text-xs font-semibold text-slate-400">({formatNum(summary?.interstore_lines)} brs)</span>
+                <span className="text-xs font-semibold text-slate-400">/ {formatNum(interstoreSkus)} SKU</span>
               </div>
               <div className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400">
                 {formatIdr(summary?.interstore_value)}
@@ -771,7 +789,9 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
               <div className="text-[11px] font-bold text-slate-500">Replenish MP → Toko</div>
               <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
                 {formatNum(summary?.replenish_mp_qty)} pcs{' '}
-                <span className="text-xs font-semibold text-slate-400">({formatNum(summary?.replenish_mp_lines)} brs)</span>
+                <span className="text-xs font-semibold text-slate-400">
+                  / {replenishSkus !== null ? `${formatNum(replenishSkus)} SKU` : `${formatNum(summary?.replenish_mp_lines)} rute`}
+                </span>
               </div>
               <div className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
                 {formatIdr(summary?.replenish_mp_value)}
@@ -782,7 +802,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
               <div className="text-[11px] font-bold text-slate-500">Tarik ke Online</div>
               <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
                 {formatNum(summary?.pull_qty)} pcs{' '}
-                <span className="text-xs font-semibold text-slate-400">({formatNum(summary?.pull_lines)} brs)</span>
+                <span className="text-xs font-semibold text-slate-400">/ {formatNum(pullSkus)} SKU</span>
               </div>
               <div className="text-[11px] font-mono text-amber-600 dark:text-amber-400">
                 {formatIdr(summary?.pull_value)}
@@ -1960,6 +1980,7 @@ const RecommendationSection: React.FC<{
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const slice = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const totalQty = useMemo(() => rows.reduce((s, r) => s + (Number(r.quantity) || 0), 0), [rows]);
+  const uniqueSkus = useMemo(() => new Set(rows.map((r) => r.sku)).size, [rows]);
 
   return (
     <div className="space-y-2.5">
@@ -1979,7 +2000,7 @@ const RecommendationSection: React.FC<{
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
         <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between font-bold">
           <span>{title}</span>
-          <span className="font-mono text-slate-500">{formatNum(rows.length)} baris</span>
+          <span className="font-mono text-slate-500">{formatNum(rows.length)} rute · {formatNum(uniqueSkus)} SKU</span>
         </div>
 
         {slice.length === 0 ? (

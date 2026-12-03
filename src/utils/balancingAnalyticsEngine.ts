@@ -388,12 +388,15 @@ export interface BalancingCoreSnapshot {
     total_sales_2026: { qty: number; amount: number };
     balancing_summary: {
       interstore_lines: number;
+      interstore_skus?: number;
       interstore_qty: number;
       interstore_value: number;
       pull_lines: number;
+      pull_skus?: number;
       pull_qty: number;
       pull_value: number;
       replenish_mp_lines: number;
+      replenish_mp_skus?: number;
       replenish_mp_qty: number;
       replenish_mp_value: number;
     };
@@ -2264,12 +2267,15 @@ export function computeBalancingAnalytics(params: {
       total_sales_2026: { qty: tot26Qty, amount: tot26Amt },
       balancing_summary: {
         interstore_lines: rebalancingRecs.length,
+        interstore_skus: new Set(rebalancingRecs.map((r) => r.sku)).size,
         interstore_qty: rebalancingRecs.reduce((s, r) => s + r.quantity, 0),
         interstore_value: rebalancingRecs.reduce((s, r) => s + r.quantity * r.price, 0),
         pull_lines: pullRecs.length,
+        pull_skus: new Set(pullRecs.map((r) => r.sku)).size,
         pull_qty: pullRecs.reduce((s, r) => s + r.quantity, 0),
         pull_value: pullRecs.reduce((s, r) => s + r.quantity * r.price, 0),
         replenish_mp_lines: replenishMpRecs.length,
+        replenish_mp_skus: new Set(replenishMpRecs.map((r) => r.sku)).size,
         replenish_mp_qty: replenishMpRecs.reduce((s, r) => s + r.quantity, 0),
         replenish_mp_value: replenishMpRecs.reduce((s, r) => s + r.quantity * r.price, 0),
       },
