@@ -153,7 +153,8 @@ function formatDateHeader(dateStr: string): string {
 export async function buildProduksiModernExcelBuffer(
   productBlocks: MatrixProductBlock[],
   activeTab: 'CMT' | 'Kargo' = 'CMT',
-  onProgress?: (msg: string) => void
+  onProgress?: (msg: string) => void,
+  options?: { includeImages?: boolean }
 ): Promise<ArrayBuffer> {
   if (!productBlocks || productBlocks.length === 0) {
     throw new Error('Tidak ada data kedatangan produksi untuk diekspor.');
@@ -762,9 +763,13 @@ export async function buildProduksiModernExcelBuffer(
       }
 
       // PHOTO
+      const includeImages = options?.includeImages !== false;
       const photoCell = firstRow.getCell(5);
       photoCell.alignment = { vertical: 'middle', horizontal: 'center' };
-      if (block.photoUrl) {
+      if (!includeImages) {
+        photoCell.value = block.photoUrl ? 'Foto di WMS' : '-';
+        photoCell.font = { color: { argb: 'FF64748B' }, size: 8.5 };
+      } else if (block.photoUrl) {
         try {
           const maxW = 250;
           const maxH = Math.max(200, totalSubRows * rowHeightAllocated - 12);
@@ -795,6 +800,9 @@ export async function buildProduksiModernExcelBuffer(
         } catch (e) {
           console.warn('Could not embed image in excel:', e);
         }
+      } else {
+        photoCell.value = '-';
+        photoCell.font = { color: { argb: 'FF94A3B8' }, size: 8.5 };
       }
     }
 
@@ -980,9 +988,10 @@ export async function buildProduksiModernExcelBuffer(
 export async function exportProduksiToModernExcel(
   productBlocks: MatrixProductBlock[],
   activeTab: 'CMT' | 'Kargo' = 'CMT',
-  onProgress?: (msg: string) => void
+  onProgress?: (msg: string) => void,
+  options?: { includeImages?: boolean }
 ): Promise<void> {
-  const buffer = await buildProduksiModernExcelBuffer(productBlocks, activeTab, onProgress);
+  const buffer = await buildProduksiModernExcelBuffer(productBlocks, activeTab, onProgress, options);
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });

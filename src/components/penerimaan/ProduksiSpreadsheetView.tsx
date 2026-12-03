@@ -32,6 +32,8 @@ import {
   RefreshCw,
   MoreHorizontal,
   Scale,
+  Share2,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { PenerimaanProduksiItem, ProductItem, ProduksiQtyNotaRecord } from '../../types';
 import { exportProduksiToModernExcel } from '../../utils/excelProduksiExporter';
@@ -71,6 +73,12 @@ interface ProduksiSpreadsheetViewProps {
   onOpenHitungUlang?: (kode?: string, tanggal?: string) => void;
   onOpenEditBatch?: (noSuratJalan: string) => void;
   onRefreshData?: () => Promise<void>;
+  onOpenShare?: (opts: {
+    kategori: 'CMT' | 'Kargo';
+    noSuratJalan?: string;
+    initialTab?: 'wa' | 'email' | 'settings';
+    blocks?: MatrixProductBlock[];
+  }) => void;
 }
 
 export interface MatrixSizeItem {
@@ -162,6 +170,7 @@ export const ProduksiSpreadsheetView: React.FC<ProduksiSpreadsheetViewProps> = (
   onOpenHitungUlang,
   onOpenEditBatch,
   onRefreshData,
+  onOpenShare,
 }) => {
   // Tab State: 'CMT' | 'Kargo'
   const [activeTab, setActiveTab] = useState<'CMT' | 'Kargo'>(() => {
@@ -2010,6 +2019,18 @@ export const ProduksiSpreadsheetView: React.FC<ProduksiSpreadsheetViewProps> = (
             <span>Push Sheet</span>
           </button>
 
+          {onOpenShare && (
+            <button
+              type="button"
+              onClick={() => onOpenShare({ kategori: activeTab, initialTab: 'wa' })}
+              className="hidden sm:inline-flex min-h-[40px] items-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition cursor-pointer border border-slate-200 dark:border-slate-700 shrink-0"
+              title="Bagikan data penerimaan via Bot WA Fonnte, Copas, atau Email GAS + Excel"
+            >
+              <Share2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>Bagikan Data</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setIsToolbarMenuOpen(true)}
@@ -3441,6 +3462,30 @@ export const ProduksiSpreadsheetView: React.FC<ProduksiSpreadsheetViewProps> = (
             ],
           },
           {
+            title: 'Bagikan & Setup',
+            items: [
+              ...(onOpenShare
+                ? [
+                    {
+                      id: 'share-spreadsheet',
+                      label: 'Bagikan Data (WA / Email)',
+                      description: 'Kirim via Bot Fonnte, Copas, atau Email GAS + Excel',
+                      icon: <Share2 className="w-4 h-4" />,
+                      tone: 'primary' as const,
+                      onClick: () => onOpenShare({ kategori: activeTab, initialTab: 'wa' }),
+                    },
+                    {
+                      id: 'share-setup',
+                      label: 'Setup Default WA & Email',
+                      description: 'Atur kontak/grup WA & Email bawaan CMT/Kargo',
+                      icon: <SlidersHorizontal className="w-4 h-4" />,
+                      onClick: () => onOpenShare({ kategori: activeTab, initialTab: 'settings' }),
+                    },
+                  ]
+                : []),
+            ],
+          },
+          {
             title: 'Ekspor & Cetak',
             items: [
               {
@@ -3508,6 +3553,22 @@ export const ProduksiSpreadsheetView: React.FC<ProduksiSpreadsheetViewProps> = (
                             description: `Buka lembar hitung ulang untuk kode #${actionSheetBlock.code}`,
                             icon: <Scale className="w-4 h-4" />,
                             onClick: () => onOpenHitungUlang(actionSheetBlock.code),
+                          },
+                        ]
+                      : []),
+                    ...(onOpenShare
+                      ? [
+                          {
+                            id: 'share-code',
+                            label: 'Bagikan Kode Ini (WA / Email)',
+                            description: `Kirim data #${actionSheetBlock.code} via Fonnte WA, Copas, atau Email GAS`,
+                            icon: <Share2 className="w-4 h-4" />,
+                            onClick: () =>
+                              onOpenShare({
+                                kategori: activeTab,
+                                initialTab: 'wa',
+                                blocks: [actionSheetBlock],
+                              }),
                           },
                         ]
                       : []),

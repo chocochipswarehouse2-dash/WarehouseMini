@@ -725,6 +725,13 @@ function handleSendEmail(payload) {
       .filter(function(e) { return e.indexOf('@') > 0; });
     var cc = ccList.join(',');
 
+    var rawBcc = String(payload.bcc || '');
+    var bccList = rawBcc
+      .split(/[,;\n]+/)
+      .map(function(e) { return e.trim(); })
+      .filter(function(e) { return e.indexOf('@') > 0; });
+    var bcc = bccList.join(',');
+
     var subject = payload.subject || 'Notifikasi Pesanan Chocochips';
     var htmlBody = payload.htmlBody || payload.body || '';
     var fromName = payload.fromName || 'Chocochips - Pusat Resolusi';
@@ -742,14 +749,35 @@ function handleSendEmail(payload) {
     if (cc) {
       mailOpts.cc = cc;
     }
+    if (bcc) {
+      mailOpts.bcc = bcc;
+    }
     if (payload.replyTo) {
       mailOpts.replyTo = payload.replyTo;
+    }
+
+    var attachmentBlobs = [];
+    if (Array.isArray(payload.attachments) && payload.attachments.length > 0) {
+      for (var i = 0; i < payload.attachments.length; i++) {
+        var att = payload.attachments[i];
+        if (!att || !att.base64) continue;
+        var cleanB64 = String(att.base64).replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+        if (!cleanB64) continue;
+        var decodedBytes = Utilities.base64Decode(cleanB64);
+        var mimeType = att.mimeType || 'application/octet-stream';
+        var fileName = att.fileName || ('lampiran_' + (i + 1) + '.xlsx');
+        attachmentBlobs.push(Utilities.newBlob(decodedBytes, mimeType, fileName));
+      }
+      if (attachmentBlobs.length > 0) {
+        mailOpts.attachments = attachmentBlobs;
+      }
     }
 
     MailApp.sendEmail(mailOpts);
 
     return jsonResponse({
       success: true,
+      attachmentCount: attachmentBlobs.length,
       message: 'Email berhasil terkirim ke ' + to + (cc ? ' (CC: ' + cc + ')' : '')
     });
   } catch (err) {

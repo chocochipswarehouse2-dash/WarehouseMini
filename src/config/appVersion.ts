@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.52.1",
-  "versionCode": 721,
+  "version": "v2.53.0",
+  "versionCode": 730,
   "buildDate": "3 Desember 2026",
-  "buildHash": "wms-261203-v721-0738",
-  "releaseTitle": "WMS v2.52.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261203-v730-0852",
+  "releaseTitle": "WMS v2.53.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Audit tampilan & ukuran modal Pengaturan Email & Pusat Resolusi agar anti-terpotong",
     "Tambah opsi Link Google Spreadsheet & tombol Export Data CSV di Retur Barang",
@@ -29,6 +29,19 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.52.1",
+    "versionCode": 721,
+    "buildDate": "3 Desember 2026",
+    "buildHash": "wms-261203-v721-0738",
+    "releaseTitle": "WMS v2.52.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Audit tampilan & ukuran modal Pengaturan Email & Pusat Resolusi agar anti-terpotong",
+      "Tambah opsi Link Google Spreadsheet & tombol Export Data CSV di Retur Barang",
+      "Desain ulang tabel/kartu & toolbar Retur Barang seragam tema Pesanan Saya (12-kolom rowSpan, Sticky Header, Mobile Compact List, & Action Sheet)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.52.0",
     "versionCode": 720,
@@ -108,17 +121,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "2 Desember 2026",
     "buildHash": "wms-261202-v705-0259",
     "releaseTitle": "WMS v2.50.5 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menolak otomatis pengajuan/edit/approval lembur duplikat atau beririsan jam di tanggal sama, lembur menabrak jam kerja shift (mis. 06:00-09:00 pada Shift 1 08:00-17:00), lembur di tanggal Cuti/Izin/Sakit aktif, durasi tidak wajar (>12 jam), serta cuti ganda/terbalik; menyinkronkan otomatis total_lembur = durasi × rate saat edit; memperluas detektor audit payroll; serta menanamkan skill permanen wms-hr-integrity-guardrails."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.50.4",
-    "versionCode": 704,
-    "buildDate": "2 Desember 2026",
-    "buildHash": "wms-261202-v704-0151",
-    "releaseTitle": "WMS v2.50.4 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Menolak otomatis pengajuan/edit/approval lembur duplikat atau beririsan jam di tanggal sama, lembur menabrak jam kerja shift (mis. 06:00-09:00 pada Shift 1 08:00-17:00), lembur di tanggal Cuti/Izin/Sakit aktif, durasi tidak wajar (>12 jam), serta cuti ganda/terbalik; menyinkronkan otomatis total_lembur = durasi × rate saat edit; memperluas detektor audit payroll; serta menanamkan skill permanen wms-hr-integrity-guardrails."
     ],

@@ -4,6 +4,19 @@
 
 ---
 
+## v2.53.0 — 3 Desember 2026
+**Modul**: Penerimaan Produksi (Lokal CMT & Kargo) — Share Bot WA Fonnte / Copas & Email Otomatis GAS + Lampiran Excel (`src/services/produksiShareService.ts`, `src/components/penerimaan/ProduksiShareModal.tsx`, `src/components/PenerimaanProduksiView.tsx`, `src/components/penerimaan/ProduksiSpreadsheetView.tsx`, `src/utils/excelProduksiExporter.ts`, `gas/Code.js`)
+- **WA Bot Fonnte + Setup Kontak/Grup Default & Copas (`ProduksiShareModal.tsx`, `produksiShareService.ts`)**:
+  - Mendukung pengiriman otomatis melalui Bot WhatsApp Fonnte ke No. HP maupun ID Grup (`...@g.us`), pemilihan cepat tujuan default/preset tersimpan per kategori (**Lokal CMT** vs **Kargo**), input tujuan manual tambahan, serta tombol **`Salin Teks (Copas)`** 1-klik dan `Buka wa.me` bila ingin mengirim manual.
+  - Menyediakan tab **Setup Default** (`wms_system_docs` `produksi_share_settings_v1` + SWR 60s + `localStorage` fallback) untuk mengelola daftar preset No. HP / Grup WA beserta penerima & CC email default masing-masing kategori.
+- **Email Otomatis via GAS (`MailApp`) + Tabel Spreadsheet & Lampiran `.xlsx` (`gas/Code.js`, `excelProduksiExporter.ts`)**:
+  - Memperbarui `handleSendEmail` pada `gas/Code.js` (deploy Main Backend versi 944) agar mendukung parameter `bcc` dan array `attachments` base64 (`.xlsx`) selain `to`, `cc`, `subject`, `htmlBody`, dan `fromName`.
+  - Format email menggunakan bahasa operasional Indonesia baku (bebas AI slop), menampilkan **tabel format spreadsheet lengkap langsung di badan email** (`No`, `Kode & Produk`, `UP`, `Warna`, `Size`, kolom tanggal/SJ kedatangan, `Total`, serta kolom `Retur`/`Net` bila CMT memiliki retur), sekaligus melampirkan file Excel modern (`.xlsx`) dengan opsi `includeImages: false` bawaan agar ukuran lampiran ringan dan cepat terkirim.
+- **Akses Merata Lintas Tampilan (`PenerimaanProduksiView.tsx` & `ProduksiSpreadsheetView.tsx`)**:
+  - Terpasang di tombol **`Bagikan Data`** toolbar Desktop, `Utilitas Produksi`, `Menu Spreadsheet`, aksi per kartu/SJ, dan Action Sheet per blok kode di Spreadsheet View (baik untuk `Lokal CMT` maupun `Kargo`).
+
+---
+
 ## v2.52.1 — 3 Desember 2026
 **Modul**: Pesanan Saya — Impor Pesanan Online Auto-Selesai (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Auto-Masuk Tab `Selesai` Saat Paket Sudah Terkirim dari Status/Resi pada Impor Pesanan**:
