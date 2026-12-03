@@ -412,6 +412,19 @@ export const DashboardWorkToolsGrid: React.FC<DashboardWorkToolsGridProps> = ({
           onNavigate('pengaturan_sistem');
         },
       },
+      {
+        id: 'balancing_analytics',
+        title: 'Analisa & Balancing',
+        shortTitle: 'Balancing',
+        subtitle: 'Balancing antar-outlet, Pull, Replenish MP & Performa Stok',
+        category: 'warehouse',
+        priority: true,
+        icon: Scale,
+        iconTint: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400',
+        keywords: 'balancing analisa stok outlet pull replenish paperbag dealpos supabase c',
+        allowed: canAccessPage(session, 'balancing_analytics'),
+        onTrigger: () => onNavigate('balancing_analytics'),
+      },
 
       // === INBOUND & OUTBOUND ===
       {

@@ -36,6 +36,7 @@ export type ActivePage =
   | 'pusat_resolusi'
   | 'supabase_migration'
   | 'rekap_tagihan_jne'
+  | 'balancing_analytics'
   | 'trello_up'
   | 'live_chat'
   | 'pengaturan_sistem';
@@ -138,6 +139,7 @@ export type UserPermissionKey =
   | 'menu_ops_csv_distribusi'
   | 'menu_ops_bbk'
   | 'menu_rekap_tagihan_jne'
+  | 'menu_ops_analisa_balancing'
   // KARYAWAN & PRESENSI
   | 'menu_hr_karyawan'
   | 'menu_hr_presensi'

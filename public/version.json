@@ -1,9 +1,9 @@
 {
-  "version": "v2.56.0",
-  "versionCode": 760,
+  "version": "v2.57.0",
+  "versionCode": 770,
   "buildDate": "3 Desember 2026",
-  "buildHash": "wms-261203-v760-1542",
-  "releaseTitle": "WMS v2.56.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261203-v770-1826",
+  "releaseTitle": "WMS v2.57.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
     "Menghapus tombol + Chat Baru ganda di Live Chat",

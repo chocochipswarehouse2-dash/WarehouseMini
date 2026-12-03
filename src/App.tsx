@@ -119,6 +119,7 @@ import { CetakBarcodeProdukView } from './components/CetakBarcodeProdukView';
 import { PesananSayaView } from './components/PesananSaya/PesananSayaView';
 import PusatResolusiView from './components/PusatResolusi/PusatResolusiView';
 import { JneRekapView } from './components/JneRekapView';
+import { BalancingAnalyticsView } from './components/analytics/BalancingAnalyticsView';
 import { LiveChatWorkspace } from './components/LiveChat/LiveChatWorkspace';
 import { LiveChatFloatingWidget } from './components/LiveChat/LiveChatFloatingWidget';
 import { liveChatManager } from './services/liveChatService';
@@ -245,6 +246,7 @@ const PAGE_TO_PATH: Record<ActivePage, string> = {
   manual_shipment: 'manual-shipment',
   pusat_resolusi: 'pusat-resolusi',
   rekap_tagihan_jne: 'rekap-tagihan-jne',
+  balancing_analytics: 'analisa-balancing',
   live_chat: 'live-chat',
   trello_up: 'trello-up',
   pengaturan_sistem: 'pengaturan-sistem',
@@ -260,6 +262,9 @@ const PATH_TO_PAGE: Record<string, ActivePage> = {
   'diskusi': 'live_chat',
   'rekap-tagihan-jne': 'rekap_tagihan_jne',
   'tagihan-jne': 'rekap_tagihan_jne',
+  'analisa-balancing': 'balancing_analytics',
+  'balancing-stock': 'balancing_analytics',
+  'balancing': 'balancing_analytics',
   'operasi-stok': 'inventory',
   'katalog-produk': 'katalog_produk',
   'katalog': 'katalog_produk',
@@ -5246,6 +5251,9 @@ export default function App() {
                         {pageKey === 'rekap_tagihan_jne' && (
                           <JneRekapView session={session} onShowToast={showToast} />
                         )}
+                        {pageKey === 'balancing_analytics' && (
+                          <BalancingAnalyticsView session={session} onShowToast={showToast} />
+                        )}
                         {pageKey === 'katalog_produk' && (
                           <KatalogProdukView session={session} onNotify={showToast} />
                         )}
@@ -5453,6 +5461,7 @@ export default function App() {
                     <PusatResolusiView session={session} productCatalog={productDatabase} onNotify={showToast} />
                   )}
                   {companionPage === 'rekap_tagihan_jne' && <JneRekapView session={session} onShowToast={showToast} />}
+                  {companionPage === 'balancing_analytics' && <BalancingAnalyticsView session={session} onShowToast={showToast} />}
                   {companionPage === 'katalog_produk' && <KatalogProdukView session={session} onNotify={showToast} />}
                   {companionPage === 'roadmap' && <RoadmapView session={session} onShowToast={showToast} />}
                   {companionPage === 'live_chat' && (

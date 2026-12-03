@@ -36,6 +36,7 @@ import { playSuccessBeep, playErrorBeep, vibrateDevice } from '../services/audio
 import { globalRealtimeStore } from '../services/store';
 import { addNotificationToHub } from '../services/notificationHubService';
 import { DraggableFloatingBubble, BubbleDragHandle } from './common/DraggableFloatingBubble';
+import { syncInventoryCsvFilesToAnalytics } from '../services/balancingAnalyticsService';
 
 interface UpdateDatabaseModalProps {
   isOpen: boolean;
@@ -313,6 +314,8 @@ export const UpdateDatabaseModal: React.FC<UpdateDatabaseModalProps> = ({
   const [showSqlDrawer, setShowSqlDrawer] = useState<boolean>(false);
   const [copiedSql, setCopiedSql] = useState<boolean>(false);
   const [showMinimizedResult, setShowMinimizedResult] = useState<boolean>(false);
+  const [syncToAnalyticsC, setSyncToAnalyticsC] = useState<boolean>(true);
+  const [analyticsSyncNote, setAnalyticsSyncNote] = useState<string>('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const timerRef = useRef<any>(null);
@@ -781,10 +784,27 @@ export const UpdateDatabaseModal: React.FC<UpdateDatabaseModalProps> = ({
         await onRefreshCatalog();
       }
 
+      // Step 3b: Optional auto dual-sync DealPOS Inventory to Supabase C (Analisa & Balancing)
+      let extraAnalyticsNote = '';
+      if (syncToAnalyticsC && selectedFiles.length > 0) {
+        const analyticsRes = await syncInventoryCsvFilesToAnalytics(
+          selectedFiles,
+          session?.name || session?.username || 'Admin',
+          (msg) => setStatusMessage(msg)
+        );
+        extraAnalyticsNote = analyticsRes.message;
+        setAnalyticsSyncNote(analyticsRes.message);
+      } else {
+        setAnalyticsSyncNote('');
+      }
+
       // Step 4: Complete
       setUpdateStep('completed');
       setProgressPct(100);
-      setStatusMessage(`Selesai! Database Supabase berhasil diperbarui (${uploadResult.totalUploaded.toLocaleString()} SKU).`);
+      setStatusMessage(
+        `Selesai! Database Supabase berhasil diperbarui (${uploadResult.totalUploaded.toLocaleString()} SKU).` +
+          (extraAnalyticsNote ? ` ${extraAnalyticsNote}` : '')
+      );
       setShowMinimizedResult(true);
       playSuccessBeep();
       vibrateDevice(200);
@@ -1216,6 +1236,24 @@ CREATE POLICY "Allow public all access" ON public.master_produk FOR ALL USING (t
                 </div>
               </div>
 
+              {/* Dual-Sync Toggle ke Supabase C (Analisa & Balancing) */}
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/25 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={syncToAnalyticsC}
+                  onChange={(e) => setSyncToAnalyticsC(e.target.checked)}
+                  className="mt-0.5 rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <div className="text-xs">
+                  <div className="font-extrabold text-indigo-900 dark:text-indigo-200">
+                    Sekaligus sinkronkan Inventory ke Analisa & Balancing Stock (Supabase C)
+                  </div>
+                  <div className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80">
+                    File Inventory DealPOS otomatis memperbarui master SKU gudang dan menghitung ulang rekomendasi mutasi tanpa upload 2 kali.
+                  </div>
+                </div>
+              </label>
+
               {/* Detected Outlets Chips */}
               {detectedOutlets.length > 0 && (
                 <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-700 space-y-1.5">
@@ -1330,6 +1368,11 @@ CREATE POLICY "Allow public all access" ON public.master_produk FOR ALL USING (t
                 <p>
                   Database Supabase berhasil diperbarui secara penuh dengan {uploadedCount.toLocaleString()} SKU master produk beserta data inventori toko cabang. Seluruh modul aplikasi kini menggunakan database terbaru ini.
                 </p>
+                {analyticsSyncNote && (
+                  <p className="font-semibold text-indigo-700 dark:text-indigo-300 pt-1">
+                    {analyticsSyncNote}
+                  </p>
+                )}
               </div>
             </div>
           )}

@@ -121,6 +121,15 @@ export const PERMISSION_GROUPS = [
     ]
   },
   {
+    id: 'g_ops_analisa_balancing',
+    title: 'Analisa & Balancing Stock',
+    badge: '⚖️',
+    description: 'Balancing antar-outlet, replenish MP, pull back & analisa performa stok',
+    permissions: [
+      { key: 'menu_ops_analisa_balancing', label: 'Menu Analisa & Balancing Stock', description: 'Akses dashboard Balancing Stock & Analisa (Supabase C)', isSuperadminOnly: false },
+    ]
+  },
+  {
     id: 'g_ops_produksi',
     title: 'Produksi',
     badge: '🏭',
@@ -282,6 +291,7 @@ export const INITIAL_ROLE_DEFAULT_PERMISSIONS: Record<string, Partial<UserPermis
     menu_ops_roadmap: true,
     menu_ops_cetak_barcode: true,
     menu_ops_bbk: true,
+    menu_ops_analisa_balancing: true,
     menu_hr_karyawan: true,
     menu_hr_presensi: true,
     menu_hr_roster: true,
@@ -747,6 +757,7 @@ export const canAccessPage = (session: UserSession | null, page: ActivePage): bo
     case 'pusat_resolusi': return hasPermission(session, 'menu_ops_resolusi') || hasPermission(session, 'tab_ops_resolusi_retur') || hasPermission(session, 'tab_ops_resolusi_refund') || hasPermission(session, 'tab_ops_resolusi_gagal') || hasPermission(session, 'tab_ops_resolusi_komplain') || hasPermission(session, 'tab_ops_resolusi_rating');
     case 'trello_up': return isSuperadmin(session) || hasPermission(session, 'menu_ops_trello') || hasPermission(session, 'menu_ops_dashboard') || hasPermission(session, 'menu_ops_produksi');
     case 'rekap_tagihan_jne': return canAccessJneRekap(session);
+    case 'balancing_analytics': return canAccessBalancingAnalytics(session);
     case 'live_chat': return canAccessLiveChat(session);
     case 'supabase_migration': return false;
     case 'pengaturan_sistem': return canAccessSettings(session);
@@ -1262,6 +1273,15 @@ export const canManageJneRekap = (session: UserSession | null): boolean => {
     return true;
   }
   return false;
+};
+
+export const canAccessBalancingAnalytics = (session: UserSession | null): boolean => {
+  if (!session) return false;
+  if (isStoreAccountSession(session)) return false;
+  if (isSuperadmin(session)) return true;
+  const user = String(session.username || '').trim().toLowerCase();
+  if (['chocoadm', 'admin', 'warehouse', 'admin2'].includes(user)) return true;
+  return hasPermission(session, 'menu_ops_analisa_balancing');
 };
 
 export const TOTAL_PERMISSIONS_COUNT = PERMISSION_GROUPS.reduce(

@@ -4,6 +4,23 @@
 
 ---
 
+## v2.57.0 — 3 Desember 2026
+**Modul**: Dashboard Analisa & Balancing Stock Terpadu di Supabase C (`src/utils/balancingAnalyticsEngine.ts`, `src/services/balancingAnalyticsService.ts`, `src/components/analytics/BalancingAnalyticsView.tsx`, `src/components/analytics/BalancingUploadModal.tsx`, `src/components/analytics/BalancingSkuBasisModal.tsx`, `src/components/UpdateDatabaseModal.tsx`, `tools/sql/analytics_balancing_supabase_c.sql`, `tools/seed_analytics_supabase_c.cjs`, `src/types.ts`, `src/services/permissions.ts`, `src/App.tsx`, `src/components/Sidebar.tsx`, `src/components/DashboardWorkToolsGrid.tsx`)
+- **Integrasi Modul Balancing Stock & Analisa Intelligence (Port Penuh `D:\Antigravity\Tools`)**:
+  - Memporting penuh engine Python (`regenerate_clean_selling_data.py` + `store_config.json`) ke TypeScript murni browser/Node (`balancingAnalyticsEngine.ts`): filter barang jualan (`isSellingProduct`), `getColorGroup`, `getMacroCategory`, algoritma 3-Pass (**Inter-Store Balancing**, **Pull Outbound**, **Replenish Marketplace** anti-roundtrip), **Paperbag 70/30 + buffer 60 hari**, **Komposisi Stok Toko (`TW`, `LW`, `L30`, `L60`, `MTD`, `YTD`)**, **Performa Outlet YoY**, dan ekspor CSV siap impor DealPOS.
+  - Menyajikan dashboard 8-tab (`BalancingAnalyticsView.tsx`) dengan `MobileExpandingTabs`, mode `Tabel` & `Kartu`, modal rincian basis & timeline SKU (`BalancingSkuBasisModal.tsx`), editor Lead Time & status tutup toko langsung dari aplikasi, serta modal unggah CSV DealPOS/JSON (`BalancingUploadModal.tsx`).
+- **Arsitektur Hemat Egress & Storage di Supabase C (`atdedxyiielpmzjlnriv.supabase.co`)**:
+  - Memakai kompresi `gzip` native (`CompressionStream`/`DecompressionStream`) + `analytics-blobs` Storage bucket: `338.60 MB` CSV mentah (`Tools/Detail Outbound` 54 file, `Detail Transfer` 18 file, `Inventory Saat Ini` 2 file = `103` paket bulan & `28.589` SKU) terkompresi menjadi **`10.63 MB` Gzip (hemat `96.86%`)**; total terpakai Storage + 3-tier snapshot (`Core 47.9 KB`, `Heavy 523.1 KB` lazy-load, `History 432.1 KB` on-demand) hanya **`11.61 MB` dari `1.024 MB` kuota Free Plan**.
+  - Dilengkapi **Watermark Gate `updated_at` (~150B)** + IndexedDB cache (`wms_balancing_core_v1`, `wms_balancing_heavy_v1`, `wms_balancing_history_v1`), serta hitung ulang otomatis hanya memuat pack 2 tahun aktif (`maxYear - 1 .. maxYear`) sambil tetap mengarsipkan seluruh histori bulan.
+- **Dual-Sync Import Database DealPOS (`UpdateDatabaseModal.tsx`)**:
+  - Mengonfirmasi kesamaan 100% header CSV DealPOS (`Product`, `Category`, `Code`, `Variant`, `UnitPrice`, `Inventory_*`) antara modul Import Database WMS dan `Tools/Inventory Saat Ini` (`28.589` SKU).
+  - Menambahkan checkbox **Sinkronkan Juga ke Analisa & Balancing Stock (Supabase C)** (aktif default) agar setiap impor CSV master produk di Supabase A sekaligus mengompresi `inventory_latest.json.gz` ke Supabase C dan menghitung ulang rekomendasi Balancing Stock.
+- **RBAC, Navigasi & Tools Migrasi (`permissions.ts`, `Sidebar.tsx`, `DashboardWorkToolsGrid.tsx`, `tools/seed_analytics_supabase_c.cjs`)**:
+  - Menambahkan izin `menu_ops_analisa_balancing`, helper `canAccessBalancingAnalytics`, rute `/analisa-balancing`, item sidebar, dan pintasan **`Analisa & Balancing`** di Dashboard Alat Bantu Kerja.
+  - Menyediakan skrip SQL `tools/sql/analytics_balancing_supabase_c.sql` (plus tombol salin 1-klik di UI) dan CLI seeder `tools/seed_analytics_supabase_c.cjs` (`--dry-run`, `--check`, full seed).
+
+---
+
 ## v2.56.0 — 3 Desember 2026
 **Modul**: Scan Serah Terima Kurir Universal & Modul Scan Packing + Bukti Banding Marketplace (`src/services/universalFulfilmentScanService.ts`, `src/utils/universalFulfilmentPrint.ts`, `src/components/packing/UniversalHandoverWorkspace.tsx`, `src/components/packing/UniversalPackingWorkspace.tsx`, `src/components/PackingView.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineHandoverScanModal.tsx`, `src/components/DashboardWorkToolsGrid.tsx`, `src/services/onlineFulfilmentService.ts`, `src/services/permissions.ts`, `src/App.tsx`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `tools/sql/universal_packing_and_handover.sql`)
 - **Scan Serah Terima Kurir Universal + Kamera HP (`UniversalHandoverWorkspace.tsx`, `OnlineHandoverScanModal.tsx`)**:

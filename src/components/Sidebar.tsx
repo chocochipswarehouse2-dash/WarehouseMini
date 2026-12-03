@@ -52,9 +52,10 @@ import {
   PanelRightOpen,
   Sparkles,
   Bot,
+  Scale,
 } from 'lucide-react';
 import { UserSession, ActivePage } from '../types';
-import { hasPermission, isSuperadmin, canAccessSettings, canAccessJneRekap, canAccessLiveChat, canAccessWmsAi, canAccessAgendaTasks, ROLE_DETAILS } from '../services/permissions';
+import { hasPermission, isSuperadmin, canAccessSettings, canAccessJneRekap, canAccessBalancingAnalytics, canAccessLiveChat, canAccessWmsAi, canAccessAgendaTasks, ROLE_DETAILS } from '../services/permissions';
 import { getUserPersonName } from '../utils/userResolver';
 import { CURRENT_APP_VERSION, CURRENT_APP_VERSION_INFO, isNewerVersion } from '../config/appVersion';
 import { useAppUpdate } from '../hooks/useAppUpdate';
@@ -263,6 +264,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const canCsvBarcode = userIsAdmin || hasPermission(session, 'menu_ops_csv_barcode') || canCetakBarcode;
   const canCsvDistribusi = userIsAdmin || hasPermission(session, 'menu_ops_csv_distribusi') || canInventory || canPicking;
   const canJneRekap = canAccessJneRekap(session);
+  const canBalancingAnalytics = canAccessBalancingAnalytics(session);
   // HR
   const canViewKaryawan = userIsAdmin || hasPermission(session, 'menu_hr_karyawan');
   const canViewPresensi = userIsAdmin || hasPermission(session, 'menu_hr_presensi');
@@ -319,6 +321,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Receipt,
       description: 'Audit & Rekap Resi JNE',
       access: canJneRekap,
+    },
+    {
+      id: 'balancing_analytics' as ActivePage,
+      label: 'Analisa & Balancing',
+      shortLabel: 'Balancing',
+      icon: Scale,
+      description: 'Balancing Stock, Pull & Analisa Outlet',
+      access: canBalancingAnalytics,
     },
     {
       id: 'produksi' as ActivePage,
