@@ -740,6 +740,94 @@ function handleSendEmail(payload) {
       return jsonResponse({ success: false, error: 'Target email (to) dan isi pesan (htmlBody) harus diisi.' });
     }
 
+    var inlineImages = {};
+    var inlineImageCount = 0;
+    if (payload.inlineImageUrls && typeof payload.inlineImageUrls === 'object') {
+      var cidKeys = Object.keys(payload.inlineImageUrls);
+      var maxInline = Math.min(cidKeys.length, 35);
+      for (var k = 0; k < maxInline; k++) {
+        var cid = cidKeys[k];
+        var rawUrl = String(payload.inlineImageUrls[cid] || '').trim();
+        if (!cid || !rawUrl) continue;
+        var resolvedBlob = null;
+        var driveMatch =
+          rawUrl.match(/googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/) ||
+          rawUrl.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+          rawUrl.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+        var driveFileId = driveMatch && driveMatch[1] ? driveMatch[1] : '';
+
+        if (driveFileId) {
+          try {
+            var thumbRes = UrlFetchApp.fetch('https://lh3.googleusercontent.com/d/' + driveFileId + '=w240', {
+              muteHttpExceptions: true
+            });
+            if (thumbRes.getResponseCode() === 200) {
+              var tb = thumbRes.getBlob();
+              var tbType = String(tb.getContentType() || '').toLowerCase();
+              if (tbType.indexOf('image/') === 0) {
+                resolvedBlob = tb.setName(cid + '.jpg');
+              }
+            }
+          } catch (thumbErr) {
+            Logger.log('Inline thumb fetch warn (' + cid + '): ' + thumbErr);
+          }
+          if (!resolvedBlob) {
+            try {
+              resolvedBlob = DriveApp.getFileById(driveFileId).getBlob().setName(cid + '.jpg');
+            } catch (driveErr) {
+              Logger.log('DriveApp inline image warn (' + cid + '): ' + driveErr);
+            }
+          }
+        } else if (rawUrl.indexOf('http') === 0) {
+          try {
+            var imgRes = UrlFetchApp.fetch(rawUrl, { muteHttpExceptions: true });
+            if (imgRes.getResponseCode() === 200) {
+              var ib = imgRes.getBlob();
+              var ibType = String(ib.getContentType() || '').toLowerCase();
+              if (ibType.indexOf('image/') === 0) {
+                resolvedBlob = ib.setName(cid + '.jpg');
+              }
+            }
+          } catch (httpErr) {
+            Logger.log('HTTP inline image warn (' + cid + '): ' + httpErr);
+          }
+        }
+
+        if (resolvedBlob) {
+          inlineImages[cid] = resolvedBlob;
+          inlineImageCount++;
+        } else {
+          var fallbackImgUrl = driveFileId
+            ? 'https://lh3.googleusercontent.com/d/' + driveFileId + '=w240'
+            : rawUrl;
+          htmlBody = htmlBody.split('cid:' + cid).join(fallbackImgUrl);
+        }
+      }
+      if (cidKeys.length > maxInline) {
+        for (var rem = maxInline; rem < cidKeys.length; rem++) {
+          var remCid = cidKeys[rem];
+          var remUrl = String(payload.inlineImageUrls[remCid] || '').trim();
+          if (remCid && remUrl) {
+            htmlBody = htmlBody.split('cid:' + remCid).join(remUrl);
+          }
+        }
+      }
+    }
+
+    var attachmentBlobs = [];
+    if (Array.isArray(payload.attachments) && payload.attachments.length > 0) {
+      for (var i = 0; i < payload.attachments.length; i++) {
+        var att = payload.attachments[i];
+        if (!att || !att.base64) continue;
+        var cleanB64 = String(att.base64).replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+        if (!cleanB64) continue;
+        var decodedBytes = Utilities.base64Decode(cleanB64);
+        var mimeType = att.mimeType || 'application/octet-stream';
+        var fileName = att.fileName || ('lampiran_' + (i + 1) + '.xlsx');
+        attachmentBlobs.push(Utilities.newBlob(decodedBytes, mimeType, fileName));
+      }
+    }
+
     var mailOpts = {
       to: to,
       subject: subject,
@@ -755,22 +843,11 @@ function handleSendEmail(payload) {
     if (payload.replyTo) {
       mailOpts.replyTo = payload.replyTo;
     }
-
-    var attachmentBlobs = [];
-    if (Array.isArray(payload.attachments) && payload.attachments.length > 0) {
-      for (var i = 0; i < payload.attachments.length; i++) {
-        var att = payload.attachments[i];
-        if (!att || !att.base64) continue;
-        var cleanB64 = String(att.base64).replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
-        if (!cleanB64) continue;
-        var decodedBytes = Utilities.base64Decode(cleanB64);
-        var mimeType = att.mimeType || 'application/octet-stream';
-        var fileName = att.fileName || ('lampiran_' + (i + 1) + '.xlsx');
-        attachmentBlobs.push(Utilities.newBlob(decodedBytes, mimeType, fileName));
-      }
-      if (attachmentBlobs.length > 0) {
-        mailOpts.attachments = attachmentBlobs;
-      }
+    if (inlineImageCount > 0) {
+      mailOpts.inlineImages = inlineImages;
+    }
+    if (attachmentBlobs.length > 0) {
+      mailOpts.attachments = attachmentBlobs;
     }
 
     MailApp.sendEmail(mailOpts);
@@ -778,7 +855,8 @@ function handleSendEmail(payload) {
     return jsonResponse({
       success: true,
       attachmentCount: attachmentBlobs.length,
-      message: 'Email berhasil terkirim ke ' + to + (cc ? ' (CC: ' + cc + ')' : '')
+      inlineImageCount: inlineImageCount,
+      message: 'Email berhasil terkirim ke ' + to + (cc ? ' (CC: ' + cc + ')' : '') + (attachmentBlobs.length ? ' dengan ' + attachmentBlobs.length + ' lampiran' : '')
     });
   } catch (err) {
     Logger.log('handleSendEmail error: ' + err.toString());

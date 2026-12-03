@@ -94,7 +94,7 @@ export const ProduksiShareModal: React.FC<ProduksiShareModalProps> = ({
   const [emailSubject, setEmailSubject] = useState('');
   const [emailSubjectDirty, setEmailSubjectDirty] = useState(false);
   const [attachExcel, setAttachExcel] = useState(true);
-  const [includeExcelImages, setIncludeExcelImages] = useState(false);
+  const [includeExcelImages, setIncludeExcelImages] = useState(true);
   const [showEmailPreview, setShowEmailPreview] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
   const [downloadingExcel, setDownloadingExcel] = useState(false);
@@ -134,7 +134,9 @@ export const ProduksiShareModal: React.FC<ProduksiShareModalProps> = ({
       .then((loaded) => {
         setSettings(loaded);
         setSettingsDraft(loaded);
-        setIncludeExcelImages(loaded.include_excel_images);
+        setIncludeExcelImages(
+          loaded.include_excel_images !== undefined ? loaded.include_excel_images : true
+        );
       })
       .finally(() => setLoadingSettings(false));
   }, [isOpen, initialKategori, initialSj, initialTab, initialBlocks]);
@@ -437,6 +439,8 @@ export const ProduksiShareModal: React.FC<ProduksiShareModalProps> = ({
         cc: ccList,
         subject: emailSubject.trim() || emailPayload.subject,
         htmlBody: emailPayload.htmlBody,
+        emailHtmlBody: emailPayload.emailHtmlBody,
+        inlineImageUrls: emailPayload.inlineImageUrls,
         excelFileName: emailPayload.excelFileName,
         attachExcel,
         includeImages: includeExcelImages,

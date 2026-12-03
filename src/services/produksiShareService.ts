@@ -46,7 +46,7 @@ export interface ProduksiShareSettings {
 const SETTINGS_SECTION_ID = 'produksi_share_settings_v1';
 const SETTINGS_LS_KEY = 'wms_produksi_share_settings_v1';
 const MONTH_SHORT_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-const MAX_EMAIL_ATTACHMENT_BASE64_BYTES = 6 * 1024 * 1024; // ~6 MB batas aman JSON payload GAS
+const MAX_EMAIL_ATTACHMENT_BASE64_BYTES = 8 * 1024 * 1024; // ~8 MB batas aman JSON payload GAS
 
 export const DEFAULT_PRODUKSI_SHARE_SETTINGS: ProduksiShareSettings = {
   wa_presets: [],
@@ -59,7 +59,7 @@ export const DEFAULT_PRODUKSI_SHARE_SETTINGS: ProduksiShareSettings = {
   email_from_name: 'Chocochips - Penerimaan Produksi',
   email_signature: 'Tim Gudang & Produksi Chocochips',
   gas_email_url: DEFAULT_PUSAT_RESOLUSI_EMAIL_GAS_URL,
-  include_excel_images: false,
+  include_excel_images: true,
 };
 
 let memorySettingsCache: ProduksiShareSettings | null = null;
@@ -86,7 +86,8 @@ function mergeSettings(raw: Partial<ProduksiShareSettings> | null | undefined): 
     email_from_name: String(obj.email_from_name || DEFAULT_PRODUKSI_SHARE_SETTINGS.email_from_name).trim(),
     email_signature: String(obj.email_signature || DEFAULT_PRODUKSI_SHARE_SETTINGS.email_signature).trim(),
     gas_email_url: String(obj.gas_email_url || DEFAULT_PUSAT_RESOLUSI_EMAIL_GAS_URL).trim(),
-    include_excel_images: Boolean(obj.include_excel_images),
+    include_excel_images:
+      obj.include_excel_images !== undefined ? Boolean(obj.include_excel_images) : true,
   };
 }
 
@@ -190,6 +191,19 @@ function escapeHtml(s: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+export function normalizeProduksiPhotoUrl(rawUrl?: string, width = 240): string {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  const m =
+    s.match(/googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/) ||
+    s.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+    s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (m && m[1]) {
+    return `https://lh3.googleusercontent.com/d/${m[1]}=w${width}`;
+  }
+  return s;
 }
 
 function formatSlotShortLabel(slot: string): { dateText: string; sjText: string } {
@@ -679,7 +693,13 @@ export function buildProduksiEmailPayload(
   blocks: MatrixProductBlock[],
   meta: ProduksiShareMeta,
   settings: ProduksiShareSettings
-): { subject: string; htmlBody: string; excelFileName: string } {
+): {
+  subject: string;
+  htmlBody: string;
+  emailHtmlBody: string;
+  inlineImageUrls: Record<string, string>;
+  excelFileName: string;
+} {
   const katLabel = meta.kategoriTab === 'Kargo' ? 'Kargo' : 'Lokal CMT';
   const isCMT = meta.kategoriTab === 'CMT';
 
@@ -717,8 +737,9 @@ export function buildProduksiEmailPayload(
       ? meta.sjList.slice(0, 6).join(', ') + (meta.sjList.length > 6 ? ` (+${meta.sjList.length - 6} SJ lainnya)` : '')
       : '-';
 
-  // Build HTML rows dengan rowSpan selaras Spreadsheet View
+  // Build HTML rows dengan rowSpan selaras Spreadsheet View + foto produk inline (CID)
   const bodyRowsHtml: string[] = [];
+  const inlineImageUrls: Record<string, string> = {};
   blocks.forEach((b, blockIdx) => {
     const rowItems: Array<{ color: string; isFirstOfColor: boolean; colorRowSpan: number; sz: MatrixSizeItem }> = [];
     b.colorGroups.forEach((cg) => {
@@ -737,6 +758,13 @@ export function buildProduksiEmailPayload(
     if (rowItems.length === 0) return;
     const totalRows = rowItems.length;
     const rowBg = blockIdx % 2 === 1 ? '#f8fafc' : '#ffffff';
+    const directPhotoUrl = normalizeProduksiPhotoUrl(b.photoUrl, 240);
+    let photoCellHtml = '<span style="color:#94a3b8;font-size:10px;">-</span>';
+    if (directPhotoUrl) {
+      const cid = `prod_img_${blockIdx}`;
+      inlineImageUrls[cid] = directPhotoUrl;
+      photoCellHtml = `<img src="cid:${cid}" alt="${escapeHtml(b.code)}" width="64" height="64" style="display:block;width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid #cbd5e1;margin:0 auto;" />`;
+    }
 
     rowItems.forEach((item, rIdx) => {
       const borderTop = rIdx === 0 ? '2px solid #94a3b8' : '1px solid #cbd5e1';
@@ -744,6 +772,7 @@ export function buildProduksiEmailPayload(
 
       if (rIdx === 0) {
         tr += `<td rowspan="${totalRows}" style="border:${borderTop};border-right:1px solid #cbd5e1;padding:6px 8px;text-align:center;vertical-align:middle;font-weight:700;color:#334155;">${blockIdx + 1}</td>`;
+        tr += `<td rowspan="${totalRows}" style="border:${borderTop};border-right:1px solid #cbd5e1;padding:4px 6px;text-align:center;vertical-align:middle;width:76px;">${photoCellHtml}</td>`;
         tr += `<td rowspan="${totalRows}" style="border:${borderTop};border-right:1px solid #cbd5e1;padding:6px 8px;vertical-align:top;color:#0f172a;">
           <div style="font-family:monospace;font-weight:800;font-size:12px;">${escapeHtml(b.code)}</div>
           ${b.productName ? `<div style="font-size:11px;color:#475569;margin-top:2px;">${escapeHtml(b.productName)}</div>` : ''}
@@ -807,7 +836,7 @@ export function buildProduksiEmailPayload(
         </div>`
       : '';
 
-  const htmlBody = `
+  const rawHtmlBody = `
   <div style="font-family:Arial,Helvetica,sans-serif;color:#1e293b;max-width:960px;margin:0 auto;padding:16px;background:#ffffff;">
     <div style="border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:14px;">
       <div style="font-size:16px;font-weight:800;color:#0f172a;">Laporan Data Penerimaan Barang Produksi (${escapeHtml(katLabel)})</div>
@@ -842,6 +871,7 @@ export function buildProduksiEmailPayload(
         <thead>
           <tr>
             <th style="border:1px solid #cbd5e1;padding:7px 8px;text-align:center;background:#e2e8f0;color:#0f172a;">No</th>
+            <th style="border:1px solid #cbd5e1;padding:7px 8px;text-align:center;background:#e2e8f0;color:#0f172a;">Foto</th>
             <th style="border:1px solid #cbd5e1;padding:7px 8px;text-align:left;background:#e2e8f0;color:#0f172a;">Kode &amp; Produk</th>
             <th style="border:1px solid #cbd5e1;padding:7px 8px;text-align:center;background:#e2e8f0;color:#0f172a;">UP</th>
             <th style="border:1px solid #cbd5e1;padding:7px 8px;text-align:left;background:#e2e8f0;color:#0f172a;">Warna</th>
@@ -858,7 +888,7 @@ export function buildProduksiEmailPayload(
         </tbody>
         <tfoot>
           <tr style="background:#f1f5f9;">
-            <td colspan="5" style="border:1px solid #94a3b8;padding:7px 10px;text-align:right;font-weight:800;color:#0f172a;">TOTAL KESELURUHAN (${blocks.length} Kode)</td>
+            <td colspan="6" style="border:1px solid #94a3b8;padding:7px 10px;text-align:right;font-weight:800;color:#0f172a;">TOTAL KESELURUHAN (${blocks.length} Kode)</td>
             ${slotTotalsHtml}
             <td style="border:1px solid #94a3b8;padding:7px 8px;text-align:center;font-weight:800;color:#0f172a;">${grandDatang.toLocaleString('id-ID')}</td>
             <td style="border:1px solid #94a3b8;padding:7px 8px;text-align:center;font-weight:800;color:#0f172a;background:#fde68a;">${grandDatang.toLocaleString('id-ID')} pcs</td>
@@ -879,7 +909,13 @@ export function buildProduksiEmailPayload(
     </div>
   </div>`;
 
-  return { subject, htmlBody, excelFileName };
+  const emailHtmlBody = rawHtmlBody;
+  const htmlBody = Object.entries(inlineImageUrls).reduce(
+    (acc, [cid, url]) => acc.split(`cid:${cid}`).join(url),
+    rawHtmlBody
+  );
+
+  return { subject, htmlBody, emailHtmlBody, inlineImageUrls, excelFileName };
 }
 
 export async function sendProduksiShareViaFonnte(
@@ -924,6 +960,8 @@ export async function sendProduksiShareViaGasEmail(params: {
   cc: string[];
   subject: string;
   htmlBody: string;
+  emailHtmlBody?: string;
+  inlineImageUrls?: Record<string, string>;
   excelFileName: string;
   attachExcel: boolean;
   includeImages: boolean;
@@ -986,7 +1024,8 @@ export async function sendProduksiShareViaGasEmail(params: {
       to: toList.join(','),
       cc: ccList.join(','),
       subject: params.subject,
-      htmlBody: params.htmlBody,
+      htmlBody: params.emailHtmlBody || params.htmlBody,
+      inlineImageUrls: params.inlineImageUrls || {},
       fromName: params.settings.email_from_name || DEFAULT_PRODUKSI_SHARE_SETTINGS.email_from_name,
       attachments,
     }),
@@ -1001,10 +1040,22 @@ export async function sendProduksiShareViaGasEmail(params: {
     return { success: false, message: json.error || 'Gagal mengirim email via GAS' };
   }
 
+  const attCount = typeof json?.attachmentCount === 'number' ? json.attachmentCount : attachments.length;
+  const imgCount =
+    typeof json?.inlineImageCount === 'number'
+      ? json.inlineImageCount
+      : Object.keys(params.inlineImageUrls || {}).length;
+  const suffix = [
+    attCount > 0 ? `${attCount} file Excel terlampir` : '',
+    imgCount > 0 ? `${imgCount} foto produk` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+
   return {
     success: true,
     message:
       json?.message ||
-      `Email terkirim ke ${toList.length} penerima${ccList.length ? ` (CC: ${ccList.length})` : ''}`,
+      `Email terkirim ke ${toList.length} penerima${ccList.length ? ` (CC: ${ccList.length})` : ''}${suffix ? ` (${suffix})` : ''}`,
   };
 }

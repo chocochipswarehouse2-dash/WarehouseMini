@@ -1,9 +1,9 @@
 {
-  "version": "v2.53.0",
-  "versionCode": 730,
+  "version": "v2.53.1",
+  "versionCode": 731,
   "buildDate": "3 Desember 2026",
-  "buildHash": "wms-261203-v730-0852",
-  "releaseTitle": "WMS v2.53.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261203-v731-1026",
+  "releaseTitle": "WMS v2.53.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Audit tampilan & ukuran modal Pengaturan Email & Pusat Resolusi agar anti-terpotong",
     "Tambah opsi Link Google Spreadsheet & tombol Export Data CSV di Retur Barang",

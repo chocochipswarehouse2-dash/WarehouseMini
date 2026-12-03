@@ -43,15 +43,25 @@ function getDiffStyle(val: number): { fill: ExcelJS.Fill; fontColor: string } {
   };
 }
 
-// Helper to fetch image and convert to base64
-async function fetchImageBuffer(
-  url: string
+function extractDriveFileIdFromUrl(url: string): string {
+  const s = String(url || '').trim();
+  const m =
+    s.match(/googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/) ||
+    s.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) ||
+    s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  return m && m[1] ? m[1] : '';
+}
+
+async function fetchImageDataOnce(
+  targetUrl: string
 ): Promise<{ base64: string; extension: 'jpeg' | 'png' | 'gif' } | null> {
-  if (!url) return null;
   try {
-    const response = await fetch(url, { mode: 'cors' });
+    const response = await fetch(targetUrl, { mode: 'cors' });
     if (!response.ok) return null;
     const blob = await response.blob();
+    if (!blob.type.startsWith('image/') && !targetUrl.includes('googleusercontent.com')) {
+      return null;
+    }
     return new Promise((resolve) => {
       const reader = new FileReader();
       reader.onloadend = () => {
@@ -62,9 +72,9 @@ async function fetchImageBuffer(
         }
         const base64 = resStr.split(',')[1];
         let extension: 'jpeg' | 'png' | 'gif' = 'jpeg';
-        if (blob.type.includes('png') || url.toLowerCase().endsWith('.png')) {
+        if (blob.type.includes('png') || targetUrl.toLowerCase().endsWith('.png')) {
           extension = 'png';
-        } else if (blob.type.includes('gif') || url.toLowerCase().endsWith('.gif')) {
+        } else if (blob.type.includes('gif') || targetUrl.toLowerCase().endsWith('.gif')) {
           extension = 'gif';
         }
         resolve({ base64, extension });
@@ -75,6 +85,20 @@ async function fetchImageBuffer(
   } catch {
     return null;
   }
+}
+
+// Helper to fetch image and convert to base64 (normalizes Google Drive URLs to CORS-friendly thumbnails first)
+async function fetchImageBuffer(
+  url: string
+): Promise<{ base64: string; extension: 'jpeg' | 'png' | 'gif' } | null> {
+  if (!url) return null;
+  const driveId = extractDriveFileIdFromUrl(url);
+  if (driveId) {
+    const thumbUrl = `https://lh3.googleusercontent.com/d/${driveId}=w400`;
+    const fromThumb = await fetchImageDataOnce(thumbUrl);
+    if (fromThumb) return fromThumb;
+  }
+  return fetchImageDataOnce(url);
 }
 
 // Get scaled image dimensions maintaining exact original aspect ratio (prevents gepeng)

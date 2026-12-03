@@ -4,6 +4,16 @@
 
 ---
 
+## v2.53.1 — 3 Desember 2026
+**Modul**: Penerimaan Produksi Share Email + GAS Webhook (`gas/webhook.js`, `gas/Code.js`, `src/services/produksiShareService.ts`, `src/components/penerimaan/ProduksiShareModal.tsx`, `src/utils/excelProduksiExporter.ts`)
+- **Perbaikan Lampiran `.xlsx` pada Endpoint GAS Email Utama (`gas/webhook.js`)**:
+  - `tools/gas_deploy.cjs` men-deploy modul `'Webhook'` (`gas/webhook.js`) untuk Main WMS Backend (`1kxPON...`), yang sebelumnya belum memiliki handler `attachments` & `bcc` seperti `gas/Code.js`. Kini `handleSendEmail` di **kedua file** (`gas/webhook.js` dan `gas/Code.js`) memproses `attachments[]` base64 (`Utilities.base64Decode` + `Utilities.newBlob`) serta `inlineImageUrls` (`cid:prod_img_*` via `UrlFetchApp`/`DriveApp` dengan fallback URL bila gagal) dan melaporkan `attachmentCount` + `inlineImageCount`.
+- **Foto Produk Otomatis di Badan Email & File Excel (`produksiShareService.ts`, `ProduksiShareModal.tsx`, `excelProduksiExporter.ts`)**:
+  - Menambahkan kolom **`Foto`** pada tabel HTML spreadsheet di badan email (`No | Foto | Kode & Produk | ...`), menyematkan gambar inline CID agar foto Google Drive tampil langsung di Gmail/Outlook tanpa terblokir, serta mengatur default **`include_excel_images = true`**.
+  - `fetchImageBuffer` di `excelProduksiExporter.ts` kini menormalkan tautan Google Drive menjadi `https://lh3.googleusercontent.com/d/<ID>=w400` terlebih dahulu agar gambar berhasil diunduh dan tertanam ke `.xlsx`.
+
+---
+
 ## v2.53.0 — 3 Desember 2026
 **Modul**: Penerimaan Produksi (Lokal CMT & Kargo) — Share Bot WA Fonnte / Copas & Email Otomatis GAS + Lampiran Excel (`src/services/produksiShareService.ts`, `src/components/penerimaan/ProduksiShareModal.tsx`, `src/components/PenerimaanProduksiView.tsx`, `src/components/penerimaan/ProduksiSpreadsheetView.tsx`, `src/utils/excelProduksiExporter.ts`, `gas/Code.js`)
 - **WA Bot Fonnte + Setup Kontak/Grup Default & Copas (`ProduksiShareModal.tsx`, `produksiShareService.ts`)**:
