@@ -12,11 +12,14 @@ import {
   DEFAULT_PAPERBAG_LEAD_TIMES,
   parseCsvRows,
   detectDealposCsvKind,
-  aggregateOutboundCsv,
-  aggregateTransferCsv,
+  aggregateOutboundCsvs,
+  aggregateTransferCsvs,
+  mergeOutboundPacks,
+  mergeTransferPacks,
   parseInventoryCsvs,
   computeBalancingAnalytics,
   splitBalancingSnapshot,
+  inferLeadTimeForCluster,
 } from '../utils/balancingAnalyticsEngine';
 
 const DEFAULT_ANALYTICS_SUPABASE_URL = 'https://atdedxyiielpmzjlnriv.supabase.co';
@@ -376,7 +379,7 @@ export async function fetchAnalyticsSourcePacks(): Promise<AnalyticsSourcePackRo
       'analytics_source_packs',
       'GET',
       null,
-      'select=id,pack_type,period_key,file_name,storage_path,raw_bytes,compressed_bytes,row_count,summary_json,uploaded_by,updated_at&order=pack_type.asc,period_key.desc&limit=100'
+      'select=id,pack_type,period_key,file_name,storage_path,raw_bytes,compressed_bytes,row_count,summary_json,uploaded_by,updated_at&order=pack_type.asc,period_key.desc&limit=500'
     );
     return Array.isArray(rows) ? rows : [];
   } catch (err) {
@@ -545,11 +548,48 @@ function filterActiveYearPackRows(rows: AnalyticsSourcePackRow[]): AnalyticsSour
   });
 }
 
+function buildFreshnessHints(
+  invRow: AnalyticsSourcePackRow | undefined,
+  outboundRows: AnalyticsSourcePackRow[],
+  transferRows: AnalyticsSourcePackRow[]
+): { inventoryUpdatedAt?: string; outboundUpdatedAt?: string; transferUpdatedAt?: string } {
+  const maxTimestamp = (rows: AnalyticsSourcePackRow[]) => {
+    let best = '';
+    for (const r of rows) {
+      if (r.updated_at && (!best || r.updated_at > best)) best = r.updated_at;
+    }
+    return best;
+  };
+  return {
+    inventoryUpdatedAt: invRow?.updated_at || '',
+    outboundUpdatedAt: maxTimestamp(outboundRows),
+    transferUpdatedAt: maxTimestamp(transferRows),
+  };
+}
+
+async function persistDiscoveredStoreConfigIfNeeded(
+  full: BalancingFullData,
+  existingConfigState: AnalyticsStoreConfigState,
+  actor: string
+): Promise<void> {
+  const detected = full.metadata?.data_freshness?.newly_detected_outlets || [];
+  if (detected.length === 0) return;
+  const nextLeadTimes = { ...existingConfigState.paperbagLeadTimes };
+  for (const name of detected) {
+    const cfg = full.store_config?.[name];
+    if (cfg && cfg.type === 'Fisik' && cfg.status === 'ACTIVE' && cfg.cluster && nextLeadTimes[cfg.cluster] == null) {
+      nextLeadTimes[cfg.cluster] = inferLeadTimeForCluster(cfg.cluster);
+    }
+  }
+  await saveAnalyticsStoreConfig(full.store_config, nextLeadTimes, actor || 'Auto-Detect').catch(() => {});
+}
+
 /**
- * Full incremental pipeline from DealPOS CSV files:
+ * Full anti-duplicate incremental pipeline from DealPOS CSV files:
  * 1) Classifies Inventory, Outbound Sales, & Transfer Order CSVs.
- * 2) Aggregates + Gzips monthly packs & saves to Supabase C `analytics-blobs/monthly/...`.
- * 3) Merges with active YoY monthly packs stored on Supabase C (cached via IndexedDB).
+ * 2) Deduplicates across all files in the batch, then merges date-by-date with existing cloud monthly packs
+ *    so re-uploading overlapping date ranges updates existing dates cleanly without double-counting.
+ * 3) Auto-detects new outlets (including Panakkukang Mall Makassar, new bazaars, or future branches).
  * 4) Recomputes Balancing + Analytics & publishes 3 Gzip snapshot tiers to Supabase C.
  */
 export async function uploadDealposCsvsAndRecalculate(
@@ -570,8 +610,12 @@ export async function uploadDealposCsvsAndRecalculate(
   const invTexts: string[] = [];
   const invNames: string[] = [];
   const invRawBytesAcc: number[] = [];
-  const outboundByPeriod = new Map<string, { pack: CompactOutboundPack; fileName: string; rawBytes: number }>();
-  const transferByPeriod = new Map<string, { pack: CompactTransferPack; fileName: string; rawBytes: number }>();
+  const outboundTexts: string[] = [];
+  const outboundNames: string[] = [];
+  let outboundRawBytesTotal = 0;
+  const transferTexts: string[] = [];
+  const transferNames: string[] = [];
+  let transferRawBytesTotal = 0;
 
   for (const file of files) {
     onProgress?.(`Membaca ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)...`);
@@ -586,54 +630,33 @@ export async function uploadDealposCsvsAndRecalculate(
       invNames.push(file.name);
       invRawBytesAcc.push(file.size);
     } else if (kind === 'outbound') {
-      onProgress?.(`Mengagregasi Outbound ${file.name} per bulan...`);
-      const monthly = aggregateOutboundCsv(text);
-      for (const [period, pack] of monthly.entries()) {
-        const prev = outboundByPeriod.get(period);
-        if (!prev) {
-          outboundByPeriod.set(period, { pack, fileName: file.name, rawBytes: file.size });
-        } else {
-          prev.pack.daily.push(...pack.daily);
-          for (const [m, tot] of Object.entries(pack.monthlyTotals)) {
-            const cur = prev.pack.monthlyTotals[m] || { qty: 0, amt: 0 };
-            cur.qty += tot.qty;
-            cur.amt += tot.amt;
-            prev.pack.monthlyTotals[m] = cur;
-          }
-          for (const [o, tot] of Object.entries(pack.outletTotals)) {
-            const cur = prev.pack.outletTotals[o] || { qty: 0, amt: 0 };
-            cur.qty += tot.qty;
-            cur.amt += tot.amt;
-            prev.pack.outletTotals[o] = cur;
-          }
-          for (const [o, pb] of Object.entries(pack.paperbagTx)) {
-            const cur = prev.pack.paperbagTx[o] || { txCount: 0, salesQty: 0 };
-            cur.txCount += pb.txCount;
-            cur.salesQty += pb.salesQty;
-            prev.pack.paperbagTx[o] = cur;
-          }
-          prev.rawBytes += file.size;
-        }
-      }
+      outboundTexts.push(text);
+      outboundNames.push(file.name);
+      outboundRawBytesTotal += file.size;
     } else if (kind === 'transfer') {
-      onProgress?.(`Mengagregasi Transfer Order ${file.name} per bulan...`);
-      const monthly = aggregateTransferCsv(text);
-      for (const [period, pack] of monthly.entries()) {
-        const prev = transferByPeriod.get(period);
-        if (!prev) {
-          transferByPeriod.set(period, { pack, fileName: file.name, rawBytes: file.size });
-        } else {
-          prev.pack.events.push(...pack.events);
-          prev.rawBytes += file.size;
-        }
-      }
+      transferTexts.push(text);
+      transferNames.push(file.name);
+      transferRawBytesTotal += file.size;
     } else {
       throw new Error(`Format CSV "${file.name}" tidak dikenali sebagai Inventory, Outbound, atau Transfer DealPOS.`);
     }
   }
 
+  onProgress?.('Memeriksa paket bulanan eksisting di Supabase C (anti-duplikat)...');
+  const [existingPackRows, configState] = await Promise.all([
+    fetchAnalyticsSourcePacks(),
+    fetchAnalyticsStoreConfig(),
+  ]);
+  const existingById = new Map(existingPackRows.map((r) => [r.id, r]));
+
+  const outboundByPeriod = outboundTexts.length > 0 ? aggregateOutboundCsvs(outboundTexts) : new Map();
+  const transferByPeriod = transferTexts.length > 0 ? aggregateTransferCsvs(transferTexts) : new Map();
+
   const nowIso = new Date().toISOString();
   const packMetaToUpsert: AnalyticsSourcePackRow[] = [];
+  const overrides = new Map<string, { meta: AnalyticsSourcePackRow; data: any }>();
+  let totalReplacedDates = 0;
+  let totalAddedDates = 0;
 
   if (invTexts.length > 0) {
     onProgress?.('Mengompres data Inventory terbaru...');
@@ -642,7 +665,7 @@ export async function uploadDealposCsvsAndRecalculate(
     const storagePath = 'monthly/inventory_latest.json.gz';
     await uploadBlobToAnalyticsStorage(storagePath, gz.blob, gz.isGzip);
     await setLocalDbMeta(`${IDB_PACK_PREFIX}inventory_latest`, { updatedAt: nowIso, data: invPack }).catch(() => {});
-    packMetaToUpsert.push({
+    const invRowMeta: AnalyticsSourcePackRow = {
       id: 'inventory_latest',
       pack_type: 'inventory',
       period_key: 'latest',
@@ -651,54 +674,89 @@ export async function uploadDealposCsvsAndRecalculate(
       raw_bytes: invRawBytesAcc.reduce((a, b) => a + b, 0),
       compressed_bytes: gz.compressedBytes,
       row_count: Object.keys(invPack.items).length,
-      summary_json: { skus: Object.keys(invPack.items).length },
+      summary_json: { skus: Object.keys(invPack.items).length, updatedDate: nowIso.slice(0, 10) },
       uploaded_by: actor || 'Admin',
       updated_at: nowIso,
-    });
+    };
+    packMetaToUpsert.push(invRowMeta);
+    overrides.set('inventory_latest', { meta: invRowMeta, data: invPack });
   }
 
-  for (const [period, entry] of outboundByPeriod.entries()) {
-    onProgress?.(`Mengompres & mengunggah Outbound ${period}...`);
-    const gz = await compressJsonToGzipBlob(entry.pack);
+  for (const [period, incomingPack] of outboundByPeriod.entries()) {
     const id = `outbound_${period}`;
+    const existingRow = existingById.get(id);
+    const existingPack = existingRow
+      ? await fetchOrReadCachedSourcePack<CompactOutboundPack>(existingRow).catch(() => null)
+      : null;
+    const { merged, replacedDates, addedDates, keptExistingDates } = mergeOutboundPacks(existingPack, incomingPack);
+    totalReplacedDates += replacedDates;
+    totalAddedDates += addedDates;
+
+    onProgress?.(
+      `Mengompres Outbound ${period} (${addedDates} tgl baru${replacedDates > 0 ? `, ${replacedDates} tgl diperbarui` : ''}${keptExistingDates > 0 ? `, ${keptExistingDates} tgl lama dijaga` : ''})...`
+    );
+    const gz = await compressJsonToGzipBlob(merged);
     const storagePath = `monthly/${id}.json.gz`;
     await uploadBlobToAnalyticsStorage(storagePath, gz.blob, gz.isGzip);
-    await setLocalDbMeta(`${IDB_PACK_PREFIX}${id}`, { updatedAt: nowIso, data: entry.pack }).catch(() => {});
-    packMetaToUpsert.push({
+    await setLocalDbMeta(`${IDB_PACK_PREFIX}${id}`, { updatedAt: nowIso, data: merged }).catch(() => {});
+    const rowMeta: AnalyticsSourcePackRow = {
       id,
       pack_type: 'outbound',
       period_key: period,
-      file_name: entry.fileName,
+      file_name: outboundNames.join(', '),
       storage_path: storagePath,
-      raw_bytes: entry.rawBytes,
+      raw_bytes: Math.round(outboundRawBytesTotal / Math.max(1, outboundByPeriod.size)),
       compressed_bytes: gz.compressedBytes,
-      row_count: entry.pack.daily.length,
-      summary_json: { activeDays: entry.pack.activeDays },
+      row_count: merged.daily.length,
+      summary_json: {
+        activeDays: merged.activeDays,
+        minDate: merged.minDate || '',
+        maxDate: merged.maxDate || '',
+        replacedDates,
+        addedDates,
+      },
       uploaded_by: actor || 'Admin',
       updated_at: nowIso,
-    });
+    };
+    packMetaToUpsert.push(rowMeta);
+    overrides.set(id, { meta: rowMeta, data: merged });
   }
 
-  for (const [period, entry] of transferByPeriod.entries()) {
-    onProgress?.(`Mengompres & mengunggah Transfer ${period}...`);
-    const gz = await compressJsonToGzipBlob(entry.pack);
+  for (const [period, incomingPack] of transferByPeriod.entries()) {
     const id = `transfer_${period}`;
+    const existingRow = existingById.get(id);
+    const existingPack = existingRow
+      ? await fetchOrReadCachedSourcePack<CompactTransferPack>(existingRow).catch(() => null)
+      : null;
+    const { merged, replacedDates, addedDates } = mergeTransferPacks(existingPack, incomingPack);
+    totalReplacedDates += replacedDates;
+    totalAddedDates += addedDates;
+
+    onProgress?.(`Mengompres Transfer ${period} (${merged.events.length} mutasi terdedup)...`);
+    const gz = await compressJsonToGzipBlob(merged);
     const storagePath = `monthly/${id}.json.gz`;
     await uploadBlobToAnalyticsStorage(storagePath, gz.blob, gz.isGzip);
-    await setLocalDbMeta(`${IDB_PACK_PREFIX}${id}`, { updatedAt: nowIso, data: entry.pack }).catch(() => {});
-    packMetaToUpsert.push({
+    await setLocalDbMeta(`${IDB_PACK_PREFIX}${id}`, { updatedAt: nowIso, data: merged }).catch(() => {});
+    const rowMeta: AnalyticsSourcePackRow = {
       id,
       pack_type: 'transfer',
       period_key: period,
-      file_name: entry.fileName,
+      file_name: transferNames.join(', '),
       storage_path: storagePath,
-      raw_bytes: entry.rawBytes,
+      raw_bytes: Math.round(transferRawBytesTotal / Math.max(1, transferByPeriod.size)),
       compressed_bytes: gz.compressedBytes,
-      row_count: entry.pack.events.length,
-      summary_json: {},
+      row_count: merged.events.length,
+      summary_json: {
+        minDate: merged.minDate || '',
+        maxDate: merged.maxDate || '',
+        replacedDates,
+        addedDates,
+      },
       uploaded_by: actor || 'Admin',
       updated_at: nowIso,
-    });
+    };
+    packMetaToUpsert.push(rowMeta);
+    overrides.set(id, { meta: rowMeta, data: merged });
   }
 
   if (packMetaToUpsert.length > 0) {
@@ -706,23 +764,30 @@ export async function uploadDealposCsvsAndRecalculate(
   }
 
   onProgress?.('Menggabungkan seluruh bulan tersimpan di Supabase C...');
-  const [allPackRows, configState] = await Promise.all([
-    fetchAnalyticsSourcePacks(),
-    fetchAnalyticsStoreConfig(),
-  ]);
+  const mergedRowMap = new Map(existingById);
+  for (const row of packMetaToUpsert) mergedRowMap.set(row.id, row);
+  const allPackRows = Array.from(mergedRowMap.values());
 
   const invRow = allPackRows.find((r) => r.pack_type === 'inventory');
   if (!invRow) {
     throw new Error('Data Inventory belum tersedia. Sertakan file CSV Inventory DealPOS minimal sekali.');
   }
 
-  const outboundRows = filterActiveYearPackRows(allPackRows.filter((r) => r.pack_type === 'outbound'));
-  const transferRows = filterActiveYearPackRows(allPackRows.filter((r) => r.pack_type === 'transfer'));
+  const outboundRowsAll = allPackRows.filter((r) => r.pack_type === 'outbound');
+  const transferRowsAll = allPackRows.filter((r) => r.pack_type === 'transfer');
+  const outboundRows = filterActiveYearPackRows(outboundRowsAll);
+  const transferRows = filterActiveYearPackRows(transferRowsAll);
+
+  const readPack = async <T>(r: AnalyticsSourcePackRow): Promise<T> => {
+    const ov = overrides.get(r.id);
+    if (ov) return ov.data as T;
+    return fetchOrReadCachedSourcePack<T>(r);
+  };
 
   const [inventoryPack, outboundPacks, transferPacks] = await Promise.all([
-    fetchOrReadCachedSourcePack<CompactInventoryPack>(invRow),
-    Promise.all(outboundRows.map((r) => fetchOrReadCachedSourcePack<CompactOutboundPack>(r))),
-    Promise.all(transferRows.map((r) => fetchOrReadCachedSourcePack<CompactTransferPack>(r))),
+    readPack<CompactInventoryPack>(invRow),
+    Promise.all(outboundRows.map((r) => readPack<CompactOutboundPack>(r))),
+    Promise.all(transferRows.map((r) => readPack<CompactTransferPack>(r))),
   ]);
 
   onProgress?.('Menghitung rekomendasi Mutasi Antar Toko, Pull, Replenish & Paperbag...');
@@ -732,10 +797,19 @@ export async function uploadDealposCsvsAndRecalculate(
     transferPacks,
     storeConfig: configState.storeConfig,
     paperbagLeadTimes: configState.paperbagLeadTimes,
+    freshnessHints: buildFreshnessHints(invRow, outboundRowsAll, transferRowsAll),
   });
 
+  await persistDiscoveredStoreConfigIfNeeded(full, configState, actor);
   const published = await publishFullSnapshotToSupabaseC(full, actor, onProgress);
-  const uploadedSummary = `${packMetaToUpsert.length} paket bulanan diperbarui (${outboundByPeriod.size} bulan Outbound, ${transferByPeriod.size} bulan Transfer, ${invTexts.length} file Inventory)`;
+
+  const detectedOutlets = full.metadata?.data_freshness?.newly_detected_outlets || [];
+  const outletNote = detectedOutlets.length > 0 ? ` · ${detectedOutlets.length} outlet baru terdeteksi (${detectedOutlets.join(', ')})` : '';
+  const mergeNote =
+    outboundByPeriod.size > 0 || transferByPeriod.size > 0
+      ? ` · ${totalAddedDates} tgl baru, ${totalReplacedDates} tgl diperbarui (anti-duplikat)`
+      : '';
+  const uploadedSummary = `${packMetaToUpsert.length} paket disimpan (${outboundByPeriod.size} bln Outbound, ${transferByPeriod.size} bln Transfer, ${invTexts.length} file Inventory)${mergeNote}${outletNote}`;
 
   return { ...published, uploadedSummary };
 }
@@ -759,8 +833,10 @@ export async function recomputeBalancingWithCurrentConfig(
   }
 
   onProgress?.('Memuat paket data tersimpan untuk hitung ulang...');
-  const outboundRows = filterActiveYearPackRows(allPackRows.filter((r) => r.pack_type === 'outbound'));
-  const transferRows = filterActiveYearPackRows(allPackRows.filter((r) => r.pack_type === 'transfer'));
+  const outboundRowsAll = allPackRows.filter((r) => r.pack_type === 'outbound');
+  const transferRowsAll = allPackRows.filter((r) => r.pack_type === 'transfer');
+  const outboundRows = filterActiveYearPackRows(outboundRowsAll);
+  const transferRows = filterActiveYearPackRows(transferRowsAll);
   const [inventoryPack, outboundPacks, transferPacks] = await Promise.all([
     fetchOrReadCachedSourcePack<CompactInventoryPack>(invRow),
     Promise.all(outboundRows.map((r) => fetchOrReadCachedSourcePack<CompactOutboundPack>(r))),
@@ -774,8 +850,14 @@ export async function recomputeBalancingWithCurrentConfig(
     transferPacks,
     storeConfig,
     paperbagLeadTimes,
+    freshnessHints: buildFreshnessHints(invRow, outboundRowsAll, transferRowsAll),
   });
 
+  await persistDiscoveredStoreConfigIfNeeded(
+    full,
+    { storeConfig, paperbagLeadTimes },
+    actor
+  );
   return publishFullSnapshotToSupabaseC(full, actor, onProgress);
 }
 
@@ -849,7 +931,7 @@ export async function syncInventoryCsvFilesToAnalytics(
           raw_bytes: rawBytes,
           compressed_bytes: gz.compressedBytes,
           row_count: skuCount,
-          summary_json: { skus: skuCount },
+          summary_json: { skus: skuCount, updatedDate: nowIso.slice(0, 10) },
           uploaded_by: actor || 'Admin',
           updated_at: nowIso,
         },
@@ -861,7 +943,8 @@ export async function syncInventoryCsvFilesToAnalytics(
       fetchAnalyticsSourcePacks(),
       fetchAnalyticsStoreConfig(),
     ]);
-    const outboundRows = filterActiveYearPackRows(allPackRows.filter((r) => r.pack_type === 'outbound'));
+    const outboundRowsAll = allPackRows.filter((r) => r.pack_type === 'outbound');
+    const outboundRows = filterActiveYearPackRows(outboundRowsAll);
     if (outboundRows.length === 0) {
       return {
         synced: true,
@@ -872,7 +955,9 @@ export async function syncInventoryCsvFilesToAnalytics(
     }
 
     onProgress?.('Menghitung ulang Balancing & Analisa dari Inventory terbaru...');
-    const transferRows = filterActiveYearPackRows(allPackRows.filter((r) => r.pack_type === 'transfer'));
+    const transferRowsAll = allPackRows.filter((r) => r.pack_type === 'transfer');
+    const transferRows = filterActiveYearPackRows(transferRowsAll);
+    const invRowNow = allPackRows.find((r) => r.pack_type === 'inventory');
     const [outboundPacks, transferPacks] = await Promise.all([
       Promise.all(outboundRows.map((r) => fetchOrReadCachedSourcePack<CompactOutboundPack>(r))),
       Promise.all(transferRows.map((r) => fetchOrReadCachedSourcePack<CompactTransferPack>(r))),
@@ -884,7 +969,9 @@ export async function syncInventoryCsvFilesToAnalytics(
       transferPacks,
       storeConfig: configState.storeConfig,
       paperbagLeadTimes: configState.paperbagLeadTimes,
+      freshnessHints: buildFreshnessHints(invRowNow || { updated_at: nowIso } as any, outboundRowsAll, transferRowsAll),
     });
+    await persistDiscoveredStoreConfigIfNeeded(full, configState, actor);
     await publishFullSnapshotToSupabaseC(full, actor, onProgress);
 
     return {

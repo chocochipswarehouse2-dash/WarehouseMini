@@ -112,6 +112,7 @@ export interface AnalyticsStoreConfigEntry {
   cluster: string;
   type: 'Fisik' | 'Online' | 'Gudang';
   status: 'ACTIVE' | 'CLOSED';
+  isAutoDetected?: boolean;
 }
 
 export const DEFAULT_ANALYTICS_STORE_CONFIG: Record<string, AnalyticsStoreConfigEntry> = {
@@ -165,13 +166,97 @@ export const ONLINE_CHANNELS = Object.keys(STORE_METADATA).filter((k) => STORE_M
 export const MACRO_CATS = ['TOP', 'BOTTOM', 'DRESS', 'ONE SET', 'OUTER', 'SALE', 'BELT'];
 export const COLOR_KEYS = [...Object.keys(COLOR_GROUPS), 'One Colour / Solid'];
 
+export const KNOWN_CLUSTERS = [
+  'Jabodetabek',
+  'Bandung',
+  'Surabaya',
+  'Medan',
+  'Pontianak',
+  'Makassar',
+  'Bali',
+  'Semarang',
+  'Yogyakarta',
+  'Palembang',
+  'Balikpapan',
+  'Online Hub',
+  'Online MP',
+  'Online Web',
+  'Warehouse',
+];
+
 export const DEFAULT_PAPERBAG_LEAD_TIMES: Record<string, number> = {
   Jabodetabek: 2,
   Bandung: 2,
   Surabaya: 5,
   Medan: 7,
   Pontianak: 10,
+  Makassar: 7,
 };
+
+export function inferClusterFromOutletName(name: string): string {
+  const low = String(name || '').toLowerCase();
+  if (low.includes('makassar') || low.includes('panakkukang')) return 'Makassar';
+  if (low.includes('surabaya') || low.includes('ciputra') || low.includes('pakuwon')) return 'Surabaya';
+  if (low.includes('medan') || low.includes('deli park') || low.includes('sun plaza')) return 'Medan';
+  if (low.includes('bandung') || low.includes('paskal')) return 'Bandung';
+  if (low.includes('pontianak') || low.includes('gaia')) return 'Pontianak';
+  if (low.includes('bali') || low.includes('denpasar')) return 'Bali';
+  if (low.includes('semarang')) return 'Semarang';
+  if (low.includes('jogja') || low.includes('yogyakarta')) return 'Yogyakarta';
+  if (low.includes('palembang')) return 'Palembang';
+  if (low.includes('balikpapan')) return 'Balikpapan';
+  return 'Jabodetabek';
+}
+
+export function inferLeadTimeForCluster(cluster: string): number {
+  if (DEFAULT_PAPERBAG_LEAD_TIMES[cluster] != null) return DEFAULT_PAPERBAG_LEAD_TIMES[cluster];
+  const low = String(cluster || '').toLowerCase();
+  if (low.includes('pontianak') || low.includes('papua')) return 10;
+  if (low.includes('makassar') || low.includes('medan') || low.includes('balikpapan') || low.includes('bali')) return 7;
+  if (low.includes('surabaya') || low.includes('semarang') || low.includes('yogyakarta')) return 5;
+  return 2;
+}
+
+export function inferOutletMeta(name: string): AnalyticsStoreConfigEntry {
+  const known = DEFAULT_ANALYTICS_STORE_CONFIG[name];
+  if (known) return { ...known };
+  const meta = STORE_METADATA[name];
+  if (meta) return { name, ...meta, status: 'ACTIVE' };
+
+  const low = String(name || '').toLowerCase().trim();
+  if (
+    low.includes('gudang') ||
+    low.includes('warehouse') ||
+    low.includes('sample') ||
+    low.includes('defect') ||
+    low.includes('loss') ||
+    low.includes('endorse') ||
+    low.includes('buying') ||
+    low.includes('kyte') ||
+    low.includes('retur') ||
+    low.includes('permak') ||
+    low.includes('qc')
+  ) {
+    return { name, cluster: 'Warehouse', type: 'Gudang', status: 'CLOSED', isAutoDetected: true };
+  }
+  if (
+    low.includes('shopee') ||
+    low.includes('tiktok') ||
+    low.includes('tokopedia') ||
+    low.includes('lazada') ||
+    low.includes('website') ||
+    low.includes('woocommerce') ||
+    low.includes('marketplace') ||
+    low.includes('online')
+  ) {
+    return { name, cluster: 'Online MP', type: 'Online', status: 'CLOSED', isAutoDetected: true };
+  }
+  const cluster = inferClusterFromOutletName(name);
+  if (low.includes('bazaar')) {
+    return { name, cluster, type: 'Fisik', status: 'CLOSED', isAutoDetected: true };
+  }
+  return { name, cluster, type: 'Fisik', status: 'ACTIVE', isAutoDetected: true };
+}
 
 // =============================================================================
 // COMPACT SOURCE PACK TYPES (99%+ SMALLER THAN RAW CSV)
@@ -187,7 +272,10 @@ export interface CompactOutboundPack {
   monthlyTotals: Record<string, { qty: number; amt: number }>;
   outletTotals: Record<string, { qty: number; amt: number }>;
   paperbagTx: Record<string, { txCount: number; salesQty: number }>;
+  paperbagDaily?: Record<string, Record<string, { txCount: number; salesQty: number }>>;
   activeDays: number;
+  minDate?: string;
+  maxDate?: string;
 }
 
 // [eventDateYYYYMMDD, src, dest, sku, qty, logType, status, effectiveInboundDateYYYYMMDD]
@@ -197,6 +285,8 @@ export interface CompactTransferPack {
   periodKey: string; // YYYY-MM
   year: number;
   events: CompactTransferEventTuple[];
+  minDate?: string;
+  maxDate?: string;
 }
 
 export interface CompactInventoryItem {
@@ -278,6 +368,18 @@ export interface ActiveCatalogEntry {
 
 export type BalancingSkuHistoryMap = Record<string, { t: any[][]; s: any[][] }>;
 
+export interface BalancingDataFreshness {
+  inventory_updated_at?: string;
+  inventory_skus?: number;
+  outbound_min_date?: string;
+  outbound_max_date?: string;
+  outbound_updated_at?: string;
+  transfer_min_date?: string;
+  transfer_max_date?: string;
+  transfer_updated_at?: string;
+  newly_detected_outlets?: string[];
+}
+
 export interface BalancingCoreSnapshot {
   metadata: {
     generated_at: string;
@@ -295,6 +397,7 @@ export interface BalancingCoreSnapshot {
       replenish_mp_qty: number;
       replenish_mp_value: number;
     };
+    data_freshness?: BalancingDataFreshness;
   };
   cluster_summary: Record<string, number>;
   monthly_trend: Array<{
@@ -537,16 +640,16 @@ function formatDayMonthShort(isoDate: string): string {
 }
 
 /**
- * Aggregates raw DealPOS Outbound CSV text into monthly compact packs (zero data loss for analytics).
+ * Aggregates one or more raw DealPOS Outbound CSV files into deduplicated monthly compact packs
+ * (zero data loss & zero cross-file duplicate counting).
  */
-export function aggregateOutboundCsv(rawCsvText: string): Map<string, CompactOutboundPack> {
-  const rows = parseCsvRows(rawCsvText);
+export function aggregateOutboundCsvs(rawCsvTexts: string[]): Map<string, CompactOutboundPack> {
   const packs = new Map<string, CompactOutboundPack>();
   const seenKeys = new Set<string>();
 
-  const dailyBuckets = new Map<string, Map<string, [string, string, string, number, number, string, string]>>();
-  const pbInvoicesByPeriodOutlet = new Map<string, Map<string, Set<string>>>();
-  const pbUsageByPeriodOutlet = new Map<string, Map<string, { txCount: number; salesQty: number }>>();
+  const dailyBuckets = new Map<string, Map<string, CompactOutboundDailyTuple>>();
+  const pbInvoicesByPeriodDateOutlet = new Map<string, Map<string, Map<string, Set<string>>>>();
+  const pbUsageByPeriodDateOutlet = new Map<string, Map<string, Map<string, { txCount: number; salesQty: number }>>>();
   const daysByPeriod = new Map<string, Set<string>>();
 
   const ensurePack = (periodKey: string): CompactOutboundPack => {
@@ -560,166 +663,440 @@ export function aggregateOutboundCsv(rawCsvText: string): Map<string, CompactOut
         monthlyTotals: {},
         outletTotals: {},
         paperbagTx: {},
+        paperbagDaily: {},
         activeDays: 0,
+        minDate: '',
+        maxDate: '',
       };
       packs.set(periodKey, p);
       dailyBuckets.set(periodKey, new Map());
-      pbInvoicesByPeriodOutlet.set(periodKey, new Map());
-      pbUsageByPeriodOutlet.set(periodKey, new Map());
+      pbInvoicesByPeriodDateOutlet.set(periodKey, new Map());
+      pbUsageByPeriodDateOutlet.set(periodKey, new Map());
       daysByPeriod.set(periodKey, new Set());
     }
     return p;
   };
 
-  for (let i = 1; i < rows.length; i++) {
-    const r = rows[i];
-    if (!r || r.length <= 10) continue;
-    const out = (r[0] || '').trim();
-    const invNo = (r[1] || '').trim();
-    const dtStr = (r[2] || '').trim();
-    const cat = (r[5] || '').trim();
-    const prod = (r[6] || '').trim();
-    const sku = (r[7] || '').trim();
-    const qty = parseFloat((r[8] || '').trim()) || 0;
-    const amt = parseFloat((r[10] || '').trim()) || 0;
+  for (const rawCsvText of rawCsvTexts) {
+    const rows = parseCsvRows(rawCsvText);
+    for (let i = 1; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r || r.length <= 10) continue;
+      const out = (r[0] || '').trim();
+      const invNo = (r[1] || '').trim();
+      const dtStr = (r[2] || '').trim();
+      const cat = (r[5] || '').trim();
+      const prod = (r[6] || '').trim();
+      const sku = (r[7] || '').trim();
+      const qty = parseFloat((r[8] || '').trim()) || 0;
+      const amt = parseFloat((r[10] || '').trim()) || 0;
 
-    const dateIso = dtStr.slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) continue;
+      const dateIso = dtStr.slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) continue;
 
-    const dedupKey = `${invNo}|${sku}|${out}|${dateIso}|${qty}`;
-    if (invNo && seenKeys.has(dedupKey)) continue;
-    if (invNo) seenKeys.add(dedupKey);
+      const dedupKey = `${invNo}|${sku}|${out}|${dateIso}|${qty}`;
+      if (invNo && seenKeys.has(dedupKey)) continue;
+      if (invNo) seenKeys.add(dedupKey);
 
-    const periodKey = dateIso.slice(0, 7);
-    const monthStr = dateIso.slice(5, 7);
-    const pack = ensurePack(periodKey);
-    daysByPeriod.get(periodKey)!.add(dateIso);
+      const periodKey = dateIso.slice(0, 7);
+      const pack = ensurePack(periodKey);
+      daysByPeriod.get(periodKey)!.add(dateIso);
+      if (!pack.minDate || dateIso < pack.minDate) pack.minDate = dateIso;
+      if (!pack.maxDate || dateIso > pack.maxDate) pack.maxDate = dateIso;
 
-    const pbUsageMap = pbUsageByPeriodOutlet.get(periodKey)!;
-    const prevPb = pbUsageMap.get(out) || { txCount: 0, salesQty: 0 };
-    prevPb.txCount += 1;
-    prevPb.salesQty += qty;
-    pbUsageMap.set(out, prevPb);
-
-    if (invNo) {
-      const pbInvMap = pbInvoicesByPeriodOutlet.get(periodKey)!;
-      let invSet = pbInvMap.get(out);
-      if (!invSet) {
-        invSet = new Set();
-        pbInvMap.set(out, invSet);
+      const pbDateMap = pbUsageByPeriodDateOutlet.get(periodKey)!;
+      let pbOutMap = pbDateMap.get(dateIso);
+      if (!pbOutMap) {
+        pbOutMap = new Map();
+        pbDateMap.set(dateIso, pbOutMap);
       }
-      invSet.add(invNo);
-    }
+      const prevPb = pbOutMap.get(out) || { txCount: 0, salesQty: 0 };
+      prevPb.txCount += 1;
+      prevPb.salesQty += qty;
+      pbOutMap.set(out, prevPb);
 
-    const { isSelling, macroCategory } = isSellingProduct(cat, prod, sku);
-    if (!isSelling) continue;
+      if (invNo) {
+        const invDateMap = pbInvoicesByPeriodDateOutlet.get(periodKey)!;
+        let invOutMap = invDateMap.get(dateIso);
+        if (!invOutMap) {
+          invOutMap = new Map();
+          invDateMap.set(dateIso, invOutMap);
+        }
+        let invSet = invOutMap.get(out);
+        if (!invSet) {
+          invSet = new Set();
+          invOutMap.set(out, invSet);
+        }
+        invSet.add(invNo);
+      }
 
-    const colorGroup = getColorGroup(prod, '', sku, cat);
-    const mt = pack.monthlyTotals[monthStr] || { qty: 0, amt: 0 };
-    mt.qty += qty;
-    mt.amt += amt;
-    pack.monthlyTotals[monthStr] = mt;
+      const { isSelling, macroCategory } = isSellingProduct(cat, prod, sku);
+      if (!isSelling) continue;
 
-    const ot = pack.outletTotals[out] || { qty: 0, amt: 0 };
-    ot.qty += qty;
-    ot.amt += amt;
-    pack.outletTotals[out] = ot;
-
-    const dMap = dailyBuckets.get(periodKey)!;
-    const dailyKey = `${dateIso}|${out}|${sku}`;
-    const existing = dMap.get(dailyKey);
-    if (existing) {
-      existing[3] += qty;
-      existing[4] += amt;
-    } else {
-      dMap.set(dailyKey, [dateIso, out, sku, qty, amt, macroCategory, colorGroup]);
+      const colorGroup = getColorGroup(prod, '', sku, cat);
+      const dMap = dailyBuckets.get(periodKey)!;
+      const dailyKey = `${dateIso}|${out}|${sku}`;
+      const existing = dMap.get(dailyKey);
+      if (existing) {
+        existing[3] += qty;
+        existing[4] += amt;
+      } else {
+        dMap.set(dailyKey, [dateIso, out, sku, qty, amt, macroCategory, colorGroup]);
+      }
     }
   }
 
   for (const [periodKey, pack] of packs.entries()) {
-    pack.daily = Array.from(dailyBuckets.get(periodKey)!.values());
-    pack.activeDays = daysByPeriod.get(periodKey)?.size || 0;
-    const pbUsage = pbUsageByPeriodOutlet.get(periodKey)!;
-    const pbInv = pbInvoicesByPeriodOutlet.get(periodKey)!;
-    for (const [out, usage] of pbUsage.entries()) {
-      const invCount = pbInv.get(out)?.size || 0;
-      pack.paperbagTx[out] = {
-        txCount: invCount > 0 ? invCount : usage.txCount,
-        salesQty: usage.salesQty,
+    const dailyList = Array.from(dailyBuckets.get(periodKey)!.values());
+    const paperbagDaily: Record<string, Record<string, { txCount: number; salesQty: number }>> = {};
+    const pbDateMap = pbUsageByPeriodDateOutlet.get(periodKey)!;
+    const invDateMap = pbInvoicesByPeriodDateOutlet.get(periodKey)!;
+    for (const [dt, outMap] of pbDateMap.entries()) {
+      paperbagDaily[dt] = {};
+      const invOutMap = invDateMap.get(dt);
+      for (const [out, usage] of outMap.entries()) {
+        const invCount = invOutMap?.get(out)?.size || 0;
+        paperbagDaily[dt][out] = {
+          txCount: invCount > 0 ? invCount : usage.txCount,
+          salesQty: usage.salesQty,
+        };
+      }
+    }
+    packs.set(periodKey, rebuildOutboundPackAggregates(pack.periodKey, pack.year, dailyList, paperbagDaily));
+  }
+
+  return packs;
+}
+
+export function aggregateOutboundCsv(rawCsvText: string): Map<string, CompactOutboundPack> {
+  return aggregateOutboundCsvs([rawCsvText]);
+}
+
+function rebuildOutboundPackAggregates(
+  periodKey: string,
+  year: number,
+  daily: CompactOutboundDailyTuple[],
+  paperbagDaily: Record<string, Record<string, { txCount: number; salesQty: number }>>,
+  fallbackPaperbagTx?: Record<string, { txCount: number; salesQty: number }>
+): CompactOutboundPack {
+  const monthlyTotals: Record<string, { qty: number; amt: number }> = {};
+  const outletTotals: Record<string, { qty: number; amt: number }> = {};
+  const paperbagTx: Record<string, { txCount: number; salesQty: number }> = {};
+  const activeDates = new Set<string>();
+  let minDate = '';
+  let maxDate = '';
+
+  const dedupDaily = new Map<string, CompactOutboundDailyTuple>();
+  for (const row of daily) {
+    const [dt, out, sku, qty, amt, macroCat, colorGrp] = row;
+    if (!dt) continue;
+    activeDates.add(dt);
+    if (!minDate || dt < minDate) minDate = dt;
+    if (!maxDate || dt > maxDate) maxDate = dt;
+    const key = `${dt}|${out}|${sku}`;
+    if (!dedupDaily.has(key)) {
+      dedupDaily.set(key, [dt, out, sku, qty, amt, macroCat, colorGrp]);
+    }
+    const mStr = dt.slice(5, 7);
+    const mt = monthlyTotals[mStr] || { qty: 0, amt: 0 };
+    mt.qty += qty;
+    mt.amt += amt;
+    monthlyTotals[mStr] = mt;
+
+    const ot = outletTotals[out] || { qty: 0, amt: 0 };
+    ot.qty += qty;
+    ot.amt += amt;
+    outletTotals[out] = ot;
+  }
+
+  for (const [dt, outMap] of Object.entries(paperbagDaily || {})) {
+    activeDates.add(dt);
+    if (!minDate || dt < minDate) minDate = dt;
+    if (!maxDate || dt > maxDate) maxDate = dt;
+    for (const [out, usage] of Object.entries(outMap || {})) {
+      const cur = paperbagTx[out] || { txCount: 0, salesQty: 0 };
+      cur.txCount += usage.txCount || 0;
+      cur.salesQty += usage.salesQty || 0;
+      paperbagTx[out] = cur;
+    }
+  }
+
+  if (Object.keys(paperbagTx).length === 0 && fallbackPaperbagTx) {
+    for (const [out, usage] of Object.entries(fallbackPaperbagTx)) {
+      paperbagTx[out] = { txCount: usage.txCount || 0, salesQty: usage.salesQty || 0 };
+    }
+  }
+
+  return {
+    periodKey,
+    year,
+    daily: Array.from(dedupDaily.values()),
+    monthlyTotals,
+    outletTotals,
+    paperbagTx,
+    paperbagDaily,
+    activeDays: activeDates.size,
+    minDate,
+    maxDate,
+  };
+}
+
+/**
+ * Date-partitioned incremental merge for an Outbound monthly pack:
+ * - Preserves existing dates NOT present in `incoming`.
+ * - Replaces overlapping dates cleanly with `incoming` (zero duplicate counting!).
+ * - Adds new dates.
+ */
+export function mergeOutboundPacks(
+  existing: CompactOutboundPack | null | undefined,
+  incoming: CompactOutboundPack
+): {
+  merged: CompactOutboundPack;
+  replacedDates: number;
+  addedDates: number;
+  keptExistingDates: number;
+} {
+  if (!existing) {
+    const pbDates = Object.keys(incoming.paperbagDaily || {});
+    const allDates = new Set<string>([...incoming.daily.map((d) => d[0]), ...pbDates]);
+    return {
+      merged: rebuildOutboundPackAggregates(
+        incoming.periodKey,
+        incoming.year,
+        incoming.daily,
+        incoming.paperbagDaily || {},
+        incoming.paperbagTx
+      ),
+      replacedDates: 0,
+      addedDates: allDates.size,
+      keptExistingDates: 0,
+    };
+  }
+
+  const incomingDates = new Set<string>([
+    ...incoming.daily.map((d) => d[0]),
+    ...Object.keys(incoming.paperbagDaily || {}),
+  ]);
+  const existingDates = new Set<string>([
+    ...existing.daily.map((d) => d[0]),
+    ...Object.keys(existing.paperbagDaily || {}),
+  ]);
+
+  let replacedDates = 0;
+  let addedDates = 0;
+  for (const dt of incomingDates) {
+    if (existingDates.has(dt)) replacedDates++;
+    else addedDates++;
+  }
+  let keptExistingDates = 0;
+  for (const dt of existingDates) {
+    if (!incomingDates.has(dt)) keptExistingDates++;
+  }
+
+  const combinedDaily: CompactOutboundDailyTuple[] = [
+    ...existing.daily.filter((d) => !incomingDates.has(d[0])),
+    ...incoming.daily,
+  ];
+
+  const mergedPbDaily: Record<string, Record<string, { txCount: number; salesQty: number }>> = {};
+  for (const [dt, outMap] of Object.entries(existing.paperbagDaily || {})) {
+    if (!incomingDates.has(dt)) mergedPbDaily[dt] = outMap;
+  }
+  for (const [dt, outMap] of Object.entries(incoming.paperbagDaily || {})) {
+    mergedPbDaily[dt] = outMap;
+  }
+
+  let fallbackPb: Record<string, { txCount: number; salesQty: number }> | undefined;
+  if (Object.keys(mergedPbDaily).length === 0) {
+    fallbackPb = incoming.paperbagTx;
+  } else if (!existing.paperbagDaily && keptExistingDates > 0) {
+    mergedPbDaily['legacy'] = {};
+    for (const [out, usage] of Object.entries(existing.paperbagTx || {})) {
+      mergedPbDaily['legacy'][out] = {
+        txCount: Math.round((usage.txCount * keptExistingDates) / Math.max(1, existingDates.size)),
+        salesQty: Math.round((usage.salesQty * keptExistingDates) / Math.max(1, existingDates.size)),
       };
+    }
+  }
+
+  return {
+    merged: rebuildOutboundPackAggregates(
+      incoming.periodKey,
+      incoming.year,
+      combinedDaily,
+      mergedPbDaily,
+      fallbackPb
+    ),
+    replacedDates,
+    addedDates,
+    keptExistingDates,
+  };
+}
+
+/**
+ * Aggregates one or more raw DealPOS Transfer Order CSV files into deduplicated monthly compact transfer packs.
+ */
+export function aggregateTransferCsvs(rawCsvTexts: string[]): Map<string, CompactTransferPack> {
+  const packs = new Map<string, CompactTransferPack>();
+  const seenTransfers = new Set<string>();
+
+  for (const rawCsvText of rawCsvTexts) {
+    const rows = parseCsvRows(rawCsvText);
+    for (let i = 1; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r || r.length < 17) continue;
+      const src = (r[0] || '').trim();
+      const dest = (r[1] || '').trim();
+      const trNum = (r[2] || '').trim();
+      const logType = (r[4] || '').trim();
+      const sku = (r[9] || '').trim();
+      const qty = parseFloat((r[11] || '').trim()) || 0;
+      const dispDateStr = (r[15] || '').trim() || (r[5] || '').trim();
+      const recDateStr = (r[16] || '').trim();
+
+      if (!sku || !dest || (!recDateStr && !dispDateStr)) continue;
+
+      const uniqueKey = `${trNum}|${sku}|${src}|${dest}|${qty}|${dispDateStr}|${recDateStr}`;
+      if (trNum && seenTransfers.has(uniqueKey)) continue;
+      if (trNum) seenTransfers.add(uniqueKey);
+
+      let eventDate = '';
+      let effectiveDate = '';
+      let status = 'Received';
+      if (recDateStr && /^\d{4}-\d{2}-\d{2}/.test(recDateStr)) {
+        eventDate = recDateStr.slice(0, 10);
+        effectiveDate = eventDate;
+        status = 'Received';
+      } else if (dispDateStr && /^\d{4}-\d{2}-\d{2}/.test(dispDateStr)) {
+        eventDate = dispDateStr.slice(0, 10);
+        const destCluster = inferOutletMeta(dest).cluster || 'Jabodetabek';
+        const lead =
+          destCluster === 'Pontianak' || destCluster === 'Medan' || destCluster === 'Makassar'
+            ? 14
+            : destCluster === 'Bandung' || destCluster === 'Surabaya'
+              ? 4
+              : 2;
+        effectiveDate = addDaysIso(eventDate, lead);
+        status = `Dispatched (Estimasi Tiba: ${formatDayMonthShort(effectiveDate)})`;
+      } else {
+        continue;
+      }
+
+      const periodKey = eventDate.slice(0, 7);
+      let pack = packs.get(periodKey);
+      if (!pack) {
+        pack = {
+          periodKey,
+          year: Number(periodKey.slice(0, 4)) || new Date().getFullYear(),
+          events: [],
+          minDate: eventDate,
+          maxDate: eventDate,
+        };
+        packs.set(periodKey, pack);
+      }
+      if (!pack.minDate || eventDate < pack.minDate) pack.minDate = eventDate;
+      if (!pack.maxDate || eventDate > pack.maxDate) pack.maxDate = eventDate;
+      pack.events.push([eventDate, src, dest, sku, qty, logType, status, effectiveDate]);
     }
   }
 
   return packs;
 }
 
-/**
- * Aggregates raw DealPOS Transfer Order CSV into deduplicated monthly compact transfer packs.
- */
 export function aggregateTransferCsv(rawCsvText: string): Map<string, CompactTransferPack> {
-  const rows = parseCsvRows(rawCsvText);
-  const packs = new Map<string, CompactTransferPack>();
-  const seenTransfers = new Set<string>();
+  return aggregateTransferCsvs([rawCsvText]);
+}
 
-  for (let i = 1; i < rows.length; i++) {
-    const r = rows[i];
-    if (!r || r.length < 17) continue;
-    const src = (r[0] || '').trim();
-    const dest = (r[1] || '').trim();
-    const trNum = (r[2] || '').trim();
-    const logType = (r[4] || '').trim();
-    const sku = (r[9] || '').trim();
-    const qty = parseFloat((r[11] || '').trim()) || 0;
-    const dispDateStr = (r[15] || '').trim() || (r[5] || '').trim();
-    const recDateStr = (r[16] || '').trim();
-
-    if (!sku || !dest || (!recDateStr && !dispDateStr)) continue;
-
-    const uniqueKey = `${trNum}|${sku}|${src}|${dest}|${qty}|${dispDateStr}|${recDateStr}`;
-    if (trNum && seenTransfers.has(uniqueKey)) continue;
-    if (trNum) seenTransfers.add(uniqueKey);
-
-    let eventDate = '';
-    let effectiveDate = '';
-    let status = 'Received';
-    if (recDateStr && /^\d{4}-\d{2}-\d{2}/.test(recDateStr)) {
-      eventDate = recDateStr.slice(0, 10);
-      effectiveDate = eventDate;
-      status = 'Received';
-    } else if (dispDateStr && /^\d{4}-\d{2}-\d{2}/.test(dispDateStr)) {
-      eventDate = dispDateStr.slice(0, 10);
-      const destCluster = CLUSTERS[dest] || 'Jabodetabek';
-      const lead = destCluster === 'Pontianak' || destCluster === 'Medan' ? 14 : destCluster === 'Bandung' || destCluster === 'Surabaya' ? 4 : 2;
-      effectiveDate = addDaysIso(eventDate, lead);
-      status = `Dispatched (Estimasi Tiba: ${formatDayMonthShort(effectiveDate)})`;
-    } else {
-      continue;
+/**
+ * Date-partitioned incremental merge for a Transfer monthly pack:
+ * - Preserves existing transfer dates NOT covered by `incoming`.
+ * - Replaces overlapping dates cleanly & deduplicates identical tuples.
+ */
+export function mergeTransferPacks(
+  existing: CompactTransferPack | null | undefined,
+  incoming: CompactTransferPack
+): {
+  merged: CompactTransferPack;
+  replacedDates: number;
+  addedDates: number;
+  keptExistingDates: number;
+} {
+  const dedupEvents = (evts: CompactTransferEventTuple[]) => {
+    const seen = new Set<string>();
+    const out: CompactTransferEventTuple[] = [];
+    for (const e of evts) {
+      const k = e.join('|');
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(e);
+      }
     }
+    return out;
+  };
 
-    const periodKey = eventDate.slice(0, 7);
-    let pack = packs.get(periodKey);
-    if (!pack) {
-      pack = {
-        periodKey,
-        year: Number(periodKey.slice(0, 4)) || new Date().getFullYear(),
-        events: [],
-      };
-      packs.set(periodKey, pack);
+  if (!existing) {
+    const clean = dedupEvents(incoming.events);
+    let minDate = '';
+    let maxDate = '';
+    const dates = new Set<string>();
+    for (const e of clean) {
+      dates.add(e[0]);
+      if (!minDate || e[0] < minDate) minDate = e[0];
+      if (!maxDate || e[0] > maxDate) maxDate = e[0];
     }
-    pack.events.push([eventDate, src, dest, sku, qty, logType, status, effectiveDate]);
+    return {
+      merged: { periodKey: incoming.periodKey, year: incoming.year, events: clean, minDate, maxDate },
+      replacedDates: 0,
+      addedDates: dates.size,
+      keptExistingDates: 0,
+    };
   }
 
-  return packs;
+  const incomingDates = new Set(incoming.events.map((e) => e[0]));
+  const existingDates = new Set(existing.events.map((e) => e[0]));
+  let replacedDates = 0;
+  let addedDates = 0;
+  for (const dt of incomingDates) {
+    if (existingDates.has(dt)) replacedDates++;
+    else addedDates++;
+  }
+  let keptExistingDates = 0;
+  for (const dt of existingDates) {
+    if (!incomingDates.has(dt)) keptExistingDates++;
+  }
+
+  const combined = dedupEvents([
+    ...existing.events.filter((e) => !incomingDates.has(e[0])),
+    ...incoming.events,
+  ]);
+  let minDate = '';
+  let maxDate = '';
+  for (const e of combined) {
+    if (!minDate || e[0] < minDate) minDate = e[0];
+    if (!maxDate || e[0] > maxDate) maxDate = e[0];
+  }
+
+  return {
+    merged: {
+      periodKey: incoming.periodKey,
+      year: incoming.year,
+      events: combined,
+      minDate,
+      maxDate,
+    },
+    replacedDates,
+    addedDates,
+    keptExistingDates,
+  };
 }
 
 /**
  * Merges DealPOS Inventory CSV(s) (Page 1 & Page 2) into a compact snapshot pack.
+ * Safely deduplicates repeated SKU drops by overwriting per SKU instead of summing twice.
  */
 export function parseInventoryCsvs(csvTexts: string[]): CompactInventoryPack {
   const items: Record<string, CompactInventoryItem> = {};
-  const kecil: Record<string, number> = {};
-  const besar: Record<string, number> = {};
-  const totalPb: Record<string, number> = {};
+  const pbBySku = new Map<string, { kind: 'kecil' | 'besar' | 'other'; stocks: Record<string, number> }>();
 
   for (const text of csvTexts) {
     const rows = parseCsvRows(text);
@@ -756,14 +1133,15 @@ export function parseInventoryCsvs(csvTexts: string[]): CompactInventoryPack {
       if (pLow.includes('paperbag') || pLow.includes('paper bag') || sLow.includes('bagkecil') || sLow.includes('bagbesar')) {
         const isKecil = pLow.includes('kecil') || sLow.includes('kecil');
         const isBesar = pLow.includes('besar') || sLow.includes('besar');
+        const stksPb: Record<string, number> = {};
         for (const { idx, outlet } of invCols) {
           const val = parseFloat((r[idx] || '').trim()) || 0;
-          if (val !== 0) {
-            if (isKecil) kecil[outlet] = (kecil[outlet] || 0) + val;
-            else if (isBesar) besar[outlet] = (besar[outlet] || 0) + val;
-            totalPb[outlet] = (totalPb[outlet] || 0) + val;
-          }
+          if (val !== 0) stksPb[outlet] = val;
         }
+        pbBySku.set(sku, {
+          kind: isKecil ? 'kecil' : isBesar ? 'besar' : 'other',
+          stocks: stksPb,
+        });
       }
 
       const { isSelling, macroCategory } = isSellingProduct(cat, product, sku);
@@ -780,23 +1158,27 @@ export function parseInventoryCsvs(csvTexts: string[]): CompactInventoryPack {
         }
       }
 
-      if (items[sku]) {
-        for (const [o, q] of Object.entries(stks)) {
-          items[sku].stocks[o] = (items[sku].stocks[o] || 0) + q;
-        }
-        items[sku].totalStock += totStk;
-      } else {
-        items[sku] = {
-          product,
-          category: cat,
-          macroCategory,
-          colorGroup,
-          variant,
-          price,
-          stocks: stks,
-          totalStock: totStk,
-        };
-      }
+      items[sku] = {
+        product,
+        category: cat,
+        macroCategory,
+        colorGroup,
+        variant,
+        price,
+        stocks: stks,
+        totalStock: totStk,
+      };
+    }
+  }
+
+  const kecil: Record<string, number> = {};
+  const besar: Record<string, number> = {};
+  const totalPb: Record<string, number> = {};
+  for (const entry of pbBySku.values()) {
+    for (const [outlet, val] of Object.entries(entry.stocks)) {
+      if (entry.kind === 'kecil') kecil[outlet] = (kecil[outlet] || 0) + val;
+      else if (entry.kind === 'besar') besar[outlet] = (besar[outlet] || 0) + val;
+      totalPb[outlet] = (totalPb[outlet] || 0) + val;
     }
   }
 
@@ -817,16 +1199,70 @@ export function computeBalancingAnalytics(params: {
   transferPacks: CompactTransferPack[];
   storeConfig?: Record<string, AnalyticsStoreConfigEntry>;
   paperbagLeadTimes?: Record<string, number>;
+  freshnessHints?: {
+    inventoryUpdatedAt?: string;
+    outboundUpdatedAt?: string;
+    transferUpdatedAt?: string;
+  };
 }): BalancingFullData {
-  const storeConfigMap = params.storeConfig && Object.keys(params.storeConfig).length > 0
-    ? params.storeConfig
-    : DEFAULT_ANALYTICS_STORE_CONFIG;
+  const storeConfigMap: Record<string, AnalyticsStoreConfigEntry> = {};
+  for (const [k, v] of Object.entries(DEFAULT_ANALYTICS_STORE_CONFIG)) {
+    storeConfigMap[k] = { ...v };
+  }
+  if (params.storeConfig) {
+    for (const [k, v] of Object.entries(params.storeConfig)) {
+      if (v && k) storeConfigMap[k] = { ...v, name: v.name || k };
+    }
+  }
+
+  // Dynamic outlet discovery across Inventory CSV, Outbound & Transfer packs
+  const newlyDetectedOutlets: string[] = [];
+  const registerDiscoveredOutlet = (rawName: string) => {
+    const outName = String(rawName || '').trim();
+    if (!outName || storeConfigMap[outName]) return;
+    storeConfigMap[outName] = inferOutletMeta(outName);
+    newlyDetectedOutlets.push(outName);
+  };
+
+  for (const item of Object.values(params.inventoryPack.items || {})) {
+    for (const out of Object.keys(item.stocks || {})) registerDiscoveredOutlet(out);
+  }
+  for (const out of Object.keys(params.inventoryPack.paperbagStock?.total || {})) registerDiscoveredOutlet(out);
+  for (const op of params.outboundPacks) {
+    for (const out of Object.keys(op.outletTotals || {})) registerDiscoveredOutlet(out);
+    for (const out of Object.keys(op.paperbagTx || {})) registerDiscoveredOutlet(out);
+  }
+  for (const tp of params.transferPacks) {
+    for (const ev of tp.events) {
+      registerDiscoveredOutlet(ev[1]);
+      registerDiscoveredOutlet(ev[2]);
+    }
+  }
+
+  const effectiveStoreMetadata: Record<string, StoreMetaEntry> = Object.fromEntries(
+    Object.values(storeConfigMap).map((cfg) => [cfg.name, { type: cfg.type, cluster: cfg.cluster }])
+  );
+  const effectiveClusters: Record<string, string> = Object.fromEntries(
+    Object.values(storeConfigMap).map((cfg) => [cfg.name, cfg.cluster])
+  );
+  const effectiveRetailOutlets = Object.values(storeConfigMap)
+    .filter((cfg) => cfg.type === 'Fisik')
+    .map((cfg) => cfg.name);
+  const effectiveOnlineChannels = Object.values(storeConfigMap)
+    .filter((cfg) => cfg.type === 'Online')
+    .map((cfg) => cfg.name);
+
   const closedStores = new Set<string>(
     Object.entries(storeConfigMap)
       .filter(([, cfg]) => cfg?.status === 'CLOSED')
       .map(([name]) => name)
   );
-  const leadTimes = { ...DEFAULT_PAPERBAG_LEAD_TIMES, ...(params.paperbagLeadTimes || {}) };
+  const leadTimes: Record<string, number> = { ...DEFAULT_PAPERBAG_LEAD_TIMES, ...(params.paperbagLeadTimes || {}) };
+  for (const cfg of Object.values(storeConfigMap)) {
+    if (cfg.type === 'Fisik' && cfg.status === 'ACTIVE' && cfg.cluster && leadTimes[cfg.cluster] == null) {
+      leadTimes[cfg.cluster] = inferLeadTimeForCluster(cfg.cluster);
+    }
+  }
 
   const currentYear = Math.max(
     2026,
@@ -835,12 +1271,20 @@ export function computeBalancingAnalytics(params: {
   );
   const prevYear = currentYear - 1;
 
-  // 1. Rebuild transfers map
+  // 1. Rebuild transfers map + date bounds
   const lastInbound = new Map<string, string>();
   const skuTransferEvents = new Map<string, any[][]>();
+  let transferMinDate = '';
+  let transferMaxDate = '';
   for (const tp of params.transferPacks) {
+    if (tp.minDate && (!transferMinDate || tp.minDate < transferMinDate)) transferMinDate = tp.minDate;
+    if (tp.maxDate && (!transferMaxDate || tp.maxDate > transferMaxDate)) transferMaxDate = tp.maxDate;
     if (tp.year !== currentYear) continue;
     for (const [evDate, src, dest, sku, qty, logType, status, effDate] of tp.events) {
+      if (evDate) {
+        if (!transferMinDate || evDate < transferMinDate) transferMinDate = evDate;
+        if (!transferMaxDate || evDate > transferMaxDate) transferMaxDate = evDate;
+      }
       const k = `${sku}::${dest}`;
       const prev = lastInbound.get(k);
       if (!prev || effDate > prev) lastInbound.set(k, effDate);
@@ -867,8 +1311,11 @@ export function computeBalancingAnalytics(params: {
   const paperbagUsageCurr: Record<string, { tx_count: number; sales_qty: number }> = {};
   let totalPbDaysCurr = 0;
 
+  let minSalesDate = '';
   let maxSalesDate = '';
   for (const op of params.outboundPacks) {
+    if (op.minDate && (!minSalesDate || op.minDate < minSalesDate)) minSalesDate = op.minDate;
+    if (op.maxDate && (!maxSalesDate || op.maxDate > maxSalesDate)) maxSalesDate = op.maxDate;
     if (op.year === prevYear) {
       for (const [m, tot] of Object.entries(op.monthlyTotals || {})) {
         const prev = salesMonthlyPrev[m] || { qty: 0, amt: 0 };
@@ -903,6 +1350,7 @@ export function computeBalancingAnalytics(params: {
         paperbagUsageCurr[out] = cur;
       }
       for (const [dt, out, sku, qty, _amt, macroCat, colorGrp] of op.daily) {
+        if (!minSalesDate || dt < minSalesDate) minSalesDate = dt;
         if (!maxSalesDate || dt > maxSalesDate) maxSalesDate = dt;
         categorySalesCurr[out] = categorySalesCurr[out] || {};
         categorySalesCurr[out][macroCat] = (categorySalesCurr[out][macroCat] || 0) + qty;
@@ -1171,7 +1619,7 @@ export function computeBalancingAnalytics(params: {
         : 0;
     serializableComposition[sname] = {
       outlet: sname,
-      cluster: CLUSTERS[sname] || 'Other',
+      cluster: effectiveClusters[sname] || 'Other',
       ...sdata,
       wow_growth_pct: sWow,
       categories: categoriesDict,
@@ -1185,7 +1633,7 @@ export function computeBalancingAnalytics(params: {
   const pullRecs: BalancingRecommendation[] = [];
   const replenishMpRecs: BalancingRecommendation[] = [];
   const skuHealthStats: Record<string, { healthy: number; overstock: number; stockout: number; dead: number; fresh: number }> = {};
-  for (const o of RETAIL_OUTLETS) {
+  for (const o of effectiveRetailOutlets) {
     skuHealthStats[o] = { healthy: 0, overstock: 0, stockout: 0, dead: 0, fresh: 0 };
   }
 
@@ -1194,7 +1642,7 @@ export function computeBalancingAnalytics(params: {
     const s60 = recs.reduce((sum, [dt, q]) => (diffDaysIso(refDate, dt) <= 60 ? sum + q : sum), 0);
     return {
       outlet: out,
-      cluster: CLUSTERS[out] || 'Other',
+      cluster: effectiveClusters[out] || 'Other',
       stock: m.stock_initial,
       sales_30: m.sales_recent,
       sales_60: s60,
@@ -1213,7 +1661,7 @@ export function computeBalancingAnalytics(params: {
     const { product: productName, category, stocks, variant, macroCategory: macroCat, colorGroup: colorGrp, price } = invData;
     const retailStocks: Record<string, number> = {};
     let totalRetailStock = 0;
-    for (const out of RETAIL_OUTLETS) {
+    for (const out of effectiveRetailOutlets) {
       const q = stocks[out] || 0;
       retailStocks[out] = q;
       totalRetailStock += q;
@@ -1235,7 +1683,7 @@ export function computeBalancingAnalytics(params: {
     let onlineSalesRecent = 0;
     let onlineSalesTotal = 0;
     let onlineLastSale = '';
-    for (const ch of ONLINE_CHANNELS) {
+    for (const ch of effectiveOnlineChannels) {
       const chRecs = skuSalesHistory.get(sku)?.get(ch) || [];
       let c60 = 0;
       for (const [dt, q] of chRecs) {
@@ -1271,7 +1719,7 @@ export function computeBalancingAnalytics(params: {
     };
 
     const outletMetrics: Record<string, any> = {};
-    for (const out of RETAIL_OUTLETS) {
+    for (const out of effectiveRetailOutlets) {
       const stk = retailStocks[out];
       const inDt = lastInbound.get(`${sku}::${out}`) || '';
       const saleDt = skuLastSale.get(`${sku}::${out}`) || '';
@@ -1308,7 +1756,7 @@ export function computeBalancingAnalytics(params: {
         target_stock: targetStock,
         net_need: netNeed,
         is_broken: isBroken,
-        cluster: CLUSTERS[out] || 'Other',
+        cluster: effectiveClusters[out] || 'Other',
       };
 
       const stHealth = skuHealthStats[out];
@@ -1329,13 +1777,13 @@ export function computeBalancingAnalytics(params: {
     const pullCountBefore = pullRecs.length;
 
     // PASS 1: Inter-Store
-    const receivers = RETAIL_OUTLETS
+    const receivers = effectiveRetailOutlets
       .filter((out) => outletMetrics[out].net_need > 0 && !closedStores.has(out))
       .map((out) => ({ out, need: outletMetrics[out].net_need }))
       .sort((a, b) => outletMetrics[b.out].daily_velocity - outletMetrics[a.out].daily_velocity || b.need - a.need);
 
     const donors: Array<{ out: string; surplus: number; doi: number }> = [];
-    for (const out of RETAIL_OUTLETS) {
+    for (const out of effectiveRetailOutlets) {
       const m = outletMetrics[out];
       if (m.days_since_movement <= 30) continue;
       if (closedStores.has(out)) {
@@ -1354,14 +1802,14 @@ export function computeBalancingAnalytics(params: {
       let needQty = recObj.need;
       if (needQty <= 0) continue;
       const recOut = recObj.out;
-      const recCluster = CLUSTERS[recOut];
+      const recCluster = effectiveClusters[recOut] || 'Jabodetabek';
       const recMetrics = outletMetrics[recOut];
 
       for (const crossPass of [false, true]) {
         if (crossPass && (needQty <= 0 || recMetrics.sales_recent < 3)) break;
         for (const don of donors) {
           if (don.out === recOut || don.surplus <= 0) continue;
-          const sameCluster = CLUSTERS[don.out] === recCluster;
+          const sameCluster = (effectiveClusters[don.out] || 'Jabodetabek') === recCluster;
           if (sameCluster === crossPass) continue;
           const donMetrics = outletMetrics[don.out];
           if (crossPass && donMetrics.days_since_movement < 60) continue;
@@ -1378,7 +1826,7 @@ export function computeBalancingAnalytics(params: {
             color_group: colorGrp,
             price,
             donor_outlet: don.out,
-            donor_cluster: CLUSTERS[don.out],
+            donor_cluster: effectiveClusters[don.out] || 'Jabodetabek',
             donor_days_on_shelf: donMetrics.days_since_movement,
             donor_inbound_date: donMetrics.inbound_date_str,
             donor_inbound_iso: lastInbound.get(`${sku}::${don.out}`) || '',
@@ -1412,10 +1860,10 @@ export function computeBalancingAnalytics(params: {
     }
 
     // PASS 2: Pull to Online Hub
-    for (const out of RETAIL_OUTLETS) {
+    for (const out of effectiveRetailOutlets) {
       const m = outletMetrics[out];
       const stk = m.stock;
-      const outCluster = CLUSTERS[out] || 'Jabodetabek';
+      const outCluster = effectiveClusters[out] || 'Jabodetabek';
       if (stk <= 0 || m.days_since_movement <= 30) continue;
 
       let pullQty = 0;
@@ -1437,7 +1885,7 @@ export function computeBalancingAnalytics(params: {
         priority = 'Medium: Broken Size Liquidation';
         pullReason = `Broken size (sisa 1 pcs varian ${variant} di ${out} selama ${m.days_since_movement} hari), gabungkan ke Marketplace.`;
       } else if (m.sales_recent === 0 && stk >= 2) {
-        const minDeadDays = ['Pontianak', 'Medan', 'Surabaya', 'Bandung'].includes(outCluster) ? 90 : 60;
+        const minDeadDays = outCluster !== 'Jabodetabek' ? 90 : 60;
         if (m.days_since_movement >= minDeadDays) {
           pullQty = Math.min(stk, 3);
           m.stock -= pullQty;
@@ -1500,7 +1948,7 @@ export function computeBalancingAnalytics(params: {
     let mpSurplus = pullRecs.length > pullCountBefore ? 0 : Math.max(0, mpActualStock - mpSafety);
 
     if (mpSurplus > 0) {
-      const recCandidates = RETAIL_OUTLETS
+      const recCandidates = effectiveRetailOutlets
         .filter((out) => !closedStores.has(out))
         .map((out) => {
           const m = outletMetrics[out];
@@ -1510,7 +1958,7 @@ export function computeBalancingAnalytics(params: {
             need: m.net_need,
             stk: m.stock,
             storeSales,
-            isJabo: CLUSTERS[out] === 'Jabodetabek' ? 1 : 0,
+            isJabo: effectiveClusters[out] === 'Jabodetabek' ? 1 : 0,
           };
         })
         .filter((c) => c.need > 0 || (c.stk <= 1 && c.storeSales >= 1))
@@ -1544,7 +1992,7 @@ export function computeBalancingAnalytics(params: {
             receiver_sales_total: c.storeSales,
           },
           receiver_outlet: c.out,
-          receiver_cluster: CLUSTERS[c.out] || 'Lainnya',
+          receiver_cluster: effectiveClusters[c.out] || 'Lainnya',
           receiver_days_on_shelf: m.days_since_movement,
           quantity: allocQty,
           priority: c.stk === 0 ? '🚨 High: Stockout Replenish' : 'Medium: Fast-Moving Restock',
@@ -1560,7 +2008,7 @@ export function computeBalancingAnalytics(params: {
 
   // 6. Store Matrix (Category & Color Ratios)
   const storeMappings: Record<string, any> = {};
-  for (const st of Object.keys(STORE_METADATA).sort()) {
+  for (const st of Object.keys(effectiveStoreMetadata).sort()) {
     const sCatStk = categoryStock[st] || {};
     const sColStk = colorStock[st] || {};
     const sCatSls = categorySalesCurr[st] || {};
@@ -1634,15 +2082,15 @@ export function computeBalancingAnalytics(params: {
   });
 
   // 7. Outlet Performance & Monthly Trend
-  const sellingOutlets = Object.keys(STORE_METADATA)
-    .filter((k) => STORE_METADATA[k].type !== 'Gudang' || (outletSales[k]?.qty_2026 || 0) > 0)
+  const sellingOutlets = Object.keys(effectiveStoreMetadata)
+    .filter((k) => effectiveStoreMetadata[k].type !== 'Gudang' || (outletSales[k]?.qty_2026 || 0) > 0)
     .sort((a, b) => (outletSales[b]?.qty_2026 || 0) - (outletSales[a]?.qty_2026 || 0));
 
   const outletPerf = sellingOutlets.map((out) => {
     const o = outletSales[out] || { qty_2025: 0, amt_2025: 0, qty_2026: 0, amt_2026: 0 };
     return {
       outlet: out,
-      cluster: CLUSTERS[out] || 'Other',
+      cluster: effectiveClusters[out] || 'Other',
       qty_2025: o.qty_2025,
       amt_2025: o.amt_2025,
       qty_2026: o.qty_2026,
@@ -1675,7 +2123,7 @@ export function computeBalancingAnalytics(params: {
     total: Math.round(params.inventoryPack.paperbagStock.total['Gudang Logistik'] || 0),
   };
 
-  const paperbagOutletAnalysis = RETAIL_OUTLETS.map((out) => {
+  const paperbagOutletAnalysis = effectiveRetailOutlets.map((out) => {
     const isClosed = closedStores.has(out);
     const stkTot = Math.round(params.inventoryPack.paperbagStock.total[out] || 0);
     const stkKecil = Math.round(params.inventoryPack.paperbagStock.kecil[out] || 0);
@@ -1684,9 +2132,9 @@ export function computeBalancingAnalytics(params: {
     let dailyEst = usage.tx_count > 0 ? usage.tx_count / effectivePbDays : (usage.sales_qty / effectivePbDays) * 0.5;
     if (dailyEst < 0.5 && usage.tx_count > 0) dailyEst = 0.5;
 
-    const clust = CLUSTERS[out] || 'Other';
+    const clust = effectiveClusters[out] || 'Other';
     const isDalamKota = clust === 'Jabodetabek';
-    const lt = leadTimes[clust] ?? (isDalamKota ? 2 : 5);
+    const lt = leadTimes[clust] ?? inferLeadTimeForCluster(clust);
     const maxDays = isDalamKota ? 14 : 28;
     const minDays = isDalamKota ? 4 : lt + 3;
     const maxStockPcs = Math.round(dailyEst * maxDays);
@@ -1825,6 +2273,17 @@ export function computeBalancingAnalytics(params: {
         replenish_mp_qty: replenishMpRecs.reduce((s, r) => s + r.quantity, 0),
         replenish_mp_value: replenishMpRecs.reduce((s, r) => s + r.quantity * r.price, 0),
       },
+      data_freshness: {
+        inventory_updated_at: params.freshnessHints?.inventoryUpdatedAt || params.inventoryPack.updatedAt,
+        inventory_skus: Object.keys(params.inventoryPack.items || {}).length,
+        outbound_min_date: minSalesDate,
+        outbound_max_date: maxSalesDate || refDate,
+        outbound_updated_at: params.freshnessHints?.outboundUpdatedAt || '',
+        transfer_min_date: transferMinDate,
+        transfer_max_date: transferMaxDate,
+        transfer_updated_at: params.freshnessHints?.transferUpdatedAt || '',
+        newly_detected_outlets: newlyDetectedOutlets,
+      },
     },
     cluster_summary: clusterSum,
     monthly_trend: monthlyTrendList,
@@ -1858,7 +2317,7 @@ export function computeBalancingAnalytics(params: {
     category_mapping: categoryMappingAll,
     color_mapping: colorMappingAll,
     store_mappings: storeMappings,
-    store_metadata: STORE_METADATA,
+    store_metadata: effectiveStoreMetadata,
     outlet_performance: outletPerf,
     active_catalog: activeCatalog,
     composition_date_meta: {
@@ -1873,7 +2332,7 @@ export function computeBalancingAnalytics(params: {
     last_updated: nowDisplay,
     closed_stores: Array.from(closedStores),
     store_config: storeConfigMap,
-    online_channels: ONLINE_CHANNELS,
+    online_channels: effectiveOnlineChannels,
     sku_history: skuHistory,
   };
 }

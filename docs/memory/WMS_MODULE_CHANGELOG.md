@@ -4,6 +4,21 @@
 
 ---
 
+## v2.58.0 — 3 Desember 2026
+**Modul**: Upgrade Anti-Duplikat Merge, Auto-Deteksi Outlet Baru, Data Freshness & Filter/Sort Penuh Analisa Balancing (`src/utils/balancingAnalyticsEngine.ts`, `src/services/balancingAnalyticsService.ts`, `src/components/analytics/BalancingAnalyticsView.tsx`, `src/components/analytics/BalancingUploadModal.tsx`, `tools/seed_analytics_supabase_c.cjs`)
+- **Perbaikan Kritis Anti-Duplikat & Merge Berbasis Tanggal (`mergeOutboundPacks`, `mergeTransferPacks`, `parseInventoryCsvs`, `limit=500`)**:
+  - Memperbaiki batas `fetchAnalyticsSourcePacks()` dari `limit=100` -> `limit=500` agar seluruh `207` paket (`inventory` + `outbound` + `transfer`) terbaca utuh tanpa terpotong.
+  - Mengubah `uploadDealposCsvsAndRecalculate()` menjadi agregasi gabungan lintas file dalam satu unggahan (`aggregateOutboundCsvs`, `aggregateTransferCsvs`), lalu melakukan *date-partitioned merge* terhadap paket bulan eksisting di Supabase C: tanggal lama di luar rentang file tetap dijaga, tanggal yang tumpang-tindih diperbarui (bukan digandakan), dan tanggal baru ditambahkan (`paperbagDaily` ikut tersinkron per tanggal).
+  - Memperbaiki `parseInventoryCsvs()` agar menimpa per SKU (termasuk paperbag SKU) dan tidak menggandakan stok jika file CSV yang sama terunggah ulang.
+- **Auto-Deteksi Outlet Baru dari CSV DealPOS (`inferOutletMeta`)**:
+  - Menghilangkan ketergantungan daftar toko statis pada perhitungan 3-Pass, Komposisi Store, Matriks, Paperbag, dan Performa Outlet; seluruh outlet dari CSV DealPOS (termasuk **Panakkukang Mall Makassar** -> `Makassar` `AKTIF`, serta bazaar/cabang mendatang) otomatis terdeteksi dengan badge **`BARU`**, tersimpan ke `analytics_store_config`, dan dapat diedit Tipe/Cluster/statusnya langsung di tab **Setup Toko & Data**.
+- **Visibilitas Freshness Sumber Data & Rombak Filter + Sort Seluruh 8 Tab**:
+  - Menambahkan **Data Freshness Strip** di atas dashboard (tanggal & jam upload **Stok Inventory**, rentang akhir data & upload **Outbound**, rentang akhir data & upload **Transfer**, serta ringkasan **Outlet Terpantau** & tombol **`Cek Baru`**) + kolom **Rentang Data** & **Terakhir Diupdate** pada tabel Arsip Paket Bulanan & modal upload.
+  - Menambahkan sorting klik-header (`SortableTh`) & dropdown sort (`RecSortSelect`: Qty, Nilai Rp, Umur Stok, SKU, Sumber, Tujuan), filter **Prioritas** & **Kategori** lengkap di tab Mutasi/Replenish/Tarik Online, filter Kategori/Warna/Stok>0 pada Katalog, filter Cluster/Status/Tutup pada Paperbag & Performa Outlet, serta tombol **`Reset`** di semua tab.
+- **Rekalkulasi Live Supabase C**: Memperbarui 207 paket metadata + menghitung ulang 3-tier snapshot dari data `2025–2026` (referensi jualan `2026-11-29`, `45` outlet, `176` Mutasi Antar Toko, `688` Tarik ke Online, `3.654` Replenish MP; Core `77.5 KB` gzip).
+
+---
+
 ## v2.57.1 — 3 Desember 2026
 **Modul**: Supabase C Analytics Setup, Cleanup SQL & Live Seed (`tools/seed_analytics_supabase_c.cjs`, `tools/sql/cleanup_non_analytics_supabase_c.sql`)
 - **Perbaikan Cek Bucket Storage di `seed_analytics_supabase_c.cjs`**:

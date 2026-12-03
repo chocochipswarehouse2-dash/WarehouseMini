@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { X, Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, Loader2, Database } from 'lucide-react';
+import { X, Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, Loader2, Database, ShieldCheck } from 'lucide-react';
 import {
   AnalyticsSourcePackRow,
   AnalyticsSnapshotMeta,
@@ -113,6 +113,19 @@ export const BalancingUploadModal: React.FC<BalancingUploadModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
+          {/* Anti-Duplicate Guarantee Banner */}
+          <div className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 flex items-start gap-2.5 text-emerald-950 dark:text-emerald-200">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5 text-[11px] leading-relaxed">
+              <div className="font-extrabold">Pembaruan Cerdas Anti-Duplikat & Deteksi Outlet Otomatis</div>
+              <ul className="list-disc pl-4 space-y-0.5 text-slate-700 dark:text-slate-300">
+                <li><b>Inventory</b>: selalu mengganti snapshot stok terbaru (tidak pernah menduplikasi SKU walau file diunggah ulang).</li>
+                <li><b>Outbound & Transfer</b>: mengecek tanggal yang sudah tersimpan di Supabase C — tanggal lama di luar file tetap dijaga, tanggal yang tumpang-tindih diperbarui (bukan ditambah ganda), dan tanggal baru ditambahkan.</li>
+                <li><b>Outlet Baru</b>: toko/cabang baru di kolom CSV DealPOS langsung terdeteksi & masuk perhitungan.</li>
+              </ul>
+            </div>
+          </div>
+
           {/* Dropzone */}
           <div
             onDragOver={(e) => e.preventDefault()}
@@ -188,19 +201,26 @@ export const BalancingUploadModal: React.FC<BalancingUploadModalProps> = ({
                 Belum ada paket bulanan terunggah di Supabase C.
               </div>
             ) : (
-              <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                {sourcePacks.map((p) => (
-                  <div key={p.id} className="px-3 py-1.5 flex items-center justify-between text-[11px]">
-                    <div className="flex items-center gap-2">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                      <span className="font-mono font-bold">{p.id}</span>
-                      <span className="text-slate-500">{p.row_count.toLocaleString('id-ID')} entri</span>
+              <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                {sourcePacks.map((p) => {
+                  const s = p.summary_json || {};
+                  const rangeStr = s.minDate && s.maxDate ? `${s.minDate} s/d ${s.maxDate}` : '';
+                  const updStr = p.updated_at ? new Date(p.updated_at).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
+                  return (
+                    <div key={p.id} className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                        <span className="font-mono font-bold">{p.id}</span>
+                        <span className="text-slate-500">{p.row_count.toLocaleString('id-ID')} entri</span>
+                        {rangeStr && <span className="font-mono text-[10px] text-indigo-600 dark:text-indigo-400">({rangeStr})</span>}
+                      </div>
+                      <div className="font-mono text-slate-500 shrink-0 text-right">
+                        <span>{(p.raw_bytes / 1024).toFixed(0)} KB → {(p.compressed_bytes / 1024).toFixed(1)} KB</span>
+                        {updStr && <span className="ml-1.5 text-[10px] text-slate-400">· {updStr}</span>}
+                      </div>
                     </div>
-                    <span className="font-mono text-slate-500">
-                      {(p.raw_bytes / 1024).toFixed(0)} KB → {(p.compressed_bytes / 1024).toFixed(1)} KB
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

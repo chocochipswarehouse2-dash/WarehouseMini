@@ -70,7 +70,41 @@ const CLUSTERS = {
   'Bazaar Lippo Mall Puri': 'Jabodetabek', 'Ciputra World Surabaya': 'Surabaya',
   'Pakuwon Mall Surabaya': 'Surabaya', 'Paskal Hyper Square Bandung': 'Bandung',
   'Deli Park Medan': 'Medan', 'Sun Plaza Medan': 'Medan', 'Gaia Pontianak': 'Pontianak',
+  'Panakkukang Mall Makassar': 'Makassar',
 };
+
+function inferClusterSeed(name) {
+  const low = String(name || '').toLowerCase();
+  if (low.includes('makassar') || low.includes('panakkukang')) return 'Makassar';
+  if (low.includes('surabaya') || low.includes('ciputra') || low.includes('pakuwon')) return 'Surabaya';
+  if (low.includes('medan') || low.includes('deli park') || low.includes('sun plaza')) return 'Medan';
+  if (low.includes('bandung') || low.includes('paskal')) return 'Bandung';
+  if (low.includes('pontianak') || low.includes('gaia')) return 'Pontianak';
+  return 'Jabodetabek';
+}
+
+function inferOutletSeed(name) {
+  const low = String(name || '').toLowerCase();
+  if (
+    low.includes('gudang') || low.includes('warehouse') || low.includes('sample') ||
+    low.includes('defect') || low.includes('loss') || low.includes('endorse') ||
+    low.includes('buying') || low.includes('kyte')
+  ) {
+    return { name, cluster: 'Warehouse', type: 'Gudang', status: 'CLOSED', isAutoDetected: true };
+  }
+  if (
+    low.includes('shopee') || low.includes('tiktok') || low.includes('tokopedia') ||
+    low.includes('lazada') || low.includes('website') || low.includes('woocommerce') ||
+    low.includes('marketplace')
+  ) {
+    return { name, cluster: 'Online MP', type: 'Online', status: 'CLOSED', isAutoDetected: true };
+  }
+  const cluster = CLUSTERS[name] || inferClusterSeed(name);
+  if (low.includes('bazaar')) {
+    return { name, cluster, type: 'Fisik', status: 'CLOSED', isAutoDetected: true };
+  }
+  return { name, cluster, type: 'Fisik', status: 'ACTIVE', isAutoDetected: true };
+}
 
 function getColorGroup(prodName, variantName, skuStr, catStr) {
   const text = `${prodName} ${variantName} ${catStr}`.toLowerCase();
@@ -182,7 +216,10 @@ function buildAllOutboundMonthlyPacks() {
         monthlyTotals: {},
         outletTotals: {},
         paperbagTx: {},
+        paperbagDaily: {},
         activeDays: 0,
+        minDate: '',
+        maxDate: '',
       };
       packs.set(periodKey, p);
       dailyBuckets.set(periodKey, new Map());
@@ -227,17 +264,23 @@ function buildAllOutboundMonthlyPacks() {
       touchedPeriods.add(periodKey);
       filesByPeriod.get(periodKey).add(fn);
       daysByPeriod.get(periodKey).add(dateIso);
+      if (!pack.minDate || dateIso < pack.minDate) pack.minDate = dateIso;
+      if (!pack.maxDate || dateIso > pack.maxDate) pack.maxDate = dateIso;
 
-      const pbUsageMap = pbUsageByPeriodOutlet.get(periodKey);
-      const prevPb = pbUsageMap.get(out) || { txCount: 0, salesQty: 0 };
+      const pbDateMap = pbUsageByPeriodOutlet.get(periodKey);
+      let pbOutMap = pbDateMap.get(dateIso);
+      if (!pbOutMap) { pbOutMap = new Map(); pbDateMap.set(dateIso, pbOutMap); }
+      const prevPb = pbOutMap.get(out) || { txCount: 0, salesQty: 0 };
       prevPb.txCount += 1;
       prevPb.salesQty += qty;
-      pbUsageMap.set(out, prevPb);
+      pbOutMap.set(out, prevPb);
 
       if (invNo) {
         const pbInvMap = pbInvoicesByPeriodOutlet.get(periodKey);
-        let invSet = pbInvMap.get(out);
-        if (!invSet) { invSet = new Set(); pbInvMap.set(out, invSet); }
+        let invDateMap = pbInvMap.get(dateIso);
+        if (!invDateMap) { invDateMap = new Map(); pbInvMap.set(dateIso, invDateMap); }
+        let invSet = invDateMap.get(out);
+        if (!invSet) { invSet = new Set(); invDateMap.set(out, invSet); }
         invSet.add(invNo);
       }
 
@@ -269,11 +312,20 @@ function buildAllOutboundMonthlyPacks() {
   for (const [periodKey, pack] of packs.entries()) {
     pack.daily = Array.from(dailyBuckets.get(periodKey).values());
     pack.activeDays = daysByPeriod.get(periodKey).size;
-    const pbUsage = pbUsageByPeriodOutlet.get(periodKey);
-    const pbInv = pbInvoicesByPeriodOutlet.get(periodKey);
-    for (const [out, usage] of pbUsage.entries()) {
-      const invCount = pbInv.get(out)?.size || 0;
-      pack.paperbagTx[out] = { txCount: invCount > 0 ? invCount : usage.txCount, salesQty: usage.salesQty };
+    const pbDateMap = pbUsageByPeriodOutlet.get(periodKey);
+    const pbInvDateMap = pbInvoicesByPeriodOutlet.get(periodKey);
+    for (const [dt, outMap] of pbDateMap.entries()) {
+      pack.paperbagDaily[dt] = {};
+      const invOutMap = pbInvDateMap.get(dt);
+      for (const [out, usage] of outMap.entries()) {
+        const invCount = invOutMap?.get(out)?.size || 0;
+        const txCount = invCount > 0 ? invCount : usage.txCount;
+        pack.paperbagDaily[dt][out] = { txCount, salesQty: usage.salesQty };
+        const tot = pack.paperbagTx[out] || { txCount: 0, salesQty: 0 };
+        tot.txCount += txCount;
+        tot.salesQty += usage.salesQty;
+        pack.paperbagTx[out] = tot;
+      }
     }
   }
 
@@ -332,10 +384,12 @@ function buildAllTransferMonthlyPacks() {
       const periodKey = eventDate.slice(0, 7);
       let pack = packs.get(periodKey);
       if (!pack) {
-        pack = { periodKey, year: Number(periodKey.slice(0, 4)) || 2026, events: [] };
+        pack = { periodKey, year: Number(periodKey.slice(0, 4)) || 2026, events: [], minDate: eventDate, maxDate: eventDate };
         packs.set(periodKey, pack);
         filesByPeriod.set(periodKey, new Set());
       }
+      if (!pack.minDate || eventDate < pack.minDate) pack.minDate = eventDate;
+      if (!pack.maxDate || eventDate > pack.maxDate) pack.maxDate = eventDate;
       touchedPeriods.add(periodKey);
       filesByPeriod.get(periodKey).add(fn);
       pack.events.push([eventDate, src, dest, sku, qty, logType, status, effectiveDate]);
@@ -502,7 +556,7 @@ async function main() {
       raw_bytes: outRes.rawBytesByPeriod.get(period) || 0,
       compressed_bytes: gz.byteLength,
       row_count: pack.daily.length,
-      summary_json: { activeDays: pack.activeDays },
+      summary_json: { activeDays: pack.activeDays, minDate: pack.minDate || '', maxDate: pack.maxDate || '' },
       gz,
     });
   }
@@ -517,7 +571,7 @@ async function main() {
       raw_bytes: trRes.rawBytesByPeriod.get(period) || 0,
       compressed_bytes: gz.byteLength,
       row_count: pack.events.length,
-      summary_json: {},
+      summary_json: { minDate: pack.minDate || '', maxDate: pack.maxDate || '' },
       gz,
     });
   }
@@ -634,6 +688,13 @@ async function main() {
 
   if (fs.existsSync(STORE_CONFIG_PATH)) {
     const storeCfg = JSON.parse(fs.readFileSync(STORE_CONFIG_PATH, 'utf8'));
+    if (invRes.pack) {
+      for (const item of Object.values(invRes.pack.items)) {
+        for (const out of Object.keys(item.stocks || {})) {
+          if (!storeCfg[out]) storeCfg[out] = inferOutletSeed(out);
+        }
+      }
+    }
     await fetch(`${SUPABASE_C_URL}/rest/v1/analytics_store_config?on_conflict=id`, {
       method: 'POST',
       headers: {
@@ -646,7 +707,7 @@ async function main() {
         {
           id: 'default',
           store_config: storeCfg,
-          paperbag_lead_times: { Jabodetabek: 2, Bandung: 2, Surabaya: 5, Medan: 7, Pontianak: 10 },
+          paperbag_lead_times: { Jabodetabek: 2, Bandung: 2, Surabaya: 5, Medan: 7, Pontianak: 10, Makassar: 7 },
           updated_by: 'Seed Script',
           updated_at: nowIso,
         },
