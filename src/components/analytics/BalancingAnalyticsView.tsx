@@ -24,10 +24,12 @@ import {
   ArrowUp,
   ArrowDown,
   RotateCcw,
-  CalendarClock,
   ChevronDown,
   ChevronUp,
+  Truck,
 } from 'lucide-react';
+import { MonthlyTrendChart, TopOutletsBarCard } from './MonthlyTrendChart';
+import { DistributionAnalyticsTab } from './DistributionAnalyticsTab';
 import { UserSession } from '../../types';
 import { getUserPersonName } from '../../utils/userResolver';
 import { isSuperadmin } from '../../services/permissions';
@@ -70,6 +72,7 @@ type BalancingSubTab =
   | 'balancing'
   | 'replenish_mp'
   | 'pull'
+  | 'distribution'
   | 'mapping'
   | 'paperbag'
   | 'analytics'
@@ -173,6 +176,32 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
         window.localStorage.setItem('wms_balancing_hide_summary_v1', next ? '1' : '0');
       } catch {
         // ignore storage error
+      }
+      return next;
+    });
+  };
+  const [showValue, setShowValue] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('wms_balancing_show_value_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleShowValue = () => {
+    setShowValue((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('wms_balancing_show_value_v1', next ? '1' : '0');
+      } catch {
+        // ignore storage error
+      }
+      if (!next) {
+        if (balSort.key === 'value') setBalSort({ key: 'default', dir: 'desc' });
+        if (repSort.key === 'value') setRepSort({ key: 'default', dir: 'desc' });
+        if (pullSort.key === 'value') setPullSort({ key: 'default', dir: 'desc' });
+        if (catSort.key === 'price') setCatSort({ key: 'tot_sales_ytd', dir: 'desc' });
+        if (perfSort.key === 'amt_2026') setPerfSort({ key: 'qty_2026', dir: 'desc' });
+        if (perfSort.key === 'growth_amt') setPerfSort({ key: 'growth_qty', dir: 'desc' });
       }
       return next;
     });
@@ -589,29 +618,26 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
-            Balancing Stock & Analisa Intelligence
+            Analisa &amp; Balancing Stok
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             {core ? (
               <>
-                Referensi jualan s/d <b>{formatIsoDateShort(freshnessInfo.outMax)}</b> · Snapshot diperbarui:{' '}
-                <b>{core.last_updated}</b> · Storage Terkompres:{' '}
-                <span className="font-mono font-bold">
-                  {(((meta?.core_bytes || 0) + (meta?.heavy_bytes || 0) + (meta?.history_bytes || 0)) / 1024).toFixed(0)} KB
-                </span>
+                Data penjualan s/d <b>{formatIsoDateShort(freshnessInfo.outMax)}</b> · Diperbarui{' '}
+                <b>{core.last_updated}</b>
               </>
             ) : (
-              'Belum ada snapshot analisa di Supabase C. Unggah file CSV DealPOS atau JSON snapshot dari Tools.'
+              'Unggah data DealPOS untuk mulai menghitung distribusi & performa stok.'
             )}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+          <div className="inline-flex p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 h-9 items-center">
             <button
               type="button"
               onClick={() => setViewMode('table')}
-              className={`p-1.5 rounded-md cursor-pointer ${
+              className={`h-7 px-2 rounded-md cursor-pointer inline-flex items-center justify-center ${
                 viewMode === 'table'
                   ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                   : 'text-slate-500'
@@ -623,7 +649,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('card')}
-              className={`p-1.5 rounded-md cursor-pointer ${
+              className={`h-7 px-2 rounded-md cursor-pointer inline-flex items-center justify-center ${
                 viewMode === 'card'
                   ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                   : 'text-slate-500'
@@ -635,22 +661,39 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
           </div>
 
           {core && (
-            <button
-              type="button"
-              onClick={toggleHideSummary}
-              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold flex items-center gap-1.5 cursor-pointer"
-              title={hideSummary ? 'Tampilkan kartu status & ringkasan KPI' : 'Sembunyikan kartu status & ringkasan KPI agar tabel lebih luas'}
-            >
-              {hideSummary ? <Eye className="w-3.5 h-3.5 text-indigo-600" /> : <EyeOff className="w-3.5 h-3.5 text-slate-500" />}
-              <span className="hidden sm:inline">{hideSummary ? 'Tampilkan Ringkasan' : 'Sembunyikan Ringkasan'}</span>
-              {hideSummary ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={toggleShowValue}
+                className={`h-9 px-3 rounded-lg border font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  showValue
+                    ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                }`}
+                title={showValue ? 'Sembunyikan nilai Rp agar fokus pada Qty' : 'Tampilkan nilai Rp pada ringkasan & tabel'}
+              >
+                {showValue ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                <span className="hidden sm:inline">{showValue ? 'Nilai Rp: Tampil' : 'Nilai Rp: Tersembunyi'}</span>
+                <span className="sm:hidden">{showValue ? 'Rp: On' : 'Rp: Off'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleHideSummary}
+                className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold flex items-center gap-1.5 cursor-pointer"
+                title={hideSummary ? 'Tampilkan ringkasan' : 'Sembunyikan ringkasan agar tabel lebih luas'}
+              >
+                {hideSummary ? <Eye className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" /> : <EyeOff className="w-3.5 h-3.5 text-slate-500" />}
+                <span className="hidden sm:inline">{hideSummary ? 'Tampilkan Ringkasan' : 'Sembunyikan Ringkasan'}</span>
+                {hideSummary ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+              </button>
+            </>
           )}
 
           <button
             type="button"
             onClick={() => loadAllCore(true)}
-            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold flex items-center gap-1.5 cursor-pointer"
+            className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>Segarkan</span>
@@ -659,22 +702,22 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
           <button
             type="button"
             onClick={() => setShowUploadModal(true)}
-            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+            className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" />
-            <span>Upload / Update Data</span>
+            <span>Upload Data</span>
           </button>
         </div>
       </div>
 
       {!core ? (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-3">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-3">
           <Database className="w-10 h-10 text-indigo-600 mx-auto" />
           <div className="text-sm font-extrabold text-slate-900 dark:text-white">
-            Supabase C Siap — Data Analisa Belum Diisi
+            Data Analisa Belum Tersedia
           </div>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Klik <b>Upload / Update Data</b> untuk mengunggah CSV DealPOS (Inventory, Outbound, Transfer) atau mengimpor <code>balancing_analytics_data.json</code> dari Tools.
+            Klik <b>Upload Data</b> untuk mengunggah CSV DealPOS (Inventory, Outbound, Transfer) ke penyimpanan analisa.
           </p>
           <button
             type="button"
@@ -688,141 +731,131 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
       ) : (
         <>
           {hideSummary ? (
-            <div className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-slate-300">
-                <span>Ref: <b className="text-slate-900 dark:text-white">{formatIsoDateShort(freshnessInfo.outMax)}</b></span>
-                <span>Mutasi: <b className="font-mono text-indigo-600 dark:text-indigo-400">{formatNum(summary?.interstore_qty)} pcs</b></span>
-                <span>Replenish: <b className="font-mono text-emerald-600 dark:text-emerald-400">{formatNum(summary?.replenish_mp_qty)} pcs</b></span>
-                <span>Tarik Online: <b className="font-mono text-amber-600 dark:text-amber-400">{formatNum(summary?.pull_qty)} pcs</b></span>
+                <span>Periode s/d <b className="text-slate-900 dark:text-white">{formatIsoDateShort(freshnessInfo.outMax)}</b></span>
+                <span className="text-slate-300 dark:text-slate-700">·</span>
+                <span>Mutasi: <b className="font-mono text-slate-900 dark:text-white">{formatNum(summary?.interstore_qty)} pcs</b></span>
+                <span className="text-slate-300 dark:text-slate-700">·</span>
+                <span>Replenish: <b className="font-mono text-slate-900 dark:text-white">{formatNum(summary?.replenish_mp_qty)} pcs</b></span>
+                <span className="text-slate-300 dark:text-slate-700">·</span>
+                <span>Tarik Online: <b className="font-mono text-slate-900 dark:text-white">{formatNum(summary?.pull_qty)} pcs</b></span>
               </div>
               <button
                 type="button"
                 onClick={toggleHideSummary}
-                className="font-extrabold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                className="font-bold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
                 <span>Tampilkan Ringkasan</span>
                 <ChevronDown className="w-3.5 h-3.5" />
               </button>
             </div>
           ) : (
-            <div className="space-y-3">
-              {/* Data Freshness Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
-            <div className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center gap-2.5">
-              <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" />
-              <div className="min-w-0">
-                <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Stok Inventory</div>
-                <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
-                  {formatIsoDateTime(freshnessInfo.invUpdated)}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+              {/* Top Source Freshness Strip */}
+              <div className="px-4 py-2 bg-slate-50/80 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-slate-300">
+                  <span>
+                    Stok Inventory: <b className="text-slate-900 dark:text-white">{formatIsoDateTime(freshnessInfo.invUpdated)}</b>{' '}
+                    <span className="font-mono text-slate-400">({formatNum(freshnessInfo.invSkus)} SKU)</span>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span>
+                    Penjualan: <b className="text-slate-900 dark:text-white">s/d {formatIsoDateShort(freshnessInfo.outMax)}</b>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span>
+                    Transfer: <b className="text-slate-900 dark:text-white">{freshnessInfo.trMax ? `s/d ${formatIsoDateShort(freshnessInfo.trMax)}` : '-'}</b>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span>
+                    Outlet: <b className="text-slate-900 dark:text-white">{dynamicRetailOutlets.filter((o) => effectiveStoreConfig[o]?.status !== 'CLOSED').length} aktif</b> / {dynamicRetailOutlets.length} fisik
+                  </span>
                 </div>
-                <div className="text-[10px] text-slate-500 font-mono">
-                  {freshnessInfo.invSkus ? `${formatNum(freshnessInfo.invSkus)} SKU aktif` : 'Belum diunggah'}
-                </div>
+                {freshnessInfo.autoOutlets.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => { setSubTab('stores'); setStoreFilter('AUTO_DETECTED'); }}
+                    className="px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold cursor-pointer"
+                  >
+                    {freshnessInfo.autoOutlets.length} Outlet Baru
+                  </button>
+                )}
               </div>
-            </div>
 
-            <div className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center gap-2.5">
-              <CalendarClock className="w-4 h-4 text-indigo-600 shrink-0" />
-              <div className="min-w-0">
-                <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Data Penjualan (Outbound)</div>
-                <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
-                  s/d {formatIsoDateShort(freshnessInfo.outMax)}
-                </div>
-                <div className="text-[10px] text-slate-500 truncate">
-                  Diunggah: {formatIsoDateTime(freshnessInfo.outUpdated || meta?.updated_at)}
-                </div>
-              </div>
-            </div>
-
-            <div className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center gap-2.5">
-              <CalendarClock className="w-4 h-4 text-amber-600 shrink-0" />
-              <div className="min-w-0">
-                <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Data Mutasi (Transfer)</div>
-                <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
-                  {freshnessInfo.trMax ? `s/d ${formatIsoDateShort(freshnessInfo.trMax)}` : 'Lihat Arsip Bulanan'}
-                </div>
-                <div className="text-[10px] text-slate-500 truncate">
-                  Diunggah: {formatIsoDateTime(freshnessInfo.trUpdated || meta?.updated_at)}
-                </div>
-              </div>
-            </div>
-
-            <div className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Outlet Terpantau</div>
-                <div className="font-bold text-slate-800 dark:text-slate-100">
-                  {dynamicRetailOutlets.filter((o) => effectiveStoreConfig[o]?.status !== 'CLOSED').length} Toko Aktif ·{' '}
-                  {dynamicRetailOutlets.length} Total Fisik
-                </div>
-                <div className="text-[10px] text-slate-500 truncate">
-                  {freshnessInfo.autoOutlets.length > 0
-                    ? `${freshnessInfo.autoOutlets.length} baru terdeteksi (${freshnessInfo.autoOutlets[0]}...)`
-                    : `${clusterList.length} cluster kota`}
-                </div>
-              </div>
-              {freshnessInfo.autoOutlets.length > 0 && (
+              {/* Unified 4-Column KPI Grid */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
                 <button
                   type="button"
-                  onClick={() => { setSubTab('stores'); setStoreFilter('AUTO_DETECTED'); }}
-                  className="px-2 py-1 rounded-lg bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 text-[10px] font-extrabold shrink-0 cursor-pointer"
+                  onClick={() => setSubTab('balancing')}
+                  className="p-3.5 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
                 >
-                  Cek Baru
+                  <div className="text-[11px] font-semibold text-slate-500">Mutasi Antar Toko</div>
+                  <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                    {formatNum(summary?.interstore_qty)} pcs{' '}
+                    <span className="text-xs font-semibold text-slate-400">/ {formatNum(interstoreSkus)} SKU</span>
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    {showValue ? formatIdr(summary?.interstore_value) : `${formatNum(summary?.interstore_lines)} rute mutasi`}
+                  </div>
                 </button>
-              )}
-            </div>
-          </div>
 
-          {/* KPI Strip */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-            <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-              <div className="text-[11px] font-bold text-slate-500">Mutasi Antar Toko</div>
-              <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
-                {formatNum(summary?.interstore_qty)} pcs{' '}
-                <span className="text-xs font-semibold text-slate-400">/ {formatNum(interstoreSkus)} SKU</span>
-              </div>
-              <div className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400">
-                {formatIdr(summary?.interstore_value)}
-              </div>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('replenish_mp')}
+                  className="p-3.5 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                >
+                  <div className="text-[11px] font-semibold text-slate-500">Replenish MP → Toko</div>
+                  <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                    {formatNum(summary?.replenish_mp_qty)} pcs{' '}
+                    <span className="text-xs font-semibold text-slate-400">
+                      / {replenishSkus !== null ? `${formatNum(replenishSkus)} SKU` : `${formatNum(summary?.replenish_mp_lines)} rute`}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    {showValue ? formatIdr(summary?.replenish_mp_value) : `${formatNum(summary?.replenish_mp_lines)} rute replenish`}
+                  </div>
+                </button>
 
-            <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-              <div className="text-[11px] font-bold text-slate-500">Replenish MP → Toko</div>
-              <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
-                {formatNum(summary?.replenish_mp_qty)} pcs{' '}
-                <span className="text-xs font-semibold text-slate-400">
-                  / {replenishSkus !== null ? `${formatNum(replenishSkus)} SKU` : `${formatNum(summary?.replenish_mp_lines)} rute`}
-                </span>
-              </div>
-              <div className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
-                {formatIdr(summary?.replenish_mp_value)}
-              </div>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('pull')}
+                  className="p-3.5 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                >
+                  <div className="text-[11px] font-semibold text-slate-500">Tarik ke Online</div>
+                  <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                    {formatNum(summary?.pull_qty)} pcs{' '}
+                    <span className="text-xs font-semibold text-slate-400">/ {formatNum(pullSkus)} SKU</span>
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    {showValue ? formatIdr(summary?.pull_value) : `${formatNum(summary?.pull_lines)} rute penarikan`}
+                  </div>
+                </button>
 
-            <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-              <div className="text-[11px] font-bold text-slate-500">Tarik ke Online</div>
-              <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
-                {formatNum(summary?.pull_qty)} pcs{' '}
-                <span className="text-xs font-semibold text-slate-400">/ {formatNum(pullSkus)} SKU</span>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('distribution')}
+                  className="p-3.5 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                >
+                  <div className="text-[11px] font-semibold text-slate-500">
+                    {showValue ? 'Omzet & Terjual Tahun Ini' : 'Supply Gudang & Terjual (YTD)'}
+                  </div>
+                  <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                    {formatNum(core.metadata.total_sales_2026?.qty)} pcs
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    {showValue
+                      ? formatIdr(core.metadata.total_sales_2026?.amount)
+                      : core.distribution_analytics
+                        ? `Supply Store ${formatNum(core.distribution_analytics.summary.supply_ytd_qty)} pcs`
+                        : 'Cakupan qty penjualan YTD'}
+                  </div>
+                </button>
               </div>
-              <div className="text-[11px] font-mono text-amber-600 dark:text-amber-400">
-                {formatIdr(summary?.pull_value)}
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-              <div className="text-[11px] font-bold text-slate-500">Omzet Jualan Tahun Ini</div>
-              <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
-                {formatNum(core.metadata.total_sales_2026?.qty)} pcs
-              </div>
-                <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
-                  {formatIdr(core.metadata.total_sales_2026?.amount)}
-                </div>
-              </div>
-            </div>
             </div>
           )}
 
-          {/* 8 Sub-Tabs */}
+          {/* 9 Sub-Tabs */}
           <MobileExpandingTabs<BalancingSubTab>
             ariaLabel="Navigasi Modul Balancing & Analisa"
             activeId={subTab}
@@ -832,6 +865,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
               { id: 'balancing', label: 'Mutasi Antar Toko', shortLabel: 'Mutasi', icon: ArrowRightLeft, badge: core.interstore_recommendations.length },
               { id: 'replenish_mp', label: 'Replenish MP', shortLabel: 'Replenish', icon: PackagePlus, badge: summary?.replenish_mp_lines ?? 0 },
               { id: 'pull', label: 'Tarik ke Online', shortLabel: 'Tarik Online', icon: SendToBack, badge: core.pull_recommendations.length },
+              { id: 'distribution', label: 'Distribusi Gudang', shortLabel: 'Distribusi', icon: Truck },
               { id: 'inventory_intelligence', label: 'Komposisi Store', shortLabel: 'Komposisi', icon: Store },
               { id: 'mapping', label: 'Matriks & Katalog', shortLabel: 'Matriks', icon: LayoutGrid },
               { id: 'paperbag', label: 'Paperbag', shortLabel: 'Paperbag', icon: ShoppingBag, badge: core.paperbag_analysis.critical_stores_count || null },
@@ -848,12 +882,23 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
               page={balPage}
               setPage={setBalPage}
               viewMode={viewMode}
+              showValue={showValue}
+              searchValue={balSearch}
+              onSearchChange={(v) => { setBalSearch(v); setBalPage(1); }}
+              searchPlaceholder="Cari SKU, nama produk, atau outlet..."
               sortState={balSort}
+              onSortSelectChange={(next) => { setBalSort(next); setBalPage(1); }}
               onSortChange={(nextKey) => {
                 const toggled = toggleSort(balSort.key, balSort.dir, nextKey, ['sku', 'donor', 'receiver'].includes(nextKey) ? 'asc' : 'desc');
                 setBalSort({ key: toggled.key as RecSortKey, dir: toggled.dir });
                 setBalPage(1);
               }}
+              hasActiveFilters={Boolean(balSearch || balCluster !== 'ALL' || balDonor !== 'ALL' || balReceiver !== 'ALL' || balCategory !== 'ALL' || balPriority !== 'ALL' || balSort.key !== 'default')}
+              onResetFilters={() => {
+                setBalSearch(''); setBalCluster('ALL'); setBalDonor('ALL'); setBalReceiver('ALL');
+                setBalCategory('ALL'); setBalPriority('ALL'); setBalSort({ key: 'default', dir: 'desc' }); setBalPage(1);
+              }}
+              filterColsClass="grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
               onInspect={setBasisItem}
               onExport={() =>
                 exportRecommendationsToDealposCsv(
@@ -861,52 +906,29 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                   filteredBal
                 )
               }
-              filters={
-                <div className="flex flex-wrap items-center gap-2 flex-1">
-                  <div className="relative flex-1 min-w-[180px] max-w-xs">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={balSearch}
-                      onChange={(e) => { setBalSearch(e.target.value); setBalPage(1); }}
-                      placeholder="Cari SKU / produk / toko..."
-                      className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                    />
-                  </div>
-                  <select value={balCluster} onChange={(e) => { setBalCluster(e.target.value); setBalPage(1); }} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+              filterGrid={
+                <>
+                  <select value={balCluster} onChange={(e) => { setBalCluster(e.target.value); setBalPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                     <option value="ALL">Semua Cluster</option>
                     {clusterList.map((c) => <option key={c} value={c}>{c}</option>)}
                   </select>
-                  <select value={balDonor} onChange={(e) => { setBalDonor(e.target.value); setBalPage(1); }} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-                    <option value="ALL">Semua Donor</option>
+                  <select value={balDonor} onChange={(e) => { setBalDonor(e.target.value); setBalPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
+                    <option value="ALL">Semua Sumber (Donor)</option>
                     {dynamicRetailOutlets.map((o) => <option key={o} value={o}>{o}</option>)}
                   </select>
-                  <select value={balReceiver} onChange={(e) => { setBalReceiver(e.target.value); setBalPage(1); }} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                  <select value={balReceiver} onChange={(e) => { setBalReceiver(e.target.value); setBalPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                     <option value="ALL">Semua Tujuan</option>
                     {dynamicRetailOutlets.map((o) => <option key={o} value={o}>{o}</option>)}
                   </select>
-                  <select value={balCategory} onChange={(e) => { setBalCategory(e.target.value); setBalPage(1); }} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                  <select value={balCategory} onChange={(e) => { setBalCategory(e.target.value); setBalPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                     <option value="ALL">Semua Kategori</option>
                     {MACRO_CATS.map((c) => <option key={c} value={c}>{c}</option>)}
                   </select>
-                  <select value={balPriority} onChange={(e) => { setBalPriority(e.target.value); setBalPage(1); }} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                  <select value={balPriority} onChange={(e) => { setBalPriority(e.target.value); setBalPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs col-span-2 sm:col-span-1">
                     <option value="ALL">Semua Prioritas</option>
                     {balPriorities.map((p) => <option key={p} value={p}>{p}</option>)}
                   </select>
-                  <RecSortSelect value={balSort} onChange={(next) => { setBalSort(next); setBalPage(1); }} />
-                  {(balSearch || balCluster !== 'ALL' || balDonor !== 'ALL' || balReceiver !== 'ALL' || balCategory !== 'ALL' || balPriority !== 'ALL' || balSort.key !== 'default') && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBalSearch(''); setBalCluster('ALL'); setBalDonor('ALL'); setBalReceiver('ALL');
-                        setBalCategory('ALL'); setBalPriority('ALL'); setBalSort({ key: 'default', dir: 'desc' }); setBalPage(1);
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" /> Reset
-                    </button>
-                  )}
-                </div>
+                </>
               }
             />
           )}
@@ -916,7 +938,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
             loadingHeavy && !heavy ? (
               <div className="py-12 flex items-center justify-center gap-2 text-slate-500">
                 <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
-                <span>Mengunduh tier data Replenish MP (~520 KB Gzip)...</span>
+                <span>Memuat daftar Replenish Marketplace...</span>
               </div>
             ) : (
               <RecommendationSection
@@ -925,12 +947,23 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                 page={repPage}
                 setPage={setRepPage}
                 viewMode={viewMode}
+                showValue={showValue}
+                searchValue={repSearch}
+                onSearchChange={(v) => { setRepSearch(v); setRepPage(1); }}
+                searchPlaceholder="Cari SKU, produk, atau toko tujuan..."
                 sortState={repSort}
+                onSortSelectChange={(next) => { setRepSort(next); setRepPage(1); }}
                 onSortChange={(nextKey) => {
                   const toggled = toggleSort(repSort.key, repSort.dir, nextKey, ['sku', 'donor', 'receiver'].includes(nextKey) ? 'asc' : 'desc');
                   setRepSort({ key: toggled.key as RecSortKey, dir: toggled.dir });
                   setRepPage(1);
                 }}
+                hasActiveFilters={Boolean(repSearch || repCluster !== 'ALL' || repReceiver !== 'ALL' || repCategory !== 'ALL' || repPriority !== 'ALL' || repSort.key !== 'default')}
+                onResetFilters={() => {
+                  setRepSearch(''); setRepCluster('ALL'); setRepReceiver('ALL');
+                  setRepCategory('ALL'); setRepPriority('ALL'); setRepSort({ key: 'default', dir: 'desc' }); setRepPage(1);
+                }}
+                filterColsClass="grid-cols-2 lg:grid-cols-4"
                 onInspect={setBasisItem}
                 onExport={() =>
                   exportRecommendationsToDealposCsv(
@@ -938,48 +971,25 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                     filteredRep
                   )
                 }
-                filters={
-                  <div className="flex flex-wrap items-center gap-2 flex-1">
-                    <div className="relative flex-1 min-w-[180px] max-w-xs">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={repSearch}
-                        onChange={(e) => { setRepSearch(e.target.value); setRepPage(1); }}
-                        placeholder="Cari SKU / produk / toko tujuan..."
-                        className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                      />
-                    </div>
-                    <select value={repCluster} onChange={(e) => { setRepCluster(e.target.value); setRepPage(1); }} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                filterGrid={
+                  <>
+                    <select value={repCluster} onChange={(e) => { setRepCluster(e.target.value); setRepPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                       <option value="ALL">Semua Cluster</option>
                       {clusterList.map((c) => <option key={c} value={c}>{c}</option>)}
                     </select>
-                    <select value={repReceiver} onChange={(e) => { setRepReceiver(e.target.value); setRepPage(1); }} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                    <select value={repReceiver} onChange={(e) => { setRepReceiver(e.target.value); setRepPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                       <option value="ALL">Semua Toko Tujuan</option>
                       {dynamicRetailOutlets.map((o) => <option key={o} value={o}>{o}</option>)}
                     </select>
-                    <select value={repCategory} onChange={(e) => { setRepCategory(e.target.value); setRepPage(1); }} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                    <select value={repCategory} onChange={(e) => { setRepCategory(e.target.value); setRepPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                       <option value="ALL">Semua Kategori</option>
                       {MACRO_CATS.map((c) => <option key={c} value={c}>{c}</option>)}
                     </select>
-                    <select value={repPriority} onChange={(e) => { setRepPriority(e.target.value); setRepPage(1); }} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                    <select value={repPriority} onChange={(e) => { setRepPriority(e.target.value); setRepPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                       <option value="ALL">Semua Prioritas</option>
                       {repPriorities.map((p) => <option key={p} value={p}>{p}</option>)}
                     </select>
-                    <RecSortSelect value={repSort} onChange={(next) => { setRepSort(next); setRepPage(1); }} />
-                    {(repSearch || repCluster !== 'ALL' || repReceiver !== 'ALL' || repCategory !== 'ALL' || repPriority !== 'ALL' || repSort.key !== 'default') && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRepSearch(''); setRepCluster('ALL'); setRepReceiver('ALL');
-                          setRepCategory('ALL'); setRepPriority('ALL'); setRepSort({ key: 'default', dir: 'desc' }); setRepPage(1);
-                        }}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <RotateCcw className="w-3 h-3" /> Reset
-                      </button>
-                    )}
-                  </div>
+                  </>
                 }
               />
             )
@@ -993,12 +1003,23 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
               page={pullPage}
               setPage={setPullPage}
               viewMode={viewMode}
+              showValue={showValue}
+              searchValue={pullSearch}
+              onSearchChange={(v) => { setPullSearch(v); setPullPage(1); }}
+              searchPlaceholder="Cari SKU, produk, atau toko asal..."
               sortState={pullSort}
+              onSortSelectChange={(next) => { setPullSort(next); setPullPage(1); }}
               onSortChange={(nextKey) => {
                 const toggled = toggleSort(pullSort.key, pullSort.dir, nextKey, ['sku', 'donor', 'receiver'].includes(nextKey) ? 'asc' : 'desc');
                 setPullSort({ key: toggled.key as RecSortKey, dir: toggled.dir });
                 setPullPage(1);
               }}
+              hasActiveFilters={Boolean(pullSearch || pullCluster !== 'ALL' || pullDonor !== 'ALL' || pullCategory !== 'ALL' || pullPriority !== 'ALL' || pullSort.key !== 'default')}
+              onResetFilters={() => {
+                setPullSearch(''); setPullCluster('ALL'); setPullDonor('ALL');
+                setPullCategory('ALL'); setPullPriority('ALL'); setPullSort({ key: 'default', dir: 'desc' }); setPullPage(1);
+              }}
+              filterColsClass="grid-cols-2 lg:grid-cols-4"
               onInspect={setBasisItem}
               onExport={() =>
                 exportRecommendationsToDealposCsv(
@@ -1006,52 +1027,38 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                   filteredPull
                 )
               }
-              filters={
-                <div className="flex flex-wrap items-center gap-2 flex-1">
-                  <div className="relative flex-1 min-w-[180px] max-w-xs">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={pullSearch}
-                      onChange={(e) => { setPullSearch(e.target.value); setPullPage(1); }}
-                      placeholder="Cari SKU / produk / toko asal..."
-                      className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                    />
-                  </div>
-                  <select value={pullCluster} onChange={(e) => { setPullCluster(e.target.value); setPullPage(1); }} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+              filterGrid={
+                <>
+                  <select value={pullCluster} onChange={(e) => { setPullCluster(e.target.value); setPullPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                     <option value="ALL">Semua Cluster</option>
                     {clusterList.map((c) => <option key={c} value={c}>{c}</option>)}
                   </select>
-                  <select value={pullDonor} onChange={(e) => { setPullDonor(e.target.value); setPullPage(1); }} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                  <select value={pullDonor} onChange={(e) => { setPullDonor(e.target.value); setPullPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                     <option value="ALL">Semua Outlet Asal</option>
                     {dynamicRetailOutlets.map((o) => <option key={o} value={o}>{o}</option>)}
                   </select>
-                  <select value={pullCategory} onChange={(e) => { setPullCategory(e.target.value); setPullPage(1); }} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                  <select value={pullCategory} onChange={(e) => { setPullCategory(e.target.value); setPullPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                     <option value="ALL">Semua Kategori</option>
                     {MACRO_CATS.map((c) => <option key={c} value={c}>{c}</option>)}
                   </select>
-                  <select value={pullPriority} onChange={(e) => { setPullPriority(e.target.value); setPullPage(1); }} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                  <select value={pullPriority} onChange={(e) => { setPullPriority(e.target.value); setPullPage(1); }} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                     <option value="ALL">Semua Prioritas</option>
                     <option value="Urgent">Urgent Online Restock</option>
                     <option value="Toko Tutup">Toko Tutup</option>
                     <option value="Broken">Broken Size</option>
                     <option value="Dead Stock">Dead Stock</option>
                   </select>
-                  <RecSortSelect value={pullSort} onChange={(next) => { setPullSort(next); setPullPage(1); }} />
-                  {(pullSearch || pullCluster !== 'ALL' || pullDonor !== 'ALL' || pullCategory !== 'ALL' || pullPriority !== 'ALL' || pullSort.key !== 'default') && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPullSearch(''); setPullCluster('ALL'); setPullDonor('ALL');
-                        setPullCategory('ALL'); setPullPriority('ALL'); setPullSort({ key: 'default', dir: 'desc' }); setPullPage(1);
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" /> Reset
-                    </button>
-                  )}
-                </div>
+                </>
               }
+            />
+          )}
+
+          {/* 3B. DISTRIBUSI GUDANG <-> STORE */}
+          {subTab === 'distribution' && (
+            <DistributionAnalyticsTab
+              data={core.distribution_analytics}
+              viewMode={viewMode}
+              onRequestRecompute={handleSaveConfigAndRecompute}
             />
           )}
 
@@ -1108,7 +1115,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                   {storeComp && (
                     <div className="flex flex-wrap gap-3 font-bold">
                       <span>Total Stok: <b className="font-mono text-indigo-600">{formatNum(storeComp.total_stock)} pcs</b></span>
-                      <span>Nilai Stok: <b className="font-mono">{formatIdr(storeComp.total_value)}</b></span>
+                      {showValue && <span>Nilai Stok: <b className="font-mono">{formatIdr(storeComp.total_value)}</b></span>}
                       <span>Penjualan Periode: <b className="font-mono text-emerald-600">{formatNum(storeComp[totSalesField])} pcs</b></span>
                     </div>
                   )}
@@ -1217,20 +1224,36 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                 </div>
 
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                  <div className="p-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                    <div className="font-extrabold">Katalog Produk Jualan ({formatNum(filteredCatalog.length)} SKU)</div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        value={catSearch}
-                        onChange={(e) => { setCatSearch(e.target.value); setCatPage(1); }}
-                        placeholder="Cari SKU / produk / varian..."
-                        className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 w-52"
-                      />
+                  <div className="p-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-extrabold">Katalog Produk Jualan ({formatNum(filteredCatalog.length)} SKU)</div>
+                      <div className="flex items-center gap-2 flex-1 sm:flex-none justify-end">
+                        <div className="relative w-full sm:w-64">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={catSearch}
+                            onChange={(e) => { setCatSearch(e.target.value); setCatPage(1); }}
+                            placeholder="Cari SKU / produk / varian..."
+                            className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                          />
+                        </div>
+                        {(catSearch || catMacro !== 'ALL' || catColor !== 'ALL' || catInStockOnly) && (
+                          <button
+                            type="button"
+                            onClick={() => { setCatSearch(''); setCatMacro('ALL'); setCatColor('ALL'); setCatInStockOnly(false); setCatPage(1); }}
+                            className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <RotateCcw className="w-3 h-3" /> Reset
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <select
                         value={catMacro}
                         onChange={(e) => { setCatMacro(e.target.value); setCatPage(1); }}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                       >
                         <option value="ALL">Semua Kategori</option>
                         {MACRO_CATS.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -1238,29 +1261,20 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                       <select
                         value={catColor}
                         onChange={(e) => { setCatColor(e.target.value); setCatPage(1); }}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                       >
                         <option value="ALL">Semua Warna</option>
                         {COLOR_KEYS.map((c) => <option key={c} value={c}>{c}</option>)}
                       </select>
-                      <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer font-semibold">
+                      <label className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 inline-flex items-center gap-2 cursor-pointer font-semibold text-xs">
                         <input
                           type="checkbox"
                           checked={catInStockOnly}
                           onChange={(e) => { setCatInStockOnly(e.target.checked); setCatPage(1); }}
                           className="rounded border-slate-300 text-indigo-600"
                         />
-                        <span>Stok &gt; 0</span>
+                        <span>Hanya Stok Tersedia (&gt; 0)</span>
                       </label>
-                      {(catSearch || catMacro !== 'ALL' || catColor !== 'ALL' || catInStockOnly) && (
-                        <button
-                          type="button"
-                          onClick={() => { setCatSearch(''); setCatMacro('ALL'); setCatColor('ALL'); setCatInStockOnly(false); setCatPage(1); }}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-bold inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <RotateCcw className="w-3 h-3" /> Reset
-                        </button>
-                      )}
                     </div>
                   </div>
                   {loadingHeavy && !heavy ? (
@@ -1274,7 +1288,9 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                               <SortableTh label="SKU" colKey="sku" sortState={catSort} defaultDir="asc" onSort={(k, d) => { setCatSort(toggleSort(catSort.key, catSort.dir, k, d)); setCatPage(1); }} />
                               <SortableTh label="Produk & Varian" colKey="product_name" sortState={catSort} defaultDir="asc" onSort={(k, d) => { setCatSort(toggleSort(catSort.key, catSort.dir, k, d)); setCatPage(1); }} />
                               <th className="p-2.5">Kategori / Warna</th>
-                              <SortableTh label="Harga" colKey="price" align="right" sortState={catSort} onSort={(k, d) => { setCatSort(toggleSort(catSort.key, catSort.dir, k, d)); setCatPage(1); }} />
+                              {showValue && (
+                                <SortableTh label="Harga" colKey="price" align="right" sortState={catSort} onSort={(k, d) => { setCatSort(toggleSort(catSort.key, catSort.dir, k, d)); setCatPage(1); }} />
+                              )}
                               <SortableTh label="Total Stok" colKey="tot_stock" align="right" sortState={catSort} onSort={(k, d) => { setCatSort(toggleSort(catSort.key, catSort.dir, k, d)); setCatPage(1); }} />
                               <SortableTh label="Jual 30 Hr" colKey="tot_sales_l30" align="right" sortState={catSort} onSort={(k, d) => { setCatSort(toggleSort(catSort.key, catSort.dir, k, d)); setCatPage(1); }} />
                               <SortableTh label="Jual YTD" colKey="tot_sales_ytd" align="right" sortState={catSort} onSort={(k, d) => { setCatSort(toggleSort(catSort.key, catSort.dir, k, d)); setCatPage(1); }} />
@@ -1286,7 +1302,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                                 <td className="p-2.5 font-mono font-bold text-indigo-600 dark:text-indigo-400">{c.sku}</td>
                                 <td className="p-2.5 font-semibold">{c.product_name} <span className="text-slate-400">({c.variant})</span></td>
                                 <td className="p-2.5 text-[11px] text-slate-500">{c.macro_category} · {c.color_group}</td>
-                                <td className="p-2.5 text-right font-mono">{formatIdr(c.price)}</td>
+                                {showValue && <td className="p-2.5 text-right font-mono">{formatIdr(c.price)}</td>}
                                 <td className="p-2.5 text-right font-mono font-bold">{formatNum(c.tot_stock)}</td>
                                 <td className="p-2.5 text-right font-mono">{formatNum(c.tot_sales_l30)}</td>
                                 <td className="p-2.5 text-right font-mono font-bold text-emerald-600">{formatNum(c.tot_sales_ytd)}</td>
@@ -1373,37 +1389,39 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                 </div>
 
                 {/* Paperbag Filter Bar */}
-                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center gap-2">
-                  <div className="relative flex-1 min-w-[160px] max-w-xs">
+                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 items-center">
+                  <div className="relative">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={pbSearch}
                       onChange={(e) => setPbSearch(e.target.value)}
                       placeholder="Cari outlet / kota..."
-                      className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                      className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
                     />
                   </div>
-                  <select value={pbCluster} onChange={(e) => setPbCluster(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                  <select value={pbCluster} onChange={(e) => setPbCluster(e.target.value)} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                     <option value="ALL">Semua Cluster</option>
                     {clusterList.map((c) => <option key={c} value={c}>{c}</option>)}
                   </select>
-                  <select value={pbStatus} onChange={(e) => setPbStatus(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                  <select value={pbStatus} onChange={(e) => setPbStatus(e.target.value)} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs">
                     <option value="ALL">Semua Status</option>
-                    <option value="CRITICAL_WARN">Kritis & Waspada</option>
+                    <option value="CRITICAL_WARN">Kritis &amp; Waspada</option>
                     <option value="NEED_SEND">Perlu Kirim (&gt; 0)</option>
                     <option value="SAFE">Aman</option>
                   </select>
-                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer font-semibold">
-                    <input
-                      type="checkbox"
-                      checked={pbHideClosed}
-                      onChange={(e) => setPbHideClosed(e.target.checked)}
-                      className="rounded border-slate-300 text-indigo-600"
-                    />
-                    <span>Sembunyikan Tutup</span>
-                  </label>
-                  <span className="ml-auto font-mono text-[11px] text-slate-500">{pbRowsSorted.length} outlet</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex-1 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 inline-flex items-center gap-2 cursor-pointer font-semibold text-xs">
+                      <input
+                        type="checkbox"
+                        checked={pbHideClosed}
+                        onChange={(e) => setPbHideClosed(e.target.checked)}
+                        className="rounded border-slate-300 text-indigo-600"
+                      />
+                      <span>Sembunyikan Tutup</span>
+                    </label>
+                    <span className="font-mono text-[11px] text-slate-500 shrink-0">{pbRowsSorted.length} outlet</span>
+                  </div>
                 </div>
 
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
@@ -1447,10 +1465,6 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
 
           {/* 7. TREN & PERFORMA */}
           {subTab === 'analytics' && (() => {
-            const maxTrendAmt = Math.max(
-              1,
-              ...(core.monthly_trend || []).flatMap((m) => [m.amt_2025, m.amt_2026])
-            );
             const qPerf = perfSearch.trim().toLowerCase();
             const perfFiltered = (core.outlet_performance || []).filter((o: any) => {
               const cfg = effectiveStoreConfig[o.outlet];
@@ -1471,57 +1485,43 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
             const perfClusters = Array.from(new Set((core.outlet_performance || []).map((o: any) => o.cluster).filter(Boolean))).sort();
             return (
               <div className="space-y-4">
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="font-extrabold text-sm">Tren Penjualan Bulanan (Tahun Ini vs Tahun Lalu)</div>
-                    <div className="flex items-center gap-3 text-[11px] font-bold">
-                      <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-indigo-600 inline-block" /> 2026</span>
-                      <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-xs bg-slate-300 dark:bg-slate-600 inline-block" /> 2025</span>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 pt-2">
-                    {(core.monthly_trend || []).map((m) => {
-                      const h26 = Math.max(3, Math.round((m.amt_2026 / maxTrendAmt) * 100));
-                      const h25 = Math.max(3, Math.round((m.amt_2025 / maxTrendAmt) * 100));
-                      return (
-                        <div key={m.month} className="flex flex-col items-center gap-1">
-                          <div className="h-28 w-full flex items-end justify-center gap-1">
-                            <div
-                              className="w-2.5 rounded-t bg-slate-300 dark:bg-slate-600"
-                              style={{ height: `${h25}%` }}
-                              title={`2025: ${formatNum(m.qty_2025)} pcs (${formatIdr(m.amt_2025)})`}
-                            />
-                            <div
-                              className="w-2.5 rounded-t bg-indigo-600"
-                              style={{ height: `${h26}%` }}
-                              title={`2026: ${formatNum(m.qty_2026)} pcs (${formatIdr(m.amt_2026)})`}
-                            />
-                          </div>
-                          <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300">{m.month_name}</div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
+                <MonthlyTrendChart
+                  monthlyTrend={core.monthly_trend || []}
+                  referenceDate={freshnessInfo.outMax || core.metadata.reference_date}
+                  showValue={showValue}
+                />
+
+                <TopOutletsBarCard
+                  outletPerformance={core.outlet_performance || []}
+                  showValue={showValue}
+                />
 
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-                  <div className="px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                    <div className="font-extrabold">Performa Outlet & Kesehatan SKU ({perfSorted.length})</div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        value={perfSearch}
-                        onChange={(e) => setPerfSearch(e.target.value)}
-                        placeholder="Cari outlet..."
-                        className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 w-44"
-                      />
-                      <select value={perfType} onChange={(e) => setPerfType(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                  <div className="px-3.5 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                    <div>
+                      <div className="font-extrabold">Performa Penjualan Outlet &amp; Kesehatan SKU ({perfSorted.length})</div>
+                      <div className="text-[11px] text-slate-500">
+                        Angka 2025 adalah setahun penuh (12 bulan), sedangkan 2026 berjalan s/d {formatIsoDateShort(freshnessInfo.outMax)}. Growth dihitung dari kenaikan {showValue ? 'omzet Rp' : 'qty pcs terjual'}.
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full lg:w-auto">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={perfSearch}
+                          onChange={(e) => setPerfSearch(e.target.value)}
+                          placeholder="Cari outlet..."
+                          className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                        />
+                      </div>
+                      <select value={perfType} onChange={(e) => setPerfType(e.target.value)} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
                         <option value="ALL">Semua Outlet</option>
                         <option value="FISIK_AKTIF">Toko Fisik Aktif</option>
                         <option value="ONLINE">Channel Online</option>
                         <option value="TUTUP">Tutup / Non-Aktif</option>
                       </select>
-                      <select value={perfCluster} onChange={(e) => setPerfCluster(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                      <select value={perfCluster} onChange={(e) => setPerfCluster(e.target.value)} className="w-full h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
                         <option value="ALL">Semua Cluster</option>
                         {perfClusters.map((c) => <option key={c} value={c}>{c}</option>)}
                       </select>
@@ -1532,33 +1532,41 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                       <thead>
                         <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
                           <SortableTh label="Outlet" colKey="outlet" sortState={perfSort} defaultDir="asc" onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
-                          <SortableTh label="2025 Qty" colKey="qty_2025" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
-                          <SortableTh label="2026 Qty" colKey="qty_2026" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
-                          <SortableTh label="2026 Omzet" colKey="amt_2026" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
-                          <SortableTh label="Growth" colKey="growth_amt" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
+                          <SortableTh label="Jual 2025 (12 Bln)" colKey="qty_2025" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
+                          <SortableTh label="Jual 2026 (YTD)" colKey="qty_2026" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
+                          {showValue && (
+                            <SortableTh label="Omzet 2026" colKey="amt_2026" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
+                          )}
+                          {showValue ? (
+                            <SortableTh label="Growth Omzet" colKey="growth_amt" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
+                          ) : (
+                            <SortableTh label="Growth Qty" colKey="growth_qty" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
+                          )}
                           <SortableTh label="Healthy / Fresh" colKey="healthy" align="center" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                           <SortableTh label="Overstock / Dead" colKey="overstock_dead" align="center" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                           <SortableTh label="Stockout" colKey="stockout" align="center" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                        {perfSorted.map((o: any) => (
-                          <tr key={o.outlet}>
-                            <td className="p-2.5">
-                              <div className="font-bold flex items-center gap-1.5">
-                                <span>{o.outlet}</span>
-                                {effectiveStoreConfig[o.outlet]?.isAutoDetected && (
-                                  <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 text-[9px] font-extrabold">BARU</span>
-                                )}
-                              </div>
-                              <div className="text-[10px] text-slate-500">{o.cluster}</div>
-                            </td>
-                            <td className="p-2.5 text-right font-mono">{formatNum(o.qty_2025)}</td>
-                            <td className="p-2.5 text-right font-mono font-bold">{formatNum(o.qty_2026)}</td>
-                            <td className="p-2.5 text-right font-mono">{formatIdr(o.amt_2026)}</td>
-                            <td className={`p-2.5 text-right font-mono font-bold ${o.growth_amt >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                              {o.growth_amt > 0 ? `+${o.growth_amt}%` : `${o.growth_amt}%`}
-                            </td>
+                        {perfSorted.map((o: any) => {
+                          const growthVal = showValue ? Number(o.growth_amt) || 0 : Number(o.growth_qty) || 0;
+                          return (
+                            <tr key={o.outlet}>
+                              <td className="p-2.5">
+                                <div className="font-bold flex items-center gap-1.5">
+                                  <span>{o.outlet}</span>
+                                  {effectiveStoreConfig[o.outlet]?.isAutoDetected && (
+                                    <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 text-[9px] font-extrabold">BARU</span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-slate-500">{o.cluster}</div>
+                              </td>
+                              <td className="p-2.5 text-right font-mono">{formatNum(o.qty_2025)}</td>
+                              <td className="p-2.5 text-right font-mono font-bold">{formatNum(o.qty_2026)}</td>
+                              {showValue && <td className="p-2.5 text-right font-mono">{formatIdr(o.amt_2026)}</td>}
+                              <td className={`p-2.5 text-right font-mono font-bold ${growthVal >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                {growthVal > 0 ? `+${growthVal}%` : `${growthVal}%`}
+                              </td>
                             <td className="p-2.5 text-center font-mono text-emerald-700 dark:text-emerald-400">
                               {o.health?.healthy || 0} / {o.health?.fresh || 0}
                             </td>
@@ -1569,7 +1577,8 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                               {o.health?.stockout || 0}
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1814,6 +1823,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
         <BalancingSkuBasisModal
           item={basisItem}
           snapshotMeta={meta}
+          showValue={showValue}
           onClose={() => setBasisItem(null)}
         />
       )}
@@ -1895,8 +1905,9 @@ const SortableTh: React.FC<{
 
 const RecSortSelect: React.FC<{
   value: { key: RecSortKey; dir: SortDir };
+  showValue?: boolean;
   onChange: (next: { key: RecSortKey; dir: SortDir }) => void;
-}> = ({ value, onChange }) => {
+}> = ({ value, showValue = false, onChange }) => {
   const encoded = `${value.key}:${value.dir}`;
   return (
     <select
@@ -1911,7 +1922,7 @@ const RecSortSelect: React.FC<{
       <option value="default:desc">Urut: Prioritas Sistem</option>
       <option value="qty:desc">Urut: Qty Terbanyak</option>
       <option value="qty:asc">Urut: Qty Terkecil</option>
-      <option value="value:desc">Urut: Nilai Rp Terbesar</option>
+      {showValue && <option value="value:desc">Urut: Nilai Rp Terbesar</option>}
       <option value="days:desc">Urut: Umur Stok Terlama</option>
       <option value="days:asc">Urut: Umur Stok Terbaru</option>
       <option value="sku:asc">Urut: SKU A–Z</option>
@@ -1971,12 +1982,39 @@ const RecommendationSection: React.FC<{
   page: number;
   setPage: (p: number) => void;
   viewMode: 'table' | 'card';
+  showValue?: boolean;
+  searchValue: string;
+  onSearchChange: (v: string) => void;
+  searchPlaceholder: string;
   sortState: { key: RecSortKey; dir: SortDir };
+  onSortSelectChange: (next: { key: RecSortKey; dir: SortDir }) => void;
   onSortChange: (key: RecSortKey) => void;
-  filters: React.ReactNode;
+  hasActiveFilters: boolean;
+  onResetFilters: () => void;
+  filterGrid: React.ReactNode;
+  filterColsClass: string;
   onInspect: (item: BalancingRecommendation) => void;
   onExport: () => void;
-}> = ({ title, rows, page, setPage, viewMode, sortState, onSortChange, filters, onInspect, onExport }) => {
+}> = ({
+  title,
+  rows,
+  page,
+  setPage,
+  viewMode,
+  showValue = false,
+  searchValue,
+  onSearchChange,
+  searchPlaceholder,
+  sortState,
+  onSortSelectChange,
+  onSortChange,
+  hasActiveFilters,
+  onResetFilters,
+  filterGrid,
+  filterColsClass,
+  onInspect,
+  onExport,
+}) => {
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const slice = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const totalQty = useMemo(() => rows.reduce((s, r) => s + (Number(r.quantity) || 0), 0), [rows]);
@@ -1984,17 +2022,50 @@ const RecommendationSection: React.FC<{
 
   return (
     <div className="space-y-2.5">
-      <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2">
-        {filters}
-        <button
-          type="button"
-          onClick={onExport}
-          disabled={rows.length === 0}
-          className="px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer shrink-0"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>CSV DealPOS ({formatNum(totalQty)} pcs)</span>
-        </button>
+      <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5">
+        {/* Row 1: Search + Sort + Reset + Export */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+          <div className="relative flex-1 min-w-[200px] md:max-w-sm">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchValue}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder={searchPlaceholder}
+              className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="h-9 flex items-stretch">
+              <RecSortSelect value={sortState} showValue={showValue} onChange={onSortSelectChange} />
+            </div>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={onResetFilters}
+                className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onExport}
+              disabled={rows.length === 0}
+              className="h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>CSV DealPOS ({formatNum(totalQty)} pcs)</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Row 2: Precision Equal-Height Filter Grid */}
+        <div className={`grid ${filterColsClass} gap-2 pt-2 border-t border-slate-100 dark:border-slate-800`}>
+          {filterGrid}
+        </div>
       </div>
 
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
@@ -2028,7 +2099,10 @@ const RecommendationSection: React.FC<{
                     <td className="p-2.5">
                       <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{r.sku}</div>
                       <div className="font-semibold text-slate-900 dark:text-white">{r.product_name} ({r.variant})</div>
-                      <div className="text-[10px] text-slate-500">{r.macro_category} · {formatIdr(r.price)}</div>
+                      <div className="text-[10px] text-slate-500">
+                        {r.macro_category}
+                        {showValue ? ` · ${formatIdr(r.price)}` : ''}
+                      </div>
                     </td>
                     <td className="p-2.5">
                       <div className="font-bold">{r.donor_outlet}</div>

@@ -380,6 +380,211 @@ export interface BalancingDataFreshness {
   newly_detected_outlets?: string[];
 }
 
+export interface DistributionReturnCauses {
+  winwin: number;        // Slow di toko (<=1 pcs/45hr) & dibutuhkan online
+  slow_only: number;     // Murni slow moving di toko
+  online_only: number;   // Murni tarikan kebutuhan online (toko masih laku)
+  closed_bazaar: number; // Toko tutup / bazaar selesai
+  reject_defect: number; // Reject / defect / rusak
+  other: number;         // Mutasi / balancing reguler lainnya
+}
+
+export interface DistributionWeeklyPoint {
+  week_key: string;
+  week_start: string;
+  week_end: string;
+  label: string;
+  is_partial: boolean;
+  supply_qty: number;
+  supply_wh_qty: number;
+  supply_mp_qty: number;
+  return_qty: number;
+  net_supply_qty: number;
+  store_sales_qty: number;
+  return_causes: DistributionReturnCauses;
+}
+
+export interface DistributionMonthlyPoint {
+  month: string;
+  month_name: string;
+  supply_2025: number;
+  supply_2026: number;
+  supply_wh_2026: number;
+  supply_mp_2026: number;
+  return_2025: number;
+  return_2026: number;
+  net_2025: number;
+  net_2026: number;
+  store_sales_2025: number;
+  store_sales_2026: number;
+  is_partial: boolean;
+}
+
+export interface DistributionDailyPoint {
+  date: string;
+  label: string;
+  dow: number; // 0=Sen..6=Min
+  supply_qty: number;
+  supply_wh_qty: number;
+  supply_mp_qty: number;
+  return_qty: number;
+  store_sales_qty: number;
+}
+
+export interface DistributionDowPoint {
+  dow: number; // 0=Sen..6=Min
+  label: string;
+  total_supply_qty: number;
+  avg_supply_qty: number;
+  total_return_qty: number;
+  avg_return_qty: number;
+  active_days: number;
+}
+
+export interface DistributionLogTypeRow {
+  log_type: string;
+  supply_qty: number;
+  return_qty: number;
+}
+
+export interface DistributionReturnCauseBucket {
+  key: keyof DistributionReturnCauses;
+  label: string;
+  description: string;
+  qty: number;
+  pct: number;
+}
+
+export interface DistributionReturnedSkuRow {
+  sku: string;
+  product_name: string;
+  macro_category: string;
+  return_qty: number;
+  primary_cause: keyof DistributionReturnCauses;
+  primary_cause_label: string;
+  stores_count: number;
+  online_sales_60d: number;
+  store_stock: number;
+  hub_stock: number;
+  causes: DistributionReturnCauses;
+}
+
+export interface DistributionStoreRankingRow {
+  outlet: string;
+  cluster: string;
+  status: 'ACTIVE' | 'CLOSED';
+  // Supply (Hub -> Store)
+  supply_ytd: number;
+  supply_wh_ytd: number;
+  supply_mp_ytd: number;
+  supply_90d: number;
+  supply_30d: number;
+  supply_tw: number;
+  supply_lw: number;
+  avg_weekly_supply: number;
+  supply_share_pct: number;
+  // Sales & Stock side-by-side
+  sales_ytd: number;
+  sales_90d: number;
+  sales_30d: number;
+  sales_14d: number;
+  sales_tw: number;
+  sales_lw: number;
+  sales_share_pct: number;
+  current_stock: number;
+  stock_share_pct: number;
+  in_transit_qty: number;
+  share_gap_pct: number; // supply_share_pct - sales_share_pct
+  // Return (Store -> Hub)
+  return_ytd: number;
+  return_90d: number;
+  return_30d: number;
+  return_tw: number;
+  avg_weekly_return: number;
+  net_supply_ytd: number;
+  return_rate_pct: number;
+  return_causes: DistributionReturnCauses;
+  top_return_category: string;
+  // Advanced supply & near-term demand forecast
+  sell_through_30d_pct: number;
+  supply_sales_ratio_30d: number;
+  woc_weeks: number;
+  momentum_factor: number;
+  forecast_sales_7d: number;
+  forecast_sales_14d: number;
+  forecast_sales_30d: number;
+  forecast_supply_7d: number;
+  forecast_supply_14d: number;
+  forecast_supply_30d: number;
+  sku_deficit_now: number;
+  allocation_status: 'Under-Supplied' | 'Seimbang' | 'Over-Supplied' | 'Retur Tinggi' | 'Tutup';
+}
+
+export interface DistributionCategoryRow {
+  category: string;
+  supply_qty: number;
+  supply_wh_qty: number;
+  supply_mp_qty: number;
+  return_qty: number;
+  net_supply_qty: number;
+  return_rate_pct: number;
+  store_sales_ytd: number;
+  store_stock: number;
+}
+
+export interface DistributionAnalytics {
+  summary: {
+    reference_date: string;
+    elapsed_weeks: number;
+    supply_ytd_qty: number;
+    supply_wh_ytd_qty: number;
+    supply_mp_ytd_qty: number;
+    supply_2025_qty: number;
+    avg_weekly_supply_qty: number;
+    supply_30d_qty: number;
+    supply_tw_qty: number;
+    supply_lw_qty: number;
+    supply_wow_pct: number;
+    return_ytd_qty: number;
+    return_2025_qty: number;
+    avg_weekly_return_qty: number;
+    return_30d_qty: number;
+    return_tw_qty: number;
+    net_supply_ytd_qty: number;
+    return_rate_pct: number;
+    store_sales_ytd_qty: number;
+    store_sales_30d_qty: number;
+    total_store_stock_qty: number;
+    total_hub_stock_qty: number;
+    wh_stock_qty: number;
+    mp_stock_qty: number;
+    in_transit_active_qty: number;
+    sell_through_30d_pct: number;
+    supply_sales_ratio_30d: number;
+    forecast_sales_7d_total: number;
+    forecast_sales_14d_total: number;
+    forecast_sales_30d_total: number;
+    forecast_supply_7d_total: number;
+    forecast_supply_14d_total: number;
+    forecast_supply_30d_total: number;
+    sku_deficit_total: number;
+  };
+  weekly_series: DistributionWeeklyPoint[];
+  monthly_series: DistributionMonthlyPoint[];
+  daily_series: DistributionDailyPoint[];
+  day_of_week_profile: DistributionDowPoint[];
+  supply_by_log_type: DistributionLogTypeRow[];
+  return_causes: {
+    total_return_qty: number;
+    buckets: DistributionReturnCauseBucket[];
+    conclusion_headline: string;
+    conclusion_detail: string;
+  };
+  top_returned_skus: DistributionReturnedSkuRow[];
+  store_ranking: DistributionStoreRankingRow[];
+  category_distribution: DistributionCategoryRow[];
+}
+
 export interface BalancingCoreSnapshot {
   metadata: {
     generated_at: string;
@@ -441,6 +646,7 @@ export interface BalancingCoreSnapshot {
   closed_stores: string[];
   store_config: Record<string, AnalyticsStoreConfigEntry>;
   online_channels: string[];
+  distribution_analytics?: DistributionAnalytics;
 }
 
 export interface BalancingHeavySnapshot {
@@ -640,6 +846,42 @@ function formatDayMonthShort(isoDate: string): string {
   const parts = isoDate.slice(0, 10).split('-').map(Number);
   if (parts.length !== 3 || parts.some(isNaN)) return isoDate;
   return `${String(parts[2]).padStart(2, '0')} ${MONTHS[parts[1] - 1] || 'Jan'}`;
+}
+
+function getIsoMondayStart(isoDate: string): string {
+  const parts = isoDate.slice(0, 10).split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return isoDate.slice(0, 10);
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  const day = dt.getUTCDay();
+  const offset = day === 0 ? -6 : 1 - day;
+  dt.setUTCDate(dt.getUTCDate() + offset);
+  return dt.toISOString().slice(0, 10);
+}
+
+function getIsoDow(isoDate: string): number {
+  const parts = isoDate.slice(0, 10).split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return 0;
+  const day = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2])).getUTCDay();
+  return day === 0 ? 6 : day - 1;
+}
+
+function normalizeTransferLogType(raw: string): string {
+  const t = String(raw || '').trim();
+  if (!t) return 'Lainnya';
+  if (t.toLowerCase() === 're stock' || t.toLowerCase() === 're-stock') return 'Re-Stock';
+  return t;
+}
+
+function isNonMerchTransferItem(sku: string, logType: string): boolean {
+  const ltLow = String(logType || '').trim().toLowerCase();
+  if (ltLow === 'paperbag' || ltLow === 'hanger' || ltLow === 'complementary') return true;
+  return /(bagkecil|bagbesar|paperbag|paper bag|hanger|plastik|polymailer|bubble|vipcard|vip card|angpao|lakban|pita|seragam)/i.test(
+    sku
+  );
+}
+
+function emptyReturnCauses(): DistributionReturnCauses {
+  return { winwin: 0, slow_only: 0, online_only: 0, closed_bazaar: 0, reject_defect: 0, other: 0 };
 }
 
 /**
@@ -1274,29 +1516,68 @@ export function computeBalancingAnalytics(params: {
   );
   const prevYear = currentYear - 1;
 
-  // 1. Rebuild transfers map + date bounds
+  // 1. Rebuild transfers map + date bounds + Hub<->Store flow events (prevYear & currentYear)
+  const retailOutletSet = new Set(effectiveRetailOutlets);
+  const onlineChannelSet = new Set(effectiveOnlineChannels);
+  const isHubSupplyNode = (name: string) => name === 'Warehouse' || name === 'Marketplace';
+
   const lastInbound = new Map<string, string>();
   const skuTransferEvents = new Map<string, any[][]>();
+  const whToMpBySku = new Map<string, string[]>();
+  const supplyEventsPrev: Array<[string, string, string, string, number, string, string]> = [];
+  const supplyEventsCurr: Array<[string, string, string, string, number, string, string]> = [];
+  const returnEventsPrev: Array<[string, string, string, string, number, string]> = [];
+  const returnEventsCurr: Array<[string, string, string, string, number, string]> = [];
+
   let transferMinDate = '';
   let transferMaxDate = '';
   for (const tp of params.transferPacks) {
     if (tp.minDate && (!transferMinDate || tp.minDate < transferMinDate)) transferMinDate = tp.minDate;
     if (tp.maxDate && (!transferMaxDate || tp.maxDate > transferMaxDate)) transferMaxDate = tp.maxDate;
-    if (tp.year !== currentYear) continue;
+    if (tp.year !== currentYear && tp.year !== prevYear) continue;
     for (const [evDate, src, dest, sku, qty, logType, status, effDate] of tp.events) {
       if (evDate) {
         if (!transferMinDate || evDate < transferMinDate) transferMinDate = evDate;
         if (!transferMaxDate || evDate > transferMaxDate) transferMaxDate = evDate;
       }
-      const k = `${sku}::${dest}`;
-      const prev = lastInbound.get(k);
-      if (!prev || effDate > prev) lastInbound.set(k, effDate);
-      let list = skuTransferEvents.get(sku);
-      if (!list) {
-        list = [];
-        skuTransferEvents.set(sku, list);
+
+      if (tp.year === currentYear) {
+        const k = `${sku}::${dest}`;
+        const prev = lastInbound.get(k);
+        if (!prev || effDate > prev) lastInbound.set(k, effDate);
+        let list = skuTransferEvents.get(sku);
+        if (!list) {
+          list = [];
+          skuTransferEvents.set(sku, list);
+        }
+        list.push([evDate, src, dest, qty, logType, status]);
+
+        if (src === 'Warehouse' && dest === 'Marketplace' && !isNonMerchTransferItem(sku, logType)) {
+          let mpList = whToMpBySku.get(sku);
+          if (!mpList) {
+            mpList = [];
+            whToMpBySku.set(sku, mpList);
+          }
+          mpList.push(evDate);
+        }
       }
-      list.push([evDate, src, dest, qty, logType, status]);
+
+      if (qty > 0 && !isNonMerchTransferItem(sku, logType)) {
+        const normLt = normalizeTransferLogType(logType);
+        if (isHubSupplyNode(src) && retailOutletSet.has(dest)) {
+          if (tp.year === currentYear) {
+            supplyEventsCurr.push([evDate, src, dest, sku, qty, normLt, status || 'Received']);
+          } else {
+            supplyEventsPrev.push([evDate, src, dest, sku, qty, normLt, status || 'Received']);
+          }
+        } else if (retailOutletSet.has(src) && isHubSupplyNode(dest)) {
+          if (tp.year === currentYear) {
+            returnEventsCurr.push([evDate, src, dest, sku, qty, normLt]);
+          } else {
+            returnEventsPrev.push([evDate, src, dest, sku, qty, normLt]);
+          }
+        }
+      }
     }
   }
 
@@ -1304,6 +1585,11 @@ export function computeBalancingAnalytics(params: {
   const skuSalesHistory = new Map<string, Map<string, Array<[string, number]>>>();
   const skuSalesByOutlet = new Map<string, Map<string, number>>();
   const skuLastSale = new Map<string, string>();
+  const onlineSalesBySku = new Map<string, Array<[string, number]>>();
+  const storeSalesByDateCurr = new Map<string, number>();
+  const storeSalesByOutletDateCurr = new Map<string, Map<string, number>>();
+  const storeSalesMonthlyPrev: Record<string, number> = {};
+  const storeSalesMonthlyCurr: Record<string, number> = {};
   const salesMonthlyPrev: Record<string, { qty: number; amt: number }> = {};
   const salesMonthlyCurr: Record<string, { qty: number; amt: number }> = {};
   const outletSales: Record<string, { qty_2025: number; amt_2025: number; qty_2026: number; amt_2026: number }> = {};
@@ -1311,6 +1597,7 @@ export function computeBalancingAnalytics(params: {
   const colorSalesCurr: Record<string, Record<string, number>> = {};
   const allCatSalesCurr: Record<string, number> = {};
   const allColorSalesCurr: Record<string, number> = {};
+  const storeCatSalesYtd: Record<string, number> = {};
   const paperbagUsageCurr: Record<string, { tx_count: number; sales_qty: number }> = {};
   let totalPbDaysCurr = 0;
 
@@ -1331,6 +1618,12 @@ export function computeBalancingAnalytics(params: {
         os.qty_2025 += tot.qty;
         os.amt_2025 += tot.amt;
         outletSales[out] = os;
+      }
+      for (const [dt, out, _sku, qty] of op.daily || []) {
+        if (retailOutletSet.has(out) && dt) {
+          const mStr = dt.slice(5, 7);
+          storeSalesMonthlyPrev[mStr] = (storeSalesMonthlyPrev[mStr] || 0) + qty;
+        }
       }
     } else if (op.year === currentYear) {
       totalPbDaysCurr += Math.max(op.activeDays || 0, 1);
@@ -1361,6 +1654,26 @@ export function computeBalancingAnalytics(params: {
         colorSalesCurr[out][colorGrp] = (colorSalesCurr[out][colorGrp] || 0) + qty;
         allCatSalesCurr[macroCat] = (allCatSalesCurr[macroCat] || 0) + qty;
         allColorSalesCurr[colorGrp] = (allColorSalesCurr[colorGrp] || 0) + qty;
+
+        if (retailOutletSet.has(out)) {
+          const mStr = dt.slice(5, 7);
+          storeSalesMonthlyCurr[mStr] = (storeSalesMonthlyCurr[mStr] || 0) + qty;
+          storeSalesByDateCurr.set(dt, (storeSalesByDateCurr.get(dt) || 0) + qty);
+          storeCatSalesYtd[macroCat] = (storeCatSalesYtd[macroCat] || 0) + qty;
+          let odMap = storeSalesByOutletDateCurr.get(out);
+          if (!odMap) {
+            odMap = new Map();
+            storeSalesByOutletDateCurr.set(out, odMap);
+          }
+          odMap.set(dt, (odMap.get(dt) || 0) + qty);
+        } else if (onlineChannelSet.has(out)) {
+          let onArr = onlineSalesBySku.get(sku);
+          if (!onArr) {
+            onArr = [];
+            onlineSalesBySku.set(sku, onArr);
+          }
+          onArr.push([dt, qty]);
+        }
 
         let byOut = skuSalesHistory.get(sku);
         if (!byOut) {
@@ -1635,9 +1948,11 @@ export function computeBalancingAnalytics(params: {
   const rebalancingRecs: BalancingRecommendation[] = [];
   const pullRecs: BalancingRecommendation[] = [];
   const replenishMpRecs: BalancingRecommendation[] = [];
+  const storeSkuDeficitNow: Record<string, number> = {};
   const skuHealthStats: Record<string, { healthy: number; overstock: number; stockout: number; dead: number; fresh: number }> = {};
   for (const o of effectiveRetailOutlets) {
     skuHealthStats[o] = { healthy: 0, overstock: 0, stockout: 0, dead: 0, fresh: 0 };
+    storeSkuDeficitNow[o] = 0;
   }
 
   const buildOutletBasis = (sku: string, out: string, m: any) => {
@@ -1763,6 +2078,9 @@ export function computeBalancingAnalytics(params: {
       };
 
       const stHealth = skuHealthStats[out];
+      if (!closedStores.has(out) && netNeed > 0) {
+        storeSkuDeficitNow[out] = (storeSkuDeficitNow[out] || 0) + netNeed;
+      }
       if (stk > 0 && daysSince <= 21) {
         stHealth.fresh += 1;
         stHealth.healthy += 1;
@@ -2259,6 +2577,708 @@ export function computeBalancingAnalytics(params: {
     minute: '2-digit',
   });
 
+  // 10. Warehouse <-> Store Distribution & Return-Cause Analytics (Qty-first)
+  const yearStartIso = `${currentYear}-01-01`;
+  const elapsedDays = Math.max(1, diffDaysIso(refDate, yearStartIso) + 1);
+  const elapsedWeeks = Math.round((elapsedDays / 7) * 10) / 10;
+
+  let whStockQty = 0;
+  let mpStockQty = 0;
+  const storeCurrentStock: Record<string, number> = {};
+  const storeCatStock: Record<string, number> = {};
+  for (const inv of Object.values(params.inventoryPack.items || {})) {
+    whStockQty += inv.stocks['Warehouse'] || 0;
+    mpStockQty += inv.stocks['Marketplace'] || 0;
+    let invStoreTotal = 0;
+    for (const out of effectiveRetailOutlets) {
+      const q = inv.stocks[out] || 0;
+      if (q > 0) {
+        storeCurrentStock[out] = (storeCurrentStock[out] || 0) + q;
+        invStoreTotal += q;
+      }
+    }
+    if (invStoreTotal > 0) {
+      storeCatStock[inv.macroCategory] = (storeCatStock[inv.macroCategory] || 0) + invStoreTotal;
+    }
+  }
+  const totalHubStockQty = whStockQty + mpStockQty;
+  const totalStoreStockQty = Object.values(storeCurrentStock).reduce((a, b) => a + b, 0);
+
+  // Supply & Return accumulators
+  const supplyMonthlyPrev: Record<string, number> = {};
+  const returnMonthlyPrev: Record<string, number> = {};
+  let supply2025Qty = 0;
+  let return2025Qty = 0;
+  for (const [evDate, , , , qty] of supplyEventsPrev) {
+    if (!evDate) continue;
+    supply2025Qty += qty;
+    const mStr = evDate.slice(5, 7);
+    supplyMonthlyPrev[mStr] = (supplyMonthlyPrev[mStr] || 0) + qty;
+  }
+  for (const [evDate, , , , qty] of returnEventsPrev) {
+    if (!evDate) continue;
+    return2025Qty += qty;
+    const mStr = evDate.slice(5, 7);
+    returnMonthlyPrev[mStr] = (returnMonthlyPrev[mStr] || 0) + qty;
+  }
+
+  const weeklySupplyMap = new Map<string, { tot: number; wh: number; mp: number }>();
+  const weeklyReturnMap = new Map<string, { tot: number; causes: DistributionReturnCauses }>();
+  const monthlySupplyCurr: Record<string, { tot: number; wh: number; mp: number }> = {};
+  const monthlyReturnCurr: Record<string, number> = {};
+  const dailyFlowMap = new Map<string, { sup: number; supWh: number; supMp: number; ret: number }>();
+  const dowTotals = Array.from({ length: 7 }, () => ({ sup: 0, ret: 0 }));
+  const logTypeAcc: Record<string, { supply: number; returnQty: number }> = {};
+  const catDistAcc: Record<string, { sup: number; supWh: number; supMp: number; ret: number }> = {};
+
+  interface StoreDistAcc {
+    supply_ytd: number;
+    supply_wh_ytd: number;
+    supply_mp_ytd: number;
+    supply_90d: number;
+    supply_30d: number;
+    supply_tw: number;
+    supply_lw: number;
+    in_transit_qty: number;
+    return_ytd: number;
+    return_90d: number;
+    return_30d: number;
+    return_tw: number;
+    return_causes: DistributionReturnCauses;
+    return_by_cat: Record<string, number>;
+  }
+  const storeDistAcc: Record<string, StoreDistAcc> = {};
+  const ensureStoreDist = (out: string): StoreDistAcc => {
+    if (!storeDistAcc[out]) {
+      storeDistAcc[out] = {
+        supply_ytd: 0,
+        supply_wh_ytd: 0,
+        supply_mp_ytd: 0,
+        supply_90d: 0,
+        supply_30d: 0,
+        supply_tw: 0,
+        supply_lw: 0,
+        in_transit_qty: 0,
+        return_ytd: 0,
+        return_90d: 0,
+        return_30d: 0,
+        return_tw: 0,
+        return_causes: emptyReturnCauses(),
+        return_by_cat: {},
+      };
+    }
+    return storeDistAcc[out];
+  };
+  for (const out of effectiveRetailOutlets) ensureStoreDist(out);
+
+  let supplyYtdQty = 0;
+  let supplyWhYtdQty = 0;
+  let supplyMpYtdQty = 0;
+  let supply30dQty = 0;
+  let supplyTwQty = 0;
+  let supplyLwQty = 0;
+  let inTransitActiveQty = 0;
+
+  for (const [evDate, src, dest, sku, qty, logType, status] of supplyEventsCurr) {
+    if (!evDate || evDate > refDate) continue;
+    const isWh = src === 'Warehouse';
+    const age = diffDaysIso(refDate, evDate);
+    supplyYtdQty += qty;
+    if (isWh) supplyWhYtdQty += qty;
+    else supplyMpYtdQty += qty;
+    if (age < 30) supply30dQty += qty;
+    if (evDate >= twStart && evDate <= refDate) supplyTwQty += qty;
+    else if (evDate >= lwStart && evDate <= lwEnd) supplyLwQty += qty;
+
+    const isActiveInTransit = String(status || '').startsWith('Dispatched') && age >= 0 && age <= 7;
+    if (isActiveInTransit) inTransitActiveQty += qty;
+
+    const wKey = getIsoMondayStart(evDate);
+    const wk = weeklySupplyMap.get(wKey) || { tot: 0, wh: 0, mp: 0 };
+    wk.tot += qty;
+    if (isWh) wk.wh += qty;
+    else wk.mp += qty;
+    weeklySupplyMap.set(wKey, wk);
+
+    const mStr = evDate.slice(5, 7);
+    const ms = monthlySupplyCurr[mStr] || { tot: 0, wh: 0, mp: 0 };
+    ms.tot += qty;
+    if (isWh) ms.wh += qty;
+    else ms.mp += qty;
+    monthlySupplyCurr[mStr] = ms;
+
+    const df = dailyFlowMap.get(evDate) || { sup: 0, supWh: 0, supMp: 0, ret: 0 };
+    df.sup += qty;
+    if (isWh) df.supWh += qty;
+    else df.supMp += qty;
+    dailyFlowMap.set(evDate, df);
+
+    const dow = getIsoDow(evDate);
+    dowTotals[dow].sup += qty;
+
+    const ltEntry = logTypeAcc[logType] || { supply: 0, returnQty: 0 };
+    ltEntry.supply += qty;
+    logTypeAcc[logType] = ltEntry;
+
+    const macroCat = params.inventoryPack.items[sku]?.macroCategory || 'LAINNYA';
+    const cd = catDistAcc[macroCat] || { sup: 0, supWh: 0, supMp: 0, ret: 0 };
+    cd.sup += qty;
+    if (isWh) cd.supWh += qty;
+    else cd.supMp += qty;
+    catDistAcc[macroCat] = cd;
+
+    const sd = ensureStoreDist(dest);
+    sd.supply_ytd += qty;
+    if (isWh) sd.supply_wh_ytd += qty;
+    else sd.supply_mp_ytd += qty;
+    if (age < 90) sd.supply_90d += qty;
+    if (age < 30) sd.supply_30d += qty;
+    if (evDate >= twStart && evDate <= refDate) sd.supply_tw += qty;
+    else if (evDate >= lwStart && evDate <= lwEnd) sd.supply_lw += qty;
+    if (isActiveInTransit) sd.in_transit_qty += qty;
+  }
+
+  let returnYtdQty = 0;
+  let return30dQty = 0;
+  let returnTwQty = 0;
+  const totalCauses = emptyReturnCauses();
+  const skuReturnAcc = new Map<
+    string,
+    { qty: number; causes: DistributionReturnCauses; stores: Set<string> }
+  >();
+
+  for (const [evDate, src, _dest, sku, qty, logType] of returnEventsCurr) {
+    if (!evDate || evDate > refDate) continue;
+    const age = diffDaysIso(refDate, evDate);
+    returnYtdQty += qty;
+    if (age < 30) return30dQty += qty;
+    if (evDate >= twStart && evDate <= refDate) returnTwQty += qty;
+
+    let causeKey: keyof DistributionReturnCauses;
+    if (logType === 'Reject') {
+      causeKey = 'reject_defect';
+    } else if (closedStores.has(src) || /bazaar/i.test(src)) {
+      causeKey = 'closed_bazaar';
+    } else {
+      const storeRecs = skuSalesHistory.get(sku)?.get(src) || [];
+      let storeBefore45 = 0;
+      for (const [sdt, sq] of storeRecs) {
+        const d = diffDaysIso(evDate, sdt);
+        if (d >= 0 && d <= 45) storeBefore45 += sq;
+      }
+
+      const onlineRecs = onlineSalesBySku.get(sku) || [];
+      let onlineWindow60 = 0;
+      let onlineAfter30 = 0;
+      for (const [odt, oq] of onlineRecs) {
+        const d = diffDaysIso(odt, evDate);
+        if (d >= -30 && d <= 30) onlineWindow60 += oq;
+        if (d >= 0 && d <= 30) onlineAfter30 += oq;
+      }
+
+      const mpFwdDates = whToMpBySku.get(sku) || [];
+      let forwardedToMp = false;
+      for (const mdt of mpFwdDates) {
+        const d = diffDaysIso(mdt, evDate);
+        if (d >= 0 && d <= 14) {
+          forwardedToMp = true;
+          break;
+        }
+      }
+
+      const isSlowStore = storeBefore45 <= 1;
+      const isOnlineNeeded =
+        logType === 'Request' || onlineWindow60 >= 3 || (forwardedToMp && onlineAfter30 >= 1);
+
+      if (isSlowStore && isOnlineNeeded) causeKey = 'winwin';
+      else if (isSlowStore) causeKey = 'slow_only';
+      else if (isOnlineNeeded) causeKey = 'online_only';
+      else causeKey = 'other';
+    }
+
+    totalCauses[causeKey] += qty;
+
+    const wKey = getIsoMondayStart(evDate);
+    const wr = weeklyReturnMap.get(wKey) || { tot: 0, causes: emptyReturnCauses() };
+    wr.tot += qty;
+    wr.causes[causeKey] += qty;
+    weeklyReturnMap.set(wKey, wr);
+
+    const mStr = evDate.slice(5, 7);
+    monthlyReturnCurr[mStr] = (monthlyReturnCurr[mStr] || 0) + qty;
+
+    const df = dailyFlowMap.get(evDate) || { sup: 0, supWh: 0, supMp: 0, ret: 0 };
+    df.ret += qty;
+    dailyFlowMap.set(evDate, df);
+
+    const dow = getIsoDow(evDate);
+    dowTotals[dow].ret += qty;
+
+    const ltEntry = logTypeAcc[logType] || { supply: 0, returnQty: 0 };
+    ltEntry.returnQty += qty;
+    logTypeAcc[logType] = ltEntry;
+
+    const macroCat = params.inventoryPack.items[sku]?.macroCategory || 'LAINNYA';
+    const cd = catDistAcc[macroCat] || { sup: 0, supWh: 0, supMp: 0, ret: 0 };
+    cd.ret += qty;
+    catDistAcc[macroCat] = cd;
+
+    const sd = ensureStoreDist(src);
+    sd.return_ytd += qty;
+    if (age < 90) sd.return_90d += qty;
+    if (age < 30) sd.return_30d += qty;
+    if (evDate >= twStart && evDate <= refDate) sd.return_tw += qty;
+    sd.return_causes[causeKey] += qty;
+    sd.return_by_cat[macroCat] = (sd.return_by_cat[macroCat] || 0) + qty;
+
+    let sr = skuReturnAcc.get(sku);
+    if (!sr) {
+      sr = { qty: 0, causes: emptyReturnCauses(), stores: new Set() };
+      skuReturnAcc.set(sku, sr);
+    }
+    sr.qty += qty;
+    sr.causes[causeKey] += qty;
+    sr.stores.add(src);
+  }
+
+  // Weekly series (all Mondays of currentYear up to refDate)
+  const weeklySeries: DistributionWeeklyPoint[] = [];
+  let cursorMon = getIsoMondayStart(yearStartIso);
+  const lastMon = getIsoMondayStart(refDate);
+  while (cursorMon <= lastMon) {
+    const rawEnd = addDaysIso(cursorMon, 6);
+    const dispStart = cursorMon < yearStartIso ? yearStartIso : cursorMon;
+    const dispEnd = rawEnd > refDate ? refDate : rawEnd;
+    const isPartial = cursorMon < yearStartIso || rawEnd > refDate;
+
+    const ws = weeklySupplyMap.get(cursorMon) || { tot: 0, wh: 0, mp: 0 };
+    const wr = weeklyReturnMap.get(cursorMon) || { tot: 0, causes: emptyReturnCauses() };
+    let wkSales = 0;
+    for (let dOff = 0; dOff < 7; dOff++) {
+      const dt = addDaysIso(cursorMon, dOff);
+      if (dt >= yearStartIso && dt <= refDate) {
+        wkSales += storeSalesByDateCurr.get(dt) || 0;
+      }
+    }
+
+    weeklySeries.push({
+      week_key: cursorMon,
+      week_start: dispStart,
+      week_end: dispEnd,
+      label: formatDayMonthShort(dispStart),
+      is_partial: isPartial,
+      supply_qty: ws.tot,
+      supply_wh_qty: ws.wh,
+      supply_mp_qty: ws.mp,
+      return_qty: wr.tot,
+      net_supply_qty: ws.tot - wr.tot,
+      store_sales_qty: wkSales,
+      return_causes: wr.causes,
+    });
+    cursorMon = addDaysIso(cursorMon, 7);
+  }
+
+  // Monthly series (2025 vs 2026)
+  const refMonthStr = refDate.slice(5, 7);
+  const refDayNum = Number(refDate.slice(8, 10)) || 31;
+  const distMonthlySeries: DistributionMonthlyPoint[] = MONTH_NAMES.map((mName, idx) => {
+    const mStr = String(idx + 1).padStart(2, '0');
+    const sup25 = supplyMonthlyPrev[mStr] || 0;
+    const ret25 = returnMonthlyPrev[mStr] || 0;
+    const sc = monthlySupplyCurr[mStr] || { tot: 0, wh: 0, mp: 0 };
+    const ret26 = monthlyReturnCurr[mStr] || 0;
+    return {
+      month: mStr,
+      month_name: mName,
+      supply_2025: sup25,
+      supply_2026: sc.tot,
+      supply_wh_2026: sc.wh,
+      supply_mp_2026: sc.mp,
+      return_2025: ret25,
+      return_2026: ret26,
+      net_2025: sup25 - ret25,
+      net_2026: sc.tot - ret26,
+      store_sales_2025: storeSalesMonthlyPrev[mStr] || 0,
+      store_sales_2026: storeSalesMonthlyCurr[mStr] || 0,
+      is_partial: mStr === refMonthStr && refDayNum < 28,
+    };
+  });
+
+  // Daily series (last 60 days ending at refDate)
+  const dailySeries: DistributionDailyPoint[] = [];
+  for (let back = 59; back >= 0; back--) {
+    const dt = addDaysIso(refDate, -back);
+    const df = dailyFlowMap.get(dt) || { sup: 0, supWh: 0, supMp: 0, ret: 0 };
+    dailySeries.push({
+      date: dt,
+      label: formatDayMonthShort(dt),
+      dow: getIsoDow(dt),
+      supply_qty: df.sup,
+      supply_wh_qty: df.supWh,
+      supply_mp_qty: df.supMp,
+      return_qty: df.ret,
+      store_sales_qty: storeSalesByDateCurr.get(dt) || 0,
+    });
+  }
+
+  // Day-of-week profile across currentYear
+  const DOW_LABELS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+  const dowActiveDays = [0, 0, 0, 0, 0, 0, 0];
+  for (let dOff = 0; dOff < elapsedDays; dOff++) {
+    const dt = addDaysIso(yearStartIso, dOff);
+    dowActiveDays[getIsoDow(dt)] += 1;
+  }
+  const dayOfWeekProfile: DistributionDowPoint[] = DOW_LABELS.map((label, dow) => {
+    const activeDays = Math.max(1, dowActiveDays[dow]);
+    return {
+      dow,
+      label,
+      total_supply_qty: dowTotals[dow].sup,
+      avg_supply_qty: Math.round(dowTotals[dow].sup / activeDays),
+      total_return_qty: dowTotals[dow].ret,
+      avg_return_qty: Math.round(dowTotals[dow].ret / activeDays),
+      active_days: activeDays,
+    };
+  });
+
+  const supplyByLogType: DistributionLogTypeRow[] = Object.entries(logTypeAcc)
+    .map(([log_type, v]) => ({ log_type, supply_qty: v.supply, return_qty: v.returnQty }))
+    .sort((a, b) => b.supply_qty + b.return_qty - (a.supply_qty + a.return_qty));
+
+  // Return cause summary & automated narrative diagnosis
+  const CAUSE_META: Array<{ key: keyof DistributionReturnCauses; label: string; description: string }> = [
+    {
+      key: 'winwin',
+      label: 'Slow di Toko & Dibutuhkan Online',
+      description: 'Tidak laku di toko asal (<=1 pcs/45 hr) sekaligus ada permintaan di Online (>=3 pcs atau di-request/diteruskan ke Marketplace).',
+    },
+    {
+      key: 'slow_only',
+      label: 'Murni Slow Moving Toko',
+      description: 'Tidak bergerak di toko (<=1 pcs/45 hr) dan permintaan online belum signifikan; ditarik agar stok tidak menumpuk di outlet.',
+    },
+    {
+      key: 'online_only',
+      label: 'Murni Tarikan Kebutuhan Online',
+      description: 'Di toko masih terjual (>=2 pcs/45 hr) tetapi ditarik ke Warehouse/Online untuk memenuhi order/live.',
+    },
+    {
+      key: 'closed_bazaar',
+      label: 'Toko Tutup / Bazaar Selesai',
+      description: 'Pengosongan seluruh sisa barang dari outlet non-aktif atau event bazaar.',
+    },
+    {
+      key: 'reject_defect',
+      label: 'Reject / Cacat Produksi',
+      description: 'Barang dikembalikan ke pusat dengan status Reject / Defect untuk QC & perbaikan.',
+    },
+    {
+      key: 'other',
+      label: 'Mutasi / Rebalancing Reguler',
+      description: 'Mutasi internal antar cabang via gudang pusat dengan kondisi toko asal masih reguler.',
+    },
+  ];
+  const causeDenominator = Math.max(1, returnYtdQty);
+  const causeBuckets: DistributionReturnCauseBucket[] = CAUSE_META.map((m) => ({
+    key: m.key,
+    label: m.label,
+    description: m.description,
+    qty: totalCauses[m.key],
+    pct: Math.round((totalCauses[m.key] / causeDenominator) * 1000) / 10,
+  }));
+
+  const slowTotalPct = Math.round(((totalCauses.winwin + totalCauses.slow_only) / causeDenominator) * 1000) / 10;
+  const onlineTotalPct = Math.round(((totalCauses.winwin + totalCauses.online_only) / causeDenominator) * 1000) / 10;
+  let conclusionHeadline = 'Mayoritas Retur berasal dari Slow Moving Toko yang juga dibutuhkan Online';
+  if (totalCauses.winwin + totalCauses.slow_only >= (totalCauses.winwin + totalCauses.online_only) * 1.15) {
+    conclusionHeadline = 'Mayoritas karena Slow Moving di Toko (sekaligus terserap Online)';
+  } else if (totalCauses.online_only + totalCauses.winwin > totalCauses.slow_only * 2) {
+    conclusionHeadline = 'Dominan Tarikan Kebutuhan Online sekaligus Konsolidasi Slow Moving';
+  }
+  const conclusionDetail =
+    `Dari ${returnYtdQty.toLocaleString('id-ID')} pcs barang kembali ke Warehouse/MP sepanjang ${currentYear}, ` +
+    `${slowTotalPct}% adalah stok slow moving di toko (${totalCauses.winwin.toLocaleString('id-ID')} pcs sekaligus dibutuhkan Online, ` +
+    `${totalCauses.slow_only.toLocaleString('id-ID')} pcs murni slow moving), sedangkan ${totalCauses.online_only.toLocaleString('id-ID')} pcs ` +
+    `(${Math.round((totalCauses.online_only / causeDenominator) * 1000) / 10}%) ditarik dari stok toko yang masih laku untuk kebutuhan Online ` +
+    `(total irisan kebutuhan Online mencapai ${onlineTotalPct}%). Sisanya berasal dari penutupan toko/bazaar (${totalCauses.closed_bazaar.toLocaleString('id-ID')} pcs) ` +
+    `dan Reject (${totalCauses.reject_defect.toLocaleString('id-ID')} pcs).`;
+
+  const causeLabelLookup: Record<keyof DistributionReturnCauses, string> = {
+    winwin: 'Slow + Butuh Online',
+    slow_only: 'Murni Slow Toko',
+    online_only: 'Butuh Online',
+    closed_bazaar: 'Tutup / Bazaar',
+    reject_defect: 'Reject / Defect',
+    other: 'Mutasi Reguler',
+  };
+
+  const topReturnedSkus: DistributionReturnedSkuRow[] = Array.from(skuReturnAcc.entries())
+    .sort((a, b) => b[1].qty - a[1].qty)
+    .slice(0, 30)
+    .map(([sku, info]) => {
+      const inv = params.inventoryPack.items[sku];
+      let primaryCause: keyof DistributionReturnCauses = 'slow_only';
+      let bestCauseQty = -1;
+      (Object.keys(info.causes) as Array<keyof DistributionReturnCauses>).forEach((k) => {
+        if (info.causes[k] > bestCauseQty) {
+          bestCauseQty = info.causes[k];
+          primaryCause = k;
+        }
+      });
+      const onSales60 = (onlineSalesBySku.get(sku) || []).reduce(
+        (sum, [dt, q]) => (diffDaysIso(refDate, dt) <= 60 ? sum + q : sum),
+        0
+      );
+      let storeStk = 0;
+      let hubStk = 0;
+      if (inv?.stocks) {
+        hubStk = (inv.stocks['Warehouse'] || 0) + (inv.stocks['Marketplace'] || 0);
+        for (const out of effectiveRetailOutlets) storeStk += inv.stocks[out] || 0;
+      }
+      return {
+        sku,
+        product_name: inv?.product || sku,
+        macro_category: inv?.macroCategory || 'LAINNYA',
+        return_qty: info.qty,
+        primary_cause: primaryCause,
+        primary_cause_label: causeLabelLookup[primaryCause],
+        stores_count: info.stores.size,
+        online_sales_60d: onSales60,
+        store_stock: storeStk,
+        hub_stock: hubStk,
+        causes: info.causes,
+      };
+    });
+
+  // Store Ranking (Supply vs Sales vs Stock + Near-Term Forecast)
+  let totalRetailSalesYtd = 0;
+  let totalRetailSales30d = 0;
+  const storeSalesAgg: Record<
+    string,
+    { ytd: number; d90: number; d30: number; d14: number; tw: number; lw: number }
+  > = {};
+  for (const out of effectiveRetailOutlets) {
+    const odMap = storeSalesByOutletDateCurr.get(out);
+    let d90 = 0;
+    let d30 = 0;
+    let d14 = 0;
+    let tw = 0;
+    let lw = 0;
+    let ytd = 0;
+    if (odMap) {
+      for (const [dt, q] of odMap.entries()) {
+        if (dt > refDate) continue;
+        ytd += q;
+        const age = diffDaysIso(refDate, dt);
+        if (age < 90) d90 += q;
+        if (age < 30) d30 += q;
+        if (age < 14) d14 += q;
+        if (dt >= twStart && dt <= refDate) tw += q;
+        else if (dt >= lwStart && dt <= lwEnd) lw += q;
+      }
+    }
+    const ytdEffective = ytd > 0 ? ytd : outletSales[out]?.qty_2026 || 0;
+    storeSalesAgg[out] = { ytd: ytdEffective, d90, d30, d14, tw, lw };
+    totalRetailSalesYtd += ytdEffective;
+    totalRetailSales30d += d30;
+  }
+
+  let forecastSales7dTotal = 0;
+  let forecastSales14dTotal = 0;
+  let forecastSales30dTotal = 0;
+  let forecastSupply7dTotal = 0;
+  let forecastSupply14dTotal = 0;
+  let forecastSupply30dTotal = 0;
+  let skuDeficitTotal = 0;
+
+  const storeRanking: DistributionStoreRankingRow[] = effectiveRetailOutlets
+    .map((out) => {
+      const cfg = storeConfigMap[out];
+      const status: 'ACTIVE' | 'CLOSED' = cfg?.status === 'CLOSED' ? 'CLOSED' : 'ACTIVE';
+      const sd = ensureStoreDist(out);
+      const sl = storeSalesAgg[out] || { ytd: 0, d90: 0, d30: 0, d14: 0, tw: 0, lw: 0 };
+      const stk = storeCurrentStock[out] || 0;
+
+      const supShare = supplyYtdQty > 0 ? Math.round((sd.supply_ytd / supplyYtdQty) * 1000) / 10 : 0;
+      const salesShare = totalRetailSalesYtd > 0 ? Math.round((sl.ytd / totalRetailSalesYtd) * 1000) / 10 : 0;
+      const stockShare = totalStoreStockQty > 0 ? Math.round((stk / totalStoreStockQty) * 1000) / 10 : 0;
+      const shareGap = Math.round((supShare - salesShare) * 10) / 10;
+
+      const retRate = sd.supply_ytd > 0 ? Math.round((sd.return_ytd / sd.supply_ytd) * 1000) / 10 : 0;
+      const str30 = stk + sl.d30 > 0 ? Math.round((sl.d30 / (stk + sl.d30)) * 1000) / 10 : 0;
+      const ssr30 = sl.d30 > 0 ? Math.round((sd.supply_30d / sl.d30) * 100) / 100 : sd.supply_30d > 0 ? 9.9 : 0;
+
+      const vel14 = sl.d14 / 14;
+      const vel30 = sl.d30 / 30;
+      const weightedVel = 0.6 * vel14 + 0.4 * vel30;
+      const rawMomentum = sl.lw > 0 ? sl.tw / sl.lw : sl.tw > 0 ? 1.15 : 1.0;
+      const momentumFactor = Math.round(Math.min(1.35, Math.max(0.75, rawMomentum)) * 100) / 100;
+      const effDailyDemand = status === 'CLOSED' ? 0 : weightedVel * momentumFactor;
+      const wocWeeks =
+        effDailyDemand > 0 ? Math.round((stk / (effDailyDemand * 7)) * 10) / 10 : stk > 0 ? 99 : 0;
+      const wocFactor = wocWeeks < 5 ? 1.15 : wocWeeks > 12 ? 0.8 : 1.0;
+
+      const fSales7 = status === 'CLOSED' ? 0 : Math.round(effDailyDemand * 7);
+      const fSales14 = status === 'CLOSED' ? 0 : Math.round(effDailyDemand * 14);
+      const fSales30 = status === 'CLOSED' ? 0 : Math.round(effDailyDemand * 30);
+
+      const fSup7 = status === 'CLOSED' ? 0 : Math.max(0, Math.round(fSales7 * wocFactor));
+      const fSup14 = status === 'CLOSED' ? 0 : Math.max(0, Math.round(fSales14 * wocFactor));
+      const fSup30 = status === 'CLOSED' ? 0 : Math.max(0, Math.round(fSales30 * wocFactor));
+      const skuDef = status === 'CLOSED' ? 0 : storeSkuDeficitNow[out] || 0;
+
+      forecastSales7dTotal += fSales7;
+      forecastSales14dTotal += fSales14;
+      forecastSales30dTotal += fSales30;
+      forecastSupply7dTotal += fSup7;
+      forecastSupply14dTotal += fSup14;
+      forecastSupply30dTotal += fSup30;
+      skuDeficitTotal += skuDef;
+
+      let topRetCat = '-';
+      let bestRetCatQty = 0;
+      for (const [catName, cq] of Object.entries(sd.return_by_cat)) {
+        if (cq > bestRetCatQty) {
+          bestRetCatQty = cq;
+          topRetCat = catName;
+        }
+      }
+
+      let allocStatus: DistributionStoreRankingRow['allocation_status'] = 'Seimbang';
+      if (status === 'CLOSED') allocStatus = 'Tutup';
+      else if (retRate >= 35 && sd.supply_ytd >= 200) allocStatus = 'Retur Tinggi';
+      else if (shareGap <= -1.2 || (wocWeeks > 0 && wocWeeks < 6)) allocStatus = 'Under-Supplied';
+      else if (shareGap >= 1.2 || wocWeeks > 13) allocStatus = 'Over-Supplied';
+
+      return {
+        outlet: out,
+        cluster: effectiveClusters[out] || 'Other',
+        status,
+        supply_ytd: sd.supply_ytd,
+        supply_wh_ytd: sd.supply_wh_ytd,
+        supply_mp_ytd: sd.supply_mp_ytd,
+        supply_90d: sd.supply_90d,
+        supply_30d: sd.supply_30d,
+        supply_tw: sd.supply_tw,
+        supply_lw: sd.supply_lw,
+        avg_weekly_supply: Math.round((sd.supply_ytd / elapsedWeeks) * 10) / 10,
+        supply_share_pct: supShare,
+        sales_ytd: sl.ytd,
+        sales_90d: sl.d90,
+        sales_30d: sl.d30,
+        sales_14d: sl.d14,
+        sales_tw: sl.tw,
+        sales_lw: sl.lw,
+        sales_share_pct: salesShare,
+        current_stock: stk,
+        stock_share_pct: stockShare,
+        in_transit_qty: sd.in_transit_qty,
+        share_gap_pct: shareGap,
+        return_ytd: sd.return_ytd,
+        return_90d: sd.return_90d,
+        return_30d: sd.return_30d,
+        return_tw: sd.return_tw,
+        avg_weekly_return: Math.round((sd.return_ytd / elapsedWeeks) * 10) / 10,
+        net_supply_ytd: sd.supply_ytd - sd.return_ytd,
+        return_rate_pct: retRate,
+        return_causes: sd.return_causes,
+        top_return_category: topRetCat,
+        sell_through_30d_pct: str30,
+        supply_sales_ratio_30d: ssr30,
+        woc_weeks: wocWeeks,
+        momentum_factor: momentumFactor,
+        forecast_sales_7d: fSales7,
+        forecast_sales_14d: fSales14,
+        forecast_sales_30d: fSales30,
+        forecast_supply_7d: fSup7,
+        forecast_supply_14d: fSup14,
+        forecast_supply_30d: fSup30,
+        sku_deficit_now: skuDef,
+        allocation_status: allocStatus,
+      };
+    })
+    .filter((r) => r.supply_ytd > 0 || r.return_ytd > 0 || r.sales_ytd > 0 || r.current_stock > 0)
+    .sort((a, b) => b.supply_ytd - a.supply_ytd);
+
+  const catKeysSet = new Set<string>([...MACRO_CATS, ...Object.keys(catDistAcc)]);
+  const categoryDistribution: DistributionCategoryRow[] = Array.from(catKeysSet)
+    .map((category) => {
+      const cd = catDistAcc[category] || { sup: 0, supWh: 0, supMp: 0, ret: 0 };
+      return {
+        category,
+        supply_qty: cd.sup,
+        supply_wh_qty: cd.supWh,
+        supply_mp_qty: cd.supMp,
+        return_qty: cd.ret,
+        net_supply_qty: cd.sup - cd.ret,
+        return_rate_pct: cd.sup > 0 ? Math.round((cd.ret / cd.sup) * 1000) / 10 : 0,
+        store_sales_ytd: storeCatSalesYtd[category] || 0,
+        store_stock: storeCatStock[category] || 0,
+      };
+    })
+    .filter((c) => c.supply_qty > 0 || c.return_qty > 0 || c.store_sales_ytd > 0 || c.store_stock > 0)
+    .sort((a, b) => b.supply_qty - a.supply_qty);
+
+  const supplyWowPct =
+    supplyLwQty > 0 ? Math.round(((supplyTwQty - supplyLwQty) / supplyLwQty) * 1000) / 10 : supplyTwQty > 0 ? 100 : 0;
+
+  const distributionAnalytics: DistributionAnalytics = {
+    summary: {
+      reference_date: refDate,
+      elapsed_weeks: elapsedWeeks,
+      supply_ytd_qty: supplyYtdQty,
+      supply_wh_ytd_qty: supplyWhYtdQty,
+      supply_mp_ytd_qty: supplyMpYtdQty,
+      supply_2025_qty: supply2025Qty,
+      avg_weekly_supply_qty: Math.round(supplyYtdQty / elapsedWeeks),
+      supply_30d_qty: supply30dQty,
+      supply_tw_qty: supplyTwQty,
+      supply_lw_qty: supplyLwQty,
+      supply_wow_pct: supplyWowPct,
+      return_ytd_qty: returnYtdQty,
+      return_2025_qty: return2025Qty,
+      avg_weekly_return_qty: Math.round(returnYtdQty / elapsedWeeks),
+      return_30d_qty: return30dQty,
+      return_tw_qty: returnTwQty,
+      net_supply_ytd_qty: supplyYtdQty - returnYtdQty,
+      return_rate_pct: supplyYtdQty > 0 ? Math.round((returnYtdQty / supplyYtdQty) * 1000) / 10 : 0,
+      store_sales_ytd_qty: totalRetailSalesYtd,
+      store_sales_30d_qty: totalRetailSales30d,
+      total_store_stock_qty: totalStoreStockQty,
+      total_hub_stock_qty: totalHubStockQty,
+      wh_stock_qty: whStockQty,
+      mp_stock_qty: mpStockQty,
+      in_transit_active_qty: inTransitActiveQty,
+      sell_through_30d_pct:
+        totalStoreStockQty + totalRetailSales30d > 0
+          ? Math.round((totalRetailSales30d / (totalStoreStockQty + totalRetailSales30d)) * 1000) / 10
+          : 0,
+      supply_sales_ratio_30d:
+        totalRetailSales30d > 0 ? Math.round((supply30dQty / totalRetailSales30d) * 100) / 100 : 0,
+      forecast_sales_7d_total: forecastSales7dTotal,
+      forecast_sales_14d_total: forecastSales14dTotal,
+      forecast_sales_30d_total: forecastSales30dTotal,
+      forecast_supply_7d_total: forecastSupply7dTotal,
+      forecast_supply_14d_total: forecastSupply14dTotal,
+      forecast_supply_30d_total: forecastSupply30dTotal,
+      sku_deficit_total: skuDeficitTotal,
+    },
+    weekly_series: weeklySeries,
+    monthly_series: distMonthlySeries,
+    daily_series: dailySeries,
+    day_of_week_profile: dayOfWeekProfile,
+    supply_by_log_type: supplyByLogType,
+    return_causes: {
+      total_return_qty: returnYtdQty,
+      buckets: causeBuckets,
+      conclusion_headline: conclusionHeadline,
+      conclusion_detail: conclusionDetail,
+    },
+    top_returned_skus: topReturnedSkus,
+    store_ranking: storeRanking,
+    category_distribution: categoryDistribution,
+  };
+
   return {
     metadata: {
       generated_at: new Date().toISOString(),
@@ -2339,6 +3359,7 @@ export function computeBalancingAnalytics(params: {
     closed_stores: Array.from(closedStores),
     store_config: storeConfigMap,
     online_channels: effectiveOnlineChannels,
+    distribution_analytics: distributionAnalytics,
     sku_history: skuHistory,
   };
 }
@@ -2413,4 +3434,48 @@ export function exportPaperbagAllocationCsv(rows: any[]): void {
     r.recommended_besar, r.recommended_allocation, r.dealpos_note,
   ]);
   downloadCsvFile(`DealPOS_Paperbag_Allocation_${new Date().toISOString().slice(0, 10)}.csv`, headers, bodyRows);
+}
+
+export function exportDistributionRankingCsv(
+  filename: string,
+  rows: DistributionStoreRankingRow[]
+): void {
+  const headers = [
+    'Ranking', 'Outlet', 'Cluster', 'Status',
+    'Supply YTD (pcs)', 'Supply WH (pcs)', 'Supply MP (pcs)', 'Avg Supply/Mgg', '% Share Supply',
+    'Jual Store YTD (pcs)', 'Jual 30 Hr (pcs)', '% Share Sales', 'Gap Supply vs Sales (%)',
+    'Stok Saat Ini (pcs)', '% Share Stok', 'In-Transit Aktif (pcs)', 'WOC (Minggu)', 'Sell-Through 30 Hr (%)',
+    'Retur ke Gudang YTD (pcs)', 'Avg Retur/Mgg', 'Return Rate (%)', 'Net Supply (pcs)',
+    'Proyeksi Kirim 7 Hr', 'Proyeksi Kirim 14 Hr', 'Proyeksi Kirim 30 Hr', 'Defisit SKU Sekarang', 'Status Alokasi',
+  ];
+  const bodyRows = rows.map((r, i) => [
+    i + 1,
+    r.outlet,
+    r.cluster,
+    r.status,
+    r.supply_ytd,
+    r.supply_wh_ytd,
+    r.supply_mp_ytd,
+    r.avg_weekly_supply,
+    r.supply_share_pct,
+    r.sales_ytd,
+    r.sales_30d,
+    r.sales_share_pct,
+    r.share_gap_pct,
+    r.current_stock,
+    r.stock_share_pct,
+    r.in_transit_qty,
+    r.woc_weeks,
+    r.sell_through_30d_pct,
+    r.return_ytd,
+    r.avg_weekly_return,
+    r.return_rate_pct,
+    r.net_supply_ytd,
+    r.forecast_supply_7d,
+    r.forecast_supply_14d,
+    r.forecast_supply_30d,
+    r.sku_deficit_now,
+    r.allocation_status,
+  ]);
+  downloadCsvFile(filename, headers, bodyRows);
 }

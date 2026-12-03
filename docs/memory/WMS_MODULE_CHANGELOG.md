@@ -4,6 +4,21 @@
 
 ---
 
+## v2.59.0 — 3 Desember 2026
+**Modul**: Analisa & Balancing Stok — Perombakan UI Eksekutif, Modul Distribusi Gudang ↔ Store, Mode Qty-First / Hide-Value & Skill Analisa Retail (`src/utils/balancingAnalyticsEngine.ts`, `src/components/analytics/DistributionCharts.tsx`, `src/components/analytics/DistributionAnalyticsTab.tsx`, `src/components/analytics/MonthlyTrendChart.tsx`, `src/components/analytics/BalancingSkuBasisModal.tsx`, `src/components/analytics/BalancingAnalyticsView.tsx`, `tools/recompute_analytics_supabase_c.cjs`, `.agents/skills/wms-balancing-analytics-guardrails/SKILL.md`, `.agents/skills/wms-retail-supply-analytics/SKILL.md`)
+- **Modul Baru `Distribusi Gudang ↔ Store` (`DistributionAnalyticsTab.tsx` & `DistributionCharts.tsx`)**:
+  - **Tren Supply Gudang (`Warehouse + Marketplace → Store`)**: grafik SVG mingguan (paired bar + overlay penjualan store), bulanan (`2025 vs 2026` & `Supply vs Jual`), serta 60 hari terakhir + **Pola Hari Pengiriman (`Senin–Minggu`)**, breakdown sumber (`WH` vs `MP`), jenis kirim (`New Arrival`, `Re-Stock`, `Back In Stock`, `Mutasi`), & return rate per kategori — seluruhnya bebas polusi non-merchandise (`Paperbag`/`Hanger`/`Complementary`).
+  - **Ranking Toko & Proyeksi Kebutuhan Waktu Dekat (`7 · 14 · 30 Hari`)**: peringkat toko penerima supply terbanyak bersanding dengan `% Share Supply vs % Share Sales vs % Share Stok`, `Gap %`, `WOC (Weeks of Cover)`, `Sell-Through 30 Hr`, `OTW Aktif <= 7 hari`, `Defisit SKU`, status alokasi (`Under-Supplied`, `Seimbang`, `Over-Supplied`, `Retur Tinggi`), ekspor CSV ranking Qty-only, serta kartu **Rumus Kalkulasi Transparan** (Weighted Velocity 14/30 hr × Momentum × Faktor WOC).
+  - **Diagnosa Pengembalian Barang (`Store → Gudang`)**: meneliti setiap retur secara *mutually exclusive* menjadi 6 kategori (`Slow di Toko & Dibutuhkan Online`, `Murni Slow Moving Toko`, `Murni Tarikan Online`, `Toko Tutup / Bazaar`, `Reject / Defect`, `Mutasi Reguler`) lengkap dengan kesimpulan naratif otomatis, grafik mingguan bertumpuk, ranking toko peretur, & Top 30 SKU retur terbanyak.
+- **Mode Qty-First & Toggle Sembunyikan Nilai Rp (`wms_balancing_show_value_v1`, Default = Tersembunyi)**:
+  - Tombol header **`Nilai Rp: Tersembunyi` / `Nilai Rp: Tampil`** menyembunyikan seluruh nilai mata uang `Rp`, `Harga`, `Omzet`, `Nilai Stok`, dan opsi sort `Nilai Rp Terbesar` secara default di seluruh tab, grafik `MonthlyTrendChart`/`TopOutletsBarCard` (`growth_qty`), dan modal `BalancingSkuBasisModal` agar analisa berfokus 100% pada cakupan Qty (`pcs`).
+- **Ringkasan Terpadu Bebas AI Slop & Grid Filter/Sort Presisi**:
+  - Mengganti tumpukan 8 kartu terpisah menjadi **1 kartu ringkasan terpadu**, menyeragamkan tinggi baris filter/sort (`h-9`), dan memperbarui grafik SVG `MonthlyTrendChart` & `TopOutletsBarCard`.
+- **2 Skill Permanen Baru + Recompute CLI Single-Source**:
+  - Menambahkan `.agents/skills/wms-balancing-analytics-guardrails/SKILL.md`, `.agents/skills/wms-retail-supply-analytics/SKILL.md`, serta script `tools/recompute_analytics_supabase_c.cjs` berbasis `esbuild` untuk menghitung ulang snapshot live Supabase C langsung dari `balancingAnalyticsEngine.ts`.
+
+---
+
 ## v2.58.2 — 3 Desember 2026
 **Modul**: Analisa & Balancing Stock — Format `pcs / SKU Unik` (`src/utils/balancingAnalyticsEngine.ts`, `src/components/analytics/BalancingAnalyticsView.tsx`)
 - **Label KPI & Header Tabel Lebih Informatif (`X pcs / Y SKU` & `X rute · Y SKU`)**:

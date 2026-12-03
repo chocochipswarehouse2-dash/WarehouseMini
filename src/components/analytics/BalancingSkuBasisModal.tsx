@@ -12,6 +12,7 @@ import {
 interface BalancingSkuBasisModalProps {
   item: BalancingRecommendation | null;
   snapshotMeta: AnalyticsSnapshotMeta | null;
+  showValue?: boolean;
   onClose: () => void;
 }
 
@@ -20,6 +21,7 @@ const formatIdr = (v: unknown) => `Rp ${Math.round(Number(v) || 0).toLocaleStrin
 export const BalancingSkuBasisModal: React.FC<BalancingSkuBasisModalProps> = ({
   item,
   snapshotMeta,
+  showValue = false,
   onClose,
 }) => {
   const [historyMap, setHistoryMap] = useState<BalancingSkuHistoryMap | null>(null);
@@ -70,7 +72,12 @@ export const BalancingSkuBasisModal: React.FC<BalancingSkuBasisModalProps> = ({
               <span className="text-xs font-bold text-slate-500">{item.variant}</span>
             </div>
             <div className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
-              {item.product_name} · <span className="font-mono">{formatIdr(item.price)}</span>
+              {item.product_name}
+              {showValue && (
+                <>
+                  {' '}· <span className="font-mono">{formatIdr(item.price)}</span>
+                </>
+              )}
             </div>
           </div>
           <button
