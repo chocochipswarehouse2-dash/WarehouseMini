@@ -436,11 +436,17 @@ async function checkSupabaseC() {
     console.error(`[CHECK] analytics_snapshots HTTP ${res.status}: ${await res.text()}`);
     return false;
   }
-  const bRes = await fetch(`${SUPABASE_C_URL}/storage/v1/bucket/${BUCKET}`, {
-    headers: { apikey: SUPABASE_C_KEY, Authorization: `Bearer ${SUPABASE_C_KEY}` },
+  const bRes = await fetch(`${SUPABASE_C_URL}/storage/v1/object/list/${BUCKET}`, {
+    method: 'POST',
+    headers: {
+      apikey: SUPABASE_C_KEY,
+      Authorization: `Bearer ${SUPABASE_C_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ prefix: '', limit: 1 }),
   });
   if (!bRes.ok) {
-    console.error(`[CHECK] Bucket '${BUCKET}' HTTP ${bRes.status}: ${await bRes.text()}`);
+    console.error(`[CHECK] Bucket '${BUCKET}' list HTTP ${bRes.status}: ${await bRes.text()}`);
     return false;
   }
   console.log('[CHECK] Supabase C tables & bucket OK!');

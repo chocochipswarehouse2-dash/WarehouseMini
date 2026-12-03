@@ -4,6 +4,17 @@
 
 ---
 
+## v2.57.1 — 3 Desember 2026
+**Modul**: Supabase C Analytics Setup, Cleanup SQL & Live Seed (`tools/seed_analytics_supabase_c.cjs`, `tools/sql/cleanup_non_analytics_supabase_c.sql`)
+- **Perbaikan Cek Bucket Storage di `seed_analytics_supabase_c.cjs`**:
+  - Mengganti endpoint `GET /storage/v1/bucket/analytics-blobs` (yang ditolak HTTP 400/404 `NoSuchBucket` pada `sb_publishable_` key) menjadi `POST /storage/v1/object/list/analytics-blobs` (`{"prefix":"","limit":1}`) agar `--check` & seeder CLI valid tanpa service role key.
+- **Live Seed Dataset Tools ke Supabase C Terverifikasi**:
+  - Berhasil mengunggah seluruh `207` source pack terkompresi (`103` Outbound + `103` Transfer + `1` Inventory `28.589` SKU) beserta 3-tier snapshot (`latest_core.json.gz` `49.007 B`, `latest_heavy.json.gz` `535.636 B`, `latest_history.json.gz` `442.505 B`) dan `analytics_store_config`.
+- **Skrip Pembersihan Tabel Non-Analisa (`tools/sql/cleanup_non_analytics_supabase_c.sql`)**:
+  - Menyediakan DDL pembersihan aman khusus SQL Editor Supabase C (`atdedxyiielpmzjlnriv`) untuk menghapus tabel/view/fungsi WMS non-analisa yang terbawa di schema `public` sambil mempertahankan `analytics_snapshots`, `analytics_source_packs`, `analytics_store_config`, dan bucket `analytics-blobs` (disertai *safety guard* pengecekan 3 tabel analytics agar tidak bisa berjalan di Supabase A/B).
+
+---
+
 ## v2.57.0 — 3 Desember 2026
 **Modul**: Dashboard Analisa & Balancing Stock Terpadu di Supabase C (`src/utils/balancingAnalyticsEngine.ts`, `src/services/balancingAnalyticsService.ts`, `src/components/analytics/BalancingAnalyticsView.tsx`, `src/components/analytics/BalancingUploadModal.tsx`, `src/components/analytics/BalancingSkuBasisModal.tsx`, `src/components/UpdateDatabaseModal.tsx`, `tools/sql/analytics_balancing_supabase_c.sql`, `tools/seed_analytics_supabase_c.cjs`, `src/types.ts`, `src/services/permissions.ts`, `src/App.tsx`, `src/components/Sidebar.tsx`, `src/components/DashboardWorkToolsGrid.tsx`)
 - **Integrasi Modul Balancing Stock & Analisa Intelligence (Port Penuh `D:\Antigravity\Tools`)**:
