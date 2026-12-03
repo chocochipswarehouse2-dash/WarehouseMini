@@ -13,6 +13,7 @@ import {
 import { sendFonnteMessage, getFonnteConfig } from './whatsapp';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 import { lookupProductBySku } from '../utils/productLookup';
+import { getCachedHandoverList } from './pengirimanPaket';
 
 export type OnlineMarketplace = 'shopee' | 'tiktok' | 'website' | 'woocommerce' | string;
 
@@ -36,6 +37,31 @@ function shouldAutoReadyPickupWithResi(
 ): boolean {
   if (marketplace === 'website' || marketplace === 'woocommerce') return true;
   return serviceTier === 'instan' || serviceTier === 'sameday';
+}
+
+export function buildCachedHandedOverResiSet(): Set<string> {
+  const resiSet = new Set<string>();
+  try {
+    const manifests = getCachedHandoverList();
+    for (const m of manifests) {
+      for (const r of m.resi_list || []) {
+        const clean = String(r || '').trim().toUpperCase();
+        if (clean) resiSet.add(clean);
+      }
+    }
+  } catch {}
+  return resiSet;
+}
+
+function isShippedOrDeliveredStatus(st: NormalizedMarketplaceStatus): boolean {
+  return st === 'sedang_dikirim' || st === 'telah_dikirim' || st === 'selesai';
+}
+
+function hasValidTimestampText(val: string): boolean {
+  const cleaned = String(val || '').trim();
+  if (!cleaned || cleaned === '-' || cleaned === '/') return false;
+  const digits = cleaned.replace(/\D/g, '');
+  return digits.length >= 4;
 }
 export type CourierGroup = 'INSTAN' | 'SAMEDAY' | 'JNE' | 'SPX_STANDARD' | 'LAINNYA';
 export type ServiceTier = 'instan' | 'sameday' | 'reguler';
@@ -679,7 +705,7 @@ export function normalizeShopeeStatus(
     return 'pengembalian';
   }
 
-  if (lower.startsWith('perlu dikirim')) return 'perlu_dikirim';
+  if (lower.startsWith('perlu dikirim') || lower.startsWith('to ship')) return 'perlu_dikirim';
 
   // 2. Pesanan sudah diterima namun masih dalam masa garansi pengembalian Shopee
   //    (belum ada klaim retur) -> masuk tab Selesai, baru pindah ke Pengembalian saat ada perubahan status retur.
@@ -696,11 +722,40 @@ export function normalizeShopeeStatus(
   ) {
     return 'pengembalian';
   }
-  if (lower.startsWith('batal')) return 'batal';
-  if (lower.startsWith('sedang dikirim')) return 'sedang_dikirim';
-  if (lower.startsWith('telah dikirim')) return 'telah_dikirim';
-  if (lower.startsWith('selesai') || lower.startsWith('pesanan diterima')) return 'selesai';
-  if (lower.startsWith('belum bayar')) return 'belum_bayar';
+  if (lower.startsWith('batal') || lower.startsWith('cancel')) return 'batal';
+  if (lower.startsWith('belum bayar') || lower.startsWith('unpaid')) return 'belum_bayar';
+  if (
+    lower.startsWith('selesai') ||
+    lower.startsWith('pesanan diterima') ||
+    lower.startsWith('completed')
+  ) {
+    return 'selesai';
+  }
+  if (
+    lower.startsWith('telah dikirim') ||
+    lower.includes('telah dikirim') ||
+    lower.includes('terkirim') ||
+    lower.includes('delivered') ||
+    lower.includes('paket diterima') ||
+    lower.includes('sudah diterima') ||
+    lower.includes('telah diterima') ||
+    lower.includes('diterima pembeli')
+  ) {
+    return 'telah_dikirim';
+  }
+  if (
+    lower.startsWith('sedang dikirim') ||
+    lower.includes('sedang dikirim') ||
+    lower.includes('dalam pengiriman') ||
+    lower.includes('sudah dikirim') ||
+    lower.includes('paket telah dikirim') ||
+    lower.includes('paket dikirim') ||
+    lower.startsWith('dikirim') ||
+    lower.includes('shipped') ||
+    lower.includes('in transit')
+  ) {
+    return 'sedang_dikirim';
+  }
   return 'lainnya';
 }
 
@@ -789,13 +844,32 @@ export function normalizeTikTokStatus(
   if (st.startsWith('belum dibayar') || st.startsWith('belum bayar') || st.startsWith('unpaid')) {
     return 'belum_bayar';
   }
-  if (st.startsWith('dikirim') || st.startsWith('shipped') || st.startsWith('in transit')) {
-    if (sub.includes('selesai') || sub.includes('completed')) return 'selesai';
-    if (sub.includes('terkirim') || sub.includes('delivered')) return 'telah_dikirim';
-    return 'sedang_dikirim';
-  }
   if (st.startsWith('selesai') || st.startsWith('completed')) {
     return 'selesai';
+  }
+  if (
+    st.startsWith('dikirim') ||
+    st.startsWith('sedang dikirim') ||
+    st.startsWith('sudah dikirim') ||
+    st.startsWith('dalam pengiriman') ||
+    st.startsWith('terkirim') ||
+    st.startsWith('shipped') ||
+    st.startsWith('in transit') ||
+    st.startsWith('delivered') ||
+    st.startsWith('to confirm receipt')
+  ) {
+    if (sub.includes('selesai') || sub.includes('completed')) return 'selesai';
+    if (
+      sub.includes('terkirim') ||
+      sub.includes('delivered') ||
+      sub.includes('paket diterima') ||
+      sub.includes('sudah diterima') ||
+      st.includes('terkirim') ||
+      st.includes('delivered')
+    ) {
+      return 'telah_dikirim';
+    }
+    return 'sedang_dikirim';
   }
   return 'lainnya';
 }
@@ -1007,12 +1081,56 @@ export function parseShopeeWorkbook(
     ]);
     const returnedQtyRaw = Number(getFieldValue(row, ['Returned quantity', 'Jumlah Dikembalikan']) || 0);
     const returnedQty = Number.isFinite(returnedQtyRaw) && returnedQtyRaw > 0 ? Math.round(returnedQtyRaw) : 0;
-    const normalizedStatus = normalizeShopeeStatus(rawStatus, cancelReturnStatus, returnedQty);
+    const trackingNo = getFieldValue(row, ['No. Resi', 'No Resi']);
+    const completedAt = getFieldValue(row, ['Waktu Pesanan Selesai']);
+    const shippingStatusRaw = getFieldValue(row, ['Status Pengiriman', 'Status Resi', 'Shipping Status']);
+    let normalizedStatus = normalizeShopeeStatus(rawStatus, cancelReturnStatus, returnedQty);
+    if (
+      normalizedStatus !== 'batal' &&
+      normalizedStatus !== 'pengembalian' &&
+      Boolean(trackingNo.trim())
+    ) {
+      if (hasValidTimestampText(completedAt)) {
+        normalizedStatus = 'selesai';
+      } else if (shippingStatusRaw) {
+        const sl = shippingStatusRaw.toLowerCase();
+        const isNotNegated =
+          !sl.includes('belum') &&
+          !sl.includes('gagal') &&
+          !sl.includes('return') &&
+          !sl.includes('batal') &&
+          !sl.includes('perlu') &&
+          !sl.includes('menunggu');
+        if (
+          isNotNegated &&
+          (sl.includes('terkirim') ||
+            sl.includes('delivered') ||
+            sl.includes('diterima') ||
+            sl.includes('selesai'))
+        ) {
+          normalizedStatus = 'telah_dikirim';
+        } else if (
+          isNotNegated &&
+          (sl.includes('sedang dikirim') ||
+            sl.includes('sudah dikirim') ||
+            sl.includes('dalam pengiriman') ||
+            sl.includes('paket telah dikirim') ||
+            sl.includes('dikirim') ||
+            sl.includes('shipped') ||
+            sl.includes('in transit')) &&
+          normalizedStatus !== 'telah_dikirim' &&
+          normalizedStatus !== 'selesai'
+        ) {
+          normalizedStatus = 'sedang_dikirim';
+        }
+      }
+    }
     if (
       normalizedStatus === 'batal' ||
       normalizedStatus === 'pengembalian' ||
-      normalizedStatus === 'selesai' ||
+      normalizedStatus === 'sedang_dikirim' ||
       normalizedStatus === 'telah_dikirim' ||
+      normalizedStatus === 'selesai' ||
       normalizedStatus === 'belum_bayar'
     ) {
       sawNonPerluDikirimAuditStatus = true;
@@ -1026,7 +1144,6 @@ export function parseShopeeWorkbook(
             .filter(Boolean)
             .join(' · ')
         : '');
-    const trackingNo = getFieldValue(row, ['No. Resi', 'No Resi']);
     const courierRaw = getFieldValue(row, ['Opsi Pengiriman']);
     const courier = normalizeShopeeCourier(courierRaw);
     const createdAt = getFieldValue(row, ['Waktu Pesanan Dibuat']);
@@ -1175,6 +1292,14 @@ export function parseShopeeWorkbook(
         existing.normalized_status = 'pengembalian';
         if (cancelReason) existing.cancel_reason = cancelReason;
         else if (cancelReturnStatus) existing.cancel_reason = cancelReturnStatus;
+      } else if (
+        isShippedOrDeliveredStatus(normalizedStatus) &&
+        !isShippedOrDeliveredStatus(existing.normalized_status) &&
+        existing.normalized_status !== 'pengembalian' &&
+        existing.normalized_status !== 'batal'
+      ) {
+        existing.normalized_status = normalizedStatus;
+        if (rawStatus) existing.marketplace_status = rawStatus;
       }
       if (skuClean && preorderSkuSet.has(skuClean) && !existing.is_preorder) {
         existing.is_preorder = true;
@@ -1277,7 +1402,24 @@ export function parseTikTokWorkbook(
     const rawOrderStatus = getFieldValue(row, ['Order Status']).trim();
     const rawSubstatus = getFieldValue(row, ['Order Substatus']).trim();
     const cancelReturnType = getFieldValue(row, ['Cancelation/Return Type']).trim();
-    const normalizedStatus = normalizeTikTokStatus(rawOrderStatus, rawSubstatus, cancelReturnType);
+    const trackingNo = getFieldValue(row, ['Tracking ID']).trim();
+    const shippedTime = getFieldValue(row, ['Shipped Time']).trim();
+    const deliveredTime = getFieldValue(row, ['Delivered Time']).trim();
+    let normalizedStatus = normalizeTikTokStatus(rawOrderStatus, rawSubstatus, cancelReturnType);
+    if (
+      normalizedStatus !== 'batal' &&
+      normalizedStatus !== 'pengembalian' &&
+      Boolean(trackingNo)
+    ) {
+      if (hasValidTimestampText(deliveredTime) && normalizedStatus !== 'selesai') {
+        normalizedStatus = 'telah_dikirim';
+      } else if (
+        hasValidTimestampText(shippedTime) &&
+        (normalizedStatus === 'perlu_dikirim' || normalizedStatus === 'lainnya')
+      ) {
+        normalizedStatus = 'sedang_dikirim';
+      }
+    }
 
     if (
       normalizedStatus === 'batal' ||
@@ -1310,7 +1452,6 @@ export function parseTikTokWorkbook(
         ? `Dibatalkan oleh ${cancelBy}`
         : '';
 
-    const trackingNo = getFieldValue(row, ['Tracking ID']).trim();
     const deliveryOption = getFieldValue(row, ['Delivery Option']).trim();
     const shippingProvider = getFieldValue(row, ['Shipping Provider Name']).trim();
     const courierRaw = [deliveryOption, shippingProvider].filter(Boolean).join(' - ');
@@ -1487,6 +1628,19 @@ export function parseTikTokWorkbook(
       }
       if (!existing.tracking_no && trackingNo) existing.tracking_no = trackingNo;
       if (!existing.cancel_reason && cancelReason) existing.cancel_reason = cancelReason;
+      if (normalizedStatus === 'pengembalian' && existing.normalized_status !== 'pengembalian') {
+        existing.normalized_status = 'pengembalian';
+        existing.marketplace_status = marketplaceStatusLabel;
+        if (cancelReason) existing.cancel_reason = cancelReason;
+      } else if (
+        isShippedOrDeliveredStatus(normalizedStatus) &&
+        !isShippedOrDeliveredStatus(existing.normalized_status) &&
+        existing.normalized_status !== 'pengembalian' &&
+        existing.normalized_status !== 'batal'
+      ) {
+        existing.normalized_status = normalizedStatus;
+        existing.marketplace_status = marketplaceStatusLabel;
+      }
       if ((isPoFlag || skuPreorder) && !existing.is_preorder) {
         existing.is_preorder = true;
         existing.preorder_reason = isPoFlag ? 'Pre-order TikTok' : `SKU Pre-order (${skuClean})`;
@@ -2569,7 +2723,13 @@ function isWithinArchiveWindow(
 export function buildOnlineImportPreview(
   parsed: ParsedShopeeWorkbookResult,
   existingOrders: OnlineOrder[],
-  options: { fileName: string; actor: string; nowIso?: string; archiveDaysLimit?: number | null }
+  options: {
+    fileName: string;
+    actor: string;
+    nowIso?: string;
+    archiveDaysLimit?: number | null;
+    handedOverResiSet?: Set<string>;
+  }
 ): OnlineImportPreview {
   const mp: OnlineMarketplace = parsed.marketplace || 'shopee';
   const mpLabel = getMarketplaceLabel(mp);
@@ -2577,6 +2737,11 @@ export function buildOnlineImportPreview(
   const nowMs = new Date(nowIso).getTime();
   const actor = options.actor || 'Admin';
   const archiveDaysLimit = options.archiveDaysLimit === undefined ? null : options.archiveDaysLimit;
+  const handedOverResiSet = options.handedOverResiSet;
+  const isResiAlreadyHandedOver = (resi: string): boolean => {
+    const clean = String(resi || '').trim().toUpperCase();
+    return Boolean(clean && handedOverResiSet && handedOverResiSet.has(clean));
+  };
   const existingMap = new Map<string, OnlineOrder>();
   for (const ord of existingOrders) {
     if (ord.marketplace === mp) {
@@ -2659,8 +2824,22 @@ export function buildOnlineImportPreview(
         updated_at: nowIso,
       });
 
-      // A. Pesanan aktif (Perlu Dikirim): WAJIB antre ke Siap Diproses / Pre-order dulu (walau sudah punya resi)
+      // A. Pesanan aktif (Perlu Dikirim): WAJIB antre ke Siap Diproses / Pre-order dulu (kecuali resi sudah tercatat serah terima kurir / terkirim)
       if (p.normalized_status === 'perlu_dikirim') {
+        if (isResiAlreadyHandedOver(p.tracking_no)) {
+          const created = buildBaseOrder('handed_over');
+          ordersToUpsert.push(created);
+          statusProgressed.push({
+            order_no: created.order_no,
+            recipient_name: created.recipient_name,
+            courier_name: created.courier_name,
+            courier_group: created.courier_group,
+            tracking_no: created.tracking_no,
+            detail: `Resi sudah terkirim/serah terima kurir (${p.tracking_no}) · Otomatis masuk tab Selesai`,
+            order: created,
+          });
+          continue;
+        }
         for (const it of p.items) {
           if (it.item_type === 'sale' && !it.is_master_mapped) {
             unmappedSkus.push({ sku: it.sku, productName: it.nama_produk, order_no: p.order_no });
@@ -2697,11 +2876,7 @@ export function buildOnlineImportPreview(
         continue;
       }
 
-      if (
-        p.normalized_status === 'sedang_dikirim' ||
-        p.normalized_status === 'telah_dikirim' ||
-        p.normalized_status === 'selesai'
-      ) {
+      if (isShippedOrDeliveredStatus(p.normalized_status)) {
         const created = buildBaseOrder('handed_over');
         ordersToUpsert.push(created);
         statusProgressed.push({
@@ -2710,7 +2885,7 @@ export function buildOnlineImportPreview(
           courier_name: created.courier_name,
           courier_group: created.courier_group,
           tracking_no: created.tracking_no,
-          detail: `Riwayat baru · Masuk tab Selesai (${p.marketplace_status})`,
+          detail: `Terkirim (${p.marketplace_status}) · Otomatis masuk tab Selesai`,
           order: created,
         });
         continue;
@@ -2852,13 +3027,13 @@ export function buildOnlineImportPreview(
       continue;
     }
 
-    // 2. Status sudah melaju di Shopee (Sedang Dikirim / Telah Dikirim / Selesai)
-    if (
-      p.normalized_status === 'sedang_dikirim' ||
-      p.normalized_status === 'telah_dikirim' ||
-      p.normalized_status === 'selesai'
-    ) {
-      const nextTracking = existing.tracking_no || p.tracking_no;
+    // 2. Status sudah terkirim/dikirim di marketplace ATAU resinya sudah tercatat serah terima kurir -> otomatis masuk tab Selesai
+    const nextTrackingForProgressed = existing.tracking_no || p.tracking_no;
+    const isMatchedHandoverByResi =
+      p.normalized_status === 'perlu_dikirim' &&
+      isResiAlreadyHandedOver(nextTrackingForProgressed);
+    if (isShippedOrDeliveredStatus(p.normalized_status) || isMatchedHandoverByResi) {
+      const nextTracking = nextTrackingForProgressed;
       const isLegacyReturnWindowBug =
         existing.wms_status === 'returned' &&
         (isShopeeReturnWindowNotice(existing.marketplace_status) ||
@@ -2867,6 +3042,7 @@ export function buildOnlineImportPreview(
         isLegacyReturnWindowBug ||
         existing.wms_status === 'check' ||
         existing.wms_status === 'new' ||
+        existing.wms_status === 'preorder' ||
         existing.wms_status === 'processing' ||
         existing.wms_status === 'packed' ||
         existing.wms_status === 'ready_pickup' ||
@@ -2912,7 +3088,9 @@ export function buildOnlineImportPreview(
         courier_name: updated.courier_name,
         courier_group: updated.courier_group,
         tracking_no: updated.tracking_no,
-        detail: `Status ${mpLabel}: ${p.marketplace_status}`,
+        detail: isMatchedHandoverByResi
+          ? `Resi sudah serah terima kurir (${nextTracking}) · Otomatis pindah ke tab Selesai`
+          : `Status ${mpLabel}: ${p.marketplace_status} · Otomatis masuk tab Selesai`,
         order: updated,
       });
       continue;
@@ -3099,6 +3277,29 @@ export function buildOnlineImportPreview(
         ACTIVE_PRE_HANDOVER_STATUSES.includes(existing.wms_status) &&
         !parsedOrderNos.has(existing.order_no)
       ) {
+        if (isResiAlreadyHandedOver(existing.tracking_no)) {
+          const updated: OnlineOrder = {
+            ...existing,
+            wms_status: 'handed_over',
+            check_reason: '',
+            pending_reason: '',
+            last_import_mode: parsed.detectedMode,
+            last_imported_at: nowIso,
+            imported_by: actor,
+            updated_at: nowIso,
+          };
+          ordersToUpsert.push(updated);
+          statusProgressed.push({
+            order_no: updated.order_no,
+            recipient_name: updated.recipient_name,
+            courier_name: updated.courier_name,
+            courier_group: updated.courier_group,
+            tracking_no: updated.tracking_no,
+            detail: `Hilang dari Perlu Dikirim & resi sudah serah terima (${existing.tracking_no}) · Otomatis pindah ke tab Selesai`,
+            order: updated,
+          });
+          continue;
+        }
         const reason = 'Hilang dari file Perlu Dikirim — cek apakah dibatalkan atau sudah terkirim';
         const updated: OnlineOrder = {
           ...existing,

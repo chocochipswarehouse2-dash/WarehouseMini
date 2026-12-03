@@ -50,6 +50,7 @@ import {
   DEFAULT_ONLINE_FULFILMENT_SETUP,
   parseShopeeArrayBuffer,
   buildOnlineImportPreview,
+  buildCachedHandedOverResiSet,
   commitOnlineImportPreview,
   fetchOnlineOrders,
   fetchOnlineArchivePage,
@@ -836,6 +837,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
         fileName: file.name,
         actor: actorName,
         archiveDaysLimit,
+        handedOverResiSet: buildCachedHandedOverResiSet(),
       });
       setPendingPreview(preview);
     } catch (err: any) {
@@ -851,6 +853,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
       fileName: lastParsedFile.fileName,
       actor: actorName,
       archiveDaysLimit: days,
+      handedOverResiSet: buildCachedHandedOverResiSet(),
     });
     setPendingPreview(preview);
   };

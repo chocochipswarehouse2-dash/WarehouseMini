@@ -57,6 +57,7 @@ import {
   mergeWebsiteAddressesIntoParsedOrders,
   enrichWebsiteOrdersWithAddresses,
   buildOnlineImportPreview,
+  buildCachedHandedOverResiSet,
   commitOnlineImportPreview,
   fetchOnlineOrders,
   fetchOnlineArchivePage,
@@ -1038,6 +1039,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         fileName: primary.file.name,
         actor: actorName,
         archiveDaysLimit,
+        handedOverResiSet: buildCachedHandedOverResiSet(),
       });
       setPendingPreview(preview);
     } catch (err: any) {
@@ -1053,6 +1055,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       fileName: lastParsedFile.fileName,
       actor: actorName,
       archiveDaysLimit: days,
+      handedOverResiSet: buildCachedHandedOverResiSet(),
     });
     setPendingPreview(preview);
   };

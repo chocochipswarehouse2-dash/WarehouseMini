@@ -4,6 +4,15 @@
 
 ---
 
+## v2.52.1 — 3 Desember 2026
+**Modul**: Pesanan Saya — Impor Pesanan Online Auto-Selesai (`src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Auto-Masuk Tab `Selesai` Saat Paket Sudah Terkirim dari Status/Resi pada Impor Pesanan**:
+  - Memperluas `normalizeShopeeStatus` & `normalizeTikTokStatus` beserta deteksi kolom pengiriman nyata pada `parseShopeeWorkbook` (`Status Pengiriman`/`Status Resi`/`Waktu Pesanan Selesai` non-negasi + ber-resi, tanpa menganggap `Waktu Pengiriman Diatur` sebagai terkirim) dan `parseTikTokWorkbook` (`Shipped Time`/`Delivered Time` ber-digit tanggal valid + ber-resi, aman dari sel tab kosong `"\t"`), serta promosi status saat penggabungan pesanan multi-item.
+  - Memperbaiki deteksi mode audit pada `parseShopeeWorkbook` (`sawNonPerluDikirimAuditStatus` kini mencakup `sedang_dikirim`) agar impor ekspor tab `Sedang Dikirim` tidak memicu alarm palsu `Perlu Dicek`.
+  - Menambahkan pencocokan silang `buildCachedHandedOverResiSet()` (`0` byte Supabase egress dari cache `pengiriman_paket_handover` di `localStorage`) ke `ShopeeTab.tsx`, `TikTokTab.tsx`, & `OnlineMarketplaceTab.tsx`: baik pesanan baru, pesanan aktif (`new`/`preorder`/`processing`/`ready_pickup`/`pending`/`check`), maupun pesanan yang hilang dari ekspor `Perlu Dikirim` yang resinya sudah tercatat diserahkan kurir otomatis masuk langsung ke tab **`Selesai` (`handed_over`)** tanpa menumpuk di `Siap Diproses` atau `Perlu Dicek`.
+
+---
+
 ## v2.52.0 — 3 Desember 2026
 **Modul**: Pusat Resolusi — Pengembalian Dana & Pengiriman Gagal (RTS) + Pesanan Website Impor Alamat Terpisah & Auto-Move Ber-Resi (`src/services/onlineReturnsService.ts`, `src/components/PusatResolusi/OnlineReturns/`, `src/components/PusatResolusi/PusatResolusiView.tsx`, `src/services/onlineFulfilmentService.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `tools/sql/online_returns_and_failed_delivery.sql`)
 - **Modul Baru: Pengembalian Dana & Pengiriman Gagal (RTS) (`Pusat Resolusi -> Pengembalian Dana / Pengiriman Gagal`)**:

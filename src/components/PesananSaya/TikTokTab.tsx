@@ -50,6 +50,7 @@ import {
   DEFAULT_ONLINE_FULFILMENT_SETUP,
   parseTikTokArrayBuffer,
   buildOnlineImportPreview,
+  buildCachedHandedOverResiSet,
   commitOnlineImportPreview,
   fetchOnlineOrders,
   fetchOnlineArchivePage,
@@ -935,6 +936,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
         fileName: file.name,
         actor: actorName,
         archiveDaysLimit,
+        handedOverResiSet: buildCachedHandedOverResiSet(),
       });
       setPendingPreview(preview);
     } catch (err: any) {
@@ -950,6 +952,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       fileName: lastParsedFile.fileName,
       actor: actorName,
       archiveDaysLimit: days,
+      handedOverResiSet: buildCachedHandedOverResiSet(),
     });
     setPendingPreview(preview);
   };
