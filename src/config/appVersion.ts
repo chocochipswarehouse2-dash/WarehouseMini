@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.54.1",
-  "versionCode": 741,
+  "version": "v2.54.2",
+  "versionCode": 742,
   "buildDate": "3 Desember 2026",
-  "buildHash": "wms-261203-v741-1154",
-  "releaseTitle": "WMS v2.54.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261203-v742-1255",
+  "releaseTitle": "WMS v2.54.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
     "Menghapus tombol + Chat Baru ganda di Live Chat",
@@ -30,6 +30,20 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.54.1",
+    "versionCode": 741,
+    "buildDate": "3 Desember 2026",
+    "buildHash": "wms-261203-v741-1154",
+    "releaseTitle": "WMS v2.54.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
+      "Menghapus tombol + Chat Baru ganda di Live Chat",
+      "Audit anti-tabrakan bottom bar mobile (< 1024px) lintas modul",
+      "Menyeragamkan semua tab modul ke MobileExpandingTabs dengan tipografi anti-overlap & transisi 60fps"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.54.0",
     "versionCode": 740,
@@ -118,17 +132,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Memperbaiki bug penghitungan ganda Perlu Isi Deskripsi dan persentase 100% palsu di Rekap Tagihan JNE (JNEmember & JNECorporated)",
       "Menerapkan Lazy Visited-Tab Keep-Alive di PesananSayaView serta menjeda countdown timer tab tersembunyi agar pindah antar tab kanal tidak memuat ulang data dan stok."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.50.7",
-    "versionCode": 707,
-    "buildDate": "2 Desember 2026",
-    "buildHash": "wms-261202-v707-0522",
-    "releaseTitle": "WMS v2.50.7 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan opsi pilih cetak salah satu atau subset Surat Jalan (Cetak SJ Ini Saja / checklist pilihan SJ) di modal Picking Massal (DistribusiPickingModal) serta mengecualikan otomatis SJ Pengecekan bertipe Penerimaan (tujuan Warehouse/Gudang/Pusat) dari tombol Picking dan Cetak SJ A4 di Antrean Draft maupun Riwayat Pengecekan SJ."
     ],
     "minSupportedVersion": "v2.0.0"
   }

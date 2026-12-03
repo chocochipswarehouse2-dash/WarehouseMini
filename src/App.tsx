@@ -163,6 +163,7 @@ import {
   canAccessSettings,
   isSuperadmin,
   isWarehouseAccountOnly,
+  isNonStoreChocoAccount,
   isStoreAccountSession,
   isStoreMatchingOrderRecord,
   canReceiveAdminOrderNotif,
@@ -417,14 +418,22 @@ export default function App() {
       } catch (e) {}
       const lowerU = username.trim().toLowerCase();
       const lowerRole = role.trim().toLowerCase();
-      const store_code = localStorage.getItem('wms_user_store_code') || undefined;
-      const store_name = localStorage.getItem('wms_user_store_name') || undefined;
+      const isNonStore = isNonStoreChocoAccount({ username: lowerU, role: lowerRole });
+      let store_code = localStorage.getItem('wms_user_store_code') || undefined;
+      let store_name = localStorage.getItem('wms_user_store_name') || undefined;
+      if (isNonStore && (store_code || store_name)) {
+        localStorage.removeItem('wms_user_store_code');
+        localStorage.removeItem('wms_user_store_name');
+        store_code = undefined;
+        store_name = undefined;
+      }
       const isStoreLocal =
-        lowerRole === 'store' ||
-        lowerRole === 'outlet' ||
-        lowerRole === 'toko' ||
-        (lowerU.startsWith('choco') && lowerU !== 'chocoadm') ||
-        (Boolean(store_code || store_name) && !['warehouse', 'admin', 'admin2', 'chocoadm'].includes(lowerU));
+        !isNonStore &&
+        (lowerRole === 'store' ||
+          lowerRole === 'outlet' ||
+          lowerRole === 'toko' ||
+          (lowerU.startsWith('choco') && lowerU !== 'chocoadm') ||
+          (Boolean(store_code || store_name) && !['warehouse', 'admin', 'admin2', 'chocoadm'].includes(lowerU)));
 
       const rawNik = localStorage.getItem('wms_user_nik') || undefined;
       const nik = isStoreLocal ? undefined : rawNik;
@@ -731,11 +740,13 @@ export default function App() {
         const u = data[0];
         const newRole = u.role || session.role || 'Operator';
         const lowerU = u.username.trim().toLowerCase();
+        const isNonStore = isNonStoreChocoAccount({ username: lowerU, role: newRole });
         const isStoreAccount =
-          newRole.toLowerCase() === 'store' ||
-          newRole.toLowerCase() === 'outlet' ||
-          newRole.toLowerCase() === 'toko' ||
-          (lowerU.startsWith('choco') && lowerU !== 'chocoadm');
+          !isNonStore &&
+          (newRole.toLowerCase() === 'store' ||
+            newRole.toLowerCase() === 'outlet' ||
+            newRole.toLowerCase() === 'toko' ||
+            (lowerU.startsWith('choco') && lowerU !== 'chocoadm'));
 
         const isUserSuper =
           !isStoreAccount &&

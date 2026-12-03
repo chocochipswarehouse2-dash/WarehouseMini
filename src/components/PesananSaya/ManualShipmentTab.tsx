@@ -16,7 +16,7 @@ import { compressImage } from '../../utils/imageCompressor';
 import { uploadImageToGdrive } from '../../services/gdriveUpload';
 import { triggerOrderEmailNotifications } from '../../services/emailService';
 import { ProductItem, UserSession, ManualShipmentOrder, ManualShipmentItem, ManualCourierGroup } from '../../types';
-import { hasPermission, isSuperadmin } from '../../services/permissions';
+import { hasPermission, isNonStoreChocoAccount, isStoreAccountSession, isSuperadmin } from '../../services/permissions';
 import { PhysicalScanInput } from '../PhysicalScanInput';
 import { AlterationRepairTab } from './AlterationRepairTab';
 import { AlterationRepairReceiptModal } from './AlterationRepairReceiptModal';
@@ -234,6 +234,13 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
   // Deteksi Store pengguna berdasarkan session login (Central Park, La Vela, dll.)
   const userAssignedStore = useMemo(() => {
     if (!session || userIsAdmin) return '';
+    if (isNonStoreChocoAccount(session)) {
+      const lowerU = String(session.username || '').toLowerCase().trim();
+      const lowerR = String(session.role || '').toLowerCase().trim();
+      if (lowerU.startsWith('chococs') || lowerR.includes('customer service') || lowerR === 'cs') {
+        return '';
+      }
+    }
     const userDiv = (session.divisi || '').toLowerCase().trim();
     const userName = (session.name || '').toLowerCase().trim();
     const userUname = (session.username || '').toLowerCase().trim();
@@ -320,7 +327,8 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
 
   const isStoreUser = useMemo(() => {
     if (userIsAdmin) return false;
-    if (userAssignedStore) return true;
+    if (isNonStoreChocoAccount(session)) return false;
+    if (userAssignedStore || isStoreAccountSession(session ?? null)) return true;
     const uname = (session?.username || '').toLowerCase();
     const role = (session?.role || '').toLowerCase();
     const div = (session?.divisi || '').toLowerCase();

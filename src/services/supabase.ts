@@ -53,7 +53,7 @@ export type { StockRealtimeItem };
 import { extractSizeFromSku, formatProductNameWithSize, cleanProductName, isRealSize, inferCategoryFromProductName, lookupCategoryByName } from '../utils/sortUtils';
 import { setGlobalProductCatalog, lookupProductBySku } from '../utils/productLookup';
 import { registerUserNames, getUserPersonName } from '../utils/userResolver';
-import { ALL_PERMISSIONS, ROLE_DEFAULT_PERMISSIONS, isSuperadmin } from './permissions';
+import { ALL_PERMISSIONS, ROLE_DEFAULT_PERMISSIONS, isNonStoreChocoAccount, isSuperadmin } from './permissions';
 
 
 export const DEFAULT_SUPABASE_URL = 'https://ilhqerecxbywqrhfpbbc.supabase.co';
@@ -3607,19 +3607,19 @@ export async function verifySupabaseLogin(
       // Resolve linked store and contact details
       let storeCode = u.store_code || p.store_code || p._store_code || '';
       let storeName = u.store_name || p.store_name || p._store_name || '';
-      const isCsAccount = role === 'Customer Service' || lowerU.startsWith('chococs');
-      if (isCsAccount && (storeName.toLowerCase() === lowerU || storeCode.toLowerCase() === lowerU)) {
+      const isNonStoreChoco = isNonStoreChocoAccount({ username: lowerU, role });
+      if (isNonStoreChoco && (storeName.toLowerCase() === lowerU || storeCode.toLowerCase() === lowerU)) {
         storeCode = '';
         storeName = '';
       }
-      if (!storeName && !isCsAccount && (role === 'Store' || (lowerU.startsWith('choco') && lowerU !== 'chocoadm'))) {
+      if (!storeName && !isNonStoreChoco && (role === 'Store' || (lowerU.startsWith('choco') && lowerU !== 'chocoadm'))) {
         const auto = resolveStoreDetails(u.name || u.username, u.username);
         storeCode = auto.store_code;
         storeName = auto.store_name;
       }
 
       const isStoreAccount =
-        !isCsAccount &&
+        !isNonStoreChoco &&
         (role.toLowerCase() === 'store' ||
           role.toLowerCase() === 'outlet' ||
           role.toLowerCase() === 'toko' ||
@@ -3854,13 +3854,13 @@ export async function fetchWmsUsersFromSupabase(): Promise<WmsUser[]> {
         let storeCode = u.store_code !== undefined && u.store_code !== null ? u.store_code : (p.store_code || p._store_code || '');
         let storeName = u.store_name !== undefined && u.store_name !== null ? u.store_name : (p.store_name || p._store_name || '');
 
-        const isCsAccount = u.role === 'Customer Service' || key.startsWith('chococs');
-        if (isCsAccount && (String(storeName).toLowerCase() === key || String(storeCode).toLowerCase() === key)) {
+        const isNonStoreChoco = isNonStoreChocoAccount({ username: key, role: u.role });
+        if (isNonStoreChoco && (String(storeName).toLowerCase() === key || String(storeCode).toLowerCase() === key)) {
           storeCode = '';
           storeName = '';
         }
 
-        if (!storeName && !isCsAccount && (u.role === 'Store' || (key.startsWith('choco') && key !== 'chocoadm'))) {
+        if (!storeName && !isNonStoreChoco && (u.role === 'Store' || (key.startsWith('choco') && key !== 'chocoadm'))) {
           const auto = resolveStoreDetails(u.name || key, key);
           storeCode = storeCode || auto.store_code;
           storeName = storeName || auto.store_name;

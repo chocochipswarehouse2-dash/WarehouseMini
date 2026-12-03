@@ -530,9 +530,61 @@ export const updateRoleTemplates = (roles: Record<string, any>) => {
   ROLE_DETAILS = newDetails;
 };
 
+const NON_STORE_CHOCO_USERNAMES = new Set([
+  'chocoadm',
+  'chococs',
+  'chococs1',
+  'chococs2',
+  'chocostyling',
+  'chocolive',
+  'chocofd',
+]);
+
+const EXPLICIT_NON_STORE_ROLES = new Set([
+  'superadmin',
+  'admin',
+  'manager',
+  'operator',
+  'customer service',
+  'cs',
+  'peminjaman',
+  'fulfillment',
+  'hr',
+  'hr & admin',
+  'qc/repair',
+  'perbaikan',
+  'tugas picking',
+  'picker',
+  'produk',
+  'inventory',
+  'stock opname',
+  'mutasi',
+  'scanner barcode',
+  'produksi',
+]);
+
+/**
+ * Mengecek akun/role yang berawalan "choco*" namun BUKAN toko fisik
+ * (mis. chococs1/chococs2 Customer Service, chocoadm, chocostyling, chocolive, chocofd).
+ */
+export const isNonStoreChocoAccount = (
+  sessionOrInfo: { username?: string | null; role?: string | null; divisi?: string | null } | null | undefined
+): boolean => {
+  if (!sessionOrInfo) return false;
+  const user = String(sessionOrInfo.username || '').trim().toLowerCase();
+  const role = String(sessionOrInfo.role || '').trim().toLowerCase();
+  const div = String(sessionOrInfo.divisi || '').trim().toLowerCase();
+
+  if (NON_STORE_CHOCO_USERNAMES.has(user) || user.startsWith('chococs')) return true;
+  if (role && EXPLICIT_NON_STORE_ROLES.has(role)) return true;
+  if (role.includes('customer service') || div.includes('customer service') || div === 'cs') return true;
+  return false;
+};
+
 export const isStoreAccountSession = (session: UserSession | null): boolean => {
   if (!session) return false;
   if (isSuperadmin(session)) return false;
+  if (isNonStoreChocoAccount(session)) return false;
 
   const user = String(session.username || '').trim().toLowerCase();
   const role = String(session.role || '').trim().toLowerCase();
@@ -608,6 +660,10 @@ export const hasPermission = (session: UserSession | null, permission: string): 
       'tab_ops_loading_pengiriman',
       'menu_ops_resolusi',
       'tab_ops_resolusi_retur',
+      'tab_ops_resolusi_refund',
+      'tab_ops_resolusi_gagal',
+      'tab_ops_resolusi_komplain',
+      'tab_ops_resolusi_rating',
       'menu_hr_karyawan',
       'menu_hr_presensi',
       'menu_hr_roster',
@@ -875,6 +931,8 @@ export const isCustomerServiceSession = (session: UserSession | null): boolean =
     role.includes('customer service') ||
     role === 'cs' ||
     uname === 'cs' ||
+    uname === 'chococs' ||
+    uname.startsWith('chococs') ||
     uname.startsWith('cs_') ||
     uname.startsWith('cs-')
   ) {

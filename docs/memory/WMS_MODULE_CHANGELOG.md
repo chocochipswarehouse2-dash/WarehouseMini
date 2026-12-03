@@ -4,6 +4,16 @@
 
 ---
 
+## v2.54.2 — 3 Desember 2026
+**Modul**: Pusat Resolusi & Manajemen Hak Akses (`src/services/permissions.ts`, `src/App.tsx`, `src/services/supabase.ts`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/utils/userResolver.ts`, `src/components/PusatResolusi/PusatResolusiView.tsx`, `.agents/skills/wms-live-chat-guardrails/SKILL.md`)
+- **Perbaikan Tab Retur Barang Hilang pada Akun `chococs1` / `chococs2` (`isNonStoreChocoAccount`)**:
+  - Sebelumnya `isStoreAccountSession` (`permissions.ts`) dan beberapa pengecekan lain menganggap semua username berawalan `choco*` selain `chocoadm` sebagai akun Store, sehingga `chococs1` / `chococs2` (role `Customer Service`) terkena `blockedForStore` (`tab_ops_resolusi_retur` diblokir meski aktif di `wms_users`) dan `isCustomerServiceSession` menjadi `false`. Bug serupa juga memengaruhi akun Peminjaman (`chocostyling`, `chocolive`, `chocofd`).
+  - Menambahkan guard terpusat **`isNonStoreChocoAccount`** di `permissions.ts` serta menyelaraskan `App.tsx` (termasuk self-healing membersihkan cache `wms_user_store_code`/`wms_user_store_name` usang di `localStorage` tanpa perlu login ulang), `supabase.ts`, `ManualShipmentTab.tsx`, dan `userResolver.ts`.
+  - Melengkapi `blockedForStore` dengan seluruh sub-tab Pusat Resolusi untuk akun toko murni dan memastikan `PusatResolusiView.tsx` otomatis menyinkronkan `activeTab` terhadap `activeTabPool`.
+  - Lolos uji silang seluruh 34 akun aktif tabel `wms_users` Supabase (`chococs1`, `chococs2`, akun tersimpan dengan metadata toko usang, 14 akun `Store`, 3 akun `Peminjaman`, dan `chocoadm`).
+
+---
+
 ## v2.54.1 — 3 Desember 2026
 **Modul**: Pusat Resolusi Retur Barang — Threading Balasan Email RFC 2822 (`gas/webhook.js`, `gas/Code.js`, `gas/appsscript.json`, `src/services/returBarangService.ts`, `src/components/PusatResolusi/ReturBarangTab.tsx`)
 - **Perbaikan Email Update/Selesai Retur Terpisah dari Utas (`handleSendEmail` & `sendReturNotificationEmail`)**:

@@ -57,6 +57,12 @@ export default function PusatResolusiView({
   const [activeTab, setActiveTab] = useState(() => activeTabPool[0].id);
 
   useEffect(() => {
+    if (activeTabPool.length > 0 && !activeTabPool.some((t) => t.id === activeTab)) {
+      setActiveTab(activeTabPool[0].id);
+    }
+  }, [activeTabPool, activeTab]);
+
+  useEffect(() => {
     if (typeof window !== 'undefined' && (window as any).__wms_pending_retur_target) {
       setActiveTab('retur');
     }

@@ -205,11 +205,54 @@ const NON_EMPLOYEE_SYSTEM_USERNAMES = new Set([
   'system',
   'chocolive',
   'chocostyling',
+  'chocofd',
   'cs1',
   'cs2',
+  'chococs',
   'chococs1',
   'chococs2',
 ]);
+
+const NON_STORE_RESOLVER_ROLES = new Set([
+  'superadmin',
+  'admin',
+  'manager',
+  'operator',
+  'customer service',
+  'cs',
+  'peminjaman',
+  'fulfillment',
+  'hr',
+  'hr & admin',
+  'qc/repair',
+  'perbaikan',
+  'tugas picking',
+  'picker',
+  'produk',
+  'inventory',
+  'stock opname',
+  'mutasi',
+  'scanner barcode',
+  'produksi',
+]);
+
+function isNonStoreChocoUsernameOrRole(u: string, role?: string | null): boolean {
+  if (
+    u === 'chocoadm' ||
+    u === 'chocostyling' ||
+    u === 'chocolive' ||
+    u === 'chocofd' ||
+    u === 'chococs' ||
+    u.startsWith('chococs')
+  ) {
+    return true;
+  }
+  const r = String(role || '').trim().toLowerCase();
+  if (r && (NON_STORE_RESOLVER_ROLES.has(r) || r.includes('customer service'))) {
+    return true;
+  }
+  return false;
+}
 
 function isStoreLikeSessionOrUser(
   sessionOrUser?: { nik?: string | null; username?: string | null; role?: string | null; store_code?: string | null; store_name?: string | null } | string | null
@@ -217,11 +260,13 @@ function isStoreLikeSessionOrUser(
   if (!sessionOrUser) return false;
   if (typeof sessionOrUser === 'string') {
     const clean = sessionOrUser.trim().toLowerCase();
-    return clean.startsWith('choco') && clean !== 'chocoadm';
+    if (isNonStoreChocoUsernameOrRole(clean)) return false;
+    return clean.startsWith('choco');
   }
   const u = (sessionOrUser.username || '').trim().toLowerCase();
   const role = (sessionOrUser.role || '').trim().toLowerCase();
-  if (u.startsWith('choco') && u !== 'chocoadm') return true;
+  if (isNonStoreChocoUsernameOrRole(u, role)) return false;
+  if (u.startsWith('choco')) return true;
   if (role === 'store' || role === 'outlet' || role === 'toko') return true;
   if ((sessionOrUser.store_code || '').trim() || (sessionOrUser.store_name || '').trim()) return true;
   return false;
