@@ -4,6 +4,25 @@
 
 ---
 
+## v2.56.0 — 3 Desember 2026
+**Modul**: Scan Serah Terima Kurir Universal & Modul Scan Packing + Bukti Banding Marketplace (`src/services/universalFulfilmentScanService.ts`, `src/utils/universalFulfilmentPrint.ts`, `src/components/packing/UniversalHandoverWorkspace.tsx`, `src/components/packing/UniversalPackingWorkspace.tsx`, `src/components/PackingView.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineHandoverScanModal.tsx`, `src/components/DashboardWorkToolsGrid.tsx`, `src/services/onlineFulfilmentService.ts`, `src/services/permissions.ts`, `src/App.tsx`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `tools/sql/universal_packing_and_handover.sql`)
+- **Scan Serah Terima Kurir Universal + Kamera HP (`UniversalHandoverWorkspace.tsx`, `OnlineHandoverScanModal.tsx`)**:
+  - Lookup lintas 8 channel otomatis tanpa batas per-tab (`lookupUniversalOrderByCode` mengecek **Shopee, TikTok/Tokopedia, Website, WooCommerce, IG Live, Manual Shipment, Alteration & Repair, dan Retur Barang** secara paralel dengan query tertarget `limit=5` + 0-egress prefetched match).
+  - Menambahkan tombol **`Kamera HP`** memakai komponen standar `CameraScanner` (persis modul Scanner) di modal maupun halaman penuh.
+  - Menyediakan tab **`Rekap Histori & Cetak SJ`** berisi tabel & kartu riwayat per paket (lengkap dengan **Jam Scan** presisi `HH:mm:ss`, Channel, Order, Resi, Penerima, Pcs, Petugas) maupun per dokumen SJ, cetak A4 Tanda Terima Kurir, dan ekspor CSV.
+  - Otomatis memindahkan pesanan marketplace terscan ke **`Menunggu Pickup/Drop`** (`ready_pickup` via `patchOnlineOrdersStatusDirect`) + stempel manifest pada Manual/Alter/Retur/IG Live + menautkan nomor SJ ke record Scan Packing terkait.
+- **Modul Baru Scan Packing Universal & Bukti Banding Marketplace (`UniversalPackingWorkspace.tsx`, `PackingView.tsx`)**:
+  - Menggantikan placeholder `PackingView` dengan stasiun packing produksi 2-tab (**`Scan Packing`** & **`Serah Terima Kurir`**):
+    1. Scan Resi / No. Pesanan / Label Paket (universal lintas 8 channel, dilengkapi proteksi deteksi packing ganda).
+    2. Scan barcode SKU produk -> komparasi real-time terhadap daftar item & qty pesanan (termasuk `produk_pengganti` Retur), deteksi `Salah Barang` (`wrong_sku`) / `Kelebihan Qty` (`over_qty`), log kronologis per detik (`HH:mm:ss`), timer durasi, petugas, meja packing, dan unggah foto bukti opsional ke Google Drive.
+    3. Otomatis memperbarui status pesanan marketplace `new`/`processing` yang lolos packing penuh ke `packed`.
+  - Menyediakan **`Rekap Packing & Bukti Banding`** (Tabel/Kartu + CSV) dengan modal detail berisi semua data untuk sengketa marketplace (**Cetak Berita Acara A4/PDF**, **Salin Teks Banding**, timestamp mulai/selesai/serah terima kurir, log scan per detik, foto Google Drive).
+- **Pintasan Alat Bantu Kerja Dashboard & Skema SQL (`DashboardWorkToolsGrid.tsx`, `tools/sql/universal_packing_and_handover.sql`)**:
+  - Menambahkan/memperbarui pintasan prioritas **`Scan Packing`** dan **`Scan Serah Terima Kurir`** di Dashboard -> Alat Bantu Kerja menuju modul terpadu `PackingView` dengan mode masing-masing.
+  - Menambahkan skrip DDL `tools/sql/universal_packing_and_handover.sql` untuk tabel `universal_handover_sessions` & `universal_packing_records` di Supabase B (dengan fallback otomatis aman ke `wms_system_docs` + tombol salin SQL khusus Superadmin).
+
+---
+
 ## v2.55.1 — 3 Desember 2026
 **Modul**: Cetak Label Barcode 1D — Anti-Terpotong Nama Produk Panjang & Ukuran (`src/utils/csvToolsUtils.ts`, `src/utils/thermalBarcodeEngine.ts`, `src/components/tools/SingleThermalLabel.tsx`, `.agents/skills/wms-barcode-label-printing/SKILL.md`)
 - **Perbaikan Nama Produk Panjang Terpotong di Mode Barcode 1D (`DOLORES PANTS GREY BLACK DENI...` -> Utuh `DOLORES PANTS GREY BLACK DENIM (XL)`)**:

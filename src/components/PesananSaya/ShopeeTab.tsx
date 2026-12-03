@@ -583,6 +583,26 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
     loadAll(false);
   }, []);
 
+  const loadAllRef = useRef(loadAll);
+  loadAllRef.current = loadAll;
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onMutated = (e: Event) => {
+      const marketplaces: string[] = (e as CustomEvent)?.detail?.marketplaces || [];
+      if (marketplaces.length > 0 && !marketplaces.includes('shopee')) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        loadAllRef.current(false);
+      }, 500);
+    };
+    window.addEventListener('wms_online_orders_mutated', onMutated);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('wms_online_orders_mutated', onMutated);
+    };
+  }, []);
+
   useEffect(() => {
     if (!isArchiveTab || storageMode !== 'table') return;
     const statusMap: Record<'selesai' | 'batal' | 'pengembalian', 'handed_over' | 'cancelled' | 'returned'> = {
@@ -3016,11 +3036,23 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
         />
       )}
 
-      {/* Modal Scan Serah Terima Kurir (Opsi A) */}
+      {/* Modal Scan Serah Terima Kurir (Universal) */}
       {showHandoverModal && (
         <OnlineHandoverScanModal
           allOrders={orders}
           saving={processingAction}
+          marketplaceLabel="Shopee"
+          session={session}
+          productCatalog={productCatalog}
+          onShowToast={onShowToast}
+          onUniversalCommitted={(saved) => {
+            setShowHandoverModal(false);
+            setSelectedIds(new Set());
+            loadAll(false);
+            if (saved.items.some((it) => it.source_type === 'shopee')) {
+              setActiveTab('menunggu_pickup');
+            }
+          }}
           onClose={() => !processingAction && setShowHandoverModal(false)}
           onConfirmHandover={handleConfirmHandoverScan}
         />

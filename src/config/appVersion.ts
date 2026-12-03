@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.55.1",
-  "versionCode": 751,
+  "version": "v2.56.0",
+  "versionCode": 760,
   "buildDate": "3 Desember 2026",
-  "buildHash": "wms-261203-v751-1513",
-  "releaseTitle": "WMS v2.55.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261203-v760-1542",
+  "releaseTitle": "WMS v2.56.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
     "Menghapus tombol + Chat Baru ganda di Live Chat",
@@ -30,6 +30,20 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.55.1",
+    "versionCode": 751,
+    "buildDate": "3 Desember 2026",
+    "buildHash": "wms-261203-v751-1513",
+    "releaseTitle": "WMS v2.55.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
+      "Menghapus tombol + Chat Baru ganda di Live Chat",
+      "Audit anti-tabrakan bottom bar mobile (< 1024px) lintas modul",
+      "Menyeragamkan semua tab modul ke MobileExpandingTabs dengan tipografi anti-overlap & transisi 60fps"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.55.0",
     "versionCode": 750,
@@ -120,19 +134,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "3 Desember 2026",
     "buildHash": "wms-261203-v730-0852",
     "releaseTitle": "WMS v2.53.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Audit tampilan & ukuran modal Pengaturan Email & Pusat Resolusi agar anti-terpotong",
-      "Tambah opsi Link Google Spreadsheet & tombol Export Data CSV di Retur Barang",
-      "Desain ulang tabel/kartu & toolbar Retur Barang seragam tema Pesanan Saya (12-kolom rowSpan, Sticky Header, Mobile Compact List, & Action Sheet)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.52.1",
-    "versionCode": 721,
-    "buildDate": "3 Desember 2026",
-    "buildHash": "wms-261203-v721-0738",
-    "releaseTitle": "WMS v2.52.1 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Audit tampilan & ukuran modal Pengaturan Email & Pusat Resolusi agar anti-terpotong",
       "Tambah opsi Link Google Spreadsheet & tombol Export Data CSV di Retur Barang",

@@ -452,44 +452,44 @@ export const DashboardWorkToolsGrid: React.FC<DashboardWorkToolsGridProps> = ({
       },
       {
         id: 'packing',
-        title: 'Stasiun Packing',
-        shortTitle: 'Packing',
-        subtitle: 'Scan verifikasi resi & barang keluar',
+        title: 'Scan Packing',
+        shortTitle: 'Scan Packing',
+        subtitle: 'Scan resi & produk + rekap bukti banding',
         category: 'inbound_outbound',
+        priority: true,
         icon: PackageOpen,
         iconTint: 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400',
-        keywords: 'packing stasiun resi verifikasi keluar paket',
+        keywords: 'packing scan resi produk validasi keluar paket banding marketplace',
         allowed: canOpenPacking,
-        onTrigger: () => onNavigate('packing'),
+        onTrigger: () => {
+          if (typeof window !== 'undefined') {
+            (window as any).__wms_pending_packing_mode = 'packing';
+            window.dispatchEvent(new CustomEvent('wms_open_packing_mode', { detail: { mode: 'packing' } }));
+          }
+          onNavigate('packing');
+        },
       },
       {
         id: 'scan_serah_terima_kurir',
         title: 'Scan Serah Terima Kurir',
         shortTitle: 'Serah Kurir',
-        subtitle: 'Scan resi paket & cetak Surat Jalan Kurir',
+        subtitle: 'Scan universal + kamera HP, rekap & cetak SJ',
         category: 'inbound_outbound',
         priority: true,
         icon: ScanBarcode,
         iconTint: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400',
-        keywords: 'scan serah terima kurir shopee resi surat jalan tanda terima handover',
+        keywords: 'scan serah terima kurir shopee tiktok website manual retur kamera hp surat jalan handover',
         allowed:
           !isStore &&
           (!session ||
-            userIsAdmin ||
-            hasPermission(session, 'tab_ops_pesanan_shopee') ||
-            canAccessPage(session, 'pesanan_saya')),
+            canOpenPacking ||
+            canOpenPesanan),
         onTrigger: () => {
           if (typeof window !== 'undefined') {
-            const target = {
-              tab: 'shopee',
-              subTab: 'shopee',
-              openHandoverScan: true,
-            };
-            (window as any).__wms_pending_pesanan_target = target;
-            window.dispatchEvent(new CustomEvent('wms_open_pesanan_target', { detail: target }));
-            window.dispatchEvent(new CustomEvent('wms_open_shopee_handover_scan'));
+            (window as any).__wms_pending_packing_mode = 'handover';
+            window.dispatchEvent(new CustomEvent('wms_open_packing_mode', { detail: { mode: 'handover' } }));
           }
-          onNavigate('pesanan_saya', 'shopee');
+          onNavigate('packing');
         },
       },
 

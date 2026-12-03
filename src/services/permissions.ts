@@ -708,7 +708,14 @@ export const canAccessPage = (session: UserSession | null, page: ActivePage): bo
     case 'produksi': return hasPermission(session, 'menu_ops_produksi') || hasPermission(session, 'tab_ops_loading_produksi');
     case 'loading_dock': return hasPermission(session, 'menu_ops_loading_dock') || hasPermission(session, 'tab_ops_loading_penerimaan') || hasPermission(session, 'tab_ops_loading_pengiriman') || hasPermission(session, 'tab_ops_loading_transfer_order') || hasPermission(session, 'tab_ops_pesanan_transfer_order') || hasPermission(session, 'menu_ops_picking');
     case 'penerimaan_barang': return hasPermission(session, 'tab_ops_loading_penerimaan');
-    case 'packing': return hasPermission(session, 'tab_ops_loading_pengiriman');
+    case 'packing':
+      return (
+        !isStoreAccountSession(session) &&
+        (hasPermission(session, 'tab_ops_loading_pengiriman') ||
+          hasPermission(session, 'menu_ops_loading_dock') ||
+          hasPermission(session, 'tab_ops_pesanan_shopee') ||
+          hasPermission(session, 'menu_ops_pesanan_saya'))
+      );
     case 'pengiriman': return hasPermission(session, 'tab_ops_loading_pengiriman');
     case 'agenda': return hasPermission(session, 'menu_ops_agenda') || hasPermission(session, 'tab_ops_agenda_kalendar') || hasPermission(session, 'tab_ops_agenda_task') || hasPermission(session, 'tab_ops_agenda_project') || canAccessAgendaTasks(session);
     case 'scanner': return hasPermission(session, 'tab_ops_mutasi_scanner');
@@ -853,7 +860,12 @@ export const canProduksi = (session: UserSession | null) =>
 export const canPenerimaanBarang = (session: UserSession | null) =>
   hasPermission(session, 'tab_ops_loading_penerimaan') || isSuperadmin(session);
 export const canPacking = (session: UserSession | null) =>
-  hasPermission(session, 'tab_ops_loading_pengiriman') || isSuperadmin(session);
+  !isStoreAccountSession(session) &&
+  (hasPermission(session, 'tab_ops_loading_pengiriman') ||
+    hasPermission(session, 'menu_ops_loading_dock') ||
+    hasPermission(session, 'tab_ops_pesanan_shopee') ||
+    hasPermission(session, 'menu_ops_pesanan_saya') ||
+    isSuperadmin(session));
 export const canPengiriman = (session: UserSession | null) =>
   hasPermission(session, 'tab_ops_loading_pengiriman') || isSuperadmin(session);
 export const canAccessAgendaTasks = (session: UserSession | null): boolean => {

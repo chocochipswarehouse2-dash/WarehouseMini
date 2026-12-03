@@ -441,7 +441,7 @@ export function getFulfilmentSupabaseConfig(): { url: string; key: string } {
   };
 }
 
-async function fulfilmentSupabaseFetch<T = unknown>(
+export async function fulfilmentSupabaseFetch<T = unknown>(
   table: string,
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   payload?: unknown,
@@ -488,7 +488,7 @@ async function fulfilmentSupabaseFetch<T = unknown>(
   }
 }
 
-async function fetchFulfilmentWatermark(
+export async function fetchFulfilmentWatermark(
   table: string,
   orderCol = 'updated_at',
   extraFilter = ''
@@ -569,7 +569,7 @@ const inflightJobsPromiseMap = new Map<string, Promise<OnlineImportJob[]>>();
 let tableModeKnown: 'table' | 'system_docs' | null = null;
 let setupTableModeKnown: 'table' | 'system_docs' | null = null;
 
-function isMissingTableError(err: unknown): boolean {
+export function isFulfilmentMissingTableError(err: unknown): boolean {
   const msg = String((err as any)?.message || err || '').toLowerCase();
   return (
     msg.includes('42p01') ||
@@ -579,8 +579,14 @@ function isMissingTableError(err: unknown): boolean {
     (msg.includes('(404)') &&
       (msg.includes('online_orders') ||
         msg.includes('online_import_jobs') ||
-        msg.includes('online_fulfilment_setup')))
+        msg.includes('online_fulfilment_setup') ||
+        msg.includes('universal_handover_sessions') ||
+        msg.includes('universal_packing_records')))
   );
+}
+
+function isMissingTableError(err: unknown): boolean {
+  return isFulfilmentMissingTableError(err);
 }
 
 export function invalidateOnlineFulfilmentCache(marketplace?: OnlineMarketplace): void {
@@ -5335,7 +5341,7 @@ export async function forceMoveOnlineOrdersStatus(
 }
 
 const TARGETED_ORDER_LOOKUP_COLS =
-  'id,marketplace,order_no,tracking_no,courier_raw,courier_name,courier_group,service_tier,marketplace_status,wms_status,order_created_at,paid_at,batch_id,daily_seq_date,daily_seq_no,buyer_username,recipient_name,recipient_phone,shipping_address,city,province,items,manual_edit_logs,updated_at';
+  'id,marketplace,order_no,tracking_no,courier_raw,courier_name,courier_group,service_tier,marketplace_status,wms_status,pending_reason,hold_reason,order_created_at,paid_at,batch_id,daily_seq_date,daily_seq_no,buyer_username,recipient_name,recipient_phone,shipping_address,city,province,items,manual_edit_logs,updated_at';
 
 export async function fetchOnlineOrdersByOrderNos(
   orderNos: string[],
@@ -5408,7 +5414,7 @@ export async function searchOnlineOrdersByTrackingOrOrderNo(
         'online_orders',
         'GET',
         null,
-        `select=${TARGETED_ORDER_LOOKUP_COLS}&or=(order_no.eq.${encodeURIComponent(clean)},tracking_no.eq.${encodeURIComponent(clean)})${mpFilter}&limit=5`
+        `select=${TARGETED_ORDER_LOOKUP_COLS}&or=(order_no.ilike.${encodeURIComponent(clean)},tracking_no.ilike.${encodeURIComponent(clean)})${mpFilter}&limit=5`
       );
       tableModeKnown = 'table';
       return Array.isArray(rows) ? rows : [];
@@ -5437,6 +5443,101 @@ export async function searchOnlineOrdersByTrackingOrOrderNo(
     }
   } catch {}
   return [];
+}
+
+export async function patchOnlineOrdersStatusDirect(
+  orderIds: string[],
+  wmsStatus: OnlineWmsStatus,
+  marketplaces: OnlineMarketplace[],
+  actor: string
+): Promise<void> {
+  const uniqueIds = Array.from(new Set(orderIds.map((id) => String(id || '').trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) return;
+
+  const uniqueMarketplaces = Array.from(
+    new Set((marketplaces || []).map((m) => String(m || 'shopee').trim()).filter(Boolean))
+  );
+  const nowIso = new Date().toISOString();
+  const idSet = new Set(uniqueIds);
+
+  if (tableModeKnown !== 'system_docs') {
+    try {
+      const chunkSize = 80;
+      for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+        const chunk = uniqueIds.slice(i, i + chunkSize);
+        const encoded = chunk.map((v) => `"${v.replace(/"/g, '')}"`).join(',');
+        await fulfilmentSupabaseFetch(
+          'online_orders',
+          'PATCH',
+          { wms_status: wmsStatus, updated_at: nowIso },
+          `id=in.(${encoded})`
+        );
+      }
+      tableModeKnown = 'table';
+
+      for (const mp of uniqueMarketplaces) {
+        const prevCache = ordersMemoryCacheMap.get(mp);
+        const idbSnap = prevCache ? null : await readIdbOrdersSnapshot(mp);
+        const existingOrders = prevCache?.orders || idbSnap?.orders;
+        if (existingOrders && existingOrders.length > 0) {
+          const patchedOrders = existingOrders.map((o) =>
+            idSet.has(o.id) ? { ...o, wms_status: wmsStatus, updated_at: nowIso } : o
+          );
+          await writeIdbOrdersSnapshot(
+            patchedOrders,
+            prevCache?.watermark ?? idbSnap?.watermark ?? '',
+            prevCache?.count ?? idbSnap?.count,
+            prevCache?.archiveCounts ?? idbSnap?.archiveCounts,
+            mp
+          );
+        }
+        ordersMemoryCacheMap.delete(mp);
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('wms_online_orders_mutated', {
+            detail: { marketplaces: uniqueMarketplaces, wmsStatus, orderIds: uniqueIds },
+          })
+        );
+      }
+      return;
+    } catch (err) {
+      if (!isMissingTableError(err)) throw err;
+      tableModeKnown = 'system_docs';
+    }
+  }
+
+  try {
+    const docs = await getSystemDocs(DOCS_SECTION_ORDERS, true);
+    if (docs.length > 0 && docs[0].content) {
+      const parsed = JSON.parse(docs[0].content);
+      if (Array.isArray(parsed)) {
+        const updatedAll = (parsed as OnlineOrder[]).map((o) =>
+          idSet.has(o.id) ? { ...o, wms_status: wmsStatus, updated_at: nowIso } : o
+        );
+        await saveSystemDoc({
+          section_id: DOCS_SECTION_ORDERS,
+          content: JSON.stringify(updatedAll),
+          updated_by: actor || 'Admin',
+          updated_at: nowIso,
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('[onlineFulfilmentService] patchOnlineOrdersStatusDirect system_docs fallback error:', err);
+  }
+
+  for (const mp of uniqueMarketplaces) {
+    ordersMemoryCacheMap.delete(mp);
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('wms_online_orders_mutated', {
+        detail: { marketplaces: uniqueMarketplaces, wmsStatus, orderIds: uniqueIds },
+      })
+    );
+  }
 }
 
 export async function enrichWebsiteOrdersWithAddresses(

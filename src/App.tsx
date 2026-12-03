@@ -5009,7 +5009,13 @@ export default function App() {
                             onShowToast={showToast}
                           />
                         )}
-                        {pageKey === 'packing' && <PackingView />}
+                        {pageKey === 'packing' && (
+                          <PackingView
+                            session={session}
+                            productCatalog={productDatabase}
+                            onShowToast={showToast}
+                          />
+                        )}
                         {pageKey === 'agenda' && (
                           <AgendaView
                             session={session}
@@ -5354,7 +5360,13 @@ export default function App() {
                       onShowToast={showToast}
                     />
                   )}
-                  {companionPage === 'packing' && <PackingView />}
+                  {companionPage === 'packing' && (
+                    <PackingView
+                      session={session}
+                      productCatalog={productDatabase}
+                      onShowToast={showToast}
+                    />
+                  )}
                   {companionPage === 'agenda' && (
                     <AgendaView session={session} onShowToast={showToast} initialTab={agendaInitialTab} />
                   )}
