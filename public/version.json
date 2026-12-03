@@ -1,9 +1,9 @@
 {
-  "version": "v2.54.0",
-  "versionCode": 740,
+  "version": "v2.54.1",
+  "versionCode": 741,
   "buildDate": "3 Desember 2026",
-  "buildHash": "wms-261203-v740-0250",
-  "releaseTitle": "WMS v2.54.0 — Export Tagihan JNE Finance (PDF & Excel) + Audit UI/UX Tab, Anti-Tabrakan Mobile & Animasi 60fps",
+  "buildHash": "wms-261203-v741-1154",
+  "releaseTitle": "WMS v2.54.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
     "Menghapus tombol + Chat Baru ganda di Live Chat",

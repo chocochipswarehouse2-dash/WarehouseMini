@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.54.0",
-  "versionCode": 740,
+  "version": "v2.54.1",
+  "versionCode": 741,
   "buildDate": "3 Desember 2026",
-  "buildHash": "wms-261203-v740-0250",
-  "releaseTitle": "WMS v2.54.0 — Export Tagihan JNE Finance (PDF & Excel) + Audit UI/UX Tab, Anti-Tabrakan Mobile & Animasi 60fps",
+  "buildHash": "wms-261203-v741-1154",
+  "releaseTitle": "WMS v2.54.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
     "Menghapus tombol + Chat Baru ganda di Live Chat",
@@ -30,6 +30,20 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.54.0",
+    "versionCode": 740,
+    "buildDate": "3 Desember 2026",
+    "buildHash": "wms-261203-v740-0250",
+    "releaseTitle": "WMS v2.54.0 — Export Tagihan JNE Finance (PDF & Excel) + Audit UI/UX Tab, Anti-Tabrakan Mobile & Animasi 60fps",
+    "releaseNotes": [
+      "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
+      "Menghapus tombol + Chat Baru ganda di Live Chat",
+      "Audit anti-tabrakan bottom bar mobile (< 1024px) lintas modul",
+      "Menyeragamkan semua tab modul ke MobileExpandingTabs dengan tipografi anti-overlap & transisi 60fps"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.53.0",
     "versionCode": 730,
@@ -115,17 +129,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.50.7 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Menambahkan opsi pilih cetak salah satu atau subset Surat Jalan (Cetak SJ Ini Saja / checklist pilihan SJ) di modal Picking Massal (DistribusiPickingModal) serta mengecualikan otomatis SJ Pengecekan bertipe Penerimaan (tujuan Warehouse/Gudang/Pusat) dari tombol Picking dan Cetak SJ A4 di Antrean Draft maupun Riwayat Pengecekan SJ."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.50.6",
-    "versionCode": 706,
-    "buildDate": "2 Desember 2026",
-    "buildHash": "wms-261202-v706-0339",
-    "releaseTitle": "WMS v2.50.6 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menolak otomatis pengajuan/edit/approval lembur duplikat atau beririsan jam di tanggal sama, lembur menabrak jam kerja shift (mis. 06:00-09:00 pada Shift 1 08:00-17:00), lembur di tanggal Cuti/Izin/Sakit aktif, durasi tidak wajar (>12 jam), serta cuti ganda/terbalik; menyinkronkan otomatis total_lembur = durasi × rate saat edit; memperluas detektor audit payroll; serta menanamkan skill permanen wms-hr-integrity-guardrails."
     ],
     "minSupportedVersion": "v2.0.0"
   }

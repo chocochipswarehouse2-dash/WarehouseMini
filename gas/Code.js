@@ -61,6 +61,9 @@ function doPost(e) {
     if (payload.action === 'sendEmail' || payload.type === 'sendEmail') {
       return handleSendEmail(payload);
     }
+    if (payload.action === 'checkGmailThreadingAuth') {
+      return handleCheckGmailThreadingAuth();
+    }
 
     // 4. Action router khusus WMS Produksi Sheet Sync
     if (payload.action === 'pushPenerimaanProduksi' || payload.action === 'update_master_recount_delta') {
@@ -706,6 +709,80 @@ function handleGDriveUpload(payload) {
 }
 
 /**
+ * Helper: Jalankan 1x dari Apps Script Editor untuk menyetujui izin GmailApp (threading balasan email).
+ */
+function authorizeGmailThreading() {
+  var threads = GmailApp.search('subject:"[RETUR BARANG]"', 0, 1);
+  Logger.log('GmailApp threading authorized OK. Sample matched threads: ' + threads.length);
+  return { authorized: true, matched: threads.length };
+}
+
+/**
+ * Diagnostic read-only: cek apakah GmailApp sudah memiliki izin OAuth pada deployment ini.
+ */
+function handleCheckGmailThreadingAuth() {
+  try {
+    GmailApp.search('in:sent', 0, 1);
+    return jsonResponse({ success: true, authorized: true });
+  } catch (err) {
+    return jsonResponse({ success: true, authorized: false, error: err.toString() });
+  }
+}
+
+function normalizeEmailSubjectForMatch_(subj) {
+  var s = String(subj || '').trim();
+  while (/^(re|fwd|fw)\s*:\s*/i.test(s)) {
+    s = s.replace(/^(re|fwd|fw)\s*:\s*/i, '').trim();
+  }
+  return s.replace(/\s+/g, ' ').toLowerCase();
+}
+
+function findExistingGmailThread_(replyThreadKey, replyBaseSubject) {
+  var cleanKey = String(replyThreadKey || '').replace(/"/g, '').trim();
+  if (cleanKey) {
+    var keyThreads = GmailApp.search('subject:"' + cleanKey + '"', 0, 10) || [];
+    var fallbackKeyThread = null;
+    for (var i = keyThreads.length - 1; i >= 0; i--) {
+      var th = keyThreads[i];
+      var thSubj = String(th.getFirstMessageSubject() || '');
+      if (thSubj.indexOf(cleanKey) === -1) continue;
+      if (!/^re\s*:/i.test(thSubj.trim())) {
+        return th;
+      }
+      if (!fallbackKeyThread) {
+        fallbackKeyThread = th;
+      }
+    }
+    if (fallbackKeyThread) {
+      return fallbackKeyThread;
+    }
+  }
+
+  var cleanBase = String(replyBaseSubject || '').replace(/"/g, '').trim();
+  if (cleanBase) {
+    var normalizedTarget = normalizeEmailSubjectForMatch_(cleanBase);
+    var baseThreads = GmailApp.search('subject:"' + cleanBase + '"', 0, 5) || [];
+    var fallbackBaseThread = null;
+    for (var j = baseThreads.length - 1; j >= 0; j--) {
+      var bth = baseThreads[j];
+      var bSubj = String(bth.getFirstMessageSubject() || '');
+      if (normalizeEmailSubjectForMatch_(bSubj) !== normalizedTarget) continue;
+      if (!/^re\s*:/i.test(bSubj.trim())) {
+        return bth;
+      }
+      if (!fallbackBaseThread) {
+        fallbackBaseThread = bth;
+      }
+    }
+    if (fallbackBaseThread) {
+      return fallbackBaseThread;
+    }
+  }
+
+  return null;
+}
+
+/**
  * Handle Pengiriman Email Notifikasi Resmi Chocochips (Pusat Resolusi & Manual Shipment)
  */
 function handleSendEmail(payload) {
@@ -828,6 +905,13 @@ function handleSendEmail(payload) {
       }
     }
 
+    var wantReply = payload.replyToThread === true || payload.replyToThread === 'true';
+    var replyThreadKey = String(payload.replyThreadKey || '').trim();
+    var replyBaseSubject = String(payload.replyBaseSubject || '').trim();
+    var fallbackReason = '';
+    var gmailAuthRequired = false;
+    var gmailError = '';
+
     var mailOpts = {
       to: to,
       subject: subject,
@@ -850,14 +934,98 @@ function handleSendEmail(payload) {
       mailOpts.attachments = attachmentBlobs;
     }
 
+    if (wantReply && (replyThreadKey || replyBaseSubject)) {
+      try {
+        var existingThread = findExistingGmailThread_(replyThreadKey, replyBaseSubject);
+        if (existingThread) {
+          var threadMsgs = existingThread.getMessages();
+          var targetMsg = threadMsgs[threadMsgs.length - 1];
+          var origRecipientsLower = (
+            String(targetMsg.getTo() || '') + ',' +
+            String(targetMsg.getCc() || '') + ',' +
+            String(targetMsg.getFrom() || '')
+          ).toLowerCase();
+
+          var replyCcSeen = {};
+          var replyCcList = [];
+          for (var ci = 0; ci < ccList.length; ci++) {
+            var ccEmail = ccList[ci];
+            var ccLow = ccEmail.toLowerCase();
+            if (!replyCcSeen[ccLow]) {
+              replyCcSeen[ccLow] = true;
+              replyCcList.push(ccEmail);
+            }
+          }
+          for (var ti = 0; ti < toList.length; ti++) {
+            var toEmail = toList[ti];
+            var toLow = toEmail.toLowerCase();
+            if (!replyCcSeen[toLow] && origRecipientsLower.indexOf(toLow) === -1) {
+              replyCcSeen[toLow] = true;
+              replyCcList.push(toEmail);
+            }
+          }
+
+          var replyOpts = {
+            htmlBody: htmlBody,
+            name: fromName
+          };
+          if (replyCcList.length > 0) {
+            replyOpts.cc = replyCcList.join(',');
+          }
+          if (bcc) {
+            replyOpts.bcc = bcc;
+          }
+          if (payload.replyTo) {
+            replyOpts.replyTo = payload.replyTo;
+          }
+          if (inlineImageCount > 0) {
+            replyOpts.inlineImages = inlineImages;
+          }
+          if (attachmentBlobs.length > 0) {
+            replyOpts.attachments = attachmentBlobs;
+          }
+
+          targetMsg.replyAll('Lihat detail pembaruan pada tampilan HTML email ini.', replyOpts);
+
+          return jsonResponse({
+            success: true,
+            repliedInThread: true,
+            threadId: existingThread.getId(),
+            attachmentCount: attachmentBlobs.length,
+            inlineImageCount: inlineImageCount,
+            message: 'Email balasan terkirim dalam utas yang sama ke ' + to + (replyCcList.length ? ' (CC: ' + replyCcList.join(',') + ')' : '')
+          });
+        } else {
+          fallbackReason = 'THREAD_NOT_FOUND';
+          if (replyBaseSubject) {
+            mailOpts.subject = replyBaseSubject;
+          }
+        }
+      } catch (gmailErr) {
+        gmailError = gmailErr.toString();
+        gmailAuthRequired = /permission|authoriz|scope|mail\.google\.com|izin/i.test(gmailError);
+        fallbackReason = gmailAuthRequired ? 'GMAIL_AUTH_REQUIRED' : 'GMAIL_REPLY_ERROR';
+        Logger.log('GmailApp replyAll fallback (' + fallbackReason + '): ' + gmailError);
+      }
+    }
+
     MailApp.sendEmail(mailOpts);
 
-    return jsonResponse({
+    var sendRes = {
       success: true,
+      repliedInThread: false,
+      gmailAuthRequired: gmailAuthRequired,
       attachmentCount: attachmentBlobs.length,
       inlineImageCount: inlineImageCount,
       message: 'Email berhasil terkirim ke ' + to + (cc ? ' (CC: ' + cc + ')' : '') + (attachmentBlobs.length ? ' dengan ' + attachmentBlobs.length + ' lampiran' : '')
-    });
+    };
+    if (fallbackReason) {
+      sendRes.fallbackReason = fallbackReason;
+    }
+    if (gmailError) {
+      sendRes.gmailError = gmailError;
+    }
+    return jsonResponse(sendRes);
   } catch (err) {
     Logger.log('handleSendEmail error: ' + err.toString());
     return jsonResponse({ success: false, error: err.toString() });

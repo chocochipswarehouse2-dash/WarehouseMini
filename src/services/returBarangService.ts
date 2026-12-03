@@ -922,7 +922,7 @@ export async function deleteReturOrder(
 export async function sendReturNotificationEmail(
   order: ReturBarangOrder,
   eventType: 'submit' | 'complete' | 'update' | 'resend' = 'submit'
-): Promise<{ sent: boolean; message: string }> {
+): Promise<{ sent: boolean; message: string; repliedInThread?: boolean; gmailAuthRequired?: boolean }> {
   try {
     const settings = await fetchPusatResolusiSettings();
     if (eventType === 'submit' && !settings.auto_email_on_submit) {
@@ -1196,6 +1196,9 @@ export async function sendReturNotificationEmail(
         subject,
         htmlBody,
         fromName: settings.from_name || 'Chocochips - Pusat Resolusi',
+        replyToThread: eventType !== 'submit',
+        replyThreadKey: isLegacyTicket ? '' : (order.no_retur || '').trim(),
+        replyBaseSubject: baseSubject,
       }),
     });
 
@@ -1206,7 +1209,18 @@ export async function sendReturNotificationEmail(
     if (json && json.success === false) {
       return { sent: false, message: json.error || 'Gagal mengirim email' };
     }
-    return { sent: true, message: `Email terkirim ke ${recipients.length} alamat tim` };
+    const repliedInThread = Boolean(json?.repliedInThread);
+    const gmailAuthRequired = Boolean(json?.gmailAuthRequired);
+    return {
+      sent: true,
+      repliedInThread,
+      gmailAuthRequired,
+      message: gmailAuthRequired
+        ? `Email terkirim ke ${recipients.length} alamat tim sebagai email terpisah (perlu otorisasi 1x GmailApp di Apps Script agar membalas dalam 1 utas)`
+        : repliedInThread
+        ? `Balasan terkirim dalam utas email yang sama ke ${recipients.length} alamat tim`
+        : `Email terkirim ke ${recipients.length} alamat tim`,
+    };
   } catch (err: any) {
     return { sent: false, message: err?.message || 'Gagal mengirim email notifikasi' };
   }

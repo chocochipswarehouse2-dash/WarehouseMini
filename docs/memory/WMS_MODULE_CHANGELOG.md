@@ -4,6 +4,16 @@
 
 ---
 
+## v2.54.1 — 3 Desember 2026
+**Modul**: Pusat Resolusi Retur Barang — Threading Balasan Email RFC 2822 (`gas/webhook.js`, `gas/Code.js`, `gas/appsscript.json`, `src/services/returBarangService.ts`, `src/components/PusatResolusi/ReturBarangTab.tsx`)
+- **Perbaikan Email Update/Selesai Retur Terpisah dari Utas (`handleSendEmail` & `sendReturNotificationEmail`)**:
+  - Sebelumnya `MailApp.sendEmail` hanya mengirim subjek `Re: ...` tanpa header RFC 2822 `In-Reply-To`/`References`, sehingga Gmail memisahkan email pembaruan/penyelesaian menjadi percakapan terpisah.
+  - Kini `handleSendEmail` di `gas/webhook.js` (Main Backend) dan `gas/Code.js` (Standalone Webhook) mendukung parameter `replyToThread`, `replyThreadKey` (kode unik `RTR-...`), dan `replyBaseSubject`: mencari utas asli via `GmailApp.search` (memprioritaskan utas awal non-`Re:`), lalu mengirim balasan langsung ke utas tersebut memakai `targetMsg.replyAll(...)` sambil menjaga seluruh daftar penerima `to` & `cc` tetap tercantum.
+  - Dilengkapi fallback otomatis yang aman ke `MailApp.sendEmail` bila utas belum ditemukan atau izin `GmailApp` (`https://mail.google.com/`) belum disetujui (mengembalikan flag `gmailAuthRequired` + helper top-level `authorizeGmailThreading()` & endpoint diagnosa `checkGmailThreadingAuth`), sehingga pengiriman email tidak pernah gagal.
+  - `sendReturNotificationEmail` & `ReturBarangTab.tsx` meneruskan metadata threading untuk event `update`/`complete`/`resend` dan menampilkan notifikasi status balasan utas yang jujur.
+
+---
+
 ## v2.54.0 — 3 Desember 2026
 **Modul**: Export Tagihan JNE Finance (PDF & Excel + Pilih Periode) + Audit UI/UX Keseragaman Tab, Anti-Tabrakan Bottom Bar, Tipografi Mobile & Animasi 60fps + Fix Tombol `+ Chat Baru` Ganda (`src/services/jneBillingExport.ts`, `src/components/JneRekapView.tsx`, `src/components/LiveChat/LiveChatWorkspace.tsx`, `src/components/common/MobileExpandingTabs.tsx`, `src/components/common/MobileLiquidBottomDock.tsx`, `src/index.css`, `src/components/inventory/RackCapacityMobileView.tsx`, `src/components/penerimaan/QcPengerjaanWorkspace.tsx`, `src/components/PesananSaya/DistribusiStoreTab.tsx`, `src/components/MutasiLogView.tsx`, `src/components/Pengiriman/PengirimanStoreTab.tsx`, `src/components/hr/RosterShiftView.tsx`, `src/components/PengirimanView.tsx`, `src/components/PenerimaanBarangView.tsx`, `src/components/PeminjamanView.tsx`, `src/components/PenerimaanProduksiView.tsx`, `src/components/AgendaView.tsx`, `src/components/PerbaikanView.tsx`, `.agents/skills/wms-responsive-desktop-mobile/SKILL.md`, `.agents/skills/wms-live-chat-guardrails/SKILL.md`, `.agents/skills/wms-jne-rekap-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
 - **Fitur Baru — Export Tagihan JNE Resmi untuk Finance (`src/services/jneBillingExport.ts` & `JneRekapView.tsx`, 0 Byte Extra Egress)**:

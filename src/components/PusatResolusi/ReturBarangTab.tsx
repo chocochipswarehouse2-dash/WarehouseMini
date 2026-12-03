@@ -849,7 +849,13 @@ export default function ReturBarangTab({
           sendReturNotificationEmail(payload, 'update')
             .then(emailRes => {
               if (emailRes.sent) {
-                onNotify(`✉️ Email pembaruan retur terkirim sebagai balasan (reply) ke tim (${emailRes.message})`, 'success');
+                if (emailRes.gmailAuthRequired) {
+                  onNotify(`⚠️ ${emailRes.message}`, 'warning');
+                } else if (emailRes.repliedInThread) {
+                  onNotify(`✉️ Email pembaruan retur terkirim sebagai balasan pada utas email yang sama (${emailRes.message})`, 'success');
+                } else {
+                  onNotify(`✉️ Email pembaruan retur terkirim ke tim (${emailRes.message})`, 'success');
+                }
               }
             })
             .catch(err => {
@@ -1589,7 +1595,13 @@ _Pusat Resolusi WMS Chocochips_`;
         sendReturNotificationEmail(updated, 'complete')
           .then(emailRes => {
             if (emailRes.sent) {
-              onNotify('✉️ Email penyelesaian retur terkirim ke tim', 'info');
+              if (emailRes.gmailAuthRequired) {
+                onNotify(`⚠️ ${emailRes.message}`, 'warning');
+              } else if (emailRes.repliedInThread) {
+                onNotify('✉️ Email penyelesaian retur terkirim sebagai balasan pada utas email yang sama', 'info');
+              } else {
+                onNotify('✉️ Email penyelesaian retur terkirim ke tim', 'info');
+              }
             } else {
               console.warn('Status email penyelesaian retur:', emailRes.message);
               onNotify(`⚠️ Status email penyelesaian: ${emailRes.message}`, 'warning');
@@ -3498,7 +3510,13 @@ _Pusat Resolusi WMS Chocochips_`;
                   try {
                     const res = await sendReturNotificationEmail(detailModalOrder, 'resend');
                     if (res.sent) {
-                      onNotify(`✉️ Email notifikasi retur #${detailModalOrder.no_pesanan_asal} berhasil dikirim ulang!`, 'success');
+                      if (res.gmailAuthRequired) {
+                        onNotify(`⚠️ ${res.message}`, 'warning');
+                      } else if (res.repliedInThread) {
+                        onNotify(`✉️ Email notifikasi retur #${detailModalOrder.no_pesanan_asal} terkirim sebagai balasan pada utas yang sama!`, 'success');
+                      } else {
+                        onNotify(`✉️ Email notifikasi retur #${detailModalOrder.no_pesanan_asal} berhasil dikirim ulang!`, 'success');
+                      }
                     } else {
                       onNotify(`⚠️ Status kirim email: ${res.message}`, 'warning');
                     }
