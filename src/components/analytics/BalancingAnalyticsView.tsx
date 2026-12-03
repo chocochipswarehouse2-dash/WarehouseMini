@@ -19,11 +19,14 @@ import {
   Table2,
   CheckCircle2,
   Eye,
+  EyeOff,
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
   RotateCcw,
   CalendarClock,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { UserSession } from '../../types';
 import { getUserPersonName } from '../../utils/userResolver';
@@ -156,6 +159,24 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
   const [viewMode, setViewMode] = useState<'table' | 'card'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 640 ? 'card' : 'table'
   );
+  const [hideSummary, setHideSummary] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('wms_balancing_hide_summary_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleHideSummary = () => {
+    setHideSummary((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('wms_balancing_hide_summary_v1', next ? '1' : '0');
+      } catch {
+        // ignore storage error
+      }
+      return next;
+    });
+  };
 
   // Supabase C data state
   const [loadingCore, setLoadingCore] = useState(true);
@@ -595,6 +616,19 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
             </button>
           </div>
 
+          {core && (
+            <button
+              type="button"
+              onClick={toggleHideSummary}
+              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold flex items-center gap-1.5 cursor-pointer"
+              title={hideSummary ? 'Tampilkan kartu status & ringkasan KPI' : 'Sembunyikan kartu status & ringkasan KPI agar tabel lebih luas'}
+            >
+              {hideSummary ? <Eye className="w-3.5 h-3.5 text-indigo-600" /> : <EyeOff className="w-3.5 h-3.5 text-slate-500" />}
+              <span className="hidden sm:inline">{hideSummary ? 'Tampilkan Ringkasan' : 'Sembunyikan Ringkasan'}</span>
+              {hideSummary ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => loadAllCore(true)}
@@ -635,7 +669,26 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
         </div>
       ) : (
         <>
-          {/* Data Freshness Strip */}
+          {hideSummary ? (
+            <div className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/90 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-slate-300">
+                <span>Ref: <b className="text-slate-900 dark:text-white">{formatIsoDateShort(freshnessInfo.outMax)}</b></span>
+                <span>Mutasi: <b className="font-mono text-indigo-600 dark:text-indigo-400">{formatNum(summary?.interstore_qty)} pcs</b></span>
+                <span>Replenish: <b className="font-mono text-emerald-600 dark:text-emerald-400">{formatNum(summary?.replenish_mp_qty)} pcs</b></span>
+                <span>Tarik Online: <b className="font-mono text-amber-600 dark:text-amber-400">{formatNum(summary?.pull_qty)} pcs</b></span>
+              </div>
+              <button
+                type="button"
+                onClick={toggleHideSummary}
+                className="font-extrabold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+              >
+                <span>Tampilkan Ringkasan</span>
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {/* Data Freshness Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
             <div className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 flex items-center gap-2.5">
               <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -741,11 +794,13 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
               <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
                 {formatNum(core.metadata.total_sales_2026?.qty)} pcs
               </div>
-              <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
-                {formatIdr(core.metadata.total_sales_2026?.amount)}
+                <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                  {formatIdr(core.metadata.total_sales_2026?.amount)}
+                </div>
               </div>
             </div>
-          </div>
+            </div>
+          )}
 
           {/* 8 Sub-Tabs */}
           <MobileExpandingTabs<BalancingSubTab>

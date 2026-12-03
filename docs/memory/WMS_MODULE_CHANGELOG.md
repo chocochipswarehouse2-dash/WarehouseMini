@@ -4,6 +4,13 @@
 
 ---
 
+## v2.58.1 — 3 Desember 2026
+**Modul**: Analisa & Balancing Stock — Hide / Unhide Ringkasan (`src/components/analytics/BalancingAnalyticsView.tsx`)
+- **Toggle Sembunyikan / Tampilkan Ringkasan Persisten (`wms_balancing_hide_summary_v1`)**:
+  - Menambahkan tombol **`Sembunyikan Ringkasan`** / **`Tampilkan Ringkasan`** di toolbar atas untuk melipat 4 kartu Data Freshness + 4 kartu KPI menjadi 1 baris ringkas agar ruang kerja tabel/kartu jauh lebih lega saat bekerja. State tersimpan otomatis di `localStorage`.
+
+---
+
 ## v2.58.0 — 3 Desember 2026
 **Modul**: Upgrade Anti-Duplikat Merge, Auto-Deteksi Outlet Baru, Data Freshness & Filter/Sort Penuh Analisa Balancing (`src/utils/balancingAnalyticsEngine.ts`, `src/services/balancingAnalyticsService.ts`, `src/components/analytics/BalancingAnalyticsView.tsx`, `src/components/analytics/BalancingUploadModal.tsx`, `tools/seed_analytics_supabase_c.cjs`)
 - **Perbaikan Kritis Anti-Duplikat & Merge Berbasis Tanggal (`mergeOutboundPacks`, `mergeTransferPacks`, `parseInventoryCsvs`, `limit=500`)**:
