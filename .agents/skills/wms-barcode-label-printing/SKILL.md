@@ -13,21 +13,23 @@ Skill ini mengunci standar cetak stiker barcode & QR produk agar seluruh modul (
 
 | File | Peran |
 | :--- | :--- |
+| `src/utils/thermalBarcodeEngine.ts` | **Single Thermal Print Engine** (port CHOCOCHIPS Tools): `ThermalBarcodeConfig` global (`CHO_BARCODE_CONFIG_50x20_GLOBAL`), sinkron event `wms_thermal_barcode_config_updated`, `buildThermalPrintHtml`, & `executeDirectInPageThermalPrint` offline 100% via npm `jsbarcode` + `qrcode` pada iframe `#thermal-print-iframe`. |
+| `src/components/tools/SingleThermalLabel.tsx` | Komponen pratinjau stiker 1-to-1 (Barcode 1D & QR 2D) dengan zoom, rotasi, & kalibrasi geser `offsetX`/`offsetY`. |
+| `src/components/tools/ThermalLabelSettingsPanel.tsx` | Panel konfigurasi global terpadu (1-Line/2-Line Twin + Gap, Barcode/QR, Orientasi, Rotasi, Geser Posisi X/Y mm, 5 Font Family, ukuran/B/I/AA per field, Format Harga, & Tag Kustom `SALE`/`NEW323`). |
 | `src/utils/csvToolsUtils.ts` | Parser Excel Distribusi (`parseDistSheetData`, `findBestDistSheet`), sanitasi ukuran (`sanitizeLabelVariant`), pembersih Title Case butik (`formatRetailProductName`), & pemecah label QR/Barcode (`parseLabelNameAndVariant`). |
-| `src/components/tools/BatchBarcodePrintModal.tsx` | Modal pratinjau + cetak batch stiker `50×20mm` (1-Line) / `104×20mm` (Twin 2-Line) + stiker hitam `★ PEMBATAS OUTLET ★`. |
+| `src/components/tools/BatchBarcodePrintModal.tsx` | Modal pratinjau + cetak batch stiker `50×20mm` / `104×20mm` + pembatas `★ PEMBATAS OUTLET ★` memakai `thermalBarcodeEngine.ts`, `SingleThermalLabel`, & `ThermalLabelSettingsPanel`. |
 | `src/components/tools/CsvDistribusiView.tsx` | Pembagi Excel pembagian stok -> CSV DealPOS + pengayaan Master Produk (`masterLookup`) ke `BatchBarcodePrintModal`. |
-| `src/components/tools/CsvBarcodeView.tsx` | Cetak barcode dari katalog live Supabase (`master_produk`) / CSV DealPOS. |
+| `src/components/tools/CsvBarcodeView.tsx` | Cetak barcode dari katalog live Supabase (`master_produk`) / CSV DealPOS via `BatchBarcodePrintModal`. |
 | `src/components/katalog/KatalogBarcodeModal.tsx` | Modal cetak cepat stiker produk 1 SKU / batch dari Katalog Produk. |
-| `src/components/CetakBarcodeProdukView.tsx` | Halaman khusus cetak stiker `50×20mm` lengkap dengan pengatur orientasi & rotasi roll. |
+| `src/components/CetakBarcodeProdukView.tsx` | Halaman Cetak Label Barcode & QR Thermal (port Tools `BarcodePrinterView` ke data live `productCatalog` + Master Produk + `thermalBarcodeEngine.ts`). |
 
 ---
 
 ## 2. Invarian CSS Paged Media & Centering (Anti-Terpotong & Anti-Pinggir)
 
-1. **Sintaks `@page` WAJIB Valid CSS Paged Media Level 3**:
-   - **DILARANG** menggabungkan ukuran panjang eksplisit dengan keyword orientasi:
-     - ❌ Salah: `@page { size: 50mm 20mm landscape; }` (ditolak Chrome/Blink sehingga Chrome memakai ukuran default driver printer dan memicu garis putih di kanan pembatas).
-     - ✅ Benar: **`@page { size: 50mm 20mm; margin: 0mm !important; }`** (orientasi sudah ditentukan oleh urutan lebar × tinggi).
+1. **Sintaks `@page` WAJIB Patuh Driver Thermal & CSS Paged Media Level 3**:
+   - **DILARANG** menggabungkan ukuran panjang eksplisit dengan keyword orientasi (`size: 50mm 20mm landscape;` ditolak Chrome/Blink!).
+   - Pada engine utama (`thermalBarcodeEngine.ts`), gunakan **`@page { margin: 0; }`** (biarkan driver printer thermal Windows memegang ukuran kertas aktual seperti Tools `barcode_printer_raw.html` / `index_raw_jsx.html`) atau bila menyertakan dimensi fisik di modal khusus (`KatalogBarcodeModal` / `CetakLokasiRakTab`), tuliskan **`@page { size: 50mm 20mm; margin: 0mm !important; }`** tanpa keyword `landscape`/`portrait`.
 2. **Centering Elastis di Lebar Kertas Driver (`width: 100%`)**:
    - Kontainer `html, body` dan pembungkus halaman (`.print-row-page` / `.thermal-page-wrapper`) WAJIB memakai `width: 100%` + `display: flex; align-items: center; justify-content: center; margin: 0 auto` agar isi label & stiker hitam pembatas outlet (`100%` pada mode 1-line) tidak terdorong ke pinggir kiri bila kertas roll sedikit lebih lebar (mis. `53–55mm`).
    - Pada mode 2-line Twin (`104×20mm`), tiap `.sticker-cell` tetap berukuran eksplisit `${cellWidthMm}mm` dengan `gap: ${twoLineGapMm}mm` dan `flex-shrink: 0`.
@@ -70,7 +72,8 @@ Skill ini mengunci standar cetak stiker barcode & QR produk agar seluruh modul (
 
 ## 5. Checklist Regresi Sebelum Rilis Perubahan Barcode
 
-- [ ] `@page` di `BatchBarcodePrintModal.tsx`, `KatalogBarcodeModal.tsx`, dan `CetakBarcodeProdukView.tsx` tidak memakai kombinasi `<length> <length> landscape/portrait`.
+- [ ] Semua cetak Barcode & QR (`CetakBarcodeProdukView`, `CsvBarcodeView`, `CsvDistribusiView` / `BatchBarcodePrintModal`) memakai `thermalBarcodeEngine.ts` + pengaturan global tersinkron (`CHO_BARCODE_CONFIG_50x20_GLOBAL`), bukan script CDN.
+- [ ] `@page` menggunakan `@page { margin: 0; }` (`thermalBarcodeEngine.ts`) atau dimensi valid tanpa kombinasi `<length> <length> landscape/portrait`.
 - [ ] `parseDistSheetData` pada file Excel tanpa kolom Variant (hanya kolom Nama Produk berisi `(S)` diikuti kolom toko berisi angka qty) menghasilkan `variant === ''` dan qty alokasi tetap akurat.
 - [ ] Nama ALL-CAPS seperti `MIREI TOP BLUE (S)` dirender rapi `Mirei Top Blue (S)` (Title Case, tanpa angka qty `(3)`).
 - [ ] Pembatas Outlet hitam penuh edge-to-edge tanpa strip putih kanan dan barcode 1D rata tengah simetris di Chrome Print Preview.

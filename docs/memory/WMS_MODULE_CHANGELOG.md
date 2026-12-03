@@ -4,6 +4,17 @@
 
 ---
 
+## v2.55.0 — 3 Desember 2026
+**Modul**: Cetak Label Barcode & QR Thermal Terpadu — Port Engine CHOCOCHIPS Tools (`src/utils/thermalBarcodeEngine.ts`, `src/components/tools/SingleThermalLabel.tsx`, `src/components/tools/ThermalLabelSettingsPanel.tsx`, `src/components/CetakBarcodeProdukView.tsx`, `src/components/tools/BatchBarcodePrintModal.tsx`, `.agents/skills/wms-barcode-label-printing/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Port & Unifikasi Engine Cetak Barcode/QR dari Project `D:\Antigravity\Tools` (`thermalBarcodeEngine.ts`)**:
+  - Memindahkan mesin cetak langsung terisolasi (`#thermal-print-iframe` dengan `@page { margin: 0; }`, centering elastis `width: 100%`, pembatas outlet hitam penuh tanpa celah putih, serta dukungan offline 100% npm `jsbarcode` + `qrcode`) ke helper bersama `executeDirectInPageThermalPrint` & `buildThermalPrintHtml` agar stabil identik seperti project Tools.
+  - Seluruh modul (**Cetak Label Barcode**, **CSV Barcode**, dan **CSV Distribusi**) kini berbagi konfigurasi global tersinkron real-time (`CHO_BARCODE_CONFIG_50x20_GLOBAL` + event `wms_thermal_barcode_config_updated`), pratinjau 1-to-1 (`SingleThermalLabel.tsx`), dan panel pengaturan lengkap (`ThermalLabelSettingsPanel.tsx`: Roll 1-Line/2-Line Twin + jarak tengah mm, Barcode 1D/QR 2D, Orientasi & Rotasi `0°/90°/180°/270°`, **Kalibrasi Geser Posisi `X`/`Y` mm**, 5 pilihan Font Family, slider ukuran/Bold/Italic/UPPERCASE per elemen, Format Harga, serta Tag Kustom `SALE`/`NEW323`).
+- **Pembaruan Total `CetakBarcodeProdukView.tsx` & `BatchBarcodePrintModal.tsx`**:
+  - `CetakBarcodeProdukView.tsx` mengadopsi tata letak 2-kolom Tools (Pencarian Produk & Varian Instan per model dari live `productCatalog` + `+ Tambah Semua Varian` + Input Manual + Import Excel/CSV pemetaan 5 kolom ber-lookup Master Produk + Tabel Antrean persisten di kiri, dan Pratinjau Nyata `1x`/`1.5x`/`2x` sticky di kanan).
+  - `BatchBarcodePrintModal.tsx` (untuk `CsvBarcodeView` & `CsvDistribusiView`) memakai `SingleThermalLabel`, `ThermalLabelSettingsPanel`, dan `executeDirectInPageThermalPrint` sambil tetap mewarisi pembersihan Title Case & anti-qty-leak `v2.54.4`.
+
+---
+
 ## v2.54.4 — 3 Desember 2026
 **Modul**: Cetak Stiker Barcode & QR Thermal (`src/utils/csvToolsUtils.ts`, `src/components/tools/CsvDistribusiView.tsx`, `src/components/tools/BatchBarcodePrintModal.tsx`, `src/components/katalog/KatalogBarcodeModal.tsx`, `src/components/CetakBarcodeProdukView.tsx`, `.agents/skills/wms-barcode-label-printing/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
 - **Perbaikan Qty Nyasar `(3)` di Nama Produk & Format Title Case Rapi (`csvToolsUtils.ts`, `CsvDistribusiView.tsx`)**:

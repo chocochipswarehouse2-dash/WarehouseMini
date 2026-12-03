@@ -1,35 +1,61 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { NumberInput } from './common/NumberInput';
-import QRCode from 'qrcode';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
 import {
-  Printer,
-  Plus,
-  Trash2,
-  Search,
-  Upload,
-  Layers,
-  Sparkles,
-  QrCode,
+  Check,
+  Eye,
   FileSpreadsheet,
+  ListChecks,
+  Minus,
+  Plus,
+  Printer,
+  Search,
+  Settings,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { ProductItem, UserSession } from '../types';
 import {
-  ProductBarcodeItem,
-  BarcodeCustomizerSettings,
-  DEFAULT_BARCODE_SETTINGS,
-  formatProductPriceWithTag,
-  getProductMasterPrice,
-  parseBarcodeProductInfo,
-  isRealSize,
-} from './CetakBarcode/types';
+  formatLabelPriceDisplay,
+  formatRetailProductName,
+  sanitizeLabelVariant,
+} from '../utils/csvToolsUtils';
 import { extractSizeFromSku } from '../utils/sortUtils';
-import { TabInputManual } from './CetakBarcode/TabInputManual';
-import { TabKatalogMultiSelect } from './CetakBarcode/TabKatalogMultiSelect';
-import { TabImportCsv } from './CetakBarcode/TabImportCsv';
-import { LabelCustomizerPreview } from './CetakBarcode/LabelCustomizerPreview';
+import {
+  DEFAULT_THERMAL_BARCODE_CONFIG,
+  THERMAL_CONFIG_UPDATED_EVENT,
+  ThermalBarcodeConfig,
+  ThermalPrintItem,
+  executeDirectInPageThermalPrint,
+  loadThermalBarcodeConfig,
+  saveThermalBarcodeConfig,
+} from '../utils/thermalBarcodeEngine';
+import { SingleThermalLabel } from './tools/SingleThermalLabel';
+import { ThermalLabelSettingsPanel } from './tools/ThermalLabelSettingsPanel';
 
-const SETTINGS_KEY = 'wms_barcode_print_settings_v3';
-const QUEUE_STORAGE_KEY = 'wms_barcode_print_queue_v3';
+interface BarcodeQueueItem {
+  id: string;
+  name: string;
+  size: string;
+  sku: string;
+  price: string;
+  qty: number;
+}
+
+interface CatalogVariantEntry {
+  sku: string;
+  name: string;
+  variant: string;
+  category: string;
+  price: string;
+}
+
+interface CatalogProductGroup {
+  productName: string;
+  category: string;
+  variants: CatalogVariantEntry[];
+}
+
+const QUEUE_STORAGE_KEY = 'CHO_BARCODE_QUEUE_SESSION';
 
 interface CetakBarcodeProdukViewProps {
   session?: UserSession | null;
@@ -38,45 +64,55 @@ interface CetakBarcodeProdukViewProps {
   embedded?: boolean;
 }
 
+function resolveCatalogItemPrice(p: ProductItem): number {
+  const direct = Number(p.price) || 0;
+  if (direct > 0) return direct;
+  const ch = (p as any).dealpos_channels;
+  if (ch && typeof ch === 'object') {
+    const tp = Number(ch.TP || ch.tp || 0);
+    if (tp > 0) return tp;
+  }
+  return 0;
+}
+
 export const CetakBarcodeProdukView: React.FC<CetakBarcodeProdukViewProps> = ({
-  session,
   productCatalog = [],
   onShowToast,
   embedded = false,
 }) => {
-  // Navigation Tabs: 'catalog_multi' | 'manual' | 'import'
-  const [activeTab, setActiveTab] = useState<'catalog_multi' | 'manual' | 'import'>('catalog_multi');
+  const [config, setConfig] = useState<ThermalBarcodeConfig>(() => loadThermalBarcodeConfig());
 
-  // Customizer Settings
-  const [settings, setSettings] = useState<BarcodeCustomizerSettings>(() => {
-    try {
-      const saved = localStorage.getItem(SETTINGS_KEY);
-      if (saved) return { ...DEFAULT_BARCODE_SETTINGS, ...JSON.parse(saved) };
-    } catch (e) {
-      console.error('Failed to load barcode print settings:', e);
-    }
-    return DEFAULT_BARCODE_SETTINGS;
-  });
+  const handleSetConfig = (next: ThermalBarcodeConfig) => {
+    const clean = saveThermalBarcodeConfig(next, true);
+    setConfig(clean);
+  };
 
-  const updateSettings = useCallback((patch: Partial<BarcodeCustomizerSettings>) => {
-    setSettings((prev) => {
-      const next = { ...prev, ...patch };
-      try {
-        localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
-      } catch (e) {
-        console.error('Failed to save barcode print settings:', e);
+  useEffect(() => {
+    const syncListener = (e: Event) => {
+      const detail = (e as CustomEvent<ThermalBarcodeConfig>)?.detail;
+      if (detail) {
+        setConfig(detail);
+      } else {
+        setConfig(loadThermalBarcodeConfig());
       }
-      return next;
-    });
+    };
+    window.addEventListener(THERMAL_CONFIG_UPDATED_EVENT, syncListener);
+    return () => window.removeEventListener(THERMAL_CONFIG_UPDATED_EVENT, syncListener);
   }, []);
 
-  // Print Queue
-  const [queue, setQueue] = useState<ProductBarcodeItem[]>(() => {
+  const [queue, setQueue] = useState<BarcodeQueueItem[]>(() => {
     try {
       const saved = localStorage.getItem(QUEUE_STORAGE_KEY);
-      if (saved) return JSON.parse(saved);
-    } catch (e) {
-      console.error('Failed to load queue:', e);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter(
+            (it) => it && it.sku !== 'SWY-TOP-01-S' && it.sku !== 'CLR-DRS-08-AS'
+          );
+        }
+      }
+    } catch {
+      // ignore corrupted queue
     }
     return [];
   });
@@ -84,980 +120,953 @@ export const CetakBarcodeProdukView: React.FC<CetakBarcodeProdukViewProps> = ({
   useEffect(() => {
     try {
       localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(queue));
-    } catch (e) {
-      console.error('Failed to save queue:', e);
+    } catch {
+      // ignore quota error
     }
   }, [queue]);
 
-  // Form State for Manual Input Tab
-  const [formSku, setFormSku] = useState('');
-  const [formNama, setFormNama] = useState('');
-  const [formSize, setFormSize] = useState('');
-  const [formPrice, setFormPrice] = useState('');
-  const [formLokasi, setFormLokasi] = useState('');
-  const [formCopies, setFormCopies] = useState<number>(1);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchCategoryFilter, setSearchCategoryFilter] = useState('ALL');
+  const [manualForm, setManualForm] = useState({ name: '', size: '', sku: '', price: '', qty: '1' });
+  const [showManualForm, setShowManualForm] = useState(false);
 
-  // Queue Filter & Preview
-  const [queueSearchQuery, setQueueSearchQuery] = useState('');
-  const [previewIndex, setPreviewIndex] = useState<number>(0);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importRawRows, setImportRawRows] = useState<any[][]>([]);
+  const [importHeaders, setImportHeaders] = useState<string[]>([]);
+  const [columnMap, setColumnMap] = useState({ name: '', size: '', sku: '', price: '', qty: '' });
+  const [importFileName, setImportFileName] = useState('');
+
+  const [previewZoom, setPreviewZoom] = useState<number>(1.5);
+  const [activeTab, setActiveTab] = useState<'queue' | 'settings'>('queue');
   const [isPrinting, setIsPrinting] = useState(false);
-  const [qrCache, setQrCache] = useState<Record<string, string>>({});
 
-  // Catalog Map lookup by SKU lowercase
-  const catalogMap = useMemo(() => {
-    const map = new Map<string, ProductItem>();
-    productCatalog.forEach((p) => {
-      const k = String(p.k || (p as any).sku || '').toLowerCase().trim();
-      if (k) map.set(k, p);
-    });
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const notify = (msg: string, type: 'success' | 'error' | 'info' | 'warning' = 'success') => {
+    onShowToast?.(msg, type);
+  };
+
+  const catalogBySkuMap = useMemo(() => {
+    const map = new Map<string, CatalogVariantEntry>();
+    for (const p of productCatalog) {
+      const sku = String((p as any).sku || p.k || '').trim();
+      if (!sku) continue;
+      const rawName = String(p.p || p.n || sku).trim();
+      const rawSize = String(p.s || extractSizeFromSku(sku) || '').trim();
+      const priceVal = resolveCatalogItemPrice(p);
+      map.set(sku.toUpperCase(), {
+        sku,
+        name: formatRetailProductName(rawName),
+        variant: sanitizeLabelVariant(rawSize) || rawSize || '-',
+        category: String(p.category || p.c || 'Pakaian').trim(),
+        price: priceVal > 0 ? String(priceVal) : '0',
+      });
+    }
     return map;
   }, [productCatalog]);
 
-  // Generate QR Data URLs
-  const generateQrDataUrl = useCallback(async (text: string): Promise<string> => {
-    try {
-      return await QRCode.toDataURL(String(text || ' '), {
-        errorCorrectionLevel: 'M',
-        margin: 0,
-        scale: 4,
-        color: { dark: '#000000', light: '#ffffff' },
-      });
-    } catch (err) {
-      console.error('Error generating QR:', err);
-      return '';
-    }
-  }, []);
-
-  // Sync QR Cache for queue items (safe effect without recursive re-triggers)
-  useEffect(() => {
-    const unCached = queue.filter((i) => i && i.sku && !qrCache[String(i.sku)]);
-    if (unCached.length === 0) return;
-
-    let isMounted = true;
-    (async () => {
-      const newEntries: Record<string, string> = {};
-      for (const item of unCached) {
-        const skuStr = String(item.sku || '');
-        if (skuStr && !newEntries[skuStr] && !qrCache[skuStr]) {
-          const url = await generateQrDataUrl(skuStr);
-          newEntries[skuStr] = url || 'FAILED';
-        }
-      }
-      if (isMounted && Object.keys(newEntries).length > 0) {
-        setQrCache((prev) => ({ ...prev, ...newEntries }));
-      }
-    })();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [queue, generateQrDataUrl]);
-
-  // Queue stats
-  const selectedItems = useMemo(() => queue.filter((i) => i.selected !== false), [queue]);
-  const totalSelectedCopies = useMemo(
-    () => selectedItems.reduce((acc, i) => acc + (i.copies || 1), 0),
-    [selectedItems]
-  );
-  const totalAllCopies = useMemo(() => queue.reduce((acc, i) => acc + (i.copies || 1), 0), [queue]);
-
-  const filteredQueue = useMemo(() => {
-    if (!queueSearchQuery.trim()) return queue;
-    const q = queueSearchQuery.toLowerCase().trim();
-    return queue.filter(
-      (item) =>
-        String(item.sku || '').toLowerCase().includes(q) ||
-        String(item.nama || '').toLowerCase().includes(q) ||
-        String(item.size || '').toLowerCase().includes(q) ||
-        (item.lokasi && String(item.lokasi).toLowerCase().includes(q))
-    );
-  }, [queue, queueSearchQuery]);
-
-  // Preview current item
-  const currentPreviewItem = selectedItems[previewIndex] || selectedItems[0] || queue[0] || null;
-
-  // Add Single Item to Queue
-  const handleAddToQueue = (newItem: Omit<ProductBarcodeItem, 'id' | 'selected'>) => {
-    const skuClean = String(newItem.sku || '').trim();
-    if (!skuClean) return;
-    setQueue((prev) => {
-      const existingIdx = prev.findIndex(
-        (i) => String(i.sku || '').toLowerCase() === skuClean.toLowerCase()
-      );
-      if (existingIdx >= 0) {
-        const updated = [...prev];
-        updated[existingIdx] = {
-          ...updated[existingIdx],
-          copies: updated[existingIdx].copies + newItem.copies,
-          nama: newItem.nama || updated[existingIdx].nama,
-          size: newItem.size || updated[existingIdx].size,
-          price: newItem.price !== undefined ? newItem.price : updated[existingIdx].price,
-          lokasi: newItem.lokasi || updated[existingIdx].lokasi,
-          selected: true,
-        };
-        return updated;
-      } else {
-        return [
-          {
-            ...newItem,
-            sku: skuClean,
-            id: `item_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-            selected: true,
-          },
-          ...prev,
-        ];
-      }
+  const categoriesList = useMemo(() => {
+    const set = new Set<string>();
+    catalogBySkuMap.forEach((entry) => {
+      if (entry.category) set.add(entry.category);
     });
-    onShowToast?.(`Berhasil menambahkan ${skuClean} (${newItem.copies} stiker)`, 'success');
+    return Array.from(set).sort();
+  }, [catalogBySkuMap]);
+
+  const searchResults = useMemo<CatalogProductGroup[]>(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+
+    const matched: CatalogVariantEntry[] = [];
+    for (const entry of catalogBySkuMap.values()) {
+      if (
+        searchCategoryFilter !== 'ALL' &&
+        entry.category.toLowerCase() !== searchCategoryFilter.toLowerCase()
+      ) {
+        continue;
+      }
+      if (
+        entry.name.toLowerCase().includes(q) ||
+        entry.variant.toLowerCase().includes(q) ||
+        entry.category.toLowerCase().includes(q) ||
+        entry.sku.toLowerCase().includes(q)
+      ) {
+        matched.push(entry);
+        if (matched.length >= 160) break;
+      }
+    }
+
+    const groupsMap = new Map<string, CatalogProductGroup>();
+    matched.forEach((item) => {
+      const key = item.name || 'Produk';
+      let grp = groupsMap.get(key);
+      if (!grp) {
+        grp = {
+          productName: key,
+          category: item.category,
+          variants: [],
+        };
+        groupsMap.set(key, grp);
+      }
+      grp.variants.push(item);
+    });
+
+    return Array.from(groupsMap.values());
+  }, [searchQuery, searchCategoryFilter, catalogBySkuMap]);
+
+  const getQueueQtyForSku = (sku: string) => {
+    const found = queue.find((it) => it.sku.toUpperCase() === sku.toUpperCase());
+    return found ? found.qty : 0;
   };
 
-  // Add Multiple Items to Queue
-  const handleAddMultipleToQueue = (newItems: Omit<ProductBarcodeItem, 'id' | 'selected'>[]) => {
+  const handleAddVariantToQueue = (v: CatalogVariantEntry) => {
     setQueue((prev) => {
-      const map = new Map<string, ProductBarcodeItem>();
-      prev.forEach((item) => {
-        const k = String(item.sku || '').toLowerCase().trim();
-        if (k) map.set(k, { ...item });
-      });
+      const existingIdx = prev.findIndex((it) => it.sku.toUpperCase() === v.sku.toUpperCase());
+      if (existingIdx !== -1) {
+        const next = [...prev];
+        next[existingIdx] = {
+          ...next[existingIdx],
+          qty: (Number(next[existingIdx].qty) || 1) + 1,
+        };
+        return next;
+      }
+      const cleanSize = sanitizeLabelVariant(v.variant);
+      return [
+        {
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          name: v.name,
+          size: cleanSize,
+          sku: v.sku,
+          price: v.price || '0',
+          qty: 1,
+        },
+        ...prev,
+      ];
+    });
+    notify(`+1 ${v.name} (${v.sku}) ditambahkan ke antrean.`, 'success');
+  };
 
-      newItems.forEach((newItem) => {
-        const key = String(newItem.sku || '').toLowerCase().trim();
-        if (!key) return;
-        if (map.has(key)) {
-          const exist = map.get(key)!;
-          exist.copies += newItem.copies;
-          if (newItem.nama) exist.nama = newItem.nama;
-          if (newItem.size) exist.size = newItem.size;
-          if (newItem.price !== undefined) exist.price = newItem.price;
-          if (newItem.lokasi) exist.lokasi = newItem.lokasi;
-          exist.selected = true;
+  const handleAddAllVariants = (group: CatalogProductGroup) => {
+    setQueue((prev) => {
+      const next = [...prev];
+      group.variants.forEach((v) => {
+        const idx = next.findIndex((it) => it.sku.toUpperCase() === v.sku.toUpperCase());
+        if (idx !== -1) {
+          next[idx] = { ...next[idx], qty: (Number(next[idx].qty) || 1) + 1 };
         } else {
-          map.set(key, {
-            ...newItem,
-            sku: String(newItem.sku || '').trim(),
-            id: `item_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-            selected: true,
+          next.unshift({
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            name: v.name,
+            size: sanitizeLabelVariant(v.variant),
+            sku: v.sku,
+            price: v.price || '0',
+            qty: 1,
           });
         }
       });
-
-      return Array.from(map.values());
+      return next;
     });
+    notify(`Semua varian (${group.variants.length}) ${group.productName} ditambahkan.`, 'success');
   };
 
-  // Queue Operations
-  const handleToggleSelect = (id: string) => {
-    setQueue((prev) =>
-      prev.map((i) => (i.id === id ? { ...i, selected: i.selected === false } : i))
-    );
-  };
-
-  const handleSelectAll = (select: boolean) => {
-    setQueue((prev) => prev.map((i) => ({ ...i, selected: select })));
-  };
-
-  const handleUpdateCopies = (id: string, delta: number) => {
-    setQueue((prev) =>
-      prev.map((i) => {
-        if (i.id === id) {
-          const next = Math.max(1, (i.copies || 1) + delta);
-          return { ...i, copies: next };
-        }
-        return i;
-      })
-    );
-  };
-
-  const handleSetCopies = (id: string, copies: number) => {
-    setQueue((prev) =>
-      prev.map((i) => (i.id === id ? { ...i, copies: Math.max(1, copies) } : i))
-    );
-  };
-
-  const handleDeleteItem = (id: string) => {
-    setQueue((prev) => prev.filter((i) => i.id !== id));
-  };
-
-  const handleDeleteSelected = () => {
-    setQueue((prev) => prev.filter((i) => i.selected === false));
-    onShowToast?.('Item terpilih berhasil dihapus dari antrean.', 'info');
-  };
-
-  const handleClearQueue = () => {
-    setQueue([]);
-    setPreviewIndex(0);
-    try {
-      localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify([]));
-    } catch {}
-    onShowToast?.('Antrean cetak telah dikosongkan.', 'info');
-  };
-
-  // Print Execution Engine
-  const handlePrintBarcodes = async () => {
-    let itemsToPrint = selectedItems;
-    if (itemsToPrint.length === 0) {
-      if (queue.length > 0) {
-        itemsToPrint = queue;
-        setQueue((prev) => prev.map((item) => ({ ...item, selected: true })));
-      } else {
-        onShowToast?.('Antrean cetak kosong. Silakan tambahkan item terlebih dahulu.', 'warning');
-        return;
+  const expandedPrintList = useMemo<ThermalPrintItem[]>(() => {
+    const list: ThermalPrintItem[] = [];
+    queue.forEach((item) => {
+      const count = Math.max(1, Math.floor(Number(item.qty) || 1));
+      for (let i = 0; i < count; i++) {
+        list.push({
+          sku: item.sku,
+          name: item.name,
+          size: item.size,
+          price: item.price,
+        });
       }
-    }
+    });
+    return list;
+  }, [queue]);
 
+  const printPages = useMemo<Array<Array<ThermalPrintItem | null>>>(() => {
+    if (config.lineMode === '1') {
+      return expandedPrintList.map((item) => [item]);
+    }
+    const pairs: Array<Array<ThermalPrintItem | null>> = [];
+    for (let i = 0; i < expandedPrintList.length; i += 2) {
+      pairs.push([expandedPrintList[i], expandedPrintList[i + 1] || null]);
+    }
+    return pairs;
+  }, [expandedPrintList, config.lineMode]);
+
+  const handleTriggerPrint = async () => {
+    if (expandedPrintList.length === 0) {
+      notify('Antrean cetak masih kosong. Cari produk atau input manual terlebih dahulu.', 'warning');
+      return;
+    }
     setIsPrinting(true);
-    onShowToast?.(`Mempersiapkan ${itemsToPrint.reduce((a, b) => a + (b.copies || 1), 0)} lembar stiker barcode...`, 'info');
-
     try {
-      // 1. Ensure all QR images are ready
-      const qrDataMap: Record<string, string> = { ...qrCache };
-      for (const item of itemsToPrint) {
-        if (!qrDataMap[item.sku]) {
-          qrDataMap[item.sku] = await generateQrDataUrl(item.sku);
-        }
-      }
-      setQrCache(qrDataMap);
-
-      // 2. Derive Layout and Sizing Variables
-      const isLandscape = settings.printOrientation === 'landscape';
-      const stickerW = isLandscape ? '50mm' : '20mm';
-      const stickerH = isLandscape ? '20mm' : '50mm';
-      const rotationAngle = settings.rotationAngle ?? (settings.isRotated180 ? 180 : 0);
-
-      const qrMmSize =
-        settings.qrSizePreset === 'small'
-          ? '11.5mm'
-          : settings.qrSizePreset === 'large'
-          ? '15.0mm'
-          : settings.qrSizePreset === 'xlarge'
-          ? '16.5mm'
-          : '13.5mm';
-
-      const titlePt =
-        settings.titleFontSizePreset === 'small'
-          ? '7.5pt'
-          : settings.titleFontSizePreset === 'large'
-          ? '9.8pt'
-          : settings.titleFontSizePreset === 'xlarge'
-          ? '11pt'
-          : '8.8pt';
-
-      const variantPt =
-        settings.titleFontSizePreset === 'small'
-          ? '7.0pt'
-          : settings.titleFontSizePreset === 'large'
-          ? '8.8pt'
-          : settings.titleFontSizePreset === 'xlarge'
-          ? '9.8pt'
-          : '8.0pt';
-
-      const pricePt =
-        settings.priceFontSizePreset === 'small'
-          ? '9.5pt'
-          : settings.priceFontSizePreset === 'large'
-          ? '13.5pt'
-          : settings.priceFontSizePreset === 'xlarge'
-          ? '15.5pt'
-          : '11.5pt';
-
-      const titleWeight = Number(settings.titleFontWeight);
-      const priceWeight = Number(settings.priceFontWeight);
-
-      // 3. Build HTML for Printable Labels
-      const stickerHtmlList: string[] = [];
-
-      itemsToPrint.forEach((item) => {
-        const qrUrl = qrDataMap[item.sku] || '';
-        const copies = Math.max(1, item.copies || 1);
-
-        const parsed = parseBarcodeProductInfo(
-          item.nama,
-          item.size,
-          settings.showProductName,
-          settings.showSize
-        );
-
-        const skuKey = String(item.sku || '').toLowerCase().trim();
-        const effectivePrice =
-          item.price || (skuKey ? getProductMasterPrice(catalogMap.get(skuKey)) : 0);
-        const priceText = formatProductPriceWithTag(
-          effectivePrice,
-          settings.priceTagMode,
-          settings.customPricePrefix
-        );
-
-        const labelContent = `
-          <div class="sticker-card ${isLandscape ? 'mode-landscape' : 'mode-portrait'} ${
-          settings.isRotated180 ? 'rotated-180' : ''
-        }">
-            <div class="qr-box">
-              <img src="${qrUrl}" alt="${escapeHtml(item.sku)}" class="qr-img" />
-            </div>
-            <div class="info-box">
-              ${
-                settings.titleLayoutMode === 'single'
-                  ? `<div class="title-text" style="font-size: ${titlePt}; font-weight: ${titleWeight};">
-                      ${escapeHtml([parsed.titleLine, parsed.variantLine].filter(Boolean).join(' - '))}
-                     </div>`
-                  : `
-                    ${
-                      parsed.titleLine
-                        ? `<div class="title-text" style="font-size: ${titlePt}; font-weight: ${titleWeight};">${escapeHtml(
-                            parsed.titleLine
-                          )}</div>`
-                        : ''
-                    }
-                    ${
-                      parsed.variantLine
-                        ? `<div class="variant-text" style="font-size: ${variantPt}; font-weight: ${
-                            titleWeight > 600 ? 600 : 500
-                          };">${escapeHtml(parsed.variantLine)}</div>`
-                        : ''
-                    }
-                  `
-              }
-              <div class="sku-text">
-                <span>${escapeHtml(item.sku)}</span>
-                ${
-                  settings.showLocation && item.lokasi
-                    ? `<span class="location-tag">[${escapeHtml(item.lokasi)}]</span>`
-                    : ''
-                }
-              </div>
-              ${
-                settings.showPrice && priceText
-                  ? `<div class="price-text" style="font-size: ${pricePt}; font-weight: ${priceWeight};">${escapeHtml(
-                      priceText
-                    )}</div>`
-                  : ''
-              }
-            </div>
-          </div>
-        `;
-
-        for (let i = 0; i < copies; i++) {
-          stickerHtmlList.push(labelContent);
-        }
-      });
-
-      // 4. Main Document Print Container Fallback
-      let printContainer = document.getElementById('wms-print-container-barcode');
-      if (!printContainer) {
-        printContainer = document.createElement('div');
-        printContainer.id = 'wms-print-container-barcode';
-        document.body.appendChild(printContainer);
-      }
-
-      let printStyleTag = document.getElementById('wms-print-style-barcode');
-      if (!printStyleTag) {
-        printStyleTag = document.createElement('style');
-        printStyleTag.id = 'wms-print-style-barcode';
-        document.head.appendChild(printStyleTag);
-      }
-      printStyleTag.innerHTML = `
-        @media print {
-          body > *:not(#wms-print-container-barcode) {
-            display: none !important;
-          }
-          #wms-print-container-barcode {
-            display: block !important;
-            position: absolute !important;
-            left: 0 !important;
-            top: 0 !important;
-            width: 100% !important;
-            background: #ffffff !important;
-            color: #000000 !important;
-          }
-          @page {
-            size: ${stickerW} ${stickerH};
-            margin: 0mm !important;
-          }
-        }
-        @media screen {
-          #wms-print-container-barcode {
-            display: none !important;
-          }
-        }
-      `;
-      printContainer.innerHTML = stickerHtmlList.join('');
-
-      // 5. Create Hidden IFrame
-      let iframe = document.getElementById('barcode-thermal-print-iframe') as HTMLIFrameElement;
-      if (!iframe) {
-        iframe = document.createElement('iframe');
-        iframe.id = 'barcode-thermal-print-iframe';
-        iframe.style.position = 'fixed';
-        iframe.style.right = '0';
-        iframe.style.bottom = '0';
-        iframe.style.width = '1px';
-        iframe.style.height = '1px';
-        iframe.style.opacity = '0.01';
-        iframe.style.pointerEvents = 'none';
-        document.body.appendChild(iframe);
-      }
-
-      const doc = iframe.contentWindow?.document || iframe.contentDocument;
-      if (doc) {
-        doc.open();
-        doc.write(`
-          <!DOCTYPE html>
-          <html lang="id">
-          <head>
-            <meta charset="utf-8" />
-            <meta name="color-scheme" content="light" />
-            <title>Cetak Barcode Produk</title>
-            <link rel="preconnect" href="https://fonts.googleapis.com">
-            <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-            <link href="https://fonts.googleapis.com/css2?family=Quicksand:wght@500;600;700;800;900&family=JetBrains+Mono:wght@600;700&display=swap" rel="stylesheet">
-            <style>
-              :root {
-                color-scheme: light !important;
-              }
-              @page {
-                size: ${stickerW} ${stickerH};
-                margin: 0mm !important;
-              }
-              * {
-                box-sizing: border-box;
-                margin: 0;
-                padding: 0;
-                -webkit-print-color-adjust: exact !important;
-                print-color-adjust: exact !important;
-              }
-              html, body {
-                width: 100%;
-                height: 100%;
-                background: #ffffff !important;
-                color: #000000 !important;
-                color-scheme: light !important;
-                font-family: 'Quicksand', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-              }
-              .sticker-card {
-                width: ${stickerW};
-                height: ${stickerH};
-                margin: 0 auto !important;
-                page-break-after: always;
-                break-after: page;
-                overflow: hidden;
-                background: #fff;
-                display: flex;
-                align-items: center;
-                box-sizing: border-box;
-                ${rotationAngle ? `transform: rotate(${rotationAngle}deg); transform-origin: center center;` : ''}
-              }
-              .sticker-card:last-child {
-                page-break-after: auto;
-                break-after: auto;
-              }
-              .sticker-card.mode-landscape {
-                flex-direction: row;
-                justify-content: flex-start;
-                padding: 1mm 1.5mm 1mm 1.5mm;
-              }
-              .sticker-card.mode-portrait {
-                flex-direction: column;
-                justify-content: center;
-                text-align: center;
-                padding: 1.5mm 1mm;
-              }
-              .qr-box {
-                width: ${qrMmSize};
-                height: ${qrMmSize};
-                flex-shrink: 0;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-              }
-              .mode-landscape .qr-box {
-                margin-right: 1.5mm;
-              }
-              .mode-portrait .qr-box {
-                margin-bottom: 1.5mm;
-              }
-              .qr-img {
-                width: 100%;
-                height: 100%;
-                object-fit: contain;
-                image-rendering: pixelated;
-              }
-              .info-box {
-                flex: 1;
-                min-width: 0;
-                display: flex;
-                flex-direction: column;
-                justify-content: center;
-                overflow: hidden;
-              }
-              .mode-landscape .info-box {
-                text-align: left;
-              }
-              .mode-portrait .info-box {
-                text-align: center;
-              }
-              .title-text {
-                color: #000;
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                line-height: 1.15;
-                letter-spacing: -0.01em;
-              }
-              .variant-text {
-                color: #111;
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                line-height: 1.15;
-                margin-top: 0.2mm;
-                letter-spacing: -0.01em;
-              }
-              .sku-text {
-                font-family: 'JetBrains Mono', monospace;
-                font-size: 6.8pt;
-                font-weight: 700;
-                color: #333;
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                line-height: 1.1;
-                margin: 0.3mm 0;
-              }
-              .location-tag {
-                font-size: 6pt;
-                font-weight: 800;
-                color: #555;
-                margin-left: 0.5mm;
-              }
-              .price-text {
-                color: #000;
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                line-height: 1.1;
-                letter-spacing: -0.01em;
-                margin-top: 0.2mm;
-              }
-            </style>
-          </head>
-          <body>
-            ${stickerHtmlList.join('')}
-          </body>
-          </html>
-        `);
-        doc.close();
-      }
-
-      setTimeout(() => {
-        setIsPrinting(false);
-        let printAttempted = false;
-        try {
-          if (iframe.contentWindow) {
-            iframe.contentWindow.focus();
-            iframe.contentWindow.print();
-            printAttempted = true;
-          }
-        } catch (err) {
-          console.warn('Iframe print failed:', err);
-        }
-
-        if (!printAttempted) {
-          try {
-            window.print();
-          } catch (err) {
-            console.warn('Window print failed:', err);
-          }
-        }
-      }, 300);
-    } catch (err) {
-      console.error('Print execution failed:', err);
+      await executeDirectInPageThermalPrint(printPages, config);
+      notify(`Menyiapkan cetak ${expandedPrintList.length} stiker...`, 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Gagal menyiapkan cetakan label thermal.', 'error');
+    } finally {
       setIsPrinting(false);
-      onShowToast?.('Gagal menjalankan proses cetak printer thermal.', 'error');
     }
   };
 
-  function escapeHtml(str: string): string {
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
-  }
+  const handleAddManual = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualForm.sku.trim() && !manualForm.name.trim()) {
+      notify('Isi minimal Nama Produk atau Kode SKU.', 'error');
+      return;
+    }
+    const cleanSku = manualForm.sku.trim() || `SKU-${Date.now().toString().slice(-6)}`;
+    const masterHit = catalogBySkuMap.get(cleanSku.toUpperCase());
+    const newItem: BarcodeQueueItem = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: formatRetailProductName(manualForm.name.trim() || masterHit?.name || 'Produk Baru'),
+      size: sanitizeLabelVariant(manualForm.size.trim() || masterHit?.variant || ''),
+      sku: cleanSku,
+      price: manualForm.price.trim() || masterHit?.price || '0',
+      qty: Math.max(1, parseInt(manualForm.qty, 10) || 1),
+    };
+    setQueue((prev) => [newItem, ...prev]);
+    setManualForm({ name: '', size: '', sku: '', price: '', qty: '1' });
+    setShowManualForm(false);
+    notify('Produk ditambahkan ke antrean cetak.', 'success');
+  };
+
+  const handleFileSelect = (file?: File) => {
+    if (!file) return;
+    setImportFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const buffer = new Uint8Array(e.target?.result as ArrayBuffer);
+        const workbook = XLSX.read(buffer, { type: 'array' });
+        const sheet = workbook.Sheets[workbook.SheetNames[0]];
+        const jsonRows = XLSX.utils.sheet_to_json<any[]>(sheet, { header: 1, defval: '' });
+
+        if (jsonRows.length < 2) {
+          notify('File tidak memiliki baris data.', 'error');
+          return;
+        }
+
+        const headers = (jsonRows[0] || []).map((h) => String(h || '').trim());
+        const rows = jsonRows.slice(1).filter((r) => Array.isArray(r) && r.some((cell) => String(cell || '').trim() !== ''));
+
+        setImportHeaders(headers);
+        setImportRawRows(rows);
+
+        const map = { name: '', size: '', sku: '', price: '', qty: '' };
+        headers.forEach((h) => {
+          const lower = h.toLowerCase();
+          if (!map.name && (lower.includes('nama') || lower.includes('name') || lower.includes('product') || lower.includes('item'))) {
+            map.name = h;
+          } else if (!map.sku && (lower.includes('sku') || lower.includes('barcode') || lower.includes('code') || lower.includes('kode'))) {
+            map.sku = h;
+          } else if (!map.size && (lower.includes('size') || lower.includes('ukuran') || lower.includes('varian') || lower.includes('variant'))) {
+            map.size = h;
+          } else if (!map.price && (lower.includes('price') || lower.includes('harga') || lower.includes('retail') || lower.includes('jual'))) {
+            map.price = h;
+          } else if (!map.qty && (lower.includes('qty') || lower.includes('stok') || lower.includes('jumlah') || lower.includes('stock'))) {
+            map.qty = h;
+          }
+        });
+
+        if (!map.name && headers[0]) map.name = headers[0];
+        if (!map.sku && headers[1]) map.sku = headers[1];
+
+        setColumnMap(map);
+        setImportModalOpen(true);
+        notify(`Membaca ${rows.length} baris dari ${file.name}.`, 'info');
+      } catch (err: any) {
+        notify(`Gagal memproses file: ${err?.message || 'Format tidak didukung'}`, 'error');
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  };
+
+  const handleConfirmImport = () => {
+    if (!columnMap.sku && !columnMap.name) {
+      notify('Pilih minimal kolom Nama Produk atau SKU.', 'error');
+      return;
+    }
+
+    const nameIdx = importHeaders.indexOf(columnMap.name);
+    const sizeIdx = importHeaders.indexOf(columnMap.size);
+    const skuIdx = importHeaders.indexOf(columnMap.sku);
+    const priceIdx = importHeaders.indexOf(columnMap.price);
+    const qtyIdx = importHeaders.indexOf(columnMap.qty);
+
+    const newItems: BarcodeQueueItem[] = importRawRows.map((row, idx) => {
+      const rawSku = skuIdx !== -1 ? String(row[skuIdx] || '').trim() : '';
+      const cleanSku = rawSku || `SKU-${idx + 1}`;
+      const master = catalogBySkuMap.get(cleanSku.toUpperCase());
+
+      const rawName = nameIdx !== -1 ? String(row[nameIdx] || '').trim() : '';
+      const rawSize = sizeIdx !== -1 ? String(row[sizeIdx] || '').trim() : '';
+      const rawPrice = priceIdx !== -1 ? String(row[priceIdx] || '').replace(/[^0-9]/g, '') : '';
+      const parsedQty = qtyIdx !== -1 ? parseInt(String(row[qtyIdx] || '1'), 10) || 1 : 1;
+
+      const resolvedName = master?.name || formatRetailProductName(rawName || 'Produk');
+      const resolvedSize = sanitizeLabelVariant(master?.variant || rawSize);
+      const resolvedPrice = Number(rawPrice) > 0 ? rawPrice : master?.price || '0';
+
+      return {
+        id: `${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+        name: resolvedName,
+        size: resolvedSize,
+        sku: cleanSku,
+        price: resolvedPrice,
+        qty: Math.max(1, parsedQty),
+      };
+    });
+
+    setQueue((prev) => [...newItems, ...prev]);
+    setImportModalOpen(false);
+    notify(`${newItems.length} produk ditambahkan ke antrean cetak.`, 'success');
+  };
+
+  const samplePreviewItem: ThermalPrintItem = useMemo(() => {
+    if (queue[0]) return queue[0];
+    const firstCatalog = Array.from(catalogBySkuMap.values()).find((it) => Number(it.price) > 0);
+    if (firstCatalog) {
+      return {
+        name: firstCatalog.name,
+        size: firstCatalog.variant,
+        sku: firstCatalog.sku,
+        price: firstCatalog.price,
+      };
+    }
+    return {
+      name: 'Mirei Top Blue',
+      size: 'S',
+      sku: 'CF26LTN95BUC',
+      price: '525000',
+    };
+  }, [queue, catalogBySkuMap]);
 
   return (
-    <div className={embedded ? 'w-full max-w-full space-y-4' : 'p-3 sm:p-5 w-full max-w-full space-y-4 sm:space-y-6'}>
-      {/* ========================================================= */}
-      {/* 1. HEADER SECTION & QUICK ACTIONS                         */}
-      {/* ========================================================= */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 shadow-xs transition-colors">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-start sm:items-center gap-3">
-            <div className="p-2.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-xl border border-indigo-200 dark:border-indigo-800/60">
-              <QrCode className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white tracking-tight">
-                  Cetak Barcode Produk (50×20 mm)
-                </h2>
-                <span className="px-2 py-0.5 text-[10px] font-black uppercase bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-md">
-                  Thermal Direct Label
-                </span>
+    <div className={embedded ? 'w-full max-w-full space-y-4' : 'w-full max-w-full p-2 sm:p-4 lg:p-6 space-y-5 pb-24'}>
+      {/* Header Banner */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
+              Pencetak Label Barcode &amp; QR Thermal
+            </h1>
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+              50×20 mm
+            </span>
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+              {config.lineMode === '1' ? '1 Line (Single)' : '2 Line (Twin)'}
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Cetak langsung via thermal printer roll dengan pengaturan font, ukuran &amp; kalibrasi posisi global.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={isPrinting || expandedPrintList.length === 0}
+          onClick={handleTriggerPrint}
+          className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition-all shadow-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer shrink-0"
+        >
+          <Printer className="w-4 h-4" />
+          <span>{isPrinting ? 'Menyiapkan...' : `Cetak Barcode (${expandedPrintList.length} Stiker)`}</span>
+        </button>
+      </div>
+
+      {/* Main Grid: Left Controls (7 cols) + Right Realtime Preview (5 cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* LEFT COLUMN */}
+        <div className="lg:col-span-7 flex flex-col gap-5">
+          {/* Sub-Tab Selector */}
+          <div className="bg-white dark:bg-slate-900 p-1.5 rounded-2xl border border-slate-200 dark:border-slate-800 flex gap-1 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setActiveTab('queue')}
+              className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                activeTab === 'queue'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <ListChecks className="w-4 h-4 shrink-0" />
+              <span>Antrean Cetak</span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
+                  activeTab === 'queue' ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {queue.length} SKU ({expandedPrintList.length})
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                activeTab === 'settings'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Settings className="w-4 h-4 shrink-0" />
+              <span>Atur Layout &amp; Font 50×20</span>
+            </button>
+          </div>
+
+          {activeTab === 'queue' && (
+            <div className="flex flex-col gap-5">
+              {/* Product Search & Quick Add Box */}
+              <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col gap-4">
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                      Pencarian Produk &amp; Varian Instan
+                    </h2>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Ketik nama model atau SKU dari Master Produk, lalu klik varian untuk memasukkan ke antrean cetak.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setShowManualForm((v) => !v)}
+                      className="px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {showManualForm ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                      <span>{showManualForm ? 'Tutup Manual' : 'Input Manual'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Import Excel / CSV</span>
+                    </button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".csv, .xlsx, .xls"
+                      className="hidden"
+                      onChange={(e) => {
+                        if (e.target.files?.[0]) {
+                          handleFileSelect(e.target.files[0]);
+                          e.target.value = '';
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* Search + Category Filter */}
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Ketik nama produk (misal: Mirei Top, Darlene) atau SKU..."
+                      className="w-full pl-10 pr-20 py-2.5 text-xs sm:text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 text-slate-900 dark:text-white"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        Bersihkan
+                      </button>
+                    )}
+                  </div>
+                  {categoriesList.length > 0 && (
+                    <select
+                      value={searchCategoryFilter}
+                      onChange={(e) => setSearchCategoryFilter(e.target.value)}
+                      className="px-3 py-2.5 rounded-xl text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 outline-none"
+                    >
+                      <option value="ALL">Semua Kategori</option>
+                      {categoriesList.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                {/* Search Results Grouped */}
+                {searchQuery.trim() !== '' && (
+                  <div className="flex flex-col gap-3 max-h-[380px] overflow-y-auto pr-1">
+                    {searchResults.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">
+                        Tidak ditemukan produk dengan kata kunci &ldquo;<b>{searchQuery}</b>&rdquo;. Gunakan <b>Input Manual</b> atau <b>Import Excel</b>.
+                      </div>
+                    ) : (
+                      searchResults.map((group) => (
+                        <div
+                          key={group.productName}
+                          className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3.5 border border-slate-200/80 dark:border-slate-700/80 flex flex-col gap-2.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 flex-wrap min-w-0">
+                              <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                                {group.productName}
+                              </span>
+                              {group.category && (
+                                <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
+                                  {group.category}
+                                </span>
+                              )}
+                              <span className="text-[10px] text-slate-400">
+                                ({group.variants.length} varian)
+                              </span>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleAddAllVariants(group)}
+                              className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 transition-all cursor-pointer"
+                            >
+                              + Tambah Semua Varian ({group.variants.length})
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {group.variants.map((v) => {
+                              const formattedPrice = formatLabelPriceDisplay(v.price, config as any);
+                              const inQueueQty = getQueueQtyForSku(v.sku);
+                              return (
+                                <div
+                                  key={v.sku}
+                                  className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 transition-all ${
+                                    inQueueQty > 0
+                                      ? 'bg-indigo-50/70 border-indigo-300 dark:bg-indigo-950/30 dark:border-indigo-700'
+                                      : 'bg-white dark:bg-slate-800 border-slate-200/80 dark:border-slate-700'
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                                      Size: {v.variant || 'Default'}
+                                    </div>
+                                    <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                                      <span className="font-mono text-[10px] text-slate-500 font-semibold">
+                                        {v.sku}
+                                      </span>
+                                      <span className="text-[10px] font-bold text-slate-800 dark:text-slate-200">
+                                        &bull; {formattedPrice || 'Rp 0'}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAddVariantToQueue(v)}
+                                    className={`shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all flex items-center gap-1 cursor-pointer ${
+                                      inQueueQty > 0
+                                        ? 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700'
+                                        : 'bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600 text-slate-800 dark:text-slate-100 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    {inQueueQty > 0 ? (
+                                      <>
+                                        <Check className="w-3 h-3" />
+                                        <span>{inQueueQty} +</span>
+                                      </>
+                                    ) : (
+                                      <span>+ Tambah</span>
+                                    )}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {/* Collapsible Manual Input Form */}
+                {showManualForm && (
+                  <form
+                    onSubmit={handleAddManual}
+                    className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-12 gap-3"
+                  >
+                    <div className="sm:col-span-8">
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                        Nama Produk
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: Mirei Top Blue"
+                        value={manualForm.name}
+                        onChange={(e) => setManualForm({ ...manualForm, name: e.target.value })}
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                        Size / Ukuran
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: S, M, XL"
+                        value={manualForm.size}
+                        onChange={(e) => setManualForm({ ...manualForm, size: e.target.value })}
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <div className="sm:col-span-5">
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                        Kode SKU / Barcode
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: CF26LTN95BUC"
+                        value={manualForm.sku}
+                        onChange={(e) => setManualForm({ ...manualForm, sku: e.target.value })}
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                        Harga (Angka)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: 525000"
+                        value={manualForm.price}
+                        onChange={(e) => setManualForm({ ...manualForm, price: e.target.value })}
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                        Jumlah Stiker
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={manualForm.qty}
+                        onChange={(e) => setManualForm({ ...manualForm, qty: e.target.value })}
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 font-bold"
+                      />
+                    </div>
+                    <div className="sm:col-span-12 flex justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowManualForm(false)}
+                        className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+                      >
+                        Masukkan ke Antrean
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
-              <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Cetak barcode satuan, multi-choice master katalog produk, atau import massal Excel/CSV.
+
+              {/* Queue Table */}
+              <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col gap-4">
+                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                      <span>Daftar Antrean Cetak</span>
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                        {queue.length} SKU
+                      </span>
+                    </h2>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Total stiker siap cetak: <b>{expandedPrintList.length.toLocaleString('id-ID')} stiker</b>
+                    </p>
+                  </div>
+
+                  {queue.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQueue([]);
+                        notify('Antrean cetak dikosongkan.', 'info');
+                      }}
+                      className="px-3 py-1.5 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-all flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Kosongkan</span>
+                    </button>
+                  )}
+                </div>
+
+                {queue.length === 0 ? (
+                  <div className="py-10 px-4 text-center flex flex-col items-center justify-center gap-2">
+                    <div className="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center font-mono font-bold">
+                      |||
+                    </div>
+                    <div className="text-sm font-bold text-slate-700 dark:text-slate-300">
+                      Antrean cetak masih kosong
+                    </div>
+                    <p className="text-xs text-slate-400 max-w-sm">
+                      Cari produk di atas, tambah manual, atau import file Excel/CSV untuk mulai mencetak label barcode/QR.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500 font-bold text-[11px]">
+                          <th className="py-2 px-2.5">No</th>
+                          <th className="py-2 px-2.5">Produk &amp; Size</th>
+                          <th className="py-2 px-2.5">Kode SKU</th>
+                          <th className="py-2 px-2.5">Harga</th>
+                          <th className="py-2 px-2.5 text-center">Jumlah</th>
+                          <th className="py-2 px-2.5 text-right">Hapus</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
+                        {queue.map((item, idx) => (
+                          <tr key={item.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                            <td className="py-2.5 px-2.5 text-slate-400 font-mono text-[11px]">{idx + 1}</td>
+                            <td className="py-2.5 px-2.5">
+                              <div className="font-bold text-slate-900 dark:text-white">{item.name}</div>
+                              {item.size && (
+                                <span className="text-[10px] text-slate-500 font-semibold">Size: {item.size}</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-2.5 font-mono font-bold text-slate-700 dark:text-slate-300">
+                              {item.sku}
+                            </td>
+                            <td className="py-2.5 px-2.5 font-bold text-slate-900 dark:text-slate-100">
+                              {formatLabelPriceDisplay(item.price, config as any) || '-'}
+                            </td>
+                            <td className="py-2.5 px-2.5">
+                              <div className="flex items-center justify-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setQueue((prev) =>
+                                      prev.map((qIt, qIdx) =>
+                                        qIdx === idx ? { ...qIt, qty: Math.max(1, qIt.qty - 1) } : qIt
+                                      )
+                                    )
+                                  }
+                                  className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  value={item.qty}
+                                  onChange={(e) => {
+                                    const val = Math.max(1, parseInt(e.target.value, 10) || 1);
+                                    setQueue((prev) =>
+                                      prev.map((qIt, qIdx) => (qIdx === idx ? { ...qIt, qty: val } : qIt))
+                                    );
+                                  }}
+                                  className="w-12 py-1 text-center font-bold font-mono text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setQueue((prev) =>
+                                      prev.map((qIt, qIdx) =>
+                                        qIdx === idx ? { ...qIt, qty: qIt.qty + 1 } : qIt
+                                      )
+                                    )
+                                  }
+                                  className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-2.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => setQueue((prev) => prev.filter((_, qIdx) => qIdx !== idx))}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                                title="Hapus dari antrean"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'settings' && (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-6 border border-slate-200 dark:border-slate-800 shadow-xs">
+              <ThermalLabelSettingsPanel
+                config={config}
+                setConfig={handleSetConfig}
+                onReset={() => {
+                  handleSetConfig(DEFAULT_THERMAL_BARCODE_CONFIG);
+                  notify('Pengaturan label thermal dikembalikan ke standar default.', 'info');
+                }}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* RIGHT COLUMN: Sticky Live Preview */}
+        <div className="lg:col-span-5 flex flex-col gap-5">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col gap-4 lg:sticky lg:top-20">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3 gap-2">
+              <div>
+                <h2 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Eye className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  <span>Pratinjau Nyata Stiker</span>
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Ukuran fisik: <b>50 × 20 mm</b> ({config.lineMode === '1' ? '1 Line' : '2 Line Twin'})
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                {[
+                  { val: 1, label: '1x' },
+                  { val: 1.5, label: '1.5x' },
+                  { val: 2, label: '2x' },
+                ].map((z) => (
+                  <button
+                    key={z.val}
+                    type="button"
+                    onClick={() => setPreviewZoom(z.val)}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                      previewZoom === z.val
+                        ? 'bg-white dark:bg-slate-700 shadow-xs text-slate-900 dark:text-white'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    {z.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-slate-200/80 dark:bg-slate-950 rounded-xl p-5 flex flex-col items-center justify-center min-h-[170px] overflow-auto border border-slate-300/70 dark:border-slate-800 shadow-inner">
+              {config.lineMode === '1' ? (
+                <SingleThermalLabel item={samplePreviewItem} config={config} zoom={previewZoom} isPreview={true} />
+              ) : (
+                <div className="flex flex-row items-center justify-center gap-2">
+                  <SingleThermalLabel
+                    item={samplePreviewItem}
+                    config={config}
+                    zoom={previewZoom * 0.85}
+                    isPreview={true}
+                  />
+                  <SingleThermalLabel
+                    item={queue[1] || samplePreviewItem}
+                    config={config}
+                    zoom={previewZoom * 0.85}
+                    isPreview={true}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={isPrinting || expandedPrintList.length === 0}
+                onClick={handleTriggerPrint}
+                className="w-full py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition-all shadow-xs flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                <span>{isPrinting ? 'Menyiapkan...' : `Cetak Sekarang (${expandedPrintList.length} Stiker)`}</span>
+              </button>
+              <p className="text-[11px] text-center text-slate-500 dark:text-slate-400">
+                Mencetak langsung di tab aktif melalui frame terisolasi tanpa membuka tab browser baru.
               </p>
             </div>
           </div>
-
-          {/* Quick Stat Badges & Print Action */}
-          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-            <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl text-center">
-              <div className="text-[10px] font-bold text-slate-500">Antrean SKU</div>
-              <div className="text-sm font-black text-slate-900 dark:text-white font-mono">
-                {queue.length} <span className="text-[11px] font-semibold text-slate-400">item</span>
-              </div>
-            </div>
-
-            <div className="px-3 py-1.5 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/60 rounded-xl text-center">
-              <div className="text-[10px] font-bold text-indigo-600 dark:text-indigo-300">Total Stiker</div>
-              <div className="text-sm font-black text-indigo-700 dark:text-indigo-300 font-mono">
-                {totalSelectedCopies}{' '}
-                <span className="text-[11px] font-semibold text-indigo-500/80">/ {totalAllCopies} pcs</span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handlePrintBarcodes}
-              disabled={queue.length === 0 || isPrinting}
-              className="flex-1 sm:flex-none px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-95"
-            >
-              <Printer className="w-4 h-4" />
-              <span>
-                {isPrinting
-                  ? 'Menyiapkan...'
-                  : `Cetak ${totalSelectedCopies > 0 ? totalSelectedCopies : totalAllCopies} Stiker`}
-              </span>
-            </button>
-          </div>
         </div>
       </div>
 
-      {/* ========================================================= */}
-      {/* 2. DUA KOLOM: INPUT PRODUK & PREVIEW STIKER 50×20 MM      */}
-      {/* ========================================================= */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
-        {/* Left Column: 3 Input Modes (7 cols) */}
-        <div className="lg:col-span-7 space-y-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
-            {/* Input Navigation Tabs */}
-            <div className="flex border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-1.5 gap-1">
+      {/* Column Mapping Modal for Excel/CSV Import */}
+      {importModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col gap-4">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  Konfirmasi Kolom File ({importFileName})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Ditemukan {importRawRows.length.toLocaleString('id-ID')} baris data produk.
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setActiveTab('catalog_multi')}
-                className={`flex-1 py-2 px-3 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                  activeTab === 'catalog_multi'
-                    ? 'bg-white dark:bg-slate-800 text-purple-600 dark:text-purple-400 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
+                onClick={() => setImportModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
               >
-                <Layers className="w-4 h-4" />
-                <span>Pilih List Master Produk</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('manual')}
-                className={`flex-1 py-2 px-3 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                  activeTab === 'manual'
-                    ? 'bg-white dark:bg-slate-800 text-purple-600 dark:text-purple-400 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                <Plus className="w-4 h-4" />
-                <span>Cetak Satuan / Ketik Manual</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('import')}
-                className={`flex-1 py-2 px-3 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                  activeTab === 'import'
-                    ? 'bg-white dark:bg-slate-800 text-purple-600 dark:text-purple-400 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                <Upload className="w-4 h-4" />
-                <span>Import CSV / Excel</span>
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-4 sm:p-5">
-              {/* TAB 1: LIST PRODUK MASTER MULTI-SELECT */}
-              {activeTab === 'catalog_multi' && (
-                <TabKatalogMultiSelect
-                  productCatalog={productCatalog}
-                  onAddMultipleToQueue={handleAddMultipleToQueue}
-                  onShowToast={onShowToast}
-                />
-              )}
-
-              {/* TAB 2: MANUAL SATUAN INPUT */}
-              {activeTab === 'manual' && (
-                <TabInputManual
-                  productCatalog={productCatalog}
-                  catalogMap={catalogMap}
-                  onAddToQueue={handleAddToQueue}
-                  formSku={formSku}
-                  setFormSku={setFormSku}
-                  formNama={formNama}
-                  setFormNama={setFormNama}
-                  formSize={formSize}
-                  setFormSize={setFormSize}
-                  formPrice={formPrice}
-                  setFormPrice={setFormPrice}
-                  formLokasi={formLokasi}
-                  setFormLokasi={setFormLokasi}
-                  formCopies={formCopies}
-                  setFormCopies={setFormCopies}
-                />
-              )}
-
-              {/* TAB 3: IMPORT EXCEL / CSV & TEMPLATE */}
-              {activeTab === 'import' && (
-                <TabImportCsv
-                  catalogMap={catalogMap}
-                  onAddMultipleToQueue={handleAddMultipleToQueue}
-                  onShowToast={onShowToast}
-                />
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column: Live Realistic Preview & Settings (5 cols) */}
-        <div className="lg:col-span-5 space-y-4">
-          <LabelCustomizerPreview
-            settings={settings}
-            onUpdateSettings={updateSettings}
-            currentPreviewItem={currentPreviewItem}
-            previewIndex={previewIndex}
-            setPreviewIndex={setPreviewIndex}
-            totalSelectedItems={selectedItems.length}
-            qrCache={qrCache}
-            catalogMap={catalogMap}
-          />
-        </div>
-      </div>
-
-      {/* ========================================================= */}
-      {/* 3. PRINT QUEUE TABLE (DAFTAR ANTREAN CETAK BARCODE)       */}
-      {/* ========================================================= */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
-        {/* Table Action Bar */}
-        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/60 dark:bg-slate-800/50">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-base font-black text-slate-900 dark:text-white">
-              Daftar Antrean Cetak
-            </h2>
-            <span className="px-2.5 py-0.5 text-xs font-black bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 rounded-full">
-              {queue.length} SKU / {totalSelectedCopies} Lembar Terpilih
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={queueSearchQuery}
-                onChange={(e) => setQueueSearchQuery(e.target.value)}
-                placeholder="Cari dalam antrean..."
-                className="pl-8 pr-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-purple-500 w-44"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => handleSelectAll(true)}
-              className="px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-bold cursor-pointer transition-colors"
-            >
-              Pilih Semua
-            </button>
-
-            <button
-              type="button"
-              onClick={handleDeleteSelected}
-              className="px-2.5 py-1.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 hover:bg-red-100 text-red-600 dark:text-red-300 rounded-lg text-xs font-bold cursor-pointer transition-colors flex items-center gap-1"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Hapus Terpilih</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleClearQueue}
-              className="px-2.5 py-1.5 text-slate-400 hover:text-red-500 text-xs font-bold cursor-pointer transition-colors"
-            >
-              Kosongkan Antrean
-            </button>
-          </div>
-        </div>
-
-        {/* Table Content */}
-        {filteredQueue.length === 0 ? (
-          <div className="p-8 sm:p-12 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 mx-auto flex items-center justify-center mb-3">
-              <QrCode className="w-6 h-6" />
-            </div>
-            <h3 className="text-sm font-black text-slate-900 dark:text-white">
-              Antrean Cetak Barcode Kosong
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
-              Pilih produk dari list katalog di atas, gunakan input manual satuan, atau import massal dari file Excel/CSV.
-            </p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-500 font-black uppercase tracking-wider text-[11px]">
-                  <th className="py-3 px-4 w-10">
-                    <input
-                      type="checkbox"
-                      checked={queue.length > 0 && selectedItems.length === queue.length}
-                      onChange={(e) => handleSelectAll(e.target.checked)}
-                      className="rounded text-purple-600 focus:ring-purple-500 cursor-pointer"
-                    />
-                  </th>
-                  <th className="py-3 px-3 w-16">QR</th>
-                  <th className="py-3 px-3">SKU Produk</th>
-                  <th className="py-3 px-3">Nama Produk &amp; Varian</th>
-                  <th className="py-3 px-3">Size</th>
-                  <th className="py-3 px-3">Harga</th>
-                  <th className="py-3 px-3">Lokasi Rak</th>
-                  <th className="py-3 px-3 text-center w-36">Jumlah Stiker</th>
-                  <th className="py-3 px-4 text-right w-16">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium text-slate-700 dark:text-slate-300">
-                {filteredQueue.map((item) => (
-                  <tr
-                    key={item.id}
-                    className={`hover:bg-purple-50/30 dark:hover:bg-purple-950/20 transition-colors ${
-                      item.selected !== false ? 'bg-purple-50/10' : 'opacity-60'
-                    }`}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              {[
+                { key: 'name' as const, label: 'Kolom Nama Produk', empty: '-- Pilih Kolom --' },
+                { key: 'sku' as const, label: 'Kolom SKU / Barcode', empty: '-- Pilih Kolom --' },
+                { key: 'size' as const, label: 'Kolom Size / Varian', empty: '-- Opsional --' },
+                { key: 'price' as const, label: 'Kolom Harga', empty: '-- Opsional / Ambil Master --' },
+                { key: 'qty' as const, label: 'Kolom Jumlah Stiker', empty: '-- Default 1 Stiker --' },
+              ].map((field) => (
+                <div key={field.key}>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">{field.label}</label>
+                  <select
+                    value={columnMap[field.key]}
+                    onChange={(e) => setColumnMap({ ...columnMap, [field.key]: e.target.value })}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold outline-none"
                   >
-                    <td className="py-3 px-4">
-                      <input
-                        type="checkbox"
-                        checked={item.selected !== false}
-                        onChange={() => handleToggleSelect(item.id)}
-                        className="rounded text-purple-600 focus:ring-purple-500 cursor-pointer"
-                      />
-                    </td>
-                    <td className="py-3 px-3">
-                      <div className="w-9 h-9 bg-white p-0.5 rounded border border-slate-200 shadow-2xs flex items-center justify-center">
-                        {qrCache[item.sku] ? (
-                          <img
-                            src={qrCache[item.sku]}
-                            alt="QR"
-                            className="w-full h-full object-contain [image-rendering:pixelated]"
-                          />
-                        ) : (
-                          <QrCode className="w-5 h-5 text-slate-300" />
-                        )}
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 font-black text-slate-900 dark:text-white font-mono">
-                      {item.sku}
-                    </td>
-                    <td className="py-3 px-3 max-w-[200px] truncate" title={item.nama}>
-                      {item.nama || '-'}
-                    </td>
-                    <td className="py-3 px-3">
-                      {(() => {
-                        const effectiveSize = isRealSize(item.size)
-                          ? item.size
-                          : extractSizeFromSku(item.sku) !== '-' && extractSizeFromSku(item.sku) !== 'Default'
-                          ? extractSizeFromSku(item.sku)
-                          : '';
-                        return effectiveSize ? (
-                          <span className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 rounded font-bold">
-                            {effectiveSize}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">-</span>
-                        );
-                      })()}
-                    </td>
-                    <td className="py-3 px-3">
-                      {(() => {
-                        const skuKey = String(item.sku || '').toLowerCase().trim();
-                        const pr =
-                          item.price || (skuKey ? getProductMasterPrice(catalogMap.get(skuKey)) : 0);
-                        return pr ? (
-                          <span className="font-black text-purple-700 dark:text-purple-300">
-                            {formatProductPriceWithTag(pr, settings.priceTagMode, settings.customPricePrefix)}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">-</span>
-                        );
-                      })()}
-                    </td>
-                    <td className="py-3 px-3">
-                      {item.lokasi ? (
-                        <span className="px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 rounded font-bold">
-                          {item.lokasi}
-                        </span>
-                      ) : (
-                        '-'
-                      )}
-                    </td>
-                    <td className="py-3 px-3">
-                      <div className="flex items-center justify-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateCopies(item.id, -1)}
-                          className="w-7 h-7 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
-                        >
-                          -
-                        </button>
-                        <NumberInput
-                          min={1}
-                          value={item.copies}
-                          selectOnFocus
-                          onValueChange={(val) => handleSetCopies(item.id, Math.max(1, val))}
-                          className="w-14 text-center py-1 font-black bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded text-xs text-slate-900 dark:text-white"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateCopies(item.id, 1)}
-                          className="w-7 h-7 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
-                        >
-                          +
-                        </button>
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteItem(item.id)}
-                        className="p-1.5 text-slate-400 hover:text-red-500 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer"
-                        title="Hapus dari antrean"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    <option value="">{field.empty}</option>
+                    {importHeaders.map((h, i) => (
+                      <option key={`${h}-${i}`} value={h}>
+                        {h}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setImportModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmImport}
+                className="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+              >
+                Masukkan ke Antrean
+              </button>
+            </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 };
+
 export default CetakBarcodeProdukView;
