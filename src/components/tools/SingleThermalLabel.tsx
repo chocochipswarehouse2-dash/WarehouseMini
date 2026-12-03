@@ -8,6 +8,7 @@ import {
 import {
   ThermalBarcodeConfig,
   ThermalPrintItem,
+  getAutoBarcodeNameFontPt,
   getThermalFontFamilyCss,
   getThermalTransformCss,
 } from '../../utils/thermalBarcodeEngine';
@@ -30,7 +31,10 @@ export const SingleThermalLabel: React.FC<SingleThermalLabelProps> = ({
 
   const codeValue = String(item.sku || item.barcode || '1234567890').trim();
   const formattedPrice = formatLabelPriceDisplay(item.price, config as any);
-  const { qrRow1, qrRow2, barcodeFullName } = parseLabelNameAndVariant(item.name || '', item.size);
+  const { qrRow1, qrRow2, barcodeFullName, cleanBaseName, cleanVar } = parseLabelNameAndVariant(
+    item.name || '',
+    item.size
+  );
   const z = isPreview ? zoom : 1;
   const fontFam = getThermalFontFamilyCss(config.fontFamily);
 
@@ -207,7 +211,17 @@ export const SingleThermalLabel: React.FC<SingleThermalLabelProps> = ({
   // 1D Barcode Layout (matching thermalBarcodeEngine print output)
   const barcodeSkuPt = Math.min(Number(config.skuSize) || 6.5, 7.8) * z;
   const barcodePricePt = Math.min(Number(config.priceSize) || 9.5, 11.0) * z;
-  const barcodeNamePt = Math.min(Number(config.productNameSize) || 6.8, 7.6) * z;
+  const showBarcodeSize = Boolean(cleanVar) && config.showVariantSize !== false;
+  const displayBaseName = cleanBaseName || barcodeFullName;
+  const displayFullName = showBarcodeSize ? `${displayBaseName} (${cleanVar})` : displayBaseName;
+  const barcodeNamePt =
+    getAutoBarcodeNameFontPt(
+      displayFullName,
+      Number(config.productNameSize) || 6.8,
+      config.productNameCase === 'uppercase',
+      Boolean(config.productNameBold),
+      baseWidthMm
+    ) * z;
   const hasPriceOrCustom =
     (config.showPrice !== false && Boolean(formattedPrice)) || Boolean(config.customText?.trim());
 
@@ -215,19 +229,19 @@ export const SingleThermalLabel: React.FC<SingleThermalLabelProps> = ({
     <div
       style={{
         ...labelStyle,
-        paddingLeft: `${2.2 * z}mm`,
-        paddingRight: `${2.2 * z}mm`,
+        paddingLeft: `${1.4 * z}mm`,
+        paddingRight: `${1.4 * z}mm`,
       }}
       className={`bg-white text-slate-900 flex flex-col justify-center items-center text-center relative border border-slate-300 print:border-0 ${
         isPreview ? 'shadow-xs rounded-xs select-none' : ''
       }`}
-      title={`${codeValue} - ${barcodeFullName}`}
+      title={`${codeValue} - ${displayFullName}`}
     >
       <div
         className="w-full flex justify-center items-center overflow-hidden"
         style={{ marginBottom: `${0.5 * z}mm` }}
       >
-        <svg ref={barcodeRef} className="max-w-[94%] block mx-auto" />
+        <svg ref={barcodeRef} className="max-w-[90%] block mx-auto" />
       </div>
 
       <div
@@ -278,11 +292,13 @@ export const SingleThermalLabel: React.FC<SingleThermalLabelProps> = ({
               fontWeight: config.productNameBold ? 700 : 400,
               fontStyle: config.productNameItalic ? 'italic' : 'normal',
               textTransform: config.productNameCase === 'uppercase' ? 'uppercase' : 'none',
+              gap: `${0.7 * z}mm`,
             }}
-            className="truncate text-slate-800 w-full"
-            title={barcodeFullName}
+            className="flex justify-center items-baseline text-slate-800 w-full overflow-hidden"
+            title={displayFullName}
           >
-            {barcodeFullName}
+            <span className="min-w-0 truncate">{displayBaseName}</span>
+            {showBarcodeSize && <span className="shrink-0 whitespace-nowrap">({cleanVar})</span>}
           </div>
         )}
       </div>

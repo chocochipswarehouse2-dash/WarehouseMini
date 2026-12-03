@@ -57,12 +57,15 @@ Skill ini mengunci standar cetak stiker barcode & QR produk agar seluruh modul (
 ## 4. Standar Tipografi Butik `50×20mm`
 
 - **Barcode 1D (`CODE128`)**:
-  - Padding horizontal simetris `2.2mm` (`svg` `max-width: 94%; height: 7.2mm; margin: 0 auto`) untuk menjaga *quiet zone* kiri-kanan agar scanner cepat membaca.
+  - Padding horizontal simetris `1.4mm` (`svg` `max-width: 90%; height: auto; margin: 0 auto`) untuk menjaga *quiet zone* kiri-kanan (`>= 3.7mm` di label `50mm`) sekaligus memberi ruang teks nama produk `~47.2mm`.
+  - **Anti-Potong Size pada Nama Panjang (`getAutoBarcodeNameFontPt` + Pinned `(Size)` — `v2.55.1`)**:
+    - Baik `buildThermalPrintHtml` maupun `SingleThermalLabel.tsx` **WAJIB** menghitung ukuran font nama produk menggunakan `getAutoBarcodeNameFontPt(text, basePt, isUppercase, isBold, cellWidthMm)` (skala otomatis berbasis lebar karakter UPPERCASE/bold, batas aman `4.8pt–7.6pt`) agar nama panjang seperti `DOLORES PANTS GREY BLACK DENIM (XL)` menyusut halus menjadi `~5.5pt` dan tampil utuh 1 baris tanpa ellipsis.
+    - Baris nama produk di 1D Barcode **WAJIB** memakai container flex terpusat dengan nama dasar (`cleanBaseName` dari `parseLabelNameAndVariant`) bermode `min-width: 0; overflow: hidden; text-overflow: ellipsis;` dan token ukuran `(${cleanVar})` terpisah bermode `flex-shrink: 0; white-space: nowrap;` — menjamin ukuran (`(XL)`, `(S)`, `(M)`, `(L)`) **TIDAK PERNAH** terpotong bahkan pada nama ekstrem `55+` karakter.
   - Hierarki visual tegas 4 baris terpusat:
-    1. Batang Barcode (`7.2mm`)
-    2. Kode SKU (`JetBrains Mono`, `6.2pt`, `font-weight: 600`, `letter-spacing: 0.35px`)
-    3. Harga Produk (`Quicksand`, `9.5–10.5pt`, Extra Bold `800`)
-    4. Nama Produk + Size (`Quicksand`, `<= 6.8–7.0pt` auto-scale panjang karakter, Semi-Bold `600`, Title Case)
+    1. Batang Barcode
+    2. Kode SKU (`JetBrains Mono`, `<= 7.8pt`, `font-weight: 700`, `letter-spacing: 0.25px`)
+    3. Harga Produk (`Quicksand`, `<= 11.0pt`, Extra Bold `800`)
+    4. Nama Produk + Size (`getAutoBarcodeNameFontPt`, `4.8–7.6pt`, + pinned `flex-shrink: 0` `(${cleanVar})`)
 - **QR Code 2D**:
   - QR box kiri (`11.5–16.5mm`, standar `13.5mm`) + info box kanan (`Nama Model`, `Warna | Size`, `SKU` mono, `Harga`).
 - **Pembatas Outlet (`★ PEMBATAS OUTLET ★`)**:

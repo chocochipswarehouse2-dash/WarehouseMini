@@ -4,6 +4,14 @@
 
 ---
 
+## v2.55.1 — 3 Desember 2026
+**Modul**: Cetak Label Barcode 1D — Anti-Terpotong Nama Produk Panjang & Ukuran (`src/utils/csvToolsUtils.ts`, `src/utils/thermalBarcodeEngine.ts`, `src/components/tools/SingleThermalLabel.tsx`, `.agents/skills/wms-barcode-label-printing/SKILL.md`)
+- **Perbaikan Nama Produk Panjang Terpotong di Mode Barcode 1D (`DOLORES PANTS GREY BLACK DENI...` -> Utuh `DOLORES PANTS GREY BLACK DENIM (XL)`)**:
+  - Menambahkan helper `getAutoBarcodeNameFontPt(text, basePt, isUppercase, isBold, cellWidthMm)` di `thermalBarcodeEngine.ts` yang otomatis menskalakan ukuran font nama produk (`4.8pt–7.6pt`) berdasarkan jumlah karakter, status UPPERCASE/Bold, dan lebar stiker aktual agar nama panjang tampil utuh 1 baris tanpa elipsis (`...`).
+  - Memperbarui `parseLabelNameAndVariant` (`csvToolsUtils.ts`) untuk mengekspos `cleanBaseName` serta merender baris nama 1D Barcode di `buildThermalPrintHtml` dan pratinjau `SingleThermalLabel.tsx` dengan container flex terpusat (`padding` samping `1.4mm`, `svg` `max-width: 90%` untuk quiet zone) dan token ukuran `(${cleanVar})` beratribut **`flex-shrink: 0`** sehingga ukuran `(S)`, `(M)`, `(L)`, `(XL)` tidak pernah terpotong pada cetakan thermal maupun pratinjau layar.
+
+---
+
 ## v2.55.0 — 3 Desember 2026
 **Modul**: Cetak Label Barcode & QR Thermal Terpadu — Port Engine CHOCOCHIPS Tools (`src/utils/thermalBarcodeEngine.ts`, `src/components/tools/SingleThermalLabel.tsx`, `src/components/tools/ThermalLabelSettingsPanel.tsx`, `src/components/CetakBarcodeProdukView.tsx`, `src/components/tools/BatchBarcodePrintModal.tsx`, `.agents/skills/wms-barcode-label-printing/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
 - **Port & Unifikasi Engine Cetak Barcode/QR dari Project `D:\Antigravity\Tools` (`thermalBarcodeEngine.ts`)**:

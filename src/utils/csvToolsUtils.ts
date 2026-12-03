@@ -534,6 +534,7 @@ export function parseLabelNameAndVariant(rawName: string, rawVariant?: string) {
     mainName,
     color,
     cleanVar,
+    cleanBaseName: name,
     qrRow1,
     qrRow2,
     barcodeFullName,

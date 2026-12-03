@@ -223,6 +223,27 @@ export function getThermalTransformCss(config: ThermalBarcodeConfig, zoom = 1): 
   return parts.join(' ');
 }
 
+/**
+ * Auto-scales the 1D barcode product name font size so long UPPERCASE/bold
+ * names fit within the thermal sticker width without truncating the size token.
+ */
+export function getAutoBarcodeNameFontPt(
+  text: string,
+  basePt = 7.5,
+  isUppercase = false,
+  isBold = true,
+  cellWidthMm = 50
+): number {
+  const cappedBase = Math.min(Number(basePt) || 7.5, 7.6);
+  const len = String(text || '').trim().length;
+  if (len <= 0) return cappedBase;
+  const innerWidthMm = Math.max(18, (Number(cellWidthMm) || 50) - 2.8);
+  const availPt = innerWidthMm * 2.83465 * 0.94;
+  const charFactor = (isUppercase ? 0.62 : 0.52) * (isBold ? 1.04 : 1.0);
+  const fitPt = Math.floor((availPt / (len * charFactor)) * 10) / 10;
+  return Math.max(4.8, Math.min(cappedBase, fitPt));
+}
+
 export function buildThermalPrintHtml(
   printPages: Array<Array<ThermalPrintItem | null>>,
   config: ThermalBarcodeConfig,
@@ -284,7 +305,10 @@ export function buildThermalPrintHtml(
 
       const codeValue = String(item.sku || item.barcode || '1234567890').trim();
       const formattedPrice = formatLabelPriceDisplay(item.price, config as any);
-      const { qrRow1, qrRow2, barcodeFullName } = parseLabelNameAndVariant(item.name || '', item.size);
+      const { qrRow1, qrRow2, barcodeFullName, cleanBaseName, cleanVar } = parseLabelNameAndVariant(
+        item.name || '',
+        item.size
+      );
 
       const customTagStr = (config.customText || '').trim();
       let priceLineHtml = '';
@@ -344,12 +368,21 @@ export function buildThermalPrintHtml(
           `<svg class="barcode-target" data-code="${escapeHtml(codeValue)}"></svg>`;
         const barcodeSkuPt = Math.min(Number(config.skuSize) || 6.5, 7.8);
         const barcodePricePt = Math.min(Number(config.priceSize) || 9.5, 11.0);
-        const barcodeNamePt = Math.min(Number(config.productNameSize) || 6.8, 7.6);
+        const showBarcodeSize = Boolean(cleanVar) && config.showVariantSize !== false;
+        const displayBaseName = cleanBaseName || barcodeFullName;
+        const displayFullName = showBarcodeSize ? `${displayBaseName} (${cleanVar})` : displayBaseName;
+        const barcodeNamePt = getAutoBarcodeNameFontPt(
+          displayFullName,
+          Number(config.productNameSize) || 6.8,
+          config.productNameCase === 'uppercase',
+          Boolean(config.productNameBold),
+          cellWidthMm
+        );
 
         stickersHtml +=
           `<div class="sticker-cell is-barcode" style="width: ${singleCellCssWidth} !important; height: ${cellHeightMm}mm !important; box-sizing: border-box; padding: ${
             config.printPaddingMm || 1.0
-          }mm 2.2mm; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; overflow: hidden; background: #ffffff; color: #000000; font-family: ${fontFam};">` +
+          }mm 1.4mm; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; overflow: hidden; background: #ffffff; color: #000000; font-family: ${fontFam};">` +
           `<div class="barcode-svg-wrap" style="width: 100%; display: flex; justify-content: center; align-items: center; overflow: hidden; margin: 0 auto 0.5mm auto;">` +
           barcodeSvgHtml +
           `</div>` +
@@ -363,9 +396,14 @@ export function buildThermalPrintHtml(
             ? `<div style="font-size: ${barcodePricePt}pt; font-weight: ${priceWeight}; font-style: ${priceStyle}; color: #000000; margin: 0.25mm 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%;">${priceLineHtml}</div>`
             : '') +
           (config.showProductName
-            ? `<div style="font-size: ${barcodeNamePt}pt; font-weight: ${pNameWeight}; font-style: ${pNameStyle}; color: #1e293b; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; text-transform: ${
+            ? `<div style="font-size: ${barcodeNamePt}pt; font-weight: ${pNameWeight}; font-style: ${pNameStyle}; color: #1e293b; letter-spacing: -0.01em; width: 100%; display: flex; justify-content: center; align-items: baseline; gap: 0.7mm; overflow: hidden; text-transform: ${
                 config.productNameCase === 'uppercase' ? 'uppercase' : 'none'
-              };" title="${escapeHtml(barcodeFullName)}">${escapeHtml(barcodeFullName)}</div>`
+              };" title="${escapeHtml(displayFullName)}">` +
+              `<span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(displayBaseName)}</span>` +
+              (showBarcodeSize
+                ? `<span style="flex-shrink: 0; white-space: nowrap;">(${escapeHtml(cleanVar)})</span>`
+                : '') +
+              `</div>`
             : '') +
           `</div>` +
           `</div>`;
@@ -429,7 +467,7 @@ export function buildThermalPrintHtml(
     '  background: #000000 !important;' +
     '  color: #ffffff !important;' +
     '}' +
-    'svg { display: block; margin: 0 auto; max-width: 94%; height: auto; }' +
+    'svg { display: block; margin: 0 auto; max-width: 90%; height: auto; }' +
     'img { display: block; }' +
     '</style>' +
     '</head>' +
