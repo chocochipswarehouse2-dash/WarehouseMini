@@ -18,6 +18,7 @@ import { ProductItem } from '../../types';
 import {
   BatchBarcodePrintItem,
   DistFileItem,
+  DistMasterProductLookup,
   downloadZipBlob,
   extractBatchNumber,
   findBestDistSheet,
@@ -52,12 +53,29 @@ export const CsvDistribusiView: React.FC<CsvDistribusiViewProps> = ({ products, 
     const map = new Map<string, number>();
     for (const p of products) {
       const sku = String(p.sku || p.k || '').trim().toUpperCase();
-      if (sku && Number(p.price) > 0) map.set(sku, Number(p.price));
+      const effectivePrice = Number(p.price) > 0 ? Number(p.price) : Number((p.dealpos_channels as any)?.TP) || 0;
+      if (sku && effectivePrice > 0) map.set(sku, effectivePrice);
+    }
+    return map;
+  }, [products]);
+
+  const masterLookupMap = useMemo(() => {
+    const map = new Map<string, DistMasterProductLookup>();
+    for (const p of products) {
+      const sku = String(p.sku || p.k || '').trim().toUpperCase();
+      if (!sku) continue;
+      const effectivePrice = Number(p.price) > 0 ? Number(p.price) : Number((p.dealpos_channels as any)?.TP) || 0;
+      map.set(sku, {
+        name: p.p ? String(p.p).trim() : undefined,
+        size: p.s ? String(p.s).trim() : undefined,
+        price: effectivePrice > 0 ? effectivePrice : undefined,
+      });
     }
     return map;
   }, [products]);
 
   const priceLookup = (skuUpper: string) => priceLookupMap.get(skuUpper);
+  const masterLookup = (skuUpper: string) => masterLookupMap.get(skuUpper);
 
   const activeFile = useMemo(
     () => files.find((f) => f.id === activeFileId) || files[0] || null,
@@ -77,7 +95,7 @@ export const CsvDistribusiView: React.FC<CsvDistribusiViewProps> = ({ products, 
       try {
         const buffer = await file.arrayBuffer();
         const wb = XLSX.read(buffer, { type: 'array' });
-        const { sheetName, parsed } = findBestDistSheet(wb, priceLookup);
+        const { sheetName, parsed } = findBestDistSheet(wb, priceLookup, masterLookup);
         if (!parsed || parsed.parsedProducts.length === 0) {
           onNotify(`Sheet produk/SKU tidak ditemukan pada file "${file.name}".`, 'warning');
           continue;
@@ -112,7 +130,7 @@ export const CsvDistribusiView: React.FC<CsvDistribusiViewProps> = ({ products, 
 
   const handleSheetChange = (sheetName: string) => {
     if (!activeFile) return;
-    const parsed = parseDistSheetData(activeFile.workbook, sheetName, priceLookup);
+    const parsed = parseDistSheetData(activeFile.workbook, sheetName, priceLookup, masterLookup);
     if (!parsed) {
       onNotify(`Sheet "${sheetName}" tidak memiliki header SKU yang valid.`, 'warning');
       return;

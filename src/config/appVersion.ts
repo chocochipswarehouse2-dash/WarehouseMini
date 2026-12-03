@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.54.3",
-  "versionCode": 743,
+  "version": "v2.54.4",
+  "versionCode": 744,
   "buildDate": "3 Desember 2026",
-  "buildHash": "wms-261203-v743-1343",
-  "releaseTitle": "WMS v2.54.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261203-v744-1401",
+  "releaseTitle": "WMS v2.54.4 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
     "Menghapus tombol + Chat Baru ganda di Live Chat",
@@ -30,6 +30,20 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.54.3",
+    "versionCode": 743,
+    "buildDate": "3 Desember 2026",
+    "buildHash": "wms-261203-v743-1343",
+    "releaseTitle": "WMS v2.54.3 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
+      "Menghapus tombol + Chat Baru ganda di Live Chat",
+      "Audit anti-tabrakan bottom bar mobile (< 1024px) lintas modul",
+      "Menyeragamkan semua tab modul ke MobileExpandingTabs dengan tipografi anti-overlap & transisi 60fps"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.54.2",
     "versionCode": 742,
@@ -121,19 +135,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Audit tampilan & ukuran modal Pengaturan Email & Pusat Resolusi agar anti-terpotong",
       "Tambah opsi Link Google Spreadsheet & tombol Export Data CSV di Retur Barang",
       "Desain ulang tabel/kartu & toolbar Retur Barang seragam tema Pesanan Saya (12-kolom rowSpan, Sticky Header, Mobile Compact List, & Action Sheet)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.50.9",
-    "versionCode": 709,
-    "buildDate": "2 Desember 2026",
-    "buildHash": "wms-261202-v709-0743",
-    "releaseTitle": "WMS v2.50.9 — Akurasi Batch Susulan & Pemulihan Audit Hitung Ulang",
-    "releaseNotes": [
-      "Perbaikan false-positive Batch Susulan 97 kode di Audit Hitung Ulang karena tabel penerimaan_produksi tidak memiliki kolom recount_qty.",
-      "Membaca varian hasil audit cloud (recount_audit_results) & menyelaraskan filter Belum/Selisih/Klop dengan qty_nota.",
-      "Menambahkan detektor & pemulihan aman 1-klik (Pulihkan N) untuk 39 kode yang sempat tertimpa Auto-Gabung."
     ],
     "minSupportedVersion": "v2.0.0"
   }

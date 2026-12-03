@@ -1,0 +1,77 @@
+---
+name: wms-barcode-label-printing
+description: Permanent standard and guardrails for Thermal Product Sticker Printing (Barcode 1D Code128 & QR 2D 50x20mm / 104x20mm Twin) in WMS Inventory (`BatchBarcodePrintModal.tsx`, `KatalogBarcodeModal.tsx`, `CetakBarcodeProdukView.tsx`, `CsvBarcodeView.tsx`, `CsvDistribusiView.tsx`, `csvToolsUtils.ts`). Activate whenever modifying thermal label layouts, Excel distribution parsing for barcode quotas, SKU/Price/Name typography, or `@page` print CSS.
+---
+
+# WMS Thermal Barcode & QR Label Printing Standard (`50×20mm` / `104×20mm`)
+
+Skill ini mengunci standar cetak stiker barcode & QR produk agar seluruh modul (`BatchBarcodePrintModal`, `KatalogBarcodeModal`, `CetakBarcodeProdukView`, `CsvBarcodeView`, dan `CsvDistribusiView`) selalu menghasilkan label butik yang presisi, rata tengah, mudah dipindai scanner, dan bebas kebocoran data.
+
+---
+
+## 1. Peta File Arsitektur
+
+| File | Peran |
+| :--- | :--- |
+| `src/utils/csvToolsUtils.ts` | Parser Excel Distribusi (`parseDistSheetData`, `findBestDistSheet`), sanitasi ukuran (`sanitizeLabelVariant`), pembersih Title Case butik (`formatRetailProductName`), & pemecah label QR/Barcode (`parseLabelNameAndVariant`). |
+| `src/components/tools/BatchBarcodePrintModal.tsx` | Modal pratinjau + cetak batch stiker `50×20mm` (1-Line) / `104×20mm` (Twin 2-Line) + stiker hitam `★ PEMBATAS OUTLET ★`. |
+| `src/components/tools/CsvDistribusiView.tsx` | Pembagi Excel pembagian stok -> CSV DealPOS + pengayaan Master Produk (`masterLookup`) ke `BatchBarcodePrintModal`. |
+| `src/components/tools/CsvBarcodeView.tsx` | Cetak barcode dari katalog live Supabase (`master_produk`) / CSV DealPOS. |
+| `src/components/katalog/KatalogBarcodeModal.tsx` | Modal cetak cepat stiker produk 1 SKU / batch dari Katalog Produk. |
+| `src/components/CetakBarcodeProdukView.tsx` | Halaman khusus cetak stiker `50×20mm` lengkap dengan pengatur orientasi & rotasi roll. |
+
+---
+
+## 2. Invarian CSS Paged Media & Centering (Anti-Terpotong & Anti-Pinggir)
+
+1. **Sintaks `@page` WAJIB Valid CSS Paged Media Level 3**:
+   - **DILARANG** menggabungkan ukuran panjang eksplisit dengan keyword orientasi:
+     - ❌ Salah: `@page { size: 50mm 20mm landscape; }` (ditolak Chrome/Blink sehingga Chrome memakai ukuran default driver printer dan memicu garis putih di kanan pembatas).
+     - ✅ Benar: **`@page { size: 50mm 20mm; margin: 0mm !important; }`** (orientasi sudah ditentukan oleh urutan lebar × tinggi).
+2. **Centering Elastis di Lebar Kertas Driver (`width: 100%`)**:
+   - Kontainer `html, body` dan pembungkus halaman (`.print-row-page` / `.thermal-page-wrapper`) WAJIB memakai `width: 100%` + `display: flex; align-items: center; justify-content: center; margin: 0 auto` agar isi label & stiker hitam pembatas outlet (`100%` pada mode 1-line) tidak terdorong ke pinggir kiri bila kertas roll sedikit lebih lebar (mis. `53–55mm`).
+   - Pada mode 2-line Twin (`104×20mm`), tiap `.sticker-cell` tetap berukuran eksplisit `${cellWidthMm}mm` dengan `gap: ${twoLineGapMm}mm` dan `flex-shrink: 0`.
+3. **Anti Halaman Kosong & Anti Clipping Multi-Halaman**:
+   - **DILARANG** mengunci `height: 20mm` pada `html, body` di dokumen multi-halaman (menyebabkan halaman 2 dst. terpotong di Chrome).
+   - Wajib pasang `:last-child { page-break-after: auto !important; break-after: auto !important; }` agar tidak ada stiker kosong di akhir cetakan.
+
+---
+
+## 3. Invarian Kebersihan Data Produk & Anti-Qty-Leak
+
+1. **Deteksi Kolom Excel Distribusi (`parseDistSheetData`)**:
+   - `nameColIdx` dan `variantColIdx` **WAJIB** diinisialisasi `-1` (bukan fallback indeks kolom toko seperti `3` atau `4`).
+   - Bila `variantColIdx >= startCol` (tumpang-tindih dengan kolom toko/qty), wajib di-reset ke `-1` agar qty alokasi toko (mis. `3`, `4`, `1`) tidak pernah dianggap sebagai ukuran/variant.
+2. **Prioritas Master Produk (`masterLookup`)**:
+   - `CsvDistribusiView` dan komponen pemanggil lain **WAJIB** memprioritaskan `nama_produk` dan `size` bersih dari Master Produk (`master_produk`) berdasarkan SKU, serta memanfaatkan `price` maupun `dealpos_channels.TP` bila kolom harga Excel kosong/nol.
+3. **Sanitasi Variant & Anti-Qty di Nama (`sanitizeLabelVariant`, `parseLabelNameAndVariant`)**:
+   - Angka murni `0–23` atau `>= 100` serta string `N pcs` wajib ditolak sebagai ukuran (`''`) karena merupakan angka qty (ukuran celana/sepatu valid mulai `24–99`).
+   - Pola rusak seperti `MIREI TOP BLUE (S) (3)` otomatis dibersihkan menjadi `Mirei Top Blue (S)` tanpa pernah menduplikasi size `(S) (S)`.
+4. **Format Huruf Ritel Butik (`formatRetailProductName`)**:
+   - Nama produk ALL-CAPS (seperti hasil ekspor Excel `MIREI TOP BLUE`) otomatis diubah ke **Title Case** (`Mirei Top Blue`) secara default sambil menjaga token ukuran/akronim (`XS`, `S`, `M`, `L`, `XL`, `XXL`, `S/M`, `OS`, `UV`, `3D`, `PVC`, `V-Neck`, `A-Line`), kecuali user memilih `productNameCase = 'uppercase'` di Pengaturan Label.
+
+---
+
+## 4. Standar Tipografi Butik `50×20mm`
+
+- **Barcode 1D (`CODE128`)**:
+  - Padding horizontal simetris `2.2mm` (`svg` `max-width: 94%; height: 7.2mm; margin: 0 auto`) untuk menjaga *quiet zone* kiri-kanan agar scanner cepat membaca.
+  - Hierarki visual tegas 4 baris terpusat:
+    1. Batang Barcode (`7.2mm`)
+    2. Kode SKU (`JetBrains Mono`, `6.2pt`, `font-weight: 600`, `letter-spacing: 0.35px`)
+    3. Harga Produk (`Quicksand`, `9.5–10.5pt`, Extra Bold `800`)
+    4. Nama Produk + Size (`Quicksand`, `<= 6.8–7.0pt` auto-scale panjang karakter, Semi-Bold `600`, Title Case)
+- **QR Code 2D**:
+  - QR box kiri (`11.5–16.5mm`, standar `13.5mm`) + info box kanan (`Nama Model`, `Warna | Size`, `SKU` mono, `Harga`).
+- **Pembatas Outlet (`★ PEMBATAS OUTLET ★`)**:
+  - Latar hitam pekat (`#000000`) selebar penuh `100%` (1-line) tanpa celah putih di sisi mana pun, garis putus-putus tipis `0.6pt dashed #ffffff`, nama outlet tebal (`9pt`), dan ringkasan `TOTAL: X PCS • Y SKU`.
+
+---
+
+## 5. Checklist Regresi Sebelum Rilis Perubahan Barcode
+
+- [ ] `@page` di `BatchBarcodePrintModal.tsx`, `KatalogBarcodeModal.tsx`, dan `CetakBarcodeProdukView.tsx` tidak memakai kombinasi `<length> <length> landscape/portrait`.
+- [ ] `parseDistSheetData` pada file Excel tanpa kolom Variant (hanya kolom Nama Produk berisi `(S)` diikuti kolom toko berisi angka qty) menghasilkan `variant === ''` dan qty alokasi tetap akurat.
+- [ ] Nama ALL-CAPS seperti `MIREI TOP BLUE (S)` dirender rapi `Mirei Top Blue (S)` (Title Case, tanpa angka qty `(3)`).
+- [ ] Pembatas Outlet hitam penuh edge-to-edge tanpa strip putih kanan dan barcode 1D rata tengah simetris di Chrome Print Preview.
+- [ ] `npm run lint` dan `npm run build` lolos 0 error.

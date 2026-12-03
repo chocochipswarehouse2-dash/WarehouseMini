@@ -176,7 +176,7 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
             }
             @import url('https://fonts.googleapis.com/css2?family=Quicksand:wght@400;500;600;700&display=swap');
             @page {
-              size: 50mm 20mm landscape;
+              size: 50mm 20mm;
               margin: 0mm !important;
             }
             *, *::before, *::after {

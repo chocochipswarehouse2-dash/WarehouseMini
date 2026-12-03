@@ -57,5 +57,6 @@
 - `docs/memory/WMS_MODULE_CHANGELOG.md` — Log kronologis setiap penambahan/revisi fitur semua modul.
 - `SUPABASE_EGRESS_GUARDRAILS.md` & `.agents/skills/wms-supabase-egress-guardrails/SKILL.md` — Mandat Zero-Tolerance Egress, catatan insiden fatal 3,836 GB/hari, & checklist audit query wajib semua agen.
 - `.agents/skills/wms-data-evaluation-double-check/SKILL.md`, `.agents/skills/wms-hr-integrity-guardrails/SKILL.md`, & `GEMINI.md` §1B — Mandat Evaluasi & Double-Check Data Lintas Tabel + Guardrail Preventif HR (Lembur, Cuti, Presensi, Payroll) untuk semua agen coding.
+- `.agents/skills/wms-barcode-label-printing/SKILL.md` — Standar permanen cetak stiker barcode & QR thermal `50×20mm` / `104×20mm` (`BatchBarcodePrintModal`, `KatalogBarcodeModal`, `CetakBarcodeProdukView`, `CsvBarcodeView`, `CsvDistribusiView`, `csvToolsUtils`), validasi `@page` CSS Level 3, anti-qty-leak parser, dan tipografi Title Case butik.
 - `docs/memory/AI_CAPABILITY_GAPS.md` — Backlog laporan tugas yang belum bisa dieksekusi Asisten AI (disinkronkan dari Supabase via `node tools/pull_ai_dev_reports.cjs`).
 - `docs/PENDING_PLANS.md` — Daftar PRD & rencana fitur yang masih `⏳ PENDING REVIEW`.

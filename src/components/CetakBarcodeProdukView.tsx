@@ -320,7 +320,6 @@ export const CetakBarcodeProdukView: React.FC<CetakBarcodeProdukViewProps> = ({
 
       // 2. Derive Layout and Sizing Variables
       const isLandscape = settings.printOrientation === 'landscape';
-      const pageOrientationKeyword = isLandscape ? ' landscape' : ' portrait';
       const stickerW = isLandscape ? '50mm' : '20mm';
       const stickerH = isLandscape ? '20mm' : '50mm';
       const rotationAngle = settings.rotationAngle ?? (settings.isRotated180 ? 180 : 0);
@@ -470,7 +469,7 @@ export const CetakBarcodeProdukView: React.FC<CetakBarcodeProdukViewProps> = ({
             color: #000000 !important;
           }
           @page {
-            size: ${stickerW} ${stickerH}${pageOrientationKeyword};
+            size: ${stickerW} ${stickerH};
             margin: 0mm !important;
           }
         }
@@ -515,7 +514,7 @@ export const CetakBarcodeProdukView: React.FC<CetakBarcodeProdukViewProps> = ({
                 color-scheme: light !important;
               }
               @page {
-                size: ${stickerW} ${stickerH}${pageOrientationKeyword};
+                size: ${stickerW} ${stickerH};
                 margin: 0mm !important;
               }
               * {

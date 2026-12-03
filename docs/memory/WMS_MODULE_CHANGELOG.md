@@ -4,6 +4,18 @@
 
 ---
 
+## v2.54.4 — 3 Desember 2026
+**Modul**: Cetak Stiker Barcode & QR Thermal (`src/utils/csvToolsUtils.ts`, `src/components/tools/CsvDistribusiView.tsx`, `src/components/tools/BatchBarcodePrintModal.tsx`, `src/components/katalog/KatalogBarcodeModal.tsx`, `src/components/CetakBarcodeProdukView.tsx`, `.agents/skills/wms-barcode-label-printing/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)
+- **Perbaikan Qty Nyasar `(3)` di Nama Produk & Format Title Case Rapi (`csvToolsUtils.ts`, `CsvDistribusiView.tsx`)**:
+  - Memperbaiki bug di `parseDistSheetData` yang sebelumnya memakai fallback `variantColIdx = 4`: saat Excel pembagian stok tidak memiliki kolom Variant terpisah, kolom ke-5 (`DPM` / toko pertama berisi angka qty `3, 4, 1, 2`) terbaca sebagai `variant` lalu ditempel ke belakang nama produk (`MIREI TOP BLUE (S) (3)`). Kini `nameColIdx = -1` / `variantColIdx = -1`, kolom variant ditolak bila tumpang-tindih dengan kolom toko, dan `sanitizeLabelVariant` menolak angka qty murni (`0–23` / `>= 100` / `N pcs`).
+  - Menambahkan pengayaan **Master Produk (`masterLookup`)** di `CsvDistribusiView.tsx` serta helper **`formatRetailProductName`** & pembaruan `parseLabelNameAndVariant` agar nama produk ALL-CAPS otomatis tampil **Title Case** butik yang rapi (`Mirei Top Blue (S)`), bebas duplikasi size, dan tersedia opsi `Format Huruf Nama` (`Title Case (Rapi)` vs `HURUF BESAR SEMUA`) di Pengaturan Label.
+- **Penyempurnaan Tipografi Butik `50×20mm` & Perbaikan Sintaks `@page` CSS (`BatchBarcodePrintModal.tsx`, `KatalogBarcodeModal.tsx`, `CetakBarcodeProdukView.tsx`)**:
+  - Menghapus keyword `landscape`/`portrait` setelah pasangan panjang eksplisit `@page { size: 50mm 20mm; }` sesuai standar CSS Paged Media Level 3 agar Chrome Printer tidak menolak aturan `size` dan tidak menyisakan celah putih di kanan pembatas outlet.
+  - Menyeimbangkan hierarki visual 1D Barcode (`svg` terpusat `7.2mm` + quiet zone `2.2mm`, SKU monospace `6.2pt`, Harga tegas `9.5–10.5pt`, Nama `<= 6.8–7.0pt`) dan menyelaraskan `StickerPreviewCard`.
+- **Skill Guardrail Permanen (`.agents/skills/wms-barcode-label-printing/SKILL.md`)**: Menambahkan skill standar cetak stiker barcode & QR `50×20mm` dan mendaftarkannya ke `docs/memory/WMS_FEATURE_REGISTRY.md`.
+
+---
+
 ## v2.54.3 — 3 Desember 2026
 **Modul**: Cetak Stiker Barcode & QR Thermal (`src/components/tools/BatchBarcodePrintModal.tsx`, `src/components/katalog/KatalogBarcodeModal.tsx`, `src/components/CetakBarcodeProdukView.tsx`)
 - **Perbaikan Posisi Cetak Barcode & Pembatas Outlet Rata Tengah (Center)**:

@@ -202,26 +202,30 @@ const StickerPreviewCard: React.FC<{
     );
   }
 
-  // 1D Barcode Preview (Top SVG -> SKU -> Price -> Product Name + Size)
-  const autoFontSize = getAutoProductNameFontSize(barcodeFullName, config.productNameSize);
+  // 1D Barcode Preview (Boutique 50x20mm: Top SVG -> Mono SKU -> Hero Price -> Clean Product Name + Size)
+  const previewBarcodeNameFont = getAutoProductNameFontSize(
+    barcodeFullName,
+    Math.min(Number(config.productNameSize) || 6.8, 7.0)
+  );
+  const previewBarcodePriceFont = Math.min(Number(config.priceSize) || 9.5, 10.5);
 
   return (
     <div
-      className="w-[190px] h-[76px] bg-white border border-slate-300 rounded shadow-xs p-1 flex flex-col justify-center items-center text-center overflow-hidden select-none text-slate-900 transition-transform duration-200"
+      className="w-[190px] h-[76px] bg-white border border-slate-300 rounded shadow-xs px-2 py-1 flex flex-col justify-center items-center text-center overflow-hidden select-none text-slate-900 transition-transform duration-200"
       style={{
         transform: rotation ? `rotate(${rotation}deg)` : undefined,
         transformOrigin: 'center center',
       }}
-      title={`${item.sku} - ${item.name}`}
+      title={`${item.sku} - ${barcodeFullName}`}
     >
-      <div className="w-full flex justify-center items-center overflow-hidden mb-0.5">
-        <svg ref={barcodeSvgRef} className="max-w-full block"></svg>
+      <div className="w-full flex justify-center items-center overflow-hidden mb-0.5 px-1">
+        <svg ref={barcodeSvgRef} className="max-w-[94%] max-h-[27px] block mx-auto"></svg>
       </div>
       <div className="w-full flex flex-col justify-center items-center text-center overflow-hidden leading-tight">
         {config.showSku && (
           <div
-            style={{ fontSize: `${Number(config.skuSize) || 7.5}pt` }}
-            className="font-mono font-bold text-slate-900 tracking-tight truncate w-full"
+            style={{ fontSize: '6.2pt', letterSpacing: '0.35px' }}
+            className="font-mono font-semibold text-slate-900 truncate w-full"
           >
             {config.skuPrefix}
             {item.sku}
@@ -229,8 +233,12 @@ const StickerPreviewCard: React.FC<{
         )}
         {priceLine ? (
           <div
-            style={{ fontSize: `${Number(config.priceSize) || 9.5}pt` }}
-            className="font-extrabold text-slate-950 truncate w-full tracking-tight"
+            style={{
+              fontSize: `${previewBarcodePriceFont}pt`,
+              fontWeight: Number(config.priceFontWeight) || 800,
+              fontFamily: "'Quicksand', sans-serif",
+            }}
+            className="text-slate-950 truncate w-full tracking-tight leading-tight my-[1px]"
           >
             {priceLine}
           </div>
@@ -238,10 +246,11 @@ const StickerPreviewCard: React.FC<{
         {config.showProductName && (
           <div
             style={{
-              fontSize: `${autoFontSize}pt`,
+              fontSize: `${previewBarcodeNameFont}pt`,
+              fontFamily: "'Quicksand', sans-serif",
               textTransform: config.productNameCase === 'uppercase' ? 'uppercase' : 'none',
             }}
-            className="font-bold text-slate-800 truncate w-full"
+            className="font-semibold text-slate-900 truncate w-full leading-tight"
           >
             {barcodeFullName}
           </div>
@@ -403,18 +412,17 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
           const oTotalSkus = oItems.length;
 
           return `
-            <div class="sticker-cell sticker-divider" style="width: ${singleCellCssWidth} !important; height: ${cellHeightMm}mm !important; box-sizing: border-box !important; padding: 1.2mm 2mm !important; display: flex !important; flex-direction: column !important; justify-content: center !important; align-items: center !important; text-align: center !important; background: #000000 !important; color: #ffffff !important; overflow: hidden !important; font-family: system-ui, -apple-system, sans-serif !important; ${
+            <div class="sticker-cell sticker-divider" style="width: ${singleCellCssWidth} !important; height: ${cellHeightMm}mm !important; box-sizing: border-box !important; padding: 1.4mm 2.5mm !important; display: flex !important; flex-direction: column !important; justify-content: center !important; align-items: center !important; text-align: center !important; background: #000000 !important; color: #ffffff !important; overflow: hidden !important; font-family: 'Quicksand', system-ui, -apple-system, sans-serif !important; ${
               effectiveTransform
                 ? `transform: ${effectiveTransform} !important; transform-origin: center center !important;`
                 : ''
             }">
-              <div style="font-size: 5.5pt; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; color: #ffffff; border-bottom: 1px dashed #ffffff; width: 100%; padding-bottom: 0.5mm; margin-bottom: 0.8mm;">★ PEMBATAS OUTLET ★</div>
-              <div style="font-size: 8.5pt; font-weight: 900; line-height: 1.15; color: #ffffff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;">${escapeHtml(
+              <div style="font-size: 5.5pt; font-weight: 800; letter-spacing: 1.1px; text-transform: uppercase; color: #ffffff; border-bottom: 0.6pt dashed #ffffff; width: 100%; padding-bottom: 0.6mm; margin-bottom: 0.9mm;">★ PEMBATAS OUTLET ★</div>
+              <div style="font-size: 9pt; font-weight: 900; line-height: 1.15; color: #ffffff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;">${escapeHtml(
                 oName
               )}</div>
-              <div style="font-size: 6.5pt; font-weight: 700; color: #e2e8f0; margin-top: 0.8mm; display: flex; gap: 2.5mm; justify-content: center; align-items: center;">
-                <span>TOTAL: <b>${oTotalPcs} PCS</b></span>
-                <span>(${oTotalSkus} SKU)</span>
+              <div style="font-size: 6.4pt; font-weight: 700; color: #f1f5f9; margin-top: 0.7mm; letter-spacing: 0.2px;">
+                TOTAL: <b>${oTotalPcs} PCS</b> &bull; ${oTotalSkus} SKU
               </div>
             </div>
           `;
@@ -497,44 +505,41 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
           `;
         }
 
-        // 1D Barcode Standard Layout: Top Barcode SVG -> SKU -> Price -> Product Name (Size)
-        const autoFontSize = getAutoProductNameFontSize(barcodeFullName, config.productNameSize);
+        // 1D Barcode Boutique Layout: Top Barcode SVG (with >=2mm quiet zones) -> Mono SKU -> Hero Price -> Clean Product Name (Size)
+        const barcodeNamePt = getAutoProductNameFontSize(
+          barcodeFullName,
+          Math.min(Number(config.productNameSize) || 6.8, 7.0)
+        );
+        const barcodePricePt = Math.min(Number(config.priceSize) || 9.5, 10.5);
+        const barcodePriceWeight = Number(config.priceFontWeight) || 800;
 
         return `
           <div class="sticker-cell is-barcode" style="width: ${singleCellCssWidth} !important; height: ${cellHeightMm}mm !important; box-sizing: border-box !important; padding: ${
-            config.printPaddingMm || 1.0
-          }mm 2mm !important; display: flex !important; flex-direction: column !important; justify-content: center !important; align-items: center !important; text-align: center !important; overflow: hidden !important; background: #ffffff !important; color: #000000 !important; ${
+            config.printPaddingMm || 1.1
+          }mm 2.2mm !important; display: flex !important; flex-direction: column !important; justify-content: center !important; align-items: center !important; text-align: center !important; overflow: hidden !important; background: #ffffff !important; color: #000000 !important; font-family: 'Quicksand', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important; ${
           effectiveTransform
             ? `transform: ${effectiveTransform} !important; transform-origin: center center !important;`
             : ''
         }">
-            <div style="width: 100%; display: flex; justify-content: center; align-items: center; overflow: hidden; margin: 0 auto 0.5mm auto;">
+            <div style="width: 100%; display: flex; justify-content: center; align-items: center; overflow: hidden; margin: 0 auto 0.55mm auto;">
               ${codeAsset}
             </div>
-            <div style="width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; overflow: hidden; line-height: 1.15;">
+            <div style="width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; overflow: hidden; line-height: 1.12;">
               ${
                 config.showSku
-                  ? `<div style="font-family: monospace; font-size: ${
-                      Number(config.skuSize) || 7.5
-                    }pt; font-weight: ${
-                      config.skuBold ? '700' : '400'
-                    }; color: #0f172a; letter-spacing: -0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%;">${escapeHtml(
+                  ? `<div style="font-family: 'JetBrains Mono', monospace; font-size: 6.2pt; font-weight: 600; color: #111111; letter-spacing: 0.35px; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%;">${escapeHtml(
                       config.skuPrefix
                     )}${escapeHtml(it.sku)}</div>`
                   : ''
               }
               ${
                 priceLine
-                  ? `<div style="font-size: ${Number(config.priceSize) || 9.5}pt; font-weight: ${
-                      config.priceBold ? '800' : '400'
-                    }; color: #000000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; letter-spacing: -0.2px; margin: 0.5px 0;">${priceLine}</div>`
+                  ? `<div style="font-family: 'Quicksand', sans-serif; font-size: ${barcodePricePt}pt; font-weight: ${barcodePriceWeight}; color: #000000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; letter-spacing: -0.01em; line-height: 1.12; margin: 0.3mm 0 0.25mm 0;">${priceLine}</div>`
                   : ''
               }
               ${
                 config.showProductName
-                  ? `<div style="font-size: ${autoFontSize}pt; font-weight: ${
-                      config.productNameBold ? '700' : '400'
-                    }; color: #1e293b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; text-transform: ${
+                  ? `<div style="font-family: 'Quicksand', sans-serif; font-size: ${barcodeNamePt}pt; font-weight: 600; color: #111111; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; letter-spacing: -0.01em; line-height: 1.12; text-transform: ${
                       config.productNameCase === 'uppercase' ? 'uppercase' : 'none'
                     };" title="${escapeHtml(barcodeFullName)}">${escapeHtml(barcodeFullName)}</div>`
                   : ''
@@ -574,7 +579,7 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
       color-scheme: light !important;
     }
     @page {
-      size: ${pageWidthMm}mm ${pageHeightMm}mm ${isPortrait ? 'portrait' : 'landscape'};
+      size: ${pageWidthMm}mm ${pageHeightMm}mm;
       margin: 0mm !important;
     }
     * {
@@ -622,7 +627,8 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
       background: #ffffff !important;
       box-sizing: border-box !important;
     }
-    svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+    svg { display: block; margin: 0 auto; max-width: 94%; height: auto; }
+    .is-barcode svg { width: auto !important; max-width: 94% !important; height: 7.2mm !important; }
     img { display: block; }
   </style>
 </head>
@@ -809,7 +815,7 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
                   <span className="text-purple-600 font-bold">T</span>
                   <span>Font Nama Produk &amp; Size:</span>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="text-[11px] text-slate-500 font-bold block mb-1">Ukuran Huruf:</label>
                     <select
@@ -847,6 +853,23 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
                       <option value="600">Semi-Bold (600)</option>
                       <option value="700">Bold (700)</option>
                       <option value="800">Extra Bold (800)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] text-slate-500 font-bold block mb-1">Format Huruf Nama:</label>
+                    <select
+                      value={config.productNameCase || 'normal'}
+                      onChange={(e) =>
+                        setConfig((p) => ({
+                          ...p,
+                          productNameCase: e.target.value as 'normal' | 'uppercase',
+                        }))
+                      }
+                      className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500"
+                    >
+                      <option value="normal">Title Case (Rapi)</option>
+                      <option value="uppercase">HURUF BESAR SEMUA</option>
                     </select>
                   </div>
                 </div>

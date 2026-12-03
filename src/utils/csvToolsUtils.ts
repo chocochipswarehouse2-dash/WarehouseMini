@@ -393,20 +393,91 @@ const KNOWN_COLORS_LIST = [
 ];
 KNOWN_COLORS_LIST.sort((a, b) => b.length - a.length);
 
-export function getAutoProductNameFontSize(text: string, baseSize = 7.5): number {
+const PRESERVE_UPPER_WORDS = new Set([
+  'XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', '2XL', '3XL', '4XL',
+  'OS', 'UV', '3D', '2D', '2IN1', '3IN1', 'PVC', 'PU', 'LED', 'USB',
+  'VIP', 'QC', 'II', 'III', 'IV', 'VI', 'VII', 'VIII', 'IX',
+]);
+
+/**
+ * Mengubah nama produk ALL-CAPS menjadi Title Case butik yang rapi,
+ * sambil mempertahankan token ukuran/akronim (XL, S/M, PVC, UV, 3D, V-Neck).
+ */
+export function formatRetailProductName(raw: string): string {
+  const clean = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const hasLower = /[a-z]/.test(clean);
+  const hasUpperLetters = /[A-Z]{2,}/.test(clean);
+  if (hasLower || !hasUpperLetters) {
+    return clean;
+  }
+
+  return clean
+    .split(/(\s+|[-/()])/)
+    .map((part) => {
+      if (!part || /^(\s+|[-/()])$/.test(part)) return part;
+      const up = part.toUpperCase();
+      if (PRESERVE_UPPER_WORDS.has(up)) return up;
+      return up.charAt(0) + up.slice(1).toLowerCase();
+    })
+    .join('');
+}
+
+/**
+ * Membersihkan field variant/size dan menolak nilai qty nyasar (seperti "3", "(4)", "2 pcs")
+ * agar tidak pernah masuk ke nama produk di stiker barcode.
+ */
+export function sanitizeLabelVariant(rawVariant?: string): string {
+  let clean = String(rawVariant || '').replace(/\s+/g, ' ').trim();
+  if (!clean || clean === '-' || /^(default|none|one\s*size|n\/a|null|undefined)$/i.test(clean)) {
+    return '';
+  }
+  clean = clean.replace(/^\((.*)\)$/, '$1').trim();
+  if (!clean || clean === '-' || /^\d+\s*pcs$/i.test(clean)) return '';
+
+  // Angka kecil (0-23) atau >= 100 hampir pasti alokasi qty toko, bukan ukuran (celana/sepatu 24-48)
+  if (/^\d+$/.test(clean)) {
+    const n = parseInt(clean, 10);
+    if (n < 24 || n >= 100) return '';
+    return String(n);
+  }
+
+  const upper = clean.toUpperCase();
+  if (/^(XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL|4XL|OS)(\/(XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL|4XL|OS))*$/.test(upper)) {
+    return upper;
+  }
+  if (/^ALL\s*SIZE$/i.test(clean)) return 'All Size';
+  if (/^FREE\s*SIZE$/i.test(clean)) return 'Free Size';
+  return clean;
+}
+
+export function getAutoProductNameFontSize(text: string, baseSize = 6.8): number {
   const len = (text || '').length;
-  const base = Number(baseSize) || 7.5;
-  if (len > 34) return Math.min(base, Math.max(5.5, base - 2.0));
-  if (len > 28) return Math.min(base, Math.max(6.0, base - 1.5));
-  if (len > 22) return Math.min(base, Math.max(6.6, base - 0.8));
+  const base = Number(baseSize) || 6.8;
+  if (len > 34) return Math.min(base, Math.max(5.2, base - 1.4));
+  if (len > 28) return Math.min(base, Math.max(5.6, base - 1.0));
+  if (len > 22) return Math.min(base, Math.max(6.0, base - 0.5));
   return base;
 }
 
+const TRAILING_SIZE_PLUS_QTY_RE =
+  /(\((?:XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL|4XL|(?:XXS|XS|S|M|L|XL|XXL)(?:\/(?:XXS|XS|S|M|L|XL|XXL))+|ALL\s*SIZE|FREE\s*SIZE|OS|\d{2})\))\s*\(\d{1,3}\)\s*$/i;
+const TRAILING_SIZE_PAREN_RE =
+  /\s*\(((?:XXS|XS|S|M|L|XL|XXL|XXXL|2XL|3XL|4XL|(?:XXS|XS|S|M|L|XL|XXL)(?:\/(?:XXS|XS|S|M|L|XL|XXL))+|ALL\s*SIZE|FREE\s*SIZE|OS|\d{2}))\)\s*$/i;
+
 export function parseLabelNameAndVariant(rawName: string, rawVariant?: string) {
-  const name = (rawName || '').trim();
-  const varStr = (rawVariant || '').trim();
-  const isPlaceholderVar = !varStr || varStr === '-' || /^(default|all\s*size|none|one\s*size)$/i.test(varStr);
-  const cleanVar = isPlaceholderVar ? '' : varStr;
+  let rawClean = String(rawName || '').replace(/\s+/g, ' ').trim();
+  rawClean = rawClean.replace(TRAILING_SIZE_PLUS_QTY_RE, '$1').trim();
+
+  let embeddedSize = '';
+  const sizeMatch = rawClean.match(TRAILING_SIZE_PAREN_RE);
+  if (sizeMatch) {
+    embeddedSize = sanitizeLabelVariant(sizeMatch[1]);
+    rawClean = rawClean.slice(0, sizeMatch.index).trim();
+  }
+
+  const name = formatRetailProductName(rawClean);
+  const cleanVar = embeddedSize || sanitizeLabelVariant(rawVariant);
 
   const nameLower = name.toLowerCase();
   let splitDone = false;
@@ -438,7 +509,7 @@ export function parseLabelNameAndVariant(rawName: string, rawVariant?: string) {
   if (!splitDone || !color) {
     for (const c of KNOWN_COLORS_LIST) {
       if (nameLower.endsWith(' ' + c.toLowerCase())) {
-        color = c;
+        color = name.substring(name.length - c.length).trim();
         mainName = name.substring(0, name.length - c.length - 1).trim();
         break;
       }
@@ -457,12 +528,7 @@ export function parseLabelNameAndVariant(rawName: string, rawVariant?: string) {
   }
 
   // Barcode format (50x20mm standard: Name (Size)):
-  let barcodeFullName = name;
-  if (cleanVar) {
-    if (!name.endsWith(`(${cleanVar})`) && !name.endsWith(`[${cleanVar}]`)) {
-      barcodeFullName = `${name} (${cleanVar})`;
-    }
-  }
+  const barcodeFullName = cleanVar ? `${name} (${cleanVar})` : name;
 
   return {
     mainName,
@@ -490,10 +556,17 @@ export function extractBatchNumber(name: string, sheet = ''): string {
   return cleanName || 'DIST';
 }
 
+export interface DistMasterProductLookup {
+  name?: string;
+  size?: string;
+  price?: number | string;
+}
+
 export function parseDistSheetData(
   wb: XLSX.WorkBook,
   sheetName: string,
-  priceLookup?: (sku: string) => number | string | undefined
+  priceLookup?: (sku: string) => number | string | undefined,
+  masterLookup?: (sku: string) => DistMasterProductLookup | undefined
 ) {
   const ws = wb.Sheets[sheetName];
   if (!ws) return null;
@@ -503,8 +576,8 @@ export function parseDistSheetData(
 
   let headerRowIdx = -1;
   let skuColIdx = -1;
-  let nameColIdx = 3;
-  let variantColIdx = 4;
+  let nameColIdx = -1;
+  let variantColIdx = -1;
   let priceColIdx = -1;
   let qtyAwalIdx = -1;
 
@@ -518,7 +591,7 @@ export function parseDistSheetData(
         skuColIdx = c;
       } else if (val.includes('NAMA PRODUK') || val === 'PRODUK' || val === 'NAME' || val === 'NAMA') {
         nameColIdx = c;
-      } else if (val === 'VARIANT' || val === 'VARIAN' || val === 'SIZE') {
+      } else if (val === 'VARIANT' || val === 'VARIAN' || val === 'SIZE' || val === 'UKURAN') {
         variantColIdx = c;
       } else if (val === 'HARGA' || val === 'PRICE' || val === 'UNIT PRICE' || val === 'HARGA JUAL') {
         priceColIdx = c;
@@ -532,7 +605,12 @@ export function parseDistSheetData(
   if (headerRowIdx === -1 || skuColIdx === -1) return null;
 
   const headers = rawRows[headerRowIdx] || [];
-  const startCol = qtyAwalIdx !== -1 ? qtyAwalIdx + 1 : Math.max(skuColIdx, priceColIdx) + 1;
+  const startCol = qtyAwalIdx !== -1 ? qtyAwalIdx + 1 : Math.max(skuColIdx, priceColIdx, nameColIdx, variantColIdx) + 1;
+
+  // Jika kolom variant tumpang-tindih dengan kolom toko/qty (>= startCol), batalkan deteksi variant
+  if (variantColIdx >= startCol) {
+    variantColIdx = -1;
+  }
 
   const stores: DistStoreCol[] = [];
   if (qtyAwalIdx !== -1) {
@@ -590,8 +668,11 @@ export function parseDistSheetData(
     const skuStr = String(row[skuColIdx]).trim();
     if (!skuStr || ['TOTAL', 'SUM', 'SUBTOTAL'].includes(skuStr.toUpperCase())) continue;
 
-    const nameStr = row[nameColIdx] ? String(row[nameColIdx]).trim() : '';
-    const variantStr = row[variantColIdx] ? String(row[variantColIdx]).trim() : '';
+    const sheetNameRaw = nameColIdx !== -1 && row[nameColIdx] ? String(row[nameColIdx]).trim() : '';
+    const sheetVarRaw = variantColIdx !== -1 && row[variantColIdx] ? String(row[variantColIdx]).trim() : '';
+    const masterInfo = masterLookup ? masterLookup(skuStr.toUpperCase()) : undefined;
+    const nameStr = masterInfo?.name ? String(masterInfo.name).trim() : sheetNameRaw;
+    const variantStr = sanitizeLabelVariant(masterInfo?.size || sheetVarRaw);
 
     const allocations: Record<string, number> = {};
     stores.forEach((s) => {
@@ -615,6 +696,9 @@ export function parseDistSheetData(
       if (rawPrice && Number(rawPrice) > 0) {
         priceStr = rawPrice;
       }
+    }
+    if ((priceStr === '0' || !priceStr) && masterInfo?.price !== undefined && Number(masterInfo.price) > 0) {
+      priceStr = String(masterInfo.price);
     }
     if ((priceStr === '0' || !priceStr) && priceLookup) {
       const cat = priceLookup(skuStr.toUpperCase());
@@ -657,7 +741,8 @@ export function parseDistSheetData(
 
 export function findBestDistSheet(
   wb: XLSX.WorkBook,
-  priceLookup?: (sku: string) => number | string | undefined
+  priceLookup?: (sku: string) => number | string | undefined,
+  masterLookup?: (sku: string) => DistMasterProductLookup | undefined
 ) {
   if (!wb || !wb.SheetNames || wb.SheetNames.length === 0) {
     return { sheetName: '', parsed: null };
@@ -684,13 +769,13 @@ export function findBestDistSheet(
   });
 
   for (const s of sortedSheets) {
-    const parsed = parseDistSheetData(wb, s, priceLookup);
+    const parsed = parseDistSheetData(wb, s, priceLookup, masterLookup);
     if (parsed && parsed.parsedProducts.length > 0) {
       return { sheetName: s, parsed };
     }
   }
   for (const s of wb.SheetNames) {
-    const parsed = parseDistSheetData(wb, s, priceLookup);
+    const parsed = parseDistSheetData(wb, s, priceLookup, masterLookup);
     if (parsed) return { sheetName: s, parsed };
   }
   return { sheetName: wb.SheetNames[0], parsed: null };
