@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.54.2",
-  "versionCode": 742,
+  "version": "v2.54.3",
+  "versionCode": 743,
   "buildDate": "3 Desember 2026",
-  "buildHash": "wms-261203-v742-1255",
-  "releaseTitle": "WMS v2.54.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261203-v743-1343",
+  "releaseTitle": "WMS v2.54.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
     "Menghapus tombol + Chat Baru ganda di Live Chat",
@@ -30,6 +30,20 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.54.2",
+    "versionCode": 742,
+    "buildDate": "3 Desember 2026",
+    "buildHash": "wms-261203-v742-1255",
+    "releaseTitle": "WMS v2.54.2 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
+      "Menghapus tombol + Chat Baru ganda di Live Chat",
+      "Audit anti-tabrakan bottom bar mobile (< 1024px) lintas modul",
+      "Menyeragamkan semua tab modul ke MobileExpandingTabs dengan tipografi anti-overlap & transisi 60fps"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.54.1",
     "versionCode": 741,
@@ -120,18 +134,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Perbaikan false-positive Batch Susulan 97 kode di Audit Hitung Ulang karena tabel penerimaan_produksi tidak memiliki kolom recount_qty.",
       "Membaca varian hasil audit cloud (recount_audit_results) & menyelaraskan filter Belum/Selisih/Klop dengan qty_nota.",
       "Menambahkan detektor & pemulihan aman 1-klik (Pulihkan N) untuk 39 kode yang sempat tertimpa Auto-Gabung."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.50.8",
-    "versionCode": 708,
-    "buildDate": "2 Desember 2026",
-    "buildHash": "wms-261202-v708-0551",
-    "releaseTitle": "WMS v2.50.8 — Akurasi Hitungan JNE Rekap & Anti-Reload Tab Pesanan Saya",
-    "releaseNotes": [
-      "Memperbaiki bug penghitungan ganda Perlu Isi Deskripsi dan persentase 100% palsu di Rekap Tagihan JNE (JNEmember & JNECorporated)",
-      "Menerapkan Lazy Visited-Tab Keep-Alive di PesananSayaView serta menjeda countdown timer tab tersembunyi agar pindah antar tab kanal tidak memuat ulang data dan stok."
     ],
     "minSupportedVersion": "v2.0.0"
   }

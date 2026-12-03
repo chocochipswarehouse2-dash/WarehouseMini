@@ -185,8 +185,8 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
               padding: 0;
             }
             html, body {
-              width: 50mm !important;
-              height: 20mm !important;
+              width: 100% !important;
+              min-width: 100% !important;
               margin: 0 !important;
               padding: 0 !important;
               background: #ffffff !important;
@@ -197,11 +197,12 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
               print-color-adjust: exact !important;
             }
             .thermal-page-wrapper {
-              display: block !important;
+              display: flex !important;
+              align-items: center !important;
+              justify-content: center !important;
               position: relative !important;
-              width: 50mm !important;
+              width: 100% !important;
               height: 20mm !important;
-              max-width: 50mm !important;
               max-height: 20mm !important;
               page-break-before: auto !important;
               page-break-after: always !important;
@@ -214,11 +215,16 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
               padding: 0 !important;
               box-sizing: border-box !important;
             }
+            .thermal-page-wrapper:last-child {
+              page-break-after: auto !important;
+              break-after: auto !important;
+            }
             .thermal-page-inner {
               width: 50mm !important;
               height: 20mm !important;
               max-width: 50mm !important;
               max-height: 20mm !important;
+              margin: 0 auto !important;
               box-sizing: border-box !important;
               padding: 1.0mm 1.5mm !important;
               display: flex !important;

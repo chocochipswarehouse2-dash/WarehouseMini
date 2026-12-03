@@ -536,6 +536,7 @@ export const CetakBarcodeProdukView: React.FC<CetakBarcodeProdukViewProps> = ({
               .sticker-card {
                 width: ${stickerW};
                 height: ${stickerH};
+                margin: 0 auto !important;
                 page-break-after: always;
                 break-after: page;
                 overflow: hidden;
@@ -544,6 +545,10 @@ export const CetakBarcodeProdukView: React.FC<CetakBarcodeProdukViewProps> = ({
                 align-items: center;
                 box-sizing: border-box;
                 ${rotationAngle ? `transform: rotate(${rotationAngle}deg); transform-origin: center center;` : ''}
+              }
+              .sticker-card:last-child {
+                page-break-after: auto;
+                break-after: auto;
               }
               .sticker-card.mode-landscape {
                 flex-direction: row;

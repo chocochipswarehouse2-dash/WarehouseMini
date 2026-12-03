@@ -4,6 +4,15 @@
 
 ---
 
+## v2.54.3 — 3 Desember 2026
+**Modul**: Cetak Stiker Barcode & QR Thermal (`src/components/tools/BatchBarcodePrintModal.tsx`, `src/components/katalog/KatalogBarcodeModal.tsx`, `src/components/CetakBarcodeProdukView.tsx`)
+- **Perbaikan Posisi Cetak Barcode & Pembatas Outlet Rata Tengah (Center)**:
+  - Sebelumnya pada pratinjau/cetak thermal, kontainer `html, body` dan `.print-row-page` terkunci di lebar tetap `50mm` rata kiri, sehingga ketika halaman printer thermal sedikit lebih lebar (mis. `~53mm`), stiker barcode 1D, stiker `★ PEMBATAS OUTLET ★`, dan label lainnya tampak bergeser ke pinggir kiri serta menyisakan celah putih di sisi kanan pembatas.
+  - Memperbarui `BatchBarcodePrintModal.tsx` agar `html, body` dan `.print-row-page` memakai `width: 100%` + `justify-content: center; margin: 0 auto`, pembatas outlet & stiker barcode 1D mengisi lebar penuh yang tersedia (`100%` pada mode 1-line) dengan padding kanan-kiri simetris (`2mm`) dan SVG `margin: 0 auto`, stiker QR terpusat (`margin: 0 auto`), serta `:last-child` `page-break-after: auto` agar tidak menyisakan halaman kosong di akhir cetakan.
+  - Menyeragamkan pemusatan horizontal `.thermal-page-wrapper` / `.thermal-page-inner` (`width: 100%` + `flex` center) pada `KatalogBarcodeModal.tsx` serta `margin: 0 auto` + `:last-child` pada `CetakBarcodeProdukView.tsx`.
+
+---
+
 ## v2.54.2 — 3 Desember 2026
 **Modul**: Pusat Resolusi & Manajemen Hak Akses (`src/services/permissions.ts`, `src/App.tsx`, `src/services/supabase.ts`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/utils/userResolver.ts`, `src/components/PusatResolusi/PusatResolusiView.tsx`, `.agents/skills/wms-live-chat-guardrails/SKILL.md`)
 - **Perbaikan Tab Retur Barang Hilang pada Akun `chococs1` / `chococs2` (`isNonStoreChocoAccount`)**:

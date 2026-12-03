@@ -389,6 +389,8 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
       if (offsetX || offsetY) transformParts.push(`translate(${offsetX}mm, ${offsetY}mm)`);
       const effectiveTransform = transformParts.join(' ');
 
+      const singleCellCssWidth = isTwoLine ? `${cellWidthMm}mm` : '100%';
+
       const renderSingleLabelHtml = (entry: {
         type: 'divider' | 'label';
         outlet: string;
@@ -401,7 +403,7 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
           const oTotalSkus = oItems.length;
 
           return `
-            <div class="sticker-cell sticker-divider" style="width: ${cellWidthMm}mm !important; height: ${cellHeightMm}mm !important; box-sizing: border-box !important; padding: 1.2mm 2mm !important; display: flex !important; flex-direction: column !important; justify-content: center !important; align-items: center !important; text-align: center !important; background: #000000 !important; color: #ffffff !important; overflow: hidden !important; font-family: system-ui, -apple-system, sans-serif !important; ${
+            <div class="sticker-cell sticker-divider" style="width: ${singleCellCssWidth} !important; height: ${cellHeightMm}mm !important; box-sizing: border-box !important; padding: 1.2mm 2mm !important; display: flex !important; flex-direction: column !important; justify-content: center !important; align-items: center !important; text-align: center !important; background: #000000 !important; color: #ffffff !important; overflow: hidden !important; font-family: system-ui, -apple-system, sans-serif !important; ${
               effectiveTransform
                 ? `transform: ${effectiveTransform} !important; transform-origin: center center !important;`
                 : ''
@@ -443,7 +445,7 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
           const priceWeight = Number(config.priceFontWeight) || 800;
 
           return `
-            <div class="sticker-cell is-qr ${isPortrait ? 'mode-portrait' : 'mode-landscape'}" style="width: ${cellWidthMm}mm !important; height: ${cellHeightMm}mm !important; box-sizing: border-box !important; padding: ${
+            <div class="sticker-cell is-qr ${isPortrait ? 'mode-portrait' : 'mode-landscape'}" style="width: ${cellWidthMm}mm !important; height: ${cellHeightMm}mm !important; margin: 0 auto !important; box-sizing: border-box !important; padding: ${
               isPortrait ? '1.5mm 1mm' : '1mm 1.5mm'
             } !important; display: flex !important; flex-direction: ${
               isPortrait ? 'column' : 'row'
@@ -499,14 +501,14 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
         const autoFontSize = getAutoProductNameFontSize(barcodeFullName, config.productNameSize);
 
         return `
-          <div class="sticker-cell is-barcode" style="width: ${cellWidthMm}mm !important; height: ${cellHeightMm}mm !important; box-sizing: border-box !important; padding: ${
+          <div class="sticker-cell is-barcode" style="width: ${singleCellCssWidth} !important; height: ${cellHeightMm}mm !important; box-sizing: border-box !important; padding: ${
             config.printPaddingMm || 1.0
-          }mm 1.5mm !important; display: flex !important; flex-direction: column !important; justify-content: center !important; align-items: center !important; text-align: center !important; overflow: hidden !important; background: #ffffff !important; color: #000000 !important; ${
+          }mm 2mm !important; display: flex !important; flex-direction: column !important; justify-content: center !important; align-items: center !important; text-align: center !important; overflow: hidden !important; background: #ffffff !important; color: #000000 !important; ${
           effectiveTransform
             ? `transform: ${effectiveTransform} !important; transform-origin: center center !important;`
             : ''
         }">
-            <div style="width: 100%; display: flex; justify-content: center; align-items: center; overflow: hidden; margin-bottom: 0.5mm;">
+            <div style="width: 100%; display: flex; justify-content: center; align-items: center; overflow: hidden; margin: 0 auto 0.5mm auto;">
               ${codeAsset}
             </div>
             <div style="width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; overflow: hidden; line-height: 1.15;">
@@ -553,7 +555,7 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
           const left = renderSingleLabelHtml(flatLabels[i]);
           const right = flatLabels[i + 1]
             ? renderSingleLabelHtml(flatLabels[i + 1])
-            : '<div class="sticker-cell empty" style="width: 50mm; height: 20mm; visibility: hidden;"></div>';
+            : `<div class="sticker-cell empty" style="width: ${cellWidthMm}mm; height: ${cellHeightMm}mm; flex-shrink: 0; visibility: hidden;"></div>`;
           pagesHtml += `<div class="print-row-page">${left}${right}</div>`;
         }
       }
@@ -583,7 +585,8 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
       print-color-adjust: exact !important;
     }
     html, body {
-      width: ${pageWidthMm}mm !important;
+      width: 100% !important;
+      min-width: 100% !important;
       margin: 0 !important;
       padding: 0 !important;
       background: #ffffff !important;
@@ -592,29 +595,34 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
       font-family: 'Quicksand', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
     }
     .print-row-page {
-      width: ${pageWidthMm}mm !important;
+      width: 100% !important;
       height: ${pageHeightMm}mm !important;
       page-break-after: always !important;
       break-after: page !important;
       page-break-inside: avoid !important;
       break-inside: avoid !important;
-      margin: 0 !important;
+      margin: 0 auto !important;
       padding: 0 !important;
       display: flex !important;
       flex-direction: row !important;
       align-items: center !important;
-      justify-content: ${isTwoLine ? 'space-between' : 'center'} !important;
+      justify-content: center !important;
       gap: ${isTwoLine ? `${config.twoLineGapMm || 4}mm` : '0'} !important;
       overflow: hidden !important;
     }
+    .print-row-page:last-child {
+      page-break-after: auto !important;
+      break-after: auto !important;
+    }
     .sticker-cell {
-      width: ${cellWidthMm}mm !important;
+      width: ${singleCellCssWidth} !important;
       height: ${cellHeightMm}mm !important;
+      flex-shrink: 0 !important;
       overflow: hidden !important;
       background: #ffffff !important;
       box-sizing: border-box !important;
     }
-    svg { display: block; max-width: 100%; height: auto; }
+    svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
     img { display: block; }
   </style>
 </head>
