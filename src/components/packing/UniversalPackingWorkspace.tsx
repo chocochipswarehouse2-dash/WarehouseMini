@@ -404,7 +404,16 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
 
         const activeDiffSources = candidates.filter((c) => {
           const st = String(c.current_status || '').toLowerCase();
-          return st !== 'cancelled' && st !== 'batal' && st !== 'returned' && st !== 'hold';
+          return (
+            st !== 'handed_over' &&
+            st !== 'selesai' &&
+            st !== 'dikirim' &&
+            st !== 'diambil' &&
+            st !== 'cancelled' &&
+            st !== 'batal' &&
+            st !== 'returned' &&
+            st !== 'hold'
+          );
         });
         if (activeDiffSources.length > 1) {
           const uniqSrc = new Set(activeDiffSources.map((c) => c.source));

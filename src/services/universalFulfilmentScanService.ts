@@ -14,14 +14,14 @@ import {
   searchOnlineOrdersByTrackingOrOrderNo,
   patchOnlineOrdersStatusDirect,
 } from './onlineFulfilmentService';
-import { hasValidArData } from '../utils/alterationUtils';
+import { hasValidArData, isStandaloneArOrder } from '../utils/alterationUtils';
 import {
   buildProductLookupMap,
   getGlobalProductCatalogMap,
   lookupProductBySku,
 } from '../utils/productLookup';
 import { uploadImageToGdrive } from './gdriveUpload';
-import { invalidateManualShipmentsCache } from './gasManualShipment';
+import { invalidateManualShipmentsCache, parseManualShipmentRow } from './gasManualShipment';
 import { invalidateReturOrdersCache } from './returBarangService';
 import { invalidateIgLiveOrdersCache } from './igLiveService';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
@@ -453,12 +453,57 @@ function normalizeOnlineOrder(
   };
 }
 
+function parseJsonArraySafe(raw: unknown): any[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {}
+  }
+  return [];
+}
+
+function insertStampBeforeMetadataTags(rawNotes: string, stamp: string): string {
+  const cleanStamp = String(stamp || '').trim();
+  const prev = String(rawNotes || '');
+  if (!cleanStamp) return prev.trim();
+
+  const tagMatch = prev.search(/\[(ALTERATION_REPAIR|HISTORI_LOGS|STORE_METADATA|RETUR_BARANG)\]:/);
+  if (tagMatch === -1) {
+    const trimmed = prev.trim();
+    return trimmed ? `${trimmed}\n${cleanStamp}` : cleanStamp;
+  }
+
+  const head = prev.slice(0, tagMatch).trim();
+  const tail = prev.slice(tagMatch).trimStart();
+  return head ? `${head}\n${cleanStamp}\n${tail}` : `${cleanStamp}\n${tail}`;
+}
+
 function normalizeManualOrAlterRow(
   row: any,
   catalog?: Map<string, ProductItem> | ProductItem[] | null
 ): UniversalOrderRecord {
-  const isAlter = Boolean(hasValidArData(row) || row.order_type === 'alteration_repair');
-  const rawItems: any[] = Array.isArray(row.items) ? row.items : [];
+  const isRawDbRow =
+    !row?.order_type ||
+    (typeof row?.notes_paket === 'string' && row.notes_paket.includes('[ALTERATION_REPAIR]:'));
+  let parsed: any = row;
+  if (isRawDbRow) {
+    try {
+      const fromParser = parseManualShipmentRow(row);
+      parsed = {
+        ...row,
+        ...fromParser,
+        order_type: fromParser.order_type || row?.order_type,
+        alteration_repair_data: fromParser.alteration_repair_data || row?.alteration_repair_data,
+      };
+    } catch {
+      parsed = row;
+    }
+  }
+
+  const isAlter = Boolean(parsed?.order_type === 'alteration_repair' || isStandaloneArOrder(parsed));
+  const rawItems = parseJsonArraySafe(parsed?.items);
   const items: UniversalOrderItem[] = rawItems
     .filter((it) => it && it.item_status !== 'cancelled' && it.item_status !== 'sold_out')
     .map((it) => {
@@ -473,21 +518,26 @@ function normalizeManualOrAlterRow(
       };
     });
 
+  const orderNo = String(parsed?.no_pesanan || parsed?.id || '').trim();
+  const refRaw = String(parsed?.no_transaksi_customer || '').trim();
+  const referenceOrderNo =
+    refRaw && refRaw.toUpperCase() !== orderNo.toUpperCase() ? refRaw : undefined;
+
   return {
-    uid: `${isAlter ? 'alter' : 'manual'}:${row.id || row.no_pesanan}`,
+    uid: `${isAlter ? 'alter' : 'manual'}:${parsed?.id || parsed?.no_pesanan}`,
     source: isAlter ? 'alteration_repair' : 'manual_shipment',
     source_label: isAlter ? 'Alteration & Repair' : 'Manual Shipment',
-    raw_id: String(row.id || row.no_pesanan || ''),
-    order_no: String(row.no_pesanan || row.id || '').trim(),
-    reference_order_no: String(row.no_transaksi_customer || '').trim() || undefined,
-    tracking_no: String(row.no_resi || '').trim(),
-    courier_name: String(row.jasa_kirim || row.nama_pengirim || 'Kurir Store').trim(),
-    courier_group: String(row.jasa_kirim || 'MANUAL').toUpperCase(),
-    recipient_name: String(row.nama_tujuan || '-').trim(),
-    recipient_phone: String(row.no_telp_tujuan || '').trim(),
-    shipping_address: String(row.alamat_tujuan || '').trim(),
-    current_status: String(row.status || 'diterima'),
-    status_label: String(row.status || 'diterima').toUpperCase(),
+    raw_id: String(parsed?.id || parsed?.no_pesanan || ''),
+    order_no: orderNo,
+    reference_order_no: referenceOrderNo,
+    tracking_no: String(parsed?.no_resi || '').trim(),
+    courier_name: String(parsed?.jasa_kirim || parsed?.nama_pengirim || 'Kurir Store').trim(),
+    courier_group: String(parsed?.jasa_kirim || (isAlter ? 'ALTERATION' : 'MANUAL')).toUpperCase(),
+    recipient_name: String(parsed?.nama_tujuan || '-').trim(),
+    recipient_phone: String(parsed?.no_telp_tujuan || '').trim(),
+    shipping_address: String(parsed?.alamat_tujuan || '').trim(),
+    current_status: String(parsed?.status || 'diterima'),
+    status_label: String(parsed?.status || 'diterima').toUpperCase(),
     items,
   };
 }
@@ -506,12 +556,18 @@ function normalizeReturRow(
   row: any,
   catalog?: Map<string, ProductItem> | ProductItem[] | null
 ): UniversalOrderRecord {
-  const meta = parseReturMetadataFromNotes(row.notes_paket || '');
-  const replacementRaw: any[] = Array.isArray(row.items) && row.items.length > 0
-    ? row.items
-    : Array.isArray(meta?.produk_pengganti)
-      ? meta.produk_pengganti
-      : [];
+  const meta = parseReturMetadataFromNotes(row?.notes_paket || '');
+  // Per GEMINI.md §9, Retur CS (RTR-) WAJIB scan/pack produk_pengganti (bukan produk_pesanan)
+  const dedicatedReplacement = parseJsonArraySafe(row?.produk_pengganti);
+  const legacyItems = parseJsonArraySafe(row?.items);
+  const metaReplacement = parseJsonArraySafe(meta?.produk_pengganti);
+
+  const replacementRaw: any[] =
+    dedicatedReplacement.length > 0
+      ? dedicatedReplacement
+      : legacyItems.length > 0
+        ? legacyItems
+        : metaReplacement;
 
   const items: UniversalOrderItem[] = replacementRaw
     .filter((it) => it && it.item_status !== 'cancelled' && it.item_status !== 'sold_out')
@@ -527,21 +583,25 @@ function normalizeReturRow(
       };
     });
 
+  const orderNo = String(row?.no_retur || row?.no_pesanan || row?.id || '').trim();
+  const refRaw = String(row?.no_pesanan_asal || row?.no_transaksi_customer || meta?.no_pesanan_asal || '').trim();
+  const courierRaw = String(row?.opsi_pengiriman || row?.jasa_kirim || 'Kurir Retur').trim();
+
   return {
-    uid: `retur:${row.id || row.no_pesanan}`,
+    uid: `retur:${row?.id || orderNo}`,
     source: 'retur_barang',
     source_label: 'Retur Barang',
-    raw_id: String(row.id || row.no_pesanan || ''),
-    order_no: String(row.no_pesanan || row.id || '').trim(),
-    reference_order_no: String(row.no_transaksi_customer || meta?.no_pesanan_asal || '').trim() || undefined,
-    tracking_no: String(row.no_resi || '').trim(),
-    courier_name: String(row.jasa_kirim || 'Kurir Retur').trim(),
-    courier_group: String(row.jasa_kirim || 'RETUR').toUpperCase(),
-    recipient_name: String(row.nama_tujuan || '-').trim(),
-    recipient_phone: String(row.no_telp_tujuan || '').trim(),
-    shipping_address: String(row.alamat_tujuan || '').trim(),
-    current_status: String(row.status || 'diterima'),
-    status_label: String(row.status || 'diterima').toUpperCase(),
+    raw_id: String(row?.id || orderNo || ''),
+    order_no: orderNo,
+    reference_order_no: refRaw && refRaw.toUpperCase() !== orderNo.toUpperCase() ? refRaw : undefined,
+    tracking_no: String(row?.no_resi || '').trim(),
+    courier_name: courierRaw || 'Kurir Retur',
+    courier_group: (courierRaw || 'RETUR').toUpperCase(),
+    recipient_name: String(row?.nama_customer || row?.nama_tujuan || '-').trim(),
+    recipient_phone: String(row?.no_hp || row?.no_telp_tujuan || '').trim(),
+    shipping_address: String(row?.alamat_lengkap || row?.alamat_tujuan || '').trim(),
+    current_status: String(row?.status || 'diterima'),
+    status_label: String(row?.status || 'diterima').toUpperCase(),
     items,
   };
 }
@@ -691,9 +751,11 @@ export function diagnoseWrongPackingScan(
   // 1. Accidental resi / order number scan
   const actOrdUp = String(activeOrder?.order_no || '').trim().toUpperCase();
   const actTrkUp = String(activeOrder?.tracking_no || '').trim().toUpperCase();
+  const actRefUp = String(activeOrder?.reference_order_no || '').trim().toUpperCase();
   const looksLikeWaybill =
     (actOrdUp && cleanCode === actOrdUp) ||
     (actTrkUp && cleanCode === actTrkUp) ||
+    (actRefUp && cleanCode === actRefUp) ||
     /^(SPX|JX|JP|TKP|ID|JN|CM|TJ|NL|00|01)\d{8,}$/.test(cleanCode) ||
     /^\d{12,}$/.test(cleanCode);
 
@@ -942,8 +1004,10 @@ export async function searchOfflineCachedOrdersByCode(
     if (Array.isArray(returSnap?.orders)) {
       for (const r of returSnap.orders) {
         if (
+          String(r.no_retur || '').trim().toUpperCase() === cleanUp ||
           String(r.no_pesanan || '').trim().toUpperCase() === cleanUp ||
           String(r.no_resi || '').trim().toUpperCase() === cleanUp ||
+          String(r.no_pesanan_asal || '').trim().toUpperCase() === cleanUp ||
           String(r.no_transaksi_customer || '').trim().toUpperCase() === cleanUp
         ) {
           addRec(normalizeReturRow(r, catalog));
@@ -1103,7 +1167,7 @@ export async function lookupUniversalOrderByCode(
       'manual_shipment',
       'GET',
       null,
-      `select=id,no_pesanan,order_type,nama_pengirim,nama_tujuan,no_telp_tujuan,alamat_tujuan,jasa_kirim,no_resi,no_transaksi_customer,status,notes_paket,items,created_at,updated_at&or=(no_pesanan.ilike.${enc},no_resi.ilike.${enc},no_transaksi_customer.ilike.${enc})&status=neq.DELETED&limit=5`
+      `select=id,no_pesanan,nama_pengirim,nama_tujuan,no_telp_tujuan,alamat_tujuan,jasa_kirim,no_resi,no_transaksi_customer,status,notes_paket,items,created_at,updated_at&or=(no_pesanan.ilike.${enc},no_resi.ilike.${enc},no_transaksi_customer.ilike.${enc})&status=neq.DELETED&limit=5`
     ).catch(() => {
       anyNetworkFailed = true;
       return [] as any[];
@@ -1112,7 +1176,7 @@ export async function lookupUniversalOrderByCode(
       'retur_barang',
       'GET',
       null,
-      `select=id,no_pesanan,nama_pengirim,nama_tujuan,no_telp_tujuan,alamat_tujuan,jasa_kirim,no_resi,no_transaksi_customer,status,notes_paket,items,created_at,updated_at&or=(no_pesanan.ilike.${enc},no_resi.ilike.${enc},no_transaksi_customer.ilike.${enc})&status=neq.DELETED&limit=5`
+      `select=id,no_retur,no_pesanan_asal,outlet_order,nama_customer,no_hp,alamat_lengkap,opsi_pengiriman,no_resi,produk_pengganti,status,created_at,updated_at&or=(no_retur.ilike.${enc},no_resi.ilike.${enc},no_pesanan_asal.ilike.${enc})&status=neq.DELETED&limit=5`
     ).catch(() => {
       anyNetworkFailed = true;
       return [] as any[];
@@ -1134,7 +1198,8 @@ export async function lookupUniversalOrderByCode(
 
   const returOrderNos = new Set<string>();
   for (const r of Array.isArray(returRows) ? returRows : []) {
-    if (r?.no_pesanan) returOrderNos.add(String(r.no_pesanan).trim().toUpperCase());
+    const rCode = String(r?.no_retur || r?.no_pesanan || '').trim().toUpperCase();
+    if (rCode) returOrderNos.add(rCode);
     pushCandidate(normalizeReturRow(r, options?.productCatalog));
   }
 
@@ -1533,7 +1598,7 @@ export async function commitUniversalHandoverSession(params: {
     }
   }
 
-  // 2. Manual Shipment / Alteration & Repair -> catat stempel serah kurir pada notes_paket
+  // 2. Manual Shipment / Alteration & Repair -> sisipkan stempel serah kurir sebelum tag JSON [ALTERATION_REPAIR]:/[HISTORI_LOGS]:
   const manualEntries = entries.filter(
     (e) => e.order.source === 'manual_shipment' || e.order.source === 'alteration_repair'
   );
@@ -1547,9 +1612,9 @@ export async function commitUniversalHandoverSession(params: {
             null,
             `select=id,notes_paket&id=eq.${encodeURIComponent(e.order.raw_id)}&limit=1`
           );
-          const prevNotes = String(rows?.[0]?.notes_paket || '').trim();
+          const prevNotes = String(rows?.[0]?.notes_paket || '');
           const stamp = `[SERAH_KURIR: ${handoverNo} | ${jamDisplay} | ${params.operatorName}]`;
-          const nextNotes = prevNotes ? `${prevNotes}\n${stamp}` : stamp;
+          const nextNotes = insertStampBeforeMetadataTags(prevNotes, stamp);
           await supabaseFetch(
             'manual_shipment',
             'PATCH',
@@ -1564,21 +1629,49 @@ export async function commitUniversalHandoverSession(params: {
     invalidateManualShipmentsCache(false);
   }
 
-  // 3. Retur Barang -> catat log serah terima di metadata notes_paket
+  // 3. Retur Barang -> catat log serah terima ke public.retur_barang (kolom history_logs, filter no_retur), fallback ke manual_shipment legacy
   const returEntries = entries.filter((e) => e.order.source === 'retur_barang');
   if (returEntries.length > 0) {
     await Promise.all(
       returEntries.map(async (e) => {
         try {
-          const tableName = 'retur_barang';
-          const rows = await supabaseFetch<any[]>(
-            tableName,
+          const newLogEntry = {
+            id: `ho_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`,
+            timestamp: nowIso,
+            actor: params.operatorName,
+            action: 'SERAH_TERIMA_KURIR',
+            details: `Diserahkan ke kurir (${handoverNo}) pukul ${jamDisplay}`,
+          };
+
+          const dedicatedRows = await supabaseFetch<any[]>(
+            'retur_barang',
+            'GET',
+            null,
+            `select=id,no_retur,history_logs&no_retur=eq.${encodeURIComponent(e.order.order_no)}&limit=1`
+          ).catch(() => [] as any[]);
+
+          if (Array.isArray(dedicatedRows) && dedicatedRows[0]) {
+            const prevLogs = parseJsonArraySafe(dedicatedRows[0].history_logs);
+            const nextLogs = [...prevLogs, newLogEntry];
+            await supabaseFetch(
+              'retur_barang',
+              'PATCH',
+              { history_logs: nextLogs, updated_at: nowIso },
+              `no_retur=eq.${encodeURIComponent(e.order.order_no)}`
+            );
+            return;
+          }
+
+          // Fallback legacy jika baris RTR- berasal dari manual_shipment
+          const legacyRows = await supabaseFetch<any[]>(
+            'manual_shipment',
             'GET',
             null,
             `select=id,notes_paket&no_pesanan=eq.${encodeURIComponent(e.order.order_no)}&limit=1`
           ).catch(() => [] as any[]);
-          if (rows && rows[0]) {
-            const rawNotes = String(rows[0].notes_paket || '');
+
+          if (Array.isArray(legacyRows) && legacyRows[0]) {
+            const rawNotes = String(legacyRows[0].notes_paket || '');
             const marker = '[RETUR_BARANG]:';
             const idx = rawNotes.indexOf(marker);
             let nextNotes = rawNotes;
@@ -1586,23 +1679,14 @@ export async function commitUniversalHandoverSession(params: {
               try {
                 const meta = JSON.parse(rawNotes.slice(idx + marker.length).trim());
                 const prevLogs = Array.isArray(meta.history_logs) ? meta.history_logs : [];
-                meta.history_logs = [
-                  ...prevLogs,
-                  {
-                    id: `ho_${Date.now()}`,
-                    timestamp: nowIso,
-                    actor: params.operatorName,
-                    action: 'SERAH_TERIMA_KURIR',
-                    details: `Diserahkan ke kurir (${handoverNo}) pukul ${jamDisplay}`,
-                  },
-                ];
+                meta.history_logs = [...prevLogs, newLogEntry];
                 nextNotes = `${rawNotes.slice(0, idx)}${marker}${JSON.stringify(meta)}`;
               } catch {}
             } else {
-              nextNotes = `${rawNotes ? rawNotes + '\n' : ''}[SERAH_KURIR: ${handoverNo} | ${jamDisplay}]`;
+              nextNotes = insertStampBeforeMetadataTags(rawNotes, `[SERAH_KURIR: ${handoverNo} | ${jamDisplay}]`);
             }
             await supabaseFetch(
-              tableName,
+              'manual_shipment',
               'PATCH',
               { notes_paket: nextNotes, updated_at: nowIso },
               `no_pesanan=eq.${encodeURIComponent(e.order.order_no)}`

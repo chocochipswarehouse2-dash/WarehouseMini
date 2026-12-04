@@ -4,6 +4,21 @@
 
 ---
 
+## v2.60.1 — 4 Desember 2026
+**Modul**: Scan Packing & Serah Terima Kurir Universal — Perbaikan Skema Live & Cache Offline untuk Manual Shipment, Alteration & Repair, serta Retur Barang (`RTR-` / Retur CS) (`src/services/universalFulfilmentScanService.ts`, `src/components/Packing/UniversalPackingWorkspace.tsx`)
+- **Perbaikan Query PostgREST Live `manual_shipment` & `retur_barang`**:
+  - Menghapus kolom fiktif `order_type` dari query `manual_shipment` (yang sebelumnya memicu HTTP 400 `42703`) serta menormalisasi baris mentah DB lewat `parseManualShipmentRow` dan `isStandaloneArOrder` agar pesanan **Alteration & Repair (`AR-...`/`ALT-...`/`REP-...`)** selalu terklasifikasi akurat.
+  - Menyesuaikan query `retur_barang` dengan skema native `public.retur_barang` (`no_retur`, `no_pesanan_asal`, `outlet_order`, `nama_customer`, `no_hp`, `alamat_lengkap`, `opsi_pengiriman`, `no_resi`, `produk_pengganti`, `history_logs`) menggantikan query legacy `no_pesanan`/`items`/`notes_paket` (yang sebelumnya memicu HTTP 400 `42703`), sambil tetap memelihara fallback kompatibilitas `manual_shipment` legacy.
+- **Perbaikan Lookup Cache Offline IndexedDB & Normalizer Ganda (`searchOfflineCachedOrdersByCode`, `normalizeReturRow`, `diagnoseWrongPackingScan`)**:
+  - Pencarian offline pada `wms_retur_orders_v1` (`ReturBarangOrder[]`) kini mencocokkan `no_retur`, `no_resi`, serta `no_pesanan_asal` (QR pada Label Thermal A6 Retur CS), dan `normalizeReturRow` mendukung baik baris native `public.retur_barang` maupun objek `ReturBarangOrder`, dengan jaminan mutlak item yang di-scan adalah **`produk_pengganti`** (bukan `produk_pesanan`).
+  - `diagnoseWrongPackingScan` kini juga mendeteksi `reference_order_no` (`no_pesanan_asal` / `no_transaksi_customer`) sebagai barcode order/resi agar salah tembak QR Label A6 saat scan SKU terdeteksi tepat.
+- **Sinkronisasi Log Serah Terima Kurir & Anti-Ambiguitas Order Selesai (`saveUniversalHandoverSession`, `UniversalPackingWorkspace.tsx`)**:
+  - Penulisan `[SERAH_KURIR: ...]` pada `manual_shipment` / `alteration_repair` kini disisipkan **sebelum** tag metadata JSON (`[ALTERATION_REPAIR]:`, `[HISTORI_LOGS]:`, `[STORE_METADATA]:`) agar struktur JSON metadata tidak rusak.
+  - Pencatatan serah terima kurir untuk `retur_barang` kini menulis entri `SERAH_TERIMA_KURIR` ke kolom `history_logs` pada `public.retur_barang` (filter `no_retur`), dengan fallback aman ke `manual_shipment` legacy.
+  - Filter disambiguasi di `UniversalPackingWorkspace` menyaring status selesai (`handed_over`/`selesai`/`dikirim`/`diambil`) seperti `UniversalHandoverWorkspace` sehingga scan QR `no_pesanan_asal` pada Label A6 Retur CS langsung membuka order Retur CS yang aktif.
+
+---
+
 ## v2.60.0 — 4 Desember 2026
 **Modul**: Scan Packing & Serah Terima Kurir Universal — Diagnostik Salah Scan & Verifikasi Barcode, Mode Offline Penuh, Draft Anti-Hilang Pindah Tab, serta Foto Kamera Langsung ke Google Drive (`src/services/universalFulfilmentScanService.ts`, `src/components/packing/UniversalPackingWorkspace.tsx`, `src/components/packing/UniversalHandoverWorkspace.tsx`, `src/components/PackingView.tsx`, `src/utils/universalFulfilmentPrint.ts`)
 - **Verifikasi Master Produk & Diagnostik Barcode pada Salah Scan (`diagnoseWrongPackingScan`)**:
