@@ -15,7 +15,12 @@ import {
   patchOnlineOrdersStatusDirect,
 } from './onlineFulfilmentService';
 import { hasValidArData } from '../utils/alterationUtils';
-import { lookupProductBySku } from '../utils/productLookup';
+import {
+  buildProductLookupMap,
+  getGlobalProductCatalogMap,
+  lookupProductBySku,
+} from '../utils/productLookup';
+import { uploadImageToGdrive } from './gdriveUpload';
 import { invalidateManualShipmentsCache } from './gasManualShipment';
 import { invalidateReturOrdersCache } from './returBarangService';
 import { invalidateIgLiveOrdersCache } from './igLiveService';
@@ -61,6 +66,7 @@ export interface UniversalOrderRecord {
   hold_reason?: string;
   items: UniversalOrderItem[];
   raw_online_order?: OnlineOrder;
+  offline_emergency?: boolean;
 }
 
 export interface UniversalHandoverItem {
@@ -112,6 +118,15 @@ export interface UniversalPackingExpectedItem {
   checked_manual?: boolean;
 }
 
+export type PackingDiagnosticKind =
+  | 'wrong_variant'
+  | 'wrong_product'
+  | 'scanned_tracking_no'
+  | 'barcode_typo_expected'
+  | 'barcode_typo_master'
+  | 'unregistered_unknown'
+  | 'catalog_loading';
+
 export interface UniversalPackingScanLog {
   seq: number;
   sku: string;
@@ -119,8 +134,65 @@ export interface UniversalPackingScanLog {
   nama_produk: string;
   size: string;
   scanned_at: string;
-  result: 'ok' | 'wrong_sku' | 'over_qty' | 'manual_adjust';
+  result: 'ok' | 'wrong_sku' | 'unregistered_sku' | 'over_qty' | 'manual_adjust';
   note?: string;
+  master_registered?: boolean;
+  diagnostic_kind?: PackingDiagnosticKind;
+  suggested_sku?: string;
+  suggested_product?: string;
+}
+
+export interface PendingPackingPhoto {
+  id: string;
+  fileName: string;
+  dataUrl: string;
+  createdAt: string;
+}
+
+export interface WrongPackingScanDiagnosis {
+  cleanCode: string;
+  result: 'wrong_sku' | 'unregistered_sku';
+  masterRegistered: boolean;
+  diagnosticKind: PackingDiagnosticKind;
+  namaProduk: string;
+  size: string;
+  bannerMsg: string;
+  logNote: string;
+  suggestedSku?: string;
+  suggestedProduct?: string;
+}
+
+export interface QueuedPackingSubmission {
+  id: string;
+  created_at: string;
+  order: UniversalOrderRecord;
+  stationName: string;
+  operatorName: string;
+  operatorUsername?: string;
+  startedAt: string;
+  expectedItems: UniversalPackingExpectedItem[];
+  scannedLogs: UniversalPackingScanLog[];
+  wrongScanCount: number;
+  photoUrls: string[];
+  pendingPhotos: PendingPackingPhoto[];
+  notes: string;
+  overrideStatus?: 'sesuai' | 'sebagian' | 'kendala';
+  previewRecord: UniversalPackingRecord;
+  lastError?: string;
+}
+
+export interface QueuedHandoverSubmission {
+  id: string;
+  created_at: string;
+  entries: StagedHandoverScanEntry[];
+  courierName: string;
+  driverName?: string;
+  vehicleNo?: string;
+  notes?: string;
+  operatorName: string;
+  operatorUsername?: string;
+  previewSession: UniversalHandoverSession;
+  lastError?: string;
 }
 
 export interface UniversalPackingRecord {
@@ -230,6 +302,9 @@ const HANDOVER_DOCS_SECTION = 'wms_universal_handover_sessions_v1';
 const PACKING_DOCS_SECTION = 'wms_universal_packing_records_v1';
 const HANDOVER_IDB_KEY = 'wms_universal_handover_idb_v1';
 const PACKING_IDB_KEY = 'wms_universal_packing_idb_v1';
+const RECENT_ORDERS_IDB_KEY = 'wms_universal_recent_orders_v1';
+const PACKING_OUTBOX_IDB_KEY = 'wms_universal_packing_outbox_v1';
+const HANDOVER_OUTBOX_IDB_KEY = 'wms_universal_handover_outbox_v1';
 
 const SWR_TTL_MS = 60 * 1000;
 const MAX_HISTORY_DOCS_ROWS = 300;
@@ -539,9 +614,441 @@ function scoreMatchedRecord(rec: UniversalOrderRecord, qUpper: string): number {
   return score;
 }
 
+function isLikelyNetworkError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  const msg = String((err as any)?.message || err || '').toLowerCase();
+  const name = String((err as any)?.name || '').toLowerCase();
+  return (
+    name === 'typeerror' ||
+    name === 'aborterror' ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('err_internet_disconnected') ||
+    msg.includes('load failed') ||
+    msg.includes('timeout') ||
+    msg.includes('abort')
+  );
+}
+
+function normalizeOcrConfusions(code: string): string {
+  return code.replace(/O/g, '0').replace(/[IL]/g, '1');
+}
+
+function boundedEditDistance(a: string, b: string, maxDist = 2): number {
+  const la = a.length;
+  const lb = b.length;
+  if (Math.abs(la - lb) > maxDist) return maxDist + 1;
+  if (a === b) return 0;
+
+  let prev = new Array(lb + 1);
+  let curr = new Array(lb + 1);
+  for (let j = 0; j <= lb; j++) prev[j] = j;
+
+  for (let i = 1; i <= la; i++) {
+    curr[0] = i;
+    let rowMin = curr[0];
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= lb; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      curr[j] = val;
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  return prev[lb];
+}
+
+function stripSizeTokensForProductCompare(name: string): string {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/\b(xs|s|m|l|xl|xxl|xxxl|2xl|3xl|all size|all|default|one size)\b/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Pure 0-egress verification & barcode diagnostics whenever a scanned SKU does not match an order item:
+ * 1) Checks whether operator accidentally scanned a tracking/order number.
+ * 2) Checks Master Produk (`lookupProductBySku`) to identify product name & size, and detects wrong-size vs wrong-item.
+ * 3) If unregistered in Master Produk, inspects OCR confusions (O/0, I/1), prefix/suffix truncation, or typos against
+ *    both expected order items and the 28,000+ Master Produk map to catch barcode sticker / scanner issues.
+ */
+export function diagnoseWrongPackingScan(
+  rawBarcode: string,
+  expectedItems: UniversalPackingExpectedItem[],
+  activeOrder: UniversalOrderRecord | null,
+  productCatalog?: ProductItem[] | Map<string, ProductItem> | null
+): WrongPackingScanDiagnosis {
+  const cleanCode = sanitizeScanBarcodeInput(rawBarcode).toUpperCase();
+  const orderLabel = activeOrder?.order_no || '-';
+
+  // 1. Accidental resi / order number scan
+  const actOrdUp = String(activeOrder?.order_no || '').trim().toUpperCase();
+  const actTrkUp = String(activeOrder?.tracking_no || '').trim().toUpperCase();
+  const looksLikeWaybill =
+    (actOrdUp && cleanCode === actOrdUp) ||
+    (actTrkUp && cleanCode === actTrkUp) ||
+    /^(SPX|JX|JP|TKP|ID|JN|CM|TJ|NL|00|01)\d{8,}$/.test(cleanCode) ||
+    /^\d{12,}$/.test(cleanCode);
+
+  if (looksLikeWaybill) {
+    return {
+      cleanCode,
+      result: 'wrong_sku',
+      masterRegistered: false,
+      diagnosticKind: 'scanned_tracking_no',
+      namaProduk: 'Barcode Resi / No. Pesanan',
+      size: '-',
+      bannerMsg: `TERSCAN BARCODE RESI / NO. PESANAN ("${cleanCode}"). Arahkan scanner ke barcode SKU pada tag baju.`,
+      logNote: 'Terscan barcode resi/order, bukan SKU produk',
+    };
+  }
+
+  // 2. Verify against Master Produk
+  const master = lookupProductBySku(cleanCode, productCatalog);
+  if (master.found) {
+    const cleanScannedBase = stripSizeTokensForProductCompare(master.nama_produk);
+    const scannedWords = cleanScannedBase.split(' ').filter(Boolean);
+    const matchedSameModel = expectedItems.find((it) => {
+      if (it.check_mode === 'manual_check') return false;
+      const expBase = stripSizeTokensForProductCompare(it.nama_produk);
+      if (!expBase || !cleanScannedBase) return false;
+      if (expBase === cleanScannedBase) return true;
+      const expWords = expBase.split(' ').filter(Boolean);
+      const shared = scannedWords.filter((w) => w.length >= 3 && expWords.includes(w));
+      return shared.length >= 2 || (scannedWords[0] && scannedWords[0] === expWords[0] && shared.length >= 1);
+    });
+
+    const sizeLabel = master.size && master.size !== '-' ? ` (${master.size})` : '';
+    const fullMasterLabel = `${master.nama_produk}${sizeLabel}`;
+
+    if (matchedSameModel) {
+      const expSize = matchedSameModel.size && matchedSameModel.size !== '-' ? ` (${matchedSameModel.size})` : '';
+      return {
+        cleanCode,
+        result: 'wrong_sku',
+        masterRegistered: true,
+        diagnosticKind: 'wrong_variant',
+        namaProduk: master.nama_produk,
+        size: master.size || '-',
+        bannerMsg: `BEDA SIZE / VARIAN: "${cleanCode}" adalah ${fullMasterLabel} (terdaftar di Master Produk), sedangkan pesanan meminta ${matchedSameModel.nama_produk}${expSize} [${matchedSameModel.sku}].`,
+        logNote: `Beda size/varian — diminta ${matchedSameModel.sku} (${matchedSameModel.size || '-'})`,
+        suggestedSku: matchedSameModel.sku,
+        suggestedProduct: `${matchedSameModel.nama_produk}${expSize}`,
+      };
+    }
+
+    return {
+      cleanCode,
+      result: 'wrong_sku',
+      masterRegistered: true,
+      diagnosticKind: 'wrong_product',
+      namaProduk: master.nama_produk,
+      size: master.size || '-',
+      bannerMsg: `SALAH BARANG: "${cleanCode}" adalah ${fullMasterLabel} (terdaftar di Master Produk), tetapi TIDAK ada di pesanan ${orderLabel}.`,
+      logNote: `Terdaftar di Master Produk (${fullMasterLabel}), bukan item pesanan ini`,
+    };
+  }
+
+  // 3. SKU NOT found in Master Produk -> diagnose barcode sticker / scanner / catalog
+  const gMap =
+    productCatalog instanceof Map && productCatalog.size > 0
+      ? productCatalog
+      : Array.isArray(productCatalog) && productCatalog.length > 0
+        ? buildProductLookupMap(productCatalog)
+        : getGlobalProductCatalogMap();
+
+  if (!gMap || gMap.size === 0) {
+    return {
+      cleanCode,
+      result: 'unregistered_sku',
+      masterRegistered: false,
+      diagnosticKind: 'catalog_loading',
+      namaProduk: 'SKU Tidak Dikenali (Katalog Belum Siap)',
+      size: '-',
+      bannerMsg: `SKU TIDAK TERDAFTAR ("${cleanCode}"): Tidak ada di pesanan ${orderLabel}, dan katalog Master Produk masih dimuat untuk verifikasi barcode.`,
+      logNote: 'Tidak ada di pesanan; katalog Master Produk belum dimuat',
+    };
+  }
+
+  const ocrClean = normalizeOcrConfusions(cleanCode);
+
+  // 3a. Compare closely against expected items on this order first (catches truncated/corrupted sticker on the right garment!)
+  let bestExpected: { item: UniversalPackingExpectedItem; dist: number; reason: string } | null = null;
+  for (const it of expectedItems) {
+    const expSku = String(it.sku || '').trim().toUpperCase();
+    if (!expSku || expSku === '-') continue;
+    const ocrExp = normalizeOcrConfusions(expSku);
+    if (ocrClean === ocrExp) {
+      bestExpected = { item: it, dist: 1, reason: 'Karakter tertukar (O/0 atau I/1)' };
+      break;
+    }
+    if (cleanCode.length >= 5 && (expSku.includes(cleanCode) || cleanCode.includes(expSku))) {
+      const lenDiff = Math.abs(expSku.length - cleanCode.length);
+      if (lenDiff <= 4 && (!bestExpected || lenDiff < bestExpected.dist)) {
+        bestExpected = { item: it, dist: Math.max(1, lenDiff), reason: 'Barcode terpotong / karakter tambahan' };
+      }
+    }
+    const d = boundedEditDistance(cleanCode, expSku, 2);
+    if (d <= 2 && (!bestExpected || d < bestExpected.dist)) {
+      bestExpected = { item: it, dist: d, reason: `Mirip ${d} karakter berbeda` };
+    }
+  }
+
+  if (bestExpected) {
+    const it = bestExpected.item;
+    const sz = it.size && it.size !== '-' ? ` (${it.size})` : '';
+    return {
+      cleanCode,
+      result: 'unregistered_sku',
+      masterRegistered: false,
+      diagnosticKind: 'barcode_typo_expected',
+      namaProduk: 'SKU Tidak Terdaftar — Cek Stiker Barcode!',
+      size: '-',
+      suggestedSku: it.sku,
+      suggestedProduct: `${it.nama_produk}${sz}`,
+      bannerMsg: `SKU TIDAK TERDAFTAR ("${cleanCode}"): Kemungkinan kendala baca/cetak barcode! Mirip item pesanan ini: ${it.sku} (${it.nama_produk}${sz} · ${bestExpected.reason}). Periksa fisik stiker lalu scan ulang.`,
+      logNote: `SKU tak terdaftar; mirip item pesanan ${it.sku} (${bestExpected.reason})`,
+    };
+  }
+
+  // 3b. Compare across Master Produk keys for close barcode mismatch / typo
+  let bestMaster: { sku: string; nama: string; size: string; dist: number; reason: string } | null = null;
+  if (cleanCode.length >= 5) {
+    for (const [mSku, mItem] of gMap.entries()) {
+      if (Math.abs(mSku.length - cleanCode.length) > 2) continue;
+      if (normalizeOcrConfusions(mSku) === ocrClean) {
+        const mName = String(mItem.p || mItem.n || mSku).trim();
+        const mSize = String(mItem.s || '-').trim() || '-';
+        bestMaster = { sku: mSku, nama: mName, size: mSize, dist: 1, reason: 'O/0 atau I/1 tertukar' };
+        break;
+      }
+      const d = boundedEditDistance(cleanCode, mSku, 2);
+      if (d <= 2 && (!bestMaster || d < bestMaster.dist)) {
+        const mName = String(mItem.p || mItem.n || mSku).trim();
+        const mSize = String(mItem.s || '-').trim() || '-';
+        bestMaster = { sku: mSku, nama: mName, size: mSize, dist: d, reason: `${d} karakter berbeda` };
+        if (d === 1) break;
+      }
+    }
+  }
+
+  if (bestMaster) {
+    const sz = bestMaster.size && bestMaster.size !== '-' ? ` (${bestMaster.size})` : '';
+    return {
+      cleanCode,
+      result: 'unregistered_sku',
+      masterRegistered: false,
+      diagnosticKind: 'barcode_typo_master',
+      namaProduk: 'SKU Tidak Terdaftar di Master Produk',
+      size: '-',
+      suggestedSku: bestMaster.sku,
+      suggestedProduct: `${bestMaster.nama}${sz}`,
+      bannerMsg: `SKU TIDAK TERDAFTAR ("${cleanCode}") di Master Produk! Cek stiker barcode (kemungkinan salah cetak / gagal baca) — mirip SKU Master ${bestMaster.sku} (${bestMaster.nama}${sz}).`,
+      logNote: `Tak terdaftar di Master Produk · mirip ${bestMaster.sku} (${bestMaster.nama}${sz})`,
+    };
+  }
+
+  return {
+    cleanCode,
+    result: 'unregistered_sku',
+    masterRegistered: false,
+    diagnosticKind: 'unregistered_unknown',
+    namaProduk: 'SKU Tidak Terdaftar di Master Produk',
+    size: '-',
+    bannerMsg: `SKU TIDAK TERDAFTAR ("${cleanCode}"): Tidak ada di pesanan ${orderLabel} maupun Master Produk. Cek kondisi barcode (rusak/buram/salah tempel) atau daftarkan SKU di Master Produk.`,
+    logNote: 'Tidak terdaftar di pesanan & tidak ditemukan di Master Produk',
+  };
+}
+
+/**
+ * Mencari pesanan dari cache lokal IndexedDB seluruh channel (0 Byte Egress, bisa jalan 100% offline).
+ */
+export async function searchOfflineCachedOrdersByCode(
+  rawCode: string,
+  catalog?: Map<string, ProductItem> | ProductItem[] | null
+): Promise<UniversalOrderRecord[]> {
+  const clean = sanitizeScanBarcodeInput(rawCode);
+  if (!clean) return [];
+  const cleanUp = clean.toUpperCase();
+  const results: UniversalOrderRecord[] = [];
+  const seen = new Set<string>();
+  const addRec = (rec: UniversalOrderRecord) => {
+    if (!seen.has(rec.uid)) {
+      seen.add(rec.uid);
+      results.push(rec);
+    }
+  };
+
+  try {
+    const recent = await getLocalDbMeta<UniversalOrderRecord[]>(RECENT_ORDERS_IDB_KEY).catch(() => null);
+    if (Array.isArray(recent)) {
+      for (const r of recent) {
+        if (!r) continue;
+        if (
+          String(r.tracking_no || '').trim().toUpperCase() === cleanUp ||
+          String(r.order_no || '').trim().toUpperCase() === cleanUp ||
+          String(r.reference_order_no || '').trim().toUpperCase() === cleanUp
+        ) {
+          addRec(r);
+        }
+      }
+    }
+
+    const onlineKeys = [
+      'wms_online_orders_b_idb_v2',
+      'wms_online_orders_b_idb_v2_tiktok',
+      'wms_online_orders_b_idb_v2_website',
+      'wms_online_orders_b_idb_v2_woocommerce',
+    ];
+    for (const k of onlineKeys) {
+      const snap = await getLocalDbMeta<{ orders?: OnlineOrder[] }>(k).catch(() => null);
+      if (Array.isArray(snap?.orders)) {
+        for (const o of snap.orders) {
+          if (
+            String(o.tracking_no || '').trim().toUpperCase() === cleanUp ||
+            String(o.order_no || '').trim().toUpperCase() === cleanUp
+          ) {
+            addRec(normalizeOnlineOrder(o, catalog));
+          }
+        }
+      }
+    }
+
+    const manualSnap = await getLocalDbMeta<{ orders?: any[] }>('wms_manual_shipments_v2').catch(() => null);
+    if (Array.isArray(manualSnap?.orders)) {
+      for (const m of manualSnap.orders) {
+        if (
+          String(m.no_pesanan || '').trim().toUpperCase() === cleanUp ||
+          String(m.no_resi || '').trim().toUpperCase() === cleanUp ||
+          String(m.no_transaksi_customer || '').trim().toUpperCase() === cleanUp
+        ) {
+          if (String(m.no_pesanan || '').trim().toUpperCase().startsWith('RTR-')) {
+            addRec(normalizeReturRow(m, catalog));
+          } else {
+            addRec(normalizeManualOrAlterRow(m, catalog));
+          }
+        }
+      }
+    }
+
+    const returSnap = await getLocalDbMeta<{ orders?: any[] }>('wms_retur_orders_v1').catch(() => null);
+    if (Array.isArray(returSnap?.orders)) {
+      for (const r of returSnap.orders) {
+        if (
+          String(r.no_pesanan || '').trim().toUpperCase() === cleanUp ||
+          String(r.no_resi || '').trim().toUpperCase() === cleanUp ||
+          String(r.no_transaksi_customer || '').trim().toUpperCase() === cleanUp
+        ) {
+          addRec(normalizeReturRow(r, catalog));
+        }
+      }
+    }
+
+    const igSnap = await getLocalDbMeta<{ orders?: any[] }>('wms_ig_live_orders_v1').catch(() => null);
+    if (Array.isArray(igSnap?.orders)) {
+      for (const ig of igSnap.orders) {
+        if (
+          String(ig.no_pesanan || '').trim().toUpperCase() === cleanUp ||
+          String(ig.no_resi || '').trim().toUpperCase() === cleanUp
+        ) {
+          addRec(normalizeIgLiveRow(ig, catalog));
+        }
+      }
+    }
+  } catch {}
+
+  results.sort((a, b) => scoreMatchedRecord(b, cleanUp) - scoreMatchedRecord(a, cleanUp));
+  return results;
+}
+
+async function cacheLookupOrdersLocally(records: UniversalOrderRecord[]): Promise<void> {
+  if (!records.length) return;
+  try {
+    const prev = (await getLocalDbMeta<UniversalOrderRecord[]>(RECENT_ORDERS_IDB_KEY).catch(() => null)) || [];
+    const byUid = new Map<string, UniversalOrderRecord>();
+    for (const r of records) {
+      if (!r || !r.uid) continue;
+      const { raw_online_order: _omit, ...slim } = r;
+      byUid.set(r.uid, slim as UniversalOrderRecord);
+    }
+    for (const r of prev) {
+      if (r && r.uid && !byUid.has(r.uid)) byUid.set(r.uid, r);
+    }
+    await setLocalDbMeta(RECENT_ORDERS_IDB_KEY, Array.from(byUid.values()).slice(0, 500));
+  } catch {}
+}
+
+export function createOfflineEmergencyOrder(rawCode: string): UniversalOrderRecord {
+  const clean = sanitizeScanBarcodeInput(rawCode).toUpperCase();
+  return {
+    uid: `offline:${clean}:${Date.now()}`,
+    source: 'shopee',
+    source_label: 'Offline (Menunggu Sinkron)',
+    raw_id: clean,
+    order_no: clean,
+    tracking_no: clean,
+    courier_name: 'Menunggu Sinkronisasi',
+    courier_group: 'OFFLINE',
+    recipient_name: '(Data dimuat saat online)',
+    recipient_phone: '',
+    shipping_address: '',
+    current_status: 'processing',
+    status_label: 'SCAN OFFLINE',
+    items: [],
+    offline_emergency: true,
+  };
+}
+
+/**
+ * Pra-muat cache IndexedDB semua channel pesanan agar Scan Packing / Serah Terima siap 100% offline.
+ * Hanya dipanggil saat operator menekan tombol "Siapkan Offline" secara eksplisit.
+ */
+export async function warmUniversalOfflineOrdersCache(
+  onProgress?: (msg: string) => void
+): Promise<{ totalCachedOrders: number; summary: string }> {
+  onProgress?.('Menyinkronkan data pesanan ke memori lokal (Shopee, TikTok, Website, Manual, IG Live, Retur)...');
+  const [onlineMod, manualMod, returMod, igMod] = await Promise.all([
+    import('./onlineFulfilmentService'),
+    import('./gasManualShipment'),
+    import('./returBarangService'),
+    import('./igLiveService'),
+  ]);
+
+  const [shopeeRes, tiktokRes, webRes, wooRes, manualRes, returRes, igRes] = await Promise.all([
+    onlineMod.fetchOnlineOrders(false, 'shopee').catch(() => ({ orders: [] })),
+    onlineMod.fetchOnlineOrders(false, 'tiktok').catch(() => ({ orders: [] })),
+    onlineMod.fetchOnlineOrders(false, 'website').catch(() => ({ orders: [] })),
+    onlineMod.fetchOnlineOrders(false, 'woocommerce').catch(() => ({ orders: [] })),
+    manualMod.fetchManualShipments(false).catch(() => [] as any[]),
+    returMod.fetchReturOrders(false).catch(() => [] as any[]),
+    igMod.fetchIgLiveOrdersFromSupabase(false).catch(() => [] as any[]),
+  ]);
+
+  const counts = {
+    shopee: shopeeRes?.orders?.length || 0,
+    tiktok: tiktokRes?.orders?.length || 0,
+    website: webRes?.orders?.length || 0,
+    woo: wooRes?.orders?.length || 0,
+    manual: Array.isArray(manualRes) ? manualRes.length : 0,
+    retur: Array.isArray(returRes) ? returRes.length : 0,
+    ig: Array.isArray(igRes) ? igRes.length : 0,
+  };
+  const totalCachedOrders =
+    counts.shopee + counts.tiktok + counts.website + counts.woo + counts.manual + counts.retur + counts.ig;
+  const summary = `Siap offline: ${totalCachedOrders.toLocaleString('id-ID')} pesanan tersimpan lokal (Shopee ${counts.shopee}, TikTok ${counts.tiktok}, Web ${counts.website}, Woo ${counts.woo}, Manual ${counts.manual}, Retur ${counts.retur}, IG ${counts.ig}).`;
+  return { totalCachedOrders, summary };
+}
+
 /**
  * Mencari pesanan secara universal lintas Shopee, TikTok, Website, WooCommerce,
- * IG Live, Manual Shipment, Alteration & Repair, dan Retur Barang (tanpa full-table scan).
+ * IG Live, Manual Shipment, Alteration & Repair, dan Retur Barang (otomatis fallback ke cache lokal saat offline).
  */
 export async function lookupUniversalOrderByCode(
   rawCode: string,
@@ -549,7 +1056,7 @@ export async function lookupUniversalOrderByCode(
     prefetchedOnlineOrders?: OnlineOrder[];
     productCatalog?: ProductItem[] | Map<string, ProductItem> | null;
   }
-): Promise<{ bestMatch: UniversalOrderRecord | null; candidates: UniversalOrderRecord[] }> {
+): Promise<{ bestMatch: UniversalOrderRecord | null; candidates: UniversalOrderRecord[]; fromOfflineCache?: boolean }> {
   const clean = sanitizeScanBarcodeInput(rawCode);
   if (!clean) return { bestMatch: null, candidates: [] };
 
@@ -576,29 +1083,49 @@ export async function lookupUniversalOrderByCode(
     }
   }
 
+  // Offline shortcut (zero hanging network calls when offline)
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (isOffline && candidates.length === 0) {
+    const cachedList = await searchOfflineCachedOrdersByCode(clean, options?.productCatalog);
+    return { bestMatch: cachedList[0] || null, candidates: cachedList, fromOfflineCache: true };
+  }
+
+  let anyNetworkFailed = false;
   const shouldQueryOnline = candidates.length === 0;
   const [onlineRows, manualRows, returRows, igLiveRows] = await Promise.all([
     shouldQueryOnline
-      ? searchOnlineOrdersByTrackingOrOrderNo(safeClean).catch(() => [] as OnlineOrder[])
+      ? searchOnlineOrdersByTrackingOrOrderNo(safeClean).catch(() => {
+          anyNetworkFailed = true;
+          return [] as OnlineOrder[];
+        })
       : Promise.resolve([] as OnlineOrder[]),
     supabaseFetch<any[]>(
       'manual_shipment',
       'GET',
       null,
       `select=id,no_pesanan,order_type,nama_pengirim,nama_tujuan,no_telp_tujuan,alamat_tujuan,jasa_kirim,no_resi,no_transaksi_customer,status,notes_paket,items,created_at,updated_at&or=(no_pesanan.ilike.${enc},no_resi.ilike.${enc},no_transaksi_customer.ilike.${enc})&status=neq.DELETED&limit=5`
-    ).catch(() => [] as any[]),
+    ).catch(() => {
+      anyNetworkFailed = true;
+      return [] as any[];
+    }),
     supabaseFetch<any[]>(
       'retur_barang',
       'GET',
       null,
       `select=id,no_pesanan,nama_pengirim,nama_tujuan,no_telp_tujuan,alamat_tujuan,jasa_kirim,no_resi,no_transaksi_customer,status,notes_paket,items,created_at,updated_at&or=(no_pesanan.ilike.${enc},no_resi.ilike.${enc},no_transaksi_customer.ilike.${enc})&status=neq.DELETED&limit=5`
-    ).catch(() => [] as any[]),
+    ).catch(() => {
+      anyNetworkFailed = true;
+      return [] as any[];
+    }),
     supabaseFetch<any[]>(
       'ig_live_orders',
       'GET',
       null,
       `select=no_pesanan,nama_pembeli,username_ig,no_telp,alamat_lengkap,ekspedisi,layanan,no_resi,status,items,updated_at&or=(no_pesanan.ilike.${enc},no_resi.ilike.${enc})&limit=5`
-    ).catch(() => [] as any[]),
+    ).catch(() => {
+      anyNetworkFailed = true;
+      return [] as any[];
+    }),
   ]);
 
   for (const o of Array.isArray(onlineRows) ? onlineRows : []) {
@@ -626,10 +1153,21 @@ export async function lookupUniversalOrderByCode(
     pushCandidate(normalizeIgLiveRow(ig, options?.productCatalog));
   }
 
+  // Fallback ke cache lokal jika offline / error / belum ada hasil online
+  let fromOfflineCache = false;
+  if (candidates.length === 0) {
+    const cachedList = await searchOfflineCachedOrdersByCode(clean, options?.productCatalog);
+    for (const c of cachedList) pushCandidate(c);
+    if (cachedList.length > 0 || anyNetworkFailed) fromOfflineCache = true;
+  } else {
+    cacheLookupOrdersLocally(candidates.slice(0, 5)).catch(() => {});
+  }
+
   candidates.sort((a, b) => scoreMatchedRecord(b, cleanUpper) - scoreMatchedRecord(a, cleanUpper));
   return {
     bestMatch: candidates[0] || null,
     candidates,
+    fromOfflineCache,
   };
 }
 
@@ -1531,4 +2069,377 @@ export async function deleteUniversalPackingRecord(id: string, actor: string): P
     count: updatedList.length,
     storageMode: 'system_docs',
   } satisfies PackingIdbSnap).catch(() => {});
+}
+
+// =============================================================================
+// OFFLINE OUTBOX (PACKING & HANDOVER + GOOGLE DRIVE PENDING PHOTOS)
+// =============================================================================
+
+export async function getPackingOutbox(): Promise<QueuedPackingSubmission[]> {
+  const list = await getLocalDbMeta<QueuedPackingSubmission[]>(PACKING_OUTBOX_IDB_KEY).catch(() => null);
+  return Array.isArray(list) ? list : [];
+}
+
+async function setPackingOutbox(list: QueuedPackingSubmission[]): Promise<void> {
+  await setLocalDbMeta(PACKING_OUTBOX_IDB_KEY, list);
+}
+
+export async function getHandoverOutbox(): Promise<QueuedHandoverSubmission[]> {
+  const list = await getLocalDbMeta<QueuedHandoverSubmission[]>(HANDOVER_OUTBOX_IDB_KEY).catch(() => null);
+  return Array.isArray(list) ? list : [];
+}
+
+async function setHandoverOutbox(list: QueuedHandoverSubmission[]): Promise<void> {
+  await setLocalDbMeta(HANDOVER_OUTBOX_IDB_KEY, list);
+}
+
+function buildPackingPreviewRecord(params: {
+  order: UniversalOrderRecord;
+  stationName: string;
+  operatorName: string;
+  operatorUsername?: string;
+  startedAt: string;
+  expectedItems: UniversalPackingExpectedItem[];
+  scannedLogs: UniversalPackingScanLog[];
+  wrongScanCount: number;
+  photoUrls?: string[];
+  notes?: string;
+  overrideStatus?: 'sesuai' | 'sebagian' | 'kendala';
+}): UniversalPackingRecord {
+  const nowIso = new Date().toISOString();
+  const completedMs = new Date(nowIso).getTime();
+  const startedMs = new Date(params.startedAt || nowIso).getTime();
+  const durationSec = Math.max(1, Math.round((completedMs - startedMs) / 1000));
+  const scanRequiredItems = params.expectedItems.filter((it) => it.check_mode !== 'manual_check');
+  const expectedQty = scanRequiredItems.reduce((s, it) => s + it.expected_qty, 0);
+  const scannedQty = scanRequiredItems.reduce((s, it) => s + Math.min(it.expected_qty, it.scanned_qty), 0);
+
+  let computedStatus: 'sesuai' | 'sebagian' | 'kendala' = params.overrideStatus || 'sesuai';
+  if (!params.overrideStatus) {
+    if (scannedQty >= expectedQty && expectedQty > 0) computedStatus = 'sesuai';
+    else if (scannedQty > 0) computedStatus = 'sebagian';
+    else computedStatus = 'kendala';
+  }
+
+  return {
+    id: `PACK-OFFLINE-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+    packing_no: generateUniversalPackingNo(),
+    source_type: params.order.source,
+    source_label: params.order.source_label,
+    order_id: params.order.raw_id,
+    order_no: params.order.order_no,
+    tracking_no: params.order.tracking_no,
+    courier_name: params.order.courier_name,
+    recipient_name: params.order.recipient_name,
+    recipient_phone: params.order.recipient_phone,
+    operator_name: params.operatorName || 'Admin',
+    operator_username: params.operatorUsername || '',
+    station_name: params.stationName || 'Meja Packing 1',
+    started_at: params.startedAt || nowIso,
+    completed_at: nowIso,
+    duration_sec: durationSec,
+    status: computedStatus,
+    expected_qty: expectedQty,
+    scanned_qty: scannedQty,
+    expected_items: params.expectedItems,
+    scanned_logs: params.scannedLogs,
+    wrong_scan_count: params.wrongScanCount,
+    photo_urls: params.photoUrls || [],
+    notes: String(params.notes || '').trim(),
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+}
+
+export async function saveOrQueueUniversalPackingRecord(params: {
+  order: UniversalOrderRecord;
+  stationName: string;
+  operatorName: string;
+  operatorUsername?: string;
+  startedAt: string;
+  expectedItems: UniversalPackingExpectedItem[];
+  scannedLogs: UniversalPackingScanLog[];
+  wrongScanCount: number;
+  photoUrls?: string[];
+  pendingPhotos?: PendingPackingPhoto[];
+  notes?: string;
+  overrideStatus?: 'sesuai' | 'sebagian' | 'kendala';
+}): Promise<{ record: UniversalPackingRecord; queuedOffline: boolean }> {
+  const uploadedUrls = [...(params.photoUrls || [])];
+  let remainingPending = [...(params.pendingPhotos || [])];
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+  if (!isOffline && !params.order.offline_emergency) {
+    try {
+      if (remainingPending.length > 0) {
+        const nextRemaining: PendingPackingPhoto[] = [];
+        for (const p of remainingPending) {
+          const res = await uploadImageToGdrive(p.dataUrl, p.fileName, 'Packing Evidence');
+          if (res.success && res.url && !res.url.startsWith('data:')) {
+            uploadedUrls.push(res.url);
+          } else {
+            nextRemaining.push(p);
+          }
+        }
+        remainingPending = nextRemaining;
+      }
+
+      if (remainingPending.length === 0) {
+        const saved = await saveUniversalPackingRecord({
+          ...params,
+          photoUrls: uploadedUrls,
+        });
+        return { record: saved, queuedOffline: false };
+      }
+    } catch (err) {
+      if (!isLikelyNetworkError(err)) {
+        throw err;
+      }
+    }
+  }
+
+  // Queue locally in IndexedDB Outbox
+  const preview = buildPackingPreviewRecord({
+    ...params,
+    photoUrls: uploadedUrls,
+  });
+  const entry: QueuedPackingSubmission = {
+    id: preview.id,
+    created_at: new Date().toISOString(),
+    order: params.order,
+    stationName: params.stationName,
+    operatorName: params.operatorName,
+    operatorUsername: params.operatorUsername,
+    startedAt: params.startedAt,
+    expectedItems: params.expectedItems,
+    scannedLogs: params.scannedLogs,
+    wrongScanCount: params.wrongScanCount,
+    photoUrls: uploadedUrls,
+    pendingPhotos: remainingPending,
+    notes: String(params.notes || '').trim(),
+    overrideStatus: params.overrideStatus,
+    previewRecord: preview,
+  };
+  const current = await getPackingOutbox();
+  await setPackingOutbox([entry, ...current]);
+  return { record: preview, queuedOffline: true };
+}
+
+export async function syncPackingOutbox(
+  productCatalog?: ProductItem[] | Map<string, ProductItem> | null
+): Promise<{ syncedCount: number; remainingCount: number; errors: string[] }> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const q = await getPackingOutbox();
+    return { syncedCount: 0, remainingCount: q.length, errors: [] };
+  }
+
+  const queue = await getPackingOutbox();
+  if (queue.length === 0) return { syncedCount: 0, remainingCount: 0, errors: [] };
+
+  const remaining: QueuedPackingSubmission[] = [];
+  const errors: string[] = [];
+  let syncedCount = 0;
+
+  for (const item of queue) {
+    try {
+      const uploadedUrls = [...(item.photoUrls || [])];
+      const failedPhotos: PendingPackingPhoto[] = [];
+      for (const p of item.pendingPhotos || []) {
+        const upRes = await uploadImageToGdrive(p.dataUrl, p.fileName, 'Packing Evidence');
+        if (upRes.success && upRes.url && !upRes.url.startsWith('data:')) {
+          uploadedUrls.push(upRes.url);
+        } else {
+          failedPhotos.push(p);
+        }
+      }
+      if (failedPhotos.length > 0) {
+        remaining.push({
+          ...item,
+          photoUrls: uploadedUrls,
+          pendingPhotos: failedPhotos,
+          lastError: 'Sebagian foto GDrive gagal diunggah saat sinkronisasi',
+        });
+        continue;
+      }
+
+      let targetOrder = item.order;
+      let targetExpected = item.expectedItems;
+      if (targetOrder.offline_emergency) {
+        const lookupRes = await lookupUniversalOrderByCode(
+          targetOrder.order_no || targetOrder.tracking_no,
+          { productCatalog }
+        );
+        if (lookupRes.bestMatch && !lookupRes.bestMatch.offline_emergency) {
+          targetOrder = lookupRes.bestMatch;
+          let reconciled = createInitialPackingItems(targetOrder);
+          for (const exp of item.expectedItems) {
+            for (let q = 0; q < exp.scanned_qty; q++) {
+              const applied = applyPackingSkuScan(reconciled, exp.sku);
+              if (applied.status === 'ok') reconciled = applied.updatedItems;
+            }
+          }
+          targetExpected = reconciled;
+        }
+      }
+
+      await saveUniversalPackingRecord({
+        order: targetOrder,
+        stationName: item.stationName,
+        operatorName: item.operatorName,
+        operatorUsername: item.operatorUsername,
+        startedAt: item.startedAt,
+        expectedItems: targetExpected,
+        scannedLogs: item.scannedLogs,
+        wrongScanCount: item.wrongScanCount,
+        photoUrls: uploadedUrls,
+        notes: item.notes,
+        overrideStatus: targetOrder.offline_emergency ? item.overrideStatus : item.overrideStatus,
+      });
+      syncedCount++;
+    } catch (err: any) {
+      errors.push(`${item.order.order_no}: ${err?.message || err}`);
+      remaining.push({ ...item, lastError: err?.message || String(err) });
+    }
+  }
+
+  await setPackingOutbox(remaining);
+  return { syncedCount, remainingCount: remaining.length, errors };
+}
+
+export async function commitOrQueueUniversalHandoverSession(params: {
+  entries: StagedHandoverScanEntry[];
+  courierName: string;
+  driverName?: string;
+  vehicleNo?: string;
+  notes?: string;
+  operatorName: string;
+  operatorUsername?: string;
+}): Promise<{
+  session: UniversalHandoverSession;
+  syncWarnings: string[];
+  queuedOffline: boolean;
+}> {
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const hasEmergency = params.entries.some((e) => e.order.offline_emergency);
+
+  if (!isOffline && !hasEmergency) {
+    try {
+      const res = await commitUniversalHandoverSession(params);
+      return { ...res, queuedOffline: false };
+    } catch (err) {
+      if (!isLikelyNetworkError(err)) throw err;
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const handoverNo = generateUniversalHandoverNo();
+  const channelSummary: Record<string, number> = {};
+  let totalPcs = 0;
+  const items: UniversalHandoverItem[] = params.entries.map((e) => {
+    const o = e.order;
+    const pcs = o.items.reduce((s, it) => s + (it.item_type === 'packaging' ? 0 : it.qty), 0);
+    totalPcs += pcs;
+    channelSummary[o.source_label] = (channelSummary[o.source_label] || 0) + 1;
+    return {
+      scan_id: e.scan_id,
+      scanned_code: e.scanned_code,
+      scanned_at: e.scanned_at,
+      source_type: o.source,
+      source_label: o.source_label,
+      order_id: o.raw_id,
+      order_no: o.order_no,
+      tracking_no: o.tracking_no || o.order_no,
+      courier_name: o.courier_name,
+      recipient_name: o.recipient_name,
+      total_pcs: pcs,
+      items_summary: o.items.map((it) => `${it.sku} (${it.qty})`).join(', '),
+      prev_status: o.current_status,
+      next_status: 'queued_offline',
+      matched: !o.offline_emergency,
+      daily_seq_no: o.daily_seq_no,
+    };
+  });
+
+  const previewSession: UniversalHandoverSession = {
+    id: `HO-OFFLINE-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+    handover_no: handoverNo,
+    handover_date: nowIso.slice(0, 10),
+    courier_name: params.courierName.trim() || 'Ekspedisi (Offline)',
+    driver_name: String(params.driverName || '').trim(),
+    vehicle_no: String(params.vehicleNo || '').trim().toUpperCase(),
+    operator_name: params.operatorName || 'Admin',
+    operator_username: params.operatorUsername || '',
+    total_packages: items.length,
+    total_pcs: totalPcs,
+    channel_summary: channelSummary,
+    items,
+    notes: String(params.notes || '').trim(),
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  const entry: QueuedHandoverSubmission = {
+    id: previewSession.id,
+    created_at: nowIso,
+    entries: params.entries,
+    courierName: params.courierName,
+    driverName: params.driverName,
+    vehicleNo: params.vehicleNo,
+    notes: params.notes,
+    operatorName: params.operatorName,
+    operatorUsername: params.operatorUsername,
+    previewSession,
+  };
+  const current = await getHandoverOutbox();
+  await setHandoverOutbox([entry, ...current]);
+  return { session: previewSession, syncWarnings: ['Tersimpan di antrean offline'], queuedOffline: true };
+}
+
+export async function syncHandoverOutbox(
+  productCatalog?: ProductItem[] | Map<string, ProductItem> | null
+): Promise<{ syncedCount: number; remainingCount: number; errors: string[] }> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const q = await getHandoverOutbox();
+    return { syncedCount: 0, remainingCount: q.length, errors: [] };
+  }
+  const queue = await getHandoverOutbox();
+  if (queue.length === 0) return { syncedCount: 0, remainingCount: 0, errors: [] };
+
+  const remaining: QueuedHandoverSubmission[] = [];
+  const errors: string[] = [];
+  let syncedCount = 0;
+
+  for (const item of queue) {
+    try {
+      const resolvedEntries: StagedHandoverScanEntry[] = [];
+      for (const e of item.entries) {
+        if (e.order.offline_emergency) {
+          const lookupRes = await lookupUniversalOrderByCode(e.scanned_code, { productCatalog });
+          if (lookupRes.bestMatch) {
+            resolvedEntries.push({ ...e, order: lookupRes.bestMatch });
+          } else {
+            resolvedEntries.push(e);
+          }
+        } else {
+          resolvedEntries.push(e);
+        }
+      }
+      await commitUniversalHandoverSession({
+        entries: resolvedEntries,
+        courierName: item.courierName,
+        driverName: item.driverName,
+        vehicleNo: item.vehicleNo,
+        notes: item.notes,
+        operatorName: item.operatorName,
+        operatorUsername: item.operatorUsername,
+      });
+      syncedCount++;
+    } catch (err: any) {
+      errors.push(`${item.previewSession.handover_no}: ${err?.message || err}`);
+      remaining.push({ ...item, lastError: err?.message || String(err) });
+    }
+  }
+
+  await setHandoverOutbox(remaining);
+  return { syncedCount, remainingCount: remaining.length, errors };
 }

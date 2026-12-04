@@ -4,6 +4,19 @@
 
 ---
 
+## v2.60.0 — 4 Desember 2026
+**Modul**: Scan Packing & Serah Terima Kurir Universal — Diagnostik Salah Scan & Verifikasi Barcode, Mode Offline Penuh, Draft Anti-Hilang Pindah Tab, serta Foto Kamera Langsung ke Google Drive (`src/services/universalFulfilmentScanService.ts`, `src/components/packing/UniversalPackingWorkspace.tsx`, `src/components/packing/UniversalHandoverWorkspace.tsx`, `src/components/PackingView.tsx`, `src/utils/universalFulfilmentPrint.ts`)
+- **Verifikasi Master Produk & Diagnostik Barcode pada Salah Scan (`diagnoseWrongPackingScan`)**:
+  - Setiap scan yang tidak cocok di pesanan kini otomatis dicek ke katalog **Master Produk** (0 byte egress): membedakan **Terscan Barcode Resi**, **Beda Size / Varian** (produk sama di Master Produk), **Salah Barang Terdaftar** (menampilkan nama produk & size asli), serta **SKU Tidak Terdaftar** lengkap dengan deteksi kesalahan OCR (`O/0`, `I/1`), barcode terpotong, atau typo 1–2 karakter terhadap item pesanan maupun 28.000+ SKU Master Produk.
+- **Anti-Hilang Pindah Tab (`PackingView.tsx` + Draft Auto-Persist)**:
+  - Tab **Scan Packing** dan **Serah Terima Kurir** kini memakai *keep-alive* CSS (tanpa unmount saat pindah sub-mode) sambil otomatis mematikan stream kamera barcode saat tersembunyi, ditambah auto-simpan draft aktif (`wms_universal_packing_draft_v1`, `wms_universal_handover_draft_v1`, & foto sementara di IndexedDB) agar progres scan tetap utuh saat berpindah ke menu WMS mana pun maupun refresh halaman.
+- **Mode Offline Penuh & Outbox Rekonsiliasi Otomatis (`IndexedDB`)**:
+  - Menambahkan tombol eksplisit **`Siapkan Offline`** (sync cache lokal 8 channel), pencarian order otomatis dari cache IndexedDB saat offline (`searchOfflineCachedOrdersByCode`), **Mode Scan Offline Darurat** jika resi belum pernah ter-cache, serta antrean **Offline Outbox** (`PACKING_OUTBOX_IDB_KEY` & `HANDOVER_OUTBOX_IDB_KEY`) yang otomatis sinkron saat internet tersambung kembali.
+- **Foto Kamera Langsung (`capture="environment"`) + Galeri ke Google Drive (`Packing Evidence`)**:
+  - Menambahkan tombol **`Ambil Foto`** langsung dari kamera HP berdampingan dengan **`Galeri`**, dengan penyimpanan otomatis ke folder **`Packing Evidence`** di Google Drive (dan antre aman di IndexedDB bila sinyal terputus saat memotret).
+
+---
+
 ## v2.59.0 — 3 Desember 2026
 **Modul**: Analisa & Balancing Stok — Perombakan UI Eksekutif, Modul Distribusi Gudang ↔ Store, Mode Qty-First / Hide-Value & Skill Analisa Retail (`src/utils/balancingAnalyticsEngine.ts`, `src/components/analytics/DistributionCharts.tsx`, `src/components/analytics/DistributionAnalyticsTab.tsx`, `src/components/analytics/MonthlyTrendChart.tsx`, `src/components/analytics/BalancingSkuBasisModal.tsx`, `src/components/analytics/BalancingAnalyticsView.tsx`, `tools/recompute_analytics_supabase_c.cjs`, `.agents/skills/wms-balancing-analytics-guardrails/SKILL.md`, `.agents/skills/wms-retail-supply-analytics/SKILL.md`)
 - **Modul Baru `Distribusi Gudang ↔ Store` (`DistributionAnalyticsTab.tsx` & `DistributionCharts.tsx`)**:

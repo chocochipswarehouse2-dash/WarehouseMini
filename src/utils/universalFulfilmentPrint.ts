@@ -209,16 +209,22 @@ export function buildUniversalPackingAppealHtml(record: UniversalPackingRecord):
         lg.result === 'ok'
           ? 'Cocok'
           : lg.result === 'wrong_sku'
-            ? 'Salah SKU'
-            : lg.result === 'over_qty'
-              ? 'Kelebihan Qty'
-              : 'Koreksi Manual';
+            ? lg.diagnostic_kind === 'wrong_variant'
+              ? 'Beda Size'
+              : 'Salah SKU'
+            : lg.result === 'unregistered_sku'
+              ? 'SKU Tak Terdaftar'
+              : lg.result === 'over_qty'
+                ? 'Kelebihan Qty'
+                : 'Koreksi Manual';
+      const prodDisplay =
+        lg.size && lg.size !== '-' ? `${lg.nama_produk || '-'} (${lg.size})` : lg.nama_produk || '-';
       return `
         <tr>
           <td style="border:1px solid #334155;padding:4px 6px;text-align:center;">${lg.seq}</td>
           <td style="border:1px solid #334155;padding:4px 6px;font-family:monospace;text-align:center;font-weight:700;">${escapeHtml(formatTimeId(lg.scanned_at))}</td>
           <td style="border:1px solid #334155;padding:4px 6px;font-family:monospace;">${escapeHtml(lg.raw_code || lg.sku)}</td>
-          <td style="border:1px solid #334155;padding:4px 6px;">${escapeHtml(lg.nama_produk || '-')}</td>
+          <td style="border:1px solid #334155;padding:4px 6px;">${escapeHtml(prodDisplay)}</td>
           <td style="border:1px solid #334155;padding:4px 6px;text-align:center;font-weight:700;">${escapeHtml(resText)}</td>
           <td style="border:1px solid #334155;padding:4px 6px;">${escapeHtml(lg.note || '-')}</td>
         </tr>

@@ -32,12 +32,16 @@ import {
   UniversalOrderSource,
   UniversalHandoverSession,
   StagedHandoverScanEntry,
+  QueuedHandoverSubmission,
   UNIVERSAL_SOURCE_LABELS,
   UNIVERSAL_PACKING_HANDOVER_SQL,
+  createOfflineEmergencyOrder,
   lookupUniversalOrderByCode,
   validateOrderForHandover,
   fetchUniversalHandoverSessions,
-  commitUniversalHandoverSession,
+  commitOrQueueUniversalHandoverSession,
+  getHandoverOutbox,
+  syncHandoverOutbox,
   deleteUniversalHandoverSession,
   getUniversalHandoverStorageMode,
 } from '../../services/universalFulfilmentScanService';
@@ -57,6 +61,29 @@ export interface UniversalHandoverWorkspaceProps {
   compactModalMode?: boolean;
   defaultSubTab?: 'scan' | 'rekap';
   cameraScannerId?: string;
+  isVisible?: boolean;
+}
+
+const HANDOVER_DRAFT_STORAGE_KEY = 'wms_universal_handover_draft_v1';
+
+interface SavedHandoverDraft {
+  subTab: 'scan' | 'rekap';
+  stagedEntries: StagedHandoverScanEntry[];
+  courierName: string;
+  driverName: string;
+  vehicleNo: string;
+  notes: string;
+}
+
+function readInitialHandoverDraft(disabled: boolean): SavedHandoverDraft | null {
+  if (disabled || typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(HANDOVER_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as SavedHandoverDraft;
+  } catch {
+    return null;
+  }
 }
 
 const SOURCE_BADGE_CLASS: Record<UniversalOrderSource, string> = {
@@ -79,31 +106,47 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
   compactModalMode = false,
   defaultSubTab = 'scan',
   cameraScannerId = 'universal-handover-cam-reader',
+  isVisible = true,
 }) => {
   const actorName = getUserPersonName(
     session?.username || session?.name,
     session?.name || session?.username || 'Admin'
   );
   const userIsAdmin = isSuperadmin(session);
+  const initialDraft = useMemo(() => readInitialHandoverDraft(compactModalMode), [compactModalMode]);
 
-  const [subTab, setSubTab] = useState<'scan' | 'rekap'>(defaultSubTab);
+  const [subTab, setSubTab] = useState<'scan' | 'rekap'>(initialDraft?.subTab || defaultSubTab);
   const [scanInput, setScanInput] = useState('');
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [isCommitting, setIsCommitting] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
+  const [outboxItems, setOutboxItems] = useState<QueuedHandoverSubmission[]>([]);
+  const [isSyncingOutbox, setIsSyncingOutbox] = useState(false);
+  const [offlineMissCode, setOfflineMissCode] = useState<string | null>(null);
 
-  const [courierName, setCourierName] = useState('');
-  const [driverName, setDriverName] = useState('');
-  const [vehicleNo, setVehicleNo] = useState('');
-  const [notes, setNotes] = useState('');
+  const [courierName, setCourierName] = useState(initialDraft?.courierName || '');
+  const [driverName, setDriverName] = useState(initialDraft?.driverName || '');
+  const [vehicleNo, setVehicleNo] = useState(initialDraft?.vehicleNo || '');
+  const [notes, setNotes] = useState(initialDraft?.notes || '');
   const [showCourierMeta, setShowCourierMeta] = useState(!compactModalMode);
 
-  const [stagedEntries, setStagedEntries] = useState<StagedHandoverScanEntry[]>([]);
+  const [stagedEntries, setStagedEntries] = useState<StagedHandoverScanEntry[]>(initialDraft?.stagedEntries || []);
   const [ambiguousCandidates, setAmbiguousCandidates] = useState<{
     code: string;
     list: UniversalOrderRecord[];
   } | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'warn' | 'err'; msg: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'warn' | 'err'; msg: string } | null>(
+    () =>
+      initialDraft?.stagedEntries?.length
+        ? {
+            type: 'warn',
+            msg: `Daftar scan serah terima dipulihkan (${initialDraft.stagedEntries.length} paket).`,
+          }
+        : null
+  );
   const [lastSavedSession, setLastSavedSession] = useState<UniversalHandoverSession | null>(null);
 
   // Rekap state
@@ -122,10 +165,85 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
   const scanLockRef = useRef(false);
 
   useEffect(() => {
-    if (subTab === 'scan' && !showCamera) {
+    if (!isVisible && showCamera) {
+      setShowCamera(false);
+    }
+  }, [isVisible, showCamera]);
+
+  useEffect(() => {
+    if (isVisible && subTab === 'scan' && !showCamera) {
       setTimeout(() => inputRef.current?.focus(), 60);
     }
-  }, [subTab, showCamera]);
+  }, [isVisible, subTab, showCamera]);
+
+  useEffect(() => {
+    if (compactModalMode || typeof window === 'undefined') return;
+    try {
+      if (stagedEntries.length === 0 && !courierName && !driverName && !vehicleNo && !notes) {
+        localStorage.removeItem(HANDOVER_DRAFT_STORAGE_KEY);
+        return;
+      }
+      const slimEntries = stagedEntries.map((e) => {
+        const { raw_online_order: _omit, ...slimOrd } = e.order;
+        return { ...e, order: slimOrd };
+      });
+      localStorage.setItem(
+        HANDOVER_DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          subTab,
+          stagedEntries: slimEntries,
+          courierName,
+          driverName,
+          vehicleNo,
+          notes,
+        } satisfies SavedHandoverDraft)
+      );
+    } catch {}
+  }, [compactModalMode, subTab, stagedEntries, courierName, driverName, vehicleNo, notes]);
+
+  const refreshOutbox = useCallback(async () => {
+    const q = await getHandoverOutbox();
+    setOutboxItems(q);
+    return q;
+  }, []);
+
+  const handleSyncOutbox = useCallback(
+    async (silent = false) => {
+      if (isSyncingOutbox) return;
+      setIsSyncingOutbox(true);
+      try {
+        const res = await syncHandoverOutbox(productCatalog);
+        await refreshOutbox();
+        if (res.syncedCount > 0) {
+          onShowToast(`${res.syncedCount} manifest serah terima offline berhasil disinkronkan!`, 'success');
+        } else if (!silent && res.errors.length > 0) {
+          onShowToast(`Sebagian gagal sinkron: ${res.errors[0]}`, 'warning');
+        }
+      } finally {
+        setIsSyncingOutbox(false);
+      }
+    },
+    [isSyncingOutbox, productCatalog, refreshOutbox, onShowToast]
+  );
+
+  useEffect(() => {
+    refreshOutbox().then((q) => {
+      if ((typeof navigator === 'undefined' || navigator.onLine) && q.length > 0) {
+        handleSyncOutbox(true);
+      }
+    });
+    const onOnline = () => {
+      setIsOnline(true);
+      handleSyncOutbox(false);
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [refreshOutbox, handleSyncOutbox]);
 
   const loadRekapSessions = useCallback(async (forceRefresh = false) => {
     setLoadingRekap(true);
@@ -197,6 +315,7 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
       scanLockRef.current = true;
       setIsLookingUp(true);
       setAmbiguousCandidates(null);
+      setOfflineMissCode(null);
 
       try {
         const { bestMatch, candidates } = await lookupUniversalOrderByCode(clean, {
@@ -206,9 +325,13 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
 
         if (!bestMatch) {
           playErrorBeep();
+          const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+          setOfflineMissCode(clean);
           setFeedback({
-            type: 'err',
-            msg: `Kode "${clean}" tidak ditemukan di Shopee, TikTok, Website, WooCommerce, IG Live, Manual/Alter, maupun Retur.`,
+            type: offlineNow ? 'warn' : 'err',
+            msg: offlineNow
+              ? `Mode Offline: "${clean}" belum ada di cache lokal. Anda dapat menambahkannya ke daftar offline.`
+              : `Kode "${clean}" tidak ditemukan di Shopee, TikTok, Website, WooCommerce, IG Live, Manual/Alter, maupun Retur.`,
           });
           return;
         }
@@ -256,7 +379,7 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
     if (!stagedEntries.length || isCommitting) return;
     setIsCommitting(true);
     try {
-      const { session: saved, syncWarnings } = await commitUniversalHandoverSession({
+      const { session: saved, syncWarnings, queuedOffline } = await commitOrQueueUniversalHandoverSession({
         entries: stagedEntries,
         courierName,
         driverName,
@@ -273,18 +396,30 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
       setVehicleNo('');
       setNotes('');
       setCourierName('');
-      setFeedback({
-        type: syncWarnings.length > 0 ? 'warn' : 'ok',
-        msg:
-          `Tersimpan: ${saved.handover_no} (${saved.total_packages} paket, ${saved.total_pcs} pcs). Paket marketplace dipindahkan ke Menunggu Pickup/Drop.` +
-          (syncWarnings.length > 0 ? ` Catatan: ${syncWarnings.join('; ')}` : ''),
-      });
+      try {
+        localStorage.removeItem(HANDOVER_DRAFT_STORAGE_KEY);
+      } catch {}
+      await refreshOutbox();
 
-      printUniversalHandoverSJ(saved);
-      onShowToast(
-        `${saved.total_packages} paket tersimpan di ${saved.handover_no} & membuka cetak Surat Jalan`,
-        'success'
-      );
+      if (queuedOffline) {
+        setFeedback({
+          type: 'warn',
+          msg: `Disimpan ke Antrean Offline: ${saved.handover_no} (${saved.total_packages} paket). Status pesanan & manifest otomatis tersinkron saat online.`,
+        });
+        onShowToast(`${saved.total_packages} paket serah terima aman di antrean offline`, 'warning');
+      } else {
+        setFeedback({
+          type: syncWarnings.length > 0 ? 'warn' : 'ok',
+          msg:
+            `Tersimpan: ${saved.handover_no} (${saved.total_packages} paket, ${saved.total_pcs} pcs). Paket marketplace dipindahkan ke Menunggu Pickup/Drop.` +
+            (syncWarnings.length > 0 ? ` Catatan: ${syncWarnings.join('; ')}` : ''),
+        });
+        printUniversalHandoverSJ(saved);
+        onShowToast(
+          `${saved.total_packages} paket tersimpan di ${saved.handover_no} & membuka cetak Surat Jalan`,
+          'success'
+        );
+      }
       if (onCommitted) onCommitted(saved);
       if (subTab === 'rekap') loadRekapSessions(false);
     } catch (err: any) {
@@ -408,11 +543,40 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
           </button>
         </div>
 
-        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2">
+          <span
+            className={`px-2 py-0.5 rounded-md border font-bold inline-flex items-center gap-1 ${
+              isOnline
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+            }`}
+          >
+            <span className={`w-1.5 h-1.5 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'}`} />
+            {isOnline ? 'Online' : 'Mode Offline'}
+          </span>
           <span>Cek otomatis: Shopee · TikTok · Website · Woo · IG Live · Manual/Alter · Retur</span>
         </div>
       </div>
+
+      {outboxItems.length > 0 && (
+        <div className="p-2.5 rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+            <Clock className="w-4 h-4 shrink-0 text-amber-600" />
+            <span>
+              <b>{outboxItems.length} sesi serah terima</b> menunggu sinkronisasi ke server.
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={!isOnline || isSyncingOutbox}
+            onClick={() => handleSyncOutbox(false)}
+            className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+          >
+            {isSyncingOutbox ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            <span>{isOnline ? 'Sinkronkan' : 'Offline'}</span>
+          </button>
+        </div>
+      )}
 
       {subTab === 'scan' ? (
         <div className="space-y-3">
@@ -565,7 +729,7 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
                     : 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200'
               }`}
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
                 {feedback.type === 'ok' ? (
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                 ) : (
@@ -573,16 +737,31 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
                 )}
                 <span className="font-semibold">{feedback.msg}</span>
               </div>
-              {lastSavedSession && (
-                <button
-                  type="button"
-                  onClick={() => printUniversalHandoverSJ(lastSavedSession)}
-                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 shrink-0 flex items-center gap-1 cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  Cetak Ulang SJ
-                </button>
-              )}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {offlineMissCode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ord = createOfflineEmergencyOrder(offlineMissCode);
+                      addValidatedOrderToStage(ord, offlineMissCode);
+                      setOfflineMissCode(null);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    + Tambah Resi Offline
+                  </button>
+                )}
+                {lastSavedSession && (
+                  <button
+                    type="button"
+                    onClick={() => printUniversalHandoverSJ(lastSavedSession)}
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Cetak Ulang SJ
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

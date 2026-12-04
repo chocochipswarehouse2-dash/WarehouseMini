@@ -27,8 +27,23 @@ export const PackingView: React.FC<PackingViewProps> = ({
       (window as any).__wms_pending_packing_mode = undefined;
       return pending;
     }
+    try {
+      const saved = sessionStorage.getItem('wms_packing_active_mode_v1');
+      if (saved === 'packing' || saved === 'handover') return saved;
+    } catch {}
     return 'packing';
   });
+  const [visitedModes, setVisitedModes] = useState<Record<PackingWorkspaceMode, boolean>>(() => ({
+    packing: true,
+    handover: activeMode === 'handover',
+  }));
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('wms_packing_active_mode_v1', activeMode);
+    } catch {}
+    setVisitedModes((prev) => (prev[activeMode] ? prev : { ...prev, [activeMode]: true }));
+  }, [activeMode]);
 
   useEffect(() => {
     const consumePending = () => {
@@ -91,18 +106,25 @@ export const PackingView: React.FC<PackingViewProps> = ({
         />
       </div>
 
-      {activeMode === 'packing' ? (
-        <UniversalPackingWorkspace
-          session={session}
-          productCatalog={productCatalog}
-          onShowToast={onShowToast}
-        />
-      ) : (
-        <UniversalHandoverWorkspace
-          session={session}
-          productCatalog={productCatalog}
-          onShowToast={onShowToast}
-        />
+      {visitedModes.packing && (
+        <div className={activeMode === 'packing' ? 'block' : 'hidden'}>
+          <UniversalPackingWorkspace
+            session={session}
+            productCatalog={productCatalog}
+            onShowToast={onShowToast}
+            isVisible={activeMode === 'packing'}
+          />
+        </div>
+      )}
+      {visitedModes.handover && (
+        <div className={activeMode === 'handover' ? 'block' : 'hidden'}>
+          <UniversalHandoverWorkspace
+            session={session}
+            productCatalog={productCatalog}
+            onShowToast={onShowToast}
+            isVisible={activeMode === 'handover'}
+          />
+        </div>
       )}
     </div>
   );

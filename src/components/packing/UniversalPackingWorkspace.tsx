@@ -28,6 +28,8 @@ import { UserSession, ProductItem } from '../../types';
 import { playSuccessBeep, playErrorBeep } from '../../services/audio';
 import { getUserPersonName } from '../../utils/userResolver';
 import { isSuperadmin } from '../../services/permissions';
+import { lookupProductBySku } from '../../utils/productLookup';
+import { getLocalDbMeta, setLocalDbMeta } from '../../services/localDb';
 import { CameraScanner } from '../CameraScanner';
 import { compressImage } from '../../utils/imageCompressor';
 import { uploadImageToGdrive } from '../../services/gdriveUpload';
@@ -37,14 +39,22 @@ import {
   UniversalPackingExpectedItem,
   UniversalPackingScanLog,
   UniversalPackingRecord,
+  PendingPackingPhoto,
+  QueuedPackingSubmission,
   UNIVERSAL_SOURCE_LABELS,
   UNIVERSAL_PACKING_HANDOVER_SQL,
+  sanitizeScanBarcodeInput,
+  diagnoseWrongPackingScan,
+  createOfflineEmergencyOrder,
+  warmUniversalOfflineOrdersCache,
   lookupUniversalOrderByCode,
   validateOrderForPacking,
   findExistingPackingByCode,
   createInitialPackingItems,
   applyPackingSkuScan,
-  saveUniversalPackingRecord,
+  saveOrQueueUniversalPackingRecord,
+  getPackingOutbox,
+  syncPackingOutbox,
   fetchUniversalPackingRecords,
   deleteUniversalPackingRecord,
   getUniversalPackingMode,
@@ -63,23 +73,50 @@ export interface UniversalPackingWorkspaceProps {
   productCatalog?: ProductItem[];
   onShowToast?: (msg: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
   defaultSubTab?: 'station' | 'rekap';
+  isVisible?: boolean;
 }
 
 const STATION_STORAGE_KEY = 'wms_packing_station_name';
+const PACKING_DRAFT_STORAGE_KEY = 'wms_universal_packing_draft_v1';
+const PACKING_DRAFT_PHOTOS_IDB_KEY = 'wms_universal_packing_draft_photos_v1';
+
+interface SavedPackingDraft {
+  subTab: 'station' | 'rekap';
+  activeOrder: UniversalOrderRecord | null;
+  startedAt: string;
+  expectedItems: UniversalPackingExpectedItem[];
+  scannedLogs: UniversalPackingScanLog[];
+  wrongScanCount: number;
+  photoUrls: string[];
+  packingNotes: string;
+}
+
+function readInitialPackingDraft(): SavedPackingDraft | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(PACKING_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as SavedPackingDraft;
+  } catch {
+    return null;
+  }
+}
 
 export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps> = ({
   session = null,
   productCatalog = [],
   onShowToast = () => {},
   defaultSubTab = 'station',
+  isVisible = true,
 }) => {
   const actorName = getUserPersonName(
     session?.username || session?.name,
     session?.name || session?.username || 'Admin'
   );
   const userIsAdmin = isSuperadmin(session);
+  const initialDraft = useMemo(() => readInitialPackingDraft(), []);
 
-  const [subTab, setSubTab] = useState<'station' | 'rekap'>(defaultSubTab);
+  const [subTab, setSubTab] = useState<'station' | 'rekap'>(initialDraft?.subTab || defaultSubTab);
   const [stationName, setStationName] = useState<string>(() => {
     try {
       return localStorage.getItem(STATION_STORAGE_KEY) || 'Meja Packing 1';
@@ -88,22 +125,33 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
     }
   });
 
-  // Active Station State
+  // Connectivity & Offline Outbox state
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
+  const [outboxItems, setOutboxItems] = useState<QueuedPackingSubmission[]>([]);
+  const [isSyncingOutbox, setIsSyncingOutbox] = useState(false);
+  const [isWarmingCache, setIsWarmingCache] = useState(false);
+  const [offlineMissCode, setOfflineMissCode] = useState<string | null>(null);
+
+  // Active Station State (restored from draft if any)
   const [orderInput, setOrderInput] = useState('');
   const [skuInput, setSkuInput] = useState('');
   const [isLookingUpOrder, setIsLookingUpOrder] = useState(false);
   const [isSavingPacking, setIsSavingPacking] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
 
-  const [activeOrder, setActiveOrder] = useState<UniversalOrderRecord | null>(null);
-  const [startedAt, setStartedAt] = useState<string>('');
+  const [activeOrder, setActiveOrder] = useState<UniversalOrderRecord | null>(initialDraft?.activeOrder || null);
+  const [startedAt, setStartedAt] = useState<string>(initialDraft?.startedAt || '');
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [expectedItems, setExpectedItems] = useState<UniversalPackingExpectedItem[]>([]);
-  const [scannedLogs, setScannedLogs] = useState<UniversalPackingScanLog[]>([]);
-  const [wrongScanCount, setWrongScanCount] = useState(0);
-  const [photoUrls, setPhotoUrls] = useState<string[]>([]);
+  const [expectedItems, setExpectedItems] = useState<UniversalPackingExpectedItem[]>(initialDraft?.expectedItems || []);
+  const [scannedLogs, setScannedLogs] = useState<UniversalPackingScanLog[]>(initialDraft?.scannedLogs || []);
+  const [wrongScanCount, setWrongScanCount] = useState(initialDraft?.wrongScanCount || 0);
+  const [photoUrls, setPhotoUrls] = useState<string[]>(initialDraft?.photoUrls || []);
+  const [pendingPhotos, setPendingPhotos] = useState<PendingPackingPhoto[]>([]);
+  const [pendingPhotosHydrated, setPendingPhotosHydrated] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
-  const [packingNotes, setPackingNotes] = useState('');
+  const [packingNotes, setPackingNotes] = useState(initialDraft?.packingNotes || '');
 
   const [duplicateAlert, setDuplicateAlert] = useState<{
     order: UniversalOrderRecord;
@@ -113,7 +161,15 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
     code: string;
     list: UniversalOrderRecord[];
   } | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'warn' | 'err'; msg: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'warn' | 'err'; msg: string; detail?: string } | null>(
+    () =>
+      initialDraft?.activeOrder
+        ? {
+            type: 'warn',
+            msg: `Sesi packing ${initialDraft.activeOrder.order_no} dipulihkan (${initialDraft.scannedLogs?.length || 0} log scan).`,
+          }
+        : null
+  );
   const [lastSavedRecord, setLastSavedRecord] = useState<UniversalPackingRecord | null>(null);
 
   // Rekap & Bukti Banding State
@@ -131,12 +187,124 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
   const orderInputRef = useRef<HTMLInputElement>(null);
   const skuInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraPhotoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     try {
       localStorage.setItem(STATION_STORAGE_KEY, stationName);
     } catch {}
   }, [stationName]);
+
+  // Turn off live barcode camera stream if switching away from Packing tab
+  useEffect(() => {
+    if (!isVisible && showCamera) {
+      setShowCamera(false);
+    }
+  }, [isVisible, showCamera]);
+
+  // Hydrate pending offline photos from IndexedDB on mount
+  useEffect(() => {
+    getLocalDbMeta<PendingPackingPhoto[]>(PACKING_DRAFT_PHOTOS_IDB_KEY)
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) setPendingPhotos(list);
+      })
+      .catch(() => {})
+      .finally(() => setPendingPhotosHydrated(true));
+  }, []);
+
+  // Auto-persist active packing draft (anti-hilang pindah tab / refresh)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (!activeOrder) {
+        if (subTab === 'rekap') {
+          localStorage.setItem(
+            PACKING_DRAFT_STORAGE_KEY,
+            JSON.stringify({
+              subTab,
+              activeOrder: null,
+              startedAt: '',
+              expectedItems: [],
+              scannedLogs: [],
+              wrongScanCount: 0,
+              photoUrls: [],
+              packingNotes: '',
+            } satisfies SavedPackingDraft)
+          );
+        } else {
+          localStorage.removeItem(PACKING_DRAFT_STORAGE_KEY);
+        }
+        return;
+      }
+      const { raw_online_order: _omit, ...slimOrder } = activeOrder;
+      localStorage.setItem(
+        PACKING_DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          subTab,
+          activeOrder: slimOrder,
+          startedAt,
+          expectedItems,
+          scannedLogs: scannedLogs.slice(0, 150),
+          wrongScanCount,
+          photoUrls,
+          packingNotes,
+        } satisfies SavedPackingDraft)
+      );
+    } catch {}
+  }, [subTab, activeOrder, startedAt, expectedItems, scannedLogs, wrongScanCount, photoUrls, packingNotes]);
+
+  useEffect(() => {
+    if (!pendingPhotosHydrated) return;
+    setLocalDbMeta(PACKING_DRAFT_PHOTOS_IDB_KEY, pendingPhotos.length > 0 ? pendingPhotos : null).catch(() => {});
+  }, [pendingPhotos, pendingPhotosHydrated]);
+
+  const refreshOutbox = useCallback(async () => {
+    const q = await getPackingOutbox();
+    setOutboxItems(q);
+    return q;
+  }, []);
+
+  const handleSyncOutbox = useCallback(
+    async (silent = false) => {
+      if (isSyncingOutbox) return;
+      setIsSyncingOutbox(true);
+      try {
+        const res = await syncPackingOutbox(productCatalog);
+        await refreshOutbox();
+        if (res.syncedCount > 0) {
+          onShowToast(
+            `${res.syncedCount} paket antrean offline (termasuk foto Google Drive) berhasil disinkronkan!`,
+            'success'
+          );
+        } else if (!silent && res.errors.length > 0) {
+          onShowToast(`Sebagian gagal sinkron: ${res.errors[0]}`, 'warning');
+        }
+      } finally {
+        setIsSyncingOutbox(false);
+      }
+    },
+    [isSyncingOutbox, productCatalog, refreshOutbox, onShowToast]
+  );
+
+  // Monitor online/offline & auto-sync outbox on reconnect
+  useEffect(() => {
+    refreshOutbox().then((q) => {
+      if ((typeof navigator === 'undefined' || navigator.onLine) && q.length > 0) {
+        handleSyncOutbox(true);
+      }
+    });
+    const onOnline = () => {
+      setIsOnline(true);
+      handleSyncOutbox(false);
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [refreshOutbox, handleSyncOutbox]);
 
   // Live timer while order is active
   useEffect(() => {
@@ -192,9 +360,11 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
     setScannedLogs([]);
     setWrongScanCount(0);
     setPhotoUrls([]);
+    setPendingPhotos([]);
     setPackingNotes('');
     setDuplicateAlert(null);
     setAmbiguousOrders(null);
+    setOfflineMissCode(null);
     setLastSavedRecord(null);
     playSuccessBeep();
     setFeedback({
@@ -212,17 +382,22 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
       setIsLookingUpOrder(true);
       setDuplicateAlert(null);
       setAmbiguousOrders(null);
+      setOfflineMissCode(null);
 
       try {
-        const { bestMatch, candidates } = await lookupUniversalOrderByCode(clean, {
+        const { bestMatch, candidates, fromOfflineCache } = await lookupUniversalOrderByCode(clean, {
           productCatalog,
         });
 
         if (!bestMatch) {
           playErrorBeep();
+          const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+          setOfflineMissCode(clean);
           setFeedback({
-            type: 'err',
-            msg: `Resi / No. Pesanan "${clean}" tidak ditemukan di semua data pesanan WMS.`,
+            type: offlineNow ? 'warn' : 'err',
+            msg: offlineNow
+              ? `Mode Offline: "${clean}" belum ada di cache lokal. Anda dapat membuka Mode Scan Offline untuk merekam isi paket.`
+              : `Resi / No. Pesanan "${clean}" tidak ditemukan di semua data pesanan WMS.`,
           });
           return;
         }
@@ -263,9 +438,15 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
           return;
         }
 
-        activateOrderForPacking(bestMatch, check.warning);
+        const warnText = fromOfflineCache
+          ? check.warning
+            ? `${check.warning} · Data dimuat dari cache offline.`
+            : `Mode Offline: Pesanan ${bestMatch.order_no} dimuat dari cache lokal. Scan tetap tersimpan aman.`
+          : check.warning;
+        activateOrderForPacking(bestMatch, warnText);
       } catch (err: any) {
         playErrorBeep();
+        setOfflineMissCode(clean);
         setFeedback({ type: 'err', msg: err?.message || 'Gagal memeriksa pesanan.' });
       } finally {
         setIsLookingUpOrder(false);
@@ -278,6 +459,79 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
     (rawBarcode: string) => {
       if (!activeOrder) return;
       const nowIso = new Date().toISOString();
+
+      // Offline emergency order mode: accept valid Master Produk SKUs dynamically & still guard unregistered barcodes
+      if (activeOrder.offline_emergency) {
+        const clean = sanitizeScanBarcodeInput(rawBarcode).toUpperCase();
+        if (!clean) return;
+        const master = lookupProductBySku(clean, productCatalog);
+        const seq = scannedLogs.length + 1;
+        if (master.found) {
+          playSuccessBeep();
+          setExpectedItems((prev) => {
+            const idx = prev.findIndex((it) => it.sku.trim().toUpperCase() === clean);
+            if (idx >= 0) {
+              return prev.map((it, i) =>
+                i === idx ? { ...it, expected_qty: it.expected_qty + 1, scanned_qty: it.scanned_qty + 1 } : it
+              );
+            }
+            return [
+              ...prev,
+              {
+                sku: clean,
+                nama_produk: master.nama_produk,
+                size: master.size || '-',
+                expected_qty: 1,
+                scanned_qty: 1,
+                item_type: 'sale',
+                check_mode: 'scan',
+              },
+            ];
+          });
+          setScannedLogs((prev) => [
+            {
+              seq,
+              sku: clean,
+              raw_code: clean,
+              nama_produk: master.nama_produk,
+              size: master.size || '-',
+              scanned_at: nowIso,
+              result: 'ok',
+              master_registered: true,
+              note: 'Scan offline — menunggu pencocokan pesanan saat online',
+            },
+            ...prev,
+          ]);
+          setFeedback({
+            type: 'ok',
+            msg: `[${formatTimeId(nowIso)}] Terscan (Offline): ${master.nama_produk} (${master.size || '-'})`,
+          });
+          return;
+        }
+        const diag = diagnoseWrongPackingScan(rawBarcode, expectedItems, activeOrder, productCatalog);
+        playErrorBeep();
+        setWrongScanCount((c) => c + 1);
+        setScannedLogs((prev) => [
+          {
+            seq,
+            sku: diag.cleanCode,
+            raw_code: diag.cleanCode,
+            nama_produk: diag.namaProduk,
+            size: diag.size,
+            scanned_at: nowIso,
+            result: diag.result,
+            note: diag.logNote,
+            master_registered: diag.masterRegistered,
+            diagnostic_kind: diag.diagnosticKind,
+            suggested_sku: diag.suggestedSku,
+            suggested_product: diag.suggestedProduct,
+          },
+          ...prev,
+        ]);
+        setFeedback({ type: 'err', msg: diag.bannerMsg, detail: diag.logNote });
+        return;
+      }
+
       const result = applyPackingSkuScan(expectedItems, rawBarcode);
       if (!result.cleanCode) return;
 
@@ -294,6 +548,7 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
             size: result.matchedItem!.size,
             scanned_at: nowIso,
             result: 'ok',
+            master_registered: true,
           },
           ...prev,
         ]);
@@ -314,6 +569,7 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
             scanned_at: nowIso,
             result: 'over_qty',
             note: 'Qty scan melebihi pesanan',
+            master_registered: true,
           },
           ...prev,
         ]);
@@ -322,28 +578,36 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
           msg: `KELEBIHAN QTY: ${result.matchedItem.sku} (${result.matchedItem.nama_produk}) sudah terpenuhi ${result.matchedItem.expected_qty} pcs!`,
         });
       } else {
+        const diag = diagnoseWrongPackingScan(rawBarcode, expectedItems, activeOrder, productCatalog);
         playErrorBeep();
         setWrongScanCount((c) => c + 1);
         setScannedLogs((prev) => [
           {
             seq,
-            sku: result.cleanCode,
-            raw_code: result.cleanCode,
-            nama_produk: 'Tidak terdaftar di pesanan ini',
-            size: '-',
+            sku: diag.cleanCode,
+            raw_code: diag.cleanCode,
+            nama_produk: diag.namaProduk,
+            size: diag.size,
             scanned_at: nowIso,
-            result: 'wrong_sku',
-            note: 'SKU bukan bagian dari pesanan',
+            result: diag.result,
+            note: diag.logNote,
+            master_registered: diag.masterRegistered,
+            diagnostic_kind: diag.diagnosticKind,
+            suggested_sku: diag.suggestedSku,
+            suggested_product: diag.suggestedProduct,
           },
           ...prev,
         ]);
         setFeedback({
           type: 'err',
-          msg: `SALAH BARANG: Kode "${result.cleanCode}" TIDAK ada pada daftar item pesanan ${activeOrder.order_no}!`,
+          msg: diag.bannerMsg,
+          detail: diag.suggestedSku
+            ? `Dugaan kode benar: ${diag.suggestedSku} — ${diag.suggestedProduct || ''}`
+            : diag.logNote,
         });
       }
     },
-    [activeOrder, expectedItems, scannedLogs.length]
+    [activeOrder, expectedItems, scannedLogs.length, productCatalog]
   );
 
   const handleManualAdjustQty = (sku: string, delta: 1 | -1) => {
@@ -399,25 +663,50 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
     setUploadingPhoto(true);
     try {
       const uploaded: string[] = [];
-      for (const file of files.slice(0, 4)) {
+      const queuedOfflinePhotos: PendingPackingPhoto[] = [];
+      const onlineNow = typeof navigator === 'undefined' ? true : navigator.onLine;
+
+      for (let idx = 0; idx < files.slice(0, 4).length; idx++) {
+        const file = files[idx];
         const compressed = await compressImage(file, 1024, 0.72);
-        const res = await uploadImageToGdrive(
-          compressed.dataUrl,
-          `PACK_${activeOrder.order_no}_${Date.now()}.webp`,
-          'Packing Evidence'
-        );
-        if (res.success && res.url) {
+        const fName = `PACK_${activeOrder.order_no}_${Date.now()}_${idx + 1}.webp`;
+
+        if (!onlineNow) {
+          queuedOfflinePhotos.push({
+            id: `p_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+            fileName: fName,
+            dataUrl: compressed.dataUrl,
+            createdAt: new Date().toISOString(),
+          });
+          continue;
+        }
+
+        const res = await uploadImageToGdrive(compressed.dataUrl, fName, 'Packing Evidence');
+        if (res.success && res.url && !res.url.startsWith('data:')) {
           uploaded.push(res.url);
         } else {
-          onShowToast(res.error || 'Gagal mengunggah salah satu foto ke Google Drive', 'warning');
+          queuedOfflinePhotos.push({
+            id: `p_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+            fileName: fName,
+            dataUrl: compressed.dataUrl,
+            createdAt: new Date().toISOString(),
+          });
         }
       }
+
       if (uploaded.length > 0) {
         setPhotoUrls((prev) => [...prev, ...uploaded]);
-        onShowToast(`${uploaded.length} foto bukti packing tersimpan di Google Drive`, 'success');
+        onShowToast(`${uploaded.length} foto bukti tersimpan di Google Drive (Packing Evidence)`, 'success');
+      }
+      if (queuedOfflinePhotos.length > 0) {
+        setPendingPhotos((prev) => [...prev, ...queuedOfflinePhotos]);
+        onShowToast(
+          `${queuedOfflinePhotos.length} foto disimpan di antrean offline (otomatis ke Google Drive saat online)`,
+          'warning'
+        );
       }
     } catch (err: any) {
-      onShowToast(err?.message || 'Gagal mengunggah foto bukti packing', 'error');
+      onShowToast(err?.message || 'Gagal memproses foto bukti packing', 'error');
     } finally {
       setUploadingPhoto(false);
     }
@@ -433,7 +722,7 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
 
   const handleSavePacking = async (overrideStatus?: 'sesuai' | 'sebagian' | 'kendala') => {
     if (!activeOrder || isSavingPacking) return;
-    if (!overrideStatus && !scanProgress.isComplete) {
+    if (!overrideStatus && !activeOrder.offline_emergency && !scanProgress.isComplete) {
       const confirmPartial = window.confirm(
         `Baru ${scanProgress.scanned} dari ${scanProgress.expected} pcs yang di-scan. Tetap simpan sebagai SEBAGIAN?`
       );
@@ -442,7 +731,7 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
 
     setIsSavingPacking(true);
     try {
-      const saved = await saveUniversalPackingRecord({
+      const { record: saved, queuedOffline } = await saveOrQueueUniversalPackingRecord({
         order: activeOrder,
         stationName,
         operatorName: actorName,
@@ -452,6 +741,7 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
         scannedLogs: [...scannedLogs].reverse(),
         wrongScanCount,
         photoUrls,
+        pendingPhotos,
         notes: packingNotes,
         overrideStatus,
       });
@@ -463,12 +753,28 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
       setScannedLogs([]);
       setWrongScanCount(0);
       setPhotoUrls([]);
+      setPendingPhotos([]);
       setPackingNotes('');
-      setFeedback({
-        type: saved.status === 'sesuai' ? 'ok' : 'warn',
-        msg: `Tersimpan: ${saved.packing_no} (${saved.order_no} · ${saved.scanned_qty}/${saved.expected_qty} pcs · ${formatDurationSec(saved.duration_sec)}) oleh ${saved.operator_name}.`,
-      });
-      onShowToast(`Rekam packing ${saved.packing_no} tersimpan`, 'success');
+      try {
+        localStorage.removeItem(PACKING_DRAFT_STORAGE_KEY);
+      } catch {}
+      setLocalDbMeta(PACKING_DRAFT_PHOTOS_IDB_KEY, null).catch(() => {});
+
+      await refreshOutbox();
+
+      if (queuedOffline) {
+        setFeedback({
+          type: 'warn',
+          msg: `Disimpan ke Antrean Offline: ${saved.packing_no} (${saved.order_no} · ${saved.scanned_qty} pcs). Data & foto Google Drive otomatis terkirim saat sinyal online.`,
+        });
+        onShowToast(`Paket ${saved.order_no} aman di antrean offline`, 'warning');
+      } else {
+        setFeedback({
+          type: saved.status === 'sesuai' ? 'ok' : 'warn',
+          msg: `Tersimpan: ${saved.packing_no} (${saved.order_no} · ${saved.scanned_qty}/${saved.expected_qty} pcs · ${formatDurationSec(saved.duration_sec)}) oleh ${saved.operator_name}.`,
+        });
+        onShowToast(`Rekam packing ${saved.packing_no} tersimpan`, 'success');
+      }
       if (subTab === 'rekap') loadRekapRecords(false);
     } catch (err: any) {
       playErrorBeep();
@@ -481,7 +787,9 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
 
   const filteredRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return records.filter((r) => {
+    const outboxRecords = outboxItems.map((item) => ({ ...item.previewRecord, __queuedOffline: true as const }));
+    const combined: Array<UniversalPackingRecord & { __queuedOffline?: boolean }> = [...outboxRecords, ...records];
+    return combined.filter((r) => {
       if (filterDate && !String(r.completed_at || '').startsWith(filterDate)) return false;
       if (filterSource !== 'all' && r.source_type !== filterSource) return false;
       if (filterStatus !== 'all' && r.status !== filterStatus) return false;
@@ -495,7 +803,7 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
         r.expected_items.some((it) => it.sku.toLowerCase().includes(q) || it.nama_produk.toLowerCase().includes(q))
       );
     });
-  }, [records, filterDate, filterSource, filterStatus, searchQuery]);
+  }, [records, outboxItems, filterDate, filterSource, filterStatus, searchQuery]);
 
   const packingMode = getUniversalPackingMode();
 
@@ -531,6 +839,40 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 ${
+              isOnline
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+            }`}
+          >
+            <span className={`w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'}`} />
+            {isOnline ? 'Online' : 'Mode Offline'}
+          </span>
+
+          {subTab === 'station' && isOnline && (
+            <button
+              type="button"
+              disabled={isWarmingCache}
+              onClick={async () => {
+                setIsWarmingCache(true);
+                try {
+                  const res = await warmUniversalOfflineOrdersCache();
+                  onShowToast(res.summary, 'success');
+                } catch (err: any) {
+                  onShowToast(err?.message || 'Gagal menyiapkan cache offline', 'warning');
+                } finally {
+                  setIsWarmingCache(false);
+                }
+              }}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              title="Simpan daftar pesanan terbaru ke memori HP/PC agar bisa scan tanpa internet"
+            >
+              {isWarmingCache ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+              <span>{isWarmingCache ? 'Menyiapkan...' : 'Siapkan Offline'}</span>
+            </button>
+          )}
+
           <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
             <span className="text-[11px] text-slate-500">Meja:</span>
             <input
@@ -559,6 +901,27 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
           )}
         </div>
       </div>
+
+      {/* Offline Outbox Sync Banner */}
+      {outboxItems.length > 0 && (
+        <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+            <Clock className="w-4 h-4 shrink-0 text-amber-600" />
+            <span>
+              <b>{outboxItems.length} paket packing</b> tersimpan di antrean offline (menunggu kirim ke server &amp; Google Drive).
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={!isOnline || isSyncingOutbox}
+            onClick={() => handleSyncOutbox(false)}
+            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+          >
+            {isSyncingOutbox ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            <span>{isOnline ? 'Sinkronkan Sekarang' : 'Menunggu Sinyal...'}</span>
+          </button>
+        </div>
+      )}
 
       {subTab === 'station' ? (
         <div className="space-y-3">
@@ -594,14 +957,34 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                     : 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200'
               }`}
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
                 {feedback.type === 'ok' ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                 ) : (
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 )}
-                <span className="font-semibold">{feedback.msg}</span>
+                <div className="min-w-0">
+                  <div className="font-semibold">{feedback.msg}</div>
+                  {feedback.detail && (
+                    <div className="text-[11px] opacity-90 mt-0.5">{feedback.detail}</div>
+                  )}
+                </div>
               </div>
+              {offlineMissCode && !activeOrder && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ord = createOfflineEmergencyOrder(offlineMissCode);
+                    activateOrderForPacking(
+                      ord,
+                      `Mode Scan Offline aktif untuk "${ord.order_no}". Scan semua SKU fisik di paket; sistem akan mencocokkan ke pesanan asli saat kembali online.`
+                    );
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                >
+                  Buka Mode Scan Offline
+                </button>
+              )}
               {lastSavedRecord && (
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
@@ -749,10 +1132,24 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                     <button
                       type="button"
                       onClick={() => {
+                        if (
+                          (scannedLogs.length > 0 || photoUrls.length > 0 || pendingPhotos.length > 0) &&
+                          !window.confirm('Batalkan sesi scan paket ini? Log scan & foto sementara akan dihapus.')
+                        ) {
+                          return;
+                        }
                         setActiveOrder(null);
                         setExpectedItems([]);
                         setScannedLogs([]);
+                        setPhotoUrls([]);
+                        setPendingPhotos([]);
+                        setWrongScanCount(0);
+                        setPackingNotes('');
                         setFeedback(null);
+                        try {
+                          localStorage.removeItem(PACKING_DRAFT_STORAGE_KEY);
+                        } catch {}
+                        setLocalDbMeta(PACKING_DRAFT_PHOTOS_IDB_KEY, null).catch(() => {});
                       }}
                       className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                     >
@@ -788,17 +1185,41 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
 
                 {/* Foto Bukti Google Drive + Catatan */}
                 <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-800 dark:text-slate-100">Foto Bukti & Catatan</span>
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={uploadingPhoto}
-                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                    >
-                      {uploadingPhoto ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
-                      <span>Unggah Foto</span>
-                    </button>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-bold text-slate-800 dark:text-slate-100">Foto Bukti (Google Drive)</span>
+                      <div className="text-[10.5px] text-slate-500">
+                        Tersimpan ke folder <b>Packing Evidence</b> di Google Drive
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => cameraPhotoInputRef.current?.click()}
+                        disabled={uploadingPhoto}
+                        className="h-9 px-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        {uploadingPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
+                        <span>Ambil Foto</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={uploadingPhoto}
+                        className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Galeri</span>
+                      </button>
+                    </div>
+                    <input
+                      ref={cameraPhotoInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="hidden"
+                      onChange={handlePhotoUpload}
+                    />
                     <input
                       ref={fileInputRef}
                       type="file"
@@ -809,14 +1230,32 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                     />
                   </div>
 
-                  {photoUrls.length > 0 && (
+                  {(photoUrls.length > 0 || pendingPhotos.length > 0) && (
                     <div className="flex flex-wrap gap-2">
                       {photoUrls.map((url, idx) => (
-                        <div key={url} className="relative w-16 h-16 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700">
+                        <div key={url} className="relative w-16 h-16 rounded-lg overflow-hidden border border-emerald-300 dark:border-emerald-700">
                           <img src={url} alt={`Bukti ${idx + 1}`} className="w-full h-full object-cover" />
+                          <span className="absolute bottom-0 inset-x-0 bg-emerald-700/85 text-white text-[8px] font-bold text-center py-0.5">
+                            GDrive ✓
+                          </span>
                           <button
                             type="button"
                             onClick={() => setPhotoUrls((prev) => prev.filter((_, i) => i !== idx))}
+                            className="absolute top-0.5 right-0.5 p-0.5 rounded bg-slate-950/75 text-white cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                      {pendingPhotos.map((p) => (
+                        <div key={p.id} className="relative w-16 h-16 rounded-lg overflow-hidden border border-amber-300 dark:border-amber-700">
+                          <img src={p.dataUrl} alt={p.fileName} className="w-full h-full object-cover" />
+                          <span className="absolute bottom-0 inset-x-0 bg-amber-600/90 text-white text-[8px] font-bold text-center py-0.5">
+                            Antrean GDrive
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setPendingPhotos((prev) => prev.filter((it) => it.id !== p.id))}
                             className="absolute top-0.5 right-0.5 p-0.5 rounded bg-slate-950/75 text-white cursor-pointer"
                           >
                             <X className="w-3 h-3" />
@@ -852,7 +1291,11 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                           <div className="min-w-0">
                             <span className="font-mono text-slate-400 mr-1.5">{formatTimeId(lg.scanned_at)}</span>
                             <span className="font-mono font-bold text-slate-900 dark:text-white">{lg.raw_code}</span>
-                            <div className="text-slate-500 truncate">{lg.nama_produk}</div>
+                            <div className="text-slate-700 dark:text-slate-300 font-semibold truncate">
+                              {lg.nama_produk}
+                              {lg.size && lg.size !== '-' ? ` (${lg.size})` : ''}
+                            </div>
+                            {lg.note && <div className="text-[10px] text-slate-500">{lg.note}</div>}
                           </div>
                           <span
                             className={`px-1.5 py-0.5 rounded font-bold shrink-0 ${
@@ -860,7 +1303,11 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                                 ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
                                 : lg.result === 'manual_adjust'
                                   ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
-                                  : 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+                                  : lg.result === 'over_qty'
+                                    ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                                    : lg.result === 'unregistered_sku'
+                                      ? 'bg-orange-50 text-orange-800 dark:bg-orange-950/50 dark:text-orange-300'
+                                      : 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
                             }`}
                           >
                             {lg.result === 'ok'
@@ -869,7 +1316,11 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                                 ? 'Manual'
                                 : lg.result === 'over_qty'
                                   ? 'Lebih'
-                                  : 'Salah'}
+                                  : lg.result === 'unregistered_sku'
+                                    ? 'Tak Terdaftar'
+                                    : lg.diagnostic_kind === 'wrong_variant'
+                                      ? 'Beda Size'
+                                      : 'Salah Barang'}
                           </span>
                         </div>
                       ))
@@ -1200,7 +1651,14 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                         </div>
                       </td>
                       <td className="p-2.5">
-                        <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{r.packing_no}</div>
+                        <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
+                          <span>{r.packing_no}</span>
+                          {(r as any).__queuedOffline && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[9px] font-extrabold">
+                              Antrean Offline
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-slate-500">{r.station_name || '-'}</div>
                       </td>
                       <td className="p-2.5 font-bold">{r.source_label}</td>
@@ -1416,9 +1874,23 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                           {formatTimeId(lg.scanned_at)}
                         </span>
                         <span className="font-mono font-bold mr-1.5">{lg.raw_code}</span>
-                        <span className="text-slate-600 dark:text-slate-300">{lg.nama_produk}</span>
+                        <span className="text-slate-700 dark:text-slate-200 font-semibold">
+                          {lg.nama_produk}
+                          {lg.size && lg.size !== '-' ? ` (${lg.size})` : ''}
+                        </span>
+                        {lg.note && <div className="text-[10px] text-slate-500 ml-6">{lg.note}</div>}
                       </div>
-                      <span className="font-bold shrink-0">{lg.result}</span>
+                      <span className="font-bold shrink-0">
+                        {lg.result === 'ok'
+                          ? 'Cocok'
+                          : lg.result === 'manual_adjust'
+                            ? 'Manual'
+                            : lg.result === 'over_qty'
+                              ? 'Lebih Qty'
+                              : lg.result === 'unregistered_sku'
+                                ? 'Tak Terdaftar'
+                                : 'Salah Barang'}
+                      </span>
                     </div>
                   ))}
                 </div>
