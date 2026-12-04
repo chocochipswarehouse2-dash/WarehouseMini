@@ -35,6 +35,8 @@ import {
 import type { UserSession } from '../types';
 import {
   canAccessPage,
+  canAccessPackingHandover,
+  canAccessPackingScan,
   canAccessSettings,
   canAccessWmsAi,
   hasPermission,
@@ -169,7 +171,8 @@ export const DashboardWorkToolsGrid: React.FC<DashboardWorkToolsGridProps> = ({
     hasPermission(session, 'tab_ops_loading_transfer_order') ||
     hasPermission(session, 'tab_ops_pesanan_transfer_order') ||
     hasPermission(session, 'menu_ops_loading_dock');
-  const canOpenPacking = !session || canAccessPage(session, 'packing');
+  const canOpenPackingScan = !session || canAccessPackingScan(session);
+  const canOpenPackingHandover = !session || canAccessPackingHandover(session);
   const canOpenPesanan = !session || canAccessPage(session, 'pesanan_saya');
   const canOpenQc = !session || canAccessPage(session, 'perbaikan');
   const canOpenResolusi = !session || canAccessPage(session, 'pusat_resolusi');
@@ -473,7 +476,7 @@ export const DashboardWorkToolsGrid: React.FC<DashboardWorkToolsGridProps> = ({
         icon: PackageOpen,
         iconTint: 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400',
         keywords: 'packing scan resi produk validasi keluar paket banding marketplace',
-        allowed: canOpenPacking,
+        allowed: canOpenPackingScan,
         onTrigger: () => {
           if (typeof window !== 'undefined') {
             (window as any).__wms_pending_packing_mode = 'packing';
@@ -492,11 +495,7 @@ export const DashboardWorkToolsGrid: React.FC<DashboardWorkToolsGridProps> = ({
         icon: ScanBarcode,
         iconTint: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400',
         keywords: 'scan serah terima kurir shopee tiktok website manual retur kamera hp surat jalan handover',
-        allowed:
-          !isStore &&
-          (!session ||
-            canOpenPacking ||
-            canOpenPesanan),
+        allowed: !isStore && canOpenPackingHandover,
         onTrigger: () => {
           if (typeof window !== 'undefined') {
             (window as any).__wms_pending_packing_mode = 'handover';
@@ -636,7 +635,8 @@ export const DashboardWorkToolsGrid: React.FC<DashboardWorkToolsGridProps> = ({
       canOpenPenerimaanDock,
       canOpenPengirimanDock,
       canOpenTransferOrder,
-      canOpenPacking,
+      canOpenPackingScan,
+      canOpenPackingHandover,
       canOpenPesanan,
       canOpenQc,
       canOpenResolusi,

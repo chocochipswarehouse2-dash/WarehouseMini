@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { PackageOpen, ScanBarcode } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { PackageOpen, ScanBarcode, Lock } from 'lucide-react';
 import { UserSession, ProductItem } from '../types';
 import { MobileExpandingTabs } from './common/MobileExpandingTabs';
 import { UniversalPackingWorkspace } from './packing/UniversalPackingWorkspace';
 import { UniversalHandoverWorkspace } from './packing/UniversalHandoverWorkspace';
+import { canAccessPackingScan, canAccessPackingHandover } from '../services/permissions';
 
 export type PackingWorkspaceMode = 'packing' | 'handover';
 
@@ -20,30 +21,50 @@ export const PackingView: React.FC<PackingViewProps> = ({
   onShowToast = () => {},
   initialMode,
 }) => {
+  const allowPackingScan = !session || canAccessPackingScan(session);
+  const allowHandover = !session || canAccessPackingHandover(session);
+
+  const clampAllowedMode = useCallback(
+    (requested?: PackingWorkspaceMode): PackingWorkspaceMode => {
+      if (requested === 'handover' && allowHandover) return 'handover';
+      if (requested === 'packing' && allowPackingScan) return 'packing';
+      if (allowPackingScan) return 'packing';
+      if (allowHandover) return 'handover';
+      return 'packing';
+    },
+    [allowPackingScan, allowHandover]
+  );
+
   const [activeMode, setActiveMode] = useState<PackingWorkspaceMode>(() => {
-    if (initialMode) return initialMode;
+    if (initialMode) return clampAllowedMode(initialMode);
     if (typeof window !== 'undefined' && (window as any).__wms_pending_packing_mode) {
       const pending = (window as any).__wms_pending_packing_mode as PackingWorkspaceMode;
       (window as any).__wms_pending_packing_mode = undefined;
-      return pending;
+      return clampAllowedMode(pending);
     }
     try {
       const saved = sessionStorage.getItem('wms_packing_active_mode_v1');
-      if (saved === 'packing' || saved === 'handover') return saved;
+      if (saved === 'packing' || saved === 'handover') return clampAllowedMode(saved);
     } catch {}
-    return 'packing';
+    return clampAllowedMode('packing');
   });
+
   const [visitedModes, setVisitedModes] = useState<Record<PackingWorkspaceMode, boolean>>(() => ({
-    packing: true,
-    handover: activeMode === 'handover',
+    packing: allowPackingScan && activeMode === 'packing',
+    handover: allowHandover && activeMode === 'handover',
   }));
 
   useEffect(() => {
+    const safeMode = clampAllowedMode(activeMode);
+    if (safeMode !== activeMode) {
+      setActiveMode(safeMode);
+      return;
+    }
     try {
       sessionStorage.setItem('wms_packing_active_mode_v1', activeMode);
     } catch {}
     setVisitedModes((prev) => (prev[activeMode] ? prev : { ...prev, [activeMode]: true }));
-  }, [activeMode]);
+  }, [activeMode, clampAllowedMode]);
 
   useEffect(() => {
     const consumePending = () => {
@@ -51,7 +72,7 @@ export const PackingView: React.FC<PackingViewProps> = ({
       const pending = (window as any).__wms_pending_packing_mode as PackingWorkspaceMode | undefined;
       if (pending === 'packing' || pending === 'handover') {
         (window as any).__wms_pending_packing_mode = undefined;
-        setActiveMode(pending);
+        setActiveMode(clampAllowedMode(pending));
       }
     };
     consumePending();
@@ -60,12 +81,54 @@ export const PackingView: React.FC<PackingViewProps> = ({
       const mode = (e as CustomEvent)?.detail?.mode as PackingWorkspaceMode | undefined;
       if (mode === 'packing' || mode === 'handover') {
         (window as any).__wms_pending_packing_mode = undefined;
-        setActiveMode(mode);
+        setActiveMode(clampAllowedMode(mode));
       }
     };
     window.addEventListener('wms_open_packing_mode', handleModeEvent);
     return () => window.removeEventListener('wms_open_packing_mode', handleModeEvent);
-  }, []);
+  }, [clampAllowedMode]);
+
+  const tabItems = useMemo(
+    () => [
+      ...(allowPackingScan
+        ? [
+            {
+              id: 'packing' as PackingWorkspaceMode,
+              label: 'Scan Packing',
+              icon: PackageOpen,
+              buttonId: 'tab-packing-station',
+            },
+          ]
+        : []),
+      ...(allowHandover
+        ? [
+            {
+              id: 'handover' as PackingWorkspaceMode,
+              label: 'Serah Terima Kurir',
+              icon: ScanBarcode,
+              buttonId: 'tab-handover-universal',
+            },
+          ]
+        : []),
+    ],
+    [allowPackingScan, allowHandover]
+  );
+
+  if (!allowPackingScan && !allowHandover) {
+    return (
+      <div className="p-4 w-full max-w-full">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111b2e] p-8 text-center space-y-2">
+          <Lock className="w-8 h-8 text-slate-400 mx-auto" />
+          <div className="text-sm font-bold text-slate-800 dark:text-white">
+            Akses Packing &amp; Scan Paket Belum Diaktifkan
+          </div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            Hubungi Superadmin untuk mengaktifkan izin <b>Packing &amp; Scan Paket (Kurir)</b> di Manajemen User.
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-2.5 sm:p-4 space-y-4 w-full max-w-full pb-24">
@@ -84,29 +147,18 @@ export const PackingView: React.FC<PackingViewProps> = ({
           </p>
         </div>
 
-        <MobileExpandingTabs<PackingWorkspaceMode>
-          ariaLabel="Mode Packing & Serah Terima Kurir"
-          activeId={activeMode}
-          onChange={setActiveMode}
-          expandOnMobile={false}
-          items={[
-            {
-              id: 'packing',
-              label: 'Scan Packing',
-              icon: PackageOpen,
-              buttonId: 'tab-packing-station',
-            },
-            {
-              id: 'handover',
-              label: 'Serah Terima Kurir',
-              icon: ScanBarcode,
-              buttonId: 'tab-handover-universal',
-            },
-          ]}
-        />
+        {tabItems.length > 1 && (
+          <MobileExpandingTabs<PackingWorkspaceMode>
+            ariaLabel="Mode Packing & Serah Terima Kurir"
+            activeId={activeMode}
+            onChange={(mode) => setActiveMode(clampAllowedMode(mode))}
+            expandOnMobile={false}
+            items={tabItems}
+          />
+        )}
       </div>
 
-      {visitedModes.packing && (
+      {allowPackingScan && visitedModes.packing && (
         <div className={activeMode === 'packing' ? 'block' : 'hidden'}>
           <UniversalPackingWorkspace
             session={session}
@@ -116,7 +168,7 @@ export const PackingView: React.FC<PackingViewProps> = ({
           />
         </div>
       )}
-      {visitedModes.handover && (
+      {allowHandover && visitedModes.handover && (
         <div className={activeMode === 'handover' ? 'block' : 'hidden'}>
           <UniversalHandoverWorkspace
             session={session}

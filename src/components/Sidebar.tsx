@@ -53,9 +53,10 @@ import {
   Sparkles,
   Bot,
   Scale,
+  PackageOpen,
 } from 'lucide-react';
 import { UserSession, ActivePage } from '../types';
-import { hasPermission, isSuperadmin, canAccessSettings, canAccessJneRekap, canAccessBalancingAnalytics, canAccessLiveChat, canAccessWmsAi, canAccessAgendaTasks, ROLE_DETAILS } from '../services/permissions';
+import { hasPermission, isSuperadmin, canAccessSettings, canAccessJneRekap, canAccessBalancingAnalytics, canAccessLiveChat, canAccessWmsAi, canAccessAgendaTasks, canPacking, ROLE_DETAILS } from '../services/permissions';
 import { getUserPersonName } from '../utils/userResolver';
 import { CURRENT_APP_VERSION, CURRENT_APP_VERSION_INFO, isNewerVersion } from '../config/appVersion';
 import { useAppUpdate } from '../hooks/useAppUpdate';
@@ -242,6 +243,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     hasPermission(session, 'tab_ops_loading_produksi');
   const canTrello = userIsAdmin || hasPermission(session, 'menu_ops_trello') || canProduksi || canViewDashboard;
   const canPicking = userIsAdmin || hasPermission(session, 'menu_ops_picking');
+  const canOpenPacking = canPacking(session);
   const canLoadingDock = userIsAdmin || hasPermission(session, 'menu_ops_loading_dock') ||
     hasPermission(session, 'tab_ops_loading_penerimaan') ||
     hasPermission(session, 'tab_ops_loading_pengiriman') ||
@@ -353,6 +355,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Truck,
       description: 'Penerimaan, Pengiriman, TO & Picking',
       access: canLoadingDock,
+    },
+    {
+      id: 'packing' as ActivePage,
+      label: 'Packing & Scan Paket',
+      shortLabel: 'Packing',
+      icon: PackageOpen,
+      description: 'Scan Packing & Serah Terima Kurir',
+      access: canOpenPacking,
     },
     {
       id: 'inventory' as ActivePage,
@@ -915,6 +925,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         const PRIORITY_MOBILE_TABS: ActivePage[] = [
           'dashboard',
           'loading_dock',
+          'packing',
           'pesanan_saya',
           'inventory',
           'produksi',

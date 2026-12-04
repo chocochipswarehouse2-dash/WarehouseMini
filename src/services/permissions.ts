@@ -152,6 +152,17 @@ export const PERMISSION_GROUPS = [
     ]
   },
   {
+    id: 'g_ops_packing',
+    title: 'Packing & Scan Paket (Kurir)',
+    badge: '📦',
+    description: 'Scan Packing verifikasi isi paket & Scan Paket Serah Terima Kurir lintas channel',
+    permissions: [
+      { key: 'menu_ops_packing', label: 'Menu Packing & Scan Paket', description: 'Akses halaman Packing & Serah Terima Kurir di Sidebar & Dashboard', isSuperadminOnly: false },
+      { key: 'tab_ops_packing_scan', label: 'Tab Scan Packing', description: 'Scan resi/pesanan, verifikasi barcode SKU produk, & foto bukti packing', isSuperadminOnly: false },
+      { key: 'tab_ops_packing_handover', label: 'Tab Scan Paket (Serah Terima Kurir)', description: 'Scan paket kurir lintas channel, rekap manifest & cetak Surat Jalan', isSuperadminOnly: false },
+    ]
+  },
+  {
     id: 'g_ops_mutasi',
     title: 'Scanner & Mutasi Log',
     badge: '🔄',
@@ -273,6 +284,9 @@ export const INITIAL_ROLE_DEFAULT_PERMISSIONS: Record<string, Partial<UserPermis
     tab_ops_loading_penerimaan: true,
     tab_ops_loading_pengiriman: true,
     tab_ops_loading_transfer_order: true,
+    menu_ops_packing: true,
+    tab_ops_packing_scan: true,
+    tab_ops_packing_handover: true,
     menu_ops_mutasi: true,
     tab_ops_mutasi_scanner: true,
     tab_ops_mutasi_log: true,
@@ -331,6 +345,9 @@ export const INITIAL_ROLE_DEFAULT_PERMISSIONS: Record<string, Partial<UserPermis
     tab_ops_loading_penerimaan: true,
     tab_ops_loading_pengiriman: true,
     tab_ops_loading_transfer_order: true,
+    menu_ops_packing: true,
+    tab_ops_packing_scan: true,
+    tab_ops_packing_handover: true,
     menu_ops_mutasi: true,
     tab_ops_mutasi_scanner: true,
     tab_ops_mutasi_log: true,
@@ -402,8 +419,20 @@ export const INITIAL_ROLE_DEFAULT_PERMISSIONS: Record<string, Partial<UserPermis
     menu_ops_picking: true,
     menu_ops_putaway: true,
     menu_ops_loading_dock: true,
+    menu_ops_packing: true,
+    tab_ops_packing_scan: true,
+    tab_ops_packing_handover: true,
     action_cetak_label: true,
     action_sync_dealpos: true,
+  },
+  Packing: {
+    menu_ops_live_chat: true,
+    menu_ops_packing: true,
+    tab_ops_packing_scan: true,
+    tab_ops_packing_handover: true,
+    menu_hr_presensi: true,
+    menu_hr_lembur_cuti: true,
+    action_cetak_label: true,
   },
   HR: {
     menu_ops_live_chat: true,
@@ -500,6 +529,7 @@ export const INITIAL_ROLE_DETAILS: Record<string, { badge: string; icon: string;
   Peminjaman: { badge: 'bg-indigo-500', icon: '📑', name: 'Peminjaman' },
   Produk: { badge: 'bg-pink-500', icon: '📖', name: 'Produk' },
   Fulfillment: { badge: 'bg-teal-500', icon: '🚚', name: 'Fulfillment' },
+  Packing: { badge: 'bg-amber-500', icon: '📦', name: 'Packing' },
   HR: { badge: 'bg-emerald-500', icon: '👥', name: 'HR' },
   'HR & Admin': { badge: 'bg-emerald-500', icon: '👥', name: 'HR & Admin' },
   'QC/Repair': { badge: 'bg-rose-500', icon: '🔧', name: 'QC/Repair' },
@@ -668,6 +698,9 @@ export const hasPermission = (session: UserSession | null, permission: string): 
       'menu_ops_loading_dock',
       'tab_ops_loading_penerimaan',
       'tab_ops_loading_pengiriman',
+      'menu_ops_packing',
+      'tab_ops_packing_scan',
+      'tab_ops_packing_handover',
       'menu_ops_resolusi',
       'tab_ops_resolusi_retur',
       'tab_ops_resolusi_refund',
@@ -719,13 +752,7 @@ export const canAccessPage = (session: UserSession | null, page: ActivePage): bo
     case 'loading_dock': return hasPermission(session, 'menu_ops_loading_dock') || hasPermission(session, 'tab_ops_loading_penerimaan') || hasPermission(session, 'tab_ops_loading_pengiriman') || hasPermission(session, 'tab_ops_loading_transfer_order') || hasPermission(session, 'tab_ops_pesanan_transfer_order') || hasPermission(session, 'menu_ops_picking');
     case 'penerimaan_barang': return hasPermission(session, 'tab_ops_loading_penerimaan');
     case 'packing':
-      return (
-        !isStoreAccountSession(session) &&
-        (hasPermission(session, 'tab_ops_loading_pengiriman') ||
-          hasPermission(session, 'menu_ops_loading_dock') ||
-          hasPermission(session, 'tab_ops_pesanan_shopee') ||
-          hasPermission(session, 'menu_ops_pesanan_saya'))
-      );
+      return canPacking(session);
     case 'pengiriman': return hasPermission(session, 'tab_ops_loading_pengiriman');
     case 'agenda': return hasPermission(session, 'menu_ops_agenda') || hasPermission(session, 'tab_ops_agenda_kalendar') || hasPermission(session, 'tab_ops_agenda_task') || hasPermission(session, 'tab_ops_agenda_project') || canAccessAgendaTasks(session);
     case 'scanner': return hasPermission(session, 'tab_ops_mutasi_scanner');
@@ -849,6 +876,8 @@ export const getDefaultPageForSession = (session: UserSession | null): ActivePag
   if (hasPermission(session, 'menu_ops_pesanan_saya') || hasPermission(session, 'tab_ops_pesanan_dashboard') || hasPermission(session, 'tab_ops_pesanan_manual_shipment') || hasPermission(session, 'tab_ops_pesanan_transfer_order') || hasPermission(session, 'tab_ops_pesanan_shopee') || hasPermission(session, 'tab_ops_pesanan_tiktok') || hasPermission(session, 'tab_ops_pesanan_website') || hasPermission(session, 'tab_ops_pesanan_woocommerce') || hasPermission(session, 'tab_ops_pesanan_lazada')) return 'pesanan_saya';
   
   if (hasPermission(session, 'menu_ops_loading_dock') || hasPermission(session, 'tab_ops_loading_produksi') || hasPermission(session, 'tab_ops_loading_penerimaan') || hasPermission(session, 'tab_ops_loading_pengiriman') || hasPermission(session, 'tab_ops_loading_transfer_order') || hasPermission(session, 'tab_ops_pesanan_transfer_order') || hasPermission(session, 'menu_ops_picking')) return 'loading_dock';
+
+  if (canPacking(session)) return 'packing';
   
   if (hasPermission(session, 'menu_ops_inventory') || hasPermission(session, 'menu_ops_putaway') || (!isStoreAccountSession(session) && hasPermission(session, 'menu_ops_picking')) || hasPermission(session, 'menu_ops_mutasi') || hasPermission(session, 'tab_ops_mutasi_scanner') || hasPermission(session, 'tab_ops_mutasi_log') || hasPermission(session, 'tab_ops_mutasi_so')) return 'inventory';
   
@@ -870,13 +899,28 @@ export const canProduksi = (session: UserSession | null) =>
   hasPermission(session, 'menu_ops_produksi') || hasPermission(session, 'tab_ops_loading_produksi') || isSuperadmin(session);
 export const canPenerimaanBarang = (session: UserSession | null) =>
   hasPermission(session, 'tab_ops_loading_penerimaan') || isSuperadmin(session);
-export const canPacking = (session: UserSession | null) =>
-  !isStoreAccountSession(session) &&
-  (hasPermission(session, 'tab_ops_loading_pengiriman') ||
-    hasPermission(session, 'menu_ops_loading_dock') ||
-    hasPermission(session, 'tab_ops_pesanan_shopee') ||
-    hasPermission(session, 'menu_ops_pesanan_saya') ||
-    isSuperadmin(session));
+export const canAccessPackingScan = (session: UserSession | null): boolean => {
+  if (!session || isStoreAccountSession(session)) return false;
+  if (isSuperadmin(session)) return true;
+  if (hasPermission(session, 'tab_ops_packing_scan')) return true;
+  if (hasPermission(session, 'menu_ops_packing') && !hasPermission(session, 'tab_ops_packing_handover')) {
+    return true;
+  }
+  return false;
+};
+
+export const canAccessPackingHandover = (session: UserSession | null): boolean => {
+  if (!session || isStoreAccountSession(session)) return false;
+  if (isSuperadmin(session)) return true;
+  if (hasPermission(session, 'tab_ops_packing_handover')) return true;
+  if (hasPermission(session, 'menu_ops_packing') && !hasPermission(session, 'tab_ops_packing_scan')) {
+    return true;
+  }
+  return false;
+};
+
+export const canPacking = (session: UserSession | null): boolean =>
+  canAccessPackingScan(session) || canAccessPackingHandover(session);
 export const canPengiriman = (session: UserSession | null) =>
   hasPermission(session, 'tab_ops_loading_pengiriman') || isSuperadmin(session);
 export const canAccessAgendaTasks = (session: UserSession | null): boolean => {

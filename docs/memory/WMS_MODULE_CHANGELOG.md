@@ -4,6 +4,19 @@
 
 ---
 
+## v2.61.0 — 4 Desember 2026
+**Modul**: Hak Akses Role & Menu Sidebar — Role & Izin Granular `Packing & Scan Paket (Kurir)` (`src/types.ts`, `src/services/permissions.ts`, `src/components/Sidebar.tsx`, `src/components/PackingView.tsx`, `src/components/DashboardWorkToolsGrid.tsx`, `src/components/common/DesktopWorkspaceTabBar.tsx`)
+- **Grup Izin Baru di Manajemen User & Role (`PERMISSION_GROUPS` -> `g_ops_packing`)**:
+  - Menambahkan 3 kunci hak akses resmi pada `UserPermissionKey` yang langsung muncul di **Pengaturan Sistem → Manajemen User / Role**:
+    - `menu_ops_packing` (**Menu Packing & Scan Paket** — akses halaman Packing & Serah Terima Kurir di Sidebar & Dashboard),
+    - `tab_ops_packing_scan` (**Tab Scan Packing** — akses scan verifikasi isi paket + foto bukti packing),
+    - `tab_ops_packing_handover` (**Tab Scan Paket (Serah Terima Kurir)** — akses scan serah terima paket kurir lintas channel + cetak SJ).
+  - Menambahkan preset Role baru **`📦 Packing`** (`INITIAL_ROLE_DEFAULT_PERMISSIONS` + `INITIAL_ROLE_DETAILS`), mengaktifkan ketiga izin packing pada template **`Manager`**, **`Operator`**, dan **`Fulfillment`**, memblokir ketat akun **Store** pada `blockedForStore`, serta mengarahkan login akun Packing khusus ke halaman `packing` (`getDefaultPageForSession`).
+- **Tampil di Sidebar Desktop & App Launcher HP + Pembatasan Tab Granular**:
+  - Menambahkan item **`Packing & Scan Paket`** (`packing`) ke `Sidebar.tsx` (`navItems` & `PRIORITY_MOBILE_TABS`), memperbarui label tab workspace (`DesktopWorkspaceTabBar.tsx`), serta menerapkan pembatasan terpisah (`canAccessPackingScan` vs `canAccessPackingHandover`) pada `DashboardWorkToolsGrid.tsx` dan `PackingView.tsx`.
+
+---
+
 ## v2.60.1 — 4 Desember 2026
 **Modul**: Scan Packing & Serah Terima Kurir Universal — Perbaikan Skema Live & Cache Offline untuk Manual Shipment, Alteration & Repair, serta Retur Barang (`RTR-` / Retur CS) (`src/services/universalFulfilmentScanService.ts`, `src/components/Packing/UniversalPackingWorkspace.tsx`)
 - **Perbaikan Query PostgREST Live `manual_shipment` & `retur_barang`**:

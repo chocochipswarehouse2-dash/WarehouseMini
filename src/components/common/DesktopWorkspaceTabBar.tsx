@@ -76,7 +76,7 @@ export const WORKSPACE_PAGE_META: Record<string, WorkspacePageMeta> = {
   hr_rekap: { id: 'hr_rekap', label: 'Rekap & Laporan HR', shortLabel: 'Rekap HR', icon: BarChart3 },
   roadmap: { id: 'roadmap', label: 'Roadmap Sistem', shortLabel: 'Roadmap', icon: Map },
   supabase_migration: { id: 'supabase_migration', label: 'Migrasi Database', shortLabel: 'Migrasi DB', icon: Database, pickerHidden: true },
-  packing: { id: 'packing', label: 'Meja Packing', shortLabel: 'Packing', icon: Package },
+  packing: { id: 'packing', label: 'Packing & Scan Paket', shortLabel: 'Packing', icon: Package },
   pengaturan_sistem: { id: 'pengaturan_sistem', label: 'Pengaturan Sistem', shortLabel: 'Pengaturan', icon: Settings },
 };
 
