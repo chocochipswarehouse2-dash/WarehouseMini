@@ -3318,9 +3318,7 @@ _WMS Warehouse System_`;
         const mapOrderItems = (o: ManualShipmentOrder): ManualShipmentOrder => {
           const updatedItems = (o.items || []).map(it => {
             if (applyToAllMarketplace || !item || item.id === 'ALL_MKT') {
-              const ful = (it.fulfillment || '').toLowerCase();
-              const isTarget = ful.includes('marketplace') || ful.includes('gudang') || ful.includes('warehouse') || order.no_pesanan?.startsWith('AR-') || !ful;
-              if (isTarget) {
+              if (isMarketplaceFulfillmentItem(it)) {
                 return { ...it, no_sj_dealpos: cleanSj, sj_updated_at: nowIso, sj_updated_by: operatorName };
               }
             } else if (item && it.id === item.id) {
@@ -3648,11 +3646,7 @@ _WMS Warehouse System_`;
     const renderSjDealposModal = () => {
     if (!sjModalData) return null;
     const { order, item, noSj, applyToAllMarketplace } = sjModalData;
-    const isTargetItem = (it: any) => {
-      const ful = (it.fulfillment || '').toLowerCase();
-      return ful.includes('marketplace') || ful.includes('gudang') || ful.includes('warehouse') || order.no_pesanan?.startsWith('AR-') || !ful;
-    };
-    const mktItems = (order.items || []).filter(isTargetItem);
+    const mktItems = (order.items || []).filter((it) => isMarketplaceFulfillmentItem(it));
 
     return (
       <div className="fixed inset-0 z-50 bg-black/60 dark:bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
@@ -3743,16 +3737,40 @@ _WMS Warehouse System_`;
               <span className="font-semibold text-slate-500 dark:text-slate-400 text-[11px] uppercase tracking-wider block mb-1.5">
                 Daftar Produk Fulfilment Marketplace:
               </span>
-              <div className="max-h-28 overflow-y-auto space-y-1">
-                {mktItems.map((it, idx) => (
-                  <div key={idx} className="flex justify-between items-center text-[11px] p-1.5 rounded bg-slate-50 dark:bg-slate-800/50">
-                    <div className="truncate max-w-[240px]">
-                      <span className="font-bold font-mono text-indigo-600 dark:text-indigo-400">{it.sku}</span>
-                      <span className="text-slate-600 dark:text-slate-300 ml-1.5">{it.nama_produk}</span>
+              <div className="max-h-36 overflow-y-auto space-y-1">
+                {mktItems.map((it, idx) => {
+                  const rawSku = String(it.sku || '').trim().toUpperCase();
+                  const isPlaceholderSku = !rawSku || rawSku === '-' || rawSku === 'ALTER-REPAIR' || rawSku === 'NON-SKU' || rawSku === 'PRODUK-LAMA';
+                  const candidateFromName = isPlaceholderSku && /^[A-Z0-9_-]{5,24}$/i.test(String(it.nama_produk || '').trim())
+                    ? String(it.nama_produk || '').trim().toUpperCase()
+                    : '';
+                  const master = !isPlaceholderSku
+                    ? lookupProductBySku(rawSku, productCatalog, it.nama_produk, it.size)
+                    : candidateFromName
+                    ? lookupProductBySku(candidateFromName, productCatalog)
+                    : null;
+                  const displaySku = master && master.found ? master.sku : it.sku || '-';
+                  const displayName = master && master.found ? master.nama_produk : it.nama_produk || '-';
+                  const displaySize = master && master.found
+                    ? master.size || ''
+                    : !isCorruptedColorCodeSize(displaySku, it.size) && it.size
+                    ? it.size
+                    : '';
+                  return (
+                    <div key={it.id || idx} className="flex justify-between items-center gap-2 text-[11px] p-1.5 rounded bg-slate-50 dark:bg-slate-800/50">
+                      <div className="min-w-0 flex-1 flex items-center gap-1.5 flex-wrap">
+                        <span className="font-bold font-mono text-indigo-600 dark:text-indigo-400 shrink-0">{displaySku}</span>
+                        <span className="text-slate-700 dark:text-slate-200 truncate">{displayName}</span>
+                        {displaySize && displaySize !== '-' && (
+                          <span className="px-1.5 py-0.2 rounded bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-mono font-bold shrink-0">
+                            {displaySize}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-bold text-slate-700 dark:text-slate-300 shrink-0 tabular-nums">{it.qty} pcs</span>
                     </div>
-                    <span className="font-bold text-slate-700 dark:text-slate-300">{it.qty} pcs</span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -5073,12 +5091,8 @@ _WMS Warehouse System_`;
    * Helper Component: Render Badges Penanda (1 Row Baris, Ringkas, Rapi)
    */
   const renderOrderBadges = (order: ManualShipmentOrder, isCompactTable = false) => {
-    const mktOrGudangItems = (order.items || []).filter(it => {
-      const ful = (it.fulfillment || '').toLowerCase();
-      return ful.includes('marketplace') || ful.includes('gudang') || ful.includes('warehouse') || order.no_pesanan?.startsWith('AR-') || !ful;
-    });
-    const isWarehouseAr = order.alteration_repair_data?.sumber_barang === 'warehouse';
-    const hasMarketplaceOrWarehouse = mktOrGudangItems.length > 0 || isWarehouseAr;
+    const mktOrGudangItems = (order.items || []).filter(isMarketplaceFulfillmentItem);
+    const hasMarketplaceOrWarehouse = mktOrGudangItems.length > 0;
 
     const findItemSj = (it: any) => {
       return getValidItemSjDealpos(order, it);
@@ -8013,16 +8027,7 @@ _WMS Warehouse System_`;
       {(() => {
         if (!actionSheetOrder) return null;
         const badgeInfo = getOrderStatusBadgeInfo(actionSheetOrder);
-        const mktItems = (actionSheetOrder.items || []).filter((it) => {
-          const ful = (it.fulfillment || '').toLowerCase().trim();
-          return (
-            ful.includes('marketplace') ||
-            ful.includes('gudang') ||
-            ful.includes('warehouse') ||
-            actionSheetOrder.no_pesanan?.startsWith('AR-') ||
-            !ful
-          );
-        });
+        const mktItems = (actionSheetOrder.items || []).filter(isMarketplaceFulfillmentItem);
         const existingSj = mktItems.map((it) => getValidItemSjDealpos(actionSheetOrder, it)).find(Boolean) || '';
         return (
           <OrderActionSheet

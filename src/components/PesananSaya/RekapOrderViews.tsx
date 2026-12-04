@@ -207,7 +207,22 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
 
   const resolveItemDisplay = (it: ManualShipmentItem) => {
     const cleanSku = String(it.sku || '').trim().toUpperCase();
-    const master = cleanSku ? lookupProductBySku(cleanSku, productCatalog, it.nama_produk, it.size) : null;
+    const isPlaceholderSku =
+      !cleanSku ||
+      cleanSku === '-' ||
+      cleanSku === 'ALTER-REPAIR' ||
+      cleanSku === 'NON-SKU' ||
+      cleanSku === 'PRODUK-LAMA';
+    const candidateFromName =
+      isPlaceholderSku && /^[A-Z0-9_-]{5,24}$/i.test(String(it.nama_produk || '').trim())
+        ? String(it.nama_produk || '').trim().toUpperCase()
+        : '';
+    const master = !isPlaceholderSku
+      ? lookupProductBySku(cleanSku, productCatalog, it.nama_produk, it.size)
+      : candidateFromName
+      ? lookupProductBySku(candidateFromName, productCatalog)
+      : null;
+    const effectiveSku = master && master.found ? master.sku : it.sku || '-';
     const effectiveName = master && master.found ? master.nama_produk : it.nama_produk || it.sku || '-';
     const effectiveSize =
       master && master.found
@@ -215,20 +230,11 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
         : !isCorruptedColorCodeSize(cleanSku, it.size) && it.size
         ? it.size
         : '';
-    return { effectiveName, effectiveSize };
+    return { effectiveSku, effectiveName, effectiveSize };
   };
 
   const getOrderMktSjMeta = (order: ManualShipmentOrder) => {
-    const mktItems = (order.items || []).filter((it) => {
-      const ful = (it.fulfillment || '').toLowerCase().trim();
-      return (
-        ful.includes('marketplace') ||
-        ful.includes('gudang') ||
-        ful.includes('warehouse') ||
-        order.no_pesanan?.startsWith('AR-') ||
-        !ful
-      );
-    });
+    const mktItems = (order.items || []).filter((it) => isMarketplaceFulfillmentItem(it));
     const sjList = Array.from(new Set(mktItems.map((it) => getValidItemSjDealpos(order, it)).filter(Boolean)));
     const missingCount = mktItems.filter((it) => !getValidItemSjDealpos(order, it)).length;
     return { mktItems, sjList, missingCount };
@@ -798,8 +804,8 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                 return rowsToRender.map(({ it, idx }, rowIdx) => {
                   const isFirstRow = rowIdx === 0;
                   const isLastRow = rowIdx === rowSpanCount - 1;
-                  const { effectiveName, effectiveSize } = resolveItemDisplay(it);
-                  const cleanSku = String(it.sku || '').trim().toUpperCase();
+                  const { effectiveSku, effectiveName, effectiveSize } = resolveItemDisplay(it);
+                  const cleanSku = String(effectiveSku || it.sku || '').trim().toUpperCase();
                   const isStoreItem = isStoreFulfilledItem(order, it);
                   const isReceived = isStoreItemReceived(order, it);
                   const avail = !isStoreItem && cleanSku ? stockMap.get(cleanSku) : undefined;
@@ -1180,7 +1186,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
 
                       {/* 8. SKU (Per Item Row) */}
                       <td className="py-2 px-2 font-mono text-[11px] font-bold text-slate-800 dark:text-slate-200 border-r border-slate-200/80 dark:border-slate-800 break-all">
-                        <div>{it.sku || '-'}</div>
+                        <div>{effectiveSku || '-'}</div>
                         <div className="flex flex-wrap gap-1 mt-0.5 font-sans">
                           {pickProg?.status === 'picked' && (
                             <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700">
@@ -1599,8 +1605,8 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
               {/* 3. Product Items */}
               <div className="px-3.5 py-2.5 flex-1 divide-y divide-slate-100 dark:divide-slate-800">
                 {(order.items || []).map((it, idx) => {
-                  const { effectiveName, effectiveSize } = resolveItemDisplay(it);
-                  const cleanSku = String(it.sku || '').trim().toUpperCase();
+                  const { effectiveSku, effectiveName, effectiveSize } = resolveItemDisplay(it);
+                  const cleanSku = String(effectiveSku || it.sku || '').trim().toUpperCase();
                   const isStoreItem = isStoreFulfilledItem(order, it);
                   const isReceived = isStoreItemReceived(order, it);
                   const avail = !isStoreItem && cleanSku ? stockMap.get(cleanSku) : undefined;
@@ -1640,7 +1646,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                       <div className="flex items-center justify-between gap-2 text-[10.5px]">
                         <div className="flex items-center gap-1.5 min-w-0 flex-wrap text-slate-500 dark:text-slate-400">
                           <span className="font-mono text-indigo-600/90 dark:text-indigo-400 truncate">
-                            {it.sku}
+                            {effectiveSku}
                           </span>
                           {!isStoreItem && (
                             <>

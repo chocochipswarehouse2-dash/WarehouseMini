@@ -26,7 +26,7 @@ import {
   BellRing,
 } from 'lucide-react';
 import { ManualShipmentItem, ManualShipmentOrder, ProductItem } from '../../types';
-import { OutletItem, getValidPersonPicName } from '../../services/gasManualShipment';
+import { OutletItem, getValidPersonPicName, isMarketplaceFulfillmentItem } from '../../services/gasManualShipment';
 import { lookupProductBySku } from '../../utils/productLookup';
 import { isCorruptedColorCodeSize } from '../../utils/sortUtils';
 import { formatOperatorWithPersonName } from '../../utils/userResolver';
@@ -242,7 +242,7 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
     };
   })();
 
-  const mktItems = (order.items || []).filter((it) => !isStoreFulfilledItem(order, it));
+  const mktItems = (order.items || []).filter((it) => isMarketplaceFulfillmentItem(it));
   const missingSjCount = mktItems.filter((it) => !getValidItemSjDealpos(order, it)).length;
   const waTemplate = generateCustomerWaTemplate(order);
 
@@ -487,9 +487,22 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                 <div className="divide-y divide-slate-100 dark:divide-slate-800">
                   {(order.items || []).map((item, idx) => {
                     const cleanSku = String(item.sku || '').trim().toUpperCase();
-                    const master = cleanSku
+                    const isPlaceholderSku =
+                      !cleanSku ||
+                      cleanSku === '-' ||
+                      cleanSku === 'ALTER-REPAIR' ||
+                      cleanSku === 'NON-SKU' ||
+                      cleanSku === 'PRODUK-LAMA';
+                    const candidateFromName =
+                      isPlaceholderSku && /^[A-Z0-9_-]{5,24}$/i.test(String(item.nama_produk || '').trim())
+                        ? String(item.nama_produk || '').trim().toUpperCase()
+                        : '';
+                    const master = !isPlaceholderSku
                       ? lookupProductBySku(cleanSku, productCatalog, item.nama_produk, item.size)
+                      : candidateFromName
+                      ? lookupProductBySku(candidateFromName, productCatalog)
                       : null;
+                    const effectiveSku = master && master.found ? master.sku : item.sku;
                     const effectiveName =
                       master && master.found ? master.nama_produk : item.nama_produk || item.sku || '-';
                     const effectiveSize =
@@ -507,20 +520,22 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <div
-                              className={`text-xs sm:text-[13px] font-bold leading-snug ${
+                              className={`text-xs sm:text-[13px] font-bold leading-snug flex items-center gap-1.5 flex-wrap ${
                                 item.item_status === 'sold_out'
                                   ? 'line-through text-slate-400'
                                   : 'text-slate-900 dark:text-white'
                               }`}
                             >
-                              {effectiveName}
-                              {effectiveSize && effectiveSize !== 'ALL' && effectiveSize !== '-'
-                                ? ` · ${effectiveSize}`
-                                : ''}
+                              <span>{effectiveName}</span>
+                              {effectiveSize && effectiveSize !== '-' && (
+                                <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-[10px] font-bold text-slate-700 dark:text-slate-200">
+                                  Size {effectiveSize}
+                                </span>
+                              )}
                             </div>
                             <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 flex-wrap mt-0.5">
                               <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">
-                                {item.sku}
+                                {effectiveSku}
                               </span>
                               <span>·</span>
                               <span>{item.fulfillment || 'Marketplace'}</span>

@@ -1989,9 +1989,7 @@ export async function bulkUpdateOrderSjDealpos(orderId: string, noSj: string, up
 
     const nowIso = new Date().toISOString();
     const updatedItems = (order.items || []).map(it => {
-      const ful = (it.fulfillment || '').toLowerCase();
-      const isTarget = ful.includes('marketplace') || ful.includes('gudang') || ful.includes('warehouse') || order.no_pesanan?.startsWith('AR-') || !ful;
-      if (isTarget) {
+      if (isMarketplaceFulfillmentItem(it)) {
         return {
           ...it,
           no_sj_dealpos: noSj.trim(),

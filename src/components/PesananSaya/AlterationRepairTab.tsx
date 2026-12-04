@@ -710,9 +710,34 @@ export const AlterationRepairTab: React.FC<AlterationRepairTabProps> = ({
       };
 
       // Final guard: selaraskan nama & size tiap item dengan Master Produk sebelum disimpan
+      // (termasuk jika PIC Store mengetik kode SKU langsung di kolom Nama Produk)
       const alignedItems = formItems.map((it) => {
-        const m = it.sku.trim() ? lookupProductBySku(it.sku.trim(), undefined, it.nama_produk, it.size) : null;
-        return m && m.found ? { ...it, nama_produk: m.nama_produk, size: m.size } : it;
+        const rawSku = it.sku.trim();
+        const isPlaceholderSku = !rawSku || rawSku === '-' || rawSku.toUpperCase() === 'ALTER-REPAIR';
+        const directLookup = !isPlaceholderSku
+          ? lookupProductBySku(rawSku, undefined, it.nama_produk, it.size)
+          : null;
+        if (directLookup && directLookup.found) {
+          return {
+            ...it,
+            sku: directLookup.sku,
+            nama_produk: directLookup.nama_produk,
+            size: directLookup.size || it.size || '-',
+          };
+        }
+        const rawName = it.nama_produk.trim();
+        if (isPlaceholderSku && /^[A-Z0-9_-]{5,24}$/i.test(rawName)) {
+          const nameAsSkuLookup = lookupProductBySku(rawName);
+          if (nameAsSkuLookup && nameAsSkuLookup.found) {
+            return {
+              ...it,
+              sku: nameAsSkuLookup.sku,
+              nama_produk: nameAsSkuLookup.nama_produk,
+              size: nameAsSkuLookup.size || it.size || '-',
+            };
+          }
+        }
+        return it;
       });
 
       // Construct Multi-item payload
@@ -739,7 +764,7 @@ export const AlterationRepairTab: React.FC<AlterationRepairTabProps> = ({
         ? alignedItems[0].nama_produk.trim()
         : `${alignedItems[0].nama_produk.trim()} (+ ${alignedItems.length - 1} pakaian lainnya)`;
 
-      const combinedSku = formItems.map((it) => it.sku.trim()).filter(Boolean).join(', ') || '-';
+      const combinedSku = alignedItems.map((it) => it.sku.trim()).filter(Boolean).join(', ') || '-';
       const totalQty = formItems.reduce((sum, it) => sum + (Number(it.qty) || 1), 0);
 
       const combinedAlterDetails = formItems

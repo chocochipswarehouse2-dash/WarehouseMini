@@ -4,6 +4,19 @@
 
 ---
 
+## v2.61.1 — 4 Desember 2026
+**Modul**: Pesanan Saya / Manual Shipment & Alteration-Repair — Perbaikan False Split `AR-`, Tampilan Size di Modal SJ DealPOS & Rincian Produk, serta Auto-Resolve SKU (`src/components/PesananSaya/RekapOrderViews.tsx`, `src/components/PesananSaya/OrderDetailModal.tsx`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/components/PesananSaya/AlterationRepairTab.tsx`, `src/services/gasManualShipment.ts`)
+- **Penghapusan Override `startsWith('AR-')` pada Klasifikasi Marketplace / Butuh SJ**:
+  - Menyeragamkan seluruh helper penyaringan item Marketplace/Gudang (`getOrderMktSjMeta`, `OrderDetailModal` `mktItems`, `ManualShipmentTab` `renderOrderBadges` / `renderSjDealposModal` / `handleSaveSjDealpos` / `OrderActionSheet`, serta `bulkUpdateOrderSjDealpos`) agar memakai `isMarketplaceFulfillmentItem(it)` secara konsisten.
+  - Pesanan Alteration & Repair ber-fulfillment fisik Store (`AR-MAL-261203-ADUW`, dll.) kini tidak lagi terhitung ganda sebagai `Split: 1 MKT + 1 Store` atau memunculkan tagihan palsu `Butuh SJ (1)`, melainkan tampil akurat sebagai `Fulfil Store (1)`, sementara pesanan `AR-` bersumber `Warehouse (Stok Gudang)` tetap terklasifikasi sebagai item Gudang/MKT.
+- **Tampilan Size + Master Produk Lookup di Modal Input No. Surat Jalan DealPOS**:
+  - `renderSjDealposModal` pada `ManualShipmentTab.tsx` kini me-lookup SKU ke `productCatalog` dan menampilkan badge `Size` resmi di daftar produk fulfillment Marketplace.
+- **Auto-Resolve SKU di Kolom Nama Produk & Pill Badge Size di Rincian Produk**:
+  - `AlterationRepairTab.tsx` kini otomatis mendeteksi jika PIC Store mengetik kode SKU langsung pada kolom Nama Produk saat `sku` masih kosong / `ALTER-REPAIR`, lalu menyelaraskan `sku`, `nama_produk`, dan `size` terhadap Master Produk sebelum disimpan.
+  - `OrderDetailModal.tsx` dan `RekapOrderViews.tsx` (`resolveItemDisplay`) dibekali fallback lookup SKU dari `nama_produk` untuk data lama ber-SKU placeholder (`ALTER-REPAIR`/`NON-SKU`/`PRODUK-LAMA`/`-`) serta badge `Size <ukuran>` yang jelas pada bagian Rincian Produk.
+
+---
+
 ## v2.61.0 — 4 Desember 2026
 **Modul**: Hak Akses Role & Menu Sidebar — Role & Izin Granular `Packing & Scan Paket (Kurir)` (`src/types.ts`, `src/services/permissions.ts`, `src/components/Sidebar.tsx`, `src/components/PackingView.tsx`, `src/components/DashboardWorkToolsGrid.tsx`, `src/components/common/DesktopWorkspaceTabBar.tsx`)
 - **Grup Izin Baru di Manajemen User & Role (`PERMISSION_GROUPS` -> `g_ops_packing`)**:
