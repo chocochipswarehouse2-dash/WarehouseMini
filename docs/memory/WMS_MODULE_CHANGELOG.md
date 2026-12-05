@@ -4,6 +4,15 @@
 
 ---
 
+## v2.61.2 — 5 Desember 2026
+**Modul**: Fulfilment TikTok & Tokopedia / Online Orders — Auto-Recovery Status `Perlu Dicek` & Proteksi Sub-Tab `Menunggu pengiriman` (`src/services/onlineFulfilmentService.ts`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Auto-Recovery Status `Perlu Dicek` (`wms_status === 'check'`) saat Impor Ulang (`buildOnlineImportPreview`)**:
+  - Setiap pesanan berstatus `check` yang muncul kembali sebagai aktif `perlu_dikirim` pada impor berikutnya (baik lewat file `Perlu Dikirim` maupun `Tab Semua` untuk sinkronisasi nomor resi petugas packing) kini otomatis dipulihkan dari `Perlu Dicek` ke status yang semestinya (`new` jika belum ber-batch, `ready_pickup` jika ber-batch Instan/Same Day/Website/Woo ber-resi, atau `processing` jika ber-batch reguler/TikTok) sambil mengosongkan `check_reason`.
+- **Proteksi Ekspor Sub-Tab `Menunggu pengiriman` TikTok (`isTikTokAwaitingShipmentOnly`)**:
+  - Saat file `Untuk Dikirim` TikTok hanya berisi baris `Menunggu pengiriman` tanpa nomor resi, deteksi missing-order tidak lagi menandai pesanan yang sudah masuk batch gudang (`processing` / `packed` / `ready_pickup`) sebagai `Perlu Dicek` hanya karena pesanan tersebut sudah RTS (`Menunggu pengambilan`) sambil menunggu impor `Tab Semua` menyinkronkan resinya.
+
+---
+
 ## v2.61.1 — 4 Desember 2026
 **Modul**: Pesanan Saya / Manual Shipment & Alteration-Repair — Perbaikan False Split `AR-`, Tampilan Size di Modal SJ DealPOS & Rincian Produk, serta Auto-Resolve SKU (`src/components/PesananSaya/RekapOrderViews.tsx`, `src/components/PesananSaya/OrderDetailModal.tsx`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/components/PesananSaya/AlterationRepairTab.tsx`, `src/services/gasManualShipment.ts`)
 - **Penghapusan Override `startsWith('AR-')` pada Klasifikasi Marketplace / Butuh SJ**:

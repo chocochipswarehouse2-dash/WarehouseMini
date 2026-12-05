@@ -3131,16 +3131,36 @@ export function buildOnlineImportPreview(
       const canAutoReadyPickup = shouldAutoReadyPickupWithResi(mp, existing.service_tier);
       const isDirectWebsiteOrWoo = mp === 'website' || mp === 'woocommerce';
       const hasPassedBatchProcess = existing.wms_status === 'processing' || existing.wms_status === 'packed';
+      const isRecoverableCheck = existing.wms_status === 'check';
+      const hasBatchForRecovery = Boolean(existing.batch_id || existing.daily_seq_no);
+      const effectiveResiAfter = incomingResi || prevResi;
+      const recoveredStatusFromCheck: OnlineWmsStatus = !hasBatchForRecovery
+        ? 'new'
+        : canAutoReadyPickup && Boolean(effectiveResiAfter)
+          ? 'ready_pickup'
+          : 'processing';
+      const recoveredTabLabel =
+        recoveredStatusFromCheck === 'ready_pickup'
+          ? 'Menunggu Pickup/Drop'
+          : recoveredStatusFromCheck === 'processing'
+            ? 'Sedang Diproses'
+            : 'Siap Diproses';
 
       if (!prevResi && incomingResi) {
         const shouldAutoReadyPickup = canAutoReadyPickup && hasPassedBatchProcess;
+        const nextStatus: OnlineWmsStatus = isRecoverableCheck
+          ? recoveredStatusFromCheck
+          : shouldAutoReadyPickup
+            ? 'ready_pickup'
+            : existing.wms_status;
         const updated: OnlineOrder = {
           ...existing,
           ...enrichedAddrPatch,
           tracking_no: incomingResi,
           shipping_arranged_at: p.shipping_arranged_at || existing.shipping_arranged_at,
           marketplace_status: p.marketplace_status,
-          wms_status: shouldAutoReadyPickup ? 'ready_pickup' : existing.wms_status,
+          wms_status: nextStatus,
+          check_reason: isRecoverableCheck ? '' : existing.check_reason,
           last_import_mode: parsed.detectedMode,
           last_imported_at: nowIso,
           imported_by: actor,
@@ -3153,28 +3173,23 @@ export function buildOnlineImportPreview(
           courier_name: updated.courier_name,
           courier_group: updated.courier_group,
           tracking_no: incomingResi,
-          detail: shouldAutoReadyPickup
-            ? isDirectWebsiteOrWoo
-              ? `Resi terbit (${incomingResi}) · Otomatis pindah ke Menunggu Pickup/Drop`
-              : `Resi Instan/Same Day terbit (${incomingResi}) · Otomatis pindah ke Menunggu Pickup/Drop`
-            : `Resi dilengkapi: ${incomingResi}`,
+          detail: isRecoverableCheck
+            ? `Resi dilengkapi (${incomingResi}) · Dipulihkan dari Perlu Dicek ke ${recoveredTabLabel}`
+            : shouldAutoReadyPickup
+              ? isDirectWebsiteOrWoo
+                ? `Resi terbit (${incomingResi}) · Otomatis pindah ke Menunggu Pickup/Drop`
+                : `Resi Instan/Same Day terbit (${incomingResi}) · Otomatis pindah ke Menunggu Pickup/Drop`
+              : `Resi dilengkapi: ${incomingResi}`,
           order: updated,
         });
       } else if (prevResi && incomingResi && prevResi !== incomingResi) {
         // Perubahan resi (mis. Instan/Same Day request pickup ulang atau ganti driver):
         // Otomatis perbarui resi pada tab asalnya tanpa memindahkannya ke "Perlu Dicek".
-        const isResiCheckLegacy =
-          existing.wms_status === 'check' &&
-          (existing.check_reason || '').toLowerCase().startsWith('resi berubah');
         const nextStatus: OnlineWmsStatus =
           existing.wms_status === 'hold'
             ? 'hold'
-            : isResiCheckLegacy
-              ? existing.batch_id
-                ? canAutoReadyPickup
-                  ? 'ready_pickup'
-                  : 'processing'
-                : 'new'
+            : isRecoverableCheck
+              ? recoveredStatusFromCheck
               : canAutoReadyPickup && hasPassedBatchProcess
                 ? 'ready_pickup'
                 : existing.wms_status;
@@ -3198,7 +3213,7 @@ export function buildOnlineImportPreview(
           tracking_no: incomingResi,
           shipping_arranged_at: p.shipping_arranged_at || existing.shipping_arranged_at,
           wms_status: nextStatus,
-          check_reason: isResiCheckLegacy && nextStatus !== 'check' ? '' : existing.check_reason,
+          check_reason: isRecoverableCheck && nextStatus !== 'check' ? '' : existing.check_reason,
           manual_edit_logs: nextLogs,
           marketplace_status: p.marketplace_status,
           last_import_mode: parsed.detectedMode,
@@ -3212,7 +3227,9 @@ export function buildOnlineImportPreview(
             ? `Resi diperbarui (${prevResi} → ${incomingResi}) · Cek ganti label fisik bila sudah dicetak`
             : nextStatus === 'ready_pickup' && existing.wms_status !== 'ready_pickup'
               ? `Resi diperbarui (${prevResi} → ${incomingResi}) · Pindah ke Menunggu Pickup/Drop`
-              : `Resi diperbarui (${prevResi} → ${incomingResi})`;
+              : isRecoverableCheck
+                ? `Resi diperbarui (${prevResi} → ${incomingResi}) · Dipulihkan dari Perlu Dicek ke ${recoveredTabLabel}`
+                : `Resi diperbarui (${prevResi} → ${incomingResi})`;
         resiUpdated.push({
           order_no: updated.order_no,
           recipient_name: updated.recipient_name,
@@ -3248,6 +3265,30 @@ export function buildOnlineImportPreview(
             : `Instan/Same Day ber-resi (${effectiveResi}) · Pindah ke Menunggu Pickup/Drop`,
           order: updated,
         });
+      } else if (isRecoverableCheck) {
+        const updated: OnlineOrder = {
+          ...existing,
+          ...enrichedAddrPatch,
+          tracking_no: effectiveResiAfter,
+          shipping_arranged_at: p.shipping_arranged_at || existing.shipping_arranged_at,
+          marketplace_status: p.marketplace_status,
+          wms_status: recoveredStatusFromCheck,
+          check_reason: '',
+          last_import_mode: parsed.detectedMode,
+          last_imported_at: nowIso,
+          imported_by: actor,
+          updated_at: nowIso,
+        };
+        ordersToUpsert.push(updated);
+        statusProgressed.push({
+          order_no: updated.order_no,
+          recipient_name: updated.recipient_name,
+          courier_name: updated.courier_name,
+          courier_group: updated.courier_group,
+          tracking_no: updated.tracking_no,
+          detail: `Aktif kembali (${p.marketplace_status}) · Dipulihkan dari Perlu Dicek ke ${recoveredTabLabel}`,
+          order: updated,
+        });
       } else if (Object.keys(enrichedAddrPatch).length > 0) {
         const updated: OnlineOrder = {
           ...existing,
@@ -3278,11 +3319,30 @@ export function buildOnlineImportPreview(
 
   // 4. Smart Missing-Order Detection saat impor Tab "Perlu Dikirim"
   if (parsed.detectedMode === 'perlu_dikirim' && parsed.orders.length > 0) {
+    // Jika TikTok mengekspor sub-tab "Menunggu pengiriman" saja (belum ada resi & belum termasuk "Menunggu pengambilan"),
+    // pesanan yang sudah diproses batch ('processing'/'packed'/'ready_pickup') wajar berpindah ke "Menunggu pengambilan"
+    // sambil menunggu impor "Tab Semua" untuk menyinkronkan nomor resi bagi petugas packing — jangan ditandai "Perlu Dicek".
+    const isTikTokAwaitingShipmentOnly =
+      mp === 'tiktok' &&
+      parsed.orders.every(
+        (o) =>
+          !o.tracking_no &&
+          o.marketplace_status.toLowerCase().includes('menunggu pengiriman')
+      );
+
     for (const existing of existingMap.values()) {
       if (
         ACTIVE_PRE_HANDOVER_STATUSES.includes(existing.wms_status) &&
         !parsedOrderNos.has(existing.order_no)
       ) {
+        if (
+          isTikTokAwaitingShipmentOnly &&
+          (existing.wms_status === 'processing' ||
+            existing.wms_status === 'packed' ||
+            existing.wms_status === 'ready_pickup')
+        ) {
+          continue;
+        }
         if (isResiAlreadyHandedOver(existing.tracking_no)) {
           const updated: OnlineOrder = {
             ...existing,
