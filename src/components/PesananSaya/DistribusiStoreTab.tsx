@@ -430,8 +430,19 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
   // Custom confirmation modal (replaces window.confirm which is blocked in mobile/iframe)
   const [confirmModal, setConfirmModal] = useState<{
     title: string;
-    message: string;
+    subtitle?: string;
+    message?: string;
+    items?: Array<{
+      code: string;
+      route?: string;
+      detail: string;
+      badge?: string;
+      badgeTone?: 'amber' | 'emerald' | 'rose' | 'slate';
+    }>;
+    footerNote?: string;
     confirmLabel?: string;
+    cancelLabel?: string;
+    hideCancel?: boolean;
     isDanger?: boolean;
     onConfirm: () => void | Promise<void>;
   } | null>(null);
@@ -820,24 +831,50 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
       if (isOnlyBatchDuplicates && validNewDrafts.length > 0) {
         // Jika hanya duplikat file pada sesi upload yang sama (salah satu sudah berhasil masuk draft)
         setConfirmModal({
-          title: '⚠️ File Duplikat Ditolak (Upload Bersamaan)',
-          message: `Sistem mendeteksi 2 file dengan Nomor Surat Jalan yang sama diupload bersamaan:\n\n` +
-            conflicts.map(c => `• ${c.no_sj} (File: "${c.file_name}")` + '\n  ' + `Alasan: ${c.reason}`).join('\n\n') +
-            `\n\n✅ Status Penanganan:\nFile pertama ("${validNewDrafts[0].file_name}") telah berhasil diimpor ke Antrean Pengecekan & tersimpan ke Supabase.\nFile kedua ditolak otomatis untuk mencegah duplikasi data atau double count.`,
+          title: 'File Duplikat Ditolak (Upload Bersamaan)',
+          subtitle: `${conflicts.length} Surat Jalan terdeteksi ganda pada sesi upload yang sama.`,
+          items: conflicts.map((c) => ({
+            code: c.no_sj,
+            route: `File: ${c.file_name}`,
+            detail: c.reason,
+            badge: 'DUPLIKAT',
+            badgeTone: 'amber' as const,
+          })),
+          footerNote: `File pertama ("${validNewDrafts[0].file_name}") sudah berhasil diimpor ke antrean pengecekan dan tersimpan ke database. File duplikat ditolak otomatis untuk mencegah perhitungan ganda.`,
           confirmLabel: 'Mengerti',
+          hideCancel: true,
           isDanger: false,
-          onConfirm: () => setConfirmModal(null)
+          onConfirm: () => setConfirmModal(null),
         });
       } else {
         if (validNewDrafts.length === 0) {
-          onShowToast(`❌ Import Ditolak: ${conflicts.length} Surat Jalan sudah pernah diimpor & terdaftar di sistem!`, 'error');
+          onShowToast(`Import ditolak: ${conflicts.length} Surat Jalan sudah terdaftar di sistem.`, 'error');
         }
 
         setConfirmModal({
-          title: '❌ Import Surat Jalan Ditolak (Sudah Ada di Sistem)',
-          message: `Sistem menolak import file ini karena Nomor Surat Jalan berikut sudah terdaftar di sistem WMS:\n\n` +
-            conflicts.map(c => `• ${c.no_sj} (${c.source || '-'} → ${c.destination || '-'})` + '\n  ' + `Alasan: ${c.reason}`).join('\n\n') +
-            `\n\n🛡️ Proteksi Integritas Data:\nSistem menolak import otomatis ini guna mencegah duplikasi data, selisih perhitungan, atau tertimpanya progres fisik yang sedang berjalan.\n\nApakah Anda ingin membatalkan (disarankan), atau ini adalah Revisi File resmi yang perlu menimpa data lama?`,
+          title: 'Import Surat Jalan Ditolak (Sudah Ada di Sistem)',
+          subtitle: `${conflicts.length} Nomor Surat Jalan berikut sudah terdaftar di WMS.`,
+          items: conflicts.map((c) => ({
+            code: c.no_sj,
+            route: `${c.source || '-'} → ${c.destination || '-'}`,
+            detail: c.reason,
+            badge:
+              c.status === 'selesai'
+                ? 'SELESAI'
+                : c.status === 'pending'
+                  ? 'PENDING'
+                  : c.status === 'draft'
+                    ? 'DRAFT'
+                    : 'DUPLIKAT',
+            badgeTone:
+              c.status === 'selesai'
+                ? ('emerald' as const)
+                : c.status === 'pending'
+                  ? ('amber' as const)
+                  : ('slate' as const),
+          })),
+          footerNote:
+            'Proteksi Integritas Data: Import otomatis ditolak agar tidak terjadi duplikasi, selisih hitung, atau tertimpanya progres fisik yang sedang berjalan. Batalkan (disarankan), atau pilih "Tetap Timpa (Revisi Resmi)" hanya jika ini revisi file resmi.',
           confirmLabel: 'Tetap Timpa (Revisi Resmi)',
           isDanger: true,
           onConfirm: async () => {
@@ -5095,33 +5132,117 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
 
         {/* CUSTOM CONFIRMATION MODAL (No window.confirm blocks in iframe/mobile) */}
         {confirmModal && (
-          <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-2xl p-5 max-w-sm w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
-              <div className="flex items-start gap-3">
-                <div className={`p-2.5 rounded-xl shrink-0 ${confirmModal.isDanger
-                    ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                    : 'bg-primary-500/15 text-primary-600 dark:text-primary-400'
-                  }`}>
-                  <AlertTriangle className="w-5 h-5" />
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setConfirmModal(null);
+            }}
+            className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <div
+              className={`bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl w-full ${
+                confirmModal.items && confirmModal.items.length > 0 ? 'sm:max-w-xl' : 'sm:max-w-md'
+              } max-h-[90dvh] sm:max-h-[85vh] flex flex-col shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150`}
+            >
+              {/* Sticky Header */}
+              <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-3 shrink-0">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div
+                    className={`p-2 rounded-xl shrink-0 ${
+                      confirmModal.isDanger
+                        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                        : 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
+                    }`}
+                  >
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h4 className="text-sm font-black text-slate-900 dark:text-white leading-snug">
+                      {confirmModal.title}
+                    </h4>
+                    {confirmModal.subtitle && (
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                        {confirmModal.subtitle}
+                      </p>
+                    )}
+                  </div>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                    {confirmModal.title}
-                  </h4>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed whitespace-pre-line">
-                    {confirmModal.message}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80">
                 <button
                   type="button"
                   onClick={() => setConfirmModal(null)}
-                  className="px-4 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                  aria-label="Tutup"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
                 >
-                  Batal
+                  <X className="w-4 h-4" />
                 </button>
+              </div>
+
+              {/* Independently Scrollable Body */}
+              <div className="px-5 py-4 overflow-y-auto overscroll-contain flex-1 min-h-0 space-y-3">
+                {confirmModal.message && (
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line break-words">
+                    {confirmModal.message}
+                  </p>
+                )}
+
+                {confirmModal.items && confirmModal.items.length > 0 && (
+                  <div className="space-y-2">
+                    {confirmModal.items.map((item, idx) => {
+                      const badgeCls =
+                        item.badgeTone === 'emerald'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                          : item.badgeTone === 'amber'
+                            ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
+                            : item.badgeTone === 'rose'
+                              ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+                              : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+
+                      return (
+                        <div
+                          key={`${item.code}-${idx}`}
+                          className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 px-3.5 py-2.5 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="font-mono text-xs font-bold text-slate-900 dark:text-white break-all">
+                              {item.code}
+                            </span>
+                            {item.badge && (
+                              <span className={`px-2 py-0.5 text-[10px] font-bold rounded-md border shrink-0 ${badgeCls}`}>
+                                {item.badge}
+                              </span>
+                            )}
+                          </div>
+                          {item.route && (
+                            <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 leading-snug">
+                              {item.route}
+                            </p>
+                          )}
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                            {item.detail}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {confirmModal.footerNote && (
+                  <div className="rounded-xl border border-slate-200/80 dark:border-slate-700/70 bg-slate-50 dark:bg-slate-800/50 px-3.5 py-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {confirmModal.footerNote}
+                  </div>
+                )}
+              </div>
+
+              {/* Sticky Footer */}
+              <div className="px-5 py-3.5 border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900/40 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 shrink-0 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:pb-3.5">
+                {!confirmModal.hideCancel && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmModal(null)}
+                    className="w-full sm:w-auto min-h-[40px] sm:min-h-[36px] px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl transition-colors cursor-pointer"
+                  >
+                    {confirmModal.cancelLabel || 'Batal'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={async () => {
@@ -5129,10 +5250,11 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                     setConfirmModal(null);
                     await action();
                   }}
-                  className={`px-4 py-2 text-xs font-bold rounded-xl transition-all shadow-md active:scale-95 cursor-pointer ${confirmModal.isDanger
-                      ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                      : 'bg-primary-600 hover:bg-primary-500 text-white'
-                    }`}
+                  className={`w-full sm:w-auto min-h-[40px] sm:min-h-[36px] px-4 py-2 text-xs font-bold rounded-xl transition-all shadow-sm active:scale-95 cursor-pointer ${
+                    confirmModal.isDanger
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                      : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                  }`}
                 >
                   {confirmModal.confirmLabel || 'Ya, Lanjutkan'}
                 </button>

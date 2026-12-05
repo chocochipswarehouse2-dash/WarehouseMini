@@ -91,6 +91,10 @@ import {
   DEFAULT_OUTLET_ORDER_OPTIONS,
   DEFAULT_SHIPPING_OPTIONS,
 } from '../../services/returBarangService';
+import {
+  claimPrintSession,
+  subscribePrintSessionClaim,
+} from '../../utils/printSessionGuard';
 
 interface ReturBarangTabProps {
   session: UserSession | null;
@@ -333,9 +337,17 @@ export default function ReturBarangTab({
     timestamp: number;
   } | null>(null);
 
+  // Lepas printPayload bila halaman/tab lain memulai sesi cetak
+  useEffect(() => {
+    return subscribePrintSessionClaim('retur_barang', () => {
+      setPrintPayload(null);
+    });
+  }, []);
+
   // Trigger window.print() otomatis saat printPayload disetel
   useEffect(() => {
     if (!printPayload) return;
+    claimPrintSession('retur_barang');
     const timer = setTimeout(() => {
       try {
         window.print();

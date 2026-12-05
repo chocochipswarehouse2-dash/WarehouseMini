@@ -83,6 +83,11 @@ import { OnlineProcessBatchModal } from './OnlineFulfilment/OnlineProcessBatchMo
 import { OnlineHandoverScanModal } from './OnlineFulfilment/OnlineHandoverScanModal';
 import { OnlineReprintBatchModal } from './OnlineFulfilment/OnlineReprintBatchModal';
 import { OnlineLabelA6PrintArea } from './OnlineFulfilment/OnlineLabelA6PrintArea';
+import {
+  A4_PRINT_PAGE_STYLE,
+  claimPrintSession,
+  subscribePrintSessionClaim,
+} from '../../utils/printSessionGuard';
 
 interface TikTokTabProps {
   session?: UserSession | null;
@@ -523,6 +528,18 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
   const [actionOrder, setActionOrder] = useState<OnlineOrder | null>(null);
   const [processingAction, setProcessingAction] = useState(false);
   const [printPayload, setPrintPayload] = useState<PrintPayload>(null);
+
+  useEffect(() => {
+    if (!isTabActive) {
+      setPrintPayload(null);
+    }
+  }, [isTabActive]);
+
+  useEffect(() => {
+    return subscribePrintSessionClaim('online_tiktok', () => {
+      setPrintPayload(null);
+    });
+  }, []);
   const [printQrMap, setPrintQrMap] = useState<Record<string, string>>({});
   const [pendingModalOrders, setPendingModalOrders] = useState<OnlineOrder[] | null>(null);
   const [pendingReasonInput, setPendingReasonInput] = useState('');
@@ -1133,6 +1150,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
     } else {
       setPrintQrMap({});
     }
+    claimPrintSession('online_tiktok');
     setPrintPayload(payload);
     setTimeout(() => {
       window.print();
@@ -3748,7 +3766,10 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       {/* ================================================================= */}
       {/* PRINT TEMPLATES A4: (1) LEMBAR CEKLIS ADMIN & (2) SJ PICKING RAK  */}
       {/* ================================================================= */}
-      {printPayload?.type === 'checklist' && (() => {
+      {isTabActive && printPayload && printPayload.type !== 'label_a6' && (
+        <style>{A4_PRINT_PAGE_STYLE}</style>
+      )}
+      {isTabActive && printPayload?.type === 'checklist' && (() => {
         const groupedByOption = new Map<
           string,
           { label: string; rank: number; list: PlannedOrderWithSeq[] }
@@ -4177,7 +4198,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
           </table>
         </div>
       )}
-      {printPayload?.type === 'label_a6' && (
+      {isTabActive && printPayload?.type === 'label_a6' && (
         <OnlineLabelA6PrintArea
           orders={printPayload.orders}
           qrMap={printQrMap}

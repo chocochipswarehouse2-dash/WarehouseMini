@@ -45,9 +45,12 @@ Before rendering any of the 5 formats, the data pipeline MUST enforce the exact 
 ## 3. Detailed Specification per Format
 
 ### Format 1: Picking List / SJ Cetak A4 (`210mm x 297mm`)
-- **Print CSS Isolation**:
-  - `@page { size: A4 portrait; margin: 4mm 6mm; }`
-  - High-contrast pure monochrome (`#000000` text and `1px solid #000` borders on `#ffffff` background).
+- **Print CSS Isolation & Anti-Kebocoran Keep-Alive (`src/utils/printSessionGuard.ts`, `v2.61.4`)**:
+  - `@page { size: A4 portrait; margin: 6mm; }` (via `A4_PRINT_PAGE_STYLE`) **WAJIB** disuntikkan eksplisit pada setiap dokumen A4 (`checklist`, `picking_sj`, `handover_sj`, `summary` di `OnlineMarketplaceTab`, `ShopeeTab`, `TikTokTab`, `ManualShipmentTab`, `IGLiveTab`, `ReturBarangTab`).
+  - **LARANGAN MUTLAK `<style>@media print` UNCONDITIONAL DI TAB KEEP-ALIVE**: Karena Desktop Multi-Tab Keep-Alive (`App.tsx`) dan Visited-Tab Keep-Alive (`PesananSayaView.tsx`) menjaga tab tersembunyi tetap ter-mount (`display: none` TIDAK menonaktifkan tag `<style>`), setiap modul yang mencetak via `window.print()` (`LabelPaketTab`, `LabelCustomTab`, `ManualShipmentTab`, `IGLiveTab`, `ShopeeTab`, `TikTokTab`, `OnlineMarketplaceTab`, `ReturBarangTab`) **WAJIB**:
+    1. Hanya me-render `<style>@media print { @page ... }</style>` saat sesi cetaknya benar-benar aktif (`isTabActive && printPayload` atau `isPrintingActive`).
+    2. Memanggil `claimPrintSession(sourceId)` sebelum mencetak dan mendaftar `subscribePrintSessionClaim(sourceId, clearFn)` agar tab/halaman keep-alive lain otomatis melepas `printPayload`/`<style>` A6 (`100×150mm` / `105×148mm`) sebelum `window.print()` berjalan — mencegah halaman A4 di Firefox/Chrome menyusut jadi kotak `105×148mm` di pojok kiri atas dan memotong kolom kanan.
+  - High-contrast pure monochrome (`#000000` text and `1px solid #000` borders on `#ffffff` background); `src/index.css` wajib mereset `#root, #root > div, main, .min-h-screen` (`min-height: 0; background: #fff`) dan `.wms-split-pane { container-type: normal }` saat `@media print` agar bebas latar abu-abu & bebas halaman kosong ke-2.
 - **Header Block & Universal Shopee-Standard QR Code (`#OUT [invoice_picking]`)**:
   - **MANDATORY ACROSS ALL SJ PICKING A4 DOCUMENTS** (Shopee, TikTok, Website/WooCommerce, IG Live, Manual Shipment Batch & Satuan/Massal, Refill/SJ Pengiriman di `DistribusiPickingModal` & `FulfillmentRefillModal`, SPS Peminjaman di `PeminjamanView`, Retur Barang di `ReturBarangTab`, dan tombol universal `Cetak SJ` di `PickingTasksView`):
     - **WAJIB** menggunakan generator QR lokal (`QRCode.toDataURL` dari package `qrcode`) — **DILARANG** memakai URL eksternal `api.qrserver.com`.

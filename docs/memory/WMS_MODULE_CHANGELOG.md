@@ -4,6 +4,26 @@
 
 ---
 
+## v2.61.4 — 5 Desember 2026
+**Modul**: Cetak Dokumen A4 & Isolasi Print Lintas Tab Keep-Alive (`src/utils/printSessionGuard.ts`, `src/components/CetakLabel/LabelPaketTab.tsx`, `src/components/CetakLabel/LabelCustomTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/components/PesananSaya/IGLiveTab.tsx`, `src/components/PesananSaya/PesananSayaView.tsx`, `src/components/PusatResolusi/ReturBarangTab.tsx`, `src/App.tsx`, `src/index.css`, `.agents/skills/wms-print-receipt-documents/SKILL.md`)
+- **Perbaikan Bug Cetak A4 (`LEMBAR CEKLIS ADMIN`, SJ Picking, dll.) Menyusut ke Pojok Kiri Atas `105×148mm` & Terpotong di Firefox/Browser Pengguna Tertentu**:
+  - **Akar Masalah**: `LabelPaketTab.tsx` dan `LabelCustomTab.tsx` sebelumnya me-render `<style>@media print { html, body { width: 105mm !important; height: 148mm !important; } @page { size: 105mm 148mm; } }</style>` secara **unconditional**; selain itu tab Keep-Alive lain (`ManualShipmentTab`, `ShopeeTab`, `TikTokTab`, `IGLiveTab`, `ReturBarangTab`) masih menahan `<style>@page { size: 100mm 150mm; }</style>` saat berpindah tab/halaman, sementara `OnlineMarketplaceTab`, `ShopeeTab`, & `TikTokTab` belum menyuntikkan `@page { size: A4 portrait; }` eksplisit pada dokumen A4. Karena `display: none` tidak menonaktifkan `<style>` di DOM, siapa pun yang pernah membuka **Cetak Label** atau mencetak **Label A6** di sesi yang sama terkena pembajakan ukuran kertas menjadi A6 di pojok kiri atas kertas A4 (kolom kanan terpotong & muncul 2 halaman).
+  - **Solusi Permanen (`printSessionGuard.ts`)**:
+    - Membatasi `<style>` cetak A6 pada `LabelPaketTab` & `LabelCustomTab` agar hanya ter-mount saat tombol Cetak aktif (`isPrintingActive`, otomatis dilepas pada `afterprint` maupun saat modul lain mengklaim sesi cetak).
+    - Menambahkan koordinasi `claimPrintSession` / `subscribePrintSessionClaim` dan guard `isTabActive` di seluruh tab `Pesanan Saya` (`ManualShipmentTab`, `ShopeeTab`, `TikTokTab`, `OnlineMarketplaceTab`, `IGLiveTab`) serta `ReturBarangTab`, ditambah injeksi eksplisit `A4_PRINT_PAGE_STYLE` (`@page { size: A4 portrait; margin: 6mm; }`) untuk seluruh dokumen A4.
+    - Merapikan `@media print` di `src/index.css` & `src/App.tsx` (reset `min-h-screen` anti-halaman-kosong ke-2, reset latar putih `#root`/`main`, `container-type: normal` pada `.wms-split-pane`, serta `hidden print:hidden` pada halaman keep-alive non-aktif).
+
+---
+
+## v2.61.3 — 5 Desember 2026
+**Modul**: Loading Dock / Pengecekan Surat Jalan (`src/components/PesananSaya/DistribusiStoreTab.tsx`)
+- **Perbaikan Bug Modal Konfirmasi Import Duplikat Terpotong / Tidak Bisa Di-Scroll**:
+  - Memperbaiki container `confirmModal` agar selalu terkunci dalam viewport (`max-h-[90dvh] sm:max-h-[85vh] flex flex-col overflow-hidden`), memperlebar modal daftar konflik di Desktop (`sm:max-w-xl`), serta menggunakan tampilan *bottom sheet* ergonomis di seluler (`< 640px`).
+  - Header (dengan tombol tutup `X`) dan footer (`Batal` / `Tetap Timpa (Revisi Resmi)`) kini tetap menempel (*sticky*) sementara daftar Surat Jalan konflik dapat di-scroll independen (`overflow-y-auto overscroll-contain`), sehingga pengguna tidak lagi perlu zoom-out browser untuk melihat tombol aksi saat 10+ SJ ditolak.
+  - Menyajikan daftar SJ duplikat sebagai kartu terstruktur (`font-mono` Nomor SJ, badge status `PENDING`/`SELESAI`/`DRAFT`/`DUPLIKAT`, rute `Asal → Tujuan`, & alasan singkat) serta callout `Proteksi Integritas Data` yang bersih dan mudah dipindai.
+
+---
+
 ## v2.61.2 — 5 Desember 2026
 **Modul**: Fulfilment TikTok & Tokopedia / Online Orders — Auto-Recovery Status `Perlu Dicek` & Proteksi Sub-Tab `Menunggu pengiriman` (`src/services/onlineFulfilmentService.ts`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Auto-Recovery Status `Perlu Dicek` (`wms_status === 'check'`) saat Impor Ulang (`buildOnlineImportPreview`)**:

@@ -105,11 +105,17 @@ import {
   notifyStoreWarehouseReminderToChat,
 } from '../../services/orderChatNotificationService';
 
+import {
+  claimPrintSession,
+  subscribePrintSessionClaim,
+} from '../../utils/printSessionGuard';
+
 interface ManualShipmentViewProps {
   session: UserSession | null;
   productCatalog: ProductItem[];
   onShowToast: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
   onRefreshCatalog?: () => Promise<void> | void;
+  isTabActive?: boolean;
 }
 
 export function ensureOrderItems(o: ManualShipmentOrder): ManualShipmentItem[] {
@@ -144,6 +150,7 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
   productCatalog,
   onShowToast,
   onRefreshCatalog,
+  isTabActive = true,
 }) => {
   const userIsAdmin = isSuperadmin(session);
   const canAction = true; // Selalu aktifkan pemilihan & multi-choice untuk semua pengguna
@@ -920,9 +927,23 @@ _WMS Warehouse System_`;
     }>;
   } | null>(null);
 
+  // Lepas printPayload saat pindah tab atau tab lain memulai sesi cetak (mencegah kebocoran @page 100x150mm)
+  useEffect(() => {
+    if (!isTabActive) {
+      setPrintPayload(null);
+    }
+  }, [isTabActive]);
+
+  useEffect(() => {
+    return subscribePrintSessionClaim('manual_shipment', () => {
+      setPrintPayload(null);
+    });
+  }, []);
+
   // Auto-trigger window.print saat payload cetak siap
   useEffect(() => {
-    if (!printPayload) return;
+    if (!printPayload || !isTabActive) return;
+    claimPrintSession('manual_shipment');
     const timer = setTimeout(() => {
       try {
         window.print();
@@ -932,7 +953,7 @@ _WMS Warehouse System_`;
       }
     }, 500);
     return () => clearTimeout(timer);
-  }, [printPayload?.timestamp]);
+  }, [printPayload?.timestamp, isTabActive]);
 
   // Keep latest orders & productCatalog in refs so live stock/picking fetches NEVER loop on catalog patches
   const ordersRef = useRef<ManualShipmentOrder[]>(orders);
@@ -6749,7 +6770,7 @@ _WMS Warehouse System_`;
       )}
 
       {/* Hidden In-Page Print Area dengan Isolasi Total (Anti Bocor Tab / Navigasi) */}
-      {printPayload && (
+      {isTabActive && printPayload && (
         <>
           <style>{`
             @media print {

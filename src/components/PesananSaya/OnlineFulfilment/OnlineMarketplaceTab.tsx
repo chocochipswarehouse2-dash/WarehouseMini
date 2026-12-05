@@ -93,6 +93,11 @@ import { OnlineProcessBatchModal } from './OnlineProcessBatchModal';
 import { OnlineHandoverScanModal } from './OnlineHandoverScanModal';
 import { OnlineReprintBatchModal } from './OnlineReprintBatchModal';
 import { OnlineLabelA6PrintArea } from './OnlineLabelA6PrintArea';
+import {
+  A4_PRINT_PAGE_STYLE,
+  claimPrintSession,
+  subscribePrintSessionClaim,
+} from '../../../utils/printSessionGuard';
 
 export interface OnlineMarketplaceTabProps {
   marketplace: 'website' | 'woocommerce';
@@ -492,6 +497,19 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   const [actionOrder, setActionOrder] = useState<OnlineOrder | null>(null);
   const [processingAction, setProcessingAction] = useState(false);
   const [printPayload, setPrintPayload] = useState<PrintPayload>(null);
+  const printSourceId = `online_${marketplace}`;
+
+  useEffect(() => {
+    if (!isTabActive) {
+      setPrintPayload(null);
+    }
+  }, [isTabActive]);
+
+  useEffect(() => {
+    return subscribePrintSessionClaim(printSourceId, () => {
+      setPrintPayload(null);
+    });
+  }, [printSourceId]);
   const [printQrMap, setPrintQrMap] = useState<Record<string, string>>({});
   const [pendingModalOrders, setPendingModalOrders] = useState<OnlineOrder[] | null>(null);
   const [pendingReasonInput, setPendingReasonInput] = useState('');
@@ -1236,6 +1254,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     } else {
       setPrintQrMap({});
     }
+    claimPrintSession(printSourceId);
     setPrintPayload(payload);
     setTimeout(() => {
       window.print();
@@ -4100,7 +4119,10 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       {/* ================================================================= */}
       {/* PRINT TEMPLATES A4: (1) LEMBAR CEKLIS ADMIN & (2) SJ PICKING RAK  */}
       {/* ================================================================= */}
-      {printPayload?.type === 'checklist' && (() => {
+      {isTabActive && printPayload && printPayload.type !== 'label_a6' && (
+        <style>{A4_PRINT_PAGE_STYLE}</style>
+      )}
+      {isTabActive && printPayload?.type === 'checklist' && (() => {
         const groupedByOption = new Map<
           string,
           { label: string; rank: number; list: PlannedOrderWithSeq[] }
@@ -4531,7 +4553,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         </div>
       )}
 
-      {printPayload?.type === 'label_a6' && (
+      {isTabActive && printPayload?.type === 'label_a6' && (
         <OnlineLabelA6PrintArea
           orders={printPayload.orders}
           qrMap={printQrMap}

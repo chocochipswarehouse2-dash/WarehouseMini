@@ -76,6 +76,11 @@ import { IgLiveReprintBatchModal, IgLiveReprintDocType } from './IgLiveReprintBa
 import { lookupProductBySku } from '../../utils/productLookup';
 import QRCode from 'qrcode';
 
+import {
+  claimPrintSession,
+  subscribePrintSessionClaim,
+} from '../../utils/printSessionGuard';
+
 export type IGLiveWorkflowTab = 'baru' | 'diproses' | 'selesai' | 'batal' | 'semua';
 
 type SortOption = 'seq_asc' | 'newest' | 'oldest' | 'courier' | 'qty_desc';
@@ -95,6 +100,7 @@ interface IGLiveTabProps {
   session: UserSession | null;
   productCatalog: ProductItem[];
   onShowToast: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
+  isTabActive?: boolean;
 }
 
 const getInitialViewMode = (): 'table' | 'card' => {
@@ -108,6 +114,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
   session,
   productCatalog,
   onShowToast,
+  isTabActive = true,
 }) => {
   // Core Data
   const [orders, setOrders] = useState<IGLiveOrder[]>([]);
@@ -202,9 +209,23 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
 
   // ResponsiveMenuPopover handles outside clicks and Escape key automatically
 
+  // Lepas printPayload saat pindah tab atau tab lain memulai sesi cetak
+  useEffect(() => {
+    if (!isTabActive) {
+      setPrintPayload(null);
+    }
+  }, [isTabActive]);
+
+  useEffect(() => {
+    return subscribePrintSessionClaim('online_iglive', () => {
+      setPrintPayload(null);
+    });
+  }, []);
+
   // Auto-trigger window.print when print payload ready
   useEffect(() => {
-    if (!printPayload || !printPayload.timestamp) return;
+    if (!printPayload || !printPayload.timestamp || !isTabActive) return;
+    claimPrintSession('online_iglive');
     const timer = setTimeout(() => {
       try {
         window.print();
@@ -213,7 +234,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       }
     }, 450);
     return () => clearTimeout(timer);
-  }, [printPayload?.timestamp]);
+  }, [printPayload?.timestamp, isTabActive]);
 
   // Initial Data Load from Cache / Supabase + GAS Sync
   const hasInitialFetchedRef = useRef<boolean>(false);
@@ -2769,7 +2790,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       {/* ========================================================================= */}
       {/* PRINT AREA (Hidden on Screen, Visible in @media print) */}
       {/* ========================================================================= */}
-      {printPayload && (
+      {isTabActive && printPayload && (
         <style>{`
           @media print {
             html, body {

@@ -15,21 +15,47 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.61.2",
-  "versionCode": 812,
+  "version": "v2.61.4",
+  "versionCode": 814,
   "buildDate": "5 Desember 2026",
-  "buildHash": "wms-261205-v812-1046",
-  "releaseTitle": "WMS v2.61.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261205-v814-0653",
+  "releaseTitle": "WMS v2.61.4 — Perbaikan Kebocoran CSS Cetak A6 ke Dokumen A4 Lintas Tab Keep-Alive",
   "releaseNotes": [
-    "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
-    "Menghapus tombol + Chat Baru ganda di Live Chat",
-    "Audit anti-tabrakan bottom bar mobile (< 1024px) lintas modul",
-    "Menyeragamkan semua tab modul ke MobileExpandingTabs dengan tipografi anti-overlap & transisi 60fps"
+    "Menutup kebocoran CSS cetak 105×148mm / 100×150mm dari tab Cetak Label & tab Pesanan keep-alive yang membuat Lembar Ceklis Admin A4 menyusut dan terpotong",
+    "Menambahkan koordinasi isolasi sesi cetak lintas tab (printSessionGuard) dan aturan eksplisit A4 Portrait pada Website, WooCommerce, Shopee, dan TikTok",
+    "Membersihkan latar abu-abu dan halaman kosong ke-2 akibat min-h-screen saat cetak di Firefox dan Chrome"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.61.3",
+    "versionCode": 813,
+    "buildDate": "5 Desember 2026",
+    "buildHash": "wms-261205-v813-0630",
+    "releaseTitle": "WMS v2.61.3 — Perbaikan Modal Konfirmasi Import SJ Duplikat (Scrollable & Sticky Header/Footer)",
+    "releaseNotes": [
+      "Memperbaiki modal Import Surat Jalan Ditolak agar tidak terpotong di luar layar saat daftar konflik panjang",
+      "Header, tombol tutup, dan tombol aksi (Batal / Tetap Timpa) kini menempel tetap dengan area daftar yang bisa di-scroll independen",
+      "Daftar SJ konflik tampil sebagai kartu terstruktur dengan Nomor SJ monospace, badge status, dan responsif Desktop & Seluler"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
+  {
+    "version": "v2.61.2",
+    "versionCode": 812,
+    "buildDate": "5 Desember 2026",
+    "buildHash": "wms-261205-v812-1046",
+    "releaseTitle": "WMS v2.61.2 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
+      "Menghapus tombol + Chat Baru ganda di Live Chat",
+      "Audit anti-tabrakan bottom bar mobile (< 1024px) lintas modul",
+      "Menyeragamkan semua tab modul ke MobileExpandingTabs dengan tipografi anti-overlap & transisi 60fps"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.61.1",
     "versionCode": 811,
@@ -106,34 +132,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "3 Desember 2026",
     "buildHash": "wms-261203-v782-2046",
     "releaseTitle": "WMS v2.58.2 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
-      "Menghapus tombol + Chat Baru ganda di Live Chat",
-      "Audit anti-tabrakan bottom bar mobile (< 1024px) lintas modul",
-      "Menyeragamkan semua tab modul ke MobileExpandingTabs dengan tipografi anti-overlap & transisi 60fps"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.58.1",
-    "versionCode": 781,
-    "buildDate": "3 Desember 2026",
-    "buildHash": "wms-261203-v781-2033",
-    "releaseTitle": "WMS v2.58.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
-      "Menghapus tombol + Chat Baru ganda di Live Chat",
-      "Audit anti-tabrakan bottom bar mobile (< 1024px) lintas modul",
-      "Menyeragamkan semua tab modul ke MobileExpandingTabs dengan tipografi anti-overlap & transisi 60fps"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.58.0",
-    "versionCode": 780,
-    "buildDate": "3 Desember 2026",
-    "buildHash": "wms-261203-v780-2012",
-    "releaseTitle": "WMS v2.58.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
       "Menghapus tombol + Chat Baru ganda di Live Chat",

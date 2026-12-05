@@ -545,6 +545,35 @@ html.dark .dark\:border-\[\#0f1523\] {
     color: #000000 !important;
     margin: 0 !important;
     padding: 0 !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+  }
+
+  /* Pastikan container shell & min-h-screen tidak memunculkan latar abu-abu atau halaman kosong ke-2 (Firefox/Chrome) */
+  #root,
+  #root > div,
+  main,
+  .min-h-screen {
+    background-color: #ffffff !important;
+    background: #ffffff !important;
+    min-height: 0 !important;
+    height: auto !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+
+  .wms-split-pane {
+    container-type: normal !important;
+    width: 100% !important;
+    max-width: none !important;
+    overflow: visible !important;
   }
 
   /* Hilangkan background gelap dari container manapun saat cetak */

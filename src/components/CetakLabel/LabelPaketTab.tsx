@@ -38,6 +38,10 @@ import {
   deleteDataAlamatItem, 
   AddressData 
 } from '../../services/gasDataAlamat';
+import {
+  claimPrintSession,
+  subscribePrintSessionClaim,
+} from '../../utils/printSessionGuard';
 
 export interface LabelItem {
   id: string;
@@ -393,16 +397,33 @@ export const LabelPaketTab: React.FC = () => {
     setLabels(labels.filter(l => l.id !== id));
   };
 
+  const [isPrintingActive, setIsPrintingActive] = useState(false);
+
+  useEffect(() => {
+    const unsub = subscribePrintSessionClaim('cetak_label_paket', () => {
+      setIsPrintingActive(false);
+    });
+    const onAfterPrint = () => setIsPrintingActive(false);
+    window.addEventListener('afterprint', onAfterPrint);
+    return () => {
+      unsub();
+      window.removeEventListener('afterprint', onAfterPrint);
+    };
+  }, []);
+
   const handlePrint = () => {
     if (labels.length === 0) {
       alert('Antrean label kosong!');
       return;
     }
-    
+
+    claimPrintSession('cetak_label_paket');
+    setIsPrintingActive(true);
     setTimeout(() => {
       try {
         window.print();
       } catch (err) {
+        setIsPrintingActive(false);
         console.error('Print error:', err);
         alert('Gagal memunculkan dialog cetak. Jika Anda membukanya di dalam iframe/preview, silakan buka aplikasi di Tab Baru (Open in New Tab) untuk mencetak.');
       }
@@ -626,6 +647,7 @@ export const LabelPaketTab: React.FC = () => {
         CSS UNTUK PRINT A6 (Membunyikan UI dan mengatur ukuran halaman)
         ========================================================
       */}
+      {isPrintingActive && (
       <style>{`
         @media print {
           :root {
@@ -679,6 +701,7 @@ export const LabelPaketTab: React.FC = () => {
           }
         }
       `}</style>
+      )}
 
       {/* 
         ========================================================

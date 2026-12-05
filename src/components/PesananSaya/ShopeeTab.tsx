@@ -82,6 +82,11 @@ import { OnlineProcessBatchModal } from './OnlineFulfilment/OnlineProcessBatchMo
 import { OnlineHandoverScanModal } from './OnlineFulfilment/OnlineHandoverScanModal';
 import { OnlineReprintBatchModal } from './OnlineFulfilment/OnlineReprintBatchModal';
 import { OnlineLabelA6PrintArea } from './OnlineFulfilment/OnlineLabelA6PrintArea';
+import {
+  A4_PRINT_PAGE_STYLE,
+  claimPrintSession,
+  subscribePrintSessionClaim,
+} from '../../utils/printSessionGuard';
 
 interface ShopeeTabProps {
   session?: UserSession | null;
@@ -443,6 +448,18 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   const [actionOrder, setActionOrder] = useState<OnlineOrder | null>(null);
   const [processingAction, setProcessingAction] = useState(false);
   const [printPayload, setPrintPayload] = useState<PrintPayload>(null);
+
+  useEffect(() => {
+    if (!isTabActive) {
+      setPrintPayload(null);
+    }
+  }, [isTabActive]);
+
+  useEffect(() => {
+    return subscribePrintSessionClaim('online_shopee', () => {
+      setPrintPayload(null);
+    });
+  }, []);
   const [printQrMap, setPrintQrMap] = useState<Record<string, string>>({});
   const [pendingModalOrders, setPendingModalOrders] = useState<OnlineOrder[] | null>(null);
   const [pendingReasonInput, setPendingReasonInput] = useState('');
@@ -1034,6 +1051,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
     } else {
       setPrintQrMap({});
     }
+    claimPrintSession('online_shopee');
     setPrintPayload(payload);
     setTimeout(() => {
       window.print();
@@ -3607,7 +3625,10 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
       {/* ================================================================= */}
       {/* PRINT TEMPLATES A4: (1) LEMBAR CEKLIS ADMIN & (2) SJ PICKING RAK  */}
       {/* ================================================================= */}
-      {printPayload?.type === 'checklist' && (() => {
+      {isTabActive && printPayload && printPayload.type !== 'label_a6' && (
+        <style>{A4_PRINT_PAGE_STYLE}</style>
+      )}
+      {isTabActive && printPayload?.type === 'checklist' && (() => {
         const groupedByCourier = new Map<CourierGroup, PlannedOrderWithSeq[]>();
         for (const entry of printPayload.orders) {
           const g = entry.order.courier_group;
@@ -4027,7 +4048,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
           </table>
         </div>
       )}
-      {printPayload?.type === 'label_a6' && (
+      {isTabActive && printPayload?.type === 'label_a6' && (
         <OnlineLabelA6PrintArea
           orders={printPayload.orders}
           qrMap={printQrMap}

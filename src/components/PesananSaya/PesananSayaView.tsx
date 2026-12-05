@@ -173,6 +173,7 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
                   productCatalog={productCatalog}
                   onShowToast={onShowToast}
                   onRefreshCatalog={onRefreshCatalog}
+                  isTabActive={isVisible}
                 />
               )}
               {tab.id === 'shopee' && (
@@ -188,6 +189,7 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
                   session={session}
                   productCatalog={productCatalog}
                   onShowToast={onShowToast}
+                  isTabActive={isVisible}
                 />
               )}
               {tab.id === 'website' && (

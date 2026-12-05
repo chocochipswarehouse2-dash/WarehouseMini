@@ -28,6 +28,10 @@ import {
 } from 'lucide-react';
 import Papa from 'papaparse';
 import QRCode from 'qrcode';
+import {
+  claimPrintSession,
+  subscribePrintSessionClaim,
+} from '../../utils/printSessionGuard';
 
 export interface CustomLabelItem {
   id: string;
@@ -477,16 +481,33 @@ export const LabelCustomTab: React.FC = () => {
     if (slice.length > 0) sheets.push(slice);
   }
 
+  const [isPrintingActive, setIsPrintingActive] = useState(false);
+
+  useEffect(() => {
+    const unsub = subscribePrintSessionClaim('cetak_label_custom', () => {
+      setIsPrintingActive(false);
+    });
+    const onAfterPrint = () => setIsPrintingActive(false);
+    window.addEventListener('afterprint', onAfterPrint);
+    return () => {
+      unsub();
+      window.removeEventListener('afterprint', onAfterPrint);
+    };
+  }, []);
+
   const handlePrint = () => {
     if (flattenedItems.length === 0) {
       alert('Antrean label custom kosong!');
       return;
     }
 
+    claimPrintSession('cetak_label_custom');
+    setIsPrintingActive(true);
     setTimeout(() => {
       try {
         window.print();
       } catch (err) {
+        setIsPrintingActive(false);
         console.error('Print error:', err);
         alert('Gagal membuka dialog cetak. Silakan coba buka aplikasi di tab baru jika menggunakan iframe.');
       }
@@ -500,6 +521,7 @@ export const LabelCustomTab: React.FC = () => {
         CSS PRINT A6 KHUSUS LABEL CUSTOM
         ========================================================
       */}
+      {isPrintingActive && (
       <style>{`
         @media print {
           :root {
@@ -556,6 +578,7 @@ export const LabelCustomTab: React.FC = () => {
           }
         }
       `}</style>
+      )}
 
       <div className="space-y-4 print:hidden">
         {/* Hidden CSV Input */}

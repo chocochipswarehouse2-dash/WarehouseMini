@@ -4945,7 +4945,7 @@ export default function App() {
         {/* Main Content Area + Optional Desktop Companion Drawer */}
         <div className="flex-1 flex flex-row min-w-0 w-full max-w-full items-start">
           <main
-            className={`flex-1 min-w-0 w-full max-w-full ${
+            className={`flex-1 min-w-0 w-full max-w-full print:p-0 print:m-0 ${
               isDesktopViewport && companionPage ? 'wms-split-pane overflow-x-auto' : ''
             } ${
               activePage === 'live_chat'
@@ -4987,7 +4987,7 @@ export default function App() {
                     return (
                       <div
                         key={`${session?.username || 'anon'}:${pageKey}`}
-                        className={isVisible ? 'block w-full wms-page-enter' : 'hidden'}
+                        className={isVisible ? 'block w-full wms-page-enter' : 'hidden print:hidden'}
                         aria-hidden={!isVisible}
                       >
                         {pageKey === 'dashboard' && (
