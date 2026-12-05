@@ -342,6 +342,25 @@ function stripLocationQtySuffix(raw: string): string {
  * Resolve any raw location string (including compound comma-separated picking strings like "C093, R070, R071")
  * down to a single clean highest-priority rack code so log_produk & stok_real_fisik never receive multi-location anomalies.
  */
+export function isNoRackLocationToken(lokasi?: string | null): boolean {
+  const clean = stripLocationQtySuffix(String(lokasi || '')).trim().toUpperCase();
+  if (!clean) return true;
+  return (
+    clean === '-' ||
+    clean === '--' ||
+    clean === 'NONE' ||
+    clean === 'DEFAULT' ||
+    clean === 'NULL' ||
+    clean === 'UNDEFINED' ||
+    clean === 'UNKNOWN' ||
+    clean === 'BELUM ADA RAK' ||
+    clean === 'TANPA LOKASI' ||
+    clean === 'KOSONG' ||
+    clean === 'WAREHOUSE' ||
+    clean === 'A-01'
+  );
+}
+
 export function resolvePrimarySingleLocation(lokasi: string, area?: string): string {
   const raw = String(lokasi || '').trim();
   if (!raw) return '';
@@ -349,20 +368,7 @@ export function resolvePrimarySingleLocation(lokasi: string, area?: string): str
   const tokens = raw
     .split(/[,/;\n|]+/)
     .map((t) => stripLocationQtySuffix(t).trim().toUpperCase())
-    .filter(
-      (t) =>
-        t &&
-        t !== '-' &&
-        t !== '--' &&
-        t !== 'NONE' &&
-        t !== 'DEFAULT' &&
-        t !== 'NULL' &&
-        t !== 'UNDEFINED' &&
-        t !== 'UNKNOWN' &&
-        t !== 'BELUM ADA RAK' &&
-        t !== 'KOSONG' &&
-        t !== 'WAREHOUSE'
-    );
+    .filter((t) => t && !isNoRackLocationToken(t));
 
   if (tokens.length === 0) return '';
   if (tokens.length === 1) return normalizeLokasi(tokens[0]);
@@ -5866,10 +5872,16 @@ export function buildOutLogEntriesForPickingItem(params: {
   if (deltaQty <= 0) return [];
 
   const lanjutanTag = alreadyOut > 0 ? ' (Lanjutan)' : '';
-  const fallbackLocation =
-    resolvePrimarySingleLocation(item.lokasi_picked || '') ||
-    resolvePrimarySingleLocation(item.lokasi || '') ||
-    'Warehouse';
+  const explicitPickedRaw = String(item.lokasi_picked || '').trim().toUpperCase();
+  const explicitPickedValid =
+    explicitPickedRaw && !isNoRackLocationToken(explicitPickedRaw)
+      ? resolvePrimarySingleLocation(explicitPickedRaw)
+      : '';
+  const itemLocValid =
+    explicitPickedRaw === 'TANPA LOKASI'
+      ? ''
+      : resolvePrimarySingleLocation(item.lokasi || '');
+  const fallbackLocation = explicitPickedValid || itemLocValid;
   const itemOperator = resolvePickingItemActualPicker(item, fallbackPicker);
   const splits = normalizePickSplits(item.pick_splits);
 
@@ -5893,7 +5905,17 @@ export function buildOutLogEntriesForPickingItem(params: {
       const allocQty = Math.min(remainingDelta, effectiveQty);
       remainingDelta -= allocQty;
 
-      const splitLoc = resolvePrimarySingleLocation(sp.lokasi) || fallbackLocation;
+      // Item tanpa lokasi rak (TANPA LOKASI / KOSONG / '-') hanya tercatat Picked di Tugas Picking,
+      // tidak perlu pencatatan mutasi #OUT di log_produk.
+      const rawSplitLoc = String(sp.lokasi || '').trim().toUpperCase();
+      if (isNoRackLocationToken(rawSplitLoc)) {
+        continue;
+      }
+      const splitLoc = resolvePrimarySingleLocation(rawSplitLoc) || fallbackLocation;
+      if (!splitLoc || isNoRackLocationToken(splitLoc)) {
+        continue;
+      }
+
       const splitOperator = (sp.picker && sp.picker.trim()) || itemOperator || fallbackPicker || 'Operator';
       logs.push({
         type: 'OUT',
@@ -5910,7 +5932,7 @@ export function buildOutLogEntriesForPickingItem(params: {
       });
     }
 
-    if (remainingDelta > 0) {
+    if (remainingDelta > 0 && fallbackLocation && !isNoRackLocationToken(fallbackLocation)) {
       logs.push({
         type: 'OUT',
         invoice: cleanNoSj,
@@ -5925,6 +5947,11 @@ export function buildOutLogEntriesForPickingItem(params: {
         created_at: createdAtIso,
       });
     }
+    return logs;
+  }
+
+  // Jika item tidak memiliki lokasi rak valid, lewati pencatatan #OUT ke log_produk
+  if (!fallbackLocation || isNoRackLocationToken(fallbackLocation)) {
     return logs;
   }
 
@@ -8377,6 +8404,48 @@ export async function createPickingSuratJalanSupabase(
   const randomStr = Math.random().toString(36).substring(2, 6).toUpperCase();
   const generatedInvoice = `WA${dateStr}${tipeCode}${randomStr}`;
 
+  // 0. Guardrail Wajib: Periksa apakah no_sj sudah ada di picking_list!
+  //    - Jika sudah punya progres picking (qty_picked > 0 / SEDANG PICKING / SELESAI), DILARANG menimpa/menghapusnya!
+  //    - Jika masih PENDING (0 picked) dan sudah punya invoice_picking (misal sudah cetak QR #OUT lebih dulu),
+  //      WAJIB pertahankan invoice_picking yang sama agar QR kertas yang sudah dicetak tetap terhubung dengan Tugas Picking!
+  let existingValidInvoice: string | undefined;
+  try {
+    const existingRows = await supabaseFetch<any[]>(
+      'picking_list',
+      'GET',
+      null,
+      `no_sj=ilike.${encodeURIComponent(cleanNoSj)}&select=id,invoice_picking,no_sj,sku,nama_produk,qty_req,qty_picked,lokasi,status,picker_name,created_at,tujuan,tanggal&limit=500`
+    );
+    if (Array.isArray(existingRows) && existingRows.length > 0) {
+      existingValidInvoice = existingRows
+        .map((r) => String(r.invoice_picking || '').trim().toUpperCase())
+        .find((inv) => /^WA[A-Z0-9]{8,22}$/i.test(inv));
+
+      const hasExistingProgress = existingRows.some(
+        (r) =>
+          Number(r.qty_picked || 0) > 0 ||
+          String(r.status || '').toUpperCase() === 'SEDANG PICKING' ||
+          String(r.status || '').toUpperCase() === 'SELESAI'
+      );
+
+      if (hasExistingProgress) {
+        const preservedItems = existingRows.map((r) => extractPickingItemFromRow(r));
+        console.info(
+          `[Picking] Preserved active/completed picking task for ${cleanNoSj} (invoice=${existingValidInvoice || '-'}) — skipped destructive re-send.`
+        );
+        return {
+          success: true,
+          createdItems: preservedItems,
+          invoice_picking: existingValidInvoice || generatedInvoice,
+        };
+      }
+    }
+  } catch (checkErr) {
+    console.warn('[Picking] Pre-check existing SJ warning:', checkErr);
+  }
+
+  const finalInvoice = existingValidInvoice || generatedInvoice;
+
   const newItems: PickingListItem[] = items.map((it, idx) => {
     const cleanSku = it.sku.trim().toUpperCase();
     const cachedCat = memoryProductCache?.find(p => (p.k && p.k.trim().toUpperCase() === cleanSku) || ((p as any).sku && String((p as any).sku).trim().toUpperCase() === cleanSku));
@@ -8409,7 +8478,7 @@ export async function createPickingSuratJalanSupabase(
 
     return {
       id: safeNumericId,
-      invoice_picking: generatedInvoice,
+      invoice_picking: finalInvoice,
       no_sj: cleanNoSj,
       tanggal: nowIso.slice(0, 10),
       tujuan: cleanTujuan,
@@ -8445,7 +8514,8 @@ export async function createPickingSuratJalanSupabase(
     console.warn('Error saving picking to local cache:', cErr);
   }
 
-  // 1.5. In Supabase, delete any existing items with the same no_sj to avoid duplicates on re-send
+  // 1.5. In Supabase, delete any existing PENDING items with the same no_sj to avoid duplicates on re-send
+  //      (invoice_picking yang sudah dicetak sebelumnya tetap dipertahankan via finalInvoice!)
   try {
     await supabaseFetch('picking_list', 'DELETE', undefined, `no_sj=ilike.${encodeURIComponent(cleanNoSj)}`).catch(() => {});
   } catch {}
@@ -8466,7 +8536,7 @@ export async function createPickingSuratJalanSupabase(
     } catch {}
   }
 
-  return { success: true, createdItems: newItems, invoice_picking: generatedInvoice };
+  return { success: true, createdItems: newItems, invoice_picking: finalInvoice };
 }
 
 /**

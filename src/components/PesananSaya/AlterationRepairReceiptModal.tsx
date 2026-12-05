@@ -1,7 +1,9 @@
 import React from 'react';
-import { Printer, X, Download, CheckCircle2, Scissors, Wrench, Calendar, MapPin, User, Tag, Clock, Building2, Warehouse, Store, ShieldCheck, Send } from 'lucide-react';
+import { Printer, X, Download, CheckCircle2, Scissors, Wrench, Calendar, MapPin, User, Tag, Clock, Building2, Warehouse, Store, ShieldCheck, Send, Camera, Eye } from 'lucide-react';
 import { ManualShipmentOrder } from '../../types';
 import QRCode from 'qrcode';
+import { getItemAlterationSummary, getOrderAlterationPhotos } from '../../utils/alterationUtils';
+import { PhotoLightboxModal } from './PhotoLightboxModal';
 
 interface AlterationRepairReceiptModalProps {
   order: ManualShipmentOrder;
@@ -15,6 +17,7 @@ export const AlterationRepairReceiptModal: React.FC<AlterationRepairReceiptModal
   onShowToast,
 }) => {
   const [qrCodeDataUrl, setQrCodeDataUrl] = React.useState<string>('');
+  const [previewPhotoUrl, setPreviewPhotoUrl] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     const genQr = async () => {
@@ -159,10 +162,11 @@ export const AlterationRepairReceiptModal: React.FC<AlterationRepairReceiptModal
     ? new Date(order.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
     : new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
 
-  const productName = order.items?.[0]?.nama_produk || 'Produk Pakaian';
-  const sku = order.items?.[0]?.sku || '';
-  const size = order.items?.[0]?.size || '-';
-  const qty = order.items?.[0]?.qty || 1;
+  const orderItems = Array.isArray(order.items) && order.items.length > 0 ? order.items : [];
+  const productName = orderItems[0]?.nama_produk || 'Produk Pakaian';
+  const sku = orderItems[0]?.sku || '';
+  const size = orderItems[0]?.size || '-';
+  const qty = orderItems[0]?.qty || 1;
 
   const arData = order.alteration_repair_data;
   const sumber = arData?.sumber_barang || (order.nama_pengirim?.toLowerCase().includes('gudang') || order.nama_pengirim?.toLowerCase().includes('warehouse') ? 'warehouse' : 'store');
@@ -170,6 +174,30 @@ export const AlterationRepairReceiptModal: React.FC<AlterationRepairReceiptModal
   const picPemohon = arData?.pic_pemohon || order.pic_store || order.submitted_by || 'PIC Pemohon';
   const picWarehouse = arData?.pic_warehouse || 'Tim Warehouse / Penjahit';
   const statusFlow = arData?.status_flow || 'diajukan';
+
+  const resolvedAlterDetail =
+    order.alteration_detail ||
+    arData?.alteration_detail ||
+    orderItems
+      .map((it, i) => {
+        const s = getItemAlterationSummary(order, it).alterationDetail;
+        return s ? `${orderItems.length > 1 ? `[#${i + 1} ${it.nama_produk}]: ` : ''}${s}` : '';
+      })
+      .filter(Boolean)
+      .join('\n');
+
+  const resolvedRepairDetail =
+    order.repair_detail ||
+    arData?.repair_detail ||
+    orderItems
+      .map((it, i) => {
+        const s = getItemAlterationSummary(order, it).repairDetail;
+        return s ? `${orderItems.length > 1 ? `[#${i + 1} ${it.nama_produk}]: ` : ''}${s}` : '';
+      })
+      .filter(Boolean)
+      .join('\n');
+
+  const spkPhotos = getOrderAlterationPhotos(order);
 
   const stageLabelMap: Record<string, string> = {
     diajukan: '1. Diajukan (Request Baru)',
@@ -370,22 +398,41 @@ export const AlterationRepairReceiptModal: React.FC<AlterationRepairReceiptModal
             </div>
 
             {/* Product Info Block */}
-            <div className="border border-slate-300 rounded-xl p-3 bg-white text-xs space-y-1.5">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Nama Produk & SKU</span>
-                  <span className="text-sm font-black text-slate-900">{productName}</span>
-                  {sku && <span className="text-xs font-mono font-bold text-indigo-600 ml-2">[{sku}]</span>}
+            <div className="border border-slate-300 rounded-xl p-3 bg-white text-xs space-y-2">
+              {orderItems.length > 1 ? (
+                <div className="space-y-1.5 divide-y divide-slate-100">
+                  <div className="text-[10px] uppercase font-bold text-slate-400">
+                    Daftar Produk ({orderItems.length} Item)
+                  </div>
+                  {orderItems.map((it, idx) => (
+                    <div key={it.id || idx} className="pt-1.5 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-black text-slate-900">{idx + 1}. {it.nama_produk}</span>
+                        {it.sku && <span className="text-[11px] font-mono font-bold text-indigo-600 ml-1.5">[{it.sku}]</span>}
+                      </div>
+                      <span className="text-xs font-black text-slate-900 shrink-0">
+                        Size: {it.size || '-'} • <strong>{it.qty || 1} pcs</strong>
+                      </span>
+                    </div>
+                  ))}
                 </div>
-                <div className="text-right">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Size / Qty</span>
-                  <span className="text-xs font-black text-slate-900">Size: {size} • <strong>{qty} pcs</strong></span>
+              ) : (
+                <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Nama Produk & SKU</span>
+                    <span className="text-sm font-black text-slate-900">{productName}</span>
+                    {sku && <span className="text-xs font-mono font-bold text-indigo-600 ml-2">[{sku}]</span>}
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Size / Qty</span>
+                    <span className="text-xs font-black text-slate-900">Size: {size} • <strong>{qty} pcs</strong></span>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="text-[11px] text-slate-700 pt-0.5">
                 <span className="text-slate-500 font-semibold">Kondisi Fisik Barang: </span>
-                <span className="font-bold text-slate-800">{order.kondisi || 'Baik / Bersih'}</span>
+                <span className="font-bold text-slate-800">{order.kondisi || arData?.kondisi || 'Baik / Bersih'}</span>
               </div>
             </div>
 
@@ -396,33 +443,66 @@ export const AlterationRepairReceiptModal: React.FC<AlterationRepairReceiptModal
                 <span>Instruksi Spesifik Pengerjaan Gudang:</span>
               </div>
 
-              {order.alteration_detail && (
+              {resolvedAlterDetail && (
                 <div className="p-2.5 rounded-xl border border-indigo-200 bg-indigo-50/50 text-xs">
                   <div className="font-black text-indigo-900 flex items-center gap-1.5 mb-1">
                     <Scissors className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>ALTERATION INSTRUCTIONS:</span>
+                    <span>INSTRUKSI ALTERATION:</span>
                   </div>
                   <div className="font-bold text-slate-900 whitespace-pre-wrap pl-5 text-[11px] leading-relaxed">
-                    {order.alteration_detail}
+                    {resolvedAlterDetail}
                   </div>
                 </div>
               )}
 
-              {order.repair_detail && (
+              {resolvedRepairDetail && (
                 <div className="p-2.5 rounded-xl border border-amber-200 bg-amber-50/50 text-xs">
                   <div className="font-black text-amber-900 flex items-center gap-1.5 mb-1">
                     <Wrench className="w-3.5 h-3.5 text-amber-600" />
-                    <span>REPAIR INSTRUCTIONS:</span>
+                    <span>INSTRUKSI REPAIR:</span>
                   </div>
                   <div className="font-bold text-slate-900 whitespace-pre-wrap pl-5 text-[11px] leading-relaxed">
-                    {order.repair_detail}
+                    {resolvedRepairDetail}
                   </div>
                 </div>
               )}
 
-              {!order.alteration_detail && !order.repair_detail && (
+              {!resolvedAlterDetail && !resolvedRepairDetail && (
                 <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500 italic">
                   Tidak ada instruksi khusus tercatat. Harap konfirmasi ke PIC Pemohon ({picPemohon}).
+                </div>
+              )}
+
+              {spkPhotos.length > 0 && (
+                <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
+                  <div className="text-[11px] font-bold text-slate-700 flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Camera className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>Foto Panduan Alterasi / Repair ({spkPhotos.length} Foto)</span>
+                    </span>
+                    <span className="text-[10px] font-normal text-slate-500 print:hidden">
+                      Klik foto untuk memperbesar
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                    {spkPhotos.map((fUrl, fIdx) => (
+                      <button
+                        key={`${fUrl}-${fIdx}`}
+                        type="button"
+                        onClick={() => setPreviewPhotoUrl(fUrl)}
+                        className="group relative aspect-square rounded-lg overflow-hidden border border-slate-300 bg-white cursor-pointer"
+                      >
+                        <img
+                          src={fUrl}
+                          alt={`Panduan ${fIdx + 1}`}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                        />
+                        <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity print:hidden">
+                          <Eye className="w-4 h-4 text-white" />
+                        </div>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -497,6 +577,13 @@ export const AlterationRepairReceiptModal: React.FC<AlterationRepairReceiptModal
         </div>
 
       </div>
+
+      <PhotoLightboxModal
+        photoUrl={previewPhotoUrl}
+        photos={spkPhotos}
+        onClose={() => setPreviewPhotoUrl(null)}
+        title={`Foto Panduan SPK ${order.no_pesanan || ''}`}
+      />
     </div>
   );
 };

@@ -35,7 +35,13 @@ import {
   ManualPickingProgressResult,
   isMarketplaceFulfillmentItem,
 } from '../../services/gasManualShipment';
-import { hasRealAlterItems, hasValidArData, isRealAlterItem } from '../../utils/alterationUtils';
+import {
+  hasRealAlterItems,
+  hasValidArData,
+  isRealAlterItem,
+  getItemAlterationSummary,
+  getOrderAlterationPhotos,
+} from '../../utils/alterationUtils';
 import { lookupProductBySku } from '../../utils/productLookup';
 import { isCorruptedColorCodeSize } from '../../utils/sortUtils';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
@@ -126,6 +132,7 @@ export interface RekapOrderViewsProps {
   onToggleStoreItemReceived: (o: ManualShipmentOrder, it: ManualShipmentItem, idx: number, received: boolean) => void;
   onMarkItemSold: (o: ManualShipmentOrder, it: ManualShipmentItem) => void;
   onRestoreSoldItem: (o: ManualShipmentOrder, it: ManualShipmentItem) => void;
+  onPreviewPhoto?: (url: string, photos?: string[]) => void;
 }
 
 interface PrimaryActionMeta {
@@ -191,6 +198,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   onToggleStoreItemReceived,
   onMarkItemSold,
   onRestoreSoldItem,
+  onPreviewPhoto,
 }) => {
   const [expandedOrderKeys, setExpandedOrderKeys] = useState<Set<string>>(new Set());
   const showLokasiColumn = stageTab !== 'selesai' && stageTab !== 'batal';
@@ -607,6 +615,37 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                       ) : null}
                     </div>
                   </div>
+
+                  {/* Line 4 (Alteration/Repair preview + clickable photo badge on mobile) */}
+                  {hasAlter && (() => {
+                    const firstAlterSummary = getItemAlterationSummary(order, order.items?.[0]);
+                    const mobilePhotos = getOrderAlterationPhotos(order);
+                    if (!firstAlterSummary.combinedInstruction && mobilePhotos.length === 0) return null;
+                    return (
+                      <div className="flex items-center justify-between gap-2 pt-0.5 text-[10.5px]">
+                        <div className="flex items-center gap-1 min-w-0 text-rose-700 dark:text-rose-300 font-medium">
+                          <Scissors className="w-3 h-3 shrink-0" />
+                          <span className="truncate">
+                            {firstAlterSummary.combinedInstruction || 'Perlu Alterasi / Repair'}
+                          </span>
+                        </div>
+                        {mobilePhotos.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (onPreviewPhoto) onPreviewPhoto(mobilePhotos[0], mobilePhotos);
+                              else onOpenDetail(order);
+                            }}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/70 font-semibold text-[10px] shrink-0 cursor-pointer"
+                          >
+                            <Camera className="w-3 h-3" />
+                            <span>{mobilePhotos.length} Foto</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Right 40x40px Touch Action Trigger */}
@@ -760,10 +799,8 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                 const mktItemsCount = mktItems.length;
                 const primaryAction = getPrimaryAction(order);
                 const hasAlter = hasRealAlterItems(order);
-                const alterPhotoCount = (order.items || []).reduce(
-                  (acc, it) => acc + (it.foto_urls?.length || 0),
-                  0
-                );
+                const orderAlterPhotos = getOrderAlterationPhotos(order);
+                const alterPhotoCount = orderAlterPhotos.length;
 
                 const rawItems = Array.isArray(order.items) && order.items.length > 0 ? order.items : [];
                 const isExpanded = expandedOrderKeys.has(key);
@@ -818,13 +855,8 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                   const pickKey = `${orderKeyForPicking}::${idx}::${it.sku}`;
                   const pickProg = !isStoreItem ? pickingProgress.itemStatusMap.get(pickKey) : undefined;
 
-                  const alterText =
-                    it.alteration_detail ||
-                    it.repair_detail ||
-                    (hasValidArData(order.alteration_repair_data)
-                      ? order.alteration_repair_data?.alteration_detail ||
-                        order.alteration_repair_data?.repair_detail
-                      : '');
+                  const itemAlter = getItemAlterationSummary(order, it);
+                  const alterText = itemAlter.combinedInstruction;
 
                   const rowBorderClass = isFirstRow
                     ? 'border-t-2 border-t-slate-300 dark:border-t-slate-700'
@@ -1251,20 +1283,35 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                           )}
                         </div>
 
-                        {(isRealAlterItem(it) || alterText) && (
-                          <div className="mt-0.5 flex items-center gap-1 text-[10px] text-rose-600 dark:text-rose-400 font-medium">
-                            <Scissors className="w-2.5 h-2.5 shrink-0" />
-                            <span className="truncate" title={alterText || 'Perlu Alterasi'}>
-                              {alterText || 'Perlu Alterasi'}
+                        {(itemAlter.isAlter || alterText) && (
+                          <div
+                            className="mt-1 px-1.5 py-1 rounded-md bg-rose-50/80 dark:bg-rose-950/40 border border-rose-200/70 dark:border-rose-800/50 flex items-start gap-1 text-[10px] text-rose-700 dark:text-rose-300 font-medium leading-snug"
+                            title={alterText || 'Perlu Alterasi / Repair'}
+                          >
+                            <Scissors className="w-2.5 h-2.5 shrink-0 mt-0.5" />
+                            <span className="line-clamp-2 break-words">
+                              {alterText || 'Perlu Alterasi / Repair'}
                             </span>
                           </div>
                         )}
 
-                        {isLastRow && hasAlter && alterPhotoCount > 0 && (
-                          <div className="mt-1 inline-flex items-center gap-1 text-[9.5px] font-medium text-emerald-700 dark:text-emerald-400">
+                        {isLastRow && alterPhotoCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (onPreviewPhoto) {
+                                onPreviewPhoto(orderAlterPhotos[0], orderAlterPhotos);
+                              } else {
+                                onOpenDetail(order);
+                              }
+                            }}
+                            className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 transition-colors cursor-pointer"
+                            title="Klik untuk membuka lampiran foto alterasi resolusi penuh"
+                          >
                             <Camera className="w-2.5 h-2.5" />
-                            <span>{alterPhotoCount} foto alterasi</span>
-                          </div>
+                            <span>Lihat {alterPhotoCount} foto</span>
+                          </button>
                         )}
 
                         {isLastRow && rawItems.length > 3 && (
@@ -1615,13 +1662,14 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                       ? avail.primaryLokasi
                       : it.lokasi || '-';
                   const whQty = avail?.warehouseTotalQty;
-                  const alterText =
-                    it.alteration_detail ||
-                    it.repair_detail ||
-                    (hasValidArData(order.alteration_repair_data)
-                      ? order.alteration_repair_data?.alteration_detail ||
-                        order.alteration_repair_data?.repair_detail
-                      : '');
+                  const itemAlter = getItemAlterationSummary(order, it);
+                  const alterText = itemAlter.combinedInstruction;
+                  const cardItemPhotos =
+                    itemAlter.itemPhotos.length > 0
+                      ? itemAlter.itemPhotos
+                      : idx === 0
+                        ? getOrderAlterationPhotos(order)
+                        : [];
 
                   return (
                     <div key={it.id || idx} className="py-2 first:pt-0 last:pb-0 space-y-1">
@@ -1742,10 +1790,47 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                         ) : null}
                       </div>
 
-                      {(isRealAlterItem(it) || alterText) && (
-                        <div className="flex items-center gap-1 text-[10.5px] font-medium text-rose-600 dark:text-rose-400">
-                          <Scissors className="w-3 h-3 shrink-0" />
-                          <span className="truncate">{alterText || 'Perlu Alterasi'}</span>
+                      {(itemAlter.isAlter || alterText) && (
+                        <div className="mt-1 p-2 rounded-lg bg-rose-50/75 dark:bg-rose-950/35 border border-rose-200/70 dark:border-rose-800/50 space-y-1.5">
+                          <div className="flex items-start gap-1.5 text-[11px] font-medium text-rose-700 dark:text-rose-300 leading-snug">
+                            <Scissors className="w-3 h-3 shrink-0 mt-0.5" />
+                            <span className="whitespace-pre-wrap line-clamp-3 break-words">
+                              {alterText || 'Perlu Alterasi / Repair'}
+                            </span>
+                          </div>
+                          {cardItemPhotos.length > 0 && (
+                            <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-rose-200/60 dark:border-rose-900/50">
+                              {cardItemPhotos.slice(0, 4).map((fUrl, fIdx) => (
+                                <button
+                                  key={`${fUrl}-${fIdx}`}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const allPhotos = getOrderAlterationPhotos(order);
+                                    if (onPreviewPhoto) onPreviewPhoto(fUrl, allPhotos.length > 0 ? allPhotos : cardItemPhotos);
+                                    else onOpenDetail(order);
+                                  }}
+                                  className="relative w-10 h-10 rounded-md overflow-hidden border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 cursor-pointer shrink-0"
+                                  title="Buka foto lampiran"
+                                >
+                                  <img src={fUrl} alt={`Foto ${fIdx + 1}`} className="w-full h-full object-cover" />
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const allPhotos = getOrderAlterationPhotos(order);
+                                  if (onPreviewPhoto) onPreviewPhoto(cardItemPhotos[0], allPhotos.length > 0 ? allPhotos : cardItemPhotos);
+                                  else onOpenDetail(order);
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                              >
+                                <Camera className="w-3 h-3" />
+                                <span>{cardItemPhotos.length} Foto</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

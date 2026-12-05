@@ -18,7 +18,15 @@ import {
   invalidatePickingListCache,
   StockRealtimeItem,
 } from './supabase';
-import { hasValidArData, orderNeedsResi, isKirimKeStoreOrder } from '../utils/alterationUtils';
+import {
+  hasValidArData,
+  orderNeedsResi,
+  isKirimKeStoreOrder,
+  isRealAlterItem,
+  isStandaloneArOrder,
+  getItemAlterationSummary,
+  normalizePhotoUrlList,
+} from '../utils/alterationUtils';
 import { globalRealtimeStore } from './store';
 import { lookupProductBySku } from '../utils/productLookup';
 import { getStoreCode } from '../utils/transactionGenerator';
@@ -1277,6 +1285,12 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
     }
   }
 
+  const isStandaloneAr = isStandaloneArOrder({
+    no_pesanan: item.no_pesanan,
+    order_type,
+    alteration_repair_data,
+  });
+
   let parsedItems: ManualShipmentItem[] = (Array.isArray(rawItems) ? rawItems : []).map((it: any) => {
     const rawSj = String(it?.no_sj_dealpos || '').trim();
     const isDuplicateStoreTx = rawSj && storeTxList.includes(rawSj.toLowerCase()) && !it?.sj_updated_by;
@@ -1302,10 +1316,46 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
     const resolvedNamaProduk = (master && master.found) ? master.nama_produk : (it?.nama_produk || it?.sku || '-');
     const resolvedSize = (master && master.found && master.size && master.size !== '-') ? master.size : (it?.size || '-');
 
-    const cleanedItem = { ...it, nama_produk: resolvedNamaProduk, size: resolvedSize };
+    const cleanedItem: any = { ...it, nama_produk: resolvedNamaProduk, size: resolvedSize };
     if (wasAutoMarkedBefore && !isOrderShippedOrDone && !isOrderWarehouseReceived) {
       delete cleanedItem.received_at_warehouse;
       delete cleanedItem.received_by;
+    }
+
+    // Hydrate flag & metadata alterasi/repair secara aman saat dibaca agar tiket AR-* historis & MS* alter
+    // konsisten tampil di Detail, Edit, Picking List A4, Checklist Admin, dan SPK Penjahit (0 egress ekstra)
+    const explicitlyNoAlter =
+      it?.needs_alteration === false ||
+      it?.needs_alteration === 'false' ||
+      it?.needs_alteration === 0;
+    const effectiveIsAlter = !explicitlyNoAlter && (isStandaloneAr || isRealAlterItem(it));
+    if (effectiveIsAlter) {
+      cleanedItem.needs_alteration = true;
+      if (!cleanedItem.id_form_alter && alteration_repair_data?.id_form_alter) {
+        cleanedItem.id_form_alter = alteration_repair_data.id_form_alter;
+      }
+      if (!cleanedItem.layanan_type && alteration_repair_data?.layanan_type) {
+        cleanedItem.layanan_type = alteration_repair_data.layanan_type;
+      }
+      if (isStandaloneAr && rawItems.length <= 1) {
+        if (!cleanedItem.alteration_detail && (alteration_repair_data?.alteration_detail || item.alteration_detail)) {
+          cleanedItem.alteration_detail = alteration_repair_data?.alteration_detail || item.alteration_detail;
+        }
+        if (!cleanedItem.repair_detail && (alteration_repair_data?.repair_detail || item.repair_detail)) {
+          cleanedItem.repair_detail = alteration_repair_data?.repair_detail || item.repair_detail;
+        }
+        if (!cleanedItem.kondisi && (alteration_repair_data?.kondisi || item.kondisi)) {
+          cleanedItem.kondisi = alteration_repair_data?.kondisi || item.kondisi;
+        }
+        const mergedItemPhotos = normalizePhotoUrlList(
+          cleanedItem.foto_urls,
+          alteration_repair_data?.foto_urls,
+          item.foto_urls
+        );
+        if (mergedItemPhotos.length > 0) {
+          cleanedItem.foto_urls = mergedItemPhotos;
+        }
+      }
     }
 
     return {
@@ -2541,7 +2591,7 @@ export async function syncAutoPickingTaskForManualOrder(
       order.order_type === 'alteration_repair' ||
       cleanNoSj.startsWith('AR-') ||
       cleanNoSj.startsWith('ALT-');
-    const hasAlterItem = marketplaceItems.some((it) => Boolean(it.needs_alteration));
+    const hasAlterItem = marketplaceItems.some((it) => isRealAlterItem(it));
     const storeCode = getStoreCode(order.nama_pengirim || '');
     const rawDest = String(order.nama_tujuan || order.nama_pengirim || 'Customer').trim();
     const cleanDest = rawDest.replace(/^Store\s*\((.+)\)$/i, '$1').trim() || 'Customer';
@@ -2637,6 +2687,14 @@ export interface ManualPlannedPickingAggregateItem {
   qty_req: number;
   orderSeqNos: number[];
   orderNos: string[];
+  alterNotes?: Array<{
+    seqNo: number;
+    orderNo: string;
+    idFormAlter?: string;
+    layananLabel: string;
+    instruction: string;
+    qty: number;
+  }>;
 }
 
 export interface ManualPlannedCourierBlock {
@@ -2854,11 +2912,26 @@ export function buildManualPlannedCourierBlocks(
         const officialName = master && master.found ? master.nama_produk : String(it.nama_produk || cleanSku);
         const officialSize = master && master.found && master.size ? master.size : String(it.size || '-');
 
+        const alterSummary = getItemAlterationSummary(entry.order, it);
+        const alterEntry = alterSummary.isAlter
+          ? {
+              seqNo: entry.seqNo,
+              orderNo,
+              idFormAlter: alterSummary.idFormAlter || undefined,
+              layananLabel: alterSummary.layananLabel,
+              instruction: alterSummary.combinedInstruction || 'Wajib Alterasi/Repair (cek SPK)',
+              qty,
+            }
+          : null;
+
         const existing = itemMap.get(cleanSku);
         if (existing) {
           existing.qty_req += qty;
           if (!existing.orderSeqNos.includes(entry.seqNo)) existing.orderSeqNos.push(entry.seqNo);
           if (!existing.orderNos.includes(orderNo)) existing.orderNos.push(orderNo);
+          if (alterEntry) {
+            existing.alterNotes = [...(existing.alterNotes || []), alterEntry];
+          }
         } else {
           itemMap.set(cleanSku, {
             sku: cleanSku,
@@ -2867,6 +2940,7 @@ export function buildManualPlannedCourierBlocks(
             qty_req: qty,
             orderSeqNos: [entry.seqNo],
             orderNos: [orderNo],
+            ...(alterEntry ? { alterNotes: [alterEntry] } : {}),
           });
         }
       }
@@ -3168,6 +3242,12 @@ export function generateManualPickingWaMessage(
     for (const it of list) {
       const seqLabel = it.orderSeqNos.map((n) => `#${n}`).join(', ');
       lines.push(`• *${it.sku}* — ${it.nama_produk} (${it.size}) × *${it.qty_req} pcs* [${seqLabel}]`);
+      if (it.alterNotes && it.alterNotes.length > 0) {
+        for (const alt of it.alterNotes) {
+          const idTag = alt.idFormAlter ? ` [${alt.idFormAlter}]` : '';
+          lines.push(`  ✂️ *WAJIB ${alt.layananLabel.toUpperCase()} (#${alt.seqNo}${idTag} · ${alt.qty} pcs → Meja Penjahit):* ${alt.instruction}`);
+        }
+      }
       if (it.whQty < it.qty_req && it.storeStocks.length > 0) {
         const stTxt = it.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ');
         lines.push(`  _⚠️ Stok gudang ${it.whQty} pcs · Store: ${stTxt}_`);

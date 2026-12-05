@@ -95,6 +95,7 @@ import {
   getPickingPriority,
   getAreaFromLokasi,
   resolvePrimarySingleLocation,
+  isNoRackLocationToken,
   getSupabaseClient,
   extractPickingItemFromRow,
   parsePickerNamesList,
@@ -140,6 +141,7 @@ import {
   vibrateDevice,
 } from '../services/audio';
 import { sortAlphabeticalAndSize, fuzzySearchMultiple, fuzzySearch, partialSearchMatch, extractSizeFromSku, formatProductNameWithSize , cleanProductName } from '../utils/sortUtils';
+import { reconcilePendingPickingWithWaLogs } from '../services/pickingSync';
 import { lookupProductBySku } from '../utils/productLookup';
 import { formatOperatorWithPersonName, getUserPersonName } from '../utils/userResolver';
 import { generateRefillPickingGroupMessage, sendFonnteMessage, getFonnteConfig, getWhatsAppWebUrl } from '../services/whatsapp';
@@ -1305,16 +1307,32 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
     }
   }, [activeSJ, isRekapModalOpen, overPickAlertModal, inputMode]);
 
-  const loadPickingList = async () => {
+  const loadPickingList = async (forceWaReconcile: boolean = false) => {
     setLoading(true);
     try {
       if (typeof navigator !== 'undefined' && navigator.onLine && getPendingPickingItemSyncCount() > 0 && syncPendingPickingItemsRef.current) {
         await syncPendingPickingItemsRef.current(false).catch(() => {});
       }
-      const [data] = await Promise.all([
+      let [data] = await Promise.all([
         fetchPickingListFromSupabase(true),
         getPickingPriorBaselinesMap().catch(() => ({})),
       ]);
+
+      // Catch-up otomatis: sinkronkan tugas picking aktif yang sudah discan #OUT [invoice_picking] via WA
+      if (typeof navigator !== 'undefined' && navigator.onLine && Array.isArray(data) && data.length > 0) {
+        const reconciledCount = await reconcilePendingPickingWithWaLogs(data, forceWaReconcile).catch(() => 0);
+        if (reconciledCount > 0) {
+          const refreshed = await fetchPickingListFromSupabase(true).catch(() => null);
+          if (refreshed) {
+            data = refreshed;
+          }
+          onNotify(
+            `✅ ${reconciledCount} tugas picking otomatis tersinkron selesai dari hasil scan WA #OUT`,
+            'success'
+          );
+        }
+      }
+
       setHistoryMeta(getPickingListHistoryMeta());
       setRawItems((prev) => {
         const supabaseData = data || [];
@@ -1541,7 +1559,8 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
     return allLocs;
   };
 
-  // Resolve guaranteed SINGLE valid rack for an item (prevents multi-location comma strings like "C093, R070, R071")
+  // Resolve guaranteed SINGLE valid rack for an item (prevents multi-location comma strings like "C093, R070, R071").
+  // Jika produk tidak memiliki lokasi rak sama sekali, kembalikan 'TANPA LOKASI' agar bisa langsung dipicking tanpa log #OUT.
   const resolveSingleItemLocation = useCallback(
     (item: PickingListItem): string => {
       const cleanPicked = resolvePrimarySingleLocation(item.lokasi_picked || '');
@@ -1554,7 +1573,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
       }
       const fromItemLoc = resolvePrimarySingleLocation(item.lokasi || '');
       if (fromItemLoc) return fromItemLoc;
-      return cleanPicked || '-';
+      return cleanPicked || 'TANPA LOKASI';
     },
     [realtimeSkuStocks, productCatalog]
   );
@@ -3805,11 +3824,11 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
       // Item TERDAFTAR di Surat Jalan
       const targetItem = activeItems[matchIdx];
       const singleFallback = resolveSingleItemLocation(targetItem);
-      const usedLocation = effectiveLocation || singleFallback || 'A001';
+      const usedLocation = effectiveLocation || singleFallback || 'TANPA LOKASI';
       const prevPickedBy = targetItem.last_picked_by || parsePickerNamesList(targetItem.picker_name).slice(-1)[0] || currentUser;
 
       // Auto-set lokasi (SELALU single rak bersih, bukan CSV multi-lokasi!) jika sebelumnya belum scan lokasi
-      if (!effectiveLocation && singleFallback) {
+      if (!effectiveLocation && singleFallback && !isNoRackLocationToken(singleFallback)) {
         setActiveLocation(singleFallback);
       }
 
@@ -4012,14 +4031,26 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
     setScanInput('');
   };
 
-  // Guard helper: Verify operator has activated a rack location (by tapping rack pill or adding + Lokasi) before Ambil Pas / "+"
+  // Helper: Cek apakah item tidak memiliki lokasi rak valid sama sekali (bukan fulfillment Store & tidak ada stok di rak manapun)
+  const isItemWithoutRackLocation = (item: PickingListItem): boolean => {
+    const itemSku = String(item.sku || '').trim().toUpperCase();
+    const itemLocs = getProductLocations(itemSku, item.lokasi);
+    if (itemLocs.length > 0) return false;
+    const fallbackPrimary = resolvePrimarySingleLocation(item.lokasi || '');
+    if (fallbackPrimary && !isNoRackLocationToken(fallbackPrimary)) return false;
+    const pickedPrimary = resolvePrimarySingleLocation(item.lokasi_picked || '');
+    if (pickedPrimary && !isNoRackLocationToken(pickedPrimary)) return false;
+    return true;
+  };
+
+  // Guard helper: Verify operator has activated a rack location (by tapping rack pill or adding + Lokasi) before Ambil Pas / "+".
+  // Khusus item yang TIDAK memiliki lokasi rak, izinkan langsung dipicking tanpa klik/isi lokasi (tercatat Picked saja, tanpa log #OUT).
   const isItemLocationActivated = (item: PickingListItem): boolean => {
+    if (isItemWithoutRackLocation(item)) return true;
     const itemSku = String(item.sku || '').trim().toUpperCase();
     const itemLocs = getProductLocations(itemSku, item.lokasi);
     const cleanPicked = resolvePrimarySingleLocation(item.lokasi_picked || '');
-    const hasExplicitPicked = Boolean(
-      cleanPicked && cleanPicked !== '-' && cleanPicked !== 'A-01' && cleanPicked !== 'KOSONG'
-    );
+    const hasExplicitPicked = Boolean(cleanPicked && !isNoRackLocationToken(cleanPicked));
     const cleanActive = resolvePrimarySingleLocation(activeLocation || '');
     const activeMatchesItem = Boolean(
       cleanActive &&
@@ -6082,10 +6113,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
 
             const pickedManualSingle = resolvePrimarySingleLocation(item.lokasi_picked || '');
             const hasExplicitPickedLoc = Boolean(
-              pickedManualSingle &&
-                pickedManualSingle !== '-' &&
-                pickedManualSingle !== 'A-01' &&
-                pickedManualSingle !== 'KOSONG'
+              pickedManualSingle && !isNoRackLocationToken(pickedManualSingle)
             );
 
             const isCurrentShelf = Boolean(
@@ -6094,16 +6122,17 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                   (hasExplicitPickedLoc && pickedManualSingle.toUpperCase() === activeLocation.toUpperCase()) ||
                   (isStoreFulfill && storeLocLabel.toUpperCase() === activeLocation.toUpperCase()))
             );
-            const isLocationActivated = hasExplicitPickedLoc || isCurrentShelf || itemSplits.length > 0;
-            const hasLocationAlert = locationRequiredAlertIndex === index && !isLocationActivated;
             const hasNoStockLocation =
               !isStoreFulfill &&
               productLocs.length === 0 &&
               fallbackValidTokens.length === 0 &&
-              isRealtimeLoaded &&
-              !hasExplicitPickedLoc &&
-              itemSplits.length === 0;
-            const showOnlyKosongAction = hasNoStockLocation && pickedQty === 0 && !isOver;
+              !hasExplicitPickedLoc;
+            const isPickedWithoutLocation =
+              pickedQty > 0 &&
+              hasNoStockLocation &&
+              (itemSplits.length === 0 || itemSplits.every((sp) => isNoRackLocationToken(sp.lokasi)));
+            const isLocationActivated = hasNoStockLocation || hasExplicitPickedLoc || isCurrentShelf || itemSplits.length > 0;
+            const hasLocationAlert = locationRequiredAlertIndex === index && !isLocationActivated;
 
             let cardBorder = 'border-slate-400 dark:border-slate-600';
             let statusBadge = (
@@ -6723,6 +6752,22 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                     </div>
                   )}
 
+                  {hasNoStockLocation && !isKosong && (
+                    <div
+                      className={`text-xs font-bold px-2.5 py-1.5 rounded-lg border flex flex-wrap items-center gap-1.5 ${
+                        isPickedWithoutLocation
+                          ? 'text-emerald-800 dark:text-emerald-200 bg-emerald-50/80 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800'
+                          : 'text-slate-700 dark:text-slate-200 bg-slate-100/80 dark:bg-slate-800/70 border-slate-300 dark:border-slate-700'
+                      }`}
+                    >
+                      <span>
+                        {isPickedWithoutLocation
+                          ? '✓ Diambil tanpa lokasi rak · Tercatat Picked di Tugas Picking (tidak catat #OUT di log produk)'
+                          : 'Tanpa lokasi rak · Bisa langsung ambil tanpa isi lokasi (hanya tercatat Picked, tanpa log #OUT)'}
+                      </span>
+                    </div>
+                  )}
+
                   {itemSplits.length > 1 ? (
                     <div className="text-xs text-emerald-800 dark:text-emerald-300 font-bold bg-emerald-50/80 dark:bg-emerald-950/35 px-2.5 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 flex flex-wrap items-center gap-1.5">
                       <span>📍 Diambil dari {itemSplits.length} rak:</span>
@@ -6733,12 +6778,10 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                     </div>
                   ) : (
                     item.lokasi &&
-                    item.lokasi !== '-' &&
-                    item.lokasi !== 'A-01' &&
-                    item.lokasi !== 'KOSONG' &&
+                    !isNoRackLocationToken(item.lokasi) &&
                     item.lokasi_picked &&
-                    item.lokasi_picked !== item.lokasi &&
-                    item.lokasi_picked !== 'KOSONG' && (
+                    !isNoRackLocationToken(item.lokasi_picked) &&
+                    item.lokasi_picked !== item.lokasi && (
                       <div className="text-xs text-amber-800 dark:text-amber-300 font-bold bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1.5 rounded-lg border border-amber-200 dark:border-amber-800">
                         ⚠️ Diambil dari rak: <b className="font-mono">{item.lokasi_picked}</b> (Target SJ: <span className="font-mono">{item.lokasi}</span>)
                       </div>
@@ -6747,31 +6790,9 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                 </div>
 
                 {/* BAND 3 — THUMB-FRIENDLY ACTION FOOTER (HP & DESKTOP) */}
-                {showOnlyKosongAction ? (
-                  /* SAAT LOKASI STOK TIDAK TERSEDIA: CUKUP 1 TOMBOL KOSONG SAJA (TETAP SEDIAKAN +LOKASI DI HEADER) */
-                  <div className="px-3 sm:px-4 py-2.5 bg-slate-100/70 dark:bg-slate-900/55 border-t border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleItemKosong(index)}
-                      className={`h-11 w-full sm:w-auto sm:min-w-[200px] px-4 text-sm font-extrabold rounded-xl border transition-all active:scale-95 cursor-pointer flex items-center justify-center gap-2 ${
-                        isKosong
-                          ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-700 shadow-sm'
-                          : 'bg-white dark:bg-slate-800 border-rose-400 dark:border-rose-700 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/50 shadow-2xs'
-                      }`}
-                      title={
-                        isKosong
-                          ? 'Batalkan status Kosong di Rak'
-                          : 'Tandai produk ini Kosong / Tidak Tersedia di Rak Stok'
-                      }
-                    >
-                      <Ban className="w-4 h-4 shrink-0" />
-                      <span>{isKosong ? 'Batal Kosong' : 'Tandai Kosong'}</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="px-3 sm:px-4 py-2.5 bg-slate-100/70 dark:bg-slate-900/55 border-t border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                    {/* Primary Control Row: Counter + Ambil Pas (wajib aktifkan lokasi dulu sebelum klik + / Ambil Pas) */}
-                    <div className="flex items-center gap-2 flex-1 sm:flex-none">
+                <div className="px-3 sm:px-4 py-2.5 bg-slate-100/70 dark:bg-slate-900/55 border-t border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  {/* Primary Control Row: Counter + Ambil Pas (item tanpa lokasi langsung aktif; item ber-rak wajib pilih rak dulu) */}
+                  <div className="flex items-center gap-2 flex-1 sm:flex-none">
                       <div className="h-11 flex items-center gap-1 bg-white dark:bg-[#0f172a] p-1 rounded-xl border border-slate-300 dark:border-slate-600 shadow-2xs shrink-0">
                         <button
                           type="button"
@@ -6914,7 +6935,6 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                       </button>
                     </div>
                   </div>
-                )}
               </div>
             );
           })}
@@ -7302,6 +7322,25 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                   />
                   <span>Otomatis catat mutasi keluar (OUT) di database log_produk</span>
                 </label>
+
+                {(() => {
+                  const noLocPickedCount = activeItems.filter((it) => {
+                    if ((Number(it.qty_picked) || 0) <= 0) return false;
+                    const sp = normalizePickSplits(it.pick_splits);
+                    if (sp.length > 0) {
+                      return sp.every((s) => isNoRackLocationToken(s.lokasi));
+                    }
+                    const pLoc = resolvePrimarySingleLocation(it.lokasi_picked || '');
+                    const iLoc = resolvePrimarySingleLocation(it.lokasi || '');
+                    return (!pLoc || isNoRackLocationToken(pLoc)) && (!iLoc || isNoRackLocationToken(iLoc));
+                  }).length;
+                  if (noLocPickedCount === 0) return null;
+                  return (
+                    <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-200 leading-relaxed">
+                      <b>Info Item Tanpa Lokasi:</b> {noLocPickedCount} SKU tanpa lokasi rak akan tercatat <b>Picked</b> di Tugas Picking dan <b>tidak</b> dibuatkan entri <code>#OUT</code> di log produk.
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Modal Footer */}
@@ -7602,7 +7641,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
           </div>
           <div className="flex gap-2">
             <button
-              onClick={loadPickingList}
+              onClick={() => loadPickingList(true)}
               disabled={loading}
               className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 font-bold text-xs transition-all flex items-center gap-1.5 shadow-xs active:scale-95 cursor-pointer"
               title="Muat Ulang / Sinkronisasi Database"

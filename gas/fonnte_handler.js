@@ -177,11 +177,28 @@ function handleWhatsAppScan(payload) {
     var TYPE_ADJ_OUT = 'ADJ_OUT';
     
     for (var i = 0; i < lines.length; i++) {
-      var line = lines[i].trim();
+      var rawLine = lines[i].trim();
+      if (!rawLine) continue;
+
+      // Bersihkan pembungkus markdown WA (`...`, *...*, _..._, ~...~) agar copas `#OUT WA...` tetap terbaca
+      var line = rawLine.replace(/^[`*_~\[\]]+|[`*_~\[\]]+$/g, '').trim();
       if (!line) continue;
-      
+
       var upper = line.toUpperCase();
-      
+
+      // 0. Deteksi baris mandiri berisi kode invoice picking (misal operator ketik #OUT di baris 1 lalu scan QR WA261204... di baris 2)
+      var standaloneInvMatch = upper.match(/^#?(WA\d{6}[A-Z]{2,4}[A-Z0-9]{3,10})$/);
+      if (standaloneInvMatch) {
+        if (!explicitInvoice) {
+          explicitInvoice = standaloneInvMatch[1];
+        }
+        if (!currentType) {
+          currentType = TYPE_OUT;
+          currentDeskripsi = 'OUT';
+        }
+        continue;
+      }
+
       // 1. Deteksi Header Tag (Harus diawali tag # atau kata perintah di awal baris)
       if (/^#?(SO|STOCK OPNAME|OPNAME)(\s|:|$)/i.test(line)) {
         currentType = TYPE_SO;
@@ -190,26 +207,32 @@ function handleWhatsAppScan(payload) {
         currentDeskripsi = 'Stock Opname WA';
         continue;
       }
-      
+
       if (/^#?(IN|MASUK)(\s|:|$)/i.test(line)) {
         currentType = TYPE_IN;
-        var restIn = line.replace(/^#?(IN|MASUK)[:\s]*/i, '').trim();
-        if (restIn && (restIn.toUpperCase().startsWith('WA') || restIn.length > 5)) {
-           explicitInvoice = restIn.toUpperCase();
+        var restIn = line.replace(/^#?(IN|MASUK)[:\s]*/i, '').replace(/^[`*_~\[\]]+|[`*_~\[\]]+$/g, '').trim();
+        var invMatchIn = restIn.toUpperCase().match(/\bWA[A-Z0-9]{8,22}\b/);
+        if (invMatchIn) {
+          if (!explicitInvoice) explicitInvoice = invMatchIn[0];
+        } else if (restIn && !explicitInvoice && (restIn.toUpperCase().startsWith('WA') || restIn.length > 5)) {
+          explicitInvoice = restIn.split(/\s+/)[0].toUpperCase();
         } else if (restIn && !currentLokasi && !/^[A-Z0-9_]{5,}$/i.test(restIn)) {
-           currentLokasi = restIn;
+          currentLokasi = restIn;
         }
         currentDeskripsi = 'IN';
         continue;
       }
-      
+
       if (/^#?(OUT|KELUAR)(\s|:|$)/i.test(line)) {
         currentType = TYPE_OUT;
-        var restOut = line.replace(/^#?(OUT|KELUAR)[:\s]*/i, '').trim();
-        if (restOut && (restOut.toUpperCase().startsWith('WA') || restOut.length > 5)) {
-           explicitInvoice = restOut.toUpperCase();
+        var restOut = line.replace(/^#?(OUT|KELUAR)[:\s]*/i, '').replace(/^[`*_~\[\]]+|[`*_~\[\]]+$/g, '').trim();
+        var invMatchOut = restOut.toUpperCase().match(/\bWA[A-Z0-9]{8,22}\b/);
+        if (invMatchOut) {
+          if (!explicitInvoice) explicitInvoice = invMatchOut[0];
+        } else if (restOut && !explicitInvoice && (restOut.toUpperCase().startsWith('WA') || restOut.length > 5)) {
+          explicitInvoice = restOut.split(/\s+/)[0].toUpperCase();
         } else if (restOut && !currentLokasi && !/^[A-Z0-9_]{5,}$/i.test(restOut)) {
-           currentLokasi = restOut;
+          currentLokasi = restOut;
         }
         currentDeskripsi = 'OUT';
         continue;
@@ -224,19 +247,19 @@ function handleWhatsAppScan(payload) {
         currentType = TYPE_ADJ_OUT;
         continue;
       }
-      
+
       // 2. Deteksi Lokasi eksplisit (#LOK / #LOKASI / LOKASI / LOK)
       if (/^#?LOK(ASI)?[:\s]/i.test(line)) {
         currentLokasi = line.replace(/^#?LOK[ASI:]*\s*/i, '').trim();
         continue;
       }
-      
+
       // 3. Deteksi Keterangan (#KET / KET)
       if (/^#?KET[:\s]/i.test(line)) {
         currentDeskripsi = line.replace(/^#?KET[:\s]*/i, '').trim();
         continue;
       }
-      
+
       // 4. Deteksi jika baris awal adalah nama lokasi mandiri
       if (!currentLokasi && (upper.match(/^[A-Z][0-9]{2,4}$/) || upper === 'SHOPEE' || upper === 'TIKTOK' || upper.indexOf('BLOK') === 0 || upper === 'STUDIO' || upper === 'PERBAIKAN')) {
         currentLokasi = line;
@@ -245,8 +268,8 @@ function handleWhatsAppScan(payload) {
 
       // 5. Abaikan baris obrolan, header broadcast, footer watermark, emoji, atau teks non-SKU
       if (
-        /^[*_>•\-\[\]#]/.test(line) ||
-        /[📦🔢🚨🚚🛒🏷️📍🙏━]/.test(line) ||
+        /^[*_>•\-\[\]#]/.test(rawLine) ||
+        /[📦🔢🚨🚚🛒🏷️📍🙏━]/.test(rawLine) ||
         /\b(QTY|PCS|ORDER|EXPEDISI|EKSPEDISI|TOTAL|KURIR|REKAP|SURAT JALAN|SENT VIA|BARCODE)\b/i.test(line)
       ) {
         continue;
@@ -459,6 +482,7 @@ function syncWaOutToPickingList(invoice, rawOperator) {
   var locMapBySku = {};
   var pickerBySku = {};
   var fallbackPicker = cleanWaOperatorName(rawOperator);
+  var hasAnyOut = false;
 
   for (var i = 0; i < allLogs.length; i++) {
     var row = allLogs[i];
@@ -473,8 +497,9 @@ function syncWaOutToPickingList(invoice, rawOperator) {
 
     var lok = String(row.lokasi || '').trim().toUpperCase();
     if (t === 'OUT' || t === 'ADJ_OUT') {
+      hasAnyOut = true;
       qtyBySku[sku] += q;
-      if (lok && lok !== '-' && lok !== 'WAREHOUSE') {
+      if (lok && lok !== '-' && lok !== 'WAREHOUSE' && lok !== 'TANPA LOKASI') {
         locMapBySku[sku][lok] = (locMapBySku[sku][lok] || 0) + q;
       }
       if (row.operator) {
@@ -486,6 +511,10 @@ function syncWaOutToPickingList(invoice, rawOperator) {
         locMapBySku[sku][lok] = Math.max(0, locMapBySku[sku][lok] - q);
       }
     }
+  }
+
+  if (!hasAnyOut) {
+    return { matched: true, invoice: invClean, updated: 0, skipped: 'NO_OUT_LOGS' };
   }
 
   var updatedCount = 0;
@@ -513,6 +542,14 @@ function syncWaOutToPickingList(invoice, rawOperator) {
     }
 
     var actualPicker = pickerBySku[pSku] || (pRow.picker_name ? String(pRow.picker_name).trim() : '') || fallbackPicker;
+
+    var alreadySynced =
+      String(pRow.status || '').toUpperCase() === 'SELESAI' &&
+      Number(pRow.qty_picked || 0) === pickedQty &&
+      String(pRow.picker_name || '').trim() === actualPicker &&
+      String(pRow.lokasi || '-').trim() === lokSummary;
+
+    if (alreadySynced) continue;
 
     var patchBody = {
       qty_picked: pickedQty,

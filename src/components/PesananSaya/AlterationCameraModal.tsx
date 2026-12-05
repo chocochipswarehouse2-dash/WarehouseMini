@@ -52,8 +52,8 @@ export const AlterationCameraModal: React.FC<AlterationCameraModalProps> = ({
       const newStream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: mode },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
         },
         audio: false,
       });
@@ -121,7 +121,7 @@ export const AlterationCameraModal: React.FC<AlterationCameraModalProps> = ({
       }
 
       ctx.drawImage(video, 0, 0, width, height);
-      const rawDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+      const rawDataUrl = canvas.toDataURL('image/jpeg', 0.92);
       setCapturedPreview(rawDataUrl);
 
       // Upload langsung ke Google Drive
@@ -143,10 +143,10 @@ export const AlterationCameraModal: React.FC<AlterationCameraModalProps> = ({
         // Konversi dataUrl ke blob lalu kompresi
         const res = await fetch(dataUrlOrFile);
         const blob = await res.blob();
-        const compressed = await compressImage(blob, 1024, 0.7);
+        const compressed = await compressImage(blob, 1920, 0.85);
         compressedDataUrl = compressed.dataUrl;
       } else {
-        const compressed = await compressImage(dataUrlOrFile, 1024, 0.7);
+        const compressed = await compressImage(dataUrlOrFile, 1920, 0.85);
         compressedDataUrl = compressed.dataUrl;
       }
 

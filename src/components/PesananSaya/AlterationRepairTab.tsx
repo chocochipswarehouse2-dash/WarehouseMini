@@ -530,7 +530,7 @@ export const AlterationRepairTab: React.FC<AlterationRepairTabProps> = ({
       const urls: string[] = [];
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        const compressed = await compressImage(file, 1024, 0.7);
+        const compressed = await compressImage(file, 1920, 0.85);
         const cleanName = `Alter_Doc_${(formOutlet || 'Store').replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now()}_${i + 1}.jpg`;
         const res = await uploadImageToGdrive(compressed.dataUrl, cleanName);
 
@@ -558,8 +558,8 @@ export const AlterationRepairTab: React.FC<AlterationRepairTabProps> = ({
       const itemSku = formItems[index]?.sku || `item_${index + 1}`;
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        // 1. Kompresi gambar via HTML5 Canvas (WebP/JPEG, ~40-60KB)
-        const compressed = await compressImage(file, 1024, 0.7);
+        // 1. Kompresi gambar HD via HTML5 Canvas (disimpan ke Google Drive, 0 egress Supabase)
+        const compressed = await compressImage(file, 1920, 0.85);
 
         // 2. Upload langsung ke Google Drive
         const cleanName = `Alter_${(formOutlet || 'Store').replace(/[^a-zA-Z0-9]/g, '_')}_${itemSku.replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now()}_${i + 1}.jpg`;
@@ -748,6 +748,8 @@ export const AlterationRepairTab: React.FC<AlterationRepairTabProps> = ({
         size: it.size || '-',
         qty: Number(it.qty) || 1,
         fulfillment: isWarehouseStock ? 'Warehouse (Stok Gudang)' : asalDisplayName,
+        needs_alteration: true,
+        id_form_alter: finalIdFormAlter || undefined,
         layanan_type: it.layanan_type,
         kondisi: it.kondisi.trim(),
         alteration_detail: it.alteration_detail.trim(),

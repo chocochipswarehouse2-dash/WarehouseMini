@@ -24,12 +24,18 @@ import {
   Truck,
   X,
   BellRing,
+  Wrench,
 } from 'lucide-react';
 import { ManualShipmentItem, ManualShipmentOrder, ProductItem } from '../../types';
 import { OutletItem, getValidPersonPicName, isMarketplaceFulfillmentItem } from '../../services/gasManualShipment';
 import { lookupProductBySku } from '../../utils/productLookup';
 import { isCorruptedColorCodeSize } from '../../utils/sortUtils';
 import { formatOperatorWithPersonName } from '../../utils/userResolver';
+import {
+  getItemAlterationSummary,
+  getOrderAlterationPhotos,
+  hasRealAlterItems,
+} from '../../utils/alterationUtils';
 
 export interface OrderDetailModalProps {
   order: ManualShipmentOrder | null;
@@ -72,7 +78,7 @@ export interface OrderDetailModalProps {
   onPrintLabel: (order: ManualShipmentOrder) => void;
   onPrintSjStruk: (order: ManualShipmentOrder) => void;
   onToggleStoreItemReceived: (order: ManualShipmentOrder, item: ManualShipmentItem, idx: number, received: boolean) => void;
-  onPreviewPhoto: (url: string) => void;
+  onPreviewPhoto: (url: string, photos?: string[]) => void;
 }
 
 export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
@@ -612,60 +618,164 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
                           )}
                         </div>
 
-                        {item.needs_alteration && (
-                          <div className="mt-2 p-2.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/60 text-xs text-rose-900 dark:text-rose-200 space-y-1.5">
-                            <div className="flex items-center justify-between gap-2 font-bold">
-                              <span className="flex items-center gap-1">
-                                <Scissors className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                                <span>
-                                  Form Alter:{' '}
-                                  <span className="font-mono text-indigo-700 dark:text-indigo-300">
-                                    {item.id_form_alter || '-'}
+                        {(() => {
+                          const alterSummary = getItemAlterationSummary(order, item);
+                          if (!alterSummary.isAlter) return null;
+                          const allOrderPhotos = getOrderAlterationPhotos(order);
+                          const displayPhotos =
+                            alterSummary.itemPhotos.length > 0
+                              ? alterSummary.itemPhotos
+                              : (order.items?.length || 0) <= 1
+                                ? allOrderPhotos
+                                : [];
+
+                          return (
+                            <div className="mt-2 p-3 rounded-xl bg-rose-50/75 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800/60 text-xs text-rose-900 dark:text-rose-200 space-y-2">
+                              <div className="flex items-center justify-between gap-2 font-bold flex-wrap">
+                                <span className="flex items-center gap-1.5">
+                                  <Scissors className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                                  <span>
+                                    Form Alter:{' '}
+                                    <span className="font-mono text-indigo-700 dark:text-indigo-300">
+                                      {alterSummary.idFormAlter || '-'}
+                                    </span>
                                   </span>
                                 </span>
-                              </span>
-                              <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-900 text-rose-800 dark:text-rose-200 font-bold">
-                                {item.layanan_type || 'Alteration'}
-                              </span>
-                            </div>
-                            {item.alteration_detail && (
-                              <p className="text-[11.5px] text-slate-700 dark:text-slate-300 leading-relaxed">
-                                {item.alteration_detail}
-                              </p>
-                            )}
-                            {item.foto_urls && item.foto_urls.length > 0 && (
-                              <div className="pt-1.5 border-t border-rose-200/70 dark:border-rose-900/50 space-y-1.5">
-                                <div className="flex items-center gap-1 text-[10.5px] font-semibold text-rose-700 dark:text-rose-300">
-                                  <Camera className="w-3 h-3" />
-                                  <span>Foto Panduan ({item.foto_urls.length})</span>
-                                </div>
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  {item.foto_urls.map((fUrl, fIdx) => (
-                                    <button
-                                      key={fIdx}
-                                      type="button"
-                                      onClick={() => onPreviewPhoto(fUrl)}
-                                      className="group relative rounded-lg overflow-hidden border border-slate-300 dark:border-slate-700 cursor-pointer"
-                                    >
-                                      <img
-                                        src={fUrl}
-                                        alt=""
-                                        className="w-14 h-14 object-cover group-hover:scale-105 transition-transform"
-                                      />
-                                      <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                                        <Eye className="w-4 h-4 text-white" />
-                                      </div>
-                                    </button>
-                                  ))}
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {alterSummary.perkiraanSelesai && (
+                                    <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900/70 text-slate-700 dark:text-slate-200 border border-rose-200/70 dark:border-rose-800/60">
+                                      Target: {alterSummary.perkiraanSelesai}
+                                    </span>
+                                  )}
+                                  <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-900 text-rose-800 dark:text-rose-200 font-bold">
+                                    {alterSummary.layananLabel}
+                                  </span>
                                 </div>
                               </div>
-                            )}
-                          </div>
-                        )}
+
+                              {alterSummary.alterationDetail && (
+                                <div className="p-2 rounded-lg bg-white/85 dark:bg-slate-900/70 border border-rose-200/60 dark:border-rose-900/50">
+                                  <div className="text-[10px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 mb-0.5 flex items-center gap-1">
+                                    <Scissors className="w-3 h-3" />
+                                    <span>Instruksi Alterasi</span>
+                                  </div>
+                                  <p className="text-[12px] font-medium text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
+                                    {alterSummary.alterationDetail}
+                                  </p>
+                                </div>
+                              )}
+
+                              {alterSummary.repairDetail && (
+                                <div className="p-2 rounded-lg bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60">
+                                  <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 mb-0.5 flex items-center gap-1">
+                                    <Wrench className="w-3 h-3" />
+                                    <span>Instruksi Repair</span>
+                                  </div>
+                                  <p className="text-[12px] font-medium text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
+                                    {alterSummary.repairDetail}
+                                  </p>
+                                </div>
+                              )}
+
+                              {!alterSummary.alterationDetail && !alterSummary.repairDetail && (
+                                <p className="text-[11.5px] italic text-rose-700/80 dark:text-rose-300/80">
+                                  Belum ada rincian instruksi tertulis. Harap konfirmasi ke PIC Store.
+                                </p>
+                              )}
+
+                              {alterSummary.kondisi && (
+                                <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                                  <span className="font-semibold">Kondisi Fisik:</span> {alterSummary.kondisi}
+                                </div>
+                              )}
+
+                              {displayPhotos.length > 0 && (
+                                <div className="pt-2 border-t border-rose-200/70 dark:border-rose-900/50 space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold text-rose-700 dark:text-rose-300">
+                                    <span className="inline-flex items-center gap-1">
+                                      <Camera className="w-3 h-3" />
+                                      <span>Lampiran Foto Panduan ({displayPhotos.length})</span>
+                                    </span>
+                                    <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                                      Ketuk foto untuk memperbesar
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    {displayPhotos.map((fUrl, fIdx) => (
+                                      <button
+                                        key={`${fUrl}-${fIdx}`}
+                                        type="button"
+                                        onClick={() => onPreviewPhoto(fUrl, allOrderPhotos.length > 0 ? allOrderPhotos : displayPhotos)}
+                                        className="group relative rounded-lg overflow-hidden border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 cursor-pointer"
+                                        title="Buka foto resolusi penuh"
+                                      >
+                                        <img
+                                          src={fUrl}
+                                          alt={`Lampiran Alterasi ${fIdx + 1}`}
+                                          className="w-16 h-16 object-cover group-hover:scale-105 transition-transform"
+                                        />
+                                        <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                          <Eye className="w-4 h-4 text-white" />
+                                        </div>
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
                   })}
                 </div>
+
+                {/* Order-level extra photos (e.g., general docs uploaded on multi-item AR tickets) */}
+                {(() => {
+                  const allOrderPhotos = getOrderAlterationPhotos(order);
+                  const isSingleItem = (order.items?.length || 0) <= 1;
+                  if (allOrderPhotos.length === 0) return null;
+                  const itemPhotoSet = new Set(
+                    (order.items || []).flatMap((it) => it.foto_urls || [])
+                  );
+                  const extraPhotos = isSingleItem
+                    ? (hasRealAlterItems(order) ? [] : allOrderPhotos)
+                    : allOrderPhotos.filter((u) => !itemPhotoSet.has(u));
+                  if (extraPhotos.length === 0) return null;
+                  return (
+                    <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 bg-rose-50/40 dark:bg-rose-950/20 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>Lampiran Foto Tiket ({extraPhotos.length})</span>
+                        </span>
+                        <span className="text-[10px] font-normal text-slate-500">
+                          Ketuk foto untuk memperbesar
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {extraPhotos.map((fUrl, fIdx) => (
+                          <button
+                            key={`${fUrl}-${fIdx}`}
+                            type="button"
+                            onClick={() => onPreviewPhoto(fUrl, allOrderPhotos)}
+                            className="group relative rounded-lg overflow-hidden border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 cursor-pointer"
+                            title="Buka foto resolusi penuh"
+                          >
+                            <img
+                              src={fUrl}
+                              alt={`Lampiran Tiket ${fIdx + 1}`}
+                              className="w-16 h-16 object-cover group-hover:scale-105 transition-transform"
+                            />
+                            <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                              <Eye className="w-4 h-4 text-white" />
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
               </section>
 
               {/* 2. Jadwal Pengiriman ke Store (If applicable) */}

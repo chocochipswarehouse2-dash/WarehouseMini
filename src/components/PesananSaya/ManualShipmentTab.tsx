@@ -29,7 +29,7 @@ import { SopPresentationModal } from './SopPresentationModal';
 import { StoreHelpModal } from './StoreHelpModal';
 import { SuperadminKnowledgeHubModal } from './SuperadminKnowledgeHubModal';
 import { fetchStoreHelpTickets } from '../../services/storeHelpService';
-import { isRealAlterItem, hasRealAlterItems, getRealAlterItems, hasValidArData, isStandaloneArOrder, orderNeedsResi, isKirimKeStoreOrder, isExternalCourier } from '../../utils/alterationUtils';
+import { isRealAlterItem, hasRealAlterItems, getRealAlterItems, hasValidArData, isStandaloneArOrder, orderNeedsResi, isKirimKeStoreOrder, isExternalCourier, getItemAlterationSummary, getOrderAlterationPhotos, getHighResPhotoUrl } from '../../utils/alterationUtils';
 import {
   fetchOutlets,
   fetchManualShipments,
@@ -423,6 +423,11 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
   // Camera & Photo State untuk Alterasi Store (Disimpan di Google Drive)
   const [cameraModalItem, setCameraModalItem] = useState<{ id: string; nama_produk: string; id_form_alter?: string } | null>(null);
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
+  const [previewPhotoGallery, setPreviewPhotoGallery] = useState<string[]>([]);
+  const handleOpenPhotoPreview = (url: string, photos?: string[]) => {
+    setPreviewPhotoUrl(url);
+    setPreviewPhotoGallery(Array.isArray(photos) && photos.length > 0 ? photos : [url]);
+  };
   const [uploadingItemIds, setUploadingItemIds] = useState<Record<string, boolean>>({});
   const [uploadProgressText, setUploadProgressText] = useState<Record<string, string>>({});
   const [isSendingAlterWa, setIsSendingAlterWa] = useState<boolean>(false);
@@ -523,8 +528,9 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
     if (order.items && order.items.length > 0) {
       itemsList = order.items.map((it, idx) => {
         const sizeStr = it.size && it.size !== 'ALL' && it.size !== '-' ? ` (${it.size})` : '';
-        const alterText = isRealAlterItem(it)
-          ? `\n     ✂️ _Permintaan Alter: ${it.alteration_detail || 'Sesuai catatan'}_`
+        const alterInfo = getItemAlterationSummary(order, it);
+        const alterText = alterInfo.isAlter
+          ? `\n     ✂️ _Permintaan ${alterInfo.layananLabel}: ${alterInfo.combinedInstruction || 'Sesuai catatan'}_`
           : '';
         return `  ${idx + 1}. *${it.nama_produk}*${sizeStr} - ${it.qty || 1} pcs${alterText}`;
       }).join('\n');
@@ -566,9 +572,11 @@ Jika Kakak memiliki pertanyaan atau membutuhkan bantuan seputar pesanan maupun a
       ? order.no_transaksi_pengirim.join(', ')
       : (order.no_transaksi_pengirim || '-');
 
+    const orderPhotos = getOrderAlterationPhotos(order);
     const itemsList = alterItems.map((it, idx) => {
-      const alterId = it.id_form_alter || 'ALT-AUTO';
-      const photos = it.foto_urls || [];
+      const summary = getItemAlterationSummary(order, it);
+      const alterId = summary.idFormAlter || 'ALT-AUTO';
+      const photos = summary.itemPhotos.length > 0 ? summary.itemPhotos : (alterItems.length === 1 ? orderPhotos : summary.allPhotos);
       const photoText = photos.length > 0
         ? `\n     📸 *Foto Panduan (Google Drive):*\n` + photos.map((u, i) => `       ${i + 1}. ${u}`).join('\n')
         : '';
@@ -576,9 +584,9 @@ Jika Kakak memiliki pertanyaan atau membutuhkan bantuan seputar pesanan maupun a
       return `*${idx + 1}. [ID ALTER: ${alterId}]*
    • Produk: *${it.nama_produk}* (SKU: \`${it.sku || '-'}\`, Size: *${it.size || '-'}*)
    • Qty: *${it.qty || 1} pcs* | Fulfilment: *${it.fulfillment || 'Store'}*
-   • Layanan: *${it.layanan_type || 'Alteration'}*
+   • Layanan: *${summary.layananLabel}*
    • ✂️ *Instruksi Penjahit:*
-     _${it.alteration_detail || 'Sesuai instruksi store'}_${photoText}`;
+     _${summary.combinedInstruction || 'Sesuai instruksi store'}_${photoText}`;
     }).join('\n\n');
 
     return `✂️ *SURAT PERINTAH KERJA (SPK) ALTERASI PAKAIAN*
@@ -1455,8 +1463,8 @@ _WMS Warehouse System_`;
         const file = files[i];
         setUploadProgressText((prev) => ({ ...prev, [itemId]: `Mengunggah foto ${i + 1}/${files.length} ke Google Drive...` }));
 
-        // 1. Kompresi gambar via HTML5 Canvas (WebP/JPEG, ~40-60KB)
-        const compressed = await compressImage(file, 1024, 0.7);
+        // 1. Kompresi gambar HD via HTML5 Canvas (Google Drive, 0 egress Supabase)
+        const compressed = await compressImage(file, 1920, 0.85);
 
         // 2. Upload langsung ke Google Drive
         const cleanName = `Alter_Store_${itemId.replace(/[^a-zA-Z0-9]/g, '_')}_${Date.now()}_${i + 1}.jpg`;
@@ -4082,7 +4090,7 @@ _WMS Warehouse System_`;
         onToggleStoreItemReceived={(o, it, idx, received) =>
           handleMarkStoreItemReceived(o, it, idx, received)
         }
-        onPreviewPhoto={(url) => setPreviewPhotoUrl(url)}
+        onPreviewPhoto={handleOpenPhotoPreview}
       />
     );
   };
@@ -4346,7 +4354,19 @@ _WMS Warehouse System_`;
     setAlamatTujuan(order.alamat_tujuan || '');
     setNotesPaket(order.notes_paket || '');
     setTransCustomer(order.no_pesanan || order.no_transaksi_customer || '');
-    setItems(order.items || []);
+    const hydratedEditItems = (order.items || []).map((it) => {
+      const summary = getItemAlterationSummary(order, it);
+      if (!summary.isAlter) return it;
+      return {
+        ...it,
+        needs_alteration: true,
+        id_form_alter: it.id_form_alter || summary.idFormAlter || undefined,
+        alteration_detail: it.alteration_detail || summary.alterationDetail || undefined,
+        repair_detail: it.repair_detail || summary.repairDetail || undefined,
+        foto_urls: summary.allPhotos.length > 0 ? summary.allPhotos : it.foto_urls,
+      };
+    });
+    setItems(hydratedEditItems);
     
     setActiveTab('form');
   };
@@ -6205,6 +6225,7 @@ _WMS Warehouse System_`;
               });
             }}
             onRestoreSoldItem={(o, it) => handleRestoreSoldItem(o, it)}
+            onPreviewPhoto={handleOpenPhotoPreview}
           />
         </div>
       </div>
@@ -7050,8 +7071,9 @@ _WMS Warehouse System_`;
 
                       <div className="space-y-1 overflow-hidden">
                         {alterItems.slice(0, 3).map((item, itIdx) => {
-                          const alterId = item.id_form_alter || (isAr ? order.no_pesanan : 'ALT-AUTO');
-                          const instruction = item.alteration_detail || (isAr ? (arData?.alteration_detail || order.alteration_detail) : '-') || '-';
+                          const summary = getItemAlterationSummary(order, item);
+                          const alterId = summary.idFormAlter || (isAr ? order.no_pesanan : 'ALT-AUTO');
+                          const instruction = summary.combinedInstruction || '-';
 
                           return (
                             <div key={itIdx} className="border border-black p-1 rounded-xs bg-white text-[8.5px]">
@@ -7067,8 +7089,9 @@ _WMS Warehouse System_`;
                                 <span>SKU: <b>{item.sku || '-'}</b></span>
                                 <span>Size: <b>{item.size || '-'}</b></span>
                                 <span>Qty: <b>{item.qty || 1} Pcs</b></span>
+                                <span className="uppercase font-bold text-black">[{summary.layananLabel}]</span>
                               </div>
-                              <div className="mt-0.5 p-1 bg-gray-50 border border-black font-black text-[8.5px] leading-tight text-black">
+                              <div className="mt-0.5 p-1 bg-gray-50 border border-black font-black text-[8.5px] leading-tight text-black whitespace-pre-wrap">
                                 👉 {instruction}
                               </div>
                             </div>
@@ -7223,8 +7246,15 @@ _WMS Warehouse System_`;
                           </tr>
                         ) : (
                           alterItems.map((item, itIdx) => {
-                            const alterId = item.id_form_alter || (isAr ? order.no_pesanan : 'ALT-AUTO');
-                            const instruction = item.alteration_detail || (isAr ? (arData?.alteration_detail || order.alteration_detail) : '-') || '-';
+                            const summary = getItemAlterationSummary(order, item);
+                            const alterId = summary.idFormAlter || (isAr ? order.no_pesanan : 'ALT-AUTO');
+                            const instruction = summary.combinedInstruction || '-';
+                            const itemPhotos =
+                              summary.itemPhotos.length > 0
+                                ? summary.itemPhotos
+                                : alterItems.length === 1
+                                ? getOrderAlterationPhotos(order)
+                                : summary.allPhotos;
 
                             return (
                               <tr key={itIdx} className="bg-white">
@@ -7234,6 +7264,9 @@ _WMS Warehouse System_`;
                                 <td className="p-2.5 font-mono font-black text-rose-700 align-top">
                                   <div className="bg-rose-50 px-2 py-1 rounded border border-rose-200 inline-block text-[11px]">
                                     {alterId}
+                                  </div>
+                                  <div className="text-[9px] font-sans font-bold uppercase text-slate-600 mt-1">
+                                    {summary.layananLabel}
                                   </div>
                                 </td>
                                 <td className="p-2.5 align-top">
@@ -7249,21 +7282,21 @@ _WMS Warehouse System_`;
                                   {item.qty || 1}
                                 </td>
                                 <td className="p-2.5 align-top">
-                                  <div className="p-2 rounded-lg bg-amber-50/90 border border-amber-300 text-amber-950 font-bold text-xs leading-relaxed">
+                                  <div className="p-2 rounded-lg bg-amber-50/90 border border-amber-300 text-amber-950 font-bold text-xs leading-relaxed whitespace-pre-wrap">
                                     ✂️ {instruction}
                                   </div>
-                                  {item.foto_urls && item.foto_urls.length > 0 && (
+                                  {itemPhotos.length > 0 && (
                                     <div className="mt-2 pt-2 border-t border-slate-200">
                                       <div className="text-[10px] font-bold text-slate-600 mb-1">
-                                        Foto Panduan Store ({item.foto_urls.length} Foto):
+                                        Foto Panduan Store ({itemPhotos.length} Foto):
                                       </div>
                                       <div className="flex items-center gap-2 flex-wrap">
-                                        {item.foto_urls.map((fUrl, fIdx) => (
+                                        {itemPhotos.map((fUrl, fIdx) => (
                                           <img
                                             key={fIdx}
-                                            src={fUrl}
+                                            src={getHighResPhotoUrl(fUrl)}
                                             alt="Panduan Alterasi"
-                                            className="w-16 h-16 object-cover rounded border border-slate-300 shadow-2xs"
+                                            className="w-20 h-20 object-cover rounded border border-slate-300 shadow-2xs"
                                           />
                                         ))}
                                       </div>
@@ -7453,11 +7486,15 @@ _WMS Warehouse System_`;
                                       <div className="font-semibold text-[8.5px] leading-snug">
                                         {cleanName} {cleanSize && cleanSize !== '-' ? `(${cleanSize})` : ''}
                                       </div>
-                                      {isRealAlterItem(item) && (
-                                        <div className="text-[8px] font-bold text-rose-800 mt-0.5">
-                                          ✂️ Alter [{item.id_form_alter || 'ALT'}]: {item.alteration_detail || '-'}
-                                        </div>
-                                      )}
+                                      {(() => {
+                                        const summary = getItemAlterationSummary(order, item);
+                                        if (!summary.isAlter) return null;
+                                        return (
+                                          <div className="text-[8px] font-bold text-rose-900 bg-rose-50 border border-rose-300 rounded px-1 py-0.5 mt-0.5 leading-snug whitespace-pre-wrap">
+                                            ✂️ {summary.layananLabel} [{summary.idFormAlter || 'ALT'}]: {summary.combinedInstruction || 'Sesuai form alter'}
+                                          </div>
+                                        );
+                                      })()}
                                       {isSold && <div className="text-[8px] font-black text-red-700">[SOLD OUT]</div>}
                                     </td>
                                     <td className="border border-black p-1 text-center align-top font-mono font-black text-[10px]">
@@ -7634,6 +7671,19 @@ _WMS Warehouse System_`;
                               <div className="font-bold text-[9.5px] leading-snug">{it.nama_produk}</div>
                               {it.size && it.size !== '-' && (
                                 <div className="text-[8.5px] text-gray-700 font-mono">Size: <b>{it.size}</b></div>
+                              )}
+                              {it.alterNotes && it.alterNotes.length > 0 && (
+                                <div className="mt-1 space-y-0.5">
+                                  {it.alterNotes.map((an, anIdx) => (
+                                    <div
+                                      key={anIdx}
+                                      className="text-[8px] font-bold text-rose-900 bg-rose-50 border border-rose-400 rounded px-1.5 py-0.5 leading-snug whitespace-pre-wrap"
+                                    >
+                                      ✂️ WAJIB {an.layananLabel.toUpperCase()} (#{an.seqNo} · {an.qty} pcs → Meja Penjahit)
+                                      {an.idFormAlter ? ` [${an.idFormAlter}]` : ''}: {an.instruction}
+                                    </div>
+                                  ))}
+                                </div>
                               )}
                             </td>
                             <td className="border border-black p-1.5 text-center font-mono font-black text-xs">
@@ -7866,9 +7916,22 @@ _WMS Warehouse System_`;
                                   }
                                   return null;
                                 })()}
-                                {(item.needs_alteration || !!item.id_form_alter) && (
-                                  <div className="text-rose-600 font-bold text-[8px] mt-0.5">Wajib Alterasi!</div>
-                                )}
+                                {(() => {
+                                  const summary = getItemAlterationSummary(order, item);
+                                  if (!summary.isAlter) return null;
+                                  return (
+                                    <div className="mt-1 p-1 rounded border border-rose-500 bg-rose-50 text-rose-950 text-[8px] leading-snug">
+                                      <div className="font-black uppercase">
+                                        ✂️ WAJIB {summary.layananLabel} {summary.idFormAlter ? `[${summary.idFormAlter}]` : ''} → MEJA PENJAHIT
+                                      </div>
+                                      {summary.combinedInstruction && (
+                                        <div className="font-semibold text-black mt-0.5 whitespace-pre-wrap">
+                                          {summary.combinedInstruction}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                               </td>
 
                               {/* Qty */}
@@ -7883,7 +7946,19 @@ _WMS Warehouse System_`;
 
                               {/* Catatan / Keterangan */}
                               <td className="border border-black p-1 text-[8px] align-middle">
-                                {itemIdx === 0 && order.notes_paket ? order.notes_paket : ''}
+                                {(() => {
+                                  const summary = getItemAlterationSummary(order, item);
+                                  const parts: string[] = [];
+                                  if (itemIdx === 0 && order.notes_paket) parts.push(order.notes_paket);
+                                  if (summary.isAlter && summary.combinedInstruction) {
+                                    parts.push(`[${summary.layananLabel}] ${summary.combinedInstruction}`);
+                                  }
+                                  return parts.length > 0 ? (
+                                    <div className="whitespace-pre-wrap leading-snug">{parts.join('\n')}</div>
+                                  ) : (
+                                    ''
+                                  );
+                                })()}
                               </td>
                             </tr>
                           ));
@@ -7991,8 +8066,12 @@ _WMS Warehouse System_`;
       {/* Modal Lightbox Foto Full Resolution */}
       <PhotoLightboxModal
         photoUrl={previewPhotoUrl}
-        onClose={() => setPreviewPhotoUrl(null)}
-        title="Dokumentasi Foto Fisik Alterasi Store"
+        photos={previewPhotoGallery}
+        onClose={() => {
+          setPreviewPhotoUrl(null);
+          setPreviewPhotoGallery([]);
+        }}
+        title="Dokumentasi Foto Fisik Alterasi & Repair"
       />
 
       {/* Modal Pembatalan Pesanan (Simpan Histori & Alasan) */}
