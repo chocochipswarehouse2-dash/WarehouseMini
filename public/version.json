@@ -1,9 +1,9 @@
 {
-  "version": "v2.66.0",
-  "versionCode": 860,
+  "version": "v2.66.1",
+  "versionCode": 861,
   "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v860-1002",
-  "releaseTitle": "WMS v2.66.0 — Scan Foto Dokumen Lampiran Penerimaan Barang (1 Foto = 1 Data)",
+  "buildHash": "wms-261206-v861-1046",
+  "releaseTitle": "WMS v2.66.1 — Perbaikan Kamera HP Scan Foto Dokumen (Anti-Restart PWA)",
   "releaseNotes": [
     "Fitur baru Scan Foto Dokumen di Penerimaan Barang Store: foto langsung via Kamera HP / Kamera Beruntun / upload banyak foto dari Galeri, data form kertas & tulisan tangan otomatis terbaca, operator tinggal cocokkan lalu simpan massal (1 foto = 1 data Supabase + upload foto Google Drive)."
   ],

@@ -80,7 +80,19 @@ interface MutasiStoreTabProps {
 }
 
 export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowToast }) => {
-  const [subTab, setSubTab] = useState<'form' | 'scan' | 'riwayat'>('form');
+  const [subTab, setSubTab] = useState<'form' | 'scan' | 'riwayat'>(() => {
+    try {
+      const saved = sessionStorage.getItem('wms_mutasi_store_subtab_v1');
+      if (saved === 'form' || saved === 'scan' || saved === 'riwayat') return saved;
+    } catch {}
+    return 'form';
+  });
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('wms_mutasi_store_subtab_v1', subTab);
+    } catch {}
+  }, [subTab]);
 
   // Master Store Data
   const [stores, setStores] = useState<{ id?: string; nama: string; kode?: string; fulfillment?: string }[]>([]);

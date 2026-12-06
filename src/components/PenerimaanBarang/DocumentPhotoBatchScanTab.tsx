@@ -19,6 +19,9 @@ import {
   X,
   Check,
   Aperture,
+  Zap,
+  ZapOff,
+  SwitchCamera,
 } from 'lucide-react';
 import {
   PenerimaanMutasiStoreItem,
@@ -31,6 +34,7 @@ import {
 } from '../../services/penerimaanBarang';
 import { uploadImageToGdrive } from '../../services/gdriveUpload';
 import { savePengirimanStoreBatch } from '../../services/pengirimanStore';
+import { getLocalDbMeta, setLocalDbMeta } from '../../services/localDb';
 import {
   StoreOptionLite,
   PreparedScanPhoto,
@@ -77,8 +81,45 @@ interface DocumentPhotoBatchScanTabProps {
   onBatchSaved: (savedCount: number) => void;
 }
 
+interface VideoDeviceOption {
+  deviceId: string;
+  label: string;
+}
+
 const PARSE_CONCURRENCY = 3;
 const UPLOAD_CONCURRENCY = 3;
+const DOC_SCAN_DRAFT_IDB_KEY = 'wms_doc_scan_draft_v1';
+
+/**
+ * Prioritaskan kamera belakang utama ("camera 0, facing back") agar foto dokumen tajam,
+ * menghindari lensa ultra-wide / macro / kamera depan sebagai default di HP Android/iOS.
+ */
+function getRearCameraPriorityScore(device: VideoDeviceOption, index: number): number {
+  const label = (device.label || '').toLowerCase();
+  const isFront = /\b(front|depan|user|selfie|truedepth)\b/i.test(label);
+  const isBack = /\b(back|rear|belakang|environment)\b/i.test(label);
+  const isCamera0 = /\bcamera\s*(?:2\s+)?0\b/i.test(label);
+  const isAux = /\b(ultra[\s-]?wide|wide[\s-]?angle\s*0\.5|macro|telephoto|tele|depth|tof|mono|infrared|ir)\b/i.test(label);
+  const numMatch = label.match(/\bcamera\s*(?:2\s+)?(\d+)\b/i);
+  const camNum = numMatch ? parseInt(numMatch[1], 10) : 99;
+
+  if (isCamera0 && !isFront) return isBack ? 0 : 1;
+  if (isBack && !isFront) return (isAux ? 100 : 10) + Math.min(camNum, 80);
+  if (!isFront) return 200 + index;
+  return 300 + Math.min(camNum, 80) + index * 0.01;
+}
+
+function sortVideoDevicesByRearPriority(devices: MediaDeviceInfo[]): VideoDeviceOption[] {
+  return devices
+    .filter((d) => d.kind === 'videoinput' && Boolean(d.deviceId))
+    .map((d, idx) => ({
+      deviceId: d.deviceId,
+      label: d.label || `Kamera ${idx + 1}`,
+      _score: getRearCameraPriorityScore({ deviceId: d.deviceId, label: d.label }, idx),
+    }))
+    .sort((a, b) => a._score - b._score)
+    .map(({ deviceId, label }) => ({ deviceId, label }));
+}
 
 function getDefaultUpTujuanForCategory(
   kategori: string,
@@ -154,19 +195,27 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
   );
   const [useWatermark, setUseWatermark] = useState<boolean>(true);
   const [cards, setCards] = useState<ScanDocCard[]>([]);
+  const [draftHydrated, setDraftHydrated] = useState<boolean>(false);
   const [isDraggingOver, setIsDraggingOver] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitProgressText, setSubmitProgressText] = useState<string>('');
 
-  // Kamera Beruntun (Live Rear Camera) Modal State
-  const [isBurstCameraOpen, setIsBurstCameraOpen] = useState<boolean>(false);
-  const [burstCameraError, setBurstCameraError] = useState<string>('');
-  const [burstCapturedCount, setBurstCapturedCount] = useState<number>(0);
-  const [burstFlashEffect, setBurstFlashEffect] = useState<boolean>(false);
+  // In-App Live Camera Modal State (aman 100% di Android/iOS PWA — tidak memicu OS kill/restart!)
+  const [isLiveCameraOpen, setIsLiveCameraOpen] = useState<boolean>(false);
+  const [cameraShotMode, setCameraShotMode] = useState<'multi' | 'single'>('multi');
+  const [isCameraReady, setIsCameraReady] = useState<boolean>(false);
+  const [isCapturingShot, setIsCapturingShot] = useState<boolean>(false);
+  const [cameraError, setCameraError] = useState<string>('');
+  const [sessionCapturedCount, setSessionCapturedCount] = useState<number>(0);
+  const [lastCapturedThumb, setLastCapturedThumb] = useState<string>('');
+  const [captureFlashEffect, setCaptureFlashEffect] = useState<boolean>(false);
+  const [availableCameras, setAvailableCameras] = useState<VideoDeviceOption[]>([]);
+  const [activeCameraId, setActiveCameraId] = useState<string>('');
+  const [torchSupported, setTorchSupported] = useState<boolean>(false);
+  const [isTorchOn, setIsTorchOn] = useState<boolean>(false);
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-
-  const cameraFileInputRef = useRef<HTMLInputElement | null>(null);
   const galleryFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Refs untuk nilai terbaru agar worker paralel tidak stale
@@ -179,59 +228,277 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
     kategoriListRef.current = kategoriList;
   }, [kategoriList]);
 
+  // Pulihkan antrean foto yang belum disubmit dari IndexedDB (anti hilang jika tab sempat reload)
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const saved = await getLocalDbMeta<{ updatedAt: number; cards: ScanDocCard[] }>(
+          DOC_SCAN_DRAFT_IDB_KEY
+        );
+        if (!active) return;
+        if (saved && Array.isArray(saved.cards) && saved.cards.length > 0) {
+          // Hanya pulihkan draft dalam 24 jam terakhir
+          const ageMs = Date.now() - (Number(saved.updatedAt) || 0);
+          if (ageMs < 24 * 60 * 60 * 1000) {
+            const normalized = saved.cards
+              .filter((c) => Boolean(c?.id && c?.preparedPhoto?.dataUrl))
+              .map((c) => ({
+                ...c,
+                status:
+                  c.status === 'reading' || c.status === 'uploading'
+                    ? ('needs_check' as CardScanStatus)
+                    : c.status,
+              }));
+            if (normalized.length > 0) {
+              setCards(normalized);
+            }
+          } else {
+            await setLocalDbMeta(DOC_SCAN_DRAFT_IDB_KEY, null);
+          }
+        }
+      } catch {
+        // IndexedDB opsional
+      } finally {
+        if (active) setDraftHydrated(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Auto-simpan draft antrean ke IndexedDB (debounced 500ms, 0 byte egress, bukan localStorage)
+  useEffect(() => {
+    if (!draftHydrated) return;
+    const timer = window.setTimeout(() => {
+      const payload =
+        cards.length > 0
+          ? { updatedAt: Date.now(), cards: cards.slice(0, 20) }
+          : null;
+      void setLocalDbMeta(DOC_SCAN_DRAFT_IDB_KEY, payload).catch(() => {});
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [cards, draftHydrated]);
+
   // Stop live camera cleanly on unmount or modal close
-  const stopBurstCamera = useCallback(() => {
+  const stopLiveCamera = useCallback(() => {
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {}
+      });
       streamRef.current = null;
     }
     if (videoRef.current) {
+      try {
+        videoRef.current.pause();
+      } catch {}
       videoRef.current.srcObject = null;
     }
+    setIsCameraReady(false);
+    setTorchSupported(false);
+    setIsTorchOn(false);
   }, []);
 
-  useEffect(() => {
-    if (!isBurstCameraOpen) {
-      stopBurstCamera();
-      return;
-    }
+  // Helper mulai stream kamera dengan fallback progresif & prioritas Camera 0 (rear main)
+  const startLiveCameraStream = useCallback(
+    async (requestedDeviceId?: string) => {
+      stopLiveCamera();
+      setCameraError('');
+      setIsCameraReady(false);
 
-    let cancelled = false;
-    setBurstCameraError('');
-    setBurstCapturedCount(0);
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        setCameraError(
+          'Browser tidak mendukung kamera langsung. Silakan gunakan tombol "Pilih dari Galeri".'
+        );
+        return;
+      }
 
-    (async () => {
-      try {
-        const mediaStream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-          },
+      const tryGetStream = async (videoConstraint: MediaTrackConstraints | boolean) => {
+        return navigator.mediaDevices.getUserMedia({
+          video: videoConstraint,
           audio: false,
         });
-        if (cancelled) {
-          mediaStream.getTracks().forEach((t) => t.stop());
-          return;
+      };
+
+      try {
+        let preferredId = requestedDeviceId || '';
+
+        // Cek apakah daftar perangkat sudah punya label (izin pernah diberikan)
+        if (!preferredId && navigator.mediaDevices.enumerateDevices) {
+          try {
+            const initialDevs = await navigator.mediaDevices.enumerateDevices();
+            const sortedInitial = sortVideoDevicesByRearPriority(initialDevs);
+            if (sortedInitial.length > 0 && sortedInitial.some((d) => d.label && !d.label.startsWith('Kamera '))) {
+              setAvailableCameras(sortedInitial);
+              preferredId = sortedInitial[0].deviceId;
+            }
+          } catch {}
         }
+
+        let mediaStream: MediaStream | null = null;
+        const attempts: Array<MediaTrackConstraints | boolean> = preferredId
+          ? [
+              {
+                deviceId: { exact: preferredId },
+                width: { ideal: 1600, max: 1920 },
+                height: { ideal: 1200, max: 1920 },
+              },
+              { deviceId: { exact: preferredId } },
+              { facingMode: { ideal: 'environment' } },
+              true,
+            ]
+          : [
+              {
+                facingMode: { ideal: 'environment' },
+                width: { ideal: 1600, max: 1920 },
+                height: { ideal: 1200, max: 1920 },
+              },
+              { facingMode: 'environment' },
+              true,
+            ];
+
+        let lastErr: any = null;
+        for (const constraint of attempts) {
+          try {
+            mediaStream = await tryGetStream(constraint);
+            break;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+
+        if (!mediaStream) {
+          throw lastErr || new Error('Kamera tidak dapat dibuka.');
+        }
+
+        // Setelah izin kamera aktif, periksa daftar lensa dan pastikan Camera 0 rear main terpilih
+        if (navigator.mediaDevices.enumerateDevices) {
+          try {
+            const devs = await navigator.mediaDevices.enumerateDevices();
+            const sorted = sortVideoDevicesByRearPriority(devs);
+            if (sorted.length > 0) {
+              setAvailableCameras(sorted);
+              const currentTrack = mediaStream.getVideoTracks()[0];
+              const currentDeviceId = currentTrack?.getSettings?.()?.deviceId || '';
+              if (!requestedDeviceId && sorted[0].deviceId && currentDeviceId && sorted[0].deviceId !== currentDeviceId) {
+                // Auto-switch 1x ke Camera 0 utama bila OS awalnya memilih lensa ultrawide/depan
+                try {
+                  const betterStream = await tryGetStream({
+                    deviceId: { exact: sorted[0].deviceId },
+                    width: { ideal: 1600, max: 1920 },
+                    height: { ideal: 1200, max: 1920 },
+                  });
+                  mediaStream.getTracks().forEach((t) => t.stop());
+                  mediaStream = betterStream;
+                } catch {
+                  // Pertahankan stream yang sudah menyala
+                }
+              }
+            }
+          } catch {}
+        }
+
+        const activeTrack = mediaStream.getVideoTracks()[0];
+        const trackDeviceId = activeTrack?.getSettings?.()?.deviceId || '';
+        setActiveCameraId(trackDeviceId);
+
+        // Deteksi dukungan senter/flash (torch) & auto-focus berkelanjutan
+        try {
+          const caps = (activeTrack?.getCapabilities?.() || {}) as any;
+          if (caps?.torch) {
+            setTorchSupported(true);
+          }
+          if (Array.isArray(caps?.focusMode) && caps.focusMode.includes('continuous')) {
+            await activeTrack.applyConstraints({
+              advanced: [{ focusMode: 'continuous' } as any],
+            });
+          }
+        } catch {}
+
         streamRef.current = mediaStream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = mediaStream;
+        const videoEl = videoRef.current;
+        if (videoEl) {
+          videoEl.srcObject = mediaStream;
+          await new Promise<void>((resolve) => {
+            const onReady = () => {
+              videoEl.removeEventListener('loadedmetadata', onReady);
+              resolve();
+            };
+            if (videoEl.readyState >= 1) {
+              resolve();
+            } else {
+              videoEl.addEventListener('loadedmetadata', onReady, { once: true });
+              setTimeout(resolve, 1200);
+            }
+          });
+          try {
+            await videoEl.play();
+          } catch {}
+          setIsCameraReady(true);
         }
       } catch (err: any) {
-        if (!cancelled) {
-          setBurstCameraError(
-            'Kamera langsung tidak dapat dibuka. Gunakan tombol "Kamera HP" atau "Pilih Galeri".'
+        const name = err?.name || '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          setCameraError(
+            'Izin kamera ditolak oleh browser. Aktifkan izin kamera pada pengaturan situs lalu coba lagi, atau pilih foto dari Galeri.'
+          );
+        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          setCameraError(
+            'Kamera tidak ditemukan pada perangkat ini. Silakan pilih foto dari Galeri.'
+          );
+        } else {
+          setCameraError(
+            'Kamera langsung gagal dibuka. Pastikan tidak sedang dipakai aplikasi lain, atau gunakan tombol "Pilih dari Galeri".'
           );
         }
       }
-    })();
+    },
+    [stopLiveCamera]
+  );
+
+  // Buka / tutup modal kamera langsung
+  useEffect(() => {
+    if (!isLiveCameraOpen) {
+      stopLiveCamera();
+      return;
+    }
+
+    setSessionCapturedCount(0);
+    setLastCapturedThumb('');
+    void startLiveCameraStream();
 
     return () => {
-      cancelled = true;
-      stopBurstCamera();
+      stopLiveCamera();
     };
-  }, [isBurstCameraOpen, stopBurstCamera]);
+  }, [isLiveCameraOpen, startLiveCameraStream, stopLiveCamera]);
+
+  // Toggle senter (torch)
+  const handleToggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks?.()[0];
+    if (!track || !torchSupported) return;
+    const nextState = !isTorchOn;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: nextState } as any],
+      });
+      setIsTorchOn(nextState);
+    } catch {
+      onShowToast('Senter kamera tidak didukung pada lensa ini.', 'info');
+    }
+  };
+
+  // Ganti lensa kamera (jika HP punya beberapa lensa belakang/depan)
+  const handleSwitchCamera = () => {
+    if (availableCameras.length < 2) return;
+    const currIdx = availableCameras.findIndex((c) => c.deviceId === activeCameraId);
+    const nextCam = availableCameras[(currIdx + 1) % availableCameras.length];
+    if (nextCam) {
+      void startLiveCameraStream(nextCam.deviceId);
+    }
+  };
 
   // Jalankan pembacaan satu kartu dokumen
   const readSingleCard = useCallback(async (cardId: string, prepared: PreparedScanPhoto) => {
@@ -295,10 +562,12 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
     }
   }, []);
 
-  // Proses antrean file (1 foto = 1 kartu, paralel terbatas concurrency 3)
+  // Proses antrean file dari Galeri / Drag & Drop (1 foto = 1 kartu, paralel berbatas 3)
   const enqueueFiles = useCallback(
     async (files: File[]) => {
-      const imageFiles = files.filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name));
+      const imageFiles = files.filter(
+        (f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)
+      );
       if (imageFiles.length === 0) {
         onShowToast('Pilih file foto gambar (JPG/PNG/WebP).', 'warning');
         return;
@@ -342,53 +611,61 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
 
       // Jalankan pembacaan paralel berbatas (3 sekaligus agar cepat & stabil)
       let cursor = 0;
-      const workers = Array.from({ length: Math.min(PARSE_CONCURRENCY, newlyCreated.length) }, async () => {
-        while (cursor < newlyCreated.length) {
-          const current = newlyCreated[cursor++];
-          await readSingleCard(current.id, current.prepared);
+      const workers = Array.from(
+        { length: Math.min(PARSE_CONCURRENCY, newlyCreated.length) },
+        async () => {
+          while (cursor < newlyCreated.length) {
+            const current = newlyCreated[cursor++];
+            await readSingleCard(current.id, current.prepared);
+          }
         }
-      });
+      );
       await Promise.all(workers);
     },
     [onShowToast, readSingleCard]
   );
 
-  // Capture 1 frame dari Kamera Beruntun & langsung baca di background
-  const handleBurstCapture = async () => {
+  // Tangkap 1 frame tajam dari In-App Live Camera (tanpa pernah meninggalkan browser / anti restart!)
+  const handleLiveCameraCapture = async () => {
     const video = videoRef.current;
-    if (!video || !video.videoWidth) return;
+    if (!video || !video.videoWidth || isCapturingShot) return;
 
-    setBurstFlashEffect(true);
-    setTimeout(() => setBurstFlashEffect(false), 160);
-
-    const maxDim = 1400;
-    let targetW = video.videoWidth;
-    let targetH = video.videoHeight;
-    if (targetW > maxDim || targetH > maxDim) {
-      if (targetW > targetH) {
-        targetH = Math.round((targetH * maxDim) / targetW);
-        targetW = maxDim;
-      } else {
-        targetW = Math.round((targetW * maxDim) / targetH);
-        targetH = maxDim;
-      }
-    }
-
-    const canvas = document.createElement('canvas');
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, targetW, targetH);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-    canvas.width = 0;
-    canvas.height = 0;
+    setIsCapturingShot(true);
+    setCaptureFlashEffect(true);
+    window.setTimeout(() => setCaptureFlashEffect(false), 150);
 
     try {
+      const maxDim = 1400;
+      let targetW = video.videoWidth;
+      let targetH = video.videoHeight;
+      if (targetW > maxDim || targetH > maxDim) {
+        if (targetW > targetH) {
+          targetH = Math.round((targetH * maxDim) / targetW);
+          targetW = maxDim;
+        } else {
+          targetW = Math.round((targetW * maxDim) / targetH);
+          targetH = maxDim;
+        }
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(video, 0, 0, targetW, targetH);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+      canvas.width = 0;
+      canvas.height = 0;
+
       const prepared = await prepareDocumentPhotoForScan(dataUrl);
-      const id = `burst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      const nextCount = burstCapturedCount + 1;
-      setBurstCapturedCount(nextCount);
+      const id = `cam_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const nextCount = sessionCapturedCount + 1;
+      setSessionCapturedCount(nextCount);
+      setLastCapturedThumb(prepared.dataUrl);
 
       const newCard: ScanDocCard = {
         id,
@@ -410,11 +687,19 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
         tanggalDokumen: '',
         warnings: [],
       };
+
       setCards((prev) => [...prev, newCard]);
-      // Langsung baca di background tanpa memblokir jepretan berikutnya
+      // Langsung mulai pembacaan di background tanpa memblokir jepretan berikutnya
       void readSingleCard(id, prepared);
+
+      // Jika operator memilih mode "1 Foto", langsung tutup kamera menuju kartu review
+      if (cameraShotMode === 'single') {
+        setIsLiveCameraOpen(false);
+      }
     } catch {
       onShowToast('Gagal menangkap foto dari kamera.', 'error');
+    } finally {
+      setIsCapturingShot(false);
     }
   };
 
@@ -440,12 +725,10 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
       prev.map((c) => {
         if (c.id !== cardId) return c;
         const updated = { ...c, ...patch };
-        // Jika Asal Store berubah, selaraskan ID
         if (patch.asalStoreNama !== undefined) {
           const found = stores.find((s) => s.nama === patch.asalStoreNama);
           updated.asalStoreId = found?.id || '';
         }
-        // Jika Kategori berubah, selaraskan default UP Tujuan
         if (patch.kategoriProduk !== undefined && patch.upTujuan === undefined) {
           updated.upTujuan = getDefaultUpTujuanForCategory(
             patch.kategoriProduk,
@@ -563,11 +846,12 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
         async () => {
           while (cursor < targetCards.length) {
             const card = targetCards[cursor++];
-            // Pakai URL Google Drive yang sudah tersimpan jika retry
             if (card.uploadedGdriveUrl && card.uploadedGdriveUrl.startsWith('http')) {
               uploadedUrlById.set(card.id, card.uploadedGdriveUrl);
               completedUploads++;
-              setSubmitProgressText(`Mengunggah foto ke Google Drive (${completedUploads}/${targetCards.length})...`);
+              setSubmitProgressText(
+                `Mengunggah foto ke Google Drive (${completedUploads}/${targetCards.length})...`
+              );
               continue;
             }
 
@@ -611,7 +895,10 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
                 );
               }
             } catch (err: any) {
-              failedUploadById.set(card.id, err?.message || 'Gagal mengunggah foto ke Google Drive.');
+              failedUploadById.set(
+                card.id,
+                err?.message || 'Gagal mengunggah foto ke Google Drive.'
+              );
             } finally {
               completedUploads++;
               setSubmitProgressText(
@@ -727,6 +1014,9 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
         );
 
       setCards(remainingCards);
+      if (remainingCards.length === 0) {
+        void setLocalDbMeta(DOC_SCAN_DRAFT_IDB_KEY, null).catch(() => {});
+      }
 
       if (failedUploadById.size > 0) {
         onShowToast(
@@ -769,15 +1059,7 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
 
   return (
     <div className="space-y-4">
-      {/* Hidden File Inputs */}
-      <input
-        ref={cameraFileInputRef}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        className="hidden"
-        onChange={handleFileInputChange}
-      />
+      {/* Hidden Gallery Input (tanpa atribut capture agar Android/iOS tidak me-restart tab PWA) */}
       <input
         ref={galleryFileInputRef}
         type="file"
@@ -808,7 +1090,7 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
               <span>Scan Foto Dokumen Lampiran</span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Foto form pengiriman atau catatan mutasi (1 foto = 1 data). Sistem membaca otomatis isi dokumen, Anda tinggal cocokkan lalu simpan sekaligus.
+              Foto form pengiriman atau catatan mutasi (1 foto = 1 data). Kamera langsung di dalam aplikasi agar cepat & bebas reload di HP.
             </p>
           </div>
 
@@ -838,26 +1120,19 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
           </div>
         </div>
 
-        {/* 3 TOMBOL TANGKAP FOTO (OPTIMAL MOBILE & DESKTOP) */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        {/* 2 TOMBOL TANGKAP FOTO UTAMA (1 SOLID PRIMARY + 1 OUTLINE NETRAL, BEBAS RESTART HP) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <button
             type="button"
             disabled={isSubmitting}
-            onClick={() => cameraFileInputRef.current?.click()}
+            onClick={() => {
+              setCameraShotMode('multi');
+              setIsLiveCameraOpen(true);
+            }}
             className="min-h-[48px] px-4 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-all disabled:opacity-50"
           >
             <Camera className="w-4 h-4 shrink-0" />
-            <span>Ambil Foto (Kamera HP)</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={isSubmitting}
-            onClick={() => setIsBurstCameraOpen(true)}
-            className="min-h-[48px] px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all disabled:opacity-50"
-          >
-            <Aperture className="w-4 h-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
-            <span>Kamera Beruntun (Multi-Foto)</span>
+            <span>Buka Kamera (1 / Banyak Foto)</span>
           </button>
 
           <button
@@ -882,7 +1157,7 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
               Belum ada foto dokumen di antrean
             </p>
             <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
-              Ambil foto form pengiriman atau tarik & lepas beberapa file foto dari komputer ke area ini. Foto dokumentasi akan otomatis disimpan ke Google Drive saat Anda klik Simpan.
+              Tekan &ldquo;Buka Kamera&rdquo; untuk langsung memotret 1 atau beberapa dokumen sekaligus, atau pilih dari Galeri / tarik file ke area ini. Foto akan otomatis diunggah ke Google Drive saat Anda klik Simpan.
             </p>
           </div>
         )}
@@ -921,9 +1196,9 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
               type="button"
               disabled={isSubmitting}
               onClick={() => {
-                if (window.confirm(`Hapus semua ${cards.length} foto dari antrean?`)) {
-                  setCards([]);
-                }
+                setCards([]);
+                void setLocalDbMeta(DOC_SCAN_DRAFT_IDB_KEY, null).catch(() => {});
+                onShowToast('Antrean foto dokumen dibersihkan.', 'info');
               }}
               className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
             >
@@ -1354,46 +1629,106 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
         </div>
       )}
 
-      {/* MODAL KAMERA BERUNTUN (LIVE REAR CAMERA MULTI-SHOT) */}
-      {isBurstCameraOpen && (
+      {/* MODAL IN-APP LIVE CAMERA (100% DI DALAM PWA — ANTI RESTART DI HP ANDROID/iOS) */}
+      {isLiveCameraOpen && (
         <div className="fixed inset-0 z-[80] bg-slate-950 flex flex-col">
           {/* Header Kamera */}
-          <div className="px-4 py-3 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between text-white">
-            <div>
+          <div className="px-3.5 py-3 bg-slate-950/95 border-b border-slate-800 flex items-center justify-between gap-2 text-white pt-[max(0.75rem,env(safe-area-inset-top))]">
+            <div className="min-w-0">
               <h3 className="text-sm font-bold flex items-center gap-2">
-                <Aperture className="w-4 h-4 text-indigo-400" />
-                <span>Kamera Beruntun Dokumen</span>
+                <Aperture className="w-4 h-4 text-indigo-400 shrink-0" />
+                <span className="truncate">Kamera Scan Dokumen</span>
               </h3>
-              <p className="text-[11px] text-slate-400">
-                Jepret beberapa dokumen sekaligus — sistem langsung membaca di latar belakang.
-              </p>
+              {/* Toggle Mode 1 Foto vs Multi-Foto */}
+              <div className="flex items-center gap-1.5 mt-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCameraShotMode('multi')}
+                  className={`px-2.5 py-0.5 rounded-lg text-[11px] font-bold transition-colors ${
+                    cameraShotMode === 'multi'
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Multi-Foto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCameraShotMode('single')}
+                  className={`px-2.5 py-0.5 rounded-lg text-[11px] font-bold transition-colors ${
+                    cameraShotMode === 'single'
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  1 Foto Langsung Cek
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsBurstCameraOpen(false)}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5"
-            >
-              <Check className="w-4 h-4 text-emerald-400" />
-              <span>Selesai ({burstCapturedCount})</span>
-            </button>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {torchSupported && (
+                <button
+                  type="button"
+                  onClick={() => void handleToggleTorch()}
+                  title={isTorchOn ? 'Matikan Senter' : 'Nyalakan Senter'}
+                  className={`p-2 rounded-xl transition-colors ${
+                    isTorchOn
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'bg-slate-800 hover:bg-slate-700 text-white'
+                  }`}
+                >
+                  {isTorchOn ? <Zap className="w-4 h-4" /> : <ZapOff className="w-4 h-4" />}
+                </button>
+              )}
+
+              {availableCameras.length > 1 && (
+                <button
+                  type="button"
+                  onClick={handleSwitchCamera}
+                  title="Ganti Lensa Kamera"
+                  className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white transition-colors"
+                >
+                  <SwitchCamera className="w-4 h-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setIsLiveCameraOpen(false)}
+                className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1"
+              >
+                <Check className="w-4 h-4" />
+                <span>Selesai{sessionCapturedCount > 0 ? ` (${sessionCapturedCount})` : ''}</span>
+              </button>
+            </div>
           </div>
 
           {/* Viewfinder */}
           <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
-            {burstCameraError ? (
+            {cameraError ? (
               <div className="p-6 text-center max-w-sm space-y-3">
                 <AlertTriangle className="w-10 h-10 text-amber-400 mx-auto" />
-                <p className="text-sm text-white font-semibold">{burstCameraError}</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsBurstCameraOpen(false);
-                    cameraFileInputRef.current?.click();
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold"
-                >
-                  Buka Kamera Bawaan HP
-                </button>
+                <p className="text-sm text-white font-semibold leading-snug">{cameraError}</p>
+                <div className="flex items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void startLiveCameraStream()}
+                    className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold"
+                  >
+                    Coba Lagi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsLiveCameraOpen(false);
+                      galleryFileInputRef.current?.click();
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
+                  >
+                    Pilih dari Galeri
+                  </button>
+                </div>
               </div>
             ) : (
               <>
@@ -1404,24 +1739,33 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
                   muted
                   className="w-full h-full object-cover"
                 />
+
+                {!isCameraReady && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/70 text-white gap-2">
+                    <Loader2 className="w-7 h-7 animate-spin text-indigo-400" />
+                    <span className="text-xs font-semibold">Menyiapkan kamera belakang...</span>
+                  </div>
+                )}
+
                 {/* Panduan Bingkai Dokumen */}
-                <div className="pointer-events-none absolute inset-6 sm:inset-12 border-2 border-white/50 rounded-2xl">
-                  <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-slate-950/75 text-white text-[11px] font-semibold whitespace-nowrap">
-                    Posisikan dokumen di dalam bingkai
+                <div className="pointer-events-none absolute inset-5 sm:inset-12 border-2 border-white/55 rounded-2xl">
+                  <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-slate-950/80 text-white text-[11px] font-semibold whitespace-nowrap">
+                    Posisikan form dokumen lurus & jelas
                   </div>
                 </div>
-                {burstFlashEffect && (
-                  <div className="pointer-events-none absolute inset-0 bg-white/70 transition-opacity" />
+
+                {captureFlashEffect && (
+                  <div className="pointer-events-none absolute inset-0 bg-white/75 transition-opacity" />
                 )}
               </>
             )}
           </div>
 
           {/* Kontrol Shutter Bawah */}
-          <div className="px-6 py-5 bg-slate-950 border-t border-slate-800 flex items-center justify-between gap-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+          <div className="px-5 py-4 bg-slate-950 border-t border-slate-800 flex items-center justify-between gap-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
             <button
               type="button"
-              onClick={() => setIsBurstCameraOpen(false)}
+              onClick={() => setIsLiveCameraOpen(false)}
               className="px-3.5 py-2.5 rounded-xl border border-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1.5"
             >
               <X className="w-4 h-4" />
@@ -1430,20 +1774,33 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
 
             <button
               type="button"
-              disabled={Boolean(burstCameraError)}
-              onClick={() => void handleBurstCapture()}
+              disabled={Boolean(cameraError) || !isCameraReady || isCapturingShot}
+              onClick={() => void handleLiveCameraCapture()}
               className="w-16 h-16 rounded-full bg-white border-4 border-indigo-500 active:scale-95 transition-transform flex items-center justify-center shadow-lg disabled:opacity-40"
               aria-label="Ambil foto dokumen"
             >
               <div className="w-12 h-12 rounded-full bg-indigo-600 flex items-center justify-center text-white">
-                <Camera className="w-5 h-5" />
+                {isCapturingShot ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <Camera className="w-5 h-5" />
+                )}
               </div>
             </button>
 
-            <div className="min-w-[88px] text-right">
-              <div className="text-xs font-bold text-white">{burstCapturedCount} Foto</div>
-              <div className="text-[10px] text-slate-400">
-                {stats.reading > 0 ? `Membaca ${stats.reading}...` : 'Siap dicek'}
+            <div className="min-w-[92px] flex items-center justify-end gap-2">
+              {lastCapturedThumb && (
+                <img
+                  src={lastCapturedThumb}
+                  alt="Foto terakhir"
+                  className="w-9 h-9 rounded-lg object-cover border border-slate-600 shrink-0"
+                />
+              )}
+              <div className="text-right">
+                <div className="text-xs font-bold text-white">{sessionCapturedCount} Foto</div>
+                <div className="text-[10px] text-slate-400">
+                  {stats.reading > 0 ? `Membaca ${stats.reading}...` : 'Siap dicek'}
+                </div>
               </div>
             </div>
           </div>

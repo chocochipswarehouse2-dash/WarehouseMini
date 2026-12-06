@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.66.0",
-  "versionCode": 860,
+  "version": "v2.66.1",
+  "versionCode": 861,
   "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v860-1002",
-  "releaseTitle": "WMS v2.66.0 — Scan Foto Dokumen Lampiran Penerimaan Barang (1 Foto = 1 Data)",
+  "buildHash": "wms-261206-v861-1046",
+  "releaseTitle": "WMS v2.66.1 — Perbaikan Kamera HP Scan Foto Dokumen (Anti-Restart PWA)",
   "releaseNotes": [
     "Fitur baru Scan Foto Dokumen di Penerimaan Barang Store: foto langsung via Kamera HP / Kamera Beruntun / upload banyak foto dari Galeri, data form kertas & tulisan tangan otomatis terbaca, operator tinggal cocokkan lalu simpan massal (1 foto = 1 data Supabase + upload foto Google Drive)."
   ],
@@ -27,6 +27,17 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.66.0",
+    "versionCode": 860,
+    "buildDate": "6 Desember 2026",
+    "buildHash": "wms-261206-v860-1002",
+    "releaseTitle": "WMS v2.66.0 — Scan Foto Dokumen Lampiran Penerimaan Barang (1 Foto = 1 Data)",
+    "releaseNotes": [
+      "Fitur baru Scan Foto Dokumen di Penerimaan Barang Store: foto langsung via Kamera HP / Kamera Beruntun / upload banyak foto dari Galeri, data form kertas & tulisan tangan otomatis terbaca, operator tinggal cocokkan lalu simpan massal (1 foto = 1 data Supabase + upload foto Google Drive)."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.65.0",
     "versionCode": 850,
@@ -112,19 +123,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Menutup kebocoran CSS cetak 105×148mm / 100×150mm dari tab Cetak Label & tab Pesanan keep-alive yang membuat Lembar Ceklis Admin A4 menyusut dan terpotong",
       "Menambahkan koordinasi isolasi sesi cetak lintas tab (printSessionGuard) dan aturan eksplisit A4 Portrait pada Website, WooCommerce, Shopee, dan TikTok",
       "Membersihkan latar abu-abu dan halaman kosong ke-2 akibat min-h-screen saat cetak di Firefox dan Chrome"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.61.3",
-    "versionCode": 813,
-    "buildDate": "5 Desember 2026",
-    "buildHash": "wms-261205-v813-0630",
-    "releaseTitle": "WMS v2.61.3 — Perbaikan Modal Konfirmasi Import SJ Duplikat (Scrollable & Sticky Header/Footer)",
-    "releaseNotes": [
-      "Memperbaiki modal Import Surat Jalan Ditolak agar tidak terpotong di luar layar saat daftar konflik panjang",
-      "Header, tombol tutup, dan tombol aksi (Batal / Tetap Timpa) kini menempel tetap dengan area daftar yang bisa di-scroll independen",
-      "Daftar SJ konflik tampil sebagai kartu terstruktur dengan Nomor SJ monospace, badge status, dan responsif Desktop & Seluler"
     ],
     "minSupportedVersion": "v2.0.0"
   }

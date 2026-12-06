@@ -4,6 +4,15 @@
 
 ---
 
+## v2.66.1 — 6 Desember 2026
+**Modul**: Perbaikan Kamera HP Scan Foto Dokumen Penerimaan Barang (`src/components/PenerimaanBarang/DocumentPhotoBatchScanTab.tsx`, `src/components/PenerimaanBarang/MutasiStoreTab.tsx`)
+- **Perbaikan Halaman Restart Setelah Ambil Foto dari Kamera HP (Android/iOS PWA)**:
+  - Menghapus `<input type="file" capture="environment">` yang memicu OS membuka aplikasi kamera bawaan di luar browser sehingga Android *Low Memory Killer* menutup & me-restart tab PWA saat kembali ke aplikasi.
+  - Menjadikan **Kamera Langsung di dalam Aplikasi (`getUserMedia`)** sebagai tombol utama **`Buka Kamera (1 / Banyak Foto)`** dengan pemilihan prioritas lensa belakang utama (**Camera 0**), auto-focus berkelanjutan, tombol **Senter (Torch)**, **Ganti Lensa**, mode cepat **`Multi-Foto`** & **`1 Foto Langsung Cek`**, pratinjau thumbnail terakhir, serta fallback progresif lintas iPhone/Android/Desktop (tanpa pernah keluar dari browser).
+  - Menambahkan auto-simpan draft antrean foto ke IndexedDB (`wms_doc_scan_draft_v1`, 0 byte egress, bukan `localStorage`) serta persistensi sub-tab aktif `MutasiStoreTab` (`wms_mutasi_store_subtab_v1` di `sessionStorage`) sebagai pengaman tambahan agar hasil foto tidak pernah hilang.
+
+---
+
 ## v2.66.0 — 6 Desember 2026
 **Modul**: Penerimaan Barang — Scan Foto Dokumen Lampiran Multi-Foto (1 Foto = 1 Data) (`src/services/penerimaanDocumentScanService.ts`, `src/components/PenerimaanBarang/DocumentPhotoBatchScanTab.tsx`, `src/components/PenerimaanBarang/MutasiStoreTab.tsx`) & Pemberian Lokasi 2x (Import + Auto Delta Update Pra-Cetak/Kirim) + Re-Sync Lokasi Alternatif Khusus Belum Terpicking (`src/services/pickingZoneAndAuditService.ts`, `src/services/supabase.ts`, `src/services/onlineFulfilmentService.ts`, `src/services/gasManualShipment.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineProcessBatchModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlinePickingObstaclesModal.tsx`, `src/components/PesananSaya/ManualProcessBatchModal.tsx`, `src/components/PesananSaya/IgLiveProcessBatchModal.tsx`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/components/PesananSaya/IGLiveTab.tsx`, `.agents/skills/wms-picking-completion-sync-guardrails/SKILL.md`)
 - **1. Penerimaan Barang — Scan Foto Dokumen Lampiran (Multi-Foto, 1 Foto = 1 Data Submit)**:
