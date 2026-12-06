@@ -12,6 +12,7 @@ export interface StoreStockOption {
   store: string;
   storeFullName: string;
   qty: number;
+  isPriority?: boolean;
 }
 
 export interface StorePullOrderItemInput {
@@ -86,7 +87,16 @@ const NON_STORE_CHANNEL_KEYS = new Set([
   'ONLINE',
   'WH',
   'QC',
+  'GA',
   'LOG',
+  'MAP',
+  'LIVE',
+  'STUDIO',
+  'PERMAK',
+  'DEFECT',
+  'GUDANG',
+  'GUDANG_UTAMA',
+  'GUDANG_AWAL',
   'WEB',
   'SHP',
   'TPD',
@@ -103,7 +113,29 @@ const NON_STORE_CHANNEL_KEYS = new Set([
   'SORTIR',
   'PERBAIKAN',
   'ANOMALI',
+  'PRICE',
+  'HARGA',
+  'TAG_PRICE',
+  'TAGPRICE',
+  'HPP',
+  'COGS',
+  'UNIT_PRICE',
+  'UNITPRICE',
+  'MODAL',
+  'RETAIL',
+  'SELL_PRICE',
 ]);
+
+/**
+ * DealPOS `dealpos_channels.TP` menyimpan Tag Price (harga banderol mis. 350000),
+ * bukan stok outlet Tunjungan Plaza (TP). Deteksi agar cache lama IndexedDB pun aman.
+ */
+function isCorruptedPriceAsStock(code: string, qty: number, masterPrice: number): boolean {
+  if (!Number.isFinite(qty) || qty <= 0) return false;
+  if (code === 'TP' && qty >= 10000) return true;
+  if (masterPrice > 0 && qty === masterPrice && qty >= 10000) return true;
+  return false;
+}
 
 export function resolveStoreFullName(storeCode: string): string {
   const clean = String(storeCode || '').trim().toUpperCase();
@@ -128,6 +160,7 @@ export function getAllStoreStocksForSku(
 
   const lookup = lookupProductBySku(cleanSku, productCatalog);
   const masterAny = lookup.masterItem as any;
+  const masterPrice = Number(lookup.masterItem?.price || masterAny?.harga || 0) || 0;
   const bMap = masterAny?.b && typeof masterAny.b === 'object' ? masterAny.b : {};
   const dpMap =
     masterAny?.dealpos_channels && typeof masterAny.dealpos_channels === 'object'
@@ -136,48 +169,66 @@ export function getAllStoreStocksForSku(
   const dpCabang = dpMap?.cabang && typeof dpMap.cabang === 'object' ? dpMap.cabang : {};
   const dpB = dpMap?.b && typeof dpMap.b === 'object' ? dpMap.b : {};
 
+  const prioritySet = new Set(
+    storePriority.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)
+  );
   const options: StoreStockOption[] = [];
   const seen = new Set<string>();
 
   for (const prioCode of storePriority) {
     const code = String(prioCode || '').trim().toUpperCase();
     if (!code || seen.has(code) || NON_STORE_CHANNEL_KEYS.has(code)) continue;
-    const rawVal = bMap[code] ?? dpMap[code] ?? dpCabang[code] ?? dpB[code];
+    const rawVal =
+      code === 'TP'
+        ? dpCabang[code] ?? dpB[code] ?? bMap[code]
+        : bMap[code] ?? dpMap[code] ?? dpCabang[code] ?? dpB[code];
     const qty = Number(rawVal) || 0;
-    if (qty > 0) {
+    if (qty > 0 && !isCorruptedPriceAsStock(code, qty, masterPrice)) {
       seen.add(code);
       options.push({
         store: code,
         storeFullName: resolveStoreFullName(code),
         qty,
+        isPriority: true,
       });
     }
   }
 
-  const mergedEntries = Object.entries({ ...dpB, ...dpCabang, ...bMap });
-  for (const [k, v] of mergedEntries) {
-    const code = String(k || '').trim().toUpperCase();
-    if (!code || seen.has(code) || NON_STORE_CHANNEL_KEYS.has(code)) continue;
-    const qty = Number(v) || 0;
-    if (qty > 0) {
-      seen.add(code);
-      options.push({
-        store: code,
-        storeFullName: resolveStoreFullName(code),
-        qty,
-      });
+  for (const sourceMap of [bMap, dpCabang, dpB]) {
+    for (const [k, v] of Object.entries(sourceMap)) {
+      const code = String(k || '').trim().toUpperCase();
+      if (!code || seen.has(code) || NON_STORE_CHANNEL_KEYS.has(code)) continue;
+      const qty = Number(v) || 0;
+      if (qty > 0 && !isCorruptedPriceAsStock(code, qty, masterPrice)) {
+        seen.add(code);
+        options.push({
+          store: code,
+          storeFullName: resolveStoreFullName(code),
+          qty,
+          isPriority: prioritySet.has(code),
+        });
+      }
     }
   }
 
   for (const fb of fallbackStoreStocks) {
     const code = String(fb.store || '').trim().toUpperCase();
     const qty = Number(fb.qty) || 0;
-    if (!code || seen.has(code) || NON_STORE_CHANNEL_KEYS.has(code) || qty <= 0) continue;
+    if (
+      !code ||
+      seen.has(code) ||
+      NON_STORE_CHANNEL_KEYS.has(code) ||
+      qty <= 0 ||
+      isCorruptedPriceAsStock(code, qty, masterPrice)
+    ) {
+      continue;
+    }
     seen.add(code);
     options.push({
       store: code,
       storeFullName: resolveStoreFullName(code),
       qty,
+      isPriority: prioritySet.has(code),
     });
   }
 
@@ -388,77 +439,100 @@ export function autoAssignOptimalStores(
     }
   });
 
-  // 2. Greedy Set Cover for remaining unassigned lines with store stock
-  const candidateStores = Array.from(candidateStoresSet);
-  while (unassignedIndices.size > 0) {
-    let bestStore: string | null = null;
-    let bestCoveredIndices: number[] = [];
-    let bestTotalQty = -1;
-    let bestPrio = Number.MAX_SAFE_INTEGER;
+  // 2. Two-tier Greedy Set Cover:
+  //    Tier 1 = Store Prioritas (setelah Setup Store Priority diurutkan) selalu diutamakan penuh
+  //    Tier 2 = Store Lain hanya dipakai jika seluruh Store Prioritas sudah habis stok untuk item sisa
+  const runGreedyCoverPass = (poolStores: string[]) => {
+    if (poolStores.length === 0) return;
+    while (unassignedIndices.size > 0) {
+      let bestStore: string | null = null;
+      let bestCoveredIndices: number[] = [];
+      let bestTotalQty = -1;
+      let bestPrio = Number.MAX_SAFE_INTEGER;
 
-    for (const store of candidateStores) {
-      const storeSkuMap = virtualStock.get(store);
-      if (!storeSkuMap) continue;
+      for (const store of poolStores) {
+        const storeSkuMap = virtualStock.get(store);
+        if (!storeSkuMap) continue;
 
-      const tempSkuRem = new Map(storeSkuMap);
-      const covered: number[] = [];
-      let totalQtyScore = 0;
+        const tempSkuRem = new Map(storeSkuMap);
+        const covered: number[] = [];
+        let totalQtyScore = 0;
 
-      for (const idx of unassignedIndices) {
-        const line = assignedLines[idx];
-        const rem = tempSkuRem.get(line.sku) || 0;
-        if (rem >= line.qtyNeeded) {
-          tempSkuRem.set(line.sku, rem - line.qtyNeeded);
-          covered.push(idx);
-          totalQtyScore += rem;
+        for (const idx of unassignedIndices) {
+          const line = assignedLines[idx];
+          const rem = tempSkuRem.get(line.sku) || 0;
+          if (rem >= line.qtyNeeded) {
+            tempSkuRem.set(line.sku, rem - line.qtyNeeded);
+            covered.push(idx);
+            totalQtyScore += rem;
+          }
+        }
+
+        if (covered.length === 0) continue;
+
+        const prio = priorityRank.has(store) ? priorityRank.get(store)! : 9999;
+        const isBetter =
+          covered.length > bestCoveredIndices.length ||
+          (covered.length === bestCoveredIndices.length && prio < bestPrio) ||
+          (covered.length === bestCoveredIndices.length &&
+            prio === bestPrio &&
+            totalQtyScore > bestTotalQty) ||
+          (covered.length === bestCoveredIndices.length &&
+            prio === bestPrio &&
+            totalQtyScore === bestTotalQty &&
+            bestStore !== null &&
+            store.localeCompare(bestStore) < 0);
+
+        if (isBetter) {
+          bestStore = store;
+          bestCoveredIndices = covered;
+          bestTotalQty = totalQtyScore;
+          bestPrio = prio;
         }
       }
 
-      if (covered.length === 0) continue;
+      if (!bestStore || bestCoveredIndices.length === 0) break;
 
-      const prio = priorityRank.has(store) ? priorityRank.get(store)! : 9999;
-      const isBetter =
-        covered.length > bestCoveredIndices.length ||
-        (covered.length === bestCoveredIndices.length && prio < bestPrio) ||
-        (covered.length === bestCoveredIndices.length &&
-          prio === bestPrio &&
-          totalQtyScore > bestTotalQty) ||
-        (covered.length === bestCoveredIndices.length &&
-          prio === bestPrio &&
-          totalQtyScore === bestTotalQty &&
-          bestStore !== null &&
-          store.localeCompare(bestStore) < 0);
-
-      if (isBetter) {
-        bestStore = store;
-        bestCoveredIndices = covered;
-        bestTotalQty = totalQtyScore;
-        bestPrio = prio;
+      const storeSkuMap = virtualStock.get(bestStore)!;
+      for (const idx of bestCoveredIndices) {
+        const line = assignedLines[idx];
+        line.selectedStore = bestStore;
+        const rem = storeSkuMap.get(line.sku) || 0;
+        storeSkuMap.set(line.sku, Math.max(0, rem - line.qtyNeeded));
+        unassignedIndices.delete(idx);
       }
     }
+  };
 
-    if (!bestStore || bestCoveredIndices.length === 0) break;
+  const allCandidateStores = Array.from(candidateStoresSet);
+  const priorityPool = allCandidateStores.filter((s) => priorityRank.has(s));
+  const fallbackPool = allCandidateStores.filter((s) => !priorityRank.has(s));
 
-    const storeSkuMap = virtualStock.get(bestStore)!;
-    for (const idx of bestCoveredIndices) {
-      const line = assignedLines[idx];
-      line.selectedStore = bestStore;
-      const rem = storeSkuMap.get(line.sku) || 0;
-      storeSkuMap.set(line.sku, Math.max(0, rem - line.qtyNeeded));
-      unassignedIndices.delete(idx);
-    }
+  if (priorityPool.length > 0) {
+    runGreedyCoverPass(priorityPool);
+  }
+  if (unassignedIndices.size > 0 && fallbackPool.length > 0) {
+    runGreedyCoverPass(fallbackPool);
   }
 
-  // 3. Fallback: assign any leftover line whose qtyNeeded > single-store remaining stock to store with highest remaining > 0
+  // 3. Fallback: assign any leftover line whose qtyNeeded > single-store remaining stock (prefer priority stores first)
   for (const idx of Array.from(unassignedIndices)) {
     const line = assignedLines[idx];
     let fallbackStore: string | null = null;
     let fallbackRem = 0;
+    let fallbackIsPriority = false;
     for (const opt of line.storeOptions) {
       const rem = virtualStock.get(opt.store)?.get(line.sku) || 0;
-      if (rem > fallbackRem) {
+      if (rem <= 0) continue;
+      const isPrio = priorityRank.has(opt.store);
+      if (
+        !fallbackStore ||
+        (isPrio && !fallbackIsPriority) ||
+        (isPrio === fallbackIsPriority && rem > fallbackRem)
+      ) {
         fallbackRem = rem;
         fallbackStore = opt.store;
+        fallbackIsPriority = isPrio;
       }
     }
     if (fallbackStore && fallbackRem > 0) {

@@ -4,6 +4,18 @@
 
 ---
 
+## v2.67.1 — 6 Desember 2026
+**Modul**: Perbaikan Kebocoran Tag Price `TP` (`350000`), Penegakan Tier-1 Prioritas Store, Tampilan Side-by-Side Wording Store, & Akses Cepat Pengaturan Urutan Store (`supabase.ts`, `pickingZoneAndAuditService.ts`, `storePullRequestUtils.ts`, `OnlineStorePullModal.tsx`, `OnlineFulfilmentSetupModal.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Perbaikan Salah Baca `TP — Tunjungan Plaza Surabaya (stok 350000 / 425000 / 450000)`**:
+  - Di `dealpos_channels` DealPOS, key datar `TP` adalah **Tag Price** (harga jual produk), bukan jumlah stok outlet Tunjungan Plaza (`TP`). Memperbaiki `supabase.ts` (`STORE_CODES` & `FLAT_SKIP_KEYS`), `pickingZoneAndAuditService.ts` (`diagnosePickingObstaclesForSkus`), dan `storePullRequestUtils.ts` (`isCorruptedPriceAsStock` + `NON_STORE_CHANNEL_KEYS`) agar key `TP` Tag Price (`>= 10000` atau `=== masterPrice`), `GA`, `MAP`, `WH`, `QC`, `LOG`, & key harga/channel non-store tidak pernah masuk sebagai saldo stok cabang (aman seketika termasuk terhadap cache IndexedDB yang sudah tersimpan).
+- **Penegakan Tier-1 Prioritas Store (`autoAssignOptimalStores`)**:
+  - Ketika `setup.storePriority` terisi, konsolidasi *greedy set-cover* kini memprioritaskan **Store Prioritas terlebih dahulu**, dan hanya menggunakan Store luar daftar apabila tidak ada Store Prioritas yang memiliki stok.
+- **Peningkatan UI `OnlineStorePullModal` & Akses Pengaturan `Urutan Prioritas Store`**:
+  - Layout kartu Store pada modal diperlebar (`max-w-5xl`) dengan grid 2-kolom responsif: daftar item + selector Store (dikelompokkan `Store Prioritas` vs `Store Lain`) di kiri dan **panel `Wording Siap Kirim` langsung tampil berdampingan di kanan** (`<textarea>` yang bisa diedit + tombol `Reset Teks` & `Salin Wording`).
+  - Membuka akses langsung ke tab **`Prioritas Store & WA`** (`OnlineFulfilmentSetupModal` lengkap dengan dropdown pilih cepat dari daftar Store resmi + tampilan nama lengkap Store) melalui tombol **`Atur Urutan Store`** di dalam modal `Wording Store` serta item menu **`⋯` → `Urutan Prioritas Store`** di **Shopee**, **TikTok & Tokopedia**, **Website**, **WooCommerce**, dan **IG Live**.
+
+---
+
 ## v2.67.0 — 6 Desember 2026
 **Modul**: Filter Stok Gudang 0 & Generator Wording Permintaan Tarik Store Lintas Marketplace (`storePullRequestUtils.ts`, `OnlineStorePullModal.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`, `WMS_FEATURE_REGISTRY.md`)
 - **Fitur Baru — Filter Pesanan Stok Gudang 0 & Perlu Tarik dari Store (0 Byte Egress Tambahan)**:

@@ -83,7 +83,7 @@ import {
   deleteUnprocessedOnlineOrders,
 } from '../../services/onlineFulfilmentService';
 import { OnlineImportPreviewModal } from './OnlineFulfilment/OnlineImportPreviewModal';
-import { OnlineFulfilmentSetupModal } from './OnlineFulfilment/OnlineFulfilmentSetupModal';
+import { OnlineFulfilmentSetupModal, type SetupTab } from './OnlineFulfilment/OnlineFulfilmentSetupModal';
 import { OnlineImportHistoryModal } from './OnlineFulfilment/OnlineImportHistoryModal';
 import { OnlineProcessBatchModal } from './OnlineFulfilment/OnlineProcessBatchModal';
 import { OnlineHandoverScanModal } from './OnlineFulfilment/OnlineHandoverScanModal';
@@ -559,6 +559,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
   const [pendingPreview, setPendingPreview] = useState<OnlineImportPreview | null>(null);
   const [savingImport, setSavingImport] = useState(false);
   const [showSetupModal, setShowSetupModal] = useState(false);
+  const [setupModalInitialTab, setSetupModalInitialTab] = useState<SetupTab>('umum');
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [processModalOrders, setProcessModalOrders] = useState<OnlineOrder[] | null>(null);
   const [reprintModalMode, setReprintModalMode] = useState<'checklist' | 'picking_sj' | 'label_a6' | null>(null);
@@ -1936,12 +1937,26 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                     type="button"
                     onClick={() => {
                       setIsUtilityMenuOpen(false);
+                      setSetupModalInitialTab('umum');
                       setShowSetupModal(true);
                     }}
                     className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
                   >
                     <Settings className="w-3.5 h-3.5 shrink-0" /> Pengaturan Fulfilment
                   </button>
+                  {canViewPickingObstacles && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUtilityMenuOpen(false);
+                        setSetupModalInitialTab('store_alert');
+                        setShowSetupModal(true);
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      <Store className="w-3.5 h-3.5 shrink-0" /> Urutan Prioritas Store
+                    </button>
+                  )}
                   {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && uniqueBatches.length > 0 && (
                     <>
                       <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
@@ -3588,6 +3603,11 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
           stockMap={stockMap}
           productCatalog={productCatalog}
           storePriority={setup.storePriority}
+          onOpenStorePrioritySetup={() => {
+            setShowStorePullModal(false);
+            setSetupModalInitialTab('store_alert');
+            setShowSetupModal(true);
+          }}
           onShowToast={onShowToast}
         />
       )}
@@ -3668,6 +3688,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
           setup={setup}
           storageMode={storageMode}
           isAdmin={userIsAdmin}
+          initialTab={setupModalInitialTab}
           onClose={() => setShowSetupModal(false)}
           onSave={handleSaveSetup}
           onShowToast={onShowToast}

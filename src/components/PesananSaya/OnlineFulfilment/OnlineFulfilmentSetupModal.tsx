@@ -18,28 +18,32 @@ import {
   COURIER_GROUP_LABELS,
   SpecialItemRule,
 } from '../../../services/onlineFulfilmentService';
+import { STORE_CODE_TO_FULL_NAME } from '../../../services/gasManualShipment';
+import { resolveStoreFullName } from '../../../utils/storePullRequestUtils';
 
 interface OnlineFulfilmentSetupModalProps {
   setup: OnlineFulfilmentSetup;
   storageMode: 'table' | 'system_docs';
   isAdmin: boolean;
+  initialTab?: SetupTab;
   onClose: () => void;
   onSave: (next: OnlineFulfilmentSetup) => Promise<void>;
   onShowToast: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
-type SetupTab = 'umum' | 'hadiah_po' | 'store_alert';
+export type SetupTab = 'umum' | 'hadiah_po' | 'store_alert';
 
 export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProps> = ({
   setup,
   storageMode,
   isAdmin,
+  initialTab = 'umum',
   onClose,
   onSave,
   onShowToast,
 }) => {
   const [draft, setDraft] = useState<OnlineFulfilmentSetup>(() => JSON.parse(JSON.stringify(setup)));
-  const [activeTab, setActiveTab] = useState<SetupTab>('umum');
+  const [activeTab, setActiveTab] = useState<SetupTab>(initialTab);
   const [saving, setSaving] = useState(false);
 
   const [newPoSku, setNewPoSku] = useState('');
@@ -166,7 +170,7 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
           {[
             { id: 'umum' as const, label: 'Ekspedisi & Closing' },
             { id: 'hadiah_po' as const, label: 'Pre-order & Hadiah' },
-            { id: 'store_alert' as const, label: 'Store, Jeda & Storage' },
+            { id: 'store_alert' as const, label: 'Prioritas Store & WA' },
           ].map((t) => (
             <button
               key={t.id}
@@ -470,9 +474,14 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
           {activeTab === 'store_alert' && (
             <>
               <div className="space-y-2.5">
-                <h3 className="font-bold text-slate-900 dark:text-white">
-                  Prioritas Info Stok Store (Saat Stok Gudang Kurang)
-                </h3>
+                <div>
+                  <h3 className="font-bold text-slate-900 dark:text-white">
+                    Urutan Prioritas Store (Ambil Barang Stok Gudang Kosong)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Digunakan oleh penampil stok cabang dan fitur <b>Tarik Store / Wording Store</b> agar selalu mengutamakan Store dari urutan teratas (#1 ke bawah) sebelum memilih Store di luar daftar.
+                  </p>
+                </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
@@ -505,29 +514,55 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
                     />
                   </div>
                 </div>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newStoreCode}
-                    onChange={(e) => setNewStoreCode(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddStore())}
-                    placeholder="Kode Store (mis. BTS, PIK, KLP)"
-                    className="flex-1 py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddStore}
-                    className="py-1.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const picked = e.target.value.trim().toUpperCase();
+                      if (picked && !draft.storePriority.includes(picked)) {
+                        setDraft({ ...draft, storePriority: [...draft.storePriority, picked] });
+                      }
+                    }}
+                    className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
                   >
-                    + Store
-                  </button>
+                    <option value="">+ Pilih Cepat dari Daftar Store Resmi...</option>
+                    {Object.entries(STORE_CODE_TO_FULL_NAME)
+                      .filter(([code]) => !draft.storePriority.includes(code))
+                      .map(([code, fullName]) => (
+                        <option key={code} value={code}>
+                          {code} — {fullName}
+                        </option>
+                      ))}
+                  </select>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newStoreCode}
+                      onChange={(e) => setNewStoreCode(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddStore())}
+                      placeholder="Kode Store (mis. LMP, LVL, CPJ)"
+                      className="flex-1 py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddStore}
+                      className="py-1.5 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold shrink-0"
+                    >
+                      + Store
+                    </button>
+                  </div>
                 </div>
                 <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
                   {draft.storePriority.map((st, idx) => (
-                    <div key={st} className="px-3 py-2 flex items-center justify-between bg-white dark:bg-slate-900">
-                      <span className="font-mono font-bold">
-                        {idx + 1}. {st}
-                      </span>
+                    <div key={st} className="px-3 py-2 flex items-center justify-between gap-2 bg-white dark:bg-slate-900">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300 shrink-0">
+                          {idx + 1}. {st}
+                        </span>
+                        <span className="text-slate-600 dark:text-slate-300 truncate">
+                          — {resolveStoreFullName(st)}
+                        </span>
+                      </div>
                       <div className="flex items-center gap-1">
                         <button
                           type="button"

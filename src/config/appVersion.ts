@@ -15,19 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.67.0",
-  "versionCode": 870,
+  "version": "v2.67.1",
+  "versionCode": 871,
   "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v870-1756",
-  "releaseTitle": "WMS v2.67.0 — Filter Stok Gudang 0 & Wording Permintaan Tarik Store Lintas Marketplace",
+  "buildHash": "wms-261206-v871-1811",
+  "releaseTitle": "WMS v2.67.1 — Perbaikan Tag Price TP, Prioritas Store, & Wording Side-by-Side",
   "releaseNotes": [
-    "Filter pesanan stok Gudang 0 dan perlu tarik stok Store di seluruh tab Marketplace aktif (Shopee, TikTok & Tokopedia, Website, WooCommerce, IG Live)",
-    "Generator wording siap salin per Store yang menggabungkan item lintas pesanan ke sesedikit mungkin Store dan selalu mencantumkan No. Pesanan tiap item"
+    "Memperbaiki pembacaan Tag Price TP (350000) agar tidak terbaca sebagai stok Tunjungan Plaza Surabaya",
+    "Menegakkan Tier-1 Urutan Prioritas Store serta menampilkan wording siap salin langsung di samping daftar item + tombol cepat Atur Urutan Store"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.67.0",
+    "versionCode": 870,
+    "buildDate": "6 Desember 2026",
+    "buildHash": "wms-261206-v870-1756",
+    "releaseTitle": "WMS v2.67.0 — Filter Stok Gudang 0 & Wording Permintaan Tarik Store Lintas Marketplace",
+    "releaseNotes": [
+      "Filter pesanan stok Gudang 0 dan perlu tarik stok Store di seluruh tab Marketplace aktif (Shopee, TikTok & Tokopedia, Website, WooCommerce, IG Live)",
+      "Generator wording siap salin per Store yang menggabungkan item lintas pesanan ke sesedikit mungkin Store dan selalu mencantumkan No. Pesanan tiap item"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.66.1",
     "versionCode": 861,
@@ -105,19 +117,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "6 Desember 2026",
     "buildHash": "wms-261206-v830-0724",
     "releaseTitle": "WMS v2.63.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menutup kebocoran CSS cetak 105×148mm / 100×150mm dari tab Cetak Label & tab Pesanan keep-alive yang membuat Lembar Ceklis Admin A4 menyusut dan terpotong",
-      "Menambahkan koordinasi isolasi sesi cetak lintas tab (printSessionGuard) dan aturan eksplisit A4 Portrait pada Website, WooCommerce, Shopee, dan TikTok",
-      "Membersihkan latar abu-abu dan halaman kosong ke-2 akibat min-h-screen saat cetak di Firefox dan Chrome"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.62.0",
-    "versionCode": 820,
-    "buildDate": "6 Desember 2026",
-    "buildHash": "wms-261206-v820-0150",
-    "releaseTitle": "WMS v2.62.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Menutup kebocoran CSS cetak 105×148mm / 100×150mm dari tab Cetak Label & tab Pesanan keep-alive yang membuat Lembar Ceklis Admin A4 menyusut dan terpotong",
       "Menambahkan koordinasi isolasi sesi cetak lintas tab (printSessionGuard) dan aturan eksplisit A4 Portrait pada Website, WooCommerce, Shopee, dan TikTok",

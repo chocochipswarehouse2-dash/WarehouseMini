@@ -30,6 +30,7 @@ import {
   RotateCcw,
   Upload,
   Store,
+  Settings,
 } from 'lucide-react';
 import { UserSession, ProductItem, PickingListItem } from '../../types';
 import {
@@ -66,10 +67,16 @@ import {
   fetchPickingRowsForOnlineBatches,
   sortPickingItemsByLocationPriority,
 } from '../../services/igLiveService';
-import { DEFAULT_ONLINE_FULFILMENT_SETUP } from '../../services/onlineFulfilmentService';
+import {
+  DEFAULT_ONLINE_FULFILMENT_SETUP,
+  fetchOnlineFulfilmentSetup,
+  OnlineFulfilmentSetup,
+  saveOnlineFulfilmentSetup,
+} from '../../services/onlineFulfilmentService';
 import { recordChannelStockSyncTimestamp } from '../../services/pickingZoneAndAuditService';
 import { getFormalStoreBrandName } from '../../services/emailService';
 import { canAccessPickingObstacles, isSuperadmin } from '../../services/permissions';
+import { OnlineFulfilmentSetupModal } from './OnlineFulfilment/OnlineFulfilmentSetupModal';
 import { OnlineStorePullModal } from './OnlineFulfilment/OnlineStorePullModal';
 import {
   adaptIgLiveOrdersForStorePull,
@@ -199,6 +206,19 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
   const [cancelReason, setCancelReason] = useState<string>('');
   const [storePullFilter, setStorePullFilter] = useState<StorePullFilterMode>('ALL');
   const [showStorePullModal, setShowStorePullModal] = useState<boolean>(false);
+  const [fulfilmentSetup, setFulfilmentSetup] = useState<OnlineFulfilmentSetup>(
+    DEFAULT_ONLINE_FULFILMENT_SETUP
+  );
+  const [showSetupModal, setShowSetupModal] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!canViewStorePull) return;
+    fetchOnlineFulfilmentSetup(false)
+      .then((res) => {
+        if (res) setFulfilmentSetup(res);
+      })
+      .catch(() => {});
+  }, [canViewStorePull]);
 
   // Print State (Label A6, Checklist A4, Picking SJ A4 ber-QR #OUT)
   const [printPayload, setPrintPayload] = useState<PrintPayload | null>(null);
@@ -561,12 +581,12 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
           adapted,
           stockMap,
           productCatalog,
-          DEFAULT_ONLINE_FULFILMENT_SETUP.storePriority
+          fulfilmentSetup.storePriority
         )
       );
     }
     return map;
-  }, [canViewStorePull, orders, stockMap, productCatalog]);
+  }, [canViewStorePull, orders, stockMap, productCatalog, fulfilmentSetup.storePriority]);
 
   // Filtered & Sorted Orders (sebelum filter Tarik Store)
   const filteredOrdersBeforeStorePull = useMemo(() => {
@@ -1716,6 +1736,19 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                     <RefreshCw className={`w-3.5 h-3.5 text-slate-500 shrink-0 ${isRefreshingLive ? 'animate-spin' : ''}`} />
                     <span>Segarkan Stok &amp; Progres Picking</span>
                   </button>
+                  {canViewStorePull && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUtilsMenuOpen(false);
+                        setShowSetupModal(true);
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Settings className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span>Urutan Prioritas Store</span>
+                    </button>
+                  )}
                 </ResponsiveMenuPopover>
               </div>
             </div>
@@ -2072,7 +2105,27 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
             selectedOrderIds={selectedOrderIds}
             stockMap={stockMap}
             productCatalog={productCatalog}
-            storePriority={DEFAULT_ONLINE_FULFILMENT_SETUP.storePriority}
+            storePriority={fulfilmentSetup.storePriority}
+            onOpenStorePrioritySetup={() => {
+              setShowStorePullModal(false);
+              setShowSetupModal(true);
+            }}
+            onShowToast={onShowToast}
+          />
+        )}
+
+        {canViewStorePull && showSetupModal && (
+          <OnlineFulfilmentSetupModal
+            setup={fulfilmentSetup}
+            storageMode="table"
+            isAdmin={userIsAdmin}
+            initialTab="store_alert"
+            onClose={() => setShowSetupModal(false)}
+            onSave={async (nextSetup) => {
+              const saved = await saveOnlineFulfilmentSetup(nextSetup, actorName);
+              setFulfilmentSetup(saved);
+              onShowToast('Pengaturan prioritas Store berhasil disimpan.', 'success');
+            }}
             onShowToast={onShowToast}
           />
         )}

@@ -4531,14 +4531,22 @@ export function extractProductFromRow(row: Record<string, any>): ProductItem | n
     // 4. Store Outlets (LMP, MKG, BTS, CPJ, CWS, LWS, DPM, PHB, PMS, NSJ, PIM, SPM, GAIA, GST, LVL, SMS, PVJ, TP, etc.)
     const STORE_CODES = ['LMP', 'MKG', 'BTS', 'CPJ', 'CWS', 'LWS', 'DPM', 'PHB', 'PMS', 'NSJ', 'PIM', 'SPM', 'GAIA', 'GST', 'LVL', 'SMS', 'PVJ', 'TP'];
     STORE_CODES.forEach((code) => {
-      const q = Number(dp[code] ?? dp.cabang?.[code] ?? dp.b?.[code] ?? 0) || 0;
+      // Hati-hati: dp.TP di dealpos_channels adalah singkatan Tag Price (harga jual mis. 350000), BUKAN stok Tunjungan Plaza!
+      const candidateRaw =
+        code === 'TP'
+          ? dp.cabang?.TP ?? dp.b?.TP ?? (Number(dp.TP) > 0 && Number(dp.TP) < 10000 && !(price > 0 && Number(dp.TP) === price) ? dp.TP : 0)
+          : dp[code] ?? dp.cabang?.[code] ?? dp.b?.[code] ?? 0;
+      const q = Number(candidateRaw) || 0;
       b[code] = q;
     });
 
     // Also copy any compact flat non-meta outlet/channel keys directly from dp into b
     const FLAT_SKIP_KEYS = new Set([
-      'b', 'd', 'cabang', 'total_stok', 'MAP', 'LIVE', 'STUDIO', 'PERMAK', 'DEFECT',
+      'b', 'd', 'cabang', 'total_stok', 'TOTAL', 'total', 'MAP', 'LIVE', 'STUDIO', 'PERMAK', 'DEFECT',
       'Gudang Utama', 'Barang Live', 'Sample Studio', 'Permak / Cuci', 'Barang Cacat',
+      'TP', 'tp', 'tag_price', 'TagPrice', 'price', 'PRICE', 'harga', 'HARGA', 'Harga',
+      'hpp', 'HPP', 'cogs', 'COGS', 'unit_price', 'UnitPrice', 'modal', 'MODAL',
+      'WH', 'QC', 'GA', 'LOG', 'WEB', 'SHP', 'TPD', 'TTK', 'LZD', 'WOO',
     ]);
     Object.keys(dp).forEach((k) => {
       if (FLAT_SKIP_KEYS.has(k)) return;
@@ -4554,7 +4562,9 @@ export function extractProductFromRow(row: Record<string, any>): ProductItem | n
     // Also copy all keys from dp.b if available (legacy bloated format backward compatibility)
     if (dp.b && typeof dp.b === 'object') {
       Object.keys(dp.b).forEach((k) => {
-        b[k] = Number(dp.b[k]) || 0;
+        const n = Number(dp.b[k]) || 0;
+        if (k === 'TP' && (n >= 10000 || (price > 0 && n === price))) return;
+        b[k] = n;
       });
     }
 

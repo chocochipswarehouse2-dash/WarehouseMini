@@ -4,6 +4,8 @@ import {
   Copy,
   PackageX,
   RefreshCw,
+  RotateCcw,
+  Settings2,
   Sparkles,
   Store,
   X,
@@ -12,7 +14,6 @@ import { ProductItem } from '../../../types';
 import {
   autoAssignOptimalStores,
   extractStorePullLines,
-  generateAllStoresPullWording,
   generateStorePullWording,
   StorePullGroup,
   StorePullLine,
@@ -29,6 +30,7 @@ interface OnlineStorePullModalProps {
   stockMap: Map<string, StorePullStockLike>;
   productCatalog: ProductItem[];
   storePriority?: string[];
+  onOpenStorePrioritySetup?: () => void;
   onShowToast?: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
@@ -67,6 +69,7 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
   stockMap,
   productCatalog,
   storePriority = [],
+  onOpenStorePrioritySetup,
   onShowToast,
 }) => {
   const hasSelectedOrders = Boolean(selectedOrderIds && selectedOrderIds.size > 0);
@@ -75,6 +78,7 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
   );
   const [manualOverrides, setManualOverrides] = useState<Record<string, string>>({});
   const [excludedLineKeys, setExcludedLineKeys] = useState<Set<string>>(() => new Set());
+  const [editedWordings, setEditedWordings] = useState<Record<string, string>>({});
   const [activeStoreFilter, setActiveStoreFilter] = useState<string>('ALL');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -83,6 +87,7 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
     setScopeMode(selectedOrderIds && selectedOrderIds.size > 0 ? 'selected' : 'all');
     setActiveStoreFilter('ALL');
     setCopiedKey(null);
+    setEditedWordings({});
   }, [isOpen, selectedOrderIds]);
 
   const scopedOrders = useMemo(() => {
@@ -102,14 +107,11 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
     [rawLines, excludedLineKeys]
   );
 
-  // Hitung summary menggunakan seluruh item yang dicentang untuk alokasi & wording,
-  // namun tetap tampilkan rawLines agar admin bisa mencentang ulang item yang tidak dicentang.
   const summary = useMemo(
     () => autoAssignOptimalStores(includedLines, storePriority, manualOverrides),
     [includedLines, storePriority, manualOverrides]
   );
 
-  // Map baris teralokasi untuk menampilkan select Store di baris yang dicentang
   const assignedByKey = useMemo(() => {
     const map = new Map<string, StorePullLine>();
     for (const g of summary.groups) {
@@ -130,31 +132,50 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
 
   if (!isOpen) return null;
 
+  const clearEditedWordingForStores = (stores: string[]) => {
+    setEditedWordings((prev) => {
+      if (Object.keys(prev).length === 0) return prev;
+      const next = { ...prev };
+      stores.forEach((s) => delete next[s]);
+      return next;
+    });
+  };
+
   const handleToggleInclude = (key: string) => {
+    const currentLine = assignedByKey.get(key);
     setExcludedLineKeys((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
       return next;
     });
+    if (currentLine?.selectedStore) clearEditedWordingForStores([currentLine.selectedStore]);
+    else setEditedWordings({});
   };
 
-  const handleStoreChange = (lineKey: string, nextStore: string) => {
+  const handleStoreChange = (lineKey: string, prevStore: string | null, nextStore: string) => {
     setManualOverrides((prev) => ({
       ...prev,
       [lineKey]: nextStore,
     }));
+    clearEditedWordingForStores([prevStore || '', nextStore].filter(Boolean));
   };
 
   const handleResetAutoAssign = () => {
     setManualOverrides({});
     setExcludedLineKeys(new Set());
+    setEditedWordings({});
     setActiveStoreFilter('ALL');
-    onShowToast?.('Alokasi Store dikelompokkan ulang otomatis ke sesedikit mungkin Store.', 'info');
+    onShowToast?.('Alokasi Store dikelompokkan ulang otomatis mengikuti prioritas Store.', 'info');
+  };
+
+  const getActiveWording = (group: StorePullGroup): string => {
+    if (editedWordings[group.store] !== undefined) return editedWordings[group.store];
+    return generateStorePullWording(group, channelLabel);
   };
 
   const handleCopyGroup = async (group: StorePullGroup) => {
-    const text = generateStorePullWording(group, channelLabel);
+    const text = getActiveWording(group);
     const ok = await copyTextToClipboard(text);
     if (ok) {
       setCopiedKey(group.store);
@@ -171,7 +192,9 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
   const handleCopyAll = async () => {
     const targets = visibleGroups;
     if (targets.length === 0) return;
-    const text = generateAllStoresPullWording(targets, channelLabel);
+    const text = targets
+      .map((g) => getActiveWording(g))
+      .join('\n\n━━━━━━━━━━━━━━━━━━━━\n\n');
     const ok = await copyTextToClipboard(text);
     if (ok) {
       setCopiedKey('__ALL__');
@@ -183,6 +206,9 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
   };
 
   const hasOverrides = Object.keys(manualOverrides).length > 0 || excludedLineKeys.size > 0;
+  const cleanPriorityList = storePriority
+    .map((s) => String(s || '').trim().toUpperCase())
+    .filter(Boolean);
 
   return (
     <div
@@ -191,7 +217,7 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
       aria-modal="true"
       aria-labelledby="store-pull-modal-title"
     >
-      <div className="w-full sm:max-w-4xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[92dvh] overflow-hidden">
+      <div className="w-full sm:max-w-5xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[92dvh] overflow-hidden">
         {/* Header */}
         <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-start justify-between gap-3 bg-slate-50/70 dark:bg-slate-800/50">
           <div className="min-w-0">
@@ -207,7 +233,7 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
               </h2>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-              Otomatis mengumpulkan item dengan stok Gudang 0 menjadi wording siap salin per Store, lengkap dengan No. Pesanan masing-masing item.
+              Otomatis mengumpulkan item dengan stok Gudang 0 menjadi wording siap salin per Store, mengutamakan Store Prioritas dan mencantumkan No. Pesanan tiap item.
             </p>
           </div>
           <button
@@ -267,11 +293,23 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
+              {onOpenStorePrioritySetup && (
+                <button
+                  type="button"
+                  onClick={onOpenStorePrioritySetup}
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 inline-flex items-center gap-1.5"
+                  title="Atur urutan prioritas Store untuk ambil stok kosong"
+                >
+                  <Settings2 className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Atur Urutan Store</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={handleResetAutoAssign}
                 className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 inline-flex items-center gap-1.5"
-                title="Kelompokkan ulang semua item agar masuk ke sesedikit mungkin Store"
+                title="Kelompokkan ulang semua item agar masuk ke sesedikit mungkin Store Prioritas"
               >
                 {hasOverrides ? <RefreshCw className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5 text-indigo-500" />}
                 <span>{hasOverrides ? 'Reset & Gabung Otomatis' : 'Otomatis Gabung Store'}</span>
@@ -299,39 +337,50 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
             </div>
           </div>
 
-          {/* Store filter pills */}
-          {summary.groups.length > 1 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-              <button
-                type="button"
-                onClick={() => setActiveStoreFilter('ALL')}
-                className={`px-2.5 py-1 rounded-full text-xs font-semibold border shrink-0 transition-colors ${
-                  activeStoreFilter === 'ALL'
-                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
-                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                Semua Store ({summary.groups.length})
-              </button>
-              {summary.groups.map((g) => (
+          {/* Active Priority Sequence & Store Filter Pills */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {cleanPriorityList.length > 0 && (
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 flex-wrap">
+                <span className="font-semibold text-slate-600 dark:text-slate-300">Prioritas aktif:</span>
+                <span className="font-mono text-indigo-700 dark:text-indigo-300 font-semibold">
+                  {cleanPriorityList.join(' → ')}
+                </span>
+              </div>
+            )}
+
+            {summary.groups.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                 <button
-                  key={g.store}
                   type="button"
-                  onClick={() => setActiveStoreFilter(g.store)}
-                  className={`px-2.5 py-1 rounded-full text-xs font-semibold border shrink-0 transition-colors inline-flex items-center gap-1.5 ${
-                    activeStoreFilter === g.store
+                  onClick={() => setActiveStoreFilter('ALL')}
+                  className={`px-2.5 py-1 rounded-full text-xs font-semibold border shrink-0 transition-colors ${
+                    activeStoreFilter === 'ALL'
                       ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
-                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                   }`}
                 >
-                  <span className="font-mono">{g.store}</span>
-                  <span className="opacity-80 tabular-nums">
-                    ({g.totalPcs} pcs · {g.distinctOrders} ord)
-                  </span>
+                  Semua Store ({summary.groups.length})
                 </button>
-              ))}
-            </div>
-          )}
+                {summary.groups.map((g) => (
+                  <button
+                    key={g.store}
+                    type="button"
+                    onClick={() => setActiveStoreFilter(g.store)}
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold border shrink-0 transition-colors inline-flex items-center gap-1.5 ${
+                      activeStoreFilter === g.store
+                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
+                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <span className="font-mono">{g.store}</span>
+                    <span className="opacity-80 tabular-nums">
+                      ({g.totalPcs} pcs · {g.distinctOrders} ord)
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Body */}
@@ -348,10 +397,13 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
             </div>
           ) : (
             <>
-              {/* Grouped Stores */}
               {visibleGroups.map((group) => {
-                const wording = generateStorePullWording(group, channelLabel);
+                const defaultWording = generateStorePullWording(group, channelLabel);
+                const activeWording = getActiveWording(group);
+                const isEdited = editedWordings[group.store] !== undefined && editedWordings[group.store] !== defaultWording;
                 const isCopied = copiedKey === group.store;
+                const isGroupPriority = cleanPriorityList.includes(group.store);
+
                 return (
                   <div
                     key={group.store}
@@ -366,6 +418,11 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
                         <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                           {group.storeFullName}
                         </h3>
+                        {isGroupPriority && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800 text-[10px] font-semibold">
+                            Prioritas
+                          </span>
+                        )}
                         <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                           {group.totalPcs} pcs · {group.distinctOrders} pesanan
                         </span>
@@ -396,101 +453,144 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
                       </button>
                     </div>
 
-                    {/* Items inside this Store */}
-                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {group.items.map((item) => {
-                        const assigned = assignedByKey.get(item.key) || item;
-                        const currentOpt = item.storeOptions.find(
-                          (o) => o.store === assigned.selectedStore
-                        );
-                        const hasTightStock =
-                          currentOpt !== undefined && currentOpt.qty < item.qtyNeeded;
+                    {/* Two-Column Responsive Body: Items Left | Side-by-Side Wording Right */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12">
+                      {/* Left Column: Items & Store Selector */}
+                      <div className="lg:col-span-7 divide-y divide-slate-100 dark:divide-slate-800 lg:max-h-[420px] lg:overflow-y-auto">
+                        {group.items.map((item) => {
+                          const assigned = assignedByKey.get(item.key) || item;
+                          const currentOpt = item.storeOptions.find(
+                            (o) => o.store === assigned.selectedStore
+                          );
+                          const hasTightStock =
+                            currentOpt !== undefined && currentOpt.qty < item.qtyNeeded;
+                          const priorityOpts = item.storeOptions.filter((o) => o.isPriority);
+                          const nonPriorityOpts = item.storeOptions.filter((o) => !o.isPriority);
 
-                        return (
-                          <div
-                            key={item.key}
-                            className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-slate-50/60 dark:hover:bg-slate-800/40"
-                          >
-                            <label className="flex items-start gap-2.5 min-w-0 cursor-pointer flex-1">
-                              <input
-                                type="checkbox"
-                                checked={!excludedLineKeys.has(item.key)}
-                                onChange={() => handleToggleInclude(item.key)}
-                                className="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  {item.dailySeqNo !== null && (
-                                    <span className="px-1.5 py-0.5 rounded bg-slate-900 dark:bg-slate-700 text-white font-mono text-[11px] font-bold">
-                                      #{item.dailySeqNo}
+                          return (
+                            <div
+                              key={item.key}
+                              className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-slate-50/60 dark:hover:bg-slate-800/40"
+                            >
+                              <label className="flex items-start gap-2.5 min-w-0 cursor-pointer flex-1">
+                                <input
+                                  type="checkbox"
+                                  checked={!excludedLineKeys.has(item.key)}
+                                  onChange={() => handleToggleInclude(item.key)}
+                                  className="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    {item.dailySeqNo !== null && (
+                                      <span className="px-1.5 py-0.5 rounded bg-slate-900 dark:bg-slate-700 text-white font-mono text-[11px] font-bold">
+                                        #{item.dailySeqNo}
+                                      </span>
+                                    )}
+                                    <span className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100">
+                                      {item.orderNo}
                                     </span>
-                                  )}
-                                  <span className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100">
-                                    {item.orderNo}
-                                  </span>
-                                  <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                    · {item.recipientName} ({item.courierName})
-                                  </span>
-                                </div>
-                                <div className="text-xs text-slate-800 dark:text-slate-200 mt-0.5 flex items-center gap-1.5 flex-wrap">
-                                  <span className="font-semibold">{item.namaProduk}</span>
-                                  {item.size && item.size !== '-' && (
-                                    <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-medium">
-                                      Size {item.size}
+                                    <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                      · {item.recipientName} ({item.courierName})
                                     </span>
-                                  )}
-                                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                                    {item.sku}
-                                  </span>
-                                  <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 font-mono text-[11px] font-bold">
-                                    × {item.qtyNeeded} pcs
-                                  </span>
+                                  </div>
+                                  <div className="text-xs text-slate-800 dark:text-slate-200 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-semibold">{item.namaProduk}</span>
+                                    {item.size && item.size !== '-' && (
+                                      <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-medium">
+                                        Size {item.size}
+                                      </span>
+                                    )}
+                                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                      {item.sku}
+                                    </span>
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 font-mono text-[11px] font-bold">
+                                      × {item.qtyNeeded} pcs
+                                    </span>
+                                  </div>
                                 </div>
+                              </label>
+
+                              <div className="flex items-center gap-2 sm:shrink-0 pl-6 sm:pl-0">
+                                <select
+                                  value={assigned.selectedStore || ''}
+                                  onChange={(e) =>
+                                    handleStoreChange(item.key, assigned.selectedStore, e.target.value)
+                                  }
+                                  aria-label={`Pilih Store untuk ${item.sku} pesanan ${item.orderNo}`}
+                                  className={`min-h-[36px] max-w-full sm:max-w-[230px] px-2.5 py-1 rounded-lg text-xs font-medium border bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 ${
+                                    hasTightStock
+                                      ? 'border-amber-400 dark:border-amber-600'
+                                      : 'border-slate-200 dark:border-slate-700'
+                                  }`}
+                                >
+                                  {priorityOpts.length > 0 && nonPriorityOpts.length > 0 ? (
+                                    <>
+                                      <optgroup label="Store Prioritas">
+                                        {priorityOpts.map((opt) => (
+                                          <option key={opt.store} value={opt.store}>
+                                            {opt.store} — {opt.storeFullName} (stok {opt.qty})
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                      <optgroup label="Store Lain (Luar Prioritas)">
+                                        {nonPriorityOpts.map((opt) => (
+                                          <option key={opt.store} value={opt.store}>
+                                            {opt.store} — {opt.storeFullName} (stok {opt.qty})
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    </>
+                                  ) : (
+                                    item.storeOptions.map((opt) => (
+                                      <option key={opt.store} value={opt.store}>
+                                        {opt.store} — {opt.storeFullName} (stok {opt.qty})
+                                      </option>
+                                    ))
+                                  )}
+                                </select>
                               </div>
-                            </label>
-
-                            <div className="flex items-center gap-2 sm:shrink-0 pl-6 sm:pl-0">
-                              <select
-                                value={assigned.selectedStore || ''}
-                                onChange={(e) => handleStoreChange(item.key, e.target.value)}
-                                aria-label={`Pilih Store untuk ${item.sku} pesanan ${item.orderNo}`}
-                                className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-medium border bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 ${
-                                  hasTightStock
-                                    ? 'border-amber-400 dark:border-amber-600'
-                                    : 'border-slate-200 dark:border-slate-700'
-                                }`}
-                              >
-                                {item.storeOptions.map((opt) => (
-                                  <option key={opt.store} value={opt.store}>
-                                    {opt.store} — {opt.storeFullName} (stok {opt.qty})
-                                  </option>
-                                ))}
-                              </select>
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Ready-to-copy Wording Preview */}
-                    <div className="p-3.5 bg-slate-50 dark:bg-slate-950/60 border-t border-slate-200 dark:border-slate-800">
-                      <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          Pratinjau Wording Siap Kirim
-                        </span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Setiap item mencantumkan No. Pesanan terkait
-                        </span>
+                          );
+                        })}
                       </div>
-                      <pre className="text-xs leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words font-sans bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 select-all">
-                        {wording}
-                      </pre>
+
+                      {/* Right Column: Live Side-by-Side Ready-to-Copy Wording */}
+                      <div className="lg:col-span-5 p-3.5 bg-slate-50/80 dark:bg-slate-950/60 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 flex flex-col">
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                            Wording Siap Kirim ({group.store})
+                          </span>
+                          {isEdited && (
+                            <button
+                              type="button"
+                              onClick={() => clearEditedWordingForStores([group.store])}
+                              className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Reset Teks
+                            </button>
+                          )}
+                        </div>
+                        <textarea
+                          value={activeWording}
+                          onChange={(e) =>
+                            setEditedWordings((prev) => ({
+                              ...prev,
+                              [group.store]: e.target.value,
+                            }))
+                          }
+                          rows={10}
+                          className="w-full flex-1 min-h-[210px] text-xs leading-relaxed text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y"
+                        />
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                          Teks dapat langsung diedit jika diperlukan sebelum klik <b>Salin Wording</b>.
+                        </p>
+                      </div>
                     </div>
                   </div>
                 );
               })}
 
-              {/* Excluded / unchecked items (if any) */}
               {excludedPullableLines.length > 0 && (
                 <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5">
                   <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
@@ -517,13 +617,12 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
                 </div>
               )}
 
-              {/* Out of Stock Everywhere (Gudang = 0 AND Semua Store = 0) */}
               {(summary.outOfStockLines.length > 0 || summary.unallocatedLines.length > 0) && (
                 <div className="rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 p-4">
                   <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300 font-bold text-xs sm:text-sm mb-2">
                     <PackageX className="w-4 h-4 shrink-0" />
                     <span>
-                      Kosong Total di Gudang & Semua Store ({summary.outOfStockLines.length + summary.unallocatedLines.length} item)
+                      Kosong Total di Gudang &amp; Semua Store ({summary.outOfStockLines.length + summary.unallocatedLines.length} item)
                     </span>
                   </div>
                   <p className="text-xs text-rose-700/90 dark:text-rose-300/90 mb-2.5 font-semibold">

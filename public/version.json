@@ -1,12 +1,12 @@
 {
-  "version": "v2.67.0",
-  "versionCode": 870,
+  "version": "v2.67.1",
+  "versionCode": 871,
   "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v870-1756",
-  "releaseTitle": "WMS v2.67.0 — Filter Stok Gudang 0 & Wording Permintaan Tarik Store Lintas Marketplace",
+  "buildHash": "wms-261206-v871-1811",
+  "releaseTitle": "WMS v2.67.1 — Perbaikan Tag Price TP, Prioritas Store, & Wording Side-by-Side",
   "releaseNotes": [
-    "Filter pesanan stok Gudang 0 dan perlu tarik stok Store di seluruh tab Marketplace aktif (Shopee, TikTok & Tokopedia, Website, WooCommerce, IG Live)",
-    "Generator wording siap salin per Store yang menggabungkan item lintas pesanan ke sesedikit mungkin Store dan selalu mencantumkan No. Pesanan tiap item"
+    "Memperbaiki pembacaan Tag Price TP (350000) agar tidak terbaca sebagai stok Tunjungan Plaza Surabaya",
+    "Menegakkan Tier-1 Urutan Prioritas Store serta menampilkan wording siap salin langsung di samping daftar item + tombol cepat Atur Urutan Store"
   ],
   "minSupportedVersion": "v2.0.0"
 }

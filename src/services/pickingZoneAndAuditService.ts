@@ -906,23 +906,32 @@ export async function diagnosePickingObstaclesForSkus(
     const dpMap = masterAny?.dealpos_channels && typeof masterAny.dealpos_channels === 'object' ? masterAny.dealpos_channels : {};
     const dpCabang = dpMap?.cabang && typeof dpMap.cabang === 'object' ? dpMap.cabang : {};
     const dpB = dpMap?.b && typeof dpMap.b === 'object' ? dpMap.b : {};
+    const masterPrice = Number(lookup.masterItem?.price || masterAny?.harga || 0) || 0;
+    const NON_STORE_DIAG_KEYS = new Set([
+      'WAREHOUSE', 'MARKETPLACE', 'TOTAL', 'TOTAL_STOK', 'ONLINE',
+      'WH', 'QC', 'GA', 'LOG', 'MAP', 'LIVE', 'STUDIO', 'PERMAK', 'DEFECT',
+      'WEB', 'SHP', 'TPD', 'TTK', 'LZD', 'WOO',
+      'PRICE', 'HARGA', 'TAG_PRICE', 'TAGPRICE', 'HPP', 'COGS', 'UNIT_PRICE', 'MODAL',
+    ]);
+    const isCorruptedTpPrice = (code: string, q: number) =>
+      (code === 'TP' && q >= 10000) || (masterPrice > 0 && q === masterPrice && q >= 10000);
 
     const storeStocks: Array<{ store: string; qty: number }> = [];
     const seenStores = new Set<string>();
     for (const storeCode of storePriority) {
       const code = String(storeCode || '').trim().toUpperCase();
-      if (!code || seenStores.has(code)) continue;
+      if (!code || seenStores.has(code) || NON_STORE_DIAG_KEYS.has(code)) continue;
       seenStores.add(code);
-      const q = Number(bMap[code] ?? dpMap[code] ?? dpCabang[code] ?? dpB[code] ?? 0) || 0;
-      if (q > 0) storeStocks.push({ store: code, qty: q });
+      const rawVal = code === 'TP' ? (dpCabang[code] ?? dpB[code] ?? bMap[code]) : (bMap[code] ?? dpMap[code] ?? dpCabang[code] ?? dpB[code]);
+      const q = Number(rawVal ?? 0) || 0;
+      if (q > 0 && !isCorruptedTpPrice(code, q)) storeStocks.push({ store: code, qty: q });
     }
     // Tambahkan store lain yang punya stok > 0 di luar storePriority agar kroscek admin lengkap
     for (const [k, v] of Object.entries({ ...dpB, ...dpCabang, ...bMap })) {
       const code = String(k || '').trim().toUpperCase();
-      if (!code || seenStores.has(code)) continue;
-      if (['WAREHOUSE', 'MARKETPLACE', 'TOTAL', 'TOTAL_STOK', 'ONLINE'].includes(code)) continue;
+      if (!code || seenStores.has(code) || NON_STORE_DIAG_KEYS.has(code)) continue;
       const q = Number(v) || 0;
-      if (q > 0) {
+      if (q > 0 && !isCorruptedTpPrice(code, q)) {
         seenStores.add(code);
         storeStocks.push({ store: code, qty: q });
       }
