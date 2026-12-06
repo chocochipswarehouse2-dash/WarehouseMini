@@ -4,6 +4,19 @@
 
 ---
 
+## v2.67.3 — 6 Desember 2026
+**Modul**: Perbaikan Crash, Lemot, & Infinite Egress Loop pada Modal Hambatan Picking (`OnlinePickingObstaclesModal.tsx`, `pickingZoneAndAuditService.ts`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `ManualShipmentTab.tsx`)
+- **Penghapusan Total Infinite Microtask Render & Fetch Loop (Penyebab Browser Freeze/Crash + Badai Egress Supabase)**:
+  - Menemukan & menutup 3 sumber loop sekaligus saat modal **Hambatan Picking** dibuka: (1) `useEffect([onResolutionsChange])` memanggil `fetchPickingObstacleResolutionsMap(false)` yang langsung resolve dari cache lalu memanggil callback inline induk `setPickingProgress(...)` -> re-render induk -> fungsi & array baru -> loop ratusan kali/detik; (2) setiap iterasi loop memicu `useEffect([runCrosscheck])` yang menembak 4 query PostgREST paralel (`forceRefresh: true`) terus-menerus; (3) timer 1-detik SLA pada tab Marketplace terus me-render ulang modal setiap detik.
+  - Memindahkan seluruh prop volatil (`productCatalog`, `storePriority`, callback) ke `useRef`, mengunci sync `fetchPickingObstacleResolutionsMap` **1x saat mount dengan diff-check**, mengunci auto-kroscek ketat dengan **signature primitif `activeShortDiagSig`** + stale-request token + `{ forceRefresh: false }` (refresh paksa hanya saat klik manual **`Re-Sync Lokasi (Delta)`** dengan cooldown 2 detik), membungkus modal dengan `React.memo`, serta menambahkan **paginasi progresif 25 kartu/halaman** agar batch besar tetap ringan di Desktop maupun HP.
+- **Optimasi Query & Egress `pickingZoneAndAuditService.ts`**:
+  - Menambahkan **cache 30 detik + in-flight deduplication** pada `diagnosePickingObstaclesForSkus`, **cache 15 detik + in-flight dedup + filter SQL `created_at=gte.<14d>`** pada `fetchActivePickingReservationsForSkus`, serta **in-flight dedup** pada `fetchPickingObstacleResolutionsMap`.
+  - Menambahkan **filter SQL `timestamp=gte.<24h>`** pada query `log_produk`, parallel chunking aman (40 SKU/chunk), serta pre-indexing `Map` **$O(N + M)$** untuk menghilangkan `.filter()` berulang di dalam loop SKU.
+- **Stabilisasi 4 Tab Induk (`ShopeeTab`, `TikTokTab`, `OnlineMarketplaceTab`, `ManualShipmentTab`)**:
+  - Memoize seluruh array & callback prop modal dan menjeda `setInterval` 1-detik pada tab Marketplace selama modal Hambatan Picking terbuka.
+
+---
+
 ## v2.67.2 — 6 Desember 2026
 **Modul**: Opsi Tampilan 2-Mode (`Tabel` & `Kartu`) Riwayat Penerimaan Barang (`src/components/PenerimaanBarang/MutasiStoreTab.tsx`, `src/components/PenerimaanBarang/PenerimaanPaketTab.tsx`)
 - **Penambahan Switcher `Tabel` & `Kartu` pada Riwayat Penerimaan Store & Paket (0 Byte Egress)**:

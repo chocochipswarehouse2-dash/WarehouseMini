@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import {
   X,
   AlertTriangle,
@@ -17,7 +17,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { ProductItem } from '../../../types';
-import { lookupProductBySku } from '../../../utils/productLookup';
+import { lookupProductBySku, buildProductLookupMap } from '../../../utils/productLookup';
 import {
   OverPickAlertEntry,
   WrongSkuAlertEntry,
@@ -152,7 +152,21 @@ function formatResolvedAtId(iso?: string): string {
   }
 }
 
-export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalProps> = ({
+const PAGE_CHUNK_SIZE = 25;
+
+function buildResolutionsSignature(map?: PickingObstacleResolutionsMap | null): string {
+  if (!map) return '';
+  const keys = Object.keys(map).sort();
+  if (keys.length === 0) return '';
+  return keys
+    .map((k) => {
+      const e = map[k];
+      return `${k}:${e?.qtySnapshot || 0}:${e?.resolvedAt || ''}:${e?.note || ''}`;
+    })
+    .join('|');
+}
+
+const OnlinePickingObstaclesModalInner: React.FC<OnlinePickingObstaclesModalProps> = ({
   marketplaceLabel,
   shortPickAlerts,
   overPickAlerts,
@@ -176,32 +190,72 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
   const [lastResyncIso, setLastResyncIso] = useState<string | null>(null);
   const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
   const [copiedReport, setCopiedReport] = useState<boolean>(false);
+  const [visibleLimit, setVisibleLimit] = useState<number>(PAGE_CHUNK_SIZE);
 
   // Inline Resolve form state
   const [resolvingKey, setResolvingKey] = useState<string | null>(null);
   const [resolveNote, setResolveNote] = useState<string>('');
   const [savingResolveKey, setSavingResolveKey] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (obstacleResolutions) {
-      setResolutionsMap(obstacleResolutions);
-    }
-  }, [obstacleResolutions]);
+  // Refs untuk mencegah infinite useEffect loop akibat prop array/callback inline atau timer 1-detik parent
+  const productCatalogRef = useRef(productCatalog);
+  productCatalogRef.current = productCatalog;
+  const storePriorityRef = useRef(storePriority);
+  storePriorityRef.current = storePriority;
+  const onResolutionsChangeRef = useRef(onResolutionsChange);
+  onResolutionsChangeRef.current = onResolutionsChange;
+  const onShowToastRef = useRef(onShowToast);
+  onShowToastRef.current = onShowToast;
+  const resolutionsMapRef = useRef(resolutionsMap);
+  resolutionsMapRef.current = resolutionsMap;
 
-  // Tarik versi terbaru dari server 1x saat modal dibuka agar sinkron lintas admin
+  const isMountedRef = useRef(true);
+  const diagRequestIdRef = useRef(0);
+  const lastAutoDiagSigRef = useRef('');
+  const lastManualResyncAtRef = useRef(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // Sinkronkan hanya saat isi obstacleResolutions dari parent benar-benar berbeda (anti re-render loop)
+  const incomingResolutionsSig = useMemo(
+    () => buildResolutionsSignature(obstacleResolutions),
+    [obstacleResolutions]
+  );
+
+  useEffect(() => {
+    if (!obstacleResolutions) return;
+    if (incomingResolutionsSig === buildResolutionsSignature(resolutionsMapRef.current)) return;
+    resolutionsMapRef.current = obstacleResolutions;
+    setResolutionsMap(obstacleResolutions);
+  }, [incomingResolutionsSig, obstacleResolutions]);
+
+  // Tarik versi terbaru dari server STRICTLY 1x saat modal mount agar sinkron lintas admin (0 loop!)
   useEffect(() => {
     let active = true;
     fetchPickingObstacleResolutionsMap(false)
       .then((latest) => {
         if (!active) return;
-        setResolutionsMap(latest);
-        onResolutionsChange?.(latest);
+        const nextSig = buildResolutionsSignature(latest);
+        const curSig = buildResolutionsSignature(resolutionsMapRef.current);
+        if (nextSig !== curSig) {
+          resolutionsMapRef.current = latest;
+          setResolutionsMap(latest);
+          onResolutionsChangeRef.current?.(latest);
+        }
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [onResolutionsChange]);
+  }, []);
+
+  // Pre-index Master Produk O(1) (WeakMap-cached) agar render kartu 100% instan
+  const catalogMap = useMemo(() => buildProductLookupMap(productCatalog), [productCatalog]);
 
   const allGroupedShort = useMemo<GroupedShortSku[]>(() => {
     const map = new Map<string, GroupedShortSku>();
@@ -209,7 +263,7 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
       const sku = String(al.sku || '').trim().toUpperCase();
       const batch = String(al.batchNoSj || '').trim().toUpperCase();
       if (!sku) continue;
-      const master = lookupProductBySku(sku, productCatalog, al.nama_produk, al.size);
+      const master = lookupProductBySku(sku, catalogMap, al.nama_produk, al.size);
       const resolvedName = master.nama_produk || al.nama_produk || sku;
       const resolvedSize = master.size || al.size || '-';
       const key = `${batch}::${sku}`;
@@ -251,7 +305,7 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
       }
     }
     return Array.from(map.values()).sort((a, b) => b.totalShortQty - a.totalShortQty);
-  }, [shortPickAlerts, productCatalog]);
+  }, [shortPickAlerts, catalogMap]);
 
   const { activeGroupedShort, activeOverAlerts, activeWrongAlerts, resolvedItems } = useMemo(() => {
     const actShort: GroupedShortSku[] = [];
@@ -286,7 +340,7 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
       const rKey = buildPickingObstacleKey('over', ov.invoicePicking || ov.batchNoSj, ov.sku);
       if (isPickingObstacleResolved(resolutionsMap, rKey, ov.overQty)) {
         const res = resolutionsMap[rKey];
-        const m = lookupProductBySku(ov.sku, productCatalog, ov.nama_produk);
+        const m = lookupProductBySku(ov.sku, catalogMap, ov.nama_produk);
         resList.push({
           resolutionKey: rKey,
           kind: 'over',
@@ -308,7 +362,7 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
       const rKey = buildPickingObstacleKey('wrong', wr.invoicePicking || wr.batchNoSj, wr.sku);
       if (isPickingObstacleResolved(resolutionsMap, rKey, wr.qty)) {
         const res = resolutionsMap[rKey];
-        const m = lookupProductBySku(wr.sku, productCatalog);
+        const m = lookupProductBySku(wr.sku, catalogMap);
         resList.push({
           resolutionKey: rKey,
           kind: 'wrong',
@@ -336,7 +390,19 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
       activeWrongAlerts: actWrong,
       resolvedItems: resList,
     };
-  }, [allGroupedShort, overPickAlerts, wrongSkuAlerts, resolutionsMap, productCatalog]);
+  }, [allGroupedShort, overPickAlerts, wrongSkuAlerts, resolutionsMap, catalogMap]);
+
+  const activeGroupedShortRef = useRef(activeGroupedShort);
+  activeGroupedShortRef.current = activeGroupedShort;
+
+  // Signature primitif stabil untuk auto-kroscek (anti-loop saat parent re-render / timer 1 detik / productCatalog patch)
+  const activeShortDiagSig = useMemo(() => {
+    if (activeGroupedShort.length === 0) return '';
+    return activeGroupedShort
+      .map((g) => `${g.batchNoSj}:${g.sku}:${g.totalShortQty}:${g.failedLocations.join(',')}`)
+      .sort()
+      .join('|');
+  }, [activeGroupedShort]);
 
   const initialTab: ObstacleTab =
     activeGroupedShort.length > 0
@@ -350,17 +416,31 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
             : 'short';
   const [activeTab, setActiveTab] = useState<ObstacleTab>(initialTab);
 
+  // Reset pagination saat berpindah tab agar DOM selalu ringan
+  useEffect(() => {
+    setVisibleLimit(PAGE_CHUNK_SIZE);
+  }, [activeTab]);
+
   const runCrosscheck = useCallback(async (isManualClick = false) => {
-    if (activeGroupedShort.length === 0) {
-      setDiagMap(new Map());
+    const currentShort = activeGroupedShortRef.current;
+    if (currentShort.length === 0) {
+      setDiagMap((prev) => (prev.size > 0 ? new Map() : prev));
       return;
     }
+
+    if (isManualClick) {
+      const nowMs = Date.now();
+      if (nowMs - lastManualResyncAtRef.current < 2000) return;
+      lastManualResyncAtRef.current = nowMs;
+    }
+
+    const reqId = ++diagRequestIdRef.current;
     setLoadingDiag(true);
     try {
       const shortBySku = new Map<string, number>();
       const excludeBatches = new Set<string>();
       const failedLocsBySku = new Map<string, Set<string>>();
-      for (const g of activeGroupedShort) {
+      for (const g of currentShort) {
         shortBySku.set(g.sku, (shortBySku.get(g.sku) || 0) + g.totalShortQty);
         if (g.batchNoSj) excludeBatches.add(g.batchNoSj);
         if (g.failedLocations.length > 0) {
@@ -370,11 +450,14 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
       }
       const res = await diagnosePickingObstaclesForSkus(
         shortBySku,
-        storePriority,
-        productCatalog,
+        storePriorityRef.current,
+        productCatalogRef.current,
         Array.from(excludeBatches),
-        failedLocsBySku
+        failedLocsBySku,
+        { forceRefresh: isManualClick }
       );
+      if (!isMountedRef.current || diagRequestIdRef.current !== reqId) return;
+
       setDiagMap(res);
       setLastResyncIso(new Date().toISOString());
 
@@ -386,7 +469,7 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
           else if (d.freeBlokFQty > 0) blokFFoundCount++;
         }
         if (altFoundCount > 0 || blokFFoundCount > 0) {
-          onShowToast(
+          onShowToastRef.current(
             `Re-Sync selesai (${shortBySku.size} SKU kurang dicek, item Picked dilewati): ${
               altFoundCount > 0 ? `${altFoundCount} SKU ditemukan di Lokasi Alternatif (Lokasi 2)` : ''
             }${altFoundCount > 0 && blokFFoundCount > 0 ? ' · ' : ''}${
@@ -395,22 +478,33 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
             'success'
           );
         } else {
-          onShowToast(
+          onShowToastRef.current(
             `Re-Sync selesai (${shortBySku.size} SKU kurang dicek, item Picked dilewati): data lokasi & stok terbaru sudah dimuat.`,
             'info'
           );
         }
       }
     } catch (err: any) {
-      onShowToast(err?.message || 'Gagal melakukan Re-Sync stok & lokasi cadangan', 'error');
+      if (!isMountedRef.current || diagRequestIdRef.current !== reqId) return;
+      onShowToastRef.current(err?.message || 'Gagal melakukan Re-Sync stok & lokasi cadangan', 'error');
     } finally {
-      setLoadingDiag(false);
+      if (isMountedRef.current && diagRequestIdRef.current === reqId) {
+        setLoadingDiag(false);
+      }
     }
-  }, [activeGroupedShort, storePriority, productCatalog, onShowToast]);
+  }, []);
 
+  // Jalankan auto-kroscek HANYA saat daftar SKU kurang aktif benar-benar berubah (0 loop, 0 egress duplikat!)
   useEffect(() => {
+    if (!activeShortDiagSig) {
+      lastAutoDiagSigRef.current = '';
+      setDiagMap((prev) => (prev.size > 0 ? new Map() : prev));
+      return;
+    }
+    if (activeShortDiagSig === lastAutoDiagSigRef.current) return;
+    lastAutoDiagSigRef.current = activeShortDiagSig;
     void runCrosscheck(false);
-  }, [runCrosscheck]);
+  }, [activeShortDiagSig, runCrosscheck]);
 
   const openInlineResolve = (key: string, defaultPreset: string) => {
     if (resolvingKey === key) {
@@ -745,7 +839,8 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
                   Tidak ada produk kurang / gagal picking yang masih aktif saat ini.
                 </div>
               ) : (
-                activeGroupedShort.map((g) => {
+                <>
+                  {activeGroupedShort.slice(0, visibleLimit).map((g) => {
                   const diag = diagMap.get(g.sku);
                   const orderNos = Array.from(new Set(g.affectedOrders.map((o) => o.orderNo)));
                   const suggestedReason = diag
@@ -1028,7 +1123,19 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
                       })}
                     </div>
                   );
-                })
+                  })}
+                  {activeGroupedShort.length > visibleLimit && (
+                    <div className="pt-1 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleLimit((prev) => prev + PAGE_CHUNK_SIZE)}
+                        className="py-2 px-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-bold text-slate-700 dark:text-slate-200"
+                      >
+                        Tampilkan +{Math.min(PAGE_CHUNK_SIZE, activeGroupedShort.length - visibleLimit)} lainnya (sisa {activeGroupedShort.length - visibleLimit})
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}
@@ -1041,8 +1148,9 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
                   Tidak ada temuan lebih ambil (Over-Pick) aktif pada batch saat ini.
                 </div>
               ) : (
-                activeOverAlerts.map((ov, idx) => {
-                  const ovMaster = lookupProductBySku(ov.sku, productCatalog, ov.nama_produk);
+                <>
+                  {activeOverAlerts.slice(0, visibleLimit).map((ov, idx) => {
+                  const ovMaster = lookupProductBySku(ov.sku, catalogMap, ov.nama_produk);
                   const ovName = ovMaster.nama_produk || ov.nama_produk || ov.sku;
                   const ovSize = ovMaster.size && ovMaster.size !== '-' ? ovMaster.size : '';
                   const rKey = buildPickingObstacleKey('over', ov.invoicePicking || ov.batchNoSj, ov.sku);
@@ -1101,7 +1209,19 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
                       })}
                     </div>
                   );
-                })
+                  })}
+                  {activeOverAlerts.length > visibleLimit && (
+                    <div className="pt-1 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleLimit((prev) => prev + PAGE_CHUNK_SIZE)}
+                        className="py-2 px-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-bold text-slate-700 dark:text-slate-200"
+                      >
+                        Tampilkan +{Math.min(PAGE_CHUNK_SIZE, activeOverAlerts.length - visibleLimit)} lainnya (sisa {activeOverAlerts.length - visibleLimit})
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}
@@ -1114,8 +1234,9 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
                   Tidak ada temuan salah ambil SKU aktif di luar daftar picking pada batch saat ini.
                 </div>
               ) : (
-                activeWrongAlerts.map((wr, idx) => {
-                  const wrMaster = lookupProductBySku(wr.sku, productCatalog);
+                <>
+                  {activeWrongAlerts.slice(0, visibleLimit).map((wr, idx) => {
+                  const wrMaster = lookupProductBySku(wr.sku, catalogMap);
                   const wrName = wrMaster.found ? wrMaster.nama_produk : '';
                   const wrSize = wrMaster.size && wrMaster.size !== '-' ? wrMaster.size : '';
                   const rKey = buildPickingObstacleKey('wrong', wr.invoicePicking || wr.batchNoSj, wr.sku);
@@ -1176,7 +1297,19 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
                       })}
                     </div>
                   );
-                })
+                  })}
+                  {activeWrongAlerts.length > visibleLimit && (
+                    <div className="pt-1 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleLimit((prev) => prev + PAGE_CHUNK_SIZE)}
+                        className="py-2 px-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-bold text-slate-700 dark:text-slate-200"
+                      >
+                        Tampilkan +{Math.min(PAGE_CHUNK_SIZE, activeWrongAlerts.length - visibleLimit)} lainnya (sisa {activeWrongAlerts.length - visibleLimit})
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}
@@ -1189,7 +1322,8 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
                   Belum ada hambatan picking yang ditandai selesai (Resolve) pada batch aktif.
                 </div>
               ) : (
-                resolvedItems.map((it) => {
+                <>
+                  {resolvedItems.slice(0, visibleLimit).map((it) => {
                   const isBusy = savingResolveKey === it.resolutionKey;
                   return (
                     <div
@@ -1249,7 +1383,19 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
                       </div>
                     </div>
                   );
-                })
+                  })}
+                  {resolvedItems.length > visibleLimit && (
+                    <div className="pt-1 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleLimit((prev) => prev + PAGE_CHUNK_SIZE)}
+                        className="py-2 px-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-bold text-slate-700 dark:text-slate-200"
+                      >
+                        Tampilkan +{Math.min(PAGE_CHUNK_SIZE, resolvedItems.length - visibleLimit)} lainnya (sisa {resolvedItems.length - visibleLimit})
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}
@@ -1288,3 +1434,5 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
     </div>
   );
 };
+
+export const OnlinePickingObstaclesModal = React.memo(OnlinePickingObstaclesModalInner);

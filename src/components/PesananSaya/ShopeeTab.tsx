@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { lookupProductBySku } from '../../utils/productLookup';
 import {
   Upload,
@@ -544,11 +544,52 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   const showLokasiCol = !isPostWarehouseTab;
 
   useEffect(() => {
-    if (!isTabActive) return;
+    if (!isTabActive || showObstaclesModal) return;
     setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), isArchiveTab ? 30000 : 1000);
     return () => clearInterval(id);
-  }, [isArchiveTab, isTabActive]);
+  }, [isArchiveTab, isTabActive, showObstaclesModal]);
+
+  const normalizedShortPickAlertsForModal = useMemo(
+    () =>
+      (pickingProgress.shortPickAlerts || []).map((al) => ({
+        sku: al.item.sku,
+        nama_produk: al.item.nama_produk,
+        size: al.item.size,
+        shortQty: al.shortQty,
+        batchNoSj: al.batchNoSj,
+        invoicePicking: al.invoicePicking,
+        orderNo: al.order.order_no,
+        orderSeqNo: al.order.daily_seq_no,
+        recipientName: al.order.recipient_name,
+        orderId: al.order.id,
+        initialLokasi: al.item.lokasi,
+      })),
+    [pickingProgress.shortPickAlerts]
+  );
+
+  const stableOverPickAlertsForModal = useMemo(
+    () => pickingProgress.overPickAlerts || [],
+    [pickingProgress.overPickAlerts]
+  );
+
+  const stableWrongSkuAlertsForModal = useMemo(
+    () => pickingProgress.wrongSkuAlerts || [],
+    [pickingProgress.wrongSkuAlerts]
+  );
+
+  const handleObstacleResolutionsChange = useCallback(
+    (nextMap: NonNullable<OnlinePickingProgressResult['obstacleResolutions']>) => {
+      setPickingProgress((prev) =>
+        prev.obstacleResolutions === nextMap ? prev : { ...prev, obstacleResolutions: nextMap }
+      );
+    },
+    []
+  );
+
+  const handleCloseObstaclesModal = useCallback(() => {
+    setShowObstaclesModal(false);
+  }, []);
 
   const hasFetchedInitialStockRef = useRef(false);
 
@@ -3477,30 +3518,16 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
       {canViewPickingObstacles && showObstaclesModal && (
         <OnlinePickingObstaclesModal
           marketplaceLabel="Shopee"
-          shortPickAlerts={pickingProgress.shortPickAlerts.map((al) => ({
-            sku: al.item.sku,
-            nama_produk: al.item.nama_produk,
-            size: al.item.size,
-            shortQty: al.shortQty,
-            batchNoSj: al.batchNoSj,
-            invoicePicking: al.invoicePicking,
-            orderNo: al.order.order_no,
-            orderSeqNo: al.order.daily_seq_no,
-            recipientName: al.order.recipient_name,
-            orderId: al.order.id,
-            initialLokasi: al.item.lokasi,
-          }))}
-          overPickAlerts={pickingProgress.overPickAlerts || []}
-          wrongSkuAlerts={pickingProgress.wrongSkuAlerts || []}
+          shortPickAlerts={normalizedShortPickAlertsForModal}
+          overPickAlerts={stableOverPickAlertsForModal}
+          wrongSkuAlerts={stableWrongSkuAlertsForModal}
           storePriority={setup.storePriority}
           productCatalog={productCatalog}
           blokFWaGroupTarget={setup.blokFWaGroupTarget}
           actorName={actorName}
           obstacleResolutions={pickingProgress.obstacleResolutions}
-          onResolutionsChange={(nextMap) => {
-            setPickingProgress((prev) => ({ ...prev, obstacleResolutions: nextMap }));
-          }}
-          onClose={() => setShowObstaclesModal(false)}
+          onResolutionsChange={handleObstacleResolutionsChange}
+          onClose={handleCloseObstaclesModal}
           onMoveOrdersToPending={async (orderNos, suggestedReason) => {
             const targetIds = orders
               .filter((o) => orderNos.includes(o.order_no) && o.wms_status !== 'pending')

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { NumberInput } from '../common/NumberInput';
 import {
   Package, PackageCheck, Search, Plus, Trash2, Send, RefreshCw, Printer, AlertTriangle, AlertCircle, Check, CheckCircle2, FileText, ChevronDown, QrCode, ShoppingBag, X, MapPin, Truck, History, Calendar, User, ArrowLeft, Copy, Clock, MessageCircle, MessageSquare, ExternalLink, Store, FileCheck, Layers, AlertOctagon, RotateCcw, Ban, SendHorizonal, Scissors, Sparkles, Camera, Image as ImageIcon, Upload, Eye, Loader2, Mail, Filter, Cog, Play, CheckSquare, Building2, LayoutGrid, Table, GitFork, ShieldAlert, HelpCircle, ArrowUpDown, MoreHorizontal
@@ -972,6 +972,62 @@ _WMS Warehouse System_`;
       isMounted = false;
     };
   }, [activePickingSjSig, canViewPickingObstacles]);
+
+  const manualObstacleStorePriority = useMemo(
+    () => ['MKG', 'PIM', 'PIK', 'GC', 'SBY', 'BDG', 'MDN', 'BALI'],
+    []
+  );
+
+  const stockMapForObstacleRef = useRef(stockMap);
+  stockMapForObstacleRef.current = stockMap;
+
+  const normalizedManualShortPickAlertsForModal = useMemo(
+    () =>
+      (pickingProgress.shortPickAlerts || []).map((a) => ({
+        sku: String(a.item?.sku || '').trim().toUpperCase(),
+        nama_produk: String(a.item?.nama_produk || a.item?.sku || ''),
+        size: a.item?.size || '',
+        shortQty: a.shortQty,
+        batchNoSj: a.batchNoSj,
+        invoicePicking: a.invoicePicking,
+        orderNo: a.order?.no_pesanan || a.order?.no_transaksi_customer || '-',
+        orderSeqNo: a.order?.daily_seq_no,
+        recipientName: a.order?.nama_tujuan || '',
+        initialLokasi:
+          (a.item as any)?.lokasi ||
+          stockMapForObstacleRef.current.get(String(a.item?.sku || '').trim().toUpperCase())?.primaryLokasi,
+      })),
+    [pickingProgress.shortPickAlerts]
+  );
+
+  const stableManualOverPickAlertsForModal = useMemo(
+    () => pickingProgress.overPickAlerts || [],
+    [pickingProgress.overPickAlerts]
+  );
+
+  const stableManualWrongSkuAlertsForModal = useMemo(
+    () => pickingProgress.wrongSkuAlerts || [],
+    [pickingProgress.wrongSkuAlerts]
+  );
+
+  const handleManualObstacleResolutionsChange = useCallback(
+    (nextMap: NonNullable<ManualPickingProgressResult['obstacleResolutions']>) => {
+      setPickingProgress((prev) =>
+        prev.obstacleResolutions === nextMap ? prev : { ...prev, obstacleResolutions: nextMap }
+      );
+    },
+    []
+  );
+
+  const handleCloseManualObstaclesModal = useCallback(() => {
+    setShowObstaclesModal(false);
+  }, []);
+
+  const handleAfterManualObstaclePickingAction = useCallback(() => {
+    fetchManualPickingProgress(ordersRef.current)
+      .then((p) => setPickingProgress(p))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!canViewPickingObstacles) return;
@@ -8315,36 +8371,17 @@ _WMS Warehouse System_`;
       {canViewPickingObstacles && showObstaclesModal && (
         <OnlinePickingObstaclesModal
           marketplaceLabel="Manual Shipment"
-          shortPickAlerts={(pickingProgress.shortPickAlerts || []).map((a) => ({
-            sku: String(a.item?.sku || '').trim().toUpperCase(),
-            nama_produk: String(a.item?.nama_produk || a.item?.sku || ''),
-            size: a.item?.size || '',
-            shortQty: a.shortQty,
-            batchNoSj: a.batchNoSj,
-            invoicePicking: a.invoicePicking,
-            orderNo: a.order?.no_pesanan || a.order?.no_transaksi_customer || '-',
-            orderSeqNo: a.order?.daily_seq_no,
-            recipientName: a.order?.nama_tujuan || '',
-            initialLokasi:
-              (a.item as any)?.lokasi ||
-              stockMap.get(String(a.item?.sku || '').trim().toUpperCase())?.primaryLokasi,
-          }))}
-          overPickAlerts={pickingProgress.overPickAlerts || []}
-          wrongSkuAlerts={pickingProgress.wrongSkuAlerts || []}
-          storePriority={['MKG', 'PIM', 'PIK', 'GC', 'SBY', 'BDG', 'MDN', 'BALI']}
+          shortPickAlerts={normalizedManualShortPickAlertsForModal}
+          overPickAlerts={stableManualOverPickAlertsForModal}
+          wrongSkuAlerts={stableManualWrongSkuAlertsForModal}
+          storePriority={manualObstacleStorePriority}
           productCatalog={productCatalog}
           actorName={session?.name || getUserPersonName(session?.username) || session?.username || 'Admin Gudang'}
           obstacleResolutions={pickingProgress.obstacleResolutions}
-          onResolutionsChange={(nextMap) => {
-            setPickingProgress((prev) => ({ ...prev, obstacleResolutions: nextMap }));
-          }}
-          onClose={() => setShowObstaclesModal(false)}
-          onAfterPickingAction={() => {
-            fetchManualPickingProgress(ordersRef.current)
-              .then((p) => setPickingProgress(p))
-              .catch(() => {});
-          }}
-          onShowToast={(msg, type) => onShowToast(msg, type)}
+          onResolutionsChange={handleManualObstacleResolutionsChange}
+          onClose={handleCloseManualObstaclesModal}
+          onAfterPickingAction={handleAfterManualObstaclePickingAction}
+          onShowToast={onShowToast}
         />
       )}
     </>

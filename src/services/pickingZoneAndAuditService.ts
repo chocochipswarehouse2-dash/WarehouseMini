@@ -10,7 +10,7 @@ import {
   getSystemDocs,
   saveSystemDoc,
 } from './supabase';
-import { lookupProductBySku } from '../utils/productLookup';
+import { lookupProductBySku, buildProductLookupMap } from '../utils/productLookup';
 import { sendFonnteMessage } from './whatsapp';
 
 export const BLOK_F_SJ_SUFFIX = '-BF';
@@ -199,50 +199,87 @@ function cleanOperatorNameSimple(raw?: string): string {
   return s;
 }
 
+const ACTIVE_RESERVATIONS_CACHE_TTL_MS = 15 * 1000;
+const activeReservationsCache = new Map<
+  string,
+  { fetchedAt: number; data: Map<string, ActiveSkuReservation> }
+>();
+const inflightActiveReservationsMap = new Map<string, Promise<Map<string, ActiveSkuReservation>>>();
+
 /**
  * Menarik antrean picking_list aktif (non-SELESAI, jendela operasional 14 hari terakhir)
  * lintas SEMUA channel (Shopee, TikTok, Website, WooCommerce, Manual Shipment, IG Live, Retur, Distribusi)
- * khusus untuk daftar SKU target (on-demand, hemat egress).
+ * khusus untuk daftar SKU target (on-demand, hemat egress + in-flight dedup + 15s cache).
  */
 export async function fetchActivePickingReservationsForSkus(
   skus: string[],
-  excludeNoSjs: string[] = []
+  excludeNoSjs: string[] = [],
+  options?: { forceRefresh?: boolean }
 ): Promise<Map<string, ActiveSkuReservation>> {
-  const result = new Map<string, ActiveSkuReservation>();
   const cleanSkus = Array.from(
     new Set(skus.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))
-  );
-  if (cleanSkus.length === 0) return result;
+  ).sort();
+  if (cleanSkus.length === 0) return new Map<string, ActiveSkuReservation>();
 
-  const excludeSet = new Set(
-    excludeNoSjs.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)
-  );
-  const cutoffMs = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  const cleanExcludes = Array.from(
+    new Set(excludeNoSjs.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))
+  ).sort();
+  const cacheKey = `${cleanSkus.join(',')}||${cleanExcludes.join(',')}`;
+  const forceRefresh = Boolean(options?.forceRefresh);
+  const now = Date.now();
 
-  const CHUNK_SIZE = 50;
-  for (let i = 0; i < cleanSkus.length; i += CHUNK_SIZE) {
-    const chunk = cleanSkus.slice(i, i + CHUNK_SIZE);
-    const inClause = chunk.map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
-    try {
-      const rows = await supabaseFetch<
-        Array<{
-          no_sj?: string;
-          sku?: string;
-          qty_req?: number;
-          qty_picked?: number;
-          lokasi?: string;
-          status?: string;
-          created_at?: string;
-        }>
-      >(
-        'picking_list',
-        'GET',
-        null,
-        `select=no_sj,sku,qty_req,qty_picked,lokasi,status,created_at&status=neq.SELESAI&sku=in.(${encodeURIComponent(inClause)})&limit=1000`
-      );
+  if (!forceRefresh) {
+    const cached = activeReservationsCache.get(cacheKey);
+    if (cached && now - cached.fetchedAt < ACTIVE_RESERVATIONS_CACHE_TTL_MS) {
+      return cached.data;
+    }
+    const inflight = inflightActiveReservationsMap.get(cacheKey);
+    if (inflight) {
+      return inflight;
+    }
+  }
 
-      if (!Array.isArray(rows)) continue;
+  const run = (async (): Promise<Map<string, ActiveSkuReservation>> => {
+    const result = new Map<string, ActiveSkuReservation>();
+    const excludeSet = new Set(cleanExcludes);
+    const cutoffMs = Date.now() - 14 * 24 * 60 * 60 * 1000;
+    const cutoffIso = new Date(cutoffMs).toISOString();
 
+    const CHUNK_SIZE = 50;
+    const chunks: string[][] = [];
+    for (let i = 0; i < cleanSkus.length; i += CHUNK_SIZE) {
+      chunks.push(cleanSkus.slice(i, i + CHUNK_SIZE));
+    }
+
+    const chunkResults = await Promise.all(
+      chunks.map(async (chunk) => {
+        const inClause = chunk.map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
+        try {
+          const rows = await supabaseFetch<
+            Array<{
+              no_sj?: string;
+              sku?: string;
+              qty_req?: number;
+              qty_picked?: number;
+              lokasi?: string;
+              status?: string;
+              created_at?: string;
+            }>
+          >(
+            'picking_list',
+            'GET',
+            null,
+            `select=no_sj,sku,qty_req,qty_picked,lokasi,status,created_at&status=neq.SELESAI&created_at=gte.${encodeURIComponent(cutoffIso)}&sku=in.(${encodeURIComponent(inClause)})&limit=1000`
+          );
+          return Array.isArray(rows) ? rows : [];
+        } catch (err) {
+          console.warn('[PickingReservation] Gagal membaca antrean picking aktif (fail-safe):', err);
+          return [];
+        }
+      })
+    );
+
+    for (const rows of chunkResults) {
       for (const r of rows) {
         const sku = String(r.sku || '').trim().toUpperCase();
         const noSj = String(r.no_sj || '').trim().toUpperCase();
@@ -292,12 +329,24 @@ export async function fetchActivePickingReservationsForSkus(
           });
         }
       }
-    } catch (err) {
-      console.warn('[PickingReservation] Gagal membaca antrean picking aktif (fail-safe):', err);
+    }
+
+    // Batasi ukuran cache agar RAM selalu ringan
+    if (activeReservationsCache.size > 20) {
+      activeReservationsCache.clear();
+    }
+    activeReservationsCache.set(cacheKey, { fetchedAt: Date.now(), data: result });
+    return result;
+  })();
+
+  inflightActiveReservationsMap.set(cacheKey, run);
+  try {
+    return await run;
+  } finally {
+    if (inflightActiveReservationsMap.get(cacheKey) === run) {
+      inflightActiveReservationsMap.delete(cacheKey);
     }
   }
-
-  return result;
 }
 
 /**
@@ -722,260 +771,334 @@ export async function fetchPickingLogAuditForPickingRows(
   return { overPickAlerts, wrongSkuAlerts, unreconciledInvoices, actualOutByInvoiceSku };
 }
 
+const OBSTACLE_DIAGNOSIS_CACHE_TTL_MS = 30 * 1000;
+const obstacleDiagnosisCache = new Map<
+  string,
+  { fetchedAt: number; data: Map<string, SkuObstacleDiagnosis> }
+>();
+const inflightObstacleDiagnosisMap = new Map<string, Promise<Map<string, SkuObstacleDiagnosis>>>();
+
+const NON_STORE_DIAG_KEYS = new Set([
+  'WAREHOUSE', 'MARKETPLACE', 'TOTAL', 'TOTAL_STOK', 'ONLINE',
+  'WH', 'QC', 'GA', 'LOG', 'MAP', 'LIVE', 'STUDIO', 'PERMAK', 'DEFECT',
+  'WEB', 'SHP', 'TPD', 'TTK', 'LZD', 'WOO',
+  'PRICE', 'HARGA', 'TAG_PRICE', 'TAGPRICE', 'HPP', 'COGS', 'UNIT_PRICE', 'MODAL',
+]);
+
 /**
  * Kroscek stok cadangan & diagnosa akar masalah (Selisih Pesanan vs Selisih Stok vs Blok F vs Store)
  * Strictly ON-DEMAND — hanya dipanggil saat Admin membuka Panel Hambatan Picking untuk SKU bermasalah saja.
+ * Dilengkapi cache 30 detik + in-flight deduplication + filter SQL 24 jam + O(N+M) Map indexing agar
+ * cepat, anti-crash, dan ultra-hemat Supabase egress.
  */
 export async function diagnosePickingObstaclesForSkus(
   shortBySku: Map<string, number>,
   storePriority: string[],
   productCatalog: ProductItem[],
   excludeBatchIds: string[] = [],
-  failedLocationsBySku?: Map<string, Set<string>>
+  failedLocationsBySku?: Map<string, Set<string>>,
+  options?: { forceRefresh?: boolean }
 ): Promise<Map<string, SkuObstacleDiagnosis>> {
-  const result = new Map<string, SkuObstacleDiagnosis>();
   const skus = Array.from(shortBySku.keys())
     .map((s) => String(s || '').trim().toUpperCase())
-    .filter(Boolean);
-  if (skus.length === 0) return result;
+    .filter(Boolean)
+    .sort();
+  if (skus.length === 0) return new Map<string, SkuObstacleDiagnosis>();
 
-  const syncedAtIso = new Date().toISOString();
+  const forceRefresh = Boolean(options?.forceRefresh);
+  const expandedExcludeBatches = expandBatchIdsWithBlokF(excludeBatchIds).sort();
+  const failedSig = failedLocationsBySku
+    ? skus
+        .map((sku) => {
+          const set = failedLocationsBySku.get(sku);
+          return set && set.size > 0 ? `${sku}=${Array.from(set).sort().join(',')}` : '';
+        })
+        .filter(Boolean)
+        .join(';')
+    : '';
+  const skuQtySig = skus.map((sku) => `${sku}:${shortBySku.get(sku) || 1}`).join(',');
+  const cacheKey = `${skuQtySig}||${expandedExcludeBatches.join(',')}||${failedSig}`;
+  const now = Date.now();
 
-  // 4 query ringan tertarget HANYA untuk SKU kurang/belum terpicking (item Picked 100% dilewati)
-  const expandedExcludeBatches = expandBatchIdsWithBlokF(excludeBatchIds);
-  const [stockRows, reservationMap, recentLogRows, batchPickingLocRows] = await Promise.all([
-    fetchStockForSkus(skus, { forceRefresh: true }).catch(() => []),
-    fetchActivePickingReservationsForSkus(skus, expandedExcludeBatches),
-    (async () => {
-      const all: Array<{
-        invoice?: string;
-        type?: string;
-        sku?: string;
-        qty?: number;
-        lokasi?: string;
-        operator?: string;
-        timestamp?: string;
-      }> = [];
-      const inClause = skus.slice(0, 40).map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
-      if (!inClause) return all;
-      try {
-        const rows = await supabaseFetch<typeof all>(
-          'log_produk',
-          'GET',
-          null,
-          `select=invoice,type,sku,qty,lokasi,operator,timestamp&sku=in.(${encodeURIComponent(inClause)})&type=in.(OUT,ADJ_OUT,IN,ADJ_IN)&order=id.desc&limit=160`
-        );
-        if (Array.isArray(rows)) all.push(...rows);
-      } catch {
-        // fail-safe
-      }
-      return all;
-    })(),
-    (async () => {
-      const all: Array<{ sku?: string; lokasi?: string }> = [];
-      if (expandedExcludeBatches.length === 0) return all;
-      const skuClause = skus.slice(0, 40).map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
-      const sjClause = expandedExcludeBatches.slice(0, 30).map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
-      if (!skuClause || !sjClause) return all;
-      try {
-        const rows = await supabaseFetch<typeof all>(
-          'picking_list',
-          'GET',
-          null,
-          `select=sku,lokasi&no_sj=in.(${encodeURIComponent(sjClause)})&sku=in.(${encodeURIComponent(skuClause)})&limit=200`
-        );
-        if (Array.isArray(rows)) all.push(...rows);
-      } catch {
-        // fail-safe
-      }
-      return all;
-    })(),
-  ]);
-
-  // Peta lokasi awal dari picking_list batch yang gagal (menjamin Lokasi 1 selalu akurat lintas channel)
-  const batchPickingLocBySku = new Map<string, Set<string>>();
-  for (const r of batchPickingLocRows) {
-    const s = String(r.sku || '').trim().toUpperCase();
-    const l = String(r.lokasi || '').trim().toUpperCase();
-    if (!s || !l || isKosongOrEmptyLocation(l)) continue;
-    if (!batchPickingLocBySku.has(s)) batchPickingLocBySku.set(s, new Set());
-    batchPickingLocBySku.get(s)!.add(l);
+  if (!forceRefresh) {
+    const cached = obstacleDiagnosisCache.get(cacheKey);
+    if (cached && now - cached.fetchedAt < OBSTACLE_DIAGNOSIS_CACHE_TTL_MS) {
+      return cached.data;
+    }
+    const inflight = inflightObstacleDiagnosisMap.get(cacheKey);
+    if (inflight) {
+      return inflight;
+    }
   }
 
-  const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
+  const run = (async (): Promise<Map<string, SkuObstacleDiagnosis>> => {
+    const result = new Map<string, SkuObstacleDiagnosis>();
+    const syncedAtIso = new Date().toISOString();
+    const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
+    const cutoff24hIso = new Date(cutoff24h).toISOString();
 
-  for (const sku of skus) {
-    const shortQty = shortBySku.get(sku) || 1;
-    const rows = stockRows.filter(
-      (r) => String(r.sku || '').trim().toUpperCase() === sku && (Number(r.sisa_stok) || 0) > 0
-    );
+    // Chunk SKU aman (maks 40 per query agar bebas HTTP 414 & cepat, cap 120 SKU untuk log detail)
+    const skuChunksForDetail: string[][] = [];
+    const detailSkus = skus.slice(0, 120);
+    for (let i = 0; i < detailSkus.length; i += 40) {
+      skuChunksForDetail.push(detailSkus.slice(i, i + 40));
+    }
 
-    const warehouseLocs: Array<{ lokasi: string; qty: number }> = [];
-    const kolianLocs: Array<{ lokasi: string; qty: number }> = [];
-    const blokFLocs: Array<{ lokasi: string; qty: number }> = [];
-    const onProgressLocs: Array<{ lokasi: string; qty: number }> = [];
-    const perbaikanLocs: Array<{ lokasi: string; qty: number }> = [];
+    // 4 query ringan tertarget HANYA untuk SKU kurang/belum terpicking (item Picked 100% dilewati)
+    const [stockRows, reservationMap, recentLogRows, batchPickingLocRows] = await Promise.all([
+      fetchStockForSkus(skus, { forceRefresh }).catch(() => []),
+      fetchActivePickingReservationsForSkus(skus, expandedExcludeBatches, { forceRefresh }),
+      (async () => {
+        const all: Array<{
+          invoice?: string;
+          type?: string;
+          sku?: string;
+          qty?: number;
+          lokasi?: string;
+          operator?: string;
+          timestamp?: string;
+        }> = [];
+        const encSince = encodeURIComponent(cutoff24hIso);
+        const chunkPages = await Promise.all(
+          skuChunksForDetail.map(async (chunk) => {
+            const inClause = chunk.map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
+            if (!inClause) return [] as typeof all;
+            try {
+              const rows = await supabaseFetch<typeof all>(
+                'log_produk',
+                'GET',
+                null,
+                `select=invoice,type,sku,qty,lokasi,operator,timestamp&sku=in.(${encodeURIComponent(inClause)})&type=in.(OUT,ADJ_OUT,IN,ADJ_IN)&timestamp=gte.${encSince}&order=id.desc&limit=160`
+              );
+              return Array.isArray(rows) ? rows : [];
+            } catch {
+              return [] as typeof all;
+            }
+          })
+        );
+        for (const page of chunkPages) all.push(...page);
+        return all;
+      })(),
+      (async () => {
+        const all: Array<{ sku?: string; lokasi?: string }> = [];
+        if (expandedExcludeBatches.length === 0) return all;
+        const sjClause = expandedExcludeBatches.slice(0, 30).map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
+        if (!sjClause) return all;
+        const encSj = encodeURIComponent(sjClause);
+        const chunkPages = await Promise.all(
+          skuChunksForDetail.map(async (chunk) => {
+            const skuClause = chunk.map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
+            if (!skuClause) return [] as typeof all;
+            try {
+              const rows = await supabaseFetch<typeof all>(
+                'picking_list',
+                'GET',
+                null,
+                `select=sku,lokasi&no_sj=in.(${encSj})&sku=in.(${encodeURIComponent(skuClause)})&limit=200`
+              );
+              return Array.isArray(rows) ? rows : [];
+            } catch {
+              return [] as typeof all;
+            }
+          })
+        );
+        for (const page of chunkPages) all.push(...page);
+        return all;
+      })(),
+    ]);
 
-    for (const r of rows) {
-      const lok = String(r.lokasi || '').trim().toUpperCase();
-      const qty = Number(r.sisa_stok) || 0;
-      const area = getAreaFromLokasi(lok, r.area);
-      const prio = getPickingPriority(lok, r.area);
+    // Pre-index O(N + M) untuk menghilangkan filter O(N*M) di dalam loop SKU
+    const catalogMap = buildProductLookupMap(productCatalog);
 
-      if (area === 'Perbaikan' || area === 'Anomali' || area === 'Sortir') {
-        perbaikanLocs.push({ lokasi: lok, qty });
-      } else if (area === 'OnProgress' || prio === 4) {
-        onProgressLocs.push({ lokasi: lok, qty });
-      } else if (area === 'Blok F' || prio === 3) {
-        blokFLocs.push({ lokasi: lok, qty });
-      } else if (area === 'Kolian' || prio === 2) {
-        kolianLocs.push({ lokasi: lok, qty });
-      } else {
-        warehouseLocs.push({ lokasi: lok, qty });
+    const stockRowsBySku = new Map<string, typeof stockRows>();
+    for (const r of stockRows) {
+      const s = String(r.sku || '').trim().toUpperCase();
+      if (!s || (Number(r.sisa_stok) || 0) <= 0) continue;
+      let list = stockRowsBySku.get(s);
+      if (!list) {
+        list = [];
+        stockRowsBySku.set(s, list);
+      }
+      list.push(r);
+    }
+
+    const recentOutBySku = new Map<
+      string,
+      Array<{ invoice: string; qty: number; lokasi: string; operator: string; timestamp?: string }>
+    >();
+    const recentInBySku = new Map<
+      string,
+      Array<{ invoice: string; qty: number; lokasi: string; operator: string; timestamp?: string }>
+    >();
+    for (const lg of recentLogRows) {
+      const s = String(lg.sku || '').trim().toUpperCase();
+      const q = Number(lg.qty) || 0;
+      if (!s || q <= 0) continue;
+      if (lg.timestamp) {
+        const ts = new Date(lg.timestamp).getTime();
+        if (Number.isFinite(ts) && ts < cutoff24h) continue;
+      }
+      const t = String(lg.type || '').trim().toUpperCase();
+      const entry = {
+        invoice: String(lg.invoice || '-'),
+        qty: q,
+        lokasi: String(lg.lokasi || '-'),
+        operator: cleanOperatorNameSimple(lg.operator),
+        timestamp: lg.timestamp,
+      };
+      if (t === 'OUT' || t === 'ADJ_OUT') {
+        let list = recentOutBySku.get(s);
+        if (!list) {
+          list = [];
+          recentOutBySku.set(s, list);
+        }
+        if (list.length < 8) list.push(entry);
+      } else if (t === 'IN' || t === 'ADJ_IN') {
+        let list = recentInBySku.get(s);
+        if (!list) {
+          list = [];
+          recentInBySku.set(s, list);
+        }
+        if (list.length < 6) list.push(entry);
       }
     }
 
-    // Urutkan lokasi per zona (qty terbanyak dulu, lalu alfabetis)
+    // Peta lokasi awal dari picking_list batch yang gagal (menjamin Lokasi 1 selalu akurat lintas channel)
+    const batchPickingLocBySku = new Map<string, Set<string>>();
+    for (const r of batchPickingLocRows) {
+      const s = String(r.sku || '').trim().toUpperCase();
+      const l = String(r.lokasi || '').trim().toUpperCase();
+      if (!s || !l || isKosongOrEmptyLocation(l)) continue;
+      if (!batchPickingLocBySku.has(s)) batchPickingLocBySku.set(s, new Set());
+      batchPickingLocBySku.get(s)!.add(l);
+    }
+
     const sortLocs = (arr: Array<{ lokasi: string; qty: number }>) =>
       arr.sort((a, b) => (b.qty !== a.qty ? b.qty - a.qty : a.lokasi.localeCompare(b.lokasi)));
-    sortLocs(warehouseLocs);
-    sortLocs(kolianLocs);
-    sortLocs(blokFLocs);
 
-    // Identifikasi Lokasi Awal Gagal vs Lokasi Alternatif (Lokasi 2, 3, dst.)
-    const failedLocSet = new Set<string>();
-    const rawFailedSet = failedLocationsBySku?.get(sku);
-    if (rawFailedSet) {
-      for (const rawLok of rawFailedSet) {
-        const clean = String(rawLok || '').trim().toUpperCase();
-        if (clean && !isKosongOrEmptyLocation(clean)) {
-          failedLocSet.add(clean);
+    for (const sku of skus) {
+      const shortQty = shortBySku.get(sku) || 1;
+      const rows = stockRowsBySku.get(sku) || [];
+
+      const warehouseLocs: Array<{ lokasi: string; qty: number }> = [];
+      const kolianLocs: Array<{ lokasi: string; qty: number }> = [];
+      const blokFLocs: Array<{ lokasi: string; qty: number }> = [];
+      const onProgressLocs: Array<{ lokasi: string; qty: number }> = [];
+      const perbaikanLocs: Array<{ lokasi: string; qty: number }> = [];
+
+      for (const r of rows) {
+        const lok = String(r.lokasi || '').trim().toUpperCase();
+        const qty = Number(r.sisa_stok) || 0;
+        const area = getAreaFromLokasi(lok, r.area);
+        const prio = getPickingPriority(lok, r.area);
+
+        if (area === 'Perbaikan' || area === 'Anomali' || area === 'Sortir') {
+          perbaikanLocs.push({ lokasi: lok, qty });
+        } else if (area === 'OnProgress' || prio === 4) {
+          onProgressLocs.push({ lokasi: lok, qty });
+        } else if (area === 'Blok F' || prio === 3) {
+          blokFLocs.push({ lokasi: lok, qty });
+        } else if (area === 'Kolian' || prio === 2) {
+          kolianLocs.push({ lokasi: lok, qty });
+        } else {
+          warehouseLocs.push({ lokasi: lok, qty });
         }
       }
-    }
-    const fromPickingList = batchPickingLocBySku.get(sku);
-    if (fromPickingList) {
-      for (const plLok of fromPickingList) {
-        failedLocSet.add(plLok);
-      }
-    }
 
-    const liveQtyByLoc = new Map<string, number>();
-    for (const l of [...warehouseLocs, ...kolianLocs, ...blokFLocs]) {
-      liveQtyByLoc.set(l.lokasi, (liveQtyByLoc.get(l.lokasi) || 0) + l.qty);
-    }
+      sortLocs(warehouseLocs);
+      sortLocs(kolianLocs);
+      sortLocs(blokFLocs);
 
-    const failedOriginalLocs = Array.from(failedLocSet).map((lok) => ({
-      lokasi: lok,
-      liveQty: liveQtyByLoc.get(lok) || 0,
-    }));
-
-    const alternateWarehouseLocs: Array<{ lokasi: string; qty: number; area: 'Warehouse' | 'Kolian' }> = [];
-    if (failedLocSet.size > 0) {
-      for (const l of warehouseLocs) {
-        if (!failedLocSet.has(l.lokasi)) {
-          alternateWarehouseLocs.push({ lokasi: l.lokasi, qty: l.qty, area: 'Warehouse' });
+      // Identifikasi Lokasi Awal Gagal vs Lokasi Alternatif (Lokasi 2, 3, dst.)
+      const failedLocSet = new Set<string>();
+      const rawFailedSet = failedLocationsBySku?.get(sku);
+      if (rawFailedSet) {
+        for (const rawLok of rawFailedSet) {
+          const clean = String(rawLok || '').trim().toUpperCase();
+          if (clean && !isKosongOrEmptyLocation(clean)) {
+            failedLocSet.add(clean);
+          }
         }
       }
-      for (const l of kolianLocs) {
-        if (!failedLocSet.has(l.lokasi)) {
-          alternateWarehouseLocs.push({ lokasi: l.lokasi, qty: l.qty, area: 'Kolian' });
+      const fromPickingList = batchPickingLocBySku.get(sku);
+      if (fromPickingList) {
+        for (const plLok of fromPickingList) {
+          failedLocSet.add(plLok);
         }
       }
-    }
 
-    const warehouseQty = warehouseLocs.reduce((s, l) => s + l.qty, 0);
-    const kolianQty = kolianLocs.reduce((s, l) => s + l.qty, 0);
-    const blokFQty = blokFLocs.reduce((s, l) => s + l.qty, 0);
-    const onProgressQty = onProgressLocs.reduce((s, l) => s + l.qty, 0);
-    const physicalPickableQty = warehouseQty + kolianQty + blokFQty + onProgressQty;
+      const liveQtyByLoc = new Map<string, number>();
+      for (const l of [...warehouseLocs, ...kolianLocs, ...blokFLocs]) {
+        liveQtyByLoc.set(l.lokasi, (liveQtyByLoc.get(l.lokasi) || 0) + l.qty);
+      }
 
-    const res = reservationMap.get(sku);
-    const activeReservedQty = res?.totalReserved || 0;
-    const holdingBatches = res?.holdingBatches || [];
+      const failedOriginalLocs = Array.from(failedLocSet).map((lok) => ({
+        lokasi: lok,
+        liveQty: liveQtyByLoc.get(lok) || 0,
+      }));
 
-    // Hitung sisa bebas perkiraan per zona
-    const freeWarehouseAndKolianQty = Math.max(0, warehouseQty + kolianQty - activeReservedQty);
-    const leftoverResAfterWh = Math.max(0, activeReservedQty - (warehouseQty + kolianQty));
-    const freeBlokFQty = Math.max(0, blokFQty - leftoverResAfterWh);
+      const alternateWarehouseLocs: Array<{ lokasi: string; qty: number; area: 'Warehouse' | 'Kolian' }> = [];
+      if (failedLocSet.size > 0) {
+        for (const l of warehouseLocs) {
+          if (!failedLocSet.has(l.lokasi)) {
+            alternateWarehouseLocs.push({ lokasi: l.lokasi, qty: l.qty, area: 'Warehouse' });
+          }
+        }
+        for (const l of kolianLocs) {
+          if (!failedLocSet.has(l.lokasi)) {
+            alternateWarehouseLocs.push({ lokasi: l.lokasi, qty: l.qty, area: 'Kolian' });
+          }
+        }
+      }
 
-    // Stok Store dari Master Produk (0-byte egress)
-    const lookup = lookupProductBySku(sku, productCatalog);
-    const masterAny = lookup.masterItem as any;
-    const bMap = masterAny?.b && typeof masterAny.b === 'object' ? masterAny.b : {};
-    const dpMap = masterAny?.dealpos_channels && typeof masterAny.dealpos_channels === 'object' ? masterAny.dealpos_channels : {};
-    const dpCabang = dpMap?.cabang && typeof dpMap.cabang === 'object' ? dpMap.cabang : {};
-    const dpB = dpMap?.b && typeof dpMap.b === 'object' ? dpMap.b : {};
-    const masterPrice = Number(lookup.masterItem?.price || masterAny?.harga || 0) || 0;
-    const NON_STORE_DIAG_KEYS = new Set([
-      'WAREHOUSE', 'MARKETPLACE', 'TOTAL', 'TOTAL_STOK', 'ONLINE',
-      'WH', 'QC', 'GA', 'LOG', 'MAP', 'LIVE', 'STUDIO', 'PERMAK', 'DEFECT',
-      'WEB', 'SHP', 'TPD', 'TTK', 'LZD', 'WOO',
-      'PRICE', 'HARGA', 'TAG_PRICE', 'TAGPRICE', 'HPP', 'COGS', 'UNIT_PRICE', 'MODAL',
-    ]);
-    const isCorruptedTpPrice = (code: string, q: number) =>
-      (code === 'TP' && q >= 10000) || (masterPrice > 0 && q === masterPrice && q >= 10000);
+      const warehouseQty = warehouseLocs.reduce((s, l) => s + l.qty, 0);
+      const kolianQty = kolianLocs.reduce((s, l) => s + l.qty, 0);
+      const blokFQty = blokFLocs.reduce((s, l) => s + l.qty, 0);
+      const onProgressQty = onProgressLocs.reduce((s, l) => s + l.qty, 0);
+      const physicalPickableQty = warehouseQty + kolianQty + blokFQty + onProgressQty;
 
-    const storeStocks: Array<{ store: string; qty: number }> = [];
-    const seenStores = new Set<string>();
-    for (const storeCode of storePriority) {
-      const code = String(storeCode || '').trim().toUpperCase();
-      if (!code || seenStores.has(code) || NON_STORE_DIAG_KEYS.has(code)) continue;
-      seenStores.add(code);
-      const rawVal = code === 'TP' ? (dpCabang[code] ?? dpB[code] ?? bMap[code]) : (bMap[code] ?? dpMap[code] ?? dpCabang[code] ?? dpB[code]);
-      const q = Number(rawVal ?? 0) || 0;
-      if (q > 0 && !isCorruptedTpPrice(code, q)) storeStocks.push({ store: code, qty: q });
-    }
-    // Tambahkan store lain yang punya stok > 0 di luar storePriority agar kroscek admin lengkap
-    for (const [k, v] of Object.entries({ ...dpB, ...dpCabang, ...bMap })) {
-      const code = String(k || '').trim().toUpperCase();
-      if (!code || seenStores.has(code) || NON_STORE_DIAG_KEYS.has(code)) continue;
-      const q = Number(v) || 0;
-      if (q > 0 && !isCorruptedTpPrice(code, q)) {
+      const res = reservationMap.get(sku);
+      const activeReservedQty = res?.totalReserved || 0;
+      const holdingBatches = res?.holdingBatches || [];
+
+      // Hitung sisa bebas perkiraan per zona
+      const freeWarehouseAndKolianQty = Math.max(0, warehouseQty + kolianQty - activeReservedQty);
+      const leftoverResAfterWh = Math.max(0, activeReservedQty - (warehouseQty + kolianQty));
+      const freeBlokFQty = Math.max(0, blokFQty - leftoverResAfterWh);
+
+      // Stok Store dari Master Produk (0-byte egress, O(1) Map lookup)
+      const lookup = lookupProductBySku(sku, catalogMap);
+      const masterAny = lookup.masterItem as any;
+      const bMap = masterAny?.b && typeof masterAny.b === 'object' ? masterAny.b : {};
+      const dpMap = masterAny?.dealpos_channels && typeof masterAny.dealpos_channels === 'object' ? masterAny.dealpos_channels : {};
+      const dpCabang = dpMap?.cabang && typeof dpMap.cabang === 'object' ? dpMap.cabang : {};
+      const dpB = dpMap?.b && typeof dpMap.b === 'object' ? dpMap.b : {};
+      const masterPrice = Number(lookup.masterItem?.price || masterAny?.harga || 0) || 0;
+      const isCorruptedTpPrice = (code: string, q: number) =>
+        (code === 'TP' && q >= 10000) || (masterPrice > 0 && q === masterPrice && q >= 10000);
+
+      const storeStocks: Array<{ store: string; qty: number }> = [];
+      const seenStores = new Set<string>();
+      for (const storeCode of storePriority) {
+        const code = String(storeCode || '').trim().toUpperCase();
+        if (!code || seenStores.has(code) || NON_STORE_DIAG_KEYS.has(code)) continue;
         seenStores.add(code);
-        storeStocks.push({ store: code, qty: q });
+        const rawVal = code === 'TP' ? (dpCabang[code] ?? dpB[code] ?? bMap[code]) : (bMap[code] ?? dpMap[code] ?? dpCabang[code] ?? dpB[code]);
+        const q = Number(rawVal ?? 0) || 0;
+        if (q > 0 && !isCorruptedTpPrice(code, q)) storeStocks.push({ store: code, qty: q });
       }
-    }
-
-    const recentOutToday = recentLogRows
-      .filter((lg) => {
-        if (String(lg.sku || '').trim().toUpperCase() !== sku) return false;
-        const t = String(lg.type || '').trim().toUpperCase();
-        if (t !== 'OUT' && t !== 'ADJ_OUT') return false;
-        if (lg.timestamp) {
-          const ts = new Date(lg.timestamp).getTime();
-          if (Number.isFinite(ts) && ts < cutoff24h) return false;
+      for (const [k, v] of Object.entries({ ...dpB, ...dpCabang, ...bMap })) {
+        const code = String(k || '').trim().toUpperCase();
+        if (!code || seenStores.has(code) || NON_STORE_DIAG_KEYS.has(code)) continue;
+        const q = Number(v) || 0;
+        if (q > 0 && !isCorruptedTpPrice(code, q)) {
+          seenStores.add(code);
+          storeStocks.push({ store: code, qty: q });
         }
-        return (Number(lg.qty) || 0) > 0;
-      })
-      .slice(0, 8)
-      .map((lg) => ({
-        invoice: String(lg.invoice || '-'),
-        qty: Number(lg.qty) || 0,
-        lokasi: String(lg.lokasi || '-'),
-        operator: cleanOperatorNameSimple(lg.operator),
-        timestamp: lg.timestamp,
-      }));
+      }
 
-    const recentInToday = recentLogRows
-      .filter((lg) => {
-        if (String(lg.sku || '').trim().toUpperCase() !== sku) return false;
-        const t = String(lg.type || '').trim().toUpperCase();
-        if (t !== 'IN' && t !== 'ADJ_IN') return false;
-        if (lg.timestamp) {
-          const ts = new Date(lg.timestamp).getTime();
-          if (Number.isFinite(ts) && ts < cutoff24h) return false;
-        }
-        return (Number(lg.qty) || 0) > 0;
-      })
-      .slice(0, 6)
-      .map((lg) => ({
-        invoice: String(lg.invoice || '-'),
-        qty: Number(lg.qty) || 0,
-        lokasi: String(lg.lokasi || '-'),
-        operator: cleanOperatorNameSimple(lg.operator),
-        timestamp: lg.timestamp,
-      }));
+      const recentOutToday = recentOutBySku.get(sku) || [];
+      const recentInToday = recentInBySku.get(sku) || [];
 
     const suggestedNextLokasi =
       alternateWarehouseLocs[0]?.lokasi ||
@@ -1060,9 +1183,23 @@ export async function diagnosePickingObstaclesForSkus(
       rootCauseLabel,
       rootCauseHint,
     });
-  }
+    }
 
-  return result;
+    if (obstacleDiagnosisCache.size > 15) {
+      obstacleDiagnosisCache.clear();
+    }
+    obstacleDiagnosisCache.set(cacheKey, { fetchedAt: Date.now(), data: result });
+    return result;
+  })();
+
+  inflightObstacleDiagnosisMap.set(cacheKey, run);
+  try {
+    return await run;
+  } finally {
+    if (inflightObstacleDiagnosisMap.get(cacheKey) === run) {
+      inflightObstacleDiagnosisMap.delete(cacheKey);
+    }
+  }
 }
 
 /**
@@ -1319,6 +1456,7 @@ export interface PickingObstacleResolutionEntry {
 export type PickingObstacleResolutionsMap = Record<string, PickingObstacleResolutionEntry>;
 
 let obstacleResolutionsMemoryCache: { data: PickingObstacleResolutionsMap; fetchedAt: number } | null = null;
+let inflightObstacleResolutionsPromise: Promise<PickingObstacleResolutionsMap> | null = null;
 
 export function buildPickingObstacleKey(
   kind: PickingObstacleKind,
@@ -1422,21 +1560,36 @@ export async function fetchPickingObstacleResolutionsMap(
     return obstacleResolutionsMemoryCache.data;
   }
 
-  try {
-    const docs = await getSystemDocs(PICKING_OBSTACLE_RESOLUTIONS_DOC_ID, forceRefresh);
-    const content = docs?.[0]?.content;
-    const parsed = parsePickingObstacleResolutionsJson(content);
-    obstacleResolutionsMemoryCache = { data: parsed, fetchedAt: Date.now() };
+  if (!forceRefresh && inflightObstacleResolutionsPromise) {
+    return inflightObstacleResolutionsPromise;
+  }
+
+  const run = (async (): Promise<PickingObstacleResolutionsMap> => {
     try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        localStorage.setItem(LOCAL_PICKING_OBSTACLE_RESOLUTIONS_KEY, JSON.stringify(parsed));
+      const docs = await getSystemDocs(PICKING_OBSTACLE_RESOLUTIONS_DOC_ID, forceRefresh);
+      const content = docs?.[0]?.content;
+      const parsed = parsePickingObstacleResolutionsJson(content);
+      obstacleResolutionsMemoryCache = { data: parsed, fetchedAt: Date.now() };
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          localStorage.setItem(LOCAL_PICKING_OBSTACLE_RESOLUTIONS_KEY, JSON.stringify(parsed));
+        }
+      } catch {
+        // ignore storage errors
       }
+      return parsed;
     } catch {
-      // ignore storage errors
+      return getCachedPickingObstacleResolutionsMap();
     }
-    return parsed;
-  } catch {
-    return getCachedPickingObstacleResolutionsMap();
+  })();
+
+  inflightObstacleResolutionsPromise = run;
+  try {
+    return await run;
+  } finally {
+    if (inflightObstacleResolutionsPromise === run) {
+      inflightObstacleResolutionsPromise = null;
+    }
   }
 }
 
