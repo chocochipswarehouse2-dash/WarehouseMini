@@ -4,6 +4,23 @@
 
 ---
 
+## v2.62.0 — 5 Desember 2026
+**Modul**: Fulfilment Online Multi-Admin (Shopee, TikTok/Tokopedia, Website, WooCommerce) & Scan Packing/Serah Terima Universal (`src/services/onlineFulfilmentService.ts`, `src/hooks/useOnlineOrdersSmartSync.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineProcessBatchModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineDeleteOrderConfirmModal.tsx`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `src/services/universalFulfilmentScanService.ts`, `src/components/packing/UniversalPackingWorkspace.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **1. Pre-Import Server Sync Anti-Timpa (`syncLatestOrdersBeforeImport`)**:
+  - Sebelum pratinjau impor dibangun (`handleFileSelected`), keempat tab marketplace kini menyinkronkan watermark (~150B) + incremental delta + lookup tertarget `order_no` terbaru dari Supabase B agar pesanan yang baru diimpor/diproses oleh Admin A langsung terlihat dan tidak pernah tertimpa kembali ke `Siap Diproses` oleh Admin B.
+- **2. Atomic Server Claim, Penomoran `#` & Batch Otoritatif, serta Auto-Rollback (`commitOnlineBatchPicking`, `OnlineProcessBatchModal`)**:
+  - `OnlineProcessBatchModal` menyinkronkan `MAX(daily_seq_no)`, daftar `batch_id` harian, dan status terbaru pesanan terpilih langsung dari Supabase B saat modal dibuka atau tanggal urutan diubah; pesanan yang sudah terlanjur diklaim admin lain otomatis dikecualikan dengan peringatan jelas.
+  - `commitOnlineBatchPicking` melakukan **Atomic Conditional `PATCH`** (`wms_status=eq.new&batch_id=eq.`, `Prefer: return=representation`) di Supabase B **sebelum** membuat tugas di `picking_list` Supabase A, menjalankan *post-claim sequence collision check* (otomatis menggeser nomor `#` bila terjadi klaim bersamaan di milidetik sama), melakukan **auto-rollback** jika pembuatan `picking_list` gagal, serta mencetak blok aktual hasil klaim (`actualBlocks`). Mencegah missing order, double picking, dan duplikat nomor urut `#`.
+- **3. Smart Auto-Sync Antar-User & Penghematan Egress (`useOnlineOrdersSmartSync`, `persistOrdersBatch`)**:
+  - Menambahkan silent watermark-gated delta sync (~150B) saat tab kembali aktif (cooldown 30 dtk) maupun fokus jendela kembali (cooldown 60 dtk) dengan guard `document.hidden`, `!isTabActive`, in-flight dedup, dan strict diff check (`res.changed`).
+  - Menghapus full re-fetch `fetchOnlineOrders(true)` pasca-impor di seluruh tab marketplace karena `persistOrdersBatch` kini langsung memperbarui cache memori/IDB & watermark secara hemat egress.
+- **4. Hapus Pesanan Terbatas Khusus Superadmin (`canDeleteOnlineOrder`, `deleteUnprocessedOnlineOrders`, `OnlineDeleteOrderConfirmModal`)**:
+  - Menyediakan opsi hapus satuan maupun massal **khusus Superadmin** hanya pada pesanan yang belum diproses (`Siap Diproses` / `Pre-order`, tanpa `batch_id`, tanpa `#daily_seq_no`, dan 0 record di `universal_packing_records`), diverifikasi ulang di server sebelum conditional `DELETE` dan dilengkapi dialog peringatan risiko *zombie order* bila file `Semua pesanan` diimpor ulang.
+- **5. Toleransi Format Resi Ultra-Ketat Zero-False-Positive (`normalizeStrictTrackingKey`, `buildStrictTrackingFormatCandidates`)**:
+  - Lookup scan packing & serah terima kurir tetap mendahulukan **exact match** 100%; fallback hanya berjalan saat exact match mengembalikan 0 hasil dan **hanya** menormalisasi spasi/tanda hubung (`-`) pada kode `>= 8` karakter alfanumerik (`^[A-Z0-9\s-]+$`) tanpa wildcard, tanpa fuzzy/edit-distance, dan tanpa substitusi OCR, dengan verifikasi identitas alfanumerik 100% serta dialog pilih manual wajib bila ditemukan >1 kandidat aktif tanpa exact `tracking_no` tunggal.
+
+---
+
 ## v2.61.4 — 5 Desember 2026
 **Modul**: Cetak Dokumen A4 & Isolasi Print Lintas Tab Keep-Alive (`src/utils/printSessionGuard.ts`, `src/components/CetakLabel/LabelPaketTab.tsx`, `src/components/CetakLabel/LabelCustomTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/components/PesananSaya/IGLiveTab.tsx`, `src/components/PesananSaya/PesananSayaView.tsx`, `src/components/PusatResolusi/ReturBarangTab.tsx`, `src/App.tsx`, `src/index.css`, `.agents/skills/wms-print-receipt-documents/SKILL.md`)
 - **Perbaikan Bug Cetak A4 (`LEMBAR CEKLIS ADMIN`, SJ Picking, dll.) Menyusut ke Pojok Kiri Atas `105×148mm` & Terpotong di Firefox/Browser Pengguna Tertentu**:

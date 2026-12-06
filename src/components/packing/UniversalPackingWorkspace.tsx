@@ -416,12 +416,14 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
           );
         });
         if (activeDiffSources.length > 1) {
-          const uniqSrc = new Set(activeDiffSources.map((c) => c.source));
-          if (uniqSrc.size > 1 && activeDiffSources[0].tracking_no !== clean.toUpperCase()) {
+          const exactResiMatches = activeDiffSources.filter(
+            (c) => String(c.tracking_no || '').trim().toUpperCase() === clean.toUpperCase()
+          );
+          if (exactResiMatches.length !== 1) {
             setAmbiguousOrders({ code: clean, list: activeDiffSources });
             setFeedback({
               type: 'warn',
-              msg: `Ada ${activeDiffSources.length} pesanan cocok untuk "${clean}". Pilih salah satu.`,
+              msg: `Ada ${activeDiffSources.length} pesanan cocok untuk "${clean}". Pilih salah satu secara manual.`,
             });
             return;
           }

@@ -26,6 +26,7 @@ import {
   ChevronDown,
   ChevronUp,
   ScanBarcode,
+  Trash2,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { UserSession, ProductItem } from '../../types';
@@ -75,6 +76,9 @@ import {
   generateOnlinePickingWaMessage,
   getOrderFinancialSummary,
   getLatestResiChange,
+  syncLatestOrdersBeforeImport,
+  canDeleteOnlineOrder,
+  deleteUnprocessedOnlineOrders,
 } from '../../services/onlineFulfilmentService';
 import { OnlineImportPreviewModal } from './OnlineFulfilment/OnlineImportPreviewModal';
 import { OnlineFulfilmentSetupModal } from './OnlineFulfilment/OnlineFulfilmentSetupModal';
@@ -83,6 +87,8 @@ import { OnlineProcessBatchModal } from './OnlineFulfilment/OnlineProcessBatchMo
 import { OnlineHandoverScanModal } from './OnlineFulfilment/OnlineHandoverScanModal';
 import { OnlineReprintBatchModal } from './OnlineFulfilment/OnlineReprintBatchModal';
 import { OnlineLabelA6PrintArea } from './OnlineFulfilment/OnlineLabelA6PrintArea';
+import { OnlineDeleteOrderConfirmModal } from './OnlineFulfilment/OnlineDeleteOrderConfirmModal';
+import { useOnlineOrdersSmartSync } from '../../hooks/useOnlineOrdersSmartSync';
 import {
   A4_PRINT_PAGE_STYLE,
   claimPrintSession,
@@ -526,6 +532,8 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
   const [showHandoverModal, setShowHandoverModal] = useState(false);
   const [detailOrder, setDetailOrder] = useState<OnlineOrder | null>(null);
   const [actionOrder, setActionOrder] = useState<OnlineOrder | null>(null);
+  const [deleteConfirmOrders, setDeleteConfirmOrders] = useState<OnlineOrder[] | null>(null);
+  const [deletingOrders, setDeletingOrders] = useState(false);
   const [processingAction, setProcessingAction] = useState(false);
   const [printPayload, setPrintPayload] = useState<PrintPayload>(null);
 
@@ -699,6 +707,17 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       window.removeEventListener('wms_online_orders_mutated', onMutated);
     };
   }, []);
+
+  useOnlineOrdersSmartSync({
+    marketplace: 'tiktok',
+    isTabActive,
+    onDeltaSynced: (res) => {
+      setOrders(res.orders);
+      syncArchiveCountsFromOrders(res.orders, res.archiveCounts);
+      setStorageMode(res.storageMode);
+      refreshLiveAvailabilityAndPicking(res.orders, setup, { forceStock: false });
+    },
+  });
 
   useEffect(() => {
     if (!isArchiveTab || storageMode !== 'table') return;
@@ -968,8 +987,20 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
     try {
       const buf = await file.arrayBuffer();
       const parsed = parseTikTokArrayBuffer(buf, setup, productCatalog, file.name);
+      // Pre-import server delta sync (~150B jika tak ada perubahan) agar data admin lain tidak tertimpa
+      const synced = await syncLatestOrdersBeforeImport(
+        parsed.orders.map((o) => o.order_no),
+        orders,
+        'tiktok'
+      );
+      const latestOrders = synced.orders;
+      if (synced.serverSynced) {
+        setOrders(latestOrders);
+        syncArchiveCountsFromOrders(latestOrders, synced.archiveCounts);
+        setStorageMode(synced.storageMode);
+      }
       setLastParsedFile({ fileName: file.name, parsed });
-      const preview = buildOnlineImportPreview(parsed, orders, {
+      const preview = buildOnlineImportPreview(parsed, latestOrders, {
         fileName: file.name,
         actor: actorName,
         archiveDaysLimit,
@@ -1001,22 +1032,13 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       const res = await commitOnlineImportPreview(pendingPreview, orders, actorName);
       const tiktokOrders = res.orders.filter((o) => o.marketplace === 'tiktok');
       setOrders(tiktokOrders);
-      syncArchiveCountsFromOrders(tiktokOrders);
+      syncArchiveCountsFromOrders(tiktokOrders, res.archiveCounts);
       setImportJobs((prev) => [res.job, ...prev].slice(0, 40));
       setStorageMode(res.storageMode);
       setPendingPreview(null);
       setLastParsedFile(null);
       playSuccessBeep();
       refreshLiveAvailabilityAndPicking(tiktokOrders, setup, { forceStock: false });
-      if (res.storageMode === 'table') {
-        fetchOnlineOrders(true, 'tiktok')
-          .then((fresh) => {
-            const list = fresh.orders.filter((o) => o.marketplace === 'tiktok');
-            setOrders(list);
-            syncArchiveCountsFromOrders(list, fresh.archiveCounts);
-          })
-          .catch(() => {});
-      }
 
       const { summary } = res.job;
       if (summary.holdFromCancel > 0) {
@@ -1036,6 +1058,50 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       onShowToast(err?.message || 'Gagal menyimpan hasil impor ke WMS', 'error');
     } finally {
       setSavingImport(false);
+    }
+  };
+
+  const handleConfirmDeleteOrders = async () => {
+    if (!deleteConfirmOrders || deleteConfirmOrders.length === 0 || !userIsAdmin) return;
+    setDeletingOrders(true);
+    try {
+      const res = await deleteUnprocessedOnlineOrders({
+        orderIds: deleteConfirmOrders.map((o) => o.id),
+        allOrders: orders,
+        marketplace: 'tiktok',
+        actor: actorName,
+      });
+      const tiktokOrders = res.updatedOrders.filter((o) => o.marketplace === 'tiktok');
+      setOrders(tiktokOrders);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of res.deletedIds) next.delete(id);
+        return next;
+      });
+      if (detailOrder && res.deletedIds.includes(detailOrder.id)) {
+        setDetailOrder(null);
+      }
+      setDeleteConfirmOrders(null);
+      if (res.deletedIds.length > 0 && res.blockedOrders.length === 0) {
+        playSuccessBeep();
+        onShowToast(`${res.deletedIds.length} pesanan TikTok/Tokopedia berhasil dihapus.`, 'success');
+      } else if (res.deletedIds.length > 0 && res.blockedOrders.length > 0) {
+        onShowToast(
+          `${res.deletedIds.length} pesanan dihapus · ${res.blockedOrders.length} pesanan ditolak karena sudah diproses.`,
+          'warning'
+        );
+      } else {
+        playErrorBeep();
+        onShowToast(
+          res.blockedOrders[0]?.reason || 'Pesanan tidak dapat dihapus karena sudah diproses.',
+          'error'
+        );
+      }
+    } catch (err: any) {
+      playErrorBeep();
+      onShowToast(err?.message || 'Gagal menghapus pesanan TikTok/Tokopedia', 'error');
+    } finally {
+      setDeletingOrders(false);
     }
   };
 
@@ -2217,6 +2283,24 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                   Label A6 ({selectedIds.size > 0 ? selectedIds.size : filteredOrders.length})
                 </span>
               </button>
+              {userIsAdmin &&
+                selectedIds.size > 0 &&
+                (() => {
+                  const deletable = filteredOrders.filter(
+                    (o) => selectedIds.has(o.id) && canDeleteOnlineOrder(o).allowed
+                  );
+                  if (deletable.length === 0) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteConfirmOrders(deletable)}
+                      className="py-1.5 px-2.5 rounded-lg border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-slate-800 dark:hover:bg-rose-950/50 dark:text-rose-300 font-semibold flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Hapus ({deletable.length})
+                    </button>
+                  );
+                })()}
               <button
                 type="button"
                 onClick={handleOpenProcessModal}
@@ -3513,6 +3597,15 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
               >
                 <Copy className="w-3.5 h-3.5" /> Salin No.
               </button>
+              {userIsAdmin && canDeleteOnlineOrder(detailOrder).allowed && (
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmOrders([detailOrder])}
+                  className="h-10 sm:h-9 px-3 rounded-xl border border-rose-300 dark:border-rose-800 bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-xs font-semibold text-rose-700 dark:text-rose-300 shrink-0 flex items-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Hapus
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setActionOrder(detailOrder)}
@@ -3758,9 +3851,39 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                   <div className="text-[11px] text-slate-500 font-mono">{actionOrder.tracking_no}</div>
                 </button>
               )}
+
+              {userIsAdmin && canDeleteOnlineOrder(actionOrder).allowed && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = actionOrder;
+                    setActionOrder(null);
+                    setDeleteConfirmOrders([target]);
+                  }}
+                  className="w-full text-left p-3 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50/50 dark:bg-rose-950/30 hover:bg-rose-50 dark:hover:bg-rose-950/50 min-h-[48px]"
+                >
+                  <div className="font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Hapus Pesanan (Belum Diproses)
+                  </div>
+                  <div className="text-[11px] text-rose-600/90 dark:text-rose-300/80">
+                    Khusus Superadmin · Hapus permanen pesanan yang belum masuk batch picking.
+                  </div>
+                </button>
+              )}
             </div>
           </div>
         </div>
+      )}
+
+      {deleteConfirmOrders && (
+        <OnlineDeleteOrderConfirmModal
+          ordersToDelete={deleteConfirmOrders}
+          marketplaceLabel="TikTok & Tokopedia"
+          deleting={deletingOrders}
+          onClose={() => setDeleteConfirmOrders(null)}
+          onConfirm={handleConfirmDeleteOrders}
+        />
       )}
 
       {/* ================================================================= */}

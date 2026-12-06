@@ -13,6 +13,8 @@ import {
   isFulfilmentMissingTableError,
   searchOnlineOrdersByTrackingOrOrderNo,
   patchOnlineOrdersStatusDirect,
+  normalizeStrictTrackingKey,
+  buildStrictTrackingFormatCandidates,
 } from './onlineFulfilmentService';
 import { hasValidArData, isStandaloneArOrder } from '../utils/alterationUtils';
 import {
@@ -656,7 +658,14 @@ function scoreMatchedRecord(rec: UniversalOrderRecord, qUpper: string): number {
   const orderUp = String(rec.order_no || '').trim().toUpperCase();
   const refUp = String(rec.reference_order_no || '').trim().toUpperCase();
 
-  if (trackingUp && trackingUp === qUpper) score += 100;
+  if (trackingUp && trackingUp === qUpper) {
+    score += 100;
+  } else if (trackingUp) {
+    const compactQ = normalizeStrictTrackingKey(qUpper);
+    if (compactQ.length >= 8 && normalizeStrictTrackingKey(trackingUp) === compactQ) {
+      score += 95;
+    }
+  }
   if (orderUp && orderUp === qUpper) score += 80;
   if (refUp && refUp === qUpper) score += 45;
 
@@ -1028,6 +1037,61 @@ export async function searchOfflineCachedOrdersByCode(
     }
   } catch {}
 
+  // Fallback super ketat di cache offline HANYA jika exact match 0 hasil & hanya variasi spasi/'-'
+  if (results.length === 0) {
+    const compactQ = normalizeStrictTrackingKey(cleanUp);
+    if (compactQ.length >= 8 && /^[A-Z0-9\s-]+$/.test(cleanUp)) {
+      const isStrictResiMatch = (val?: string | null) =>
+        Boolean(val) && normalizeStrictTrackingKey(String(val)) === compactQ;
+      try {
+        const recent = await getLocalDbMeta<UniversalOrderRecord[]>(RECENT_ORDERS_IDB_KEY).catch(() => null);
+        if (Array.isArray(recent)) {
+          for (const r of recent) {
+            if (r && isStrictResiMatch(r.tracking_no)) addRec(r);
+          }
+        }
+        const onlineKeys = [
+          'wms_online_orders_b_idb_v2',
+          'wms_online_orders_b_idb_v2_tiktok',
+          'wms_online_orders_b_idb_v2_website',
+          'wms_online_orders_b_idb_v2_woocommerce',
+        ];
+        for (const k of onlineKeys) {
+          const snap = await getLocalDbMeta<{ orders?: OnlineOrder[] }>(k).catch(() => null);
+          if (Array.isArray(snap?.orders)) {
+            for (const o of snap.orders) {
+              if (isStrictResiMatch(o.tracking_no)) addRec(normalizeOnlineOrder(o, catalog));
+            }
+          }
+        }
+        const manualSnap = await getLocalDbMeta<{ orders?: any[] }>('wms_manual_shipments_v2').catch(() => null);
+        if (Array.isArray(manualSnap?.orders)) {
+          for (const m of manualSnap.orders) {
+            if (isStrictResiMatch(m.no_resi)) {
+              if (String(m.no_pesanan || '').trim().toUpperCase().startsWith('RTR-')) {
+                addRec(normalizeReturRow(m, catalog));
+              } else {
+                addRec(normalizeManualOrAlterRow(m, catalog));
+              }
+            }
+          }
+        }
+        const returSnap = await getLocalDbMeta<{ orders?: any[] }>('wms_retur_orders_v1').catch(() => null);
+        if (Array.isArray(returSnap?.orders)) {
+          for (const r of returSnap.orders) {
+            if (isStrictResiMatch(r.no_resi)) addRec(normalizeReturRow(r, catalog));
+          }
+        }
+        const igSnap = await getLocalDbMeta<{ orders?: any[] }>('wms_ig_live_orders_v1').catch(() => null);
+        if (Array.isArray(igSnap?.orders)) {
+          for (const ig of igSnap.orders) {
+            if (isStrictResiMatch(ig.no_resi)) addRec(normalizeIgLiveRow(ig, catalog));
+          }
+        }
+      } catch {}
+    }
+  }
+
   results.sort((a, b) => scoreMatchedRecord(b, cleanUp) - scoreMatchedRecord(a, cleanUp));
   return results;
 }
@@ -1216,6 +1280,56 @@ export async function lookupUniversalOrderByCode(
 
   for (const ig of Array.isArray(igLiveRows) ? igLiveRows : []) {
     pushCandidate(normalizeIgLiveRow(ig, options?.productCatalog));
+  }
+
+  // Jika exact lookup 0 hasil di semua tabel, jalankan fallback format pemisah (spasi/'-') super ketat
+  // khusus untuk manual_shipment / retur_barang / ig_live_orders (online_orders sudah ditangani di searchOnlineOrdersByTrackingOrOrderNo)
+  if (candidates.length === 0) {
+    const strictAlts = buildStrictTrackingFormatCandidates(safeClean);
+    if (strictAlts.length > 0) {
+      const expectedKey = normalizeStrictTrackingKey(safeClean);
+      const resiOr = strictAlts.map((alt) => `no_resi.ilike.${encodeURIComponent(alt)}`).join(',');
+      const [altManual, altRetur, altIg] = await Promise.all([
+        supabaseFetch<any[]>(
+          'manual_shipment',
+          'GET',
+          null,
+          `select=id,no_pesanan,nama_pengirim,nama_tujuan,no_telp_tujuan,alamat_tujuan,jasa_kirim,no_resi,no_transaksi_customer,status,notes_paket,items,created_at,updated_at&or=(${resiOr})&status=neq.DELETED&limit=5`
+        ).catch(() => [] as any[]),
+        supabaseFetch<any[]>(
+          'retur_barang',
+          'GET',
+          null,
+          `select=id,no_retur,no_pesanan_asal,outlet_order,nama_customer,no_hp,alamat_lengkap,opsi_pengiriman,no_resi,produk_pengganti,status,created_at,updated_at&or=(${resiOr})&status=neq.DELETED&limit=5`
+        ).catch(() => [] as any[]),
+        supabaseFetch<any[]>(
+          'ig_live_orders',
+          'GET',
+          null,
+          `select=no_pesanan,nama_pembeli,username_ig,no_telp,alamat_lengkap,ekspedisi,layanan,no_resi,status,items,updated_at&or=(${resiOr})&limit=5`
+        ).catch(() => [] as any[]),
+      ]);
+      for (const r of Array.isArray(altRetur) ? altRetur : []) {
+        if (normalizeStrictTrackingKey(r?.no_resi || '') === expectedKey) {
+          pushCandidate(normalizeReturRow(r, options?.productCatalog));
+        }
+      }
+      for (const m of Array.isArray(altManual) ? altManual : []) {
+        if (normalizeStrictTrackingKey(m?.no_resi || '') === expectedKey) {
+          const noPes = String(m?.no_pesanan || '').trim().toUpperCase();
+          if (noPes.startsWith('RTR-')) {
+            if (!returOrderNos.has(noPes)) pushCandidate(normalizeReturRow(m, options?.productCatalog));
+          } else {
+            pushCandidate(normalizeManualOrAlterRow(m, options?.productCatalog));
+          }
+        }
+      }
+      for (const ig of Array.isArray(altIg) ? altIg : []) {
+        if (normalizeStrictTrackingKey(ig?.no_resi || '') === expectedKey) {
+          pushCandidate(normalizeIgLiveRow(ig, options?.productCatalog));
+        }
+      }
+    }
   }
 
   // Fallback ke cache lokal jika offline / error / belum ada hasil online

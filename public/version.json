@@ -1,9 +1,9 @@
 {
-  "version": "v2.61.4",
-  "versionCode": 814,
-  "buildDate": "5 Desember 2026",
-  "buildHash": "wms-261205-v814-0653",
-  "releaseTitle": "WMS v2.61.4 — Perbaikan Kebocoran CSS Cetak A6 ke Dokumen A4 Lintas Tab Keep-Alive",
+  "version": "v2.62.0",
+  "versionCode": 820,
+  "buildDate": "6 Desember 2026",
+  "buildHash": "wms-261206-v820-0150",
+  "releaseTitle": "WMS v2.62.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menutup kebocoran CSS cetak 105×148mm / 100×150mm dari tab Cetak Label & tab Pesanan keep-alive yang membuat Lembar Ceklis Admin A4 menyusut dan terpotong",
     "Menambahkan koordinasi isolasi sesi cetak lintas tab (printSessionGuard) dan aturan eksplisit A4 Portrait pada Website, WooCommerce, Shopee, dan TikTok",

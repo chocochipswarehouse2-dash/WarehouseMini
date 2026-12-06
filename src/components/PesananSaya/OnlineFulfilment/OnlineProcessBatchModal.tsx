@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   X,
   Printer,
@@ -29,6 +29,8 @@ import {
   generateOnlinePickingWaMessage,
   commitOnlineBatchPicking,
   sortPickingItemsByLocationPriority,
+  fetchServerSeqAndBatchState,
+  fetchServerOrdersStatusByIds,
 } from '../../../services/onlineFulfilmentService';
 import { getFonnteConfig } from '../../../services/whatsapp';
 
@@ -99,12 +101,78 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
   const [expandedBlock, setExpandedBlock] = useState<string | null>(null);
   const [copiedBatch, setCopiedBatch] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [syncingServerPreview, setSyncingServerPreview] = useState<boolean>(false);
+  const [serverSeqOverride, setServerSeqOverride] = useState<{
+    seqStartOverride?: number;
+    batchIndexStartOverride?: number;
+  } | null>(null);
+  const [alreadyClaimedByOther, setAlreadyClaimedByOther] = useState<OnlineOrder[]>([]);
 
   const fonnteCfg = useMemo(() => getFonnteConfig(), []);
 
+  // Cek urutan nomor terbaru & status aktual pesanan langsung ke server (~300B + status target)
+  // agar nomor # yang tampil & dicetak di Ceklis selalu sinkron lintas admin.
+  useEffect(() => {
+    let cancelled = false;
+    const ids = selectedOrders.map((o) => o.id).filter(Boolean);
+    if (ids.length === 0) return;
+
+    setSyncingServerPreview(true);
+    Promise.all([
+      fetchServerSeqAndBatchState(marketplace, seqDate),
+      fetchServerOrdersStatusByIds(ids, marketplace).catch(() => new Map<string, OnlineOrder>()),
+    ])
+      .then(([seqInfo, statusMap]) => {
+        if (cancelled) return;
+        if (seqInfo.fromServer) {
+          setServerSeqOverride({
+            seqStartOverride: seqInfo.maxSeq + 1,
+            batchIndexStartOverride: seqInfo.nextBatchIdx,
+          });
+        } else {
+          setServerSeqOverride(null);
+        }
+        const claimedList: OnlineOrder[] = [];
+        for (const ord of selectedOrders) {
+          const live = statusMap.get(ord.id);
+          if (
+            live &&
+            (live.wms_status !== 'new' ||
+              Boolean(String(live.batch_id || '').trim()) ||
+              (typeof live.daily_seq_no === 'number' && live.daily_seq_no > 0))
+          ) {
+            claimedList.push(live);
+          }
+        }
+        setAlreadyClaimedByOther(claimedList);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setSyncingServerPreview(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [marketplace, seqDate, selectedOrders]);
+
+  const effectiveSelectedOrders = useMemo(() => {
+    if (alreadyClaimedByOther.length === 0) return selectedOrders;
+    const claimedIdSet = new Set(alreadyClaimedByOther.map((o) => o.id));
+    return selectedOrders.filter((o) => !claimedIdSet.has(o.id));
+  }, [selectedOrders, alreadyClaimedByOther]);
+
   const planned = useMemo(
-    () => buildPlannedCourierBlocks(selectedOrders, allOrders, seqDate, setup, marketplace),
-    [selectedOrders, allOrders, seqDate, setup, marketplace]
+    () =>
+      buildPlannedCourierBlocks(
+        effectiveSelectedOrders,
+        allOrders,
+        seqDate,
+        setup,
+        marketplace,
+        serverSeqOverride || undefined
+      ),
+    [effectiveSelectedOrders, allOrders, seqDate, setup, marketplace, serverSeqOverride]
   );
 
   // Hitung item yang stok gudangnya kurang dari total kebutuhan di batch
@@ -168,14 +236,30 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
         sendWaFonnte,
         waGroupTarget: fonnteCfg.groupTarget,
         marketplace,
+        setup,
+        seqDate,
       });
+
+      if (res.skippedOrders.length > 0) {
+        onShowToast(
+          `${res.skippedOrders.length} pesanan dilewati otomatis karena sudah diproses admin lain. ${res.actualPlannedOrders.length} pesanan sisanya diproses aman.`,
+          'warning'
+        );
+      } else if (res.seqAdjusted && res.actualBlocks.length > 0) {
+        const firstNo = res.actualBlocks[0].seqStart;
+        const lastNo = res.actualBlocks[res.actualBlocks.length - 1].seqEnd;
+        onShowToast(
+          `Nomor urut otomatis diselaraskan ke #${firstNo}–#${lastNo} mengikuti batch terbaru dari admin lain.`,
+          'info'
+        );
+      }
 
       if (channel === 'print') {
         const invMap = new Map<string, string>();
         for (const cb of res.createdBatches) {
           if (cb.invoicePicking) invMap.set(cb.batchNoSj, cb.invoicePicking);
         }
-        onPrintPickingSj(planned.blocks, stockMap, invMap);
+        onPrintPickingSj(res.actualBlocks, stockMap, invMap);
       }
 
       onCompleted({
@@ -262,6 +346,28 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
               </button>
             </div>
           </div>
+
+          {/* Peringatan Real-time jika ada pesanan yang ternyata sudah diproses admin lain */}
+          {alreadyClaimedByOther.length > 0 && (
+            <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200 space-y-1.5">
+              <div className="flex items-center gap-2 font-bold">
+                <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                <span>
+                  {alreadyClaimedByOther.length} pesanan sudah diproses admin lain &amp; otomatis dikeluarkan dari batch ini
+                </span>
+              </div>
+              <div className="text-[11px] leading-relaxed">
+                {alreadyClaimedByOther
+                  .slice(0, 8)
+                  .map((o) => `${o.order_no}${o.daily_seq_no ? ` (#${o.daily_seq_no})` : ''}`)
+                  .join(', ')}
+                {alreadyClaimedByOther.length > 8 ? ` (+${alreadyClaimedByOther.length - 8} lainnya)` : ''}.
+                {effectiveSelectedOrders.length > 0
+                  ? ` Hanya ${effectiveSelectedOrders.length} pesanan baru yang akan diproses agar tidak terjadi picking ganda.`
+                  : ' Tidak ada pesanan tersisa untuk diproses.'}
+              </div>
+            </div>
+          )}
 
           {/* Info Stok Kurang di Gudang + Stok Store Maks 3 */}
           {!loadingStock && shortageSummary.length > 0 && (
@@ -552,13 +658,18 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
             <button
               type="button"
               onClick={() => handleSubmit(false)}
-              disabled={submitting || planned.blocks.length === 0}
+              disabled={submitting || syncingServerPreview || planned.blocks.length === 0}
               className="py-2 px-4 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs flex items-center gap-1.5 disabled:opacity-60"
             >
               {submitting ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   Memproses...
+                </>
+              ) : syncingServerPreview ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Sinkron Server...
                 </>
               ) : (
                 <>

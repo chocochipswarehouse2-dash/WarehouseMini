@@ -3620,19 +3620,29 @@ export async function saveOnlineFulfilmentSetup(
 
 export async function fetchOnlineOrders(
   forceRefresh = false,
-  marketplace: OnlineMarketplace = 'shopee'
-): Promise<{ orders: OnlineOrder[]; storageMode: 'table' | 'system_docs'; archiveCounts?: OnlineArchiveCounts }> {
+  marketplace: OnlineMarketplace = 'shopee',
+  options?: { bypassMemorySwr?: boolean }
+): Promise<{
+  orders: OnlineOrder[];
+  storageMode: 'table' | 'system_docs';
+  archiveCounts?: OnlineArchiveCounts;
+  watermark?: string;
+  changed?: boolean;
+}> {
   const mp = marketplace || 'shopee';
+  const bypassMemorySwr = Boolean(options?.bypassMemorySwr);
   const memCache = ordersMemoryCacheMap.get(mp);
-  if (!forceRefresh && memCache && Date.now() - memCache.ts < SWR_TTL_MS) {
+  if (!forceRefresh && !bypassMemorySwr && memCache && Date.now() - memCache.ts < SWR_TTL_MS) {
     return {
       orders: memCache.orders,
       storageMode: memCache.storageMode,
       archiveCounts: memCache.archiveCounts,
+      watermark: memCache.watermark,
+      changed: false,
     };
   }
   const inflight = inflightOrdersPromiseMap.get(mp);
-  if (!forceRefresh && inflight) {
+  if (!forceRefresh && !bypassMemorySwr && inflight) {
     return inflight;
   }
 
@@ -3640,6 +3650,8 @@ export async function fetchOnlineOrders(
     orders: OnlineOrder[];
     storageMode: 'table' | 'system_docs';
     archiveCounts?: OnlineArchiveCounts;
+    watermark?: string;
+    changed?: boolean;
   }> => {
     if (forceRefresh) {
       tableModeKnown = null;
@@ -3665,6 +3677,8 @@ export async function fetchOnlineOrders(
             orders: idbSnap.orders,
             storageMode: 'table',
             archiveCounts: idbSnap.archiveCounts,
+            watermark: wm.latestMarker,
+            changed: false,
           };
         }
 
@@ -3760,7 +3774,13 @@ export async function fetchOnlineOrders(
               ts: Date.now(),
             });
             await writeIdbOrdersSnapshot(list, latestWm, totalDbCount, archiveCounts, mp);
-            return { orders: list, storageMode: 'table', archiveCounts };
+            return {
+              orders: list,
+              storageMode: 'table',
+              archiveCounts,
+              watermark: latestWm,
+              changed: deltaRows.length > 0 || latestWm !== idbSnap.watermark,
+            };
           }
         }
 
@@ -3816,7 +3836,7 @@ export async function fetchOnlineOrders(
           ts: Date.now(),
         });
         await writeIdbOrdersSnapshot(list, latestWm, totalDbCount, archiveCounts, mp);
-        return { orders: list, storageMode: 'table', archiveCounts };
+        return { orders: list, storageMode: 'table', archiveCounts, watermark: latestWm, changed: true };
       } catch (err) {
         if (!isMissingTableError(err)) {
           if (idbSnap) {
@@ -4102,11 +4122,53 @@ async function persistOrdersBatch(
       tableModeKnown = 'table';
       const prevCache = ordersMemoryCacheMap.get(mp);
       const idbPrev = prevCache ? null : await readIdbOrdersSnapshot(mp);
-      const preservedWm = prevCache?.watermark ?? idbPrev?.watermark ?? '';
-      const preservedCount = prevCache?.count ?? idbPrev?.count;
-      const preservedArchiveCounts = prevCache?.archiveCounts ?? idbPrev?.archiveCounts;
-      ordersMemoryCacheMap.delete(mp);
-      await writeIdbOrdersSnapshot(allMergedOrders, preservedWm, preservedCount, preservedArchiveCounts, mp);
+      const mpFilter = `marketplace=eq.${encodeURIComponent(mp)}`;
+      const touchesArchive = upsertList.some(
+        (o) => o.wms_status === 'handed_over' || o.wms_status === 'cancelled' || o.wms_status === 'returned'
+      );
+      const [freshWm, wmSelesai, wmBatal, wmRetur] = await Promise.all([
+        fetchFulfilmentWatermark('online_orders', 'updated_at', mpFilter),
+        touchesArchive
+          ? fetchFulfilmentWatermark('online_orders', 'updated_at', `${mpFilter}&wms_status=eq.handed_over`)
+          : Promise.resolve(null),
+        touchesArchive
+          ? fetchFulfilmentWatermark('online_orders', 'updated_at', `${mpFilter}&wms_status=eq.cancelled`)
+          : Promise.resolve(null),
+        touchesArchive
+          ? fetchFulfilmentWatermark('online_orders', 'updated_at', `${mpFilter}&wms_status=eq.returned`)
+          : Promise.resolve(null),
+      ]);
+      const nextWm = freshWm?.latestMarker || prevCache?.watermark || idbPrev?.watermark || nowIso;
+      const nextCount =
+        freshWm && freshWm.totalCount >= 0
+          ? freshWm.totalCount
+          : prevCache?.count ?? idbPrev?.count ?? allMergedOrders.length;
+      const prevArchiveCounts = prevCache?.archiveCounts ?? idbPrev?.archiveCounts;
+      const nextArchiveCounts: OnlineArchiveCounts | undefined = touchesArchive
+        ? {
+            selesai:
+              wmSelesai && wmSelesai.totalCount >= 0
+                ? wmSelesai.totalCount
+                : allMergedOrders.filter((o) => o.wms_status === 'handed_over').length,
+            batal:
+              wmBatal && wmBatal.totalCount >= 0
+                ? wmBatal.totalCount
+                : allMergedOrders.filter((o) => o.wms_status === 'cancelled').length,
+            pengembalian:
+              wmRetur && wmRetur.totalCount >= 0
+                ? wmRetur.totalCount
+                : allMergedOrders.filter((o) => o.wms_status === 'returned').length,
+          }
+        : prevArchiveCounts;
+      ordersMemoryCacheMap.set(mp, {
+        orders: allMergedOrders,
+        storageMode: 'table',
+        watermark: nextWm,
+        count: nextCount,
+        archiveCounts: nextArchiveCounts,
+        ts: Date.now(),
+      });
+      await writeIdbOrdersSnapshot(allMergedOrders, nextWm, nextCount, nextArchiveCounts, mp);
       return 'table';
     } catch (err) {
       if (!isMissingTableError(err)) throw err;
@@ -4168,11 +4230,94 @@ async function persistImportJob(job: OnlineImportJob): Promise<void> {
   await setLocalDbMeta(getIdbJobsKey(mp), next);
 }
 
+export async function syncLatestOrdersBeforeImport(
+  parsedOrderNos: string[],
+  localOrders: OnlineOrder[],
+  marketplace: OnlineMarketplace
+): Promise<{
+  orders: OnlineOrder[];
+  storageMode: 'table' | 'system_docs';
+  archiveCounts?: OnlineArchiveCounts;
+  serverSynced: boolean;
+  refreshedCount: number;
+}> {
+  const mp = marketplace || 'shopee';
+  let baseOrders = localOrders;
+  let storageMode: 'table' | 'system_docs' = tableModeKnown === 'system_docs' ? 'system_docs' : 'table';
+  let archiveCounts: OnlineArchiveCounts | undefined;
+  let serverSynced = false;
+  let refreshedCount = 0;
+
+  try {
+    const fresh = await fetchOnlineOrders(false, mp, { bypassMemorySwr: true });
+    baseOrders = fresh.orders.filter((o) => (o.marketplace || 'shopee') === mp);
+    storageMode = fresh.storageMode;
+    archiveCounts = fresh.archiveCounts;
+    serverSynced = true;
+    if (fresh.changed) {
+      refreshedCount = Math.max(1, Math.abs(baseOrders.length - localOrders.length));
+    }
+  } catch (err) {
+    console.warn('[OnlineFulfilment] Pre-import delta sync gagal, lanjut dengan cek order_no target:', err);
+  }
+
+  // Pastikan setiap order_no di file Excel yang tidak ada di snapshot aktif/arsip-200 lokal tetap dicek ke server
+  // agar pesanan arsip lama / baru diimpor admin lain tidak pernah dianggap baru atau tertimpa.
+  const mergedMap = new Map<string, OnlineOrder>();
+  const existingOrderNoSet = new Set<string>();
+  for (const o of baseOrders) {
+    mergedMap.set(o.id, o);
+    const key = String(o.order_no || '').trim().toUpperCase();
+    if (key) existingOrderNoSet.add(key);
+  }
+
+  const missingInLocal = Array.from(
+    new Set(
+      parsedOrderNos
+        .map((n) => String(n || '').trim())
+        .filter((n) => n && !existingOrderNoSet.has(n.toUpperCase()))
+    )
+  );
+
+  if (missingInLocal.length > 0 && storageMode === 'table') {
+    try {
+      const serverMap = await fetchOnlineOrdersByOrderNos(missingInLocal, mp);
+      if (serverMap.size > 0) {
+        for (const srvOrd of serverMap.values()) {
+          if (srvOrd && srvOrd.id) {
+            mergedMap.set(srvOrd.id, srvOrd);
+            refreshedCount += 1;
+          }
+        }
+        serverSynced = true;
+      }
+    } catch (err) {
+      console.warn('[OnlineFulfilment] Pre-import targeted order_no lookup gagal:', err);
+    }
+  }
+
+  const mergedOrders = Array.from(mergedMap.values()).sort((a, b) =>
+    String(b.updated_at || '').localeCompare(String(a.updated_at || ''))
+  );
+  return {
+    orders: mergedOrders,
+    storageMode,
+    archiveCounts,
+    serverSynced,
+    refreshedCount,
+  };
+}
+
 export async function commitOnlineImportPreview(
   preview: OnlineImportPreview,
   existingOrders: OnlineOrder[],
   actor: string
-): Promise<{ orders: OnlineOrder[]; job: OnlineImportJob; storageMode: 'table' | 'system_docs' }> {
+): Promise<{
+  orders: OnlineOrder[];
+  job: OnlineImportJob;
+  storageMode: 'table' | 'system_docs';
+  archiveCounts?: OnlineArchiveCounts;
+}> {
   const mergedMap = new Map<string, OnlineOrder>();
   for (const ord of existingOrders) mergedMap.set(ord.id, ord);
   for (const ord of preview.ordersToUpsert) mergedMap.set(ord.id, ord);
@@ -4182,6 +4327,7 @@ export async function commitOnlineImportPreview(
   );
 
   const storageMode = await persistOrdersBatch(preview.ordersToUpsert, allMerged, actor);
+  const memSnap = ordersMemoryCacheMap.get(preview.marketplace);
 
   const job: OnlineImportJob = {
     id: `imp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -4196,7 +4342,15 @@ export async function commitOnlineImportPreview(
   };
   await persistImportJob(job);
 
-  return { orders: allMerged, job, storageMode };
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('wms_online_orders_mutated', {
+        detail: { marketplaces: [preview.marketplace], source: 'import' },
+      })
+    );
+  }
+
+  return { orders: allMerged, job, storageMode, archiveCounts: memSnap?.archiveCounts };
 }
 
 export async function patchOnlineOrderFields(
@@ -4508,12 +4662,286 @@ export function getNextDailySeqStart(allOrders: OnlineOrder[], seqDate: string):
 
 export function getNextBatchIndexForDate(allOrders: OnlineOrder[], seqDate: string): number {
   const existingBatches = new Set<string>();
+  let maxBatchNum = 0;
   for (const o of allOrders) {
     if (o.daily_seq_date === seqDate && o.batch_id) {
       existingBatches.add(o.batch_id);
+      const m = /-B(\d+)-/i.exec(o.batch_id);
+      if (m) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n) && n > maxBatchNum) maxBatchNum = n;
+      }
     }
   }
-  return existingBatches.size + 1;
+  return Math.max(existingBatches.size, maxBatchNum) + 1;
+}
+
+export async function fetchServerSeqAndBatchState(
+  marketplace: OnlineMarketplace,
+  seqDate: string
+): Promise<{ maxSeq: number; nextBatchIdx: number; fromServer: boolean }> {
+  const mp = marketplace || 'shopee';
+  if (tableModeKnown === 'system_docs' || !seqDate) {
+    return { maxSeq: 0, nextBatchIdx: 1, fromServer: false };
+  }
+  try {
+    const mpFilter = `marketplace=eq.${encodeURIComponent(mp)}`;
+    const dateFilter = `daily_seq_date=eq.${encodeURIComponent(seqDate)}`;
+    const [topSeqRows, batchRows] = await Promise.all([
+      fulfilmentSupabaseFetch<Array<{ daily_seq_no: number | null }>>(
+        'online_orders',
+        'GET',
+        null,
+        `select=daily_seq_no&${mpFilter}&${dateFilter}&daily_seq_no=not.is.null&order=daily_seq_no.desc&limit=1`
+      ),
+      fulfilmentSupabaseFetch<Array<{ batch_id: string | null }>>(
+        'online_orders',
+        'GET',
+        null,
+        `select=batch_id&${mpFilter}&${dateFilter}&batch_id=neq.&limit=500`
+      ),
+    ]);
+    tableModeKnown = 'table';
+    const maxSeq =
+      Array.isArray(topSeqRows) && topSeqRows[0] && typeof topSeqRows[0].daily_seq_no === 'number'
+        ? topSeqRows[0].daily_seq_no
+        : 0;
+    const batchSet = new Set<string>();
+    let maxBatchNum = 0;
+    for (const r of Array.isArray(batchRows) ? batchRows : []) {
+      const b = String(r?.batch_id || '').trim();
+      if (!b) continue;
+      batchSet.add(b);
+      const m = /-B(\d+)-/i.exec(b);
+      if (m) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n) && n > maxBatchNum) maxBatchNum = n;
+      }
+    }
+    return {
+      maxSeq,
+      nextBatchIdx: Math.max(batchSet.size, maxBatchNum) + 1,
+      fromServer: true,
+    };
+  } catch (err) {
+    if (isMissingTableError(err)) {
+      tableModeKnown = 'system_docs';
+    }
+    return { maxSeq: 0, nextBatchIdx: 1, fromServer: false };
+  }
+}
+
+export async function fetchServerOrdersStatusByIds(
+  orderIds: string[],
+  marketplace?: OnlineMarketplace
+): Promise<Map<string, OnlineOrder>> {
+  const result = new Map<string, OnlineOrder>();
+  const uniqueIds = Array.from(new Set(orderIds.map((id) => String(id || '').trim()).filter(Boolean)));
+  if (uniqueIds.length === 0 || tableModeKnown === 'system_docs') return result;
+
+  try {
+    const mpFilter = marketplace ? `&marketplace=eq.${encodeURIComponent(marketplace)}` : '';
+    const chunkSize = 80;
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      const chunk = uniqueIds.slice(i, i + chunkSize);
+      const encodedList = chunk.map((v) => `"${v.replace(/"/g, '')}"`).join(',');
+      const rows = await fulfilmentSupabaseFetch<OnlineOrder[]>(
+        'online_orders',
+        'GET',
+        null,
+        `select=${ORDERS_SELECT_COLS}&id=in.(${encodedList})${mpFilter}`
+      );
+      for (const r of Array.isArray(rows) ? rows : []) {
+        if (r && r.id) result.set(r.id, r);
+      }
+    }
+    tableModeKnown = 'table';
+  } catch (err) {
+    if (isMissingTableError(err)) tableModeKnown = 'system_docs';
+    else throw err;
+  }
+  return result;
+}
+
+export function canDeleteOnlineOrder(order: OnlineOrder | null | undefined): {
+  allowed: boolean;
+  reason?: string;
+} {
+  if (!order) return { allowed: false, reason: 'Pesanan tidak valid.' };
+  if (order.wms_status !== 'new' && order.wms_status !== 'preorder') {
+    return {
+      allowed: false,
+      reason: 'Hanya pesanan yang masih di Siap Diproses atau Pre-order yang boleh dihapus.',
+    };
+  }
+  if (String(order.batch_id || '').trim()) {
+    return {
+      allowed: false,
+      reason: `Pesanan sudah masuk batch ${order.batch_id} sehingga tidak boleh dihapus.`,
+    };
+  }
+  if (typeof order.daily_seq_no === 'number' && order.daily_seq_no > 0) {
+    return {
+      allowed: false,
+      reason: `Pesanan sudah memiliki nomor urut #${order.daily_seq_no} sehingga tidak boleh dihapus.`,
+    };
+  }
+  return { allowed: true };
+}
+
+export async function deleteUnprocessedOnlineOrders(params: {
+  orderIds: string[];
+  allOrders: OnlineOrder[];
+  marketplace: OnlineMarketplace;
+  actor: string;
+}): Promise<{
+  updatedOrders: OnlineOrder[];
+  deletedIds: string[];
+  blockedOrders: Array<{ order_no: string; reason: string }>;
+}> {
+  const { orderIds, allOrders, marketplace, actor } = params;
+  const mp = marketplace || 'shopee';
+  const uniqueIds = Array.from(new Set(orderIds.map((id) => String(id || '').trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    return { updatedOrders: allOrders, deletedIds: [], blockedOrders: [] };
+  }
+
+  const localById = new Map<string, OnlineOrder>();
+  for (const o of allOrders) localById.set(o.id, o);
+
+  const blockedOrders: Array<{ order_no: string; reason: string }> = [];
+  let candidateOrders: OnlineOrder[] = [];
+
+  // 1. Verifikasi status terbaru langsung di server agar tidak menghapus pesanan yang baru diproses admin lain
+  if (tableModeKnown !== 'system_docs') {
+    const serverMap = await fetchServerOrdersStatusByIds(uniqueIds, mp);
+    for (const id of uniqueIds) {
+      const ord = serverMap.get(id) || localById.get(id);
+      if (!ord) continue;
+      const check = canDeleteOnlineOrder(ord);
+      if (!check.allowed) {
+        blockedOrders.push({ order_no: ord.order_no, reason: check.reason || 'Sudah diproses admin lain' });
+      } else {
+        candidateOrders.push(ord);
+      }
+    }
+
+    // 2. Pastikan 0 riwayat packing pada universal_packing_records
+    if (candidateOrders.length > 0) {
+      try {
+        const orderNoList = candidateOrders.map((o) => `"${String(o.order_no || '').replace(/"/g, '')}"`).join(',');
+        const packedRows = await fulfilmentSupabaseFetch<Array<{ order_no: string }>>(
+          'universal_packing_records',
+          'GET',
+          null,
+          `select=order_no&order_no=in.(${orderNoList})&limit=50`
+        ).catch(() => [] as Array<{ order_no: string }>);
+        const packedSet = new Set(
+          (Array.isArray(packedRows) ? packedRows : []).map((r) => String(r?.order_no || '').trim().toUpperCase())
+        );
+        if (packedSet.size > 0) {
+          const stillSafe: OnlineOrder[] = [];
+          for (const ord of candidateOrders) {
+            if (packedSet.has(String(ord.order_no || '').trim().toUpperCase())) {
+              blockedOrders.push({
+                order_no: ord.order_no,
+                reason: 'Pesanan sudah memiliki riwayat Scan Packing.',
+              });
+            } else {
+              stillSafe.push(ord);
+            }
+          }
+          candidateOrders = stillSafe;
+        }
+      } catch {
+        // Jika tabel universal_packing_records belum ada, lanjutkan verifikasi status online_orders
+      }
+    }
+
+    if (candidateOrders.length === 0) {
+      return { updatedOrders: allOrders, deletedIds: [], blockedOrders };
+    }
+
+    // 3. Conditional DELETE di Supabase B (hanya jika wms_status masih new/preorder dan batch_id kosong)
+    const deletedIds: string[] = [];
+    const CONCURRENCY = 6;
+    for (let i = 0; i < candidateOrders.length; i += CONCURRENCY) {
+      const slice = candidateOrders.slice(i, i + CONCURRENCY);
+      const results = await Promise.all(
+        slice.map(async (ord) => {
+          const rows = await fulfilmentSupabaseFetch<Array<{ id: string }>>(
+            'online_orders',
+            'DELETE',
+            null,
+            `id=eq.${encodeURIComponent(ord.id)}&wms_status=in.(new,preorder)&batch_id=eq.`,
+            true
+          );
+          return { ord, deleted: Array.isArray(rows) && rows.length > 0 };
+        })
+      );
+      for (const r of results) {
+        if (r.deleted) {
+          deletedIds.push(r.ord.id);
+        } else {
+          blockedOrders.push({
+            order_no: r.ord.order_no,
+            reason: 'Status pesanan baru saja berubah di server (kemungkinan sedang diproses admin lain).',
+          });
+        }
+      }
+    }
+
+    const deletedSet = new Set(deletedIds);
+    const updatedOrders = allOrders.filter((o) => !deletedSet.has(o.id));
+    if (deletedIds.length > 0) {
+      const mpFilter = `marketplace=eq.${encodeURIComponent(mp)}`;
+      const freshWm = await fetchFulfilmentWatermark('online_orders', 'updated_at', mpFilter);
+      const prevCache = ordersMemoryCacheMap.get(mp);
+      const idbPrev = prevCache ? null : await readIdbOrdersSnapshot(mp);
+      const nextWm = freshWm?.latestMarker || prevCache?.watermark || idbPrev?.watermark || '';
+      const nextCount =
+        freshWm && freshWm.totalCount >= 0
+          ? freshWm.totalCount
+          : Math.max(0, (prevCache?.count ?? idbPrev?.count ?? updatedOrders.length) - deletedIds.length);
+      const nextArchiveCounts = prevCache?.archiveCounts ?? idbPrev?.archiveCounts;
+      ordersMemoryCacheMap.set(mp, {
+        orders: updatedOrders,
+        storageMode: 'table',
+        watermark: nextWm,
+        count: nextCount,
+        archiveCounts: nextArchiveCounts,
+        ts: Date.now(),
+      });
+      await writeIdbOrdersSnapshot(updatedOrders, nextWm, nextCount, nextArchiveCounts, mp);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('wms_online_orders_mutated', {
+            detail: { marketplaces: [mp], source: 'delete' },
+          })
+        );
+      }
+    }
+    return { updatedOrders, deletedIds, blockedOrders };
+  }
+
+  // Fallback system_docs mode
+  for (const id of uniqueIds) {
+    const ord = localById.get(id);
+    if (!ord) continue;
+    const check = canDeleteOnlineOrder(ord);
+    if (!check.allowed) {
+      blockedOrders.push({ order_no: ord.order_no, reason: check.reason || 'Tidak memenuhi syarat hapus' });
+    } else {
+      candidateOrders.push(ord);
+    }
+  }
+  const deletedIds = candidateOrders.map((o) => o.id);
+  const deletedSet = new Set(deletedIds);
+  const updatedOrders = allOrders.filter((o) => !deletedSet.has(o.id));
+  if (deletedIds.length > 0) {
+    await persistOrdersBatch([], updatedOrders, actor);
+  }
+  return { updatedOrders, deletedIds, blockedOrders };
 }
 
 export function buildPlannedCourierBlocks(
@@ -4521,12 +4949,17 @@ export function buildPlannedCourierBlocks(
   allOrders: OnlineOrder[],
   seqDate: string,
   setup: OnlineFulfilmentSetup = DEFAULT_ONLINE_FULFILMENT_SETUP,
-  marketplace: OnlineMarketplace = 'shopee'
+  marketplace: OnlineMarketplace = 'shopee',
+  overrides?: { seqStartOverride?: number; batchIndexStartOverride?: number }
 ): { plannedOrders: PlannedOrderWithSeq[]; blocks: PlannedCourierBlock[]; seqStart: number; seqEnd: number } {
   const sorted = sortOnlineOrdersForProcessing(selectedOrders, setup, {
     bySubService: marketplace === 'tiktok',
   });
-  const seqStart = getNextDailySeqStart(allOrders, seqDate);
+  const localSeqStart = getNextDailySeqStart(allOrders, seqDate);
+  const seqStart =
+    typeof overrides?.seqStartOverride === 'number' && overrides.seqStartOverride > 0
+      ? Math.max(localSeqStart, overrides.seqStartOverride)
+      : localSeqStart;
   const plannedOrders: PlannedOrderWithSeq[] = sorted.map((order, idx) => ({
     order,
     seqNo: seqStart + idx,
@@ -4543,7 +4976,11 @@ export function buildPlannedCourierBlocks(
   const orderedGroups = setup.courierGroupOrder || DEFAULT_ONLINE_FULFILMENT_SETUP.courierGroupOrder;
   const dateCompact = seqDate.replace(/-/g, '').slice(2); // YYMMDD
   const batchPrefix = getMarketplaceBatchPrefix(marketplace);
-  let batchIdx = getNextBatchIndexForDate(allOrders, seqDate);
+  const localBatchIdx = getNextBatchIndexForDate(allOrders, seqDate);
+  let batchIdx =
+    typeof overrides?.batchIndexStartOverride === 'number' && overrides.batchIndexStartOverride > 0
+      ? Math.max(localBatchIdx, overrides.batchIndexStartOverride)
+      : localBatchIdx;
   const blocks: PlannedCourierBlock[] = [];
 
   if (marketplace === 'tiktok') {
@@ -4839,6 +5276,8 @@ export async function commitOnlineBatchPicking(params: {
   sendWaFonnte: boolean;
   waGroupTarget?: string;
   marketplace?: OnlineMarketplace;
+  setup?: OnlineFulfilmentSetup;
+  seqDate?: string;
 }): Promise<{
   updatedOrders: OnlineOrder[];
   createdBatches: Array<{
@@ -4851,10 +5290,19 @@ export async function commitOnlineBatchPicking(params: {
     waSent: boolean;
     waError?: string;
   }>;
+  actualBlocks: PlannedCourierBlock[];
+  actualPlannedOrders: PlannedOrderWithSeq[];
+  skippedOrders: Array<{ order_no: string; status: string; batch_id?: string; daily_seq_no?: number | null }>;
+  seqAdjusted: boolean;
 }> {
-  const { blocks, stockMap, allOrders, actor, sendToApp, sendWaFonnte, waGroupTarget } = params;
+  const { blocks, stockMap, allOrders, actor, sendWaFonnte, waGroupTarget } = params;
   const mp: OnlineMarketplace = params.marketplace || allOrders[0]?.marketplace || 'shopee';
   const mpLabel = mp === 'tiktok' ? 'TikTok/Tokped' : getMarketplaceLabel(mp);
+  const effectiveSetup = params.setup || DEFAULT_ONLINE_FULFILMENT_SETUP;
+  const targetSeqDate = params.seqDate || blocks[0]?.seqDate || getDefaultSeqDate(effectiveSetup.closingHour).todayStr;
+  const initialRequestedOrders: OnlineOrder[] = blocks.flatMap((b) => b.plannedOrders.map((p) => p.order));
+  const initialSeqStart = blocks[0]?.seqStart ?? 0;
+
   const createdBatches: Array<{
     batchNoSj: string;
     courierGroup: CourierGroup;
@@ -4866,13 +5314,384 @@ export async function commitOnlineBatchPicking(params: {
     waError?: string;
   }> = [];
 
+  const skippedOrders: Array<{
+    order_no: string;
+    status: string;
+    batch_id?: string;
+    daily_seq_no?: number | null;
+  }> = [];
+
+  // =========================================================================
+  // JALUR ATOMIC SERVER CLAIM (Supabase B table mode):
+  // 1) Verifikasi status & nomor urut terbaru langsung di server
+  // 2) Conditional PATCH (wms_status=eq.new & batch_id=eq.) DULU sebelum buat Tugas Picking
+  // 3) Cek bentrok nomor urut post-claim (antisipasi 2 admin klik di milidetik sama)
+  // 4) Buat Tugas Picking HANYA untuk pesanan yang benar-benar berhasil diklaim
+  //    (dengan rollback otomatis jika pembuatan Tugas Picking gagal jaringan)
+  // =========================================================================
+  if (tableModeKnown !== 'system_docs' && initialRequestedOrders.length > 0) {
+    const requestedIds = Array.from(new Set(initialRequestedOrders.map((o) => o.id)));
+    const serverStatusMap = await fetchServerOrdersStatusByIds(requestedIds, mp);
+
+    const mergedAllMap = new Map<string, OnlineOrder>();
+    for (const o of allOrders) mergedAllMap.set(o.id, o);
+    for (const srv of serverStatusMap.values()) mergedAllMap.set(srv.id, srv);
+    const mergedAllOrders = Array.from(mergedAllMap.values());
+
+    const claimableOrders: OnlineOrder[] = [];
+    for (const reqOrd of initialRequestedOrders) {
+      const liveOrd = serverStatusMap.get(reqOrd.id) || reqOrd;
+      const alreadyClaimed =
+        liveOrd.wms_status !== 'new' ||
+        Boolean(String(liveOrd.batch_id || '').trim()) ||
+        (typeof liveOrd.daily_seq_no === 'number' && liveOrd.daily_seq_no > 0);
+      if (alreadyClaimed) {
+        skippedOrders.push({
+          order_no: liveOrd.order_no,
+          status: liveOrd.wms_status,
+          batch_id: liveOrd.batch_id,
+          daily_seq_no: liveOrd.daily_seq_no,
+        });
+      } else {
+        claimableOrders.push(liveOrd);
+      }
+    }
+
+    if (claimableOrders.length === 0) {
+      // Perbarui cache lokal agar layar admin langsung melihat status terbaru
+      const mpFilter = `marketplace=eq.${encodeURIComponent(mp)}`;
+      const freshWm = await fetchFulfilmentWatermark('online_orders', 'updated_at', mpFilter);
+      const prevCache = ordersMemoryCacheMap.get(mp);
+      const idbPrev = prevCache ? null : await readIdbOrdersSnapshot(mp);
+      const nextWm = freshWm?.latestMarker || prevCache?.watermark || idbPrev?.watermark || '';
+      const nextCount = freshWm && freshWm.totalCount >= 0 ? freshWm.totalCount : prevCache?.count ?? idbPrev?.count;
+      const nextArchiveCounts = prevCache?.archiveCounts ?? idbPrev?.archiveCounts;
+      ordersMemoryCacheMap.set(mp, {
+        orders: mergedAllOrders,
+        storageMode: 'table',
+        watermark: nextWm,
+        count: nextCount ?? mergedAllOrders.length,
+        archiveCounts: nextArchiveCounts,
+        ts: Date.now(),
+      });
+      await writeIdbOrdersSnapshot(mergedAllOrders, nextWm, nextCount, nextArchiveCounts, mp);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('wms_online_orders_mutated', { detail: { marketplaces: [mp], source: 'batch_conflict' } })
+        );
+      }
+      throw new Error(
+        `Semua pesanan yang dipilih (${skippedOrders.length} pesanan) sudah diproses oleh admin lain. Daftar pesanan diperbarui.`
+      );
+    }
+
+    const serverSeq = await fetchServerSeqAndBatchState(mp, targetSeqDate);
+    let rebuilt = buildPlannedCourierBlocks(
+      claimableOrders,
+      mergedAllOrders,
+      targetSeqDate,
+      effectiveSetup,
+      mp,
+      serverSeq.fromServer
+        ? {
+            seqStartOverride: serverSeq.maxSeq + 1,
+            batchIndexStartOverride: serverSeq.nextBatchIdx,
+          }
+        : undefined
+    );
+
+    const nowIso = new Date().toISOString();
+    const buildClaimPayload = (entry: PlannedOrderWithSeq, batchNoSj: string) => {
+      const order = entry.order;
+      const enrichedItems = order.items.map((it) => {
+        const avail = stockMap.get(String(it.sku || '').trim().toUpperCase());
+        return avail && avail.primaryLokasi && avail.primaryLokasi !== '-'
+          ? { ...it, lokasi: avail.primaryLokasi }
+          : it;
+      });
+      const hasTrackingNo = Boolean(String(order.tracking_no || '').trim());
+      const canAutoReadyPickup = shouldAutoReadyPickupWithResi(order.marketplace, order.service_tier);
+      return {
+        daily_seq_date: entry.seqDate,
+        daily_seq_no: entry.seqNo,
+        batch_id: batchNoSj,
+        wms_status: (canAutoReadyPickup && hasTrackingNo ? 'ready_pickup' : 'processing') as OnlineWmsStatus,
+        items: enrichedItems,
+        updated_at: nowIso,
+      };
+    };
+
+    const claimTargets: Array<{ entry: PlannedOrderWithSeq; batchNoSj: string }> = [];
+    for (const blk of rebuilt.blocks) {
+      for (const entry of blk.plannedOrders) {
+        claimTargets.push({ entry, batchNoSj: blk.batchNoSj });
+      }
+    }
+
+    const claimedById = new Map<string, OnlineOrder>();
+    const claimedOriginalBatchById = new Map<string, string>();
+    const lostRaceIds = new Set<string>();
+    const CONCURRENCY = 8;
+
+    for (let i = 0; i < claimTargets.length; i += CONCURRENCY) {
+      const slice = claimTargets.slice(i, i + CONCURRENCY);
+      const results = await Promise.all(
+        slice.map(async ({ entry, batchNoSj }) => {
+          const patchPayload = buildClaimPayload(entry, batchNoSj);
+          const rows = await fulfilmentSupabaseFetch<OnlineOrder[]>(
+            'online_orders',
+            'PATCH',
+            patchPayload,
+            `id=eq.${encodeURIComponent(entry.order.id)}&wms_status=eq.new&batch_id=eq.`,
+            true
+          );
+          return { entry, batchNoSj, patched: Array.isArray(rows) && rows.length > 0 ? rows[0] : null };
+        })
+      );
+      for (const r of results) {
+        if (r.patched) {
+          claimedById.set(r.entry.order.id, r.patched);
+          claimedOriginalBatchById.set(r.entry.order.id, r.batchNoSj);
+        } else {
+          lostRaceIds.add(r.entry.order.id);
+          skippedOrders.push({
+            order_no: r.entry.order.order_no,
+            status: 'processing',
+          });
+        }
+      }
+    }
+
+    if (claimedById.size === 0) {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('wms_online_orders_mutated', { detail: { marketplaces: [mp], source: 'batch_conflict' } })
+        );
+      }
+      throw new Error(
+        'Semua pesanan baru saja diklaim oleh admin lain di detik yang sama. Tidak ada tugas picking ganda yang dibuat.'
+      );
+    }
+
+    // Cek bentrok nomor urut post-claim (antisipasi 2 admin memproses pesanan berbeda di milidetik sama)
+    // ATAU rapikan nomor jika sebagian kecil pesanan kalah race di tengah-tengah blok
+    let needsResequence = lostRaceIds.size > 0;
+    if (!needsResequence && rebuilt.plannedOrders.length > 0) {
+      try {
+        const minSeq = rebuilt.seqStart;
+        const maxSeq = rebuilt.seqEnd;
+        const mpFilter = `marketplace=eq.${encodeURIComponent(mp)}`;
+        const dateFilter = `daily_seq_date=eq.${encodeURIComponent(targetSeqDate)}`;
+        const rangeRows = await fulfilmentSupabaseFetch<Array<{ id: string; daily_seq_no: number }>>(
+          'online_orders',
+          'GET',
+          null,
+          `select=id,daily_seq_no&${mpFilter}&${dateFilter}&daily_seq_no=gte.${minSeq}&daily_seq_no=lte.${maxSeq}&limit=200`
+        );
+        for (const r of Array.isArray(rangeRows) ? rangeRows : []) {
+          if (r && r.id && !claimedById.has(r.id)) {
+            needsResequence = true;
+            break;
+          }
+        }
+      } catch {
+        // Non-fatal: lanjutkan dengan hasil claim
+      }
+    }
+
+    if (needsResequence) {
+      const claimedOrdersList = Array.from(claimedById.values());
+      const freshSeq = await fetchServerSeqAndBatchState(mp, targetSeqDate);
+      rebuilt = buildPlannedCourierBlocks(
+        claimedOrdersList,
+        mergedAllOrders,
+        targetSeqDate,
+        effectiveSetup,
+        mp,
+        freshSeq.fromServer
+          ? {
+              seqStartOverride: freshSeq.maxSeq + 1,
+              batchIndexStartOverride: freshSeq.nextBatchIdx,
+            }
+          : undefined
+      );
+      const reseqTargets: Array<{ entry: PlannedOrderWithSeq; batchNoSj: string }> = [];
+      for (const blk of rebuilt.blocks) {
+        for (const entry of blk.plannedOrders) {
+          reseqTargets.push({ entry, batchNoSj: blk.batchNoSj });
+        }
+      }
+      const reseqNow = new Date().toISOString();
+      for (let i = 0; i < reseqTargets.length; i += CONCURRENCY) {
+        const slice = reseqTargets.slice(i, i + CONCURRENCY);
+        await Promise.all(
+          slice.map(async ({ entry, batchNoSj }) => {
+            const oldBatch = claimedOriginalBatchById.get(entry.order.id) || '';
+            const rows = await fulfilmentSupabaseFetch<OnlineOrder[]>(
+              'online_orders',
+              'PATCH',
+              {
+                daily_seq_date: entry.seqDate,
+                daily_seq_no: entry.seqNo,
+                batch_id: batchNoSj,
+                updated_at: reseqNow,
+              },
+              oldBatch
+                ? `id=eq.${encodeURIComponent(entry.order.id)}&batch_id=eq.${encodeURIComponent(oldBatch)}`
+                : `id=eq.${encodeURIComponent(entry.order.id)}`,
+              true
+            );
+            if (Array.isArray(rows) && rows[0]) {
+              claimedById.set(entry.order.id, rows[0]);
+              claimedOriginalBatchById.set(entry.order.id, batchNoSj);
+            }
+          })
+        );
+      }
+    }
+
+    // Sekarang buat Tugas Picking HANYA untuk blok yang berhasil diklaim.
+    // Jika pembuatan Tugas Picking gagal jaringan, rollback status pesanan blok tersebut ke 'new'.
+    const rollbackBlockOrders = async (block: PlannedCourierBlock) => {
+      const rollbackIso = new Date().toISOString();
+      await Promise.all(
+        block.plannedOrders.map((entry) =>
+          fulfilmentSupabaseFetch(
+            'online_orders',
+            'PATCH',
+            {
+              wms_status: 'new',
+              batch_id: '',
+              daily_seq_no: null,
+              daily_seq_date: '',
+              updated_at: rollbackIso,
+            },
+            `id=eq.${encodeURIComponent(entry.order.id)}&batch_id=eq.${encodeURIComponent(block.batchNoSj)}`,
+            false
+          ).catch(() => {})
+        )
+      );
+    };
+
+    const succeededBlockOrderIds = new Set<string>();
+    for (const block of rebuilt.blocks) {
+      let invoicePicking: string | undefined;
+      if (block.pickingItems.length > 0) {
+        const pickingPayload = sortPickingItemsByLocationPriority(
+          block.pickingItems.map((it) => {
+            const avail = stockMap.get(it.sku);
+            return {
+              sku: it.sku,
+              nama_produk: it.nama_produk,
+              size: it.size || '-',
+              lokasi: avail?.primaryLokasi || '-',
+              qty_req: it.qty_req,
+            };
+          }),
+          (it) => it.lokasi
+        );
+
+        try {
+          const appRes = await createPickingSuratJalanSupabase(
+            block.batchNoSj,
+            `${mpLabel} - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
+            pickingPayload
+          );
+          invoicePicking = appRes.invoice_picking;
+        } catch (pickErr) {
+          await rollbackBlockOrders(block);
+          throw pickErr;
+        }
+      }
+
+      for (const entry of block.plannedOrders) succeededBlockOrderIds.add(entry.order.id);
+
+      const waText = generateOnlinePickingWaMessage(block, stockMap, invoicePicking, mp);
+      let waSent = false;
+      let waError: string | undefined;
+
+      if (sendWaFonnte) {
+        const target = (waGroupTarget || getFonnteConfig().groupTarget || '').trim();
+        if (target) {
+          try {
+            const waRes = await sendFonnteMessage(target, waText);
+            waSent = waRes.success;
+            if (!waRes.success) waError = waRes.message;
+          } catch (err: any) {
+            waError = err?.message || 'Gagal kirim WhatsApp';
+          }
+        } else {
+          waError = 'Target grup WhatsApp belum diatur';
+        }
+      }
+
+      createdBatches.push({
+        batchNoSj: block.batchNoSj,
+        courierGroup: block.courierGroup,
+        seqStart: block.seqStart,
+        seqEnd: block.seqEnd,
+        invoicePicking,
+        waText,
+        waSent,
+        waError,
+      });
+    }
+
+    // Sinkronkan cache lokal & watermark setelah sukses
+    for (const [id, claimedOrd] of claimedById.entries()) {
+      if (succeededBlockOrderIds.has(id)) {
+        mergedAllMap.set(id, claimedOrd);
+      }
+    }
+    const updatedOrders = Array.from(mergedAllMap.values()).sort((a, b) =>
+      String(b.updated_at || '').localeCompare(String(a.updated_at || ''))
+    );
+
+    const mpFilter = `marketplace=eq.${encodeURIComponent(mp)}`;
+    const freshWm = await fetchFulfilmentWatermark('online_orders', 'updated_at', mpFilter);
+    const prevCache = ordersMemoryCacheMap.get(mp);
+    const idbPrev = prevCache ? null : await readIdbOrdersSnapshot(mp);
+    const nextWm = freshWm?.latestMarker || prevCache?.watermark || idbPrev?.watermark || nowIso;
+    const nextCount =
+      freshWm && freshWm.totalCount >= 0
+        ? freshWm.totalCount
+        : prevCache?.count ?? idbPrev?.count ?? updatedOrders.length;
+    const nextArchiveCounts = prevCache?.archiveCounts ?? idbPrev?.archiveCounts;
+    ordersMemoryCacheMap.set(mp, {
+      orders: updatedOrders,
+      storageMode: 'table',
+      watermark: nextWm,
+      count: nextCount,
+      archiveCounts: nextArchiveCounts,
+      ts: Date.now(),
+    });
+    await writeIdbOrdersSnapshot(updatedOrders, nextWm, nextCount, nextArchiveCounts, mp);
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('wms_online_orders_mutated', {
+          detail: { marketplaces: [mp], source: 'batch_picking' },
+        })
+      );
+    }
+
+    const seqAdjusted = rebuilt.seqStart !== initialSeqStart;
+    return {
+      updatedOrders,
+      createdBatches,
+      actualBlocks: rebuilt.blocks,
+      actualPlannedOrders: rebuilt.plannedOrders,
+      skippedOrders,
+      seqAdjusted,
+    };
+  }
+
+  // Fallback legacy system_docs mode
   const orderAssignMap = new Map<string, { seqNo: number; seqDate: string; batchNoSj: string }>();
 
   for (const block of blocks) {
     let invoicePicking: string | undefined;
 
-    // WAJIB selalu buat tugas picking di App untuk semua metode (App / WA / Print SJ)
-    // agar QR #OUT dan status live Picked selalu terhubung.
     if (block.pickingItems.length > 0) {
       const pickingPayload = sortPickingItemsByLocationPriority(
         block.pickingItems.map((it) => {
@@ -4960,7 +5779,14 @@ export async function commitOnlineBatchPicking(params: {
     actor
   );
 
-  return { updatedOrders, createdBatches };
+  return {
+    updatedOrders,
+    createdBatches,
+    actualBlocks: blocks,
+    actualPlannedOrders: blocks.flatMap((b) => b.plannedOrders),
+    skippedOrders: [],
+    seqAdjusted: false,
+  };
 }
 
 export async function fetchPickingRowsForOnlineBatches(batchIds: string[]): Promise<PickingListItem[]> {
@@ -5460,6 +6286,44 @@ export async function fetchOnlineOrdersByOrderNos(
   return result;
 }
 
+/**
+ * Normalisasi super ketat untuk kunci resi: HANYA menghapus spasi & tanda hubung ('-').
+ * DILARANG keras memakai fuzzy/substring/substitusi karakter (O/0, I/1) untuk mencegah salah paket!
+ */
+export function normalizeStrictTrackingKey(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '');
+}
+
+/**
+ * Menghasilkan kandidat format pemisah deterministik (tanpa wildcard) untuk fallback resi
+ * HANYA ketika exact match 0 hasil & panjang alfanumerik >= 8 karakter.
+ */
+export function buildStrictTrackingFormatCandidates(raw: string): string[] {
+  const clean = String(raw || '').trim().toUpperCase();
+  if (!clean) return [];
+  const compact = normalizeStrictTrackingKey(clean);
+  if (compact.length < 8) return [];
+  // Tolak jika ada karakter aneh selain huruf/angka/spasi/strip
+  if (!/^[A-Z0-9\s-]+$/.test(clean)) return [];
+
+  const alts = new Set<string>();
+  if (compact !== clean) {
+    alts.add(compact);
+  }
+  // Pola kurir seperti TSA-80753061206 (2-4 huruf diikuti >= 6 digit) bila barcode fisik tanpa '-'
+  if (!clean.includes('-') && !clean.includes(' ')) {
+    const m = /^([A-Z]{2,4})(\d{6,})$/.exec(compact);
+    if (m) {
+      alts.add(`${m[1]}-${m[2]}`);
+    }
+  }
+  alts.delete(clean);
+  return Array.from(alts);
+}
+
 export async function searchOnlineOrdersByTrackingOrOrderNo(
   query: string,
   marketplace?: OnlineMarketplace
@@ -5470,6 +6334,7 @@ export async function searchOnlineOrdersByTrackingOrOrderNo(
   if (tableModeKnown !== 'system_docs') {
     try {
       const mpFilter = marketplace ? `&marketplace=eq.${encodeURIComponent(marketplace)}` : '';
+      // 1. PRIORITAS MUTLAK: Exact match (case-insensitive) tanpa wildcard
       const rows = await fulfilmentSupabaseFetch<OnlineOrder[]>(
         'online_orders',
         'GET',
@@ -5477,7 +6342,27 @@ export async function searchOnlineOrdersByTrackingOrOrderNo(
         `select=${TARGETED_ORDER_LOOKUP_COLS}&or=(order_no.ilike.${encodeURIComponent(clean)},tracking_no.ilike.${encodeURIComponent(clean)})${mpFilter}&limit=5`
       );
       tableModeKnown = 'table';
-      return Array.isArray(rows) ? rows : [];
+      if (Array.isArray(rows) && rows.length > 0) {
+        return rows;
+      }
+
+      // 2. FALLBACK SUPER KETAT (hanya jika exact match 0 hasil & hanya variasi spasi/'-')
+      const strictAlts = buildStrictTrackingFormatCandidates(clean);
+      if (strictAlts.length > 0) {
+        const expectedKey = normalizeStrictTrackingKey(clean);
+        const orClauses = strictAlts.map((alt) => `tracking_no.ilike.${encodeURIComponent(alt)}`).join(',');
+        const altRows = await fulfilmentSupabaseFetch<OnlineOrder[]>(
+          'online_orders',
+          'GET',
+          null,
+          `select=${TARGETED_ORDER_LOOKUP_COLS}&or=(${orClauses})${mpFilter}&limit=5`
+        );
+        // Post-verifikasi deterministik: urutan alfanumerik HARUS 100% identik
+        return (Array.isArray(altRows) ? altRows : []).filter(
+          (r) => normalizeStrictTrackingKey(r?.tracking_no || '') === expectedKey
+        );
+      }
+      return [];
     } catch (err) {
       if (!isMissingTableError(err)) throw err;
       tableModeKnown = 'system_docs';
@@ -5490,7 +6375,7 @@ export async function searchOnlineOrdersByTrackingOrOrderNo(
       const parsed = JSON.parse(docs[0].content);
       if (Array.isArray(parsed)) {
         const qUpper = clean.toUpperCase();
-        return (parsed as OnlineOrder[])
+        const exactHits = (parsed as OnlineOrder[])
           .filter((o) => {
             if (marketplace && (o.marketplace || 'shopee') !== marketplace) return false;
             return (
@@ -5499,6 +6384,17 @@ export async function searchOnlineOrdersByTrackingOrOrderNo(
             );
           })
           .slice(0, 5);
+        if (exactHits.length > 0) return exactHits;
+
+        const expectedKey = normalizeStrictTrackingKey(clean);
+        if (expectedKey.length >= 8 && /^[A-Z0-9\s-]+$/.test(qUpper)) {
+          return (parsed as OnlineOrder[])
+            .filter((o) => {
+              if (marketplace && (o.marketplace || 'shopee') !== marketplace) return false;
+              return normalizeStrictTrackingKey(o.tracking_no || '') === expectedKey;
+            })
+            .slice(0, 5);
+        }
       }
     }
   } catch {}

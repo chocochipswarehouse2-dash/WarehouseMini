@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.61.4",
-  "versionCode": 814,
-  "buildDate": "5 Desember 2026",
-  "buildHash": "wms-261205-v814-0653",
-  "releaseTitle": "WMS v2.61.4 — Perbaikan Kebocoran CSS Cetak A6 ke Dokumen A4 Lintas Tab Keep-Alive",
+  "version": "v2.62.0",
+  "versionCode": 820,
+  "buildDate": "6 Desember 2026",
+  "buildHash": "wms-261206-v820-0150",
+  "releaseTitle": "WMS v2.62.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menutup kebocoran CSS cetak 105×148mm / 100×150mm dari tab Cetak Label & tab Pesanan keep-alive yang membuat Lembar Ceklis Admin A4 menyusut dan terpotong",
     "Menambahkan koordinasi isolasi sesi cetak lintas tab (printSessionGuard) dan aturan eksplisit A4 Portrait pada Website, WooCommerce, Shopee, dan TikTok",
@@ -29,6 +29,19 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.61.4",
+    "versionCode": 814,
+    "buildDate": "5 Desember 2026",
+    "buildHash": "wms-261205-v814-0653",
+    "releaseTitle": "WMS v2.61.4 — Perbaikan Kebocoran CSS Cetak A6 ke Dokumen A4 Lintas Tab Keep-Alive",
+    "releaseNotes": [
+      "Menutup kebocoran CSS cetak 105×148mm / 100×150mm dari tab Cetak Label & tab Pesanan keep-alive yang membuat Lembar Ceklis Admin A4 menyusut dan terpotong",
+      "Menambahkan koordinasi isolasi sesi cetak lintas tab (printSessionGuard) dan aturan eksplisit A4 Portrait pada Website, WooCommerce, Shopee, dan TikTok",
+      "Membersihkan latar abu-abu dan halaman kosong ke-2 akibat min-h-screen saat cetak di Firefox dan Chrome"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.61.3",
     "versionCode": 813,
@@ -118,20 +131,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "3 Desember 2026",
     "buildHash": "wms-261203-v790-2127",
     "releaseTitle": "WMS v2.59.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
-      "Menghapus tombol + Chat Baru ganda di Live Chat",
-      "Audit anti-tabrakan bottom bar mobile (< 1024px) lintas modul",
-      "Menyeragamkan semua tab modul ke MobileExpandingTabs dengan tipografi anti-overlap & transisi 60fps"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.58.2",
-    "versionCode": 782,
-    "buildDate": "3 Desember 2026",
-    "buildHash": "wms-261203-v782-2046",
-    "releaseTitle": "WMS v2.58.2 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
       "Menghapus tombol + Chat Baru ganda di Live Chat",

@@ -116,3 +116,32 @@ Panduan wajib untuk **SEMUA agen coding** yang menyentuh modul Fulfilment Pesana
    - Membaca ekspor CSV (UTF-8 BOM) / `.xlsx` dengan `raw: true`, mengelompokkan per `Order Number`, dan memetakan `Order Status` (`Processing` -> `perlu_dikirim`, `Completed` -> `selesai`, `Cancelled`/`Failed` -> `batal`, `Refunded` -> `pengembalian`, `Pending`/`On Hold` -> `belum_bayar`).
    - Wajib membersihkan prefix `"undefined "` pada `City (Shipping)` / `City (Billing)` (`cleanWooCity`, mis. `"undefined Kota Pontianak"` -> `"Kota Pontianak"`), serta mendukung nominal desimal Inggris (`472500.00`) maupun ribuan Indonesia (`530.000`) di `parseIdrAmount`.
    - **Default Opsi Pengiriman WooCommerce (`setup.wooDefaultCourier`)**: Default impor WooCommerce adalah **`JNE REG`** (`courier_group = 'JNE'`, tetap menyimpan nilai asli CSV di `courier_raw`), dan dapat diubah sewaktu-waktu (atau dikosongkan untuk mengikuti kolom CSV) di `OnlineFulfilmentSetupModal`.
+
+---
+
+## 7. Multi-Admin Concurrency, Atomic Batch Claim, Smart Delta Auto-Sync, Hapus Aman & Toleransi Resi Ketat (`v2.62.0`)
+
+Berlaku seragam lintas **Shopee**, **TikTok & Tokopedia**, **Website**, dan **WooCommerce** (`onlineFulfilmentService.ts`, `useOnlineOrdersSmartSync.ts`, `OnlineProcessBatchModal.tsx`, `OnlineDeleteOrderConfirmModal.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `universalFulfilmentScanService.ts`, `UniversalPackingWorkspace.tsx`):
+
+1. **Pre-Import Server Sync (`syncLatestOrdersBeforeImport`)**:
+   - Sebelum `buildOnlineImportPreview` berjalan saat Admin memilih file impor (`handleFileSelected`), sistem **WAJIB** memanggil `syncLatestOrdersBeforeImport(parsedOrderNos, localOrders, marketplace)`: mengecek watermark Supabase B (~150B), menarik incremental delta `updated_at`, serta lookup tertarget `order_no=in.(...)` untuk kode pesanan yang belum ada di state lokal.
+   - Tujuannya mencegah Admin B menimpa pesanan yang sudah diimpor/diproses batch oleh Admin A kembali ke `Siap Diproses`, sekaligus langsung menggabungkan status terbaru (`processing`/`ready_pickup`/`handed_over`) sebelum pratinjau tampil.
+2. **Atomic Server Claim, Penomoran `#` & Batch Otoritatif, serta Auto-Rollback (`commitOnlineBatchPicking`, `fetchServerSeqAndBatchState`, `fetchServerOrdersStatusByIds`)**:
+   - Saat `OnlineProcessBatchModal` dibuka (atau `seqDate` berubah), sistem menarik `MAX(daily_seq_no)` + `batch_id` harian langsung dari Supabase B dan memverifikasi status terkini pesanan terpilih; pesanan yang sudah terlanjur diklaim Admin lain otomatis dikeluarkan dengan peringatan jelas, dan tombol proses dinonaktifkan selama sinkronisasi berlangsung.
+   - Saat **Proses Batch** dieksekusi:
+     1. Sistem mengambil `MAX(daily_seq_no)` & `batch_id` live di Supabase B (`fetchServerSeqAndBatchState`).
+     2. Sistem melakukan **Atomic Conditional `PATCH`** per pesanan ke `online_orders` (`id=eq.<id>&wms_status=eq.new&batch_id=eq.`, `Prefer: return=representation`) **SEBELUM** membuat tugas di `picking_list` Supabase A. Pesanan yang gagal ter-claim (0 baris kembali) otomatis masuk `skippedOrders` sehingga tidak pernah dipicking ganda.
+     3. **Post-Claim Sequence Collision Check**: Setelah klaim berhasil, sistem memverifikasi apakah ada nomor `#daily_seq_no` yang bertabrakan (mis. 2 admin mengklaim pesanan berbeda di milidetik sama) lalu otomatis menggeser ke nomor berikutnya secara berurutan (`seqAdjusted = true`) sebelum membuat `picking_list`.
+     4. **Auto-Rollback**: Jika pembuatan tugas di `picking_list` Supabase A (`createPickingSuratJalanSupabase`) gagal, seluruh pesanan yang sempat diklaim di Supabase B otomatis dikembalikan (`wms_status = 'new'`, `batch_id = ''`, `daily_seq_no = null`) agar tidak ada pesanan yatim (*orphan*).
+     5. Pencetakan SJ Picking A4 (`channel === 'print'`) wajib menggunakan `res.actualBlocks` hasil klaim aktual (bukan rencana pra-klaim).
+3. **Smart Auto-Sync Antar-User & Penghematan Egress (`useOnlineOrdersSmartSync.ts`, `persistOrdersBatch`)**:
+   - Hook `useOnlineOrdersSmartSync` melakukan silent watermark-gated delta sync (~150B) saat tab kembali aktif (`30s` cooldown) atau jendela kembali fokus (`60s` cooldown), **WAJIB** melewati eksekusi saat `document.hidden` atau `!isTabActive`, memiliki in-flight dedup, dan hanya memperbarui React state ketika `res.changed === true`.
+   - Setelah impor berhasil (`commitOnlineImportPreview`), **DILARANG** memanggil `fetchOnlineOrders(true)` penuh (1.000+ baris); `persistOrdersBatch` wajib menyegarkan watermark (~150B) & cache memori/IDB secara langsung.
+4. **Hapus Pesanan Terbatas Khusus Superadmin (`canDeleteOnlineOrder`, `deleteUnprocessedOnlineOrders`, `OnlineDeleteOrderConfirmModal.tsx`)**:
+   - Hanya tersedia untuk **Superadmin** (`userIsAdmin`) dan **HANYA** untuk pesanan yang belum diproses gudang: `wms_status` di `'new' | 'preorder'`, `batch_id` kosong, `daily_seq_no == null`, dan **0 baris** pada `universal_packing_records`.
+   - Sebelum `DELETE` kondisional dijalankan ke Supabase B, sistem wajib melakukan verifikasi ulang status live di server & cek `universal_packing_records`, serta menampilkan modal konfirmasi eksplisit berisi peringatan risiko *zombie order* apabila file `Semua pesanan` diimpor ulang.
+5. **Toleransi Format Resi Ultra-Ketat Zero-False-Positive (`normalizeStrictTrackingKey`, `buildStrictTrackingFormatCandidates`)**:
+   - Lookup Exact Match (`tracking_no=eq.<raw>`, `order_no=eq.<raw>`) **WAJIB SELALU** berjalan terlebih dahulu.
+   - Fallback toleransi format **HANYA** berjalan jika exact match mengembalikan **0 hasil**, dan **HANYA** menormalisasi pemisah spasi (`\s`) dan tanda hubung (`-`) pada kode `>= 8` karakter alfanumerik yang lulus regex ketat `^[A-Z0-9\s-]+$` (membentuk kandidat deterministik tanpa wildcard `ilike`, tanpa fuzzy/edit-distance, tanpa substitusi karakter OCR).
+   - Setiap kandidat fallback **WAJIB** lolos verifikasi ulang identitas alfanumerik 100% (`normalizeStrictTrackingKey(dbCode) === normalizeStrictTrackingKey(scanCode)`). Jika lebih dari 1 pesanan aktif cocok tanpa satu pun exact match `tracking_no` tunggal, `UniversalPackingWorkspace` wajib memaksa operator memilih manual melalui dialog disambiguasi (`ambiguousOrders`).
+
