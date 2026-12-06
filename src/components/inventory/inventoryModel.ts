@@ -916,13 +916,14 @@ export function composeAreaRows(
 
   const seenSkus = new Set<string>();
 
-  // Helper prioritizing areas: Warehouse, Koli, Blok F, Transit, Aksesoris, then Sortir & Perbaikan
+  // Helper prioritizing areas: Warehouse, Koli, Blok F, Transit, Aksesoris, OnProgress, then Sortir & Perbaikan
   const areaPriority: Record<string, number> = {
     'Warehouse': 1,
     'Koli': 2,
     'Blok F': 3,
     'Transit': 4,
     'Aksesoris': 5,
+    'OnProgress': 6,
     'Sortir': 9,
     'Perbaikan': 10,
     'Anomali': 99,

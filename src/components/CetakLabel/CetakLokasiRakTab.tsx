@@ -1165,6 +1165,8 @@ export const CetakLokasiRakTab: React.FC<CetakLokasiRakTabProps> = ({ onShowToas
                             { prefix: 'PMK', count: 5, label: 'PMK001–005', zone: 'PERBAIKAN' },
                             { prefix: 'CC', count: 5, label: 'CC001–005', zone: 'PERBAIKAN' },
                             { prefix: 'R', count: 10, label: 'R001–R010', zone: 'KOLIAN' },
+                            { prefix: 'NEW', count: 10, label: 'NEW001–010', zone: 'ONPROGRESS' },
+                            { prefix: 'BIS', count: 10, label: 'BIS001–010', zone: 'ONPROGRESS' },
                           ].map((p) => (
                             <button
                               key={p.label}
@@ -1194,7 +1196,7 @@ export const CetakLokasiRakTab: React.FC<CetakLokasiRakTabProps> = ({ onShowToas
                           type="text"
                           value={rangePrefix}
                           onChange={(e) => setRangePrefix(e.target.value.toUpperCase())}
-                          placeholder="A / DF / R"
+                          placeholder="A / DF / R / NEW / BIS"
                           className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-bold text-slate-900 dark:text-white"
                         />
                       </div>
@@ -1245,7 +1247,7 @@ export const CetakLokasiRakTab: React.FC<CetakLokasiRakTabProps> = ({ onShowToas
                           type="text"
                           value={rangeZoneDesc}
                           onChange={(e) => setRangeZoneDesc(e.target.value)}
-                          placeholder="WAREHOUSE / KOLIAN"
+                          placeholder="WAREHOUSE / KOLIAN / ONPROGRESS"
                           className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
                         />
                       </div>
@@ -1290,7 +1292,7 @@ export const CetakLokasiRakTab: React.FC<CetakLokasiRakTabProps> = ({ onShowToas
                           rows={2}
                           value={manualLocCode}
                           onChange={(e) => setManualLocCode(e.target.value)}
-                          placeholder="Contoh: A001, A002, SHOPEE, DF001 (otomatis menjadi #LOK ...)"
+                          placeholder="Contoh: A001, A002, SHOPEE, DF001, NEW001, BIS001 (otomatis menjadi #LOK ...)"
                           className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-bold text-slate-900 dark:text-white resize-none"
                         />
                       </div>

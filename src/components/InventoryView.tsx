@@ -91,6 +91,7 @@ const AVAILABLE_AREAS = [
   { id: 'Warehouse', label: 'Warehouse', mobileLabel: 'Warehouse' },
   { id: 'Blok F', label: 'Blok F', mobileLabel: 'Blok F' },
   { id: 'Koli', label: 'Koli', mobileLabel: 'Koli' },
+  { id: 'OnProgress', label: 'OnProgress', mobileLabel: 'OnProgress' },
   { id: 'Perbaikan', label: 'Perbaikan', mobileLabel: 'Perbaikan' },
   { id: 'Aksesoris', label: 'Aksesoris', mobileLabel: 'Aksesoris' },
   { id: 'Transit', label: 'Transit', mobileLabel: 'Transit' },

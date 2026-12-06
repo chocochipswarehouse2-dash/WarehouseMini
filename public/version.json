@@ -1,12 +1,13 @@
 {
-  "version": "v2.64.1",
-  "versionCode": 841,
+  "version": "v2.65.0",
+  "versionCode": 850,
   "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v841-0925",
-  "releaseTitle": "WMS v2.64.1 — Perbaikan Identitas Store Reguler vs Bazaar",
+  "buildHash": "wms-261206-v850-1622",
+  "releaseTitle": "WMS v2.65.0 — Lokasi Virtual OnProgress (NEW### & BIS###)",
   "releaseNotes": [
-    "Perbaikan bug tanda outlet Living World Tangerang (chocolwt) agar tidak tertukar dengan Bazaar Living World Tangerang",
-    "Isolasi tegas pencocokan akun Store reguler vs outlet Bazaar lintas Pesanan, Permak, Dashboard, Pengiriman Store, dan Login"
+    "Menambahkan lokasi virtual NEW001–NEW999 dan BIS001–BIS999 dalam area OnProgress dengan kapasitas tanpa batas",
+    "Lokasi virtual OnProgress diprioritaskan setelah stok fisik utama (Priority 4) di penjualan, distribusi, dan picking agar produk on progress tidak terbaca kosong/sold",
+    "Melengkapi dukungan QR WA (#IN / #OUT / #LOK), filter Inventory, Kapasitas Rak (label ∞ / Tanpa Batas), dan preset cetak QR"
   ],
   "minSupportedVersion": "v2.0.0"
 }

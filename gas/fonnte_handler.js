@@ -44,11 +44,16 @@ function supabaseApiFetch(endpoint, method, payload) {
 function getArea(lokasi) {
   var l = String(lokasi || '').trim().toUpperCase();
   if (!l) return 'Anomali';
+  var onProgMatch = l.match(/^(NEW|BIS)-?([O0-9]{3})$/);
+  if (onProgMatch) {
+    l = onProgMatch[1] + onProgMatch[2].replace(/O/g, '0');
+  }
   if (/^[ABCDE]-?\d{1,4}$/.test(l)) return 'Warehouse';
   if (/^(BELT|CARD|GIFT|BOX)(\d*|-?\d+)$/.test(l) || l === 'BELT' || l === 'CARD' || l === 'GIFT' || l === 'BOX') return 'Aksesoris';
   if (l === 'X' || /^X-?\d*$/.test(l) || l === 'TRANSIT' || l.indexOf('TRANSIT') === 0) return 'Transit';
   if (/^[RVZ]-?\d+$/.test(l) || l.indexOf('KOLI') === 0) return 'Kolian';
   if (/^(TIKTOK|SHOPEE|STUDIO|IGLIVE)$/.test(l) || l.indexOf('BLOK F') > -1 || l.indexOf('SHOPEE') > -1 || l.indexOf('TIKTOK') > -1 || l.indexOf('STUDIO') > -1 || l.indexOf('IGLIVE') > -1 || l.indexOf('IG LIVE') > -1) return 'Blok F';
+  if (/^(NEW|BIS)\d{3}$/.test(l)) return 'OnProgress';
   if (l === 'SORTIR' || /^(CC|PMK|DF)-?\d*$/.test(l) || /^ST-?\d+$/.test(l) || l.indexOf('PERBAIKAN') > -1 || l.indexOf('CUCI') > -1 || l.indexOf('PERMAK') > -1 || l.indexOf('DEFECT') > -1 || l.indexOf('SORTIR') > -1) return 'Perbaikan';
   return 'Anomali';
 }
@@ -212,8 +217,11 @@ function handleWhatsAppScan(payload) {
         currentType = TYPE_IN;
         var restIn = line.replace(/^#?(IN|MASUK)[:\s]*/i, '').replace(/^[`*_~\[\]]+|[`*_~\[\]]+$/g, '').trim();
         var invMatchIn = restIn.toUpperCase().match(/\bWA[A-Z0-9]{8,22}\b/);
+        var onProgIn = restIn.toUpperCase().match(/^(NEW|BIS)-?([O0-9]{3})$/);
         if (invMatchIn) {
           if (!explicitInvoice) explicitInvoice = invMatchIn[0];
+        } else if (onProgIn) {
+          if (!currentLokasi) currentLokasi = onProgIn[1] + onProgIn[2].replace(/O/g, '0');
         } else if (restIn && !explicitInvoice && (restIn.toUpperCase().startsWith('WA') || restIn.length > 5)) {
           explicitInvoice = restIn.split(/\s+/)[0].toUpperCase();
         } else if (restIn && !currentLokasi && !/^[A-Z0-9_]{5,}$/i.test(restIn)) {
@@ -227,8 +235,11 @@ function handleWhatsAppScan(payload) {
         currentType = TYPE_OUT;
         var restOut = line.replace(/^#?(OUT|KELUAR)[:\s]*/i, '').replace(/^[`*_~\[\]]+|[`*_~\[\]]+$/g, '').trim();
         var invMatchOut = restOut.toUpperCase().match(/\bWA[A-Z0-9]{8,22}\b/);
+        var onProgOut = restOut.toUpperCase().match(/^(NEW|BIS)-?([O0-9]{3})$/);
         if (invMatchOut) {
           if (!explicitInvoice) explicitInvoice = invMatchOut[0];
+        } else if (onProgOut) {
+          if (!currentLokasi) currentLokasi = onProgOut[1] + onProgOut[2].replace(/O/g, '0');
         } else if (restOut && !explicitInvoice && (restOut.toUpperCase().startsWith('WA') || restOut.length > 5)) {
           explicitInvoice = restOut.split(/\s+/)[0].toUpperCase();
         } else if (restOut && !currentLokasi && !/^[A-Z0-9_]{5,}$/i.test(restOut)) {
@@ -261,8 +272,9 @@ function handleWhatsAppScan(payload) {
       }
 
       // 4. Deteksi jika baris awal adalah nama lokasi mandiri
-      if (!currentLokasi && (upper.match(/^[A-Z][0-9]{2,4}$/) || upper === 'SHOPEE' || upper === 'TIKTOK' || upper.indexOf('BLOK') === 0 || upper === 'STUDIO' || upper === 'PERBAIKAN')) {
-        currentLokasi = line;
+      if (!currentLokasi && (upper.match(/^[A-Z][0-9]{2,4}$/) || upper.match(/^(NEW|BIS)-?[O0-9]{3}$/) || upper === 'SHOPEE' || upper === 'TIKTOK' || upper.indexOf('BLOK') === 0 || upper === 'STUDIO' || upper === 'PERBAIKAN')) {
+        var normStandalone = upper.match(/^(NEW|BIS)-?([O0-9]{3})$/);
+        currentLokasi = normStandalone ? (normStandalone[1] + normStandalone[2].replace(/O/g, '0')) : line;
         continue;
       }
 
@@ -302,7 +314,9 @@ function handleWhatsAppScan(payload) {
         continue;
       }
       
-      var itemLokasi = currentLokasi ? currentLokasi.trim() : 'Warehouse';
+      var rawItemLoc = currentLokasi ? currentLokasi.trim() : 'Warehouse';
+      var itemOnProg = rawItemLoc.toUpperCase().match(/^(NEW|BIS)-?([O0-9]{3})$/);
+      var itemLokasi = itemOnProg ? (itemOnProg[1] + itemOnProg[2].replace(/O/g, '0')) : rawItemLoc;
       var itemType = currentType ? currentType : 'ANOMALI';
       var itemDeskripsi = currentDeskripsi || (itemType === 'ANOMALI' ? 'Scan Tanpa Tipe (Anomali)' : (itemType === TYPE_SO ? 'Stock Opname WA' : itemType));
       var itemArea = getArea(itemLokasi);

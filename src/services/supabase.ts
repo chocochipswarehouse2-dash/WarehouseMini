@@ -294,6 +294,14 @@ export function normalizeLokasi(lokasi: string): string {
     }
   }
 
+  // 3. Kode lokasi virtual OnProgress: NEW/BIS diikuti tepat 3 digit (atau typo O/dash -> NEW001 / BIS001)
+  if (/^(NEW|BIS)-?[O0-9]{3}$/.test(trimmed)) {
+    const match = trimmed.match(/^(NEW|BIS)-?([O0-9]{3})$/);
+    if (match) {
+      return match[1] + match[2].replace(/O/g, '0');
+    }
+  }
+
   // Kasus ambigu tetap apa adanya agar terdeteksi Anomali dan diverifikasi fisik oleh tim gudang
   return trimmed;
 }
@@ -321,6 +329,9 @@ export function getAreaFromLokasi(lokasi: string, _area?: string): string {
 
   // 5. Blok F: TIKTOK, SHOPEE, STUDIO, IGLIVE
   if (/^(TIKTOK|SHOPEE|STUDIO|IGLIVE)$/.test(l) || l.includes('BLOK F') || l.includes('SHOPEE') || l.includes('TIKTOK') || l.includes('STUDIO') || l.includes('IGLIVE') || l.includes('IG LIVE')) return 'Blok F';
+
+  // 5B. OnProgress (Virtual Stock): NEW001-NEW999, BIS001-BIS999
+  if (/^(NEW|BIS)\d{3}$/.test(l)) return 'OnProgress';
 
   // 6. Perbaikan: CC... (Cuci), PMK... (Permak), DF... (Defect), SORTIR (Sortir)
   if (l === 'SORTIR' || /^(CC|PMK|DF)-?\d*$/.test(l) || /^ST-?\d+$/.test(l) || l.includes('PERBAIKAN') || l.includes('CUCI') || l.includes('PERMAK') || l.includes('DEFECT') || l.includes('SORTIR')) return 'Perbaikan';
@@ -386,7 +397,7 @@ export function resolvePrimarySingleLocation(lokasi: string, area?: string): str
  */
 export function getPickingPriority(lokasi: string, area?: string): number {
   const raw = String(lokasi || '').trim();
-  if (!raw) return 4;
+  if (!raw) return 5;
 
   if (/[,/;\n|]/.test(raw)) {
     const tokens = raw
@@ -394,7 +405,7 @@ export function getPickingPriority(lokasi: string, area?: string): number {
       .map((t) => stripLocationQtySuffix(t))
       .filter(Boolean);
     if (tokens.length > 0) {
-      let best = 5;
+      let best = 6;
       for (const tok of tokens) {
         const p = getPickingPriority(tok, area);
         if (p < best) best = p;
@@ -408,9 +419,10 @@ export function getPickingPriority(lokasi: string, area?: string): number {
   if (locArea === 'Warehouse' || locArea === 'Aksesoris' || locArea === 'Transit') return 1;
   if (locArea === 'Kolian') return 2;
   if (locArea === 'Blok F') return 3;
-  if (locArea === 'Sortir') return 4;
-  if (locArea === 'Perbaikan') return 5;
-  return 4; // Anomali / Unknown
+  if (locArea === 'OnProgress') return 4;
+  if (locArea === 'Sortir') return 5;
+  if (locArea === 'Perbaikan') return 6;
+  return 5; // Anomali / Unknown
 }
 
 /**
@@ -434,15 +446,19 @@ export function isWarehouseLocation(lokasi: string, area?: string): boolean {
     return false;
   }
 
+  const locArea = getAreaFromLokasi(lok, area);
+  if (locArea === 'Perbaikan' || locArea === 'Anomali' || locArea === 'Sortir') {
+    return false;
+  }
   const priority = getPickingPriority(lok, area);
-  // Recommend for picking if Priority is 1 (Warehouse/Aksesoris/Transit), 2 (Kolian R/V/Z), or 3 (Blok F)
-  return priority <= 3;
+  // Recommend for picking if Priority is 1 (Warehouse/Aksesoris/Transit), 2 (Kolian R/V/Z), 3 (Blok F), or 4 (OnProgress virtual)
+  return priority <= 4;
 }
 
 /**
  * Narrower picking eligibility for Pengecekan Surat Jalan (DistribusiPickingModal).
- * Only shows Warehouse/Aksesoris/Transit (priority 1) and Kolian (priority 2).
- * Blok F, Sortir, Perbaikan, Anomali are excluded.
+ * Prioritizes Warehouse/Aksesoris/Transit (priority 1) and Kolian (priority 2), plus virtual OnProgress markers
+ * so on-progress products are not mistakenly seen as out-of-stock/sold. Blok F, Sortir, Perbaikan, Anomali are excluded.
  */
 export function isPickingEligibleForPengecekan(lokasi: string, area?: string): boolean {
   if (!lokasi) return false;
@@ -452,9 +468,11 @@ export function isPickingEligibleForPengecekan(lokasi: string, area?: string): b
       lok === 'BELUM ADA RAK' || lok === 'KOSONG') {
     return false;
   }
+  const locArea = getAreaFromLokasi(lok, area);
+  if (locArea === 'Perbaikan' || locArea === 'Anomali' || locArea === 'Sortir') return false;
   const priority = getPickingPriority(lok, area);
-  // Priority 1 = Warehouse/Aksesoris/Transit, Priority 2 = Kolian — only these two
-  return priority <= 2;
+  // Priority 1 = Warehouse/Aksesoris/Transit, Priority 2 = Kolian, or OnProgress (virtual stock marker)
+  return priority <= 2 || locArea === 'OnProgress';
 }
 
 /**

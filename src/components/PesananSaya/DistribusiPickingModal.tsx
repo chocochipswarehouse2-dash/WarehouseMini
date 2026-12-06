@@ -195,8 +195,9 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
 
   const formatSourceAreaBadge = (sourceArea?: string): string => {
     const map: Record<string, string> = {
-      ALL_NORMAL: 'Semua Area (incl. Blok F)',
+      ALL_NORMAL: 'Semua Area (incl. Blok F & OnProgress)',
       ALL_INCLUDING_PERBAIKAN: 'Semua Area + Perbaikan',
+      OnProgress: 'OnProgress (Virtual)',
       STUDIO: 'Studio (Blok F)',
       SHOPEE: 'Shopee (Blok F)',
       TIKTOK: 'TikTok (Blok F)',

@@ -21,6 +21,7 @@ export const KNOWN_BLOCKS: { key: string; label: string; prefix: string; area: s
   { key: 'X', label: 'Transit X (Transit)', prefix: 'X', area: 'Transit', description: 'Rak X001 - X100, X, TRANSIT' },
   { key: 'AKSESORIS', label: 'Aksesoris (BELT, CARD, GIFT, BOX)', prefix: 'AKSESORIS', area: 'Aksesoris', description: 'Rak aksesoris' },
   { key: 'BLOK_F', label: 'Blok F (TIKTOK, SHOPEE, STUDIO)', prefix: 'BLOK_F', area: 'Blok F', description: 'Area live streaming' },
+  { key: 'ON_PROGRESS', label: 'OnProgress (NEW001–999, BIS001–999)', prefix: 'ON_PROGRESS', area: 'OnProgress', description: 'Lokasi virtual stok on progress' },
   { key: 'PERBAIKAN', label: 'Perbaikan (CC, PMK, DF)', prefix: 'PERBAIKAN', area: 'Perbaikan', description: 'Cuci, Permak, Defect' },
 ];
 
@@ -125,6 +126,17 @@ export function parseBlockLocations(
       const loc = (rawLoc || '').trim();
       const up = loc.toUpperCase();
       if (up.includes('TIKTOK') || up.includes('SHOPEE') || up.includes('STUDIO') || up.includes('IGLIVE') || up.includes('IG LIVE') || up.includes('BLOK F')) {
+        locSet.add(loc);
+      }
+    });
+  } else if (key === 'ON_PROGRESS') {
+    ['NEW', 'BIS'].forEach((p) => {
+      for (let i = 1; i <= 50; i++) {
+        locSet.add(`${p}${String(i).padStart(3, '0')}`);
+      }
+    });
+    upperExisting.forEach((loc) => {
+      if (getAreaFromLokasi(loc) === 'OnProgress') {
         locSet.add(loc);
       }
     });

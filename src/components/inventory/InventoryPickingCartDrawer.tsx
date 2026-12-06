@@ -68,13 +68,14 @@ export interface InventoryPickingCartDrawerProps {
 }
 
 const SOURCE_AREA_OPTIONS = [
-  { id: 'ALL', label: 'Semua Area Normal', shortLabel: 'Semua Area', desc: 'Warehouse, Kolian, Aksesoris, Transit & Blok F' },
+  { id: 'ALL', label: 'Semua Area Normal', shortLabel: 'Semua Area', desc: 'Warehouse, Kolian, Aksesoris, Transit, Blok F & OnProgress' },
   { id: 'Warehouse', label: 'Warehouse', shortLabel: 'Warehouse', desc: 'Hanya rak A/B/C/D/E' },
   { id: 'Blok F', label: 'Semua Blok F', shortLabel: 'Blok F', desc: 'STUDIO, SHOPEE, TIKTOK, IGLIVE' },
   { id: 'STUDIO', label: 'Studio (Blok F)', shortLabel: 'Studio', desc: 'Khusus stok di rak STUDIO' },
   { id: 'SHOPEE', label: 'Shopee (Blok F)', shortLabel: 'Shopee', desc: 'Khusus stok di rak SHOPEE' },
   { id: 'TIKTOK', label: 'TikTok (Blok F)', shortLabel: 'TikTok', desc: 'Khusus stok di rak TIKTOK' },
   { id: 'IGLIVE', label: 'IG Live (Blok F)', shortLabel: 'IG Live', desc: 'Khusus stok di rak IGLIVE' },
+  { id: 'OnProgress', label: 'OnProgress (Virtual)', shortLabel: 'OnProgress', desc: 'Stok virtual NEW001–999 & BIS001–999 (tanpa batas kapasitas)' },
   { id: 'Perbaikan', label: 'Perbaikan', shortLabel: 'Perbaikan', desc: 'CC (Cuci), PMK (Permak), DF (Defect), SORTIR' },
   { id: 'ALL_INCLUDING_PERBAIKAN', label: 'Semua + Perbaikan', shortLabel: 'Semua + Perbaikan', desc: 'Gabungan seluruh area termasuk Blok F & Perbaikan' },
   { id: 'Kolian', label: 'Kolian / Koli', shortLabel: 'Kolian', desc: 'Rak R0, V0, Z0 & KOLI' },
@@ -91,6 +92,7 @@ function normalizeLocArea(loc: { lokasi: string; area?: string }): string {
     if (rawArea.toLowerCase() === 'blok f') return 'Blok F';
     if (rawArea.toLowerCase() === 'aksesoris') return 'Aksesoris';
     if (rawArea.toLowerCase() === 'transit') return 'Transit';
+    if (rawArea.toLowerCase() === 'onprogress') return 'OnProgress';
     if (rawArea.toLowerCase() === 'perbaikan') return 'Perbaikan';
     if (rawArea.toLowerCase() === 'anomali') return 'Anomali';
   }

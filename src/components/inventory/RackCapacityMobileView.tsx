@@ -75,6 +75,13 @@ export interface MobileSummaryStats {
     overallPercent: number;
     overloadCount: number;
   };
+  onProgress?: {
+    rackCount: number;
+    totalFilled: number;
+    totalCapacity: number;
+    overallPercent: number;
+    overloadCount: number;
+  };
   zones: MobileZoneStat[];
 }
 
@@ -254,7 +261,11 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
       ? 'Area Koli & Transit'
       : selectedArea === 'BLOK_F' || selectedArea === 'Blok F'
       ? 'Blok F (Live & Studio)'
+      : selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress'
+      ? 'OnProgress (Virtual)'
       : 'Semua Warehouse';
+
+  const isOnProgressSelected = selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress';
 
   const areaSegments = [
     {
@@ -263,6 +274,7 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
       active: selectedArea === 'ALL',
       pct: summaryStats.warehouseTotal.overallPercent,
       overload: summaryStats.warehouseTotal.overloadCount,
+      isUnlimited: false,
       bar: 'bg-indigo-600',
     },
     {
@@ -271,6 +283,7 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
       active: selectedArea === 'RAK_ABCD' || selectedArea === 'Warehouse',
       pct: summaryStats.rak.overallPercent,
       overload: summaryStats.rak.overloadCount,
+      isUnlimited: false,
       bar: 'bg-blue-600',
     },
     {
@@ -283,6 +296,7 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
         selectedArea === 'Perbaikan',
       pct: summaryStats.koli.overallPercent,
       overload: summaryStats.koli.overloadCount,
+      isUnlimited: false,
       bar: 'bg-amber-500',
     },
     {
@@ -291,7 +305,17 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
       active: selectedArea === 'BLOK_F' || selectedArea === 'Blok F',
       pct: summaryStats.blokF.overallPercent,
       overload: summaryStats.blokF.overloadCount,
+      isUnlimited: false,
       bar: 'bg-purple-600',
+    },
+    {
+      key: 'ON_PROGRESS',
+      label: 'OnProgress',
+      active: isOnProgressSelected,
+      pct: (summaryStats.onProgress?.totalFilled || 0) > 0 ? 100 : 0,
+      overload: 0,
+      isUnlimited: true,
+      bar: 'bg-sky-500',
     },
   ];
 
@@ -361,7 +385,7 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
                 />
               </svg>
               <span className="absolute text-[11px] font-black font-mono tabular-nums text-slate-900 dark:text-white">
-                {summaryStats.overallPercent}%
+                {isOnProgressSelected ? '∞' : `${summaryStats.overallPercent}%`}
               </span>
             </div>
 
@@ -372,7 +396,7 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
               <div className="text-xs font-mono font-bold tabular-nums text-slate-700 dark:text-slate-300 mt-0.5">
                 {summaryStats.totalFilled.toLocaleString('id-ID')}{' '}
                 <span className="text-slate-400 font-normal">
-                  / {summaryStats.totalCapacity.toLocaleString('id-ID')} pcs
+                  {isOnProgressSelected ? 'pcs · Tanpa Batas' : `/ ${summaryStats.totalCapacity.toLocaleString('id-ID')} pcs`}
                 </span>
               </div>
               <div className="text-[10.5px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1.5 font-mono tabular-nums">
@@ -451,7 +475,7 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
                     seg.pct > 100 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-300'
                   }`}
                 >
-                  {seg.pct}%
+                  {seg.isUnlimited ? '∞' : `${seg.pct}%`}
                 </span>
               </div>
               <div className="mt-1.5 h-1 w-full bg-slate-200/80 dark:bg-slate-800 rounded-full overflow-hidden">
@@ -720,7 +744,7 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
                     {slot.lokasi}
                   </span>
                   <span className="text-[9px] font-bold opacity-80 mt-0.5 leading-none">
-                    {slot.fillPercent}%
+                    {slot.isUnlimitedCapacity ? '∞' : `${slot.fillPercent}%`}
                   </span>
                 </div>
 
@@ -735,14 +759,18 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
                     </div>
                     <span className="font-mono tabular-nums text-xs font-black text-slate-900 dark:text-white shrink-0">
                       {slot.currentQty}
-                      <span className="text-[10px] font-normal text-slate-400">/{slot.maxCapacity}</span>
+                      <span className="text-[10px] font-normal text-slate-400">
+                        {slot.isUnlimitedCapacity ? ' pcs' : `/${slot.maxCapacity}`}
+                      </span>
                     </span>
                   </div>
 
                   <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                     <div
                       className={`h-full origin-left ${vis.barBg}`}
-                      style={{ transform: `scaleX(${Math.min(1, Math.max(0, slot.fillPercent / 100))})` }}
+                      style={{
+                        transform: `scaleX(${slot.isUnlimitedCapacity ? (slot.currentQty > 0 ? 1 : 0) : Math.min(1, Math.max(0, slot.fillPercent / 100))})`,
+                      }}
                     />
                   </div>
 
@@ -763,7 +791,9 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
                       )}
                     </div>
                     <span className={`font-bold shrink-0 ${vis.text}`}>
-                      {slot.overCapacityQty > 0
+                      {slot.isUnlimitedCapacity
+                        ? 'Tanpa Batas'
+                        : slot.overCapacityQty > 0
                         ? `+${slot.overCapacityQty} over`
                         : slot.availableSpace > 0
                         ? `Sisa ${slot.availableSpace}`
@@ -814,7 +844,7 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
                     )
                   ) : (
                     <span className={`font-mono font-black text-[10.5px] tabular-nums shrink-0 ${vis.text}`}>
-                      {slot.fillPercent}%
+                      {slot.isUnlimitedCapacity ? '∞' : `${slot.fillPercent}%`}
                     </span>
                   )}
                 </div>
@@ -831,12 +861,14 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
                   <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                     <div
                       className={`h-full origin-left ${vis.barBg}`}
-                      style={{ transform: `scaleX(${Math.min(1, Math.max(0, slot.fillPercent / 100))})` }}
+                      style={{
+                        transform: `scaleX(${slot.isUnlimitedCapacity ? (slot.currentQty > 0 ? 1 : 0) : Math.min(1, Math.max(0, slot.fillPercent / 100))})`,
+                      }}
                     />
                   </div>
                   <div className="flex items-center justify-between text-[9.5px] font-mono tabular-nums">
                     <span className="font-bold text-slate-800 dark:text-slate-200">
-                      {slot.currentQty}/{slot.maxCapacity}
+                      {slot.isUnlimitedCapacity ? `${slot.currentQty} pcs` : `${slot.currentQty}/${slot.maxCapacity}`}
                     </span>
                     <span className="text-slate-400">
                       {slot.skuCount > 0 ? `${slot.skuCount}s` : '0'}

@@ -162,11 +162,13 @@ export interface SkuObstacleDiagnosis {
   warehouseLocs: Array<{ lokasi: string; qty: number }>;
   kolianLocs: Array<{ lokasi: string; qty: number }>;
   blokFLocs: Array<{ lokasi: string; qty: number }>;
+  onProgressLocs?: Array<{ lokasi: string; qty: number }>;
   perbaikanLocs: Array<{ lokasi: string; qty: number }>;
   storeStocks: Array<{ store: string; qty: number }>;
   warehouseQty: number;
   kolianQty: number;
   blokFQty: number;
+  onProgressQty?: number;
   physicalPickableQty: number;
   activeReservedQty: number;
   freeWarehouseAndKolianQty: number;
@@ -338,7 +340,7 @@ export function allocateBlocksByZoneWithReservations<
     const avail = stockMap.get(cleanSku);
     const res = reservationMap.get(cleanSku);
     const rawLocs = (avail?.locations || [])
-      .filter((l) => (Number(l.qty) || 0) > 0 && l.priority <= 3)
+      .filter((l) => (Number(l.qty) || 0) > 0 && l.priority <= 4 && l.area !== 'Perbaikan' && l.area !== 'Anomali' && l.area !== 'Sortir')
       .sort((a, b) => {
         if (a.priority !== b.priority) return a.priority - b.priority;
         if (b.qty !== a.qty) return b.qty - a.qty;
@@ -759,6 +761,7 @@ export async function diagnosePickingObstaclesForSkus(
     const warehouseLocs: Array<{ lokasi: string; qty: number }> = [];
     const kolianLocs: Array<{ lokasi: string; qty: number }> = [];
     const blokFLocs: Array<{ lokasi: string; qty: number }> = [];
+    const onProgressLocs: Array<{ lokasi: string; qty: number }> = [];
     const perbaikanLocs: Array<{ lokasi: string; qty: number }> = [];
 
     for (const r of rows) {
@@ -767,8 +770,10 @@ export async function diagnosePickingObstaclesForSkus(
       const area = getAreaFromLokasi(lok, r.area);
       const prio = getPickingPriority(lok, r.area);
 
-      if (area === 'Perbaikan' || area === 'Anomali') {
+      if (area === 'Perbaikan' || area === 'Anomali' || area === 'Sortir') {
         perbaikanLocs.push({ lokasi: lok, qty });
+      } else if (area === 'OnProgress' || prio === 4) {
+        onProgressLocs.push({ lokasi: lok, qty });
       } else if (area === 'Blok F' || prio === 3) {
         blokFLocs.push({ lokasi: lok, qty });
       } else if (area === 'Kolian' || prio === 2) {
@@ -781,7 +786,8 @@ export async function diagnosePickingObstaclesForSkus(
     const warehouseQty = warehouseLocs.reduce((s, l) => s + l.qty, 0);
     const kolianQty = kolianLocs.reduce((s, l) => s + l.qty, 0);
     const blokFQty = blokFLocs.reduce((s, l) => s + l.qty, 0);
-    const physicalPickableQty = warehouseQty + kolianQty + blokFQty;
+    const onProgressQty = onProgressLocs.reduce((s, l) => s + l.qty, 0);
+    const physicalPickableQty = warehouseQty + kolianQty + blokFQty + onProgressQty;
 
     const res = reservationMap.get(sku);
     const activeReservedQty = res?.totalReserved || 0;
@@ -863,6 +869,10 @@ export async function diagnosePickingObstaclesForSkus(
       rootCause = 'SELISIH_PESANAN';
       rootCauseLabel = 'Selisih Pesanan (Baru Habis Diambil Batch Lain)';
       rootCauseHint = `Stok gudang 0 pcs setelah ${recentOutToday.reduce((s, r) => s + r.qty, 0)} pcs keluar dalam 24 jam terakhir. Tersedia di Store (${storeStocks.slice(0, 4).map((s) => `${s.store} [${s.qty}]`).join(', ')}).`;
+    } else if (warehouseQty + kolianQty + blokFQty === 0 && onProgressQty > 0) {
+      rootCause = 'HANYA_DI_STORE';
+      rootCauseLabel = 'Stok Virtual OnProgress (NEW / BIS)';
+      rootCauseHint = `Stok fisik rak siap kirim 0 pcs, tetapi tercatat stok virtual OnProgress sebanyak ${onProgressQty} pcs (${onProgressLocs.map((l) => `${l.lokasi} [${l.qty}]`).join(', ')})${storeStocks.length > 0 ? `. Cadangan Store: ${storeStocks.slice(0, 4).map((s) => `${s.store} [${s.qty}]`).join(', ')}` : ''}.`;
     } else if (physicalPickableQty === 0 && storeStocks.length > 0) {
       rootCause = 'HANYA_DI_STORE';
       rootCauseLabel = 'Gudang Kosong · Tersedia di Store';
@@ -886,11 +896,13 @@ export async function diagnosePickingObstaclesForSkus(
       warehouseLocs,
       kolianLocs,
       blokFLocs,
+      onProgressLocs,
       perbaikanLocs,
       storeStocks,
       warehouseQty,
       kolianQty,
       blokFQty,
+      onProgressQty,
       physicalPickableQty,
       activeReservedQty,
       freeWarehouseAndKolianQty,

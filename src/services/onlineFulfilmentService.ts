@@ -5178,8 +5178,8 @@ export async function fetchLiveWarehouseAndStoreAvailability(
     if (!sku || !lok || qty <= 0) continue;
     const priority = getPickingPriority(lok, row.area);
     const area = getAreaFromLokasi(lok, row.area);
-    // Kecualikan Perbaikan & Anomali dari picking otomatis
-    if (priority > 3 || area === 'Perbaikan' || area === 'Anomali') continue;
+    // Kecualikan Perbaikan, Sortir & Anomali dari picking otomatis (OnProgress Priority 4 diizinkan sebagai fallback stok virtual)
+    if (priority > 4 || area === 'Perbaikan' || area === 'Anomali' || area === 'Sortir') continue;
 
     if (!bySkuLocs.has(sku)) bySkuLocs.set(sku, []);
     bySkuLocs.get(sku)!.push({ lokasi: lok, qty, area, priority });

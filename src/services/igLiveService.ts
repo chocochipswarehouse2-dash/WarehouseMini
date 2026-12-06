@@ -189,7 +189,11 @@ export function lookupMasterProduct(sku: string, catalog: ProductItem[]): {
           if (typeof l === 'string') return { lokasi: l.trim().toUpperCase(), qty: 0 };
           return { lokasi: String(l?.lokasi || '').trim().toUpperCase(), qty: Number(l?.qty) || 0 };
         })
-        .filter((l) => l.lokasi && l.lokasi !== '-' && getPickingPriority(l.lokasi) <= 3 && l.qty > 0)
+        .filter((l) => {
+          if (!l.lokasi || l.lokasi === '-' || l.qty <= 0) return false;
+          const locArea = getAreaFromLokasi(l.lokasi);
+          return locArea !== 'Perbaikan' && locArea !== 'Anomali' && locArea !== 'Sortir' && getPickingPriority(l.lokasi, locArea) <= 4;
+        })
         .sort((a, b) => {
           const pA = getPickingPriority(a.lokasi);
           const pB = getPickingPriority(b.lokasi);

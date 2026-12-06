@@ -639,6 +639,13 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     return false;
   }, []);
 
+  // 4. Stok Virtual OnProgress = NEW001-999 & BIS001-999 (Kapasitas Tanpa Batas)
+  const isOnProgressSlot = useCallback((s: ComputedRackSlot) => {
+    const a = (s.area || '').toUpperCase();
+    const l = (s.lokasi || '').toUpperCase();
+    return Boolean(s.isUnlimitedCapacity || a === 'ONPROGRESS' || /^(NEW|BIS)\d{3}$/i.test(l));
+  }, []);
+
   // Kapasitas Warehouse = Penyimpanan RAK + Koli secara total kapasitas
   const isWarehouseSlot = useCallback((s: ComputedRackSlot) => {
     return isRakSlot(s) || isKoliSlot(s);
@@ -690,6 +697,18 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       overloadCount: 0,
     };
 
+    // Category 4: OnProgress Virtual (NEW001-999 & BIS001-999, Tanpa Batas Kapasitas)
+    const onProgressStats = {
+      rackCount: 0,
+      totalCapacity: 0,
+      totalFilled: 0,
+      totalSimulated: 0,
+      emptyCount: 0,
+      safeCount: 0,
+      warningFullCount: 0,
+      overloadCount: 0,
+    };
+
     const zoneStatsMap = new Map<
       string,
       {
@@ -727,14 +746,21 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     }
 
     for (const s of allSlots) {
-      const isRak = isRakSlot(s);
-      const isKoli = isKoliSlot(s);
-      const isBlokF = isBlokFSlot(s);
+      const isOnProgress = isOnProgressSlot(s);
+      const isRak = !isOnProgress && isRakSlot(s);
+      const isKoli = !isOnProgress && isKoliSlot(s);
+      const isBlokF = !isOnProgress && isBlokFSlot(s);
 
       const areaUpper = (s.area || '').toUpperCase();
       const lokUpper = (s.lokasi || '').toUpperCase();
 
-      if (isRak) {
+      if (isOnProgress) {
+        onProgressStats.rackCount += 1;
+        onProgressStats.totalFilled += s.currentQty;
+        onProgressStats.totalSimulated += s.simulatedQty;
+        if (s.status === 'EMPTY') onProgressStats.emptyCount++;
+        else onProgressStats.safeCount++;
+      } else if (isRak) {
         rakStats.rackCount += 1;
         rakStats.totalCapacity += s.maxCapacity;
         rakStats.totalFilled += s.currentQty;
@@ -882,6 +908,20 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       };
       kpiTitle = 'KAPASITAS BLOK F';
       kpiSubtitle = 'Studio, Shopee, TikTok, IGlive (Area Terpisah)';
+    } else if (selAreaUp === 'ON_PROGRESS' || selAreaUp === 'ONPROGRESS') {
+      activeKpi = {
+        totalRacks: onProgressStats.rackCount,
+        totalCapacity: 0,
+        totalFilled: onProgressStats.totalFilled,
+        totalSimulated: onProgressStats.totalSimulated,
+        overallPercent: 0,
+        emptyCount: onProgressStats.emptyCount,
+        safeCount: onProgressStats.safeCount,
+        warningFullCount: 0,
+        overloadCount: 0,
+      };
+      kpiTitle = 'STOK VIRTUAL ONPROGRESS';
+      kpiSubtitle = 'NEW001–999 & BIS001–999 · Penanda Stok On Progress (Tanpa Batas Kapasitas)';
     }
 
     return {
@@ -920,6 +960,10 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         ...blokFStats,
         overallPercent: blokFPercent,
       },
+      onProgress: {
+        ...onProgressStats,
+        overallPercent: 0,
+      },
       // Backward compatibility aliases
       abcd: {
         totalRacks: rakStats.rackCount,
@@ -951,7 +995,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       },
       zones: Array.from(zoneStatsMap.values()).filter((z) => z.rackCount > 0),
     };
-  }, [allSlots, config.zones, selectedArea, simulationMoves.length, isRakSlot, isKoliSlot, isBlokFSlot]);
+  }, [allSlots, config.zones, selectedArea, simulationMoves.length, isRakSlot, isKoliSlot, isBlokFSlot, isOnProgressSlot]);
 
   // Distinct Areas & Categories for Filter
   const availableAreas = useMemo(() => {
@@ -976,9 +1020,10 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     const selAreaUp = (selectedArea || '').toUpperCase();
 
     return allSlots.filter((s) => {
-      const isRak = isRakSlot(s);
-      const isKoli = isKoliSlot(s);
-      const isBlokF = isBlokFSlot(s);
+      const isOnProgress = isOnProgressSlot(s);
+      const isRak = !isOnProgress && isRakSlot(s);
+      const isKoli = !isOnProgress && isKoliSlot(s);
+      const isBlokF = !isOnProgress && isBlokFSlot(s);
 
       if (selAreaUp === 'RAK_ABCD' || selAreaUp === 'WAREHOUSE') {
         if (!isRak) return false;
@@ -986,8 +1031,10 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         if (!isKoli) return false;
       } else if (selAreaUp === 'BLOK_F' || selAreaUp === 'BLOK F') {
         if (!isBlokF) return false;
+      } else if (selAreaUp === 'ON_PROGRESS' || selAreaUp === 'ONPROGRESS') {
+        if (!isOnProgress) return false;
       } else if (selAreaUp === 'ALL') {
-        // Warehouse Total: Rak ABCD + Koli (kecuali saat user memilih zona spesifik seperti Aksesoris/Transit/Blok F/Perbaikan)
+        // Warehouse Total: Rak ABCD + Koli (kecuali saat user memilih zona spesifik seperti Aksesoris/Transit/Blok F/Perbaikan/OnProgress)
         if (selectedZoneId === 'ALL' && !isRak && !isKoli) return false;
       } else if (selectedArea) {
         if (s.area.toUpperCase() !== selAreaUp) return false;
@@ -1912,10 +1959,14 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   {summaryStats.kpiTitle}
                 </h2>
                 <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-mono font-black tabular-nums">
-                  {summaryStats.overallPercent}%
+                  {selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress'
+                    ? '∞ Tanpa Batas'
+                    : `${summaryStats.overallPercent}%`}
                 </span>
                 <span className="text-xs font-mono font-bold text-slate-600 dark:text-slate-300 tabular-nums">
-                  {summaryStats.totalFilled.toLocaleString('id-ID')} / {summaryStats.totalCapacity.toLocaleString('id-ID')} pcs
+                  {selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress'
+                    ? `${summaryStats.totalFilled.toLocaleString('id-ID')} pcs · ${summaryStats.totalRacks.toLocaleString('id-ID')} lokasi aktif`
+                    : `${summaryStats.totalFilled.toLocaleString('id-ID')} / ${summaryStats.totalCapacity.toLocaleString('id-ID')} pcs`}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
@@ -2013,8 +2064,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           </div>
         </div>
 
-        {/* 4-Column Storage Area Segment Strip (Single click to filter area) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 min-w-0">
+        {/* 5-Column Storage Area Segment Strip (Single click to filter area) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 min-w-0">
           {(
             [
               {
@@ -2026,6 +2077,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 filled: summaryStats.warehouseTotal.totalFilled,
                 cap: summaryStats.warehouseTotal.totalCapacity,
                 overload: summaryStats.warehouseTotal.overloadCount,
+                isUnlimited: false,
                 barColor: 'bg-indigo-600',
               },
               {
@@ -2037,6 +2089,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 filled: summaryStats.rak.totalFilled,
                 cap: summaryStats.rak.totalCapacity,
                 overload: summaryStats.rak.overloadCount,
+                isUnlimited: false,
                 barColor: 'bg-blue-600',
               },
               {
@@ -2052,6 +2105,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 filled: summaryStats.koli.totalFilled,
                 cap: summaryStats.koli.totalCapacity,
                 overload: summaryStats.koli.overloadCount,
+                isUnlimited: false,
                 barColor: 'bg-amber-500',
               },
               {
@@ -2063,7 +2117,20 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 filled: summaryStats.blokF.totalFilled,
                 cap: summaryStats.blokF.totalCapacity,
                 overload: summaryStats.blokF.overloadCount,
+                isUnlimited: false,
                 barColor: 'bg-purple-600',
+              },
+              {
+                key: 'ON_PROGRESS',
+                active: selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress',
+                title: 'OnProgress (Virtual)',
+                subtitle: `${summaryStats.onProgress.rackCount} lokasi NEW/BIS`,
+                percent: 0,
+                filled: summaryStats.onProgress.totalFilled,
+                cap: 0,
+                overload: 0,
+                isUnlimited: true,
+                barColor: 'bg-sky-500',
               },
             ] as const
           ).map((seg) => (
@@ -2089,7 +2156,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   {seg.title}
                 </span>
                 <span className="text-sm font-black font-mono tabular-nums text-slate-900 dark:text-white shrink-0">
-                  {seg.percent}%
+                  {seg.isUnlimited ? '∞' : `${seg.percent}%`}
                 </span>
               </div>
               <div className="mt-1.5 h-1.5 w-full bg-slate-200/70 dark:bg-slate-800 rounded-full overflow-hidden">
@@ -2097,12 +2164,16 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   className={`h-full transition-transform duration-200 origin-left ${
                     seg.percent > 100 ? 'bg-rose-600' : seg.barColor
                   }`}
-                  style={{ transform: `scaleX(${Math.min(1, seg.percent / 100)})` }}
+                  style={{
+                    transform: `scaleX(${seg.isUnlimited ? (seg.filled > 0 ? 1 : 0) : Math.min(1, seg.percent / 100)})`,
+                  }}
                 />
               </div>
               <div className="mt-2 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
                 <span className="truncate">
-                  {seg.filled.toLocaleString('id-ID')} / {seg.cap.toLocaleString('id-ID')} pcs
+                  {seg.isUnlimited
+                    ? `${seg.filled.toLocaleString('id-ID')} pcs · Tanpa Batas`
+                    : `${seg.filled.toLocaleString('id-ID')} / ${seg.cap.toLocaleString('id-ID')} pcs`}
                 </span>
                 {seg.overload > 0 ? (
                   <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 shrink-0">
@@ -2258,7 +2329,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         {isZonesExpanded && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-6 min-[2000px]:grid-cols-7 gap-2">
             {summaryStats.zones.map((z) => {
-              const pct = z.maxCapacity > 0 ? Math.round((z.currentQty / z.maxCapacity) * 100) : 0;
+              const isUnlimitedZone = z.area.toUpperCase() === 'ONPROGRESS' || z.defaultMaxCapacity <= 0;
+              const pct = isUnlimitedZone ? 0 : z.maxCapacity > 0 ? Math.round((z.currentQty / z.maxCapacity) * 100) : 0;
               const style = COLOR_STYLES[z.color] || COLOR_STYLES.slate;
               const isSelected = selectedZoneId === z.zoneId;
               return (
@@ -2289,7 +2361,9 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                       <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                         <span>{z.category}</span>
                         <span aria-hidden="true"> · </span>
-                        <span className="font-mono tabular-nums">Max {z.defaultMaxCapacity}/rak</span>
+                        <span className="font-mono tabular-nums">
+                          {isUnlimitedZone ? 'Tanpa Batas' : `Max ${z.defaultMaxCapacity}/rak`}
+                        </span>
                       </div>
                     </div>
                     <span
@@ -2297,7 +2371,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                         pct > 100 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'
                       }`}
                     >
-                      {pct}%
+                      {isUnlimitedZone ? '∞' : `${pct}%`}
                     </span>
                   </div>
 
@@ -2306,16 +2380,20 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                       className={`h-full transition-transform duration-200 origin-left ${
                         pct > 100 ? 'bg-rose-600' : style.bar
                       }`}
-                      style={{ transform: `scaleX(${Math.min(1, pct / 100)})` }}
+                      style={{
+                        transform: `scaleX(${isUnlimitedZone ? (z.currentQty > 0 ? 1 : 0) : Math.min(1, pct / 100)})`,
+                      }}
                     />
                   </div>
 
                   <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                     <span>
-                      {z.currentQty.toLocaleString('id-ID')}/{z.maxCapacity.toLocaleString('id-ID')}
+                      {isUnlimitedZone
+                        ? `${z.currentQty.toLocaleString('id-ID')} pcs`
+                        : `${z.currentQty.toLocaleString('id-ID')}/${z.maxCapacity.toLocaleString('id-ID')}`}
                     </span>
                     <span>
-                      {z.activeRackCount}/{z.rackCount} rak
+                      {z.activeRackCount}/{z.rackCount} {isUnlimitedZone ? 'lok' : 'rak'}
                       {z.overloadRackCount > 0 ? (
                         <strong className="text-rose-600 dark:text-rose-400 ml-1">
                           · {z.overloadRackCount}!
@@ -3596,13 +3674,17 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           5. MAIN RACK VISUALIZATION (GRID MODE OR TABLE MODE)
           ============================================================================ */}
       {filteredSlots.length === 0 ? (
-        <div className="py-16 text-center space-y-2 bg-white dark:bg-[#161F30] border border-slate-200 dark:border-slate-800 rounded-2xl">
+        <div className="py-16 text-center space-y-2 bg-white dark:bg-[#161F30] border border-slate-200 dark:border-slate-800 rounded-2xl px-4">
           <MapPin className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto" />
           <div className="text-sm font-bold text-slate-700 dark:text-slate-300">
-            Tidak Ada Lokasi Rak yang Sesuai Filter
+            {selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress'
+              ? 'Belum Ada Stok Virtual di Area OnProgress'
+              : 'Tidak Ada Lokasi Rak yang Sesuai Filter'}
           </div>
           <p className="text-xs text-slate-400 max-w-md mx-auto">
-            Coba ubah filter status kapasitas, pilih &ldquo;Semua Zona&rdquo;, atau tambahkan lokasi baru melalui tombol Setup Kapasitas.
+            {selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress'
+              ? 'Lokasi NEW001–NEW999 dan BIS001–BIS999 memiliki kapasitas tanpa batas dan akan tampil otomatis begitu ada scan stok masuk.'
+              : 'Coba ubah filter status kapasitas, pilih "Semua Zona", atau tambahkan lokasi baru melalui tombol Setup Kapasitas.'}
           </p>
         </div>
       ) : viewMode === 'GRID' ? (
@@ -3612,7 +3694,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
             const activeQty = slot.currentQty;
             const activeStatus = slot.status;
             const vis = getStatusVisual(activeStatus);
-            const clampedHeightPct = Math.min(100, Math.max(0, activePct));
+            const clampedHeightPct = slot.isUnlimitedCapacity ? (activeQty > 0 ? 100 : 0) : Math.min(100, Math.max(0, activePct));
             const hasPendingTask = simulationMoves.length > 0 && slot.simulatedQty !== slot.currentQty;
             const upperLoc = slot.lokasi.toUpperCase();
             const isMultiSelected = selectedMultiLocs.has(upperLoc);
@@ -3706,7 +3788,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   <span
                     className={`text-[11px] font-black font-mono tabular-nums shrink-0 ${vis.textColor}`}
                   >
-                    {activePct}%
+                    {slot.isUnlimitedCapacity ? '∞' : `${activePct}%`}
                   </span>
                 </div>
 
@@ -3723,11 +3805,15 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
 
                   <div className="flex items-center justify-between text-[10px] font-mono tabular-nums">
                     <span className="font-bold text-slate-800 dark:text-slate-200">
-                      {activeQty}/{slot.maxCapacity}
+                      {slot.isUnlimitedCapacity ? `${activeQty} pcs` : `${activeQty}/${slot.maxCapacity}`}
                     </span>
                     <span className={activeStatus === 'OVERLOAD' ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-slate-400'}>
                       {activeStatus === 'OVERLOAD'
                         ? 'OVER'
+                        : slot.isUnlimitedCapacity
+                        ? slot.skuCount > 0
+                          ? `${slot.skuCount} SKU`
+                          : 'Virtual'
                         : slot.skuCount > 0
                         ? `${slot.skuCount} SKU`
                         : 'Kosong'}
@@ -3896,12 +3982,16 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                           </div>
                         ) : (
                           <span className="text-slate-700 dark:text-slate-300">
-                            {slot.maxCapacity.toLocaleString('id-ID')} pcs
+                            {slot.isUnlimitedCapacity ? 'Tanpa Batas' : `${slot.maxCapacity.toLocaleString('id-ID')} pcs`}
                           </span>
                         )}
                       </td>
                       <td className="py-2.5 px-3.5 text-right font-mono tabular-nums">
-                        {slot.overCapacityQty > 0 ? (
+                        {slot.isUnlimitedCapacity ? (
+                          <span className="text-sky-600 dark:text-sky-400 font-bold">
+                            Tanpa Batas
+                          </span>
+                        ) : slot.overCapacityQty > 0 ? (
                           <span className="text-rose-600 dark:text-rose-400 font-bold">
                             +{slot.overCapacityQty} overload
                           </span>
@@ -3917,14 +4007,14 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                             <div
                               className={`h-full origin-left transition-transform duration-200 ${vis.barBg}`}
                               style={{
-                                transform: `scaleX(${Math.min(1, slot.fillPercent / 100)})`,
+                                transform: `scaleX(${slot.isUnlimitedCapacity ? (slot.currentQty > 0 ? 1 : 0) : Math.min(1, slot.fillPercent / 100)})`,
                               }}
                             />
                           </div>
                           <span
                             className={`w-11 text-right font-mono tabular-nums font-bold ${vis.textColor}`}
                           >
-                            {slot.fillPercent}%
+                            {slot.isUnlimitedCapacity ? '∞' : `${slot.fillPercent}%`}
                           </span>
                         </div>
                       </td>
@@ -3960,7 +4050,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {canManageCapacityConfig && (
+                          {canManageCapacityConfig && !slot.isUnlimitedCapacity && (
                             <button
                               type="button"
                               onClick={() => {
@@ -4030,7 +4120,9 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                       getStatusVisual(selectedSlot.status).textColor
                     }`}
                   >
-                    · {getStatusVisual(selectedSlot.status).label} ({selectedSlot.fillPercent}%)
+                    {selectedSlot.isUnlimitedCapacity
+                      ? '· Stok Virtual (Tanpa Batas)'
+                      : `· ${getStatusVisual(selectedSlot.status).label} (${selectedSlot.fillPercent}%)`}
                   </span>
                 </div>
                 <div className="text-[11px] md:text-xs text-slate-500 dark:text-slate-400 mt-0.5 md:mt-1 truncate">
@@ -4039,7 +4131,9 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   <span>{selectedSlot.category}</span>
                   <span aria-hidden="true"> · </span>
                   <span className="font-mono tabular-nums font-bold text-slate-700 dark:text-slate-300">
-                    {selectedSlot.skuCount} SKU ({selectedSlot.currentQty}/{selectedSlot.maxCapacity} pcs)
+                    {selectedSlot.isUnlimitedCapacity
+                      ? `${selectedSlot.skuCount} SKU (${selectedSlot.currentQty} pcs · Tanpa Batas)`
+                      : `${selectedSlot.skuCount} SKU (${selectedSlot.currentQty}/${selectedSlot.maxCapacity} pcs)`}
                   </span>
                 </div>
               </div>
@@ -4220,11 +4314,12 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 >
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                      Keterisian Fisik Saat Ini
+                      {selectedSlot.isUnlimitedCapacity ? 'Total Stok Virtual Saat Ini' : 'Keterisian Fisik Saat Ini'}
                     </span>
                     <span className="text-xl font-black font-mono tabular-nums text-slate-900 dark:text-white">
-                      {selectedSlot.currentQty} / {selectedSlot.maxCapacity} pcs (
-                      {selectedSlot.fillPercent}%)
+                      {selectedSlot.isUnlimitedCapacity
+                        ? `${selectedSlot.currentQty} pcs (Tanpa Batas)`
+                        : `${selectedSlot.currentQty} / ${selectedSlot.maxCapacity} pcs (${selectedSlot.fillPercent}%)`}
                     </span>
                   </div>
                   <div className="h-3.5 w-full bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
@@ -4233,12 +4328,16 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                         getStatusVisual(selectedSlot.status).barBg
                       }`}
                       style={{
-                        transform: `scaleX(${Math.min(1, selectedSlot.fillPercent / 100)})`,
+                        transform: `scaleX(${selectedSlot.isUnlimitedCapacity ? (selectedSlot.currentQty > 0 ? 1 : 0) : Math.min(1, selectedSlot.fillPercent / 100)})`,
                       }}
                     />
                   </div>
                   <div className="flex items-center justify-between text-xs text-slate-500 font-mono tabular-nums">
-                    {selectedSlot.overCapacityQty > 0 ? (
+                    {selectedSlot.isUnlimitedCapacity ? (
+                      <span className="font-sans text-sky-700 dark:text-sky-300 font-semibold">
+                        Lokasi virtual OnProgress — penanda produk dalam proses agar tidak terbaca kosong/sold.
+                      </span>
+                    ) : selectedSlot.overCapacityQty > 0 ? (
                       <span className="text-rose-600 dark:text-rose-400 font-bold">
                         Melebihi kapasitas sebanyak +{selectedSlot.overCapacityQty} pcs!
                       </span>
@@ -4250,12 +4349,12 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                         </strong>
                       </span>
                     )}
-                    <span>Max: {selectedSlot.maxCapacity} pcs</span>
+                    <span>{selectedSlot.isUnlimitedCapacity ? 'Max: ∞' : `Max: ${selectedSlot.maxCapacity} pcs`}</span>
                   </div>
                 </div>
 
                 {/* Quick Edit Capacity for this Specific Rack */}
-                {canManageCapacityConfig && (
+                {canManageCapacityConfig && !selectedSlot.isUnlimitedCapacity && (
                   <div className={`lg:col-span-7 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 flex-col justify-between space-y-3 ${mobileDetailTab === 'atur' ? 'flex' : 'hidden md:flex'}`}>
                     <div className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
                       Pengaturan Kapasitas Spesifik Rak {selectedSlot.lokasi}

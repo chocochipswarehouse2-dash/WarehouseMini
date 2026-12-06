@@ -36,6 +36,14 @@ export const LOCATION_BLOCK_OPTIONS: readonly LocationBlockOption[] = [
     alphaNumericPrefix: false,
   },
   {
+    id: 'ON_PROGRESS',
+    label: 'OnProgress',
+    shortLabel: 'OnProgress',
+    description: 'Stok Virtual (NEW001–999, BIS001–999)',
+    prefixes: ['NEW', 'BIS'],
+    alphaNumericPrefix: false,
+  },
+  {
     id: 'PERBAIKAN',
     label: 'CC / PMK / DF',
     shortLabel: 'Reparasi',
@@ -96,6 +104,9 @@ function matchesBlockId(loc: string, blockId: string): boolean {
       loc.startsWith('IGLIVE') ||
       (loc.startsWith('F') && /^\d/.test(loc.slice(1)))
     );
+  }
+  if (blockId === 'ON_PROGRESS') {
+    return /^(NEW|BIS)\d{3}$/.test(loc);
   }
   if (blockId === 'TRANSIT_AKS') {
     return (

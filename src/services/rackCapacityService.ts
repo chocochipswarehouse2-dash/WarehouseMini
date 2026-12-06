@@ -23,7 +23,8 @@ export interface RackZoneRule {
   padLength: number;    // e.g. 3 -> A001..A100 (0 means exact/static list or no padding)
   staticLocations?: string[]; // Optional explicit list like ['TIKTOK', 'SHOPEE', 'STUDIO']
   category: string;     // e.g. 'Dress', 'Bottom', 'Top', 'Sale'
-  defaultMaxCapacity: number; // e.g. 25, 40, 35, 50
+  defaultMaxCapacity: number; // e.g. 25, 40, 35, 50 (0 jika isUnlimitedCapacity)
+  isUnlimitedCapacity?: boolean;
   color: RackZoneColor;
 }
 
@@ -90,7 +91,14 @@ export interface ComputedRackSlot {
   status: RackStatusLevel;
   simulatedStatus: RackStatusLevel;
   isOverridden: boolean;
+  isUnlimitedCapacity?: boolean;
   notes?: string;
+}
+
+export function isUnlimitedCapacityArea(area: string, lokasi?: string): boolean {
+  const a = (area || '').trim().toUpperCase();
+  const l = (lokasi || '').trim().toUpperCase();
+  return a === 'ONPROGRESS' || /^(NEW|BIS)\d{3}$/.test(l);
 }
 
 export type RecommendationMoveType = 'REFILL_KOLI' | 'RELOKASI_OVERLOAD' | 'EVAKUASI_KOLI' | 'KONSOLIDASI_SKU' | 'MANUAL';
@@ -408,11 +416,37 @@ export const DEFAULT_RACK_ZONES: RackZoneRule[] = [
     defaultMaxCapacity: 100,
     color: 'emerald',
   },
+  {
+    id: 'zone_onprogress_new',
+    area: 'OnProgress',
+    zoneName: 'OnProgress — NEW (Virtual)',
+    prefix: 'NEW',
+    startNum: 0,
+    endNum: 0,
+    padLength: 3,
+    category: 'Stok Virtual NEW',
+    defaultMaxCapacity: 0,
+    isUnlimitedCapacity: true,
+    color: 'cyan',
+  },
+  {
+    id: 'zone_onprogress_bis',
+    area: 'OnProgress',
+    zoneName: 'OnProgress — BIS (Virtual)',
+    prefix: 'BIS',
+    startNum: 0,
+    endNum: 0,
+    padLength: 3,
+    category: 'Stok Virtual BIS',
+    defaultMaxCapacity: 0,
+    isUnlimitedCapacity: true,
+    color: 'purple',
+  },
 ];
 
 export function getDefaultRackCapacityConfig(): RackCapacityConfig {
   return {
-    version: 8,
+    version: 9,
     updatedAt: new Date().toISOString(),
     zones: DEFAULT_RACK_ZONES,
     overrides: {},
@@ -543,6 +577,8 @@ export function normalizeAndMigrateRackConfig(raw: RackCapacityConfig): RackCapa
       'zone_perbaikan_pmk',
       'zone_perbaikan_df',
       'zone_perbaikan_sortir',
+      'zone_onprogress_new',
+      'zone_onprogress_bis',
     ].includes(dz.id)
   );
 
@@ -594,7 +630,7 @@ export function normalizeAndMigrateRackConfig(raw: RackCapacityConfig): RackCapa
     : { ...DEFAULT_ABCD_TO_KOLI_RULE };
 
   return {
-    version: Math.max(8, raw.version || 8),
+    version: Math.max(9, raw.version || 9),
     updatedAt: raw.updatedAt || new Date().toISOString(),
     updatedBy: raw.updatedBy,
     zones: upgradedZones,
@@ -679,8 +715,9 @@ export async function persistRackCapacityConfig(
   return next;
 }
 
-export function getRackStatusLevel(currentQty: number, maxCapacity: number): RackStatusLevel {
+export function getRackStatusLevel(currentQty: number, maxCapacity: number, isUnlimited = false): RackStatusLevel {
   if (currentQty <= 0) return 'EMPTY';
+  if (isUnlimited) return 'SAFE';
   if (maxCapacity <= 0) return 'OVERLOAD';
   const pct = (currentQty / maxCapacity) * 100;
   if (currentQty > maxCapacity) return 'OVERLOAD';
@@ -693,9 +730,12 @@ export function expandZoneLocations(zone: RackZoneRule): string[] {
   if (zone.staticLocations && zone.staticLocations.length > 0) {
     return zone.staticLocations.map((l) => l.trim().toUpperCase()).filter(Boolean);
   }
+  if (!zone.startNum || !zone.endNum || zone.endNum < zone.startNum) {
+    return [];
+  }
   const out: string[] = [];
-  const start = Math.max(1, Math.min(zone.startNum || 1, 2000));
-  const end = Math.max(start, Math.min(zone.endNum || start, 2000));
+  const start = Math.max(1, Math.min(zone.startNum, 2000));
+  const end = Math.max(start, Math.min(zone.endNum, 2000));
   const prefix = (zone.prefix || '').trim().toUpperCase();
   if (!prefix) return out;
   for (let n = start; n <= end; n++) {
@@ -711,10 +751,34 @@ function inferZoneForUnmappedLocation(lokasi: string): {
   zoneName: string;
   category: string;
   defaultMaxCapacity: number;
+  isUnlimitedCapacity?: boolean;
   color: RackZoneColor;
 } {
   const loc = lokasi.trim().toUpperCase();
   const area = getAreaFromLokasi(loc);
+
+  if (area === 'OnProgress' || /^(NEW|BIS)\d{3}$/.test(loc)) {
+    if (loc.startsWith('BIS')) {
+      return {
+        area: 'OnProgress',
+        zoneId: 'zone_onprogress_bis',
+        zoneName: 'OnProgress — BIS (Virtual)',
+        category: 'Stok Virtual BIS',
+        defaultMaxCapacity: 0,
+        isUnlimitedCapacity: true,
+        color: 'purple',
+      };
+    }
+    return {
+      area: 'OnProgress',
+      zoneId: 'zone_onprogress_new',
+      zoneName: 'OnProgress — NEW (Virtual)',
+      category: 'Stok Virtual NEW',
+      defaultMaxCapacity: 0,
+      isUnlimitedCapacity: true,
+      color: 'cyan',
+    };
+  }
 
   if (area === 'Kolian' || area === 'Koli') {
     if (loc.startsWith('R')) {
@@ -905,9 +969,10 @@ function inferZoneForUnmappedLocation(lokasi: string): {
 export function isExcludedFromWarehouseRelocation(area: string, lokasi: string): boolean {
   const a = (area || '').trim().toUpperCase();
   const l = (lokasi || '').trim().toUpperCase();
-  if (a === 'BLOK F' || a === 'PERBAIKAN' || a === 'ANOMALI') return true;
+  if (a === 'BLOK F' || a === 'PERBAIKAN' || a === 'ANOMALI' || a === 'ONPROGRESS') return true;
   if (l === 'SHOPEE' || l === 'TIKTOK' || l === 'STUDIO' || l === 'IGLIVE' || l === 'IG LIVE' || l === 'SORTIR') return true;
   if (/^(CC|PMK|DF|ST)\d*/i.test(l)) return true;
+  if (/^(NEW|BIS)\d{3}$/i.test(l)) return true;
   return false;
 }
 
@@ -1030,6 +1095,7 @@ export function computeAllRackSlots(
       color: RackZoneColor;
       maxCapacity: number;
       isOverridden: boolean;
+      isUnlimitedCapacity?: boolean;
       notes?: string;
     }
   >();
@@ -1046,6 +1112,7 @@ export function computeAllRackSlots(
         color: zone.color,
         maxCapacity: zone.defaultMaxCapacity,
         isOverridden: false,
+        isUnlimitedCapacity: Boolean(zone.isUnlimitedCapacity || isUnlimitedCapacityArea(zone.area, loc)),
       });
     }
   }
@@ -1056,25 +1123,31 @@ export function computeAllRackSlots(
     if (!loc) continue;
     const existing = slotMetaMap.get(loc);
     if (existing) {
+      const nextArea = ov.area?.trim() ? ov.area.trim() : existing.area;
+      const isUnl = Boolean(existing.isUnlimitedCapacity || isUnlimitedCapacityArea(nextArea, loc));
       slotMetaMap.set(loc, {
         ...existing,
-        maxCapacity: ov.maxCapacity > 0 ? ov.maxCapacity : existing.maxCapacity,
+        maxCapacity: isUnl ? 0 : ov.maxCapacity > 0 ? ov.maxCapacity : existing.maxCapacity,
         category: ov.category?.trim() ? ov.category.trim() : existing.category,
-        area: ov.area?.trim() ? ov.area.trim() : existing.area,
+        area: nextArea,
         isOverridden: true,
+        isUnlimitedCapacity: isUnl,
         notes: ov.notes,
       });
     } else {
       const inferred = inferZoneForUnmappedLocation(loc);
+      const nextArea = ov.area?.trim() || inferred.area;
+      const isUnl = Boolean(inferred.isUnlimitedCapacity || isUnlimitedCapacityArea(nextArea, loc));
       slotMetaMap.set(loc, {
         lokasi: loc,
-        area: ov.area?.trim() || inferred.area,
+        area: nextArea,
         zoneId: inferred.zoneId,
         zoneName: inferred.zoneName,
         category: ov.category?.trim() || inferred.category,
         color: inferred.color,
-        maxCapacity: ov.maxCapacity > 0 ? ov.maxCapacity : inferred.defaultMaxCapacity,
+        maxCapacity: isUnl ? 0 : ov.maxCapacity > 0 ? ov.maxCapacity : inferred.defaultMaxCapacity,
         isOverridden: true,
+        isUnlimitedCapacity: isUnl,
         notes: ov.notes,
       });
     }
@@ -1091,8 +1164,9 @@ export function computeAllRackSlots(
         zoneName: inferred.zoneName,
         category: inferred.category,
         color: inferred.color,
-        maxCapacity: inferred.defaultMaxCapacity,
+        maxCapacity: inferred.isUnlimitedCapacity ? 0 : inferred.defaultMaxCapacity,
         isOverridden: false,
+        isUnlimitedCapacity: Boolean(inferred.isUnlimitedCapacity || isUnlimitedCapacityArea(inferred.area, loc)),
       });
     }
   });
@@ -1109,10 +1183,11 @@ export function computeAllRackSlots(
 
     const simDelta = simDeltaByLoc.get(loc) || 0;
     const simulatedQty = Math.max(0, currentQty + simDelta);
-    const maxCap = Math.max(1, meta.maxCapacity || 25);
+    const isUnlimited = Boolean(meta.isUnlimitedCapacity || isUnlimitedCapacityArea(meta.area, loc));
+    const maxCap = isUnlimited ? 0 : Math.max(1, meta.maxCapacity || 25);
 
-    const fillPercent = Math.round((currentQty / maxCap) * 100);
-    const simulatedPercent = Math.round((simulatedQty / maxCap) * 100);
+    const fillPercent = isUnlimited ? 0 : Math.round((currentQty / maxCap) * 100);
+    const simulatedPercent = isUnlimited ? 0 : Math.round((simulatedQty / maxCap) * 100);
 
     result.push({
       lokasi: loc,
@@ -1126,13 +1201,14 @@ export function computeAllRackSlots(
       maxCapacity: maxCap,
       fillPercent,
       simulatedPercent,
-      availableSpace: Math.max(0, maxCap - currentQty),
-      overCapacityQty: Math.max(0, currentQty - maxCap),
+      availableSpace: isUnlimited ? 0 : Math.max(0, maxCap - currentQty),
+      overCapacityQty: isUnlimited ? 0 : Math.max(0, currentQty - maxCap),
       skuCount: items.length,
       items,
-      status: getRackStatusLevel(currentQty, maxCap),
-      simulatedStatus: getRackStatusLevel(simulatedQty, maxCap),
+      status: getRackStatusLevel(currentQty, maxCap, isUnlimited),
+      simulatedStatus: getRackStatusLevel(simulatedQty, maxCap, isUnlimited),
       isOverridden: meta.isOverridden,
+      isUnlimitedCapacity: isUnlimited,
       notes: meta.notes,
     });
   });
@@ -1245,7 +1321,7 @@ export function isPutawayEligibleSource(area: string, lokasi: string): boolean {
   const a = (area || '').trim().toUpperCase();
   const l = (lokasi || '').trim().toUpperCase();
   if (!l || l === '-' || l === 'TANPA LOKASI') return false;
-  if (a === 'BLOK F' || a === 'PERBAIKAN' || a === 'ANOMALI' || a === 'WAREHOUSE' || a === 'AKSESORIS') {
+  if (a === 'BLOK F' || a === 'PERBAIKAN' || a === 'ANOMALI' || a === 'WAREHOUSE' || a === 'AKSESORIS' || a === 'ONPROGRESS' || /^(NEW|BIS)\d{3}$/.test(l)) {
     return false;
   }
   if (a === 'TRANSIT' || l === 'X' || l === 'TRANSIT' || /^X-?\d+$/.test(l)) {

@@ -4,6 +4,18 @@
 
 ---
 
+## v2.65.0 — 6 Desember 2026
+**Modul**: Lokasi Virtual `OnProgress` (`NEW001–999` & `BIS001–999`) Tanpa Batas Kapasitas (`supabase.ts`, `rackCapacityService.ts`, `RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`, `InventoryView.tsx`, `InventoryList.tsx`, `inventoryModel.ts`, `InventoryPickingCartDrawer.tsx`, `LocationRelocationModal.tsx`, `locationFilterUtils.ts`, `locationPurgeUtils.ts`, `CetakLokasiRakTab.tsx`, `onlineFulfilmentService.ts`, `gasManualShipment.ts`, `igLiveService.ts`, `pickingZoneAndAuditService.ts`, `DistribusiPickingModal.tsx`, `wmsAiKnowledgeBase.ts`, `gas/Code.js`, `gas/fonnte_handler.js`, `tools/run_so_sync.cjs`)
+- **Penambahan Lokasi Virtual `NEW###` & `BIS###` -> Area `OnProgress`**:
+  - Menambahkan pengenalan lokasi ketat **3 digit angka** berawalan `NEW` (`NEW001`–`NEW999`) dan `BIS` (`BIS001`–`BIS999`) pada `normalizeLokasi`, `getAreaFromLokasi` (`'OnProgress'`), serta parser WhatsApp GAS (`gas/Code.js`, `gas/fonnte_handler.js`, termasuk penanganan `#IN NEW001` / `#OUT BIS001` agar tidak terbaca sebagai nomor invoice dan deteksi baris lokasi mandiri). Lokasi di luar 3 digit tetap ditolak sebagai `Anomali`.
+- **Kapasitas Tanpa Batas & Bebas False-Overload (`rackCapacityService.ts`, `RackCapacityDashboard`, `RackCapacityMobileView`)**:
+  - Menambahkan zona dinamis `zone_onprogress_new` & `zone_onprogress_bis` (`isUnlimitedCapacity: true`, config v9) yang tampil dinamis saat lokasi `NEW###`/`BIS###` memiliki stok (tanpa men-generate 1.998 kartu kosong), menampilkan label `∞` / `Tanpa Batas`, tidak pernah masuk status `OVERLOAD`/`FULL`/`WARNING`, tidak memengaruhi % kapasitas fisik Warehouse/Koli/Blok F, dan dikecualikan dari auto-relokasi/putaway.
+- **Tersedia untuk Penjualan, Distribusi & Permintaan (`Priority 4`)**:
+  - Menempatkan `OnProgress` pada **Prioritas 4** (setelah stok fisik nyata Priority 1 Warehouse/Aksesoris/Transit -> Priority 2 Kolian -> Priority 3 Blok F) pada `onlineFulfilmentService`, `gasManualShipment`, `igLiveService`, `pickingZoneAndAuditService` (lengkap dengan diagnosa hambatan `Stok Virtual OnProgress`), & `isPickingEligibleForPengecekan` (`DistribusiPickingModal`) agar stok on-progress tetap terbaca lokasinya dan tidak disangka `Kosong` / `Sold`.
+  - Melengkapi filter Area `OnProgress` di `InventoryView`, filter blok `ON_PROGRESS` (`locationFilterUtils.ts`, `locationPurgeUtils.ts`), badge warna `sky`, opsi sumber `InventoryPickingCartDrawer`, dan preset cetak QR `#LOK NEW001–010` & `BIS001–010` di `CetakLokasiRakTab.tsx`.
+
+---
+
 ## v2.64.1 — 6 Desember 2026
 **Modul**: Isolasi Identitas Akun Store Reguler vs Outlet Bazaar (`src/services/gasManualShipment.ts`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/components/PesananSaya/AlterationRepairTab.tsx`, `src/services/supabase.ts`, `src/components/DashboardView.tsx`, `src/utils/userResolver.ts`, `src/components/Pengiriman/PengirimanStoreTab.tsx`)
 - **Perbaikan Salah Tanda Outlet `Living World Tangerang` (`chocolwt`) Menjadi `Bazaar Living World Tangerang`**:
