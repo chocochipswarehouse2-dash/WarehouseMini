@@ -1,13 +1,13 @@
 {
-  "version": "v2.65.0",
-  "versionCode": 850,
+  "version": "v2.65.1",
+  "versionCode": 851,
   "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v850-1622",
-  "releaseTitle": "WMS v2.65.0 — Lokasi Virtual OnProgress (NEW### & BIS###)",
+  "buildHash": "wms-261206-v851-1700",
+  "releaseTitle": "WMS v2.65.1 — Isolasi Role Hambatan Picking (Store vs Admin & CS)",
   "releaseNotes": [
-    "Menambahkan lokasi virtual NEW001–NEW999 dan BIS001–BIS999 dalam area OnProgress dengan kapasitas tanpa batas",
-    "Lokasi virtual OnProgress diprioritaskan setelah stok fisik utama (Priority 4) di penjualan, distribusi, dan picking agar produk on progress tidak terbaca kosong/sold",
-    "Melengkapi dukungan QR WA (#IN / #OUT / #LOK), filter Inventory, Kapasitas Rak (label ∞ / Tanpa Batas), dan preset cetak QR"
+    "Menyembunyikan banner dan modal Hambatan Picking beserta query audit gudang dari akun Store dan user tidak berkepentingan",
+    "Membuka akses Hambatan Picking di tab Marketplace khusus Customer Service",
+    "Memperbarui aturan tampilan Store di GEMINI.md dan skills WMS"
   ],
   "minSupportedVersion": "v2.0.0"
 }

@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.65.0",
-  "versionCode": 850,
+  "version": "v2.65.1",
+  "versionCode": 851,
   "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v850-1622",
-  "releaseTitle": "WMS v2.65.0 — Lokasi Virtual OnProgress (NEW### & BIS###)",
+  "buildHash": "wms-261206-v851-1700",
+  "releaseTitle": "WMS v2.65.1 — Isolasi Role Hambatan Picking (Store vs Admin & CS)",
   "releaseNotes": [
-    "Menambahkan lokasi virtual NEW001–NEW999 dan BIS001–BIS999 dalam area OnProgress dengan kapasitas tanpa batas",
-    "Lokasi virtual OnProgress diprioritaskan setelah stok fisik utama (Priority 4) di penjualan, distribusi, dan picking agar produk on progress tidak terbaca kosong/sold",
-    "Melengkapi dukungan QR WA (#IN / #OUT / #LOK), filter Inventory, Kapasitas Rak (label ∞ / Tanpa Batas), dan preset cetak QR"
+    "Menyembunyikan banner dan modal Hambatan Picking beserta query audit gudang dari akun Store dan user tidak berkepentingan",
+    "Membuka akses Hambatan Picking di tab Marketplace khusus Customer Service",
+    "Memperbarui aturan tampilan Store di GEMINI.md dan skills WMS"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.65.0",
+    "versionCode": 850,
+    "buildDate": "6 Desember 2026",
+    "buildHash": "wms-261206-v850-1622",
+    "releaseTitle": "WMS v2.65.0 — Lokasi Virtual OnProgress (NEW### & BIS###)",
+    "releaseNotes": [
+      "Menambahkan lokasi virtual NEW001–NEW999 dan BIS001–BIS999 dalam area OnProgress dengan kapasitas tanpa batas",
+      "Lokasi virtual OnProgress diprioritaskan setelah stok fisik utama (Priority 4) di penjualan, distribusi, dan picking agar produk on progress tidak terbaca kosong/sold",
+      "Melengkapi dukungan QR WA (#IN / #OUT / #LOK), filter Inventory, Kapasitas Rak (label ∞ / Tanpa Batas), dan preset cetak QR"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.64.1",
     "versionCode": 841,
@@ -116,34 +129,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Memperbaiki modal Import Surat Jalan Ditolak agar tidak terpotong di luar layar saat daftar konflik panjang",
       "Header, tombol tutup, dan tombol aksi (Batal / Tetap Timpa) kini menempel tetap dengan area daftar yang bisa di-scroll independen",
       "Daftar SJ konflik tampil sebagai kartu terstruktur dengan Nomor SJ monospace, badge status, dan responsif Desktop & Seluler"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.61.2",
-    "versionCode": 812,
-    "buildDate": "5 Desember 2026",
-    "buildHash": "wms-261205-v812-1046",
-    "releaseTitle": "WMS v2.61.2 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
-      "Menghapus tombol + Chat Baru ganda di Live Chat",
-      "Audit anti-tabrakan bottom bar mobile (< 1024px) lintas modul",
-      "Menyeragamkan semua tab modul ke MobileExpandingTabs dengan tipografi anti-overlap & transisi 60fps"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.61.1",
-    "versionCode": 811,
-    "buildDate": "4 Desember 2026",
-    "buildHash": "wms-261204-v811-2149",
-    "releaseTitle": "WMS v2.61.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
-      "Menghapus tombol + Chat Baru ganda di Live Chat",
-      "Audit anti-tabrakan bottom bar mobile (< 1024px) lintas modul",
-      "Menyeragamkan semua tab modul ke MobileExpandingTabs dengan tipografi anti-overlap & transisi 60fps"
     ],
     "minSupportedVersion": "v2.0.0"
   }

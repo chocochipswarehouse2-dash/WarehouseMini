@@ -33,7 +33,7 @@ import QRCode from 'qrcode';
 import { UserSession, ProductItem } from '../../types';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
-import { isSuperadmin } from '../../services/permissions';
+import { canAccessPickingObstacles, isSuperadmin } from '../../services/permissions';
 import { partialSearchMatch } from '../../utils/sortUtils';
 import { playSuccessBeep, playErrorBeep } from '../../services/audio';
 import {
@@ -486,6 +486,10 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
 }) => {
   const actorName = session?.name || session?.username || 'Admin';
   const userIsAdmin = isSuperadmin(session);
+  const canViewPickingObstacles = useMemo(
+    () => canAccessPickingObstacles(session, 'marketplace'),
+    [session]
+  );
 
   const [orders, setOrders] = useState<OnlineOrder[]>([]);
   const [archiveCounts, setArchiveCounts] = useState<OnlineArchiveCounts>({
@@ -650,7 +654,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
               forceRefresh: Boolean(options?.forceRefreshStock),
             })
           : Promise.resolve(null),
-        batchIds.length > 0
+        canViewPickingObstacles && batchIds.length > 0
           ? fetchOnlinePickingProgressWithAudit(processingOrders)
           : Promise.resolve<OnlinePickingProgressResult>({
               itemStatusMap: new Map(),
@@ -742,9 +746,10 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!canViewPickingObstacles) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const onPickingUpdated = () => {
-      if (!isTabActive || (typeof document !== 'undefined' && document.hidden)) return;
+      if (!canViewPickingObstacles || !isTabActive || (typeof document !== 'undefined' && document.hidden)) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         refreshPickingOnlyRef.current(ordersRef.current, setupRef.current, { forceStock: false });
@@ -757,7 +762,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       window.removeEventListener('wms_picking_list_updated', onPickingUpdated);
       window.removeEventListener('picking_list_updated', onPickingUpdated);
     };
-  }, [isTabActive]);
+  }, [isTabActive, canViewPickingObstacles]);
 
   useOnlineOrdersSmartSync({
     marketplace: 'tiktok',
@@ -2022,8 +2027,8 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
           </div>
         )}
 
-        {/* Banner Hambatan Picking (Kurang / Lebih Ambil / Salah Ambil SKU) */}
-        {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && (() => {
+        {/* Banner Hambatan Picking (Kurang / Lebih Ambil / Salah Ambil SKU — Admin/Warehouse & CS Marketplace) */}
+        {canViewPickingObstacles && (activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && (() => {
           const { activeShortAlerts, activeOverAlerts, activeWrongAlerts, resolvedCount } =
             partitionPickingObstaclesForBanner(
               pickingProgress.shortPickAlerts,
@@ -3441,7 +3446,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       )}
 
       {/* Modal Hambatan Picking & Kroscek Stok */}
-      {showObstaclesModal && (
+      {canViewPickingObstacles && showObstaclesModal && (
         <OnlinePickingObstaclesModal
           marketplaceLabel="TikTok & Tokopedia"
           shortPickAlerts={pickingProgress.shortPickAlerts.map((al) => ({

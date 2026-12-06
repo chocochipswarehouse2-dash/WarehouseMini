@@ -71,13 +71,27 @@ Maintain strict typographic hierarchy so high-density warehouse data remains eff
 
 ---
 
-## 4. Role-Aware UI Hygiene (Store vs. Admin Gudang)
+## 4. Role-Aware UI Hygiene (`Store` vs. `Admin/Warehouse` vs. `CS` vs. `User Lain`)
 
-1. **Strict Permission Guarding**:
-   - Admin-only actions (`Batalkan Pesanan`, `Hapus Pesanan`, `Edit Pesanan`, `Tandai Sold`, `Tandai Terima`, `Input SJ DealPOS`, `Update Resi`, `Picking WA Grup`) MUST be guarded by `userIsAdmin`.
-   - Store users (`isStoreUser`) must see clean, read-only status indicators (`Belum Terima WH`, `Sudah Terima`, `Menunggu Resi`, `Label OK`) and Store-authorized actions (`SJ Struk`, `Kirim` / `Tandai Dikirim Store`, `Notifikasi WA ke Store`, `Ajukan Batal ke Admin`).
+Gunakan helper terpusat di `src/services/permissions.ts` (`isSuperadmin`, `isStoreAccountSession`, `isCustomerServiceSession`, `canAccessPickingObstacles`) — **DILARANG** merender komponen internal gudang secara terbuka lalu mengandalkan penyembunyian data belaka.
+
+| Fitur / Elemen UI | Admin / Warehouse / Gudang / Manager / Fulfillment | Customer Service (CS) | Akun Store / Outlet | User Lain Tidak Berkepentingan |
+| :--- | :--- | :--- | :--- | :--- |
+| **Banner & Modal `Hambatan Picking & Kroscek Stok` (`OnlinePickingObstaclesModal`) — Tab Marketplace** | ✅ Tampil | ✅ Tampil (`marketplace` only) | ❌ Dilarang + 0-egress | ❌ Dilarang + 0-egress |
+| **Banner & Modal `Hambatan Picking & Kroscek Stok` — Manual Shipment** | ✅ Tampil | ❌ Dilarang + 0-egress | ❌ Dilarang + 0-egress | ❌ Dilarang + 0-egress |
+| **Badge Picking Internal (`Short Pick`, `Menunggu Blok F`, `✓ Picked`) & Audit `picking_list`** | ✅ Tampil | ✅ Sesuai izin menu | ❌ Dilarang (`null`) | ❌ Dilarang + 0-egress |
+| **Aksi Gudang/Admin (`Cetak Picking A4`, `Label A6`, `Input SJ DealPOS`, `Update Resi`, `Batalkan/Hapus`, `Tandai Resolve`)** | ✅ Tampil | ❌ Terbatas | ❌ Dilarang | ❌ Dilarang |
+| **Subjudul Header Rekap (`RekapToolbar`)** | ✅ Alur Admin Gudang (`Picking A4 + Label A6`) | ❌ Subjudul non-admin | ✅ Subjudul Store (`SJ Struk, Kirim ke WH, WA Resi`) | ❌ Subjudul non-admin |
+| **Aksi Store (`SJ Struk`, `Kirim ke WH`, `WA Resi`, `Ajukan Batal`) & Status Baca-Saja** | ✅ Tampil | — | ✅ Tampil (scope toko sendiri) | ❌ Dilarang |
+
+1. **Strict Permission & Egress Guarding**:
+   - Admin/Warehouse-only actions (`Batalkan Pesanan`, `Hapus Pesanan`, `Edit Pesanan`, `Tandai Sold`, `Tandai Terima`, `Input SJ DealPOS`, `Update Resi`, `Picking WA Grup`, `Cetak Picking A4`, `Label A6`, serta fitur `Hambatan Picking & Kroscek Stok`) **WAJIB** dijaga di UI **dan** di handler/fetch data (agar sesi Store/non-berwenang tidak menembak query `picking_list` maupun `#OUT` ke Supabase).
+   - Untuk `Hambatan Picking & Kroscek Stok`, selalu pakai **`canAccessPickingObstacles(session, 'manual_shipment' | 'marketplace')`**:
+     - `Store` dan role yang tidak berkepentingan (`Peminjaman/SPS`, `HR`, `QC/Repair`, `Packing-only`, `Scanner`, `Produk`) **tidak boleh** melihat banner, badge, maupun modal hambatan picking.
+     - **Pengecualian eksplisit**: `Customer Service` (`isCustomerServiceSession`) hanya berhak melihat fitur ini di kanal **Marketplace** (`Shopee`, `TikTok`, `Website`, `WooCommerce`) karena CS ikut mengelola pesanan marketplace, sedangkan di `Manual Shipment` tetap tersembunyi.
+   - Store users (`isStoreUser`) hanya melihat indikator status baca-saja (`Belum Terima WH`, `Sudah Terima`, `Menunggu Resi`, `Label OK`) dan aksi yang menjadi wewenang Store (`SJ Struk`, `Kirim` / `Tandai Dikirim Store`, `WA Resi`, `Ajukan Batal ke Admin`).
 2. **FAQ Synchronization**:
-   - Whenever buttons, badges, or workflows are added or renamed in order/shipment tabs, immediately synchronize `src/data/initialStoreFaq.ts` so miniature UI badges (`button_badges`) match the live UI.
+   - Whenever buttons, badges, or workflows are added or renamed in order/shipment tabs, immediately synchronize `src/data/initialStoreFaq.ts` so miniature UI badges (`button_badges`) match the live UI and never instruct Store PICs to click Admin/Warehouse controls.
 
 ---
 

@@ -82,6 +82,15 @@ Setelah modifikasi selesai, jalankan siklus rilis penuh:
 - **Master Produk Integrity**: Nama produk dan size di seluruh modul WAJIB menggunakan lookup SKU Master Produk (`lookupProductBySku` di `src/utils/productLookup.ts`). Dilarang memunculkan anomali nama/size di luar master data.
 - **Mandatory FAQ Sync**: Perubahan fitur/tombol/alur di `ManualShipmentTab`, `AlterationRepairTab`, atau `ReturBarangTab` wajib menyinkronkan `src/data/initialStoreFaq.ts` dengan perspektif peran ketat (Store PIC tidak boleh disuruh klik tombol khusus Admin).
 
+### 8B. Isolasi UI Berbasis Role (`Store` vs `Admin/Warehouse` vs `CS` vs `User Lain`)
+Setiap komponen operasional pesanan, picking, dan stok **WAJIB** memfilter visibilitas UI sekaligus meng-gate pemanggilan query audit agar akun Store dan pihak tidak berkepentingan tidak pernah melihat kontrol internal gudang maupun bocor egress:
+- **Yang WAJIB & Boleh Tampil di Akun Store (`isStoreAccountSession`)**: hanya pesanan milik toko tersebut (`Pesanan Toko Saya` & `Fulfillment dari Toko Saya`), status baca-saja (`Belum Terima WH`, `Sudah Terima`, `Menunggu Resi`), tombol `SJ Struk`, `Kirim` / `Tandai Dikirim Store`, `WA Resi`, `Ajukan Batal ke Admin`, dan subjudul alur Store.
+- **Yang DILARANG KERAS Tampil di Akun Store & User Tidak Berkepentingan**:
+  - Banner **`Hambatan Picking`** (`Temuan Hambatan Picking` / `Hambatan Picking Manual Shipment` / `Resolve`), Modal **`OnlinePickingObstaclesModal`** (`Kroscek Stok & Tindak Lanjut`), serta fetch audit `picking_list` / `#OUT` (`fetchManualPickingProgress` / `fetchOnlinePickingProgressWithAudit`) -> **0 byte egress** bagi role yang tidak berwenang.
+  - Tombol/badge operasional gudang internal: `Cetak Picking A4`, `Label A6`, `Update Resi`, `Input SJ DealPOS`, `Tandai Sold`, `Tandai Terima`, `Batalkan Pesanan`, `Hapus Pesanan`, `Tandai Resolve`, `Lanjutkan Sisa Picking Warehouse`, badge picking SKU/order (`Short Pick`, `Menunggu Blok F`, `✓ Picked`), dan subjudul alur Admin Gudang.
+- **Pengecualian Terkontrol Customer Service (`isCustomerServiceSession`)**:
+  - `canAccessPickingObstacles(session, 'marketplace')` (`src/services/permissions.ts`): **Admin / Superadmin / Warehouse / Gudang / Manager / Fulfillment** mendapat akses penuh di **Manual Shipment & Marketplace**; **Customer Service** (`chococs1`/`chococs2`, role `Customer Service`) sebagai pengelola pesanan marketplace mendapat akses **KHUSUS di kanal Marketplace** (`Shopee`, `TikTok`, `Website`, `WooCommerce`) dan **TIDAK** di `Manual Shipment`; sedangkan **Store & user lain tidak berkepentingan** ditolak di semua kanal.
+
 ---
 
 ## 9. Pusat Resolusi — Retur Barang (`PUSAT_RESOLUSI_RETUR_BLUEPRINT.md`)

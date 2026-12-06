@@ -33,7 +33,7 @@ import QRCode from 'qrcode';
 import { UserSession, ProductItem } from '../../types';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
-import { isSuperadmin } from '../../services/permissions';
+import { canAccessPickingObstacles, isSuperadmin } from '../../services/permissions';
 import { partialSearchMatch } from '../../utils/sortUtils';
 import { playSuccessBeep, playErrorBeep } from '../../services/audio';
 import {
@@ -407,6 +407,10 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
 }) => {
   const actorName = session?.name || session?.username || 'Admin';
   const userIsAdmin = isSuperadmin(session);
+  const canViewPickingObstacles = useMemo(
+    () => canAccessPickingObstacles(session, 'marketplace'),
+    [session]
+  );
 
   const [orders, setOrders] = useState<OnlineOrder[]>([]);
   const [archiveCounts, setArchiveCounts] = useState<OnlineArchiveCounts>({
@@ -570,7 +574,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
               forceRefresh: Boolean(options?.forceRefreshStock),
             })
           : Promise.resolve(null),
-        batchIds.length > 0
+        canViewPickingObstacles && batchIds.length > 0
           ? fetchOnlinePickingProgressWithAudit(processingOrders)
           : Promise.resolve<OnlinePickingProgressResult>({
               itemStatusMap: new Map(),
@@ -662,9 +666,10 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!canViewPickingObstacles) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const onPickingUpdated = () => {
-      if (!isTabActive || (typeof document !== 'undefined' && document.hidden)) return;
+      if (!canViewPickingObstacles || !isTabActive || (typeof document !== 'undefined' && document.hidden)) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         refreshPickingOnlyRef.current(ordersRef.current, setupRef.current, { forceStock: false });
@@ -677,7 +682,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
       window.removeEventListener('wms_picking_list_updated', onPickingUpdated);
       window.removeEventListener('picking_list_updated', onPickingUpdated);
     };
-  }, [isTabActive]);
+  }, [isTabActive, canViewPickingObstacles]);
 
   useOnlineOrdersSmartSync({
     marketplace: 'shopee',
@@ -1923,8 +1928,8 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
           </div>
         )}
 
-        {/* Banner Hambatan Picking (Kurang / Lebih Ambil / Salah Ambil SKU) */}
-        {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && (() => {
+        {/* Banner Hambatan Picking (Kurang / Lebih Ambil / Salah Ambil SKU — Admin/Warehouse & CS Marketplace) */}
+        {canViewPickingObstacles && (activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && (() => {
           const { activeShortAlerts, activeOverAlerts, activeWrongAlerts, resolvedCount } =
             partitionPickingObstaclesForBanner(
               pickingProgress.shortPickAlerts,
@@ -3303,7 +3308,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
       )}
 
       {/* Modal Hambatan Picking & Kroscek Stok */}
-      {showObstaclesModal && (
+      {canViewPickingObstacles && showObstaclesModal && (
         <OnlinePickingObstaclesModal
           marketplaceLabel="Shopee"
           shortPickAlerts={pickingProgress.shortPickAlerts.map((al) => ({

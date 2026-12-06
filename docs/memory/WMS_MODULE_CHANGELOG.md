@@ -4,6 +4,16 @@
 
 ---
 
+## v2.65.1 — 6 Desember 2026
+**Modul**: Isolasi UI & Query Audit `Hambatan Picking & Kroscek Stok` Berbasis Role (`permissions.ts`, `ManualShipmentTab.tsx`, `RekapToolbar.tsx`, `RekapOrderViews.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `GEMINI.md`, `wms-ui-ux-design-system`, `wms-online-fulfilment-guardrails`, `wms-picking-completion-sync-guardrails`)
+- **Perbaikan Bug Fitur Admin Gudang (`Hambatan Picking`) Tampil di Akun Store**:
+  - Menambahkan helper izin terpusat **`canAccessPickingObstacles(session, 'manual_shipment' | 'marketplace')`** di `permissions.ts`: hanya mengizinkan **Admin / Superadmin / Warehouse / Gudang / Manager / Fulfillment** di seluruh kanal (`Manual Shipment` & `Marketplace`), mengecualikan secara eksplisit **Customer Service (`isCustomerServiceSession`)** **khusus pada kanal Marketplace** (`Shopee`, `TikTok`, `Website`, `WooCommerce`) sebagai pengelola pesanan marketplace, dan **menolak 100% akun Store (`isStoreAccountSession`) serta user lain tidak berkepentingan**.
+  - Menjaga UI Banner **`Hambatan Picking`**, Modal **`OnlinePickingObstaclesModal`**, badge status picking internal (`Short Pick`, `Menunggu Blok F`, `✓ Picked`), subjudul operasional gudang di `RekapToolbar.tsx` (diganti copy ramah Store bagi akun toko), sekaligus menghentikan fetch `fetchManualPickingProgress` & `fetchOnlinePickingProgressWithAudit` beserta listener `wms_picking_list_updated` pada role yang tidak berwenang (**0 byte egress tambahan**).
+- **Pembaruan Rule & Skill Permanen Store**:
+  - Menanamkan matriks ketat tampilan **Store vs. Admin/Warehouse vs. CS vs. User Lain** di `GEMINI.md` (§8B), `.agents/skills/wms-ui-ux-design-system/SKILL.md` (§4), `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md` (§8), `.agents/skills/wms-picking-completion-sync-guardrails/SKILL.md`, dan `WMS_FEATURE_REGISTRY.md`.
+
+---
+
 ## v2.65.0 — 6 Desember 2026
 **Modul**: Lokasi Virtual `OnProgress` (`NEW001–999` & `BIS001–999`) Tanpa Batas Kapasitas (`supabase.ts`, `rackCapacityService.ts`, `RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`, `InventoryView.tsx`, `InventoryList.tsx`, `inventoryModel.ts`, `InventoryPickingCartDrawer.tsx`, `LocationRelocationModal.tsx`, `locationFilterUtils.ts`, `locationPurgeUtils.ts`, `CetakLokasiRakTab.tsx`, `onlineFulfilmentService.ts`, `gasManualShipment.ts`, `igLiveService.ts`, `pickingZoneAndAuditService.ts`, `DistribusiPickingModal.tsx`, `wmsAiKnowledgeBase.ts`, `gas/Code.js`, `gas/fonnte_handler.js`, `tools/run_so_sync.cjs`)
 - **Penambahan Lokasi Virtual `NEW###` & `BIS###` -> Area `OnProgress`**:

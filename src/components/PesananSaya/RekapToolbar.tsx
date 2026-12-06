@@ -308,8 +308,14 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
           </div>
           <div className="hidden sm:flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
             <span>
-              Alur Manual/Alter: <b>Cetak Picking A4</b> (auto-kirim Tugas Picking App, anti-duplikat) +{' '}
-              <b>Label A6</b> ➔ otomatis ke <b>Diproses</b> dengan penanda <b>Batch &amp; #Urut Harian</b>
+              {isStoreUser || !userIsAdmin ? (
+                'Pantau pesanan toko Anda, cetak SJ Struk, tandai pengiriman ke gudang, dan bagikan resi ke customer.'
+              ) : (
+                <>
+                  Alur Manual/Alter: <b>Cetak Picking A4</b> (auto-kirim Tugas Picking App, anti-duplikat) +{' '}
+                  <b>Label A6</b> ➔ otomatis ke <b>Diproses</b> dengan penanda <b>Batch &amp; #Urut Harian</b>
+                </>
+              )}
             </span>
           </div>
         </div>

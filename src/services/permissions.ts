@@ -1328,6 +1328,48 @@ export const canAccessBalancingAnalytics = (session: UserSession | null): boolea
   return hasPermission(session, 'menu_ops_analisa_balancing');
 };
 
+export type PickingObstaclesChannel = 'manual_shipment' | 'marketplace';
+
+/**
+ * Menentukan apakah sesi aktif berhak melihat & mengelola fitur "Hambatan Picking & Kroscek Stok"
+ * (Banner Hambatan Picking, Modal OnlinePickingObstaclesModal, & fetch audit picking_list / #OUT).
+ *
+ * Aturan ketat:
+ * - Store / Outlet (`isStoreAccountSession`) -> SELALU DILARANG (`false`) di semua kanal.
+ * - Admin / Superadmin / Warehouse / Gudang / Manager / Fulfillment -> DIIZINKAN (`true`) di Manual Shipment & Marketplace.
+ * - Customer Service (`isCustomerServiceSession`) -> DIIZINKAN (`true`) KHUSUS pada kanal `'marketplace'`
+ *   (Shopee, TikTok, Website, WooCommerce) sebagai pengelola pesanan marketplace; `false` di `'manual_shipment'`.
+ * - User lain yang tidak berkepentingan -> DILARANG (`false`).
+ */
+export const canAccessPickingObstacles = (
+  session: UserSession | null,
+  channel: PickingObstaclesChannel = 'marketplace'
+): boolean => {
+  if (!session) return false;
+  if (isStoreAccountSession(session)) return false;
+  if (isSuperadmin(session) || isWarehouseAccountOnly(session)) return true;
+
+  const user = String(session.username || '').trim().toLowerCase();
+  const role = String(session.role || '').trim().toLowerCase().replace(/[\s_-]/g, '');
+  const div = String(session.divisi || '').trim().toLowerCase().replace(/[\s_-]/g, '');
+
+  // Admin / Warehouse / Gudang / Manager / Fulfillment
+  if (['chocoadm', 'admin', 'admin2', 'warehouse'].includes(user)) return true;
+  if (
+    ['superadmin', 'admin', 'warehouse', 'gudang', 'headwarehouse', 'spvwarehouse', 'manager', 'fulfillment'].includes(role) ||
+    ['admin', 'warehouse', 'gudang', 'fulfillment'].includes(div)
+  ) {
+    return true;
+  }
+
+  // Pengecualian eksplisit: Customer Service sebagai pengelola pesanan marketplace
+  if (channel === 'marketplace' && isCustomerServiceSession(session)) {
+    return true;
+  }
+
+  return false;
+};
+
 export const TOTAL_PERMISSIONS_COUNT = PERMISSION_GROUPS.reduce(
   (acc, g) => acc + g.permissions.length,
   0

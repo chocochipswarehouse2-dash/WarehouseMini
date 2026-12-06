@@ -16,7 +16,7 @@ import { compressImage } from '../../utils/imageCompressor';
 import { uploadImageToGdrive } from '../../services/gdriveUpload';
 import { triggerOrderEmailNotifications } from '../../services/emailService';
 import { ProductItem, UserSession, ManualShipmentOrder, ManualShipmentItem, ManualCourierGroup } from '../../types';
-import { hasPermission, isNonStoreChocoAccount, isStoreAccountSession, isSuperadmin } from '../../services/permissions';
+import { canAccessPickingObstacles, hasPermission, isNonStoreChocoAccount, isStoreAccountSession, isSuperadmin } from '../../services/permissions';
 import { PhysicalScanInput } from '../PhysicalScanInput';
 import { AlterationRepairTab } from './AlterationRepairTab';
 import { AlterationRepairReceiptModal } from './AlterationRepairReceiptModal';
@@ -156,6 +156,10 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
   isTabActive = true,
 }) => {
   const userIsAdmin = isSuperadmin(session);
+  const canViewPickingObstacles = useMemo(
+    () => canAccessPickingObstacles(session, 'manual_shipment'),
+    [session]
+  );
   const canAction = true; // Selalu aktifkan pemilihan & multi-choice untuk semua pengguna
 
   const [isSyncingCatalog, setIsSyncingCatalog] = useState(false);
@@ -945,8 +949,12 @@ _WMS Warehouse System_`;
     };
   }, [activeStockSkuSig]);
 
-  // Refresh live picking progress ONLY when active order/batch SJ list actually changes
+  // Refresh live picking progress ONLY when active order/batch SJ list actually changes (khusus Admin/Warehouse)
   useEffect(() => {
+    if (!canViewPickingObstacles) {
+      lastFetchedPickingSigRef.current = '';
+      return;
+    }
     if (!activePickingSjSig) {
       lastFetchedPickingSigRef.current = '';
       return;
@@ -963,12 +971,13 @@ _WMS Warehouse System_`;
     return () => {
       isMounted = false;
     };
-  }, [activePickingSjSig]);
+  }, [activePickingSjSig, canViewPickingObstacles]);
 
   useEffect(() => {
+    if (!canViewPickingObstacles) return;
     let pickDebounceTimer: ReturnType<typeof setTimeout> | null = null;
     const refreshPickingOnly = () => {
-      if (ordersRef.current.length === 0) return;
+      if (!canViewPickingObstacles || ordersRef.current.length === 0) return;
       if (pickDebounceTimer) clearTimeout(pickDebounceTimer);
       pickDebounceTimer = setTimeout(() => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
@@ -984,7 +993,7 @@ _WMS Warehouse System_`;
       window.removeEventListener('picking_list_updated', refreshPickingOnly);
       window.removeEventListener('wms_picking_list_updated', refreshPickingOnly);
     };
-  }, []);
+  }, [canViewPickingObstacles]);
 
   // Form State - langsung terisi Order ID Manual Shipment unik anti-collision
   const [pengirim, setPengirim] = useState('');
@@ -1266,9 +1275,11 @@ _WMS Warehouse System_`;
         fetchManualLiveAvailability(reversed, productCatalogRef.current, { forceRefresh: true })
           .then((m) => setStockMap(m))
           .catch(() => {});
-        fetchManualPickingProgress(reversed)
-          .then((p) => setPickingProgress(p))
-          .catch(() => {});
+        if (canViewPickingObstacles) {
+          fetchManualPickingProgress(reversed)
+            .then((p) => setPickingProgress(p))
+            .catch(() => {});
+        }
       }
 
       // Pastikan nomor transaksi customer di form tidak bentrok dengan order yang baru di-load dari server
@@ -6063,7 +6074,7 @@ _WMS Warehouse System_`;
         />
 
         <div className="flex-1 min-w-0 bg-slate-50/50 dark:bg-slate-900/50">
-          {(() => {
+          {canViewPickingObstacles && (() => {
             const { activeShortAlerts, activeOverAlerts, activeWrongAlerts, resolvedCount } =
               partitionPickingObstaclesForBanner(
                 pickingProgress.shortPickAlerts,
@@ -6133,6 +6144,7 @@ _WMS Warehouse System_`;
             canAction={canAction}
             userIsAdmin={userIsAdmin}
             isStoreUser={isStoreUser}
+            canViewPickingObstacles={canViewPickingObstacles}
             selectedOrders={selectedOrders}
             isAllFilteredSelected={isAllFilteredSelected}
             isSomeFilteredSelected={isSomeFilteredSelected}
@@ -8298,7 +8310,7 @@ _WMS Warehouse System_`;
           />
         );
       })()}
-      {showObstaclesModal && (
+      {canViewPickingObstacles && showObstaclesModal && (
         <OnlinePickingObstaclesModal
           marketplaceLabel="Manual Shipment"
           shortPickAlerts={(pickingProgress.shortPickAlerts || []).map((a) => ({

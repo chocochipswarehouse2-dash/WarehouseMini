@@ -85,6 +85,7 @@ export interface RekapOrderViewsProps {
   canAction: boolean;
   userIsAdmin: boolean;
   isStoreUser: boolean;
+  canViewPickingObstacles?: boolean;
   selectedOrders: Set<string>;
   isAllFilteredSelected: boolean;
   isSomeFilteredSelected: boolean;
@@ -156,6 +157,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   canAction,
   userIsAdmin,
   isStoreUser,
+  canViewPickingObstacles = !isStoreUser && userIsAdmin,
   selectedOrders,
   isAllFilteredSelected,
   isSomeFilteredSelected,
@@ -369,7 +371,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   };
 
   const renderOrderPickingBadge = (order: ManualShipmentOrder) => {
-    if (order.status === 'batal') return null;
+    if (!canViewPickingObstacles || isStoreUser || order.status === 'batal') return null;
     const key = String(order.no_pesanan || order.id || '').trim();
     const prog = pickingProgress.orderStatusMap.get(key);
     if (!prog || prog.status === 'store_only' || prog.status === 'untracked') return null;
@@ -1226,28 +1228,30 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                       {/* 8. SKU (Per Item Row) */}
                       <td className="py-2 px-2 font-mono text-[11px] font-bold text-slate-800 dark:text-slate-200 border-r border-slate-200/80 dark:border-slate-800 break-all">
                         <div>{effectiveSku || '-'}</div>
-                        <div className="flex flex-wrap gap-1 mt-0.5 font-sans">
-                          {pickProg?.status === 'picked' && (
-                            <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700">
-                              ✓ Picked
-                            </span>
-                          )}
-                          {pickProg?.status === 'picking' && (
-                            <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-amber-50 text-amber-800 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700">
-                              Dipick ({pickProg.pickedQty}/{pickProg.requiredQty})
-                            </span>
-                          )}
-                          {pickProg?.status === 'waiting_blok_f' && (
-                            <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-300 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-700">
-                              Menunggu Blok F
-                            </span>
-                          )}
-                          {pickProg?.status === 'short' && (
-                            <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-rose-600 text-white">
-                              Kurang {pickProg.shortQty}
-                            </span>
-                          )}
-                        </div>
+                        {canViewPickingObstacles && !isStoreUser && (
+                          <div className="flex flex-wrap gap-1 mt-0.5 font-sans">
+                            {pickProg?.status === 'picked' && (
+                              <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700">
+                                ✓ Picked
+                              </span>
+                            )}
+                            {pickProg?.status === 'picking' && (
+                              <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-amber-50 text-amber-800 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700">
+                                Dipick ({pickProg.pickedQty}/{pickProg.requiredQty})
+                              </span>
+                            )}
+                            {pickProg?.status === 'waiting_blok_f' && (
+                              <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-300 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-700">
+                                Menunggu Blok F
+                              </span>
+                            )}
+                            {pickProg?.status === 'short' && (
+                              <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-rose-600 text-white">
+                                Kurang {pickProg.shortQty}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
 
                       {/* 9. Nama Produk (Per Item Row) */}
