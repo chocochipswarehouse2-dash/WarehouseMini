@@ -1,11 +1,12 @@
 {
-  "version": "v2.66.1",
-  "versionCode": 861,
+  "version": "v2.67.0",
+  "versionCode": 870,
   "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v861-1046",
-  "releaseTitle": "WMS v2.66.1 — Perbaikan Kamera HP Scan Foto Dokumen (Anti-Restart PWA)",
+  "buildHash": "wms-261206-v870-1756",
+  "releaseTitle": "WMS v2.67.0 — Filter Stok Gudang 0 & Wording Permintaan Tarik Store Lintas Marketplace",
   "releaseNotes": [
-    "Fitur baru Scan Foto Dokumen di Penerimaan Barang Store: foto langsung via Kamera HP / Kamera Beruntun / upload banyak foto dari Galeri, data form kertas & tulisan tangan otomatis terbaca, operator tinggal cocokkan lalu simpan massal (1 foto = 1 data Supabase + upload foto Google Drive)."
+    "Filter pesanan stok Gudang 0 dan perlu tarik stok Store di seluruh tab Marketplace aktif (Shopee, TikTok & Tokopedia, Website, WooCommerce, IG Live)",
+    "Generator wording siap salin per Store yang menggabungkan item lintas pesanan ke sesedikit mungkin Store dan selalu mencantumkan No. Pesanan tiap item"
   ],
   "minSupportedVersion": "v2.0.0"
 }

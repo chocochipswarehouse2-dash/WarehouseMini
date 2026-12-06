@@ -1,0 +1,572 @@
+import { ProductItem } from '../types';
+import { getFullStoreName, STORE_CODE_TO_FULL_NAME } from '../services/gasManualShipment';
+import { lookupProductBySku } from './productLookup';
+
+export type StorePullFilterMode =
+  | 'ALL'
+  | 'ZERO_WH_ANY'
+  | 'NEEDS_STORE_PULL'
+  | 'OUT_OF_STOCK_ALL';
+
+export interface StoreStockOption {
+  store: string;
+  storeFullName: string;
+  qty: number;
+}
+
+export interface StorePullOrderItemInput {
+  sku: string;
+  nama_produk: string;
+  size: string;
+  qty: number;
+  item_type?: string;
+}
+
+export interface StorePullOrderInput {
+  id: string;
+  orderNo: string;
+  dailySeqNo: number | null;
+  courierName: string;
+  recipientName: string;
+  items: StorePullOrderItemInput[];
+}
+
+export interface StorePullStockLike {
+  warehouseTotalQty?: number;
+  storeStocks?: Array<{ store: string; qty: number }>;
+}
+
+export interface StorePullLine {
+  key: string;
+  orderId: string;
+  orderNo: string;
+  dailySeqNo: number | null;
+  courierName: string;
+  recipientName: string;
+  sku: string;
+  namaProduk: string;
+  size: string;
+  qtyNeeded: number;
+  warehouseQty: number;
+  storeOptions: StoreStockOption[];
+  isOutOfStockAll: boolean;
+  selectedStore: string | null;
+}
+
+export interface StorePullGroup {
+  store: string;
+  storeFullName: string;
+  items: StorePullLine[];
+  totalPcs: number;
+  distinctOrders: number;
+}
+
+export interface OrderStorePullStatus {
+  hasZeroWh: boolean;
+  needsStorePull: boolean;
+  isOutOfStockAll: boolean;
+  zeroWhItemCount: number;
+  availableStoreCount: number;
+}
+
+export interface StorePullSummary {
+  totalAffectedOrders: number;
+  needsStorePullOrderCount: number;
+  outOfStockOrderCount: number;
+  groups: StorePullGroup[];
+  outOfStockLines: StorePullLine[];
+  unallocatedLines: StorePullLine[];
+}
+
+const NON_STORE_CHANNEL_KEYS = new Set([
+  'WAREHOUSE',
+  'MARKETPLACE',
+  'TOTAL',
+  'TOTAL_STOK',
+  'ONLINE',
+  'WH',
+  'QC',
+  'LOG',
+  'WEB',
+  'SHP',
+  'TPD',
+  'TTK',
+  'LZD',
+  'WOO',
+  'SHOPEE',
+  'TIKTOK',
+  'TOKOPEDIA',
+  'LAZADA',
+  'WEBSITE',
+  'WOOCOMMERCE',
+  'BLOK_F',
+  'SORTIR',
+  'PERBAIKAN',
+  'ANOMALI',
+]);
+
+export function resolveStoreFullName(storeCode: string): string {
+  const clean = String(storeCode || '').trim().toUpperCase();
+  if (!clean) return '-';
+  if (STORE_CODE_TO_FULL_NAME[clean]) return STORE_CODE_TO_FULL_NAME[clean];
+  const resolved = getFullStoreName(clean);
+  return resolved || clean;
+}
+
+/**
+ * Ambil seluruh saldo stok Store (> 0) untuk 1 SKU langsung dari Master Produk
+ * (0 byte egress tambahan, tanpa terpotong limit maxStoresShown = 3).
+ */
+export function getAllStoreStocksForSku(
+  sku: string,
+  productCatalog: ProductItem[],
+  storePriority: string[] = [],
+  fallbackStoreStocks: Array<{ store: string; qty: number }> = []
+): StoreStockOption[] {
+  const cleanSku = String(sku || '').trim().toUpperCase();
+  if (!cleanSku) return [];
+
+  const lookup = lookupProductBySku(cleanSku, productCatalog);
+  const masterAny = lookup.masterItem as any;
+  const bMap = masterAny?.b && typeof masterAny.b === 'object' ? masterAny.b : {};
+  const dpMap =
+    masterAny?.dealpos_channels && typeof masterAny.dealpos_channels === 'object'
+      ? masterAny.dealpos_channels
+      : {};
+  const dpCabang = dpMap?.cabang && typeof dpMap.cabang === 'object' ? dpMap.cabang : {};
+  const dpB = dpMap?.b && typeof dpMap.b === 'object' ? dpMap.b : {};
+
+  const options: StoreStockOption[] = [];
+  const seen = new Set<string>();
+
+  for (const prioCode of storePriority) {
+    const code = String(prioCode || '').trim().toUpperCase();
+    if (!code || seen.has(code) || NON_STORE_CHANNEL_KEYS.has(code)) continue;
+    const rawVal = bMap[code] ?? dpMap[code] ?? dpCabang[code] ?? dpB[code];
+    const qty = Number(rawVal) || 0;
+    if (qty > 0) {
+      seen.add(code);
+      options.push({
+        store: code,
+        storeFullName: resolveStoreFullName(code),
+        qty,
+      });
+    }
+  }
+
+  const mergedEntries = Object.entries({ ...dpB, ...dpCabang, ...bMap });
+  for (const [k, v] of mergedEntries) {
+    const code = String(k || '').trim().toUpperCase();
+    if (!code || seen.has(code) || NON_STORE_CHANNEL_KEYS.has(code)) continue;
+    const qty = Number(v) || 0;
+    if (qty > 0) {
+      seen.add(code);
+      options.push({
+        store: code,
+        storeFullName: resolveStoreFullName(code),
+        qty,
+      });
+    }
+  }
+
+  for (const fb of fallbackStoreStocks) {
+    const code = String(fb.store || '').trim().toUpperCase();
+    const qty = Number(fb.qty) || 0;
+    if (!code || seen.has(code) || NON_STORE_CHANNEL_KEYS.has(code) || qty <= 0) continue;
+    seen.add(code);
+    options.push({
+      store: code,
+      storeFullName: resolveStoreFullName(code),
+      qty,
+    });
+  }
+
+  return options;
+}
+
+export function adaptOnlineOrdersForStorePull(
+  orders: Array<{
+    id: string;
+    order_no: string;
+    daily_seq_no?: number | null;
+    courier_name?: string;
+    recipient_name?: string;
+    items: Array<{
+      sku: string;
+      nama_produk: string;
+      size: string;
+      qty: number;
+      item_type?: string;
+    }>;
+  }>
+): StorePullOrderInput[] {
+  return orders.map((o) => ({
+    id: o.id,
+    orderNo: o.order_no,
+    dailySeqNo: o.daily_seq_no ?? null,
+    courierName: o.courier_name || '-',
+    recipientName: o.recipient_name || '-',
+    items: (o.items || []).filter((it) => it.item_type !== 'packaging'),
+  }));
+}
+
+export function adaptIgLiveOrdersForStorePull(
+  orders: Array<{
+    id: string;
+    no_pesanan: string;
+    daily_seq_no?: number | null;
+    ekspedisi?: string;
+    layanan?: string;
+    nama_pembeli?: string;
+    username_ig?: string;
+    items: Array<{
+      sku: string;
+      nama_produk: string;
+      size: string;
+      qty: number;
+    }>;
+  }>
+): StorePullOrderInput[] {
+  return orders.map((o) => ({
+    id: o.id,
+    orderNo: o.no_pesanan,
+    dailySeqNo: o.daily_seq_no ?? null,
+    courierName: [o.ekspedisi, o.layanan].filter(Boolean).join(' ').trim() || '-',
+    recipientName: o.nama_pembeli || (o.username_ig ? `@${o.username_ig.replace(/^@/, '')}` : '-'),
+    items: o.items || [],
+  }));
+}
+
+/**
+ * Evaluasi apakah 1 pesanan memiliki item dengan stok Warehouse = 0 (atau belum termuat -> false)
+ * dan apakah tersedia stok di Store atau kosong total.
+ */
+export function getOrderStorePullStatus(
+  order: StorePullOrderInput,
+  stockMap: Map<string, StorePullStockLike>,
+  productCatalog: ProductItem[],
+  storePriority: string[] = []
+): OrderStorePullStatus {
+  let zeroWhItemCount = 0;
+  let needsStorePull = false;
+  let allZeroWhOutEverywhere = true;
+  const storeCodeSet = new Set<string>();
+
+  for (const it of order.items || []) {
+    if (it.item_type === 'packaging') continue;
+    const cleanSku = String(it.sku || '').trim().toUpperCase();
+    if (!cleanSku || !stockMap.has(cleanSku)) continue;
+
+    const avail = stockMap.get(cleanSku);
+    const whQty = Number(avail?.warehouseTotalQty ?? 0);
+    if (whQty > 0) continue;
+
+    zeroWhItemCount += 1;
+    const storeOpts = getAllStoreStocksForSku(
+      cleanSku,
+      productCatalog,
+      storePriority,
+      avail?.storeStocks || []
+    );
+    if (storeOpts.length > 0) {
+      needsStorePull = true;
+      allZeroWhOutEverywhere = false;
+      for (const opt of storeOpts) storeCodeSet.add(opt.store);
+    }
+  }
+
+  return {
+    hasZeroWh: zeroWhItemCount > 0,
+    needsStorePull,
+    isOutOfStockAll: zeroWhItemCount > 0 && !needsStorePull && allZeroWhOutEverywhere,
+    zeroWhItemCount,
+    availableStoreCount: storeCodeSet.size,
+  };
+}
+
+export function extractStorePullLines(
+  orders: StorePullOrderInput[],
+  stockMap: Map<string, StorePullStockLike>,
+  productCatalog: ProductItem[],
+  storePriority: string[] = []
+): StorePullLine[] {
+  const lines: StorePullLine[] = [];
+
+  for (const ord of orders) {
+    (ord.items || []).forEach((it, idx) => {
+      if (it.item_type === 'packaging') return;
+      const cleanSku = String(it.sku || '').trim().toUpperCase();
+      if (!cleanSku || !stockMap.has(cleanSku)) return;
+
+      const avail = stockMap.get(cleanSku);
+      const whQty = Number(avail?.warehouseTotalQty ?? 0);
+      if (whQty > 0) return;
+
+      const lookup = lookupProductBySku(
+        cleanSku,
+        productCatalog,
+        it.nama_produk,
+        it.size
+      );
+      const storeOptions = getAllStoreStocksForSku(
+        cleanSku,
+        productCatalog,
+        storePriority,
+        avail?.storeStocks || []
+      );
+      const qtyNeeded = Math.max(1, Number(it.qty) || 1);
+
+      lines.push({
+        key: `${ord.id}::${cleanSku}::${idx}`,
+        orderId: ord.id,
+        orderNo: ord.orderNo,
+        dailySeqNo: ord.dailySeqNo ?? null,
+        courierName: ord.courierName || '-',
+        recipientName: ord.recipientName || '-',
+        sku: cleanSku,
+        namaProduk: lookup.nama_produk || it.nama_produk || cleanSku,
+        size: lookup.size || it.size || '-',
+        qtyNeeded,
+        warehouseQty: whQty,
+        storeOptions,
+        isOutOfStockAll: storeOptions.length === 0,
+        selectedStore: null,
+      });
+    });
+  }
+
+  return lines;
+}
+
+/**
+ * Algoritma greedy set-cover untuk mengelompokkan item stok WH 0 ke sesedikit mungkin
+ * Store yang sama, sambil melacak kuota stok virtual Store per SKU & menghormati override manual.
+ */
+export function autoAssignOptimalStores(
+  rawLines: StorePullLine[],
+  storePriority: string[] = [],
+  manualOverrides: Record<string, string> = {}
+): StorePullSummary {
+  const priorityRank = new Map<string, number>();
+  storePriority.forEach((s, idx) => {
+    const clean = String(s || '').trim().toUpperCase();
+    if (clean && !priorityRank.has(clean)) priorityRank.set(clean, idx);
+  });
+
+  // Virtual remaining qty: store -> (sku -> qty)
+  const virtualStock = new Map<string, Map<string, number>>();
+  const candidateStoresSet = new Set<string>();
+  for (const line of rawLines) {
+    for (const opt of line.storeOptions) {
+      candidateStoresSet.add(opt.store);
+      if (!virtualStock.has(opt.store)) virtualStock.set(opt.store, new Map());
+      const skuMap = virtualStock.get(opt.store)!;
+      if (!skuMap.has(line.sku)) {
+        skuMap.set(line.sku, opt.qty);
+      }
+    }
+  }
+
+  const assignedLines: StorePullLine[] = rawLines.map((l) => ({ ...l, selectedStore: null }));
+  const unassignedIndices = new Set<number>();
+
+  // 1. Apply explicit manual overrides first
+  assignedLines.forEach((line, idx) => {
+    if (line.isOutOfStockAll) return;
+    const overrideStore = manualOverrides[line.key]
+      ? String(manualOverrides[line.key]).trim().toUpperCase()
+      : '';
+    if (overrideStore && line.storeOptions.some((o) => o.store === overrideStore)) {
+      line.selectedStore = overrideStore;
+      const skuMap = virtualStock.get(overrideStore);
+      if (skuMap) {
+        const rem = skuMap.get(line.sku) || 0;
+        skuMap.set(line.sku, Math.max(0, rem - line.qtyNeeded));
+      }
+    } else {
+      unassignedIndices.add(idx);
+    }
+  });
+
+  // 2. Greedy Set Cover for remaining unassigned lines with store stock
+  const candidateStores = Array.from(candidateStoresSet);
+  while (unassignedIndices.size > 0) {
+    let bestStore: string | null = null;
+    let bestCoveredIndices: number[] = [];
+    let bestTotalQty = -1;
+    let bestPrio = Number.MAX_SAFE_INTEGER;
+
+    for (const store of candidateStores) {
+      const storeSkuMap = virtualStock.get(store);
+      if (!storeSkuMap) continue;
+
+      const tempSkuRem = new Map(storeSkuMap);
+      const covered: number[] = [];
+      let totalQtyScore = 0;
+
+      for (const idx of unassignedIndices) {
+        const line = assignedLines[idx];
+        const rem = tempSkuRem.get(line.sku) || 0;
+        if (rem >= line.qtyNeeded) {
+          tempSkuRem.set(line.sku, rem - line.qtyNeeded);
+          covered.push(idx);
+          totalQtyScore += rem;
+        }
+      }
+
+      if (covered.length === 0) continue;
+
+      const prio = priorityRank.has(store) ? priorityRank.get(store)! : 9999;
+      const isBetter =
+        covered.length > bestCoveredIndices.length ||
+        (covered.length === bestCoveredIndices.length && prio < bestPrio) ||
+        (covered.length === bestCoveredIndices.length &&
+          prio === bestPrio &&
+          totalQtyScore > bestTotalQty) ||
+        (covered.length === bestCoveredIndices.length &&
+          prio === bestPrio &&
+          totalQtyScore === bestTotalQty &&
+          bestStore !== null &&
+          store.localeCompare(bestStore) < 0);
+
+      if (isBetter) {
+        bestStore = store;
+        bestCoveredIndices = covered;
+        bestTotalQty = totalQtyScore;
+        bestPrio = prio;
+      }
+    }
+
+    if (!bestStore || bestCoveredIndices.length === 0) break;
+
+    const storeSkuMap = virtualStock.get(bestStore)!;
+    for (const idx of bestCoveredIndices) {
+      const line = assignedLines[idx];
+      line.selectedStore = bestStore;
+      const rem = storeSkuMap.get(line.sku) || 0;
+      storeSkuMap.set(line.sku, Math.max(0, rem - line.qtyNeeded));
+      unassignedIndices.delete(idx);
+    }
+  }
+
+  // 3. Fallback: assign any leftover line whose qtyNeeded > single-store remaining stock to store with highest remaining > 0
+  for (const idx of Array.from(unassignedIndices)) {
+    const line = assignedLines[idx];
+    let fallbackStore: string | null = null;
+    let fallbackRem = 0;
+    for (const opt of line.storeOptions) {
+      const rem = virtualStock.get(opt.store)?.get(line.sku) || 0;
+      if (rem > fallbackRem) {
+        fallbackRem = rem;
+        fallbackStore = opt.store;
+      }
+    }
+    if (fallbackStore && fallbackRem > 0) {
+      line.selectedStore = fallbackStore;
+      const storeSkuMap = virtualStock.get(fallbackStore);
+      if (storeSkuMap) {
+        storeSkuMap.set(line.sku, Math.max(0, fallbackRem - line.qtyNeeded));
+      }
+      unassignedIndices.delete(idx);
+    }
+  }
+
+  const groupMap = new Map<string, StorePullLine[]>();
+  const outOfStockLines: StorePullLine[] = [];
+  const unallocatedLines: StorePullLine[] = [];
+
+  for (const line of assignedLines) {
+    if (line.isOutOfStockAll) {
+      outOfStockLines.push(line);
+      continue;
+    }
+    if (!line.selectedStore) {
+      unallocatedLines.push(line);
+      continue;
+    }
+    if (!groupMap.has(line.selectedStore)) groupMap.set(line.selectedStore, []);
+    groupMap.get(line.selectedStore)!.push(line);
+  }
+
+  const groups: StorePullGroup[] = Array.from(groupMap.entries())
+    .map(([store, items]) => {
+      const distinctOrderSet = new Set(items.map((i) => i.orderNo));
+      const totalPcs = items.reduce((s, i) => s + i.qtyNeeded, 0);
+      return {
+        store,
+        storeFullName: resolveStoreFullName(store),
+        items,
+        totalPcs,
+        distinctOrders: distinctOrderSet.size,
+      };
+    })
+    .sort((a, b) => {
+      if (b.items.length !== a.items.length) return b.items.length - a.items.length;
+      if (b.totalPcs !== a.totalPcs) return b.totalPcs - a.totalPcs;
+      return a.store.localeCompare(b.store);
+    });
+
+  const allAffectedOrderIds = new Set(assignedLines.map((l) => l.orderId));
+  const needsPullOrderIds = new Set(
+    assignedLines.filter((l) => !l.isOutOfStockAll).map((l) => l.orderId)
+  );
+  const outOrderIds = new Set(
+    assignedLines
+      .filter((l) => l.isOutOfStockAll && !needsPullOrderIds.has(l.orderId))
+      .map((l) => l.orderId)
+  );
+
+  return {
+    totalAffectedOrders: allAffectedOrderIds.size,
+    needsStorePullOrderCount: needsPullOrderIds.size,
+    outOfStockOrderCount: outOrderIds.size,
+    groups,
+    outOfStockLines,
+    unallocatedLines,
+  };
+}
+
+function formatSizeTag(size?: string): string {
+  const clean = String(size || '').trim();
+  if (!clean || clean === '-' || clean.toLowerCase() === 'default') return '';
+  if (/^size\s+/i.test(clean)) return ` (${clean})`;
+  return ` (Size ${clean})`;
+}
+
+/**
+ * Bangun teks permintaan ambil barang siap-kopas untuk 1 Store tertentu.
+ * Setiap item wajib mencantumkan No. Pesanan terkait meskipun digabung dalam 1 pesan Store yang sama.
+ */
+export function generateStorePullWording(
+  group: StorePullGroup,
+  channelLabel: string
+): string {
+  const headerChannel = channelLabel ? `pesanan ${channelLabel}` : 'pesanan online';
+  const lines: string[] = [
+    `Halo tim ${group.storeFullName} (${group.store}), mohon bantuannya siapkan & kirim stok untuk ${headerChannel} (${group.totalPcs} pcs · ${group.distinctOrders} pesanan):`,
+    '',
+  ];
+
+  group.items.forEach((item, idx) => {
+    const seqSuffix = item.dailySeqNo ? ` (#${item.dailySeqNo})` : '';
+    const sizeText = formatSizeTag(item.size);
+    lines.push(`${idx + 1}. No. Pesanan: ${item.orderNo}${seqSuffix}`);
+    lines.push(
+      `   • ${item.namaProduk}${sizeText} — SKU: ${item.sku} × ${item.qtyNeeded} pcs`
+    );
+    if (idx < group.items.length - 1) lines.push('');
+  });
+
+  lines.push('');
+  lines.push('Terima kasih.');
+  return lines.join('\n');
+}
+
+export function generateAllStoresPullWording(
+  groups: StorePullGroup[],
+  channelLabel: string
+): string {
+  return groups
+    .map((g) => generateStorePullWording(g, channelLabel))
+    .join('\n\n━━━━━━━━━━━━━━━━━━━━\n\n');
+}

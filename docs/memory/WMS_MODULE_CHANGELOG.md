@@ -4,6 +4,19 @@
 
 ---
 
+## v2.67.0 — 6 Desember 2026
+**Modul**: Filter Stok Gudang 0 & Generator Wording Permintaan Tarik Store Lintas Marketplace (`storePullRequestUtils.ts`, `OnlineStorePullModal.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`, `WMS_FEATURE_REGISTRY.md`)
+- **Fitur Baru — Filter Pesanan Stok Gudang 0 & Perlu Tarik dari Store (0 Byte Egress Tambahan)**:
+  - Menambahkan helper `src/utils/storePullRequestUtils.ts` (`getAllStoreStocksForSku`, `getOrderStorePullStatus`, `extractStorePullLines`, `autoAssignOptimalStores`, `generateStorePullWording`, `generateAllStoresPullWording`, `adaptOnlineOrdersForStorePull`, `adaptIgLiveOrdersForStorePull`) yang bekerja murni dari state `stockMap` & `productCatalog` Master Produk tanpa query Supabase tambahan.
+  - Pembacaan stok Store membaca **seluruh** saldo outlet pada Master Produk (melampaui batas tampilan `maxStoresShown = 3` di ringkasan bar) sehingga pengelompokan bisa menemukan 1 Store yang sanggup memenuhi seluruh kebutuhan lintas pesanan sekaligus.
+  - Menyediakan toggle cepat **`Tarik Store (N)`**, tombol **`Wording Store`**, serta opsi filter **`Stok WH & Store`** (`Semua Stok`, `WH 0 · Ada di Store`, `Semua WH 0`, `Kosong Total WH & Store`) pada seluruh kanal Marketplace aktif: **Shopee**, **TikTok & Tokopedia**, **Website**, **WooCommerce**, dan **IG Live** — **dikecualikan** dari `ManualShipmentTab` & `AlterationRepairTab` yang memakai fitur `Sold`.
+- **Generator Wording Permintaan Barang ke Store (`OnlineStorePullModal.tsx`)**:
+  - Memakai algoritma *greedy set-cover* dengan pelacakan kuota stok virtual per Store/SKU untuk menggabungkan item stok WH 0 ke sesedikit mungkin Store tujuan, dilengkapi dropdown pilih manual Store per item, checkbox pilih/kecualikan item, toggle `Terpilih` vs `Semua di Tab`, salin 1-klik per Store maupun semua Store sekaligus, serta blok merah terpisah untuk item **Kosong Total (Gudang & Semua Store = 0)**.
+  - Setiap item di dalam wording Store mencantumkan eksplisit **No. Pesanan** (`No. Pesanan: ...` + `#Urut`), Nama Produk, Size, SKU, dan Qty — meskipun digabung dari beberapa No. Pesanan berbeda ke 1 pesan Store yang sama.
+- **Role Guard**: Seluruh tombol, filter, & modal dijaga ketat oleh `canAccessPickingObstacles(session, 'marketplace')` dan otomatis nonaktif di tab arsip (`Selesai`, `Batal`, `Pengembalian`).
+
+---
+
 ## v2.66.1 — 6 Desember 2026
 **Modul**: Perbaikan Kamera HP Scan Foto Dokumen Penerimaan Barang (`src/components/PenerimaanBarang/DocumentPhotoBatchScanTab.tsx`, `src/components/PenerimaanBarang/MutasiStoreTab.tsx`)
 - **Perbaikan Halaman Restart Setelah Ambil Foto dari Kamera HP (Android/iOS PWA)**:

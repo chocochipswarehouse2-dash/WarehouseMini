@@ -29,6 +29,7 @@ import {
   ScanBarcode,
   Pencil,
   Trash2,
+  Store,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { UserSession, ProductItem } from '../../../types';
@@ -100,6 +101,13 @@ import { OnlineReprintBatchModal } from './OnlineReprintBatchModal';
 import { OnlineLabelA6PrintArea } from './OnlineLabelA6PrintArea';
 import { OnlineDeleteOrderConfirmModal } from './OnlineDeleteOrderConfirmModal';
 import { OnlinePickingObstaclesModal } from './OnlinePickingObstaclesModal';
+import { OnlineStorePullModal } from './OnlineStorePullModal';
+import {
+  adaptOnlineOrdersForStorePull,
+  getOrderStorePullStatus,
+  OrderStorePullStatus,
+  StorePullFilterMode,
+} from '../../../utils/storePullRequestUtils';
 import {
   isBlokFSjCode,
   isKosongOrEmptyLocation,
@@ -484,6 +492,8 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     wrongSkuAlerts: [],
   });
   const [showObstaclesModal, setShowObstaclesModal] = useState(false);
+  const [storePullFilter, setStorePullFilter] = useState<StorePullFilterMode>('ALL');
+  const [showStorePullModal, setShowStorePullModal] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const [viewMode, setViewMode] = useState<ViewMode>(() =>
@@ -921,7 +931,23 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     return { map, recommendedDate, startNo };
   }, [orders, setup]);
 
-  const filteredOrders = useMemo(() => {
+  const orderStorePullStatusMap = useMemo(() => {
+    const map = new Map<string, OrderStorePullStatus>();
+    if (!canViewPickingObstacles || stockMap.size === 0) return map;
+    for (const o of orders) {
+      if (o.wms_status === 'handed_over' || o.wms_status === 'cancelled' || o.wms_status === 'returned') {
+        continue;
+      }
+      const adapted = adaptOnlineOrdersForStorePull([o])[0];
+      map.set(
+        o.id,
+        getOrderStorePullStatus(adapted, stockMap, productCatalog, setup.storePriority)
+      );
+    }
+    return map;
+  }, [canViewPickingObstacles, orders, stockMap, productCatalog, setup.storePriority]);
+
+  const filteredOrdersBeforeStorePull = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
 
     const list = orders.filter((o) => {
@@ -1018,6 +1044,49 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     nowMs,
   ]);
 
+  const tabStorePullCounts = useMemo(() => {
+    let needsStorePull = 0;
+    let zeroWhAny = 0;
+    let outOfStockAll = 0;
+    if (!canViewPickingObstacles || activeTab === 'selesai' || activeTab === 'batal' || activeTab === 'pengembalian') {
+      return { needsStorePull, zeroWhAny, outOfStockAll };
+    }
+    for (const o of filteredOrdersBeforeStorePull) {
+      const st = orderStorePullStatusMap.get(o.id);
+      if (!st) continue;
+      if (st.hasZeroWh) zeroWhAny++;
+      if (st.needsStorePull) needsStorePull++;
+      if (st.isOutOfStockAll) outOfStockAll++;
+    }
+    return { needsStorePull, zeroWhAny, outOfStockAll };
+  }, [canViewPickingObstacles, activeTab, filteredOrdersBeforeStorePull, orderStorePullStatusMap]);
+
+  const filteredOrders = useMemo(() => {
+    if (
+      !canViewPickingObstacles ||
+      storePullFilter === 'ALL' ||
+      activeTab === 'selesai' ||
+      activeTab === 'batal' ||
+      activeTab === 'pengembalian'
+    ) {
+      return filteredOrdersBeforeStorePull;
+    }
+    return filteredOrdersBeforeStorePull.filter((o) => {
+      const st = orderStorePullStatusMap.get(o.id);
+      if (!st) return false;
+      if (storePullFilter === 'NEEDS_STORE_PULL') return st.needsStorePull;
+      if (storePullFilter === 'ZERO_WH_ANY') return st.hasZeroWh;
+      if (storePullFilter === 'OUT_OF_STOCK_ALL') return st.isOutOfStockAll;
+      return true;
+    });
+  }, [
+    canViewPickingObstacles,
+    storePullFilter,
+    activeTab,
+    filteredOrdersBeforeStorePull,
+    orderStorePullStatusMap,
+  ]);
+
   const displayedOrders =
     isArchiveTab && storageMode === 'table'
       ? archiveRows
@@ -1037,7 +1106,8 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     (batchFilter !== 'ALL' ? 1 : 0) +
     (archiveDateFrom ? 1 : 0) +
     (archiveDateTo ? 1 : 0) +
-    (onlyUnmappedSku ? 1 : 0);
+    (onlyUnmappedSku ? 1 : 0) +
+    (canViewPickingObstacles && !isArchiveTab && storePullFilter !== 'ALL' ? 1 : 0);
 
   const applyAddressEnrichmentFile = async (files: FileList | File[]) => {
     const fileArr = Array.from(files || []);
@@ -2472,6 +2542,44 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
             )}
           </button>
 
+            {canViewPickingObstacles && !isArchiveTab && (tabStorePullCounts.zeroWhAny > 0 || storePullFilter !== 'ALL') && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setStorePullFilter((prev) =>
+                      prev === 'NEEDS_STORE_PULL' || prev === 'ZERO_WH_ANY'
+                        ? 'ALL'
+                        : tabStorePullCounts.needsStorePull > 0
+                        ? 'NEEDS_STORE_PULL'
+                        : 'ZERO_WH_ANY'
+                    )
+                  }
+                  className={`py-1.5 px-3 rounded-lg text-xs font-semibold border flex items-center gap-1.5 shrink-0 ${
+                    storePullFilter !== 'ALL'
+                      ? 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700'
+                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                  title="Tampilkan pesanan yang stok Gudang-nya 0 dan perlu ambil barang dari Store"
+                >
+                  <Store className="w-3.5 h-3.5" />
+                  <span>Tarik Store</span>
+                  <span className="px-1.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200 text-[10px] tabular-nums">
+                    {tabStorePullCounts.needsStorePull || tabStorePullCounts.zeroWhAny}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowStorePullModal(true)}
+                  className="py-1.5 px-3 rounded-lg text-xs font-semibold border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5 shrink-0"
+                  title="Buat wording permintaan ambil stok ke Store per No. Pesanan"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Wording Store</span>
+                </button>
+              </>
+            )}
+
           {(activeFilterCount > 0 || searchTerm) && (
             <button
               type="button"
@@ -2486,6 +2594,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                 setArchiveDateTo('');
                 setArchivePage(1);
                 setOnlyUnmappedSku(false);
+                setStorePullFilter('ALL');
               }}
               className="py-1.5 px-2.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 flex items-center gap-1 shrink-0"
             >
@@ -2639,6 +2748,28 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                 Hanya SKU Belum Terdaftar
               </span>
             </label>
+
+            {canViewPickingObstacles && !isArchiveTab && (
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Stok WH &amp; Store:</span>
+                <select
+                  value={storePullFilter}
+                  onChange={(e) => setStorePullFilter(e.target.value as StorePullFilterMode)}
+                  className="py-1 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                >
+                  <option value="ALL">Semua Stok</option>
+                  <option value="NEEDS_STORE_PULL">
+                    WH 0 · Ada di Store ({tabStorePullCounts.needsStorePull})
+                  </option>
+                  <option value="ZERO_WH_ANY">
+                    Semua WH 0 ({tabStorePullCounts.zeroWhAny})
+                  </option>
+                  <option value="OUT_OF_STOCK_ALL">
+                    Kosong Total WH &amp; Store ({tabStorePullCounts.outOfStockAll})
+                  </option>
+                </select>
+              </div>
+            )}
           </div>
         )}
 
@@ -3746,6 +3877,20 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       )}
 
       {/* Modal Hambatan Picking & Kroscek Stok */}
+      {canViewPickingObstacles && showStorePullModal && (
+        <OnlineStorePullModal
+          isOpen={showStorePullModal}
+          onClose={() => setShowStorePullModal(false)}
+          channelLabel={meta.label}
+          orders={adaptOnlineOrdersForStorePull(filteredOrders)}
+          selectedOrderIds={selectedIds}
+          stockMap={stockMap}
+          productCatalog={productCatalog}
+          storePriority={setup.storePriority}
+          onShowToast={onShowToast}
+        />
+      )}
+
       {canViewPickingObstacles && showObstaclesModal && (
         <OnlinePickingObstaclesModal
           marketplaceLabel={meta.label}

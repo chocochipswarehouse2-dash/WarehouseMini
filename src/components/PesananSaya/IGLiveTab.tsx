@@ -29,6 +29,7 @@ import {
   Eye,
   RotateCcw,
   Upload,
+  Store,
 } from 'lucide-react';
 import { UserSession, ProductItem, PickingListItem } from '../../types';
 import {
@@ -68,7 +69,14 @@ import {
 import { DEFAULT_ONLINE_FULFILMENT_SETUP } from '../../services/onlineFulfilmentService';
 import { recordChannelStockSyncTimestamp } from '../../services/pickingZoneAndAuditService';
 import { getFormalStoreBrandName } from '../../services/emailService';
-import { isSuperadmin } from '../../services/permissions';
+import { canAccessPickingObstacles, isSuperadmin } from '../../services/permissions';
+import { OnlineStorePullModal } from './OnlineFulfilment/OnlineStorePullModal';
+import {
+  adaptIgLiveOrdersForStorePull,
+  getOrderStorePullStatus,
+  OrderStorePullStatus,
+  StorePullFilterMode,
+} from '../../utils/storePullRequestUtils';
 import { BulkUpdateResiIgLiveModal } from './BulkUpdateResiIgLiveModal';
 import { ImportPesananIgLiveModal } from './ImportPesananIgLiveModal';
 import { IGLiveOrderViews, getIgLiveStatusMeta, isIgLiveFinishedOrCancelled } from './IGLiveOrderViews';
@@ -124,6 +132,10 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
   const sheetName = DEFAULT_IG_LIVE_SHEET_NAME;
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const userIsAdmin = isSuperadmin(session);
+  const canViewStorePull = useMemo(
+    () => canAccessPickingObstacles(session, 'marketplace'),
+    [session]
+  );
   const actorName = session?.name || session?.username || 'Admin IG Live';
 
   // View Mode & Stage Tab (5-Tab Marketplace/Manual Standard)
@@ -185,6 +197,8 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
   const [isCancelModalOpen, setIsCancelModalOpen] = useState<boolean>(false);
   const [orderToCancel, setOrderToCancel] = useState<IGLiveOrder | null>(null);
   const [cancelReason, setCancelReason] = useState<string>('');
+  const [storePullFilter, setStorePullFilter] = useState<StorePullFilterMode>('ALL');
+  const [showStorePullModal, setShowStorePullModal] = useState<boolean>(false);
 
   // Print State (Label A6, Checklist A4, Picking SJ A4 ber-QR #OUT)
   const [printPayload, setPrintPayload] = useState<PrintPayload | null>(null);
@@ -496,6 +510,8 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     return Array.from(set).sort().reverse();
   }, [orders]);
 
+  const isIgLiveArchiveTab = stageTab === 'selesai' || stageTab === 'batal';
+
   const activeAdvancedFilterCount = useMemo(() => {
     let n = 0;
     if (statusFilter !== 'ALL') n++;
@@ -505,8 +521,20 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     if (filterBatchId !== 'ALL') n++;
     if (filterPrintStatus !== 'all') n++;
     if (sortBy !== 'seq_asc') n++;
+    if (canViewStorePull && !isIgLiveArchiveTab && storePullFilter !== 'ALL') n++;
     return n;
-  }, [statusFilter, ekspedisiFilter, filterResi, filterSeqDate, filterBatchId, filterPrintStatus, sortBy]);
+  }, [
+    statusFilter,
+    ekspedisiFilter,
+    filterResi,
+    filterSeqDate,
+    filterBatchId,
+    filterPrintStatus,
+    sortBy,
+    canViewStorePull,
+    isIgLiveArchiveTab,
+    storePullFilter,
+  ]);
 
   const resetAllFilters = () => {
     setSearchQuery('');
@@ -518,10 +546,30 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     setFilterBatchId('ALL');
     setFilterPrintStatus('all');
     setSortBy('seq_asc');
+    setStorePullFilter('ALL');
   };
 
-  // Filtered & Sorted Orders
-  const filteredOrders = useMemo(() => {
+  const orderStorePullStatusMap = useMemo(() => {
+    const map = new Map<string, OrderStorePullStatus>();
+    if (!canViewStorePull || stockMap.size === 0) return map;
+    for (const o of orders) {
+      if (isIgLiveFinishedOrCancelled(o)) continue;
+      const adapted = adaptIgLiveOrdersForStorePull([o])[0];
+      map.set(
+        o.id,
+        getOrderStorePullStatus(
+          adapted,
+          stockMap,
+          productCatalog,
+          DEFAULT_ONLINE_FULFILMENT_SETUP.storePriority
+        )
+      );
+    }
+    return map;
+  }, [canViewStorePull, orders, stockMap, productCatalog]);
+
+  // Filtered & Sorted Orders (sebelum filter Tarik Store)
+  const filteredOrdersBeforeStorePull = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = stageOrders.filter((o) => {
       if (filterCourierGroup !== 'ALL' && classifyIgLiveCourierGroup(o) !== filterCourierGroup) {
@@ -604,6 +652,43 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     searchQuery,
     sortBy,
     seqEstimateMap,
+  ]);
+
+  const tabStorePullCounts = useMemo(() => {
+    let needsStorePull = 0;
+    let zeroWhAny = 0;
+    let outOfStockAll = 0;
+    if (!canViewStorePull || isIgLiveArchiveTab) {
+      return { needsStorePull, zeroWhAny, outOfStockAll };
+    }
+    for (const o of filteredOrdersBeforeStorePull) {
+      const st = orderStorePullStatusMap.get(o.id);
+      if (!st) continue;
+      if (st.hasZeroWh) zeroWhAny++;
+      if (st.needsStorePull) needsStorePull++;
+      if (st.isOutOfStockAll) outOfStockAll++;
+    }
+    return { needsStorePull, zeroWhAny, outOfStockAll };
+  }, [canViewStorePull, isIgLiveArchiveTab, filteredOrdersBeforeStorePull, orderStorePullStatusMap]);
+
+  const filteredOrders = useMemo(() => {
+    if (!canViewStorePull || isIgLiveArchiveTab || storePullFilter === 'ALL') {
+      return filteredOrdersBeforeStorePull;
+    }
+    return filteredOrdersBeforeStorePull.filter((o) => {
+      const st = orderStorePullStatusMap.get(o.id);
+      if (!st) return false;
+      if (storePullFilter === 'NEEDS_STORE_PULL') return st.needsStorePull;
+      if (storePullFilter === 'ZERO_WH_ANY') return st.hasZeroWh;
+      if (storePullFilter === 'OUT_OF_STOCK_ALL') return st.isOutOfStockAll;
+      return true;
+    });
+  }, [
+    canViewStorePull,
+    isIgLiveArchiveTab,
+    storePullFilter,
+    filteredOrdersBeforeStorePull,
+    orderStorePullStatusMap,
   ]);
 
   // Selection Helpers
@@ -1373,6 +1458,30 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
           <option value="qty_desc">Qty Terbanyak</option>
         </select>
       </div>
+
+      {canViewStorePull && !isIgLiveArchiveTab && (
+        <div>
+          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+            Stok WH &amp; Store
+          </label>
+          <select
+            value={storePullFilter}
+            onChange={(e) => setStorePullFilter(e.target.value as StorePullFilterMode)}
+            className="w-full h-9 px-2.5 text-xs font-semibold rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+          >
+            <option value="ALL">Semua Stok</option>
+            <option value="NEEDS_STORE_PULL">
+              WH 0 · Ada di Store ({tabStorePullCounts.needsStorePull})
+            </option>
+            <option value="ZERO_WH_ANY">
+              Semua WH 0 ({tabStorePullCounts.zeroWhAny})
+            </option>
+            <option value="OUT_OF_STOCK_ALL">
+              Kosong Total ({tabStorePullCounts.outOfStockAll})
+            </option>
+          </select>
+        </div>
+      )}
     </div>
   );
 
@@ -1672,6 +1781,45 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                   );
                 })}
 
+                {/* Tarik Store & Wording Generator (Role Guarded: Admin/WH/CS) */}
+                {canViewStorePull && !isIgLiveArchiveTab && (tabStorePullCounts.zeroWhAny > 0 || storePullFilter !== 'ALL') && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStorePullFilter((prev) =>
+                          prev === 'NEEDS_STORE_PULL' || prev === 'ZERO_WH_ANY'
+                            ? 'ALL'
+                            : tabStorePullCounts.needsStorePull > 0
+                            ? 'NEEDS_STORE_PULL'
+                            : 'ZERO_WH_ANY'
+                        )
+                      }
+                      className={`shrink-0 h-8 px-2.5 rounded-lg text-[11px] font-bold border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                        storePullFilter !== 'ALL'
+                          ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700'
+                          : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                      }`}
+                      title="Tampilkan pesanan yang stok Gudang-nya 0 dan perlu ambil barang dari Store"
+                    >
+                      <Store className="w-3.5 h-3.5" />
+                      <span>Tarik Store</span>
+                      <span className="px-1.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200 text-[10px] font-mono tabular-nums">
+                        {tabStorePullCounts.needsStorePull || tabStorePullCounts.zeroWhAny}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowStorePullModal(true)}
+                      className="shrink-0 h-8 px-2.5 rounded-lg text-[11px] font-bold border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 inline-flex items-center gap-1.5 cursor-pointer"
+                      title="Buat wording permintaan ambil stok ke Store per No. Pesanan"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Wording Store</span>
+                    </button>
+                  </>
+                )}
+
                 {/* Desktop Filter Toggle */}
                 <button
                   type="button"
@@ -1912,6 +2060,21 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* Modal Permintaan Stok Store Siap Kopas */}
+        {canViewStorePull && showStorePullModal && (
+          <OnlineStorePullModal
+            isOpen={showStorePullModal}
+            onClose={() => setShowStorePullModal(false)}
+            channelLabel="IG Live"
+            orders={adaptIgLiveOrdersForStorePull(filteredOrders)}
+            selectedOrderIds={selectedOrderIds}
+            stockMap={stockMap}
+            productCatalog={productCatalog}
+            storePriority={DEFAULT_ONLINE_FULFILMENT_SETUP.storePriority}
+            onShowToast={onShowToast}
+          />
         )}
 
         {/* Modal Proses Batch, Kunci #Urut & Kirim Tugas Picking */}
