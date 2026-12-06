@@ -3774,48 +3774,105 @@ export const WMS_STORE_CODE_MAP: Record<string, string> = {
   LVL: 'La Vela Tangerang',
   LVT: 'La Vela Tangerang',
   LWS: 'Living World Tangerang',
+  LWT: 'Living World Tangerang',
+  BLWS: 'Bazaar Living World Tangerang',
   MKG: 'Mall Kelapa Gading',
   NSJ: 'Neo Soho Jakarta',
   PHB: 'Paskal Hyper Square Bandung',
   PIM: 'Pondok Indah Mall',
   PMS: 'Pakuwon Mall Surabaya',
+  BPMS: 'Bazaar Pakuwon Mall Surabaya',
   SPM: 'Sun Plaza Medan',
   TP: 'Tunjungan Plaza Surabaya',
   KYTE: 'Kyte',
+  SMS: 'Bazaar Summarecon Mall Serpong',
+  EPM: 'Bazaar Emporium Pluit Mall',
+  BEMP: 'Bazaar Emporium Pluit Mall',
+};
+
+const CANONICAL_STORE_CODE_BY_ALIAS: Record<string, string> = {
+  LWT: 'LWS',
+  LVT: 'LVL',
+  BLWS: 'B-LWS',
+  BPMS: 'B-PMS',
+  BEMP: 'EPM',
 };
 
 export function resolveStoreDetails(storeNameOrCode?: string, username?: string): { store_code: string; store_name: string } {
   const target = (storeNameOrCode || username || '').trim();
   if (!target) return { store_code: '', store_name: '' };
   const upper = target.toUpperCase().replace(/\s+/g, '').replace(/[-_]/g, '');
+  const lower = target.toLowerCase().replace(/[\s\-_]/g, '');
+  const isBazaarTarget =
+    lower.includes('bazaar') ||
+    lower.includes('bazar') ||
+    /^b[-_][a-z]{2,5}$/i.test(target) ||
+    upper === 'BLWS' ||
+    upper === 'CHOCOBLWS' ||
+    upper === 'BPMS' ||
+    upper === 'CHOCOBPMS' ||
+    upper === 'BEMP' ||
+    upper === 'EPM' ||
+    upper === 'CHOCOEPM' ||
+    upper === 'SMS' ||
+    upper === 'CHOCOSMS';
 
   // 1. Direct code match
   if (WMS_STORE_CODE_MAP[upper]) {
-    return { store_code: upper, store_name: WMS_STORE_CODE_MAP[upper] };
+    return {
+      store_code: CANONICAL_STORE_CODE_BY_ALIAS[upper] || upper,
+      store_name: WMS_STORE_CODE_MAP[upper],
+    };
   }
   if (upper.startsWith('CHOCO')) {
     const code = upper.substring(5);
     if (WMS_STORE_CODE_MAP[code]) {
-      return { store_code: code, store_name: WMS_STORE_CODE_MAP[code] };
+      return {
+        store_code: CANONICAL_STORE_CODE_BY_ALIAS[code] || code,
+        store_name: WMS_STORE_CODE_MAP[code],
+      };
     }
   }
 
-  // 2. Full name match
-  const entry = Object.entries(WMS_STORE_CODE_MAP).find(
-    ([, fullName]) => fullName.toUpperCase() === upper || upper.includes(fullName.toUpperCase().replace(/\s+/g, ''))
-  );
-  if (entry) {
-    return { store_code: entry[0], store_name: entry[1] };
+  // 1B. Isolasi khusus outlet Bazaar agar tidak pernah tertimpa store reguler
+  if (isBazaarTarget) {
+    if (lower.includes('livingworld') || lower.includes('blws') || lower.includes('lws') || lower.includes('lwt')) {
+      return { store_code: 'B-LWS', store_name: 'Bazaar Living World Tangerang' };
+    }
+    if (lower.includes('pakuwon') || lower.includes('bpms') || lower.includes('pms')) {
+      return { store_code: 'B-PMS', store_name: 'Bazaar Pakuwon Mall Surabaya' };
+    }
+    if (lower.includes('emporium') || lower.includes('epm') || lower.includes('bemp')) {
+      return { store_code: 'EPM', store_name: 'Bazaar Emporium Pluit Mall' };
+    }
+    if (lower.includes('summarecon') || lower.includes('sms')) {
+      return { store_code: 'SMS', store_name: 'Bazaar Summarecon Mall Serpong' };
+    }
+    return { store_code: upper.slice(0, 10), store_name: target };
   }
 
-  // 3. Substring aliases
-  const lower = target.toLowerCase().replace(/[\s\-_]/g, '');
+  // 2. Full name match (hanya outlet non-Bazaar)
+  const entry = Object.entries(WMS_STORE_CODE_MAP).find(([code, fullName]) => {
+    if (fullName.toLowerCase().includes('bazaar') || code === 'BLWS' || code === 'BPMS' || code === 'EPM' || code === 'BEMP' || code === 'SMS') {
+      return false;
+    }
+    const compactName = fullName.toUpperCase().replace(/\s+/g, '');
+    return fullName.toUpperCase() === upper || upper === compactName || upper.includes(compactName);
+  });
+  if (entry) {
+    return {
+      store_code: CANONICAL_STORE_CODE_BY_ALIAS[entry[0]] || entry[0],
+      store_name: entry[1],
+    };
+  }
+
+  // 3. Substring aliases (hanya untuk store reguler karena Bazaar sudah diisolasi di langkah 1B)
   if (lower.includes('serpong') || lower.includes('gst')) return { store_code: 'GST', store_name: 'Gading Serpong Tangerang' };
   if (lower.includes('centralpark') || lower.includes('cpj')) return { store_code: 'CPJ', store_name: 'Central Park Jakarta' };
   if (lower.includes('lippo') || lower.includes('lmp')) return { store_code: 'LMP', store_name: 'Lippo Mall Puri' };
   if (lower.includes('ciputra') || lower.includes('cws')) return { store_code: 'CWS', store_name: 'Ciputra World Surabaya' };
   if (lower.includes('lavela') || lower.includes('lvl') || lower.includes('lvt')) return { store_code: 'LVL', store_name: 'La Vela Tangerang' };
-  if (lower.includes('livingworld') || lower.includes('lws')) return { store_code: 'LWS', store_name: 'Living World Tangerang' };
+  if (lower.includes('livingworld') || lower.includes('lws') || lower.includes('lwt')) return { store_code: 'LWS', store_name: 'Living World Tangerang' };
   if (lower.includes('kelapa') || lower.includes('mkg')) return { store_code: 'MKG', store_name: 'Mall Kelapa Gading' };
   if (lower.includes('bythesea') || lower.includes('bts')) return { store_code: 'BTS', store_name: 'By The Sea PIK' };
   if (lower.includes('pontianak') || lower.includes('gaia')) return { store_code: 'GAIA', store_name: 'Gaia Pontianak' };

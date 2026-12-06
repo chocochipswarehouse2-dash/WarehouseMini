@@ -59,7 +59,12 @@ import {
   getPendingOfflineProduksiCount,
   getAllInventoryStocksFromLocalDb,
 } from '../services/localDb';
-import { fetchManualShipments } from '../services/gasManualShipment';
+import {
+  fetchManualShipments,
+  isBazaarStoreName,
+  isSameStore,
+  resolveAssignedStoreForSession,
+} from '../services/gasManualShipment';
 import {
   fetchRackCapacityConfig,
   getDefaultRackCapacityConfig,
@@ -213,8 +218,10 @@ function formatLogShortTime(iso?: string): string {
 
 function getSessionStoreName(session: UserSession | null | undefined): string {
   if (!session || isSuperadmin(session)) return '';
+  const resolved = resolveAssignedStoreForSession(session);
+  if (resolved) return resolved;
   const div = String(session.divisi || '').trim();
-  if (div && !['gudang', 'warehouse', 'admin', 'produksi', 'management'].includes(div.toLowerCase())) {
+  if (div && !['gudang', 'warehouse', 'admin', 'produksi', 'management', 'store', 'outlet'].includes(div.toLowerCase())) {
     return div;
   }
   return '';
@@ -222,8 +229,11 @@ function getSessionStoreName(session: UserSession | null | undefined): string {
 
 function isSameStoreName(a?: string, b?: string): boolean {
   if (!a || !b) return false;
+  if (isSameStore(a, b)) return true;
   const na = a.trim().toLowerCase().replace(/^store\s+/i, '');
   const nb = b.trim().toLowerCase().replace(/^store\s+/i, '');
+  if (!na || !nb) return false;
+  if (isBazaarStoreName(na) !== isBazaarStoreName(nb)) return false;
   return na === nb || na.includes(nb) || nb.includes(na);
 }
 

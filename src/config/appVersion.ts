@@ -15,20 +15,32 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.64.0",
-  "versionCode": 840,
+  "version": "v2.64.1",
+  "versionCode": 841,
   "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v840-1529",
-  "releaseTitle": "WMS v2.64.0 — Cari Menu Sesuai Role, Partial Search Produk & Notifikasi Rapi",
+  "buildHash": "wms-261206-v841-0925",
+  "releaseTitle": "WMS v2.64.1 — Perbaikan Identitas Store Reguler vs Bazaar",
   "releaseNotes": [
-    "Fitur baru Pencarian Cepat Menu, Halaman & Fitur (Ctrl+K) yang ketat sesuai izin role masing-masing akun (bukan produk, 0 byte egress)",
-    "Perbaikan pencarian parsial multi-kata pada seluruh input & filter produk lintas modul beserta fallback live Supabase",
-    "Perapian notifikasi bebas duplikat (maks 2 toast rapi di bawah bar atas) dan perbaikan bubble Live Chat terjangkar pojok kanan bawah yang selalu membuka Daftar Obrolan (Inbox) terlebih dulu"
+    "Perbaikan bug tanda outlet Living World Tangerang (chocolwt) agar tidak tertukar dengan Bazaar Living World Tangerang",
+    "Isolasi tegas pencocokan akun Store reguler vs outlet Bazaar lintas Pesanan, Permak, Dashboard, Pengiriman Store, dan Login"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.64.0",
+    "versionCode": 840,
+    "buildDate": "6 Desember 2026",
+    "buildHash": "wms-261206-v840-1529",
+    "releaseTitle": "WMS v2.64.0 — Cari Menu Sesuai Role, Partial Search Produk & Notifikasi Rapi",
+    "releaseNotes": [
+      "Fitur baru Pencarian Cepat Menu, Halaman & Fitur (Ctrl+K) yang ketat sesuai izin role masing-masing akun (bukan produk, 0 byte egress)",
+      "Perbaikan pencarian parsial multi-kata pada seluruh input & filter produk lintas modul beserta fallback live Supabase",
+      "Perapian notifikasi bebas duplikat (maks 2 toast rapi di bawah bar atas) dan perbaikan bubble Live Chat terjangkar pojok kanan bawah yang selalu membuka Daftar Obrolan (Inbox) terlebih dulu"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.63.1",
     "versionCode": 831,
@@ -114,20 +126,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "4 Desember 2026",
     "buildHash": "wms-261204-v811-2149",
     "releaseTitle": "WMS v2.61.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
-      "Menghapus tombol + Chat Baru ganda di Live Chat",
-      "Audit anti-tabrakan bottom bar mobile (< 1024px) lintas modul",
-      "Menyeragamkan semua tab modul ke MobileExpandingTabs dengan tipografi anti-overlap & transisi 60fps"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.61.0",
-    "versionCode": 810,
-    "buildDate": "4 Desember 2026",
-    "buildHash": "wms-261204-v810-1511",
-    "releaseTitle": "WMS v2.61.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Menambahkan Export Tagihan JNE Finance (PDF Landscape A4 & Excel terformat penuh dengan pilih periode tanggal)",
       "Menghapus tombol + Chat Baru ganda di Live Chat",

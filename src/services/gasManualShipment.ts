@@ -63,16 +63,47 @@ export const STORE_CODE_TO_FULL_NAME: Record<string, string> = {
   LVT: 'La Vela Tangerang',
   LVL: 'La Vela Tangerang',
   LWS: 'Living World Tangerang',
+  LWT: 'Living World Tangerang',
+  BLWS: 'Bazaar Living World Tangerang',
   MKG: 'Mall Kelapa Gading',
   NSJ: 'Neo Soho Jakarta',
   PHB: 'Paskal Hyper Square Bandung',
   PIM: 'Pondok Indah Mall',
   PMS: 'Pakuwon Mall Surabaya',
+  BPMS: 'Bazaar Pakuwon Mall Surabaya',
   SPM: 'Sun Plaza Medan',
   TP: 'Tunjungan Plaza Surabaya',
   KYTE: 'Kyte',
   SMS: 'Bazaar Summarecon Mall Serpong',
+  EPM: 'Bazaar Emporium Pluit Mall',
+  BEMP: 'Bazaar Emporium Pluit Mall',
 };
+
+/**
+ * Deteksi apakah nama / kode / username store merujuk ke outlet Bazaar
+ * agar pencocokan store reguler tidak pernah tertukar dengan outlet Bazaar
+ * (mis. "Living World Tangerang" vs "Bazaar Living World Tangerang").
+ */
+export function isBazaarStoreName(val?: string | null): boolean {
+  if (!val) return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower.includes('bazaar') || lower.includes('bazar')) return true;
+  if (/^b[-_][a-z]{2,5}$/i.test(trimmed)) return true;
+  const compact = lower.replace(/[\s\-_]/g, '');
+  return (
+    compact === 'blws' ||
+    compact === 'chocoblws' ||
+    compact === 'bpms' ||
+    compact === 'chocobpms' ||
+    compact === 'bemp' ||
+    compact === 'epm' ||
+    compact === 'chocoepm' ||
+    compact === 'sms' ||
+    compact === 'chocosms'
+  );
+}
 
 /**
  * Helper untuk mendapatkan nama lengkap store (tidak disingkat)
@@ -96,7 +127,7 @@ export function getFullStoreName(storeNameOrCode?: string): string {
           (c) =>
             c &&
             ((c.nama && c.nama.trim().toLowerCase() === trimmedLower) ||
-              (c.kode && c.kode.trim().toUpperCase() === upper))
+              (c.kode && c.kode.trim().toUpperCase().replace(/[\s\-_]/g, '') === upper))
         );
         if (exactMatch && exactMatch.nama) {
           return exactMatch.nama;
@@ -109,7 +140,7 @@ export function getFullStoreName(storeNameOrCode?: string): string {
     return STORE_CODE_TO_FULL_NAME[upper];
   }
 
-  // Jika menggunakan format username atau prefix "CHOCO" (misal CHOCOGST, CHOCOCPJ, dll)
+  // Jika menggunakan format username atau prefix "CHOCO" (misal CHOCOGST, CHOCOCPJ, CHOCOLWT, CHOCOBLWS, dll)
   if (upper.startsWith('CHOCO')) {
     const code = upper.substring(5);
     if (STORE_CODE_TO_FULL_NAME[code]) {
@@ -117,8 +148,43 @@ export function getFullStoreName(storeNameOrCode?: string): string {
     }
   }
 
-  // Cek alias eksak nama toko / outlet (tanpa .includes bebas agar tidak menimpa nama store baru seperti "Bazaar Summarecon Mall Serpong")
+  // Cek alias eksak nama toko / outlet (tanpa .includes bebas agar tidak menimpa nama store baru seperti "Bazaar Living World Tangerang")
   const lower = trimmed.toLowerCase().replace(/\s+/g, '').replace(/[-_]/g, '');
+  if (
+    lower === 'bazaarlivingworld' ||
+    lower === 'bazaarlivingworldtangerang' ||
+    lower === 'blws' ||
+    lower === 'chocoblws'
+  ) {
+    return 'Bazaar Living World Tangerang';
+  }
+  if (
+    lower === 'bazaarpakuwon' ||
+    lower === 'bazaarpakuwonmall' ||
+    lower === 'bazaarpakuwonmallsurabaya' ||
+    lower === 'bpms' ||
+    lower === 'chocobpms'
+  ) {
+    return 'Bazaar Pakuwon Mall Surabaya';
+  }
+  if (
+    lower === 'bazaaremporium' ||
+    lower === 'bazaaremporiumpluit' ||
+    lower === 'bazaaremporiumpluitmall' ||
+    lower === 'bemp' ||
+    lower === 'epm' ||
+    lower === 'chocoepm'
+  ) {
+    return 'Bazaar Emporium Pluit Mall';
+  }
+  if (
+    lower === 'bazaarsummarecon' ||
+    lower === 'bazaarsummareconmallserpong' ||
+    lower === 'sms' ||
+    lower === 'chocosms'
+  ) {
+    return 'Bazaar Summarecon Mall Serpong';
+  }
   if (
     lower === 'gadingserpong' ||
     lower === 'gadingserpongtangerang' ||
@@ -131,7 +197,14 @@ export function getFullStoreName(storeNameOrCode?: string): string {
   if (lower === 'centralpark' || lower === 'centralparkjakarta' || lower === 'cpj' || lower === 'chococpj') {
     return 'Central Park Jakarta';
   }
-  if (lower === 'livingworld' || lower === 'livingworldtangerang' || lower === 'lws' || lower === 'chocolws') {
+  if (
+    lower === 'livingworld' ||
+    lower === 'livingworldtangerang' ||
+    lower === 'lws' ||
+    lower === 'lwt' ||
+    lower === 'chocolws' ||
+    lower === 'chocolwt'
+  ) {
     return 'Living World Tangerang';
   }
   if (lower === 'kelapagading' || lower === 'mallkelapagading' || lower === 'mkg' || lower === 'chocomkg') {
@@ -187,6 +260,189 @@ export function getFullStoreName(storeNameOrCode?: string): string {
   return trimmed;
 }
 
+export interface AssignedStoreSessionLike {
+  username?: string | null;
+  name?: string | null;
+  divisi?: string | null;
+  role?: string | null;
+  store_name?: string | null;
+  store_code?: string | null;
+}
+
+/**
+ * Resolver terpusat untuk mendeteksi outlet resmi milik akun yang sedang login.
+ * Memprioritaskan session.store_name / store_code & exact match terlebih dahulu,
+ * serta mengisolasi ketat outlet Bazaar vs Store reguler agar nama seperti
+ * "Living World Tangerang" tidak pernah tertukar dengan "Bazaar Living World Tangerang".
+ */
+export function resolveAssignedStoreForSession(
+  session: AssignedStoreSessionLike | null | undefined,
+  outlets?: Array<{ nama: string; kode?: string }>
+): string {
+  if (!session) return '';
+
+  const allOutlets = outlets && outlets.length > 0 ? outlets : DEFAULT_OUTLETS;
+  const findExactOutletName = (candidate: string): string => {
+    const cTrim = candidate.trim();
+    if (!cTrim) return '';
+    const cLower = cTrim.toLowerCase();
+    const cCompact = cLower.replace(/[\s\-_]/g, '');
+    const exact = allOutlets.find((o) => {
+      const oName = (o.nama || '').trim().toLowerCase();
+      const oKode = (o.kode || '').trim().toLowerCase();
+      const oKodeCompact = oKode.replace(/[\s\-_]/g, '');
+      return (
+        oName === cLower ||
+        (!!oKode && (oKode === cLower || oKodeCompact === cCompact))
+      );
+    });
+    return exact ? exact.nama : '';
+  };
+
+  const userUname = String(session.username || '').toLowerCase().trim();
+  const userStoreName = String(session.store_name || '').trim();
+  const userStoreCode = String(session.store_code || '').trim();
+  const userName = String(session.name || '').trim();
+  const userDiv = String(session.divisi || '').trim();
+
+  // 1. Prioritas tertinggi: session.store_name eksplisit dari database wms_users
+  if (userStoreName) {
+    const exactOutlet = findExactOutletName(userStoreName);
+    if (exactOutlet) return exactOutlet;
+    const resolved = getFullStoreName(userStoreName);
+    if (resolved) {
+      return findExactOutletName(resolved) || resolved;
+    }
+  }
+
+  // 2. Prioritas kedua: session.store_code eksplisit (mis. LWS, B-LWS, B-PMS, EPM)
+  if (userStoreCode) {
+    const exactOutlet = findExactOutletName(userStoreCode);
+    if (exactOutlet) return exactOutlet;
+    const resolved = getFullStoreName(userStoreCode);
+    if (resolved && resolved.toLowerCase() !== userStoreCode.toLowerCase()) {
+      return findExactOutletName(resolved) || resolved;
+    }
+  }
+
+  // 3. Prioritas ketiga: mapping username resmi & kode singkat
+  const USERNAME_TO_STORE: Record<string, string> = {
+    chococpj: 'Central Park Jakarta',
+    chocogaia: 'Gaia Pontianak',
+    chocobts: 'By The Sea PIK',
+    chococws: 'Ciputra World Surabaya',
+    chocodpm: 'Deli Park Medan',
+    chocogst: 'Gading Serpong Tangerang',
+    chocolmp: 'Lippo Mall Puri',
+    chocolvl: 'La Vela Tangerang',
+    chocolvt: 'La Vela Tangerang',
+    chocolws: 'Living World Tangerang',
+    chocolwt: 'Living World Tangerang',
+    chocoblws: 'Bazaar Living World Tangerang',
+    chocomkg: 'Mall Kelapa Gading',
+    choconsj: 'Neo Soho Jakarta',
+    chocophb: 'Paskal Hyper Square Bandung',
+    chocopim: 'Pondok Indah Mall',
+    chocopms: 'Pakuwon Mall Surabaya',
+    chocobpms: 'Bazaar Pakuwon Mall Surabaya',
+    chocospm: 'Sun Plaza Medan',
+    chocotp: 'Tunjungan Plaza Surabaya',
+    chocoepm: 'Bazaar Emporium Pluit Mall',
+    chocosms: 'Bazaar Summarecon Mall Serpong',
+    chocostyling: 'Chocostyling',
+    chocolive: 'chocoLIVE',
+    // Aliases & kode singkat
+    gst: 'Gading Serpong Tangerang',
+    gading: 'Gading Serpong Tangerang',
+    gadingserpong: 'Gading Serpong Tangerang',
+    chocogs: 'Gading Serpong Tangerang',
+    cpj: 'Central Park Jakarta',
+    centralpark: 'Central Park Jakarta',
+    bts: 'By The Sea PIK',
+    bythesea: 'By The Sea PIK',
+    gaia: 'Gaia Pontianak',
+    lmp: 'Lippo Mall Puri',
+    lippopuri: 'Lippo Mall Puri',
+    mkg: 'Mall Kelapa Gading',
+    kelapagading: 'Mall Kelapa Gading',
+    nsj: 'Neo Soho Jakarta',
+    neosoho: 'Neo Soho Jakarta',
+    phb: 'Paskal Hyper Square Bandung',
+    paskal: 'Paskal Hyper Square Bandung',
+    pim: 'Pondok Indah Mall',
+    pondokindah: 'Pondok Indah Mall',
+    pms: 'Pakuwon Mall Surabaya',
+    pakuwon: 'Pakuwon Mall Surabaya',
+    bpms: 'Bazaar Pakuwon Mall Surabaya',
+    'b-pms': 'Bazaar Pakuwon Mall Surabaya',
+    spm: 'Sun Plaza Medan',
+    sunplaza: 'Sun Plaza Medan',
+    tp: 'Tunjungan Plaza Surabaya',
+    tunjungan: 'Tunjungan Plaza Surabaya',
+    dpm: 'Deli Park Medan',
+    delipark: 'Deli Park Medan',
+    lvl: 'La Vela Tangerang',
+    lvt: 'La Vela Tangerang',
+    lavela: 'La Vela Tangerang',
+    lws: 'Living World Tangerang',
+    lwt: 'Living World Tangerang',
+    livingworld: 'Living World Tangerang',
+    blws: 'Bazaar Living World Tangerang',
+    'b-lws': 'Bazaar Living World Tangerang',
+    epm: 'Bazaar Emporium Pluit Mall',
+    'b-emp': 'Bazaar Emporium Pluit Mall',
+    sms: 'Bazaar Summarecon Mall Serpong',
+    cws: 'Ciputra World Surabaya',
+    ciputraworld: 'Ciputra World Surabaya',
+  };
+  if (userUname && USERNAME_TO_STORE[userUname]) {
+    const mapped = USERNAME_TO_STORE[userUname];
+    return findExactOutletName(mapped) || mapped;
+  }
+
+  // 4. Prioritas keempat: exact match dari session.name / session.divisi (non-generik) / session.username terhadap daftar outlet
+  const genericDivs = new Set(['store', 'outlet', 'gudang', 'warehouse', 'admin', 'produksi', 'management', 'office', 'hr']);
+  const userDivLower = userDiv.toLowerCase();
+  const isGenericDiv = !userDivLower || genericDivs.has(userDivLower);
+
+  for (const candidate of [userName, !isGenericDiv ? userDiv : '', userUname]) {
+    if (!candidate) continue;
+    const exact = findExactOutletName(candidate);
+    if (exact) return exact;
+  }
+
+  // 5. Fallback parsial (DENGAN ISOLASI KETAT: Bazaar vs Store reguler tidak boleh saling cocok)
+  const userIsBazaar =
+    isBazaarStoreName(userStoreName) ||
+    isBazaarStoreName(userStoreCode) ||
+    isBazaarStoreName(userName) ||
+    isBazaarStoreName(userUname) ||
+    isBazaarStoreName(userDiv);
+
+  const userNameLower = userName.toLowerCase();
+  const cleanUnameCode = userUname.startsWith('choco') ? userUname.slice(5) : userUname;
+
+  const partialMatch = allOutlets.find((o) => {
+    const oName = (o.nama || '').toLowerCase().trim();
+    const oKode = (o.kode || '').toLowerCase().trim();
+    if (!oName) return false;
+
+    const outletIsBazaar = isBazaarStoreName(oName) || isBazaarStoreName(oKode);
+    if (outletIsBazaar !== userIsBazaar) return false;
+
+    const cleanOKode = oKode.replace(/[\s\-_]/g, '');
+    return (
+      (!isGenericDiv && userDivLower && (userDivLower === oName || userDivLower.includes(oName) || oName.includes(userDivLower))) ||
+      (userNameLower && (userNameLower === oName || userNameLower.includes(oName) || oName.includes(userNameLower))) ||
+      (userUname && (userUname === oName || userUname.includes(oName))) ||
+      (!!cleanOKode && !!cleanUnameCode && cleanUnameCode === cleanOKode) ||
+      (!isGenericDiv && !!oKode && userDivLower === oKode)
+    );
+  });
+
+  return partialMatch ? partialMatch.nama : '';
+}
+
 /**
  * Helper untuk membandingkan apakah dua nama store/outlet merujuk ke toko yang sama
  */
@@ -195,6 +451,7 @@ export function isSameStore(storeA?: string, storeB?: string): boolean {
   const fullA = getFullStoreName(storeA).toLowerCase().trim();
   const fullB = getFullStoreName(storeB).toLowerCase().trim();
   if (!fullA || !fullB) return false;
+  if (isBazaarStoreName(fullA) !== isBazaarStoreName(fullB)) return false;
   return fullA === fullB;
 }
 

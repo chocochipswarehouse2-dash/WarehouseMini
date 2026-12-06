@@ -50,6 +50,7 @@ import {
   getFullStoreName,
   isSameStore,
   isStoreOrOutletName,
+  resolveAssignedStoreForSession,
   getValidPersonPicName,
   DEFAULT_OUTLETS,
   OutletItem,
@@ -240,7 +241,7 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
   const [loading, setLoading] = useState(false);
   const [outlets, setOutlets] = useState<OutletItem[]>([]);
 
-  // Deteksi Store pengguna berdasarkan session login (Central Park, La Vela, dll.)
+  // Deteksi Store pengguna berdasarkan session login (Central Park, Living World, Bazaar, dll.)
   const userAssignedStore = useMemo(() => {
     if (!session || userIsAdmin) return '';
     if (isNonStoreChocoAccount(session)) {
@@ -250,88 +251,7 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
         return '';
       }
     }
-    const userDiv = (session.divisi || '').toLowerCase().trim();
-    const userName = (session.name || '').toLowerCase().trim();
-    const userUname = (session.username || '').toLowerCase().trim();
-
-    // Mapping langsung kode username outlet resmi
-    const USERNAME_TO_STORE: Record<string, string> = {
-      chococpj: 'Central Park Jakarta',
-      chocogaia: 'Gaia Pontianak',
-      chocobts: 'By The Sea PIK',
-      chococws: 'Ciputra World Surabaya',
-      chocodpm: 'Deli Park Medan',
-      chocogst: 'Gading Serpong Tangerang',
-      chocolmp: 'Lippo Mall Puri',
-      chocolvl: 'La Vela Tangerang',
-      chocolws: 'Living World Tangerang',
-      chocomkg: 'Mall Kelapa Gading',
-      choconsj: 'Neo Soho Jakarta',
-      chocophb: 'Paskal Hyper Square Bandung',
-      chocopim: 'Pondok Indah Mall',
-      chocopms: 'Pakuwon Mall Surabaya',
-      chocospm: 'Sun Plaza Medan',
-      chocotp: 'Tunjungan Plaza Surabaya',
-      chocostyling: 'Chocostyling',
-      chocolive: 'chocoLIVE',
-      // Aliases & kode singkat
-      gst: 'Gading Serpong Tangerang',
-      gading: 'Gading Serpong Tangerang',
-      gadingserpong: 'Gading Serpong Tangerang',
-      chocogs: 'Gading Serpong Tangerang',
-      cpj: 'Central Park Jakarta',
-      centralpark: 'Central Park Jakarta',
-      bts: 'By The Sea PIK',
-      bythesea: 'By The Sea PIK',
-      gaia: 'Gaia Pontianak',
-      lmp: 'Lippo Mall Puri',
-      lippopuri: 'Lippo Mall Puri',
-      mkg: 'Mall Kelapa Gading',
-      kelapagading: 'Mall Kelapa Gading',
-      nsj: 'Neo Soho Jakarta',
-      neosoho: 'Neo Soho Jakarta',
-      phb: 'Paskal Hyper Square Bandung',
-      paskal: 'Paskal Hyper Square Bandung',
-      pim: 'Pondok Indah Mall',
-      pondokindah: 'Pondok Indah Mall',
-      pms: 'Pakuwon Mall Surabaya',
-      pakuwon: 'Pakuwon Mall Surabaya',
-      spm: 'Sun Plaza Medan',
-      sunplaza: 'Sun Plaza Medan',
-      tp: 'Tunjungan Plaza Surabaya',
-      tunjungan: 'Tunjungan Plaza Surabaya',
-      dpm: 'Deli Park Medan',
-      delipark: 'Deli Park Medan',
-      lvl: 'La Vela Tangerang',
-      lavela: 'La Vela Tangerang',
-      lws: 'Living World Tangerang',
-      livingworld: 'Living World Tangerang',
-      cws: 'Ciputra World Surabaya',
-      ciputraworld: 'Ciputra World Surabaya',
-    };
-    if (USERNAME_TO_STORE[userUname]) {
-      return USERNAME_TO_STORE[userUname];
-    }
-
-    // List outlets untuk pencocokan dinamis
-    const allOutlets = outlets.length > 0 ? outlets : DEFAULT_OUTLETS;
-    const match = allOutlets.find((o) => {
-      const oName = o.nama.toLowerCase().trim();
-      const oKode = 'kode' in o && o.kode ? (o as any).kode.toLowerCase() : '';
-      
-      // Jangan gunakan kata generic 'store' untuk mencocokkan nama outlet
-      const isGenericDiv = userDiv === 'store' || userDiv === 'outlet';
-
-      return (
-        (!isGenericDiv && userDiv && (userDiv === oName || userDiv.includes(oName) || oName.includes(userDiv))) ||
-        (userName && (userName === oName || userName.includes(oName) || oName.includes(userName))) ||
-        (userUname && (userUname === oName || userUname.includes(oName))) ||
-        (oKode && userUname && userUname.includes(oKode)) ||
-        (oKode && userDiv && userDiv.includes(oKode))
-      );
-    });
-
-    return match ? match.nama : '';
+    return resolveAssignedStoreForSession(session, outlets);
   }, [session, outlets, userIsAdmin]);
 
   const isStoreUser = useMemo(() => {
@@ -1105,28 +1025,12 @@ _WMS Warehouse System_`;
           setTransCustomer(generateManualShipmentOrderId(orders, userAssignedStore));
         }
       } else if (!pengirim) {
-        const userDiv = (session.divisi || '').toLowerCase().trim();
-        const userName = (session.name || '').toLowerCase().trim();
-        const userUname = (session.username || '').toLowerCase().trim();
-        const allOutlets = outlets.length > 0 ? outlets : DEFAULT_OUTLETS;
-
-        const match = allOutlets.find((o) => {
-          const oName = o.nama.toLowerCase().trim();
-          return (
-            userDiv === oName ||
-            userDiv.includes(oName) ||
-            userName === oName ||
-            userName.includes(oName) ||
-            userUname === oName ||
-            userUname.includes(oName)
-          );
-        });
-
-        if (match) {
-          targetStore = match.nama;
+        const matchedStore = resolveAssignedStoreForSession(session, outlets);
+        if (matchedStore) {
+          targetStore = matchedStore;
           if (isMounted) {
-            setPengirim(match.nama);
-            setTransCustomer(generateManualShipmentOrderId(orders, match.nama));
+            setPengirim(matchedStore);
+            setTransCustomer(generateManualShipmentOrderId(orders, matchedStore));
           }
         }
       }

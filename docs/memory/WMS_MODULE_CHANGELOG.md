@@ -4,6 +4,14 @@
 
 ---
 
+## v2.64.1 — 6 Desember 2026
+**Modul**: Isolasi Identitas Akun Store Reguler vs Outlet Bazaar (`src/services/gasManualShipment.ts`, `src/components/PesananSaya/ManualShipmentTab.tsx`, `src/components/PesananSaya/AlterationRepairTab.tsx`, `src/services/supabase.ts`, `src/components/DashboardView.tsx`, `src/utils/userResolver.ts`, `src/components/Pengiriman/PengirimanStoreTab.tsx`)
+- **Perbaikan Salah Tanda Outlet `Living World Tangerang` (`chocolwt`) Menjadi `Bazaar Living World Tangerang`**:
+  - Menambahkan helper terpusat **`resolveAssignedStoreForSession`** & **`isBazaarStoreName`** di `gasManualShipment.ts` yang memprioritaskan `session.store_name` / `session.store_code` dari `wms_users`, melengkapi mapping username & kode resmi (`chocolwt` / `LWT` → `Living World Tangerang`, `chocoblws` / `B-LWS` → `Bazaar Living World Tangerang`, `chocobpms` / `B-PMS` → `Bazaar Pakuwon Mall Surabaya`, `chocoepm` / `EPM` → `Bazaar Emporium Pluit Mall`), serta mengisolasi ketat pencocokan **Store reguler vs outlet Bazaar** agar urutan alfabet `Bazaar ...` di `outlet_config` tidak pernah menimpa store reguler.
+  - Mengganti pencocokan substring `includes` lama pada `ManualShipmentTab` (toolbar badge `Store:` & auto-fill pengirim), `AlterationRepairTab`, `DashboardView` (`getSessionStoreName` & `isSameStoreName`), `supabase.ts` (`resolveStoreDetails`), `PengirimanStoreTab`, dan `userResolver.ts` (`BASELINE_USER_NAMES`) — murni **0 byte egress** tambahan.
+
+---
+
 ## v2.64.0 — 6 Desember 2026
 **Modul**: Navigasi Global Role-Aware (`wmsNavigationSearch.ts`, `GlobalMenuSearchModal.tsx`, `Sidebar.tsx`, `DesktopWorkspaceTabBar.tsx`, `App.tsx`, `DashboardWorkToolsGrid.tsx`), Pencarian Parsial Produk Lintas Modul (`sortUtils.ts`, `supabase.ts`, `PhysicalScanInput.tsx`, `ReturBarangTab.tsx`, `AlterationRepairTab.tsx`, `IGLiveTab.tsx`, `PeminjamanView.tsx`, `CetakBarcode`, `CsvBarcodeView`, `RackCapacityDashboard`, `Inventory*`, `KatalogProdukView`, tabs pesanan/resolusi/produksi/analisa), & Perapian Notifikasi + Live Chat Floating Bubble (`Toast.tsx`, `LiveChatFloatingWidget.tsx`, `.agents/skills/wms-live-chat-guardrails/SKILL.md`)
 - **1. Fitur Baru: Pencarian Cepat Menu, Halaman, Sub-Tab & Fitur Sesuai Role Akses (`Ctrl+K` / `⌘K`)**:

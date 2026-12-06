@@ -68,6 +68,7 @@ import {
   DEFAULT_OUTLETS,
   getFullStoreName,
   isStoreOrOutletName,
+  resolveAssignedStoreForSession,
   getStoreContact,
   OutletItem,
 } from '../../services/gasManualShipment';
@@ -424,29 +425,13 @@ export const AlterationRepairTab: React.FC<AlterationRepairTabProps> = ({
 
   const allOrders = propOrders || internalOrders;
 
-  // Auto-detect logged-in user store
+  // Auto-detect logged-in user store (dengan isolasi ketat Store reguler vs Bazaar)
   const userAssignedStore = useMemo(() => {
     if (!session) return '';
-    const userDiv = (session.divisi || '').toLowerCase().trim();
-    const userName = (session.name || '').toLowerCase().trim();
-    const userUname = (session.username || '').toLowerCase().trim();
-
+    const resolved = resolveAssignedStoreForSession(session, outlets);
+    if (resolved) return resolved;
     const allOutlets = outlets.length > 0 ? outlets : DEFAULT_OUTLETS;
-    const match = allOutlets.find((o) => {
-      const oName = o.nama.toLowerCase().trim();
-      const oKode = 'kode' in o && o.kode ? (o as any).kode.toLowerCase() : '';
-      const isGenericDiv = userDiv === 'store' || userDiv === 'outlet';
-
-      return (
-        (!isGenericDiv && userDiv && (userDiv === oName || userDiv.includes(oName) || oName.includes(userDiv))) ||
-        (userName && (userName === oName || userName.includes(oName))) ||
-        (userUname && (userUname === oName || userUname.includes(oName))) ||
-        (oKode && userUname && userUname.includes(oKode)) ||
-        (oKode && userDiv && userDiv.includes(oKode))
-      );
-    });
-
-    return match ? match.nama : (allOutlets[0]?.nama || 'Central Park Jakarta');
+    return allOutlets[0]?.nama || 'Central Park Jakarta';
   }, [session, outlets]);
 
   // Init form fields

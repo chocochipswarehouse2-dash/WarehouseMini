@@ -325,6 +325,30 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
     const sB = b.trim().toLowerCase();
     if (sA === sB) return true;
 
+    const isBazaar = (s: string) =>
+      s.includes('bazaar') ||
+      s.includes('bazar') ||
+      s === 'b-lws' ||
+      s === 'blws' ||
+      s === 'b-pms' ||
+      s === 'bpms' ||
+      s === 'epm' ||
+      s === 'b-emp' ||
+      s === 'bemp';
+    if (isBazaar(sA) !== isBazaar(sB)) return false;
+
+    const isBlws = (s: string) =>
+      s === 'b-lws' || s === 'blws' || s === 'bazaar living world' || s === 'bazaar living world tangerang';
+    if (isBlws(sA) && isBlws(sB)) return true;
+
+    const isBpms = (s: string) =>
+      s === 'b-pms' || s === 'bpms' || s === 'bazaar pakuwon' || s === 'bazaar pakuwon mall' || s === 'bazaar pakuwon mall surabaya';
+    if (isBpms(sA) && isBpms(sB)) return true;
+
+    const isEpm = (s: string) =>
+      s === 'epm' || s === 'b-emp' || s === 'bemp' || s === 'bazaar emporium' || s === 'bazaar emporium pluit mall';
+    if (isEpm(sA) && isEpm(sB)) return true;
+
     const isGaia = (s: string) =>
       s === 'gaia' || s === 'gaia pontianak' || s === 'gaia bumi raya city' || s === 'gaia mall';
     if (isGaia(sA) && isGaia(sB)) return true;
@@ -344,13 +368,13 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
     const isGst = (s: string) => s === 'gst' || s === 'gading serpong' || s === 'gading serpong tangerang' || s === 'summarecon mall serpong' || s === 'sms';
     if (isGst(sA) && isGst(sB)) return true;
 
-    const isLvl = (s: string) => s === 'lvl' || s === 'la vela' || s === 'la vela tangerang';
+    const isLvl = (s: string) => s === 'lvl' || s === 'lvt' || s === 'la vela' || s === 'la vela tangerang';
     if (isLvl(sA) && isLvl(sB)) return true;
 
     const isLmp = (s: string) => s === 'lmp' || s === 'lippo mall puri' || s === 'puri';
     if (isLmp(sA) && isLmp(sB)) return true;
 
-    const isLws = (s: string) => s === 'lws' || s === 'living world' || s === 'living world tangerang';
+    const isLws = (s: string) => s === 'lws' || s === 'lwt' || s === 'living world' || s === 'living world tangerang';
     if (isLws(sA) && isLws(sB)) return true;
 
     const isMkg = (s: string) => s === 'mkg' || s === 'mall kelapa gading' || s === 'kelapa gading';
