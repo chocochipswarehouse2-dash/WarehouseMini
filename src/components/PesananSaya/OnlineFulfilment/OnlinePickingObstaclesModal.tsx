@@ -45,6 +45,8 @@ export interface NormalizedShortPickAlert {
   shortQty: number;
   batchNoSj: string;
   invoicePicking?: string;
+  /** Lokasi awal tugas picking tempat barang gagal ditemukan (Lokasi 1) */
+  initialLokasi?: string;
   orderNo: string;
   orderSeqNo?: number;
   recipientName?: string;
@@ -78,6 +80,7 @@ interface GroupedShortSku {
   size: string;
   batchNoSj: string;
   invoicePicking?: string;
+  failedLocations: string[];
   totalShortQty: number;
   affectedOrders: Array<{
     orderNo: string;
@@ -102,6 +105,8 @@ interface ResolvedObstacleViewItem {
 }
 
 const ROOT_CAUSE_BADGE: Record<ObstacleRootCause, string> = {
+  TERSEDIA_DI_LOKASI_LAIN:
+    'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700',
   SELISIH_PESANAN:
     'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700',
   SELISIH_STOK:
@@ -168,6 +173,7 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
   );
   const [diagMap, setDiagMap] = useState<Map<string, SkuObstacleDiagnosis>>(new Map());
   const [loadingDiag, setLoadingDiag] = useState<boolean>(false);
+  const [lastResyncIso, setLastResyncIso] = useState<string | null>(null);
   const [busyActionKey, setBusyActionKey] = useState<string | null>(null);
   const [copiedReport, setCopiedReport] = useState<boolean>(false);
 
@@ -208,9 +214,14 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
       const resolvedSize = master.size || al.size || '-';
       const key = `${batch}::${sku}`;
       const resolutionKey = buildPickingObstacleKey('short', batch, sku);
+      const rawLok = String(al.initialLokasi || '').trim().toUpperCase();
+      const validLok = rawLok && rawLok !== '-' && rawLok !== '--' && !rawLok.includes('KOSONG') ? rawLok : '';
       const prev = map.get(key);
       if (prev) {
         prev.totalShortQty += Math.max(1, Number(al.shortQty) || 1);
+        if (validLok && !prev.failedLocations.includes(validLok)) {
+          prev.failedLocations.push(validLok);
+        }
         prev.affectedOrders.push({
           orderNo: al.orderNo,
           orderSeqNo: al.orderSeqNo,
@@ -226,6 +237,7 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
           size: resolvedSize,
           batchNoSj: batch,
           invoicePicking: al.invoicePicking,
+          failedLocations: validLok ? [validLok] : [],
           totalShortQty: Math.max(1, Number(al.shortQty) || 1),
           affectedOrders: [
             {
@@ -338,7 +350,7 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
             : 'short';
   const [activeTab, setActiveTab] = useState<ObstacleTab>(initialTab);
 
-  const runCrosscheck = useCallback(async () => {
+  const runCrosscheck = useCallback(async (isManualClick = false) => {
     if (activeGroupedShort.length === 0) {
       setDiagMap(new Map());
       return;
@@ -347,26 +359,57 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
     try {
       const shortBySku = new Map<string, number>();
       const excludeBatches = new Set<string>();
+      const failedLocsBySku = new Map<string, Set<string>>();
       for (const g of activeGroupedShort) {
         shortBySku.set(g.sku, (shortBySku.get(g.sku) || 0) + g.totalShortQty);
         if (g.batchNoSj) excludeBatches.add(g.batchNoSj);
+        if (g.failedLocations.length > 0) {
+          if (!failedLocsBySku.has(g.sku)) failedLocsBySku.set(g.sku, new Set());
+          g.failedLocations.forEach((lk) => failedLocsBySku.get(g.sku)!.add(lk));
+        }
       }
       const res = await diagnosePickingObstaclesForSkus(
         shortBySku,
         storePriority,
         productCatalog,
-        Array.from(excludeBatches)
+        Array.from(excludeBatches),
+        failedLocsBySku
       );
       setDiagMap(res);
+      setLastResyncIso(new Date().toISOString());
+
+      if (isManualClick) {
+        let altFoundCount = 0;
+        let blokFFoundCount = 0;
+        for (const d of res.values()) {
+          if (d.alternateWarehouseLocs.length > 0 && d.freeWarehouseAndKolianQty > 0) altFoundCount++;
+          else if (d.freeBlokFQty > 0) blokFFoundCount++;
+        }
+        if (altFoundCount > 0 || blokFFoundCount > 0) {
+          onShowToast(
+            `Re-Sync selesai (${shortBySku.size} SKU kurang dicek, item Picked dilewati): ${
+              altFoundCount > 0 ? `${altFoundCount} SKU ditemukan di Lokasi Alternatif (Lokasi 2)` : ''
+            }${altFoundCount > 0 && blokFFoundCount > 0 ? ' · ' : ''}${
+              blokFFoundCount > 0 ? `${blokFFoundCount} SKU tersedia di Blok F` : ''
+            }.`,
+            'success'
+          );
+        } else {
+          onShowToast(
+            `Re-Sync selesai (${shortBySku.size} SKU kurang dicek, item Picked dilewati): data lokasi & stok terbaru sudah dimuat.`,
+            'info'
+          );
+        }
+      }
     } catch (err: any) {
-      onShowToast(err?.message || 'Gagal melakukan kroscek stok cadangan', 'error');
+      onShowToast(err?.message || 'Gagal melakukan Re-Sync stok & lokasi cadangan', 'error');
     } finally {
       setLoadingDiag(false);
     }
   }, [activeGroupedShort, storePriority, productCatalog, onShowToast]);
 
   useEffect(() => {
-    runCrosscheck();
+    void runCrosscheck(false);
   }, [runCrosscheck]);
 
   const openInlineResolve = (key: string, defaultPreset: string) => {
@@ -463,15 +506,30 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
     }
   };
 
-  const handleReopenWarehouse = async (group: GroupedShortSku) => {
+  const handleReopenWarehouse = async (group: GroupedShortSku, diag?: SkuObstacleDiagnosis) => {
     const actionKey = `wh::${group.key}`;
     setBusyActionKey(actionKey);
     try {
-      const res = await sendShortageToWarehousePickingSupabase(group.batchNoSj, actorName || 'Admin');
+      const altLoc = diag?.alternateWarehouseLocs[0]?.lokasi;
+      const preferredLocationsBySku = altLoc ? { [group.sku]: altLoc } : undefined;
+      const res = await sendShortageToWarehousePickingSupabase(group.batchNoSj, actorName || 'Admin', {
+        preferredLocationsBySku,
+        excludeFailedLocations: true,
+      });
       if (!res.success) {
         onShowToast(res.error || 'Tidak ada sisa yang perlu dibuka ulang di Warehouse.', 'warning');
       } else {
-        onShowToast(`Sisa tugas picking Warehouse (${group.batchNoSj}) berhasil dibuka kembali.`, 'success');
+        const locChange = res.updatedLocationsBySku?.[group.sku];
+        const locHint =
+          locChange && locChange.isAlternate
+            ? ` · Dialihkan ke Lokasi Baru: ${locChange.nextLokasi} (dari ${locChange.prevLokasi})`
+            : altLoc
+              ? ` · Diarahkan ke ${altLoc}`
+              : '';
+        onShowToast(
+          `Sisa tugas picking Warehouse (${group.batchNoSj}) dibuka kembali${locHint}. Item yang sudah Picked tetap terkunci.`,
+          'success'
+        );
         onAfterPickingAction?.();
       }
     } catch (err: any) {
@@ -596,18 +654,24 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
               </h2>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              Analisa langsung selisih hasil scan <span className="font-mono font-semibold">#OUT</span> terhadap daftar picking &amp; ketersediaan stok cadangan lintas lokasi.
+              Re-Sync Delta khusus SKU belum terpicking (item berstatus <b className="text-emerald-700 dark:text-emerald-400">Picked</b> dilewati) untuk cek ketersediaan di lokasi alternatif, Blok F, &amp; Store.
+              {lastResyncIso && (
+                <span className="ml-1.5 font-mono text-[10px] text-slate-400">
+                  · Sync {new Date(lastResyncIso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                </span>
+              )}
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={runCrosscheck}
+              onClick={() => void runCrosscheck(true)}
               disabled={loadingDiag}
-              className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 disabled:opacity-50"
+              className="py-1.5 px-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-100/80 text-xs font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5 disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingDiag ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Kroscek Ulang</span>
+              <span className="hidden sm:inline">{loadingDiag ? 'Re-Sync...' : 'Re-Sync Lokasi (Delta)'}</span>
+              <span className="sm:hidden">Re-Sync</span>
             </button>
             <button
               type="button"
@@ -759,6 +823,29 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
                       {/* Stock Crosscheck Breakdown */}
                       {diag && (
                         <div className="space-y-2">
+                          {/* Highlight Lokasi Alternatif (Lokasi 2) hasil Re-Sync */}
+                          {diag.alternateWarehouseLocs.length > 0 && diag.freeWarehouseAndKolianQty > 0 && (
+                            <div className="p-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <MapPin className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                <span className="font-bold">Lokasi Alternatif (Lokasi 2) Ditemukan:</span>
+                                {diag.alternateWarehouseLocs.map((alt) => (
+                                  <span
+                                    key={alt.lokasi}
+                                    className="px-2 py-0.5 rounded bg-emerald-600 text-white font-mono font-bold text-[10.5px]"
+                                  >
+                                    {alt.lokasi} [{alt.qty}]
+                                  </span>
+                                ))}
+                              </div>
+                              {diag.failedOriginalLocs.length > 0 && (
+                                <span className="text-[10.5px] text-emerald-800/80 dark:text-emerald-300/80 font-mono">
+                                  Lokasi gagal awal: {diag.failedOriginalLocs.map((f) => `${f.lokasi} [${f.liveQty}]`).join(', ')}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
                           <div className="text-[11px] text-slate-700 dark:text-slate-200 leading-relaxed">
                             {diag.rootCauseHint}
                           </div>
@@ -769,7 +856,7 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
                               <div className="text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1">
                                 <MapPin className="w-3 h-3" /> Warehouse &amp; Kolian
                               </div>
-                              <div className="mt-1">
+                              <div className="mt-1 space-y-0.5">
                                 {diag.warehouseLocs.length + diag.kolianLocs.length > 0 ? (
                                   <span className="font-mono font-bold text-slate-900 dark:text-white">
                                     {[...diag.warehouseLocs, ...diag.kolianLocs]
@@ -778,6 +865,11 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
                                   </span>
                                 ) : (
                                   <span className="font-bold text-rose-600 dark:text-rose-400">Kosong (0 pcs)</span>
+                                )}
+                                {diag.failedOriginalLocs.length > 0 && (
+                                  <div className="text-[10px] text-slate-500 font-mono">
+                                    Awal: {diag.failedOriginalLocs.map((f) => `${f.lokasi}(${f.liveQty})`).join(', ')}
+                                  </div>
                                 )}
                               </div>
                             </div>
@@ -813,10 +905,10 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
                               </div>
                             </div>
 
-                            {/* Antrean Batch Lain & Info Perbaikan */}
+                            {/* Antrean Batch Lain & Mutasi #IN / #OUT */}
                             <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
                               <div className="text-[10px] font-bold uppercase text-slate-500 flex items-center gap-1">
-                                <Clock className="w-3 h-3" /> Antrean &amp; Info Lain
+                                <Clock className="w-3 h-3" /> Antrean &amp; Mutasi 24 Jam
                               </div>
                               <div className="mt-1 space-y-0.5">
                                 {diag.holdingBatches.length > 0 ? (
@@ -831,6 +923,11 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
                                   </div>
                                 ) : (
                                   <div className="text-slate-500">Tidak ada antrean batch lain</div>
+                                )}
+                                {diag.recentInToday.length > 0 && (
+                                  <div className="text-emerald-700 dark:text-emerald-400 font-semibold text-[10px]">
+                                    #IN baru: +{diag.recentInToday.reduce((s, r) => s + r.qty, 0)} pcs @ {diag.recentInToday[0].lokasi} ({diag.recentInToday[0].operator})
+                                  </div>
                                 )}
                                 {diag.perbaikanLocs.length > 0 && (
                                   <div className="text-slate-500 text-[10px]">
@@ -850,35 +947,53 @@ export const OnlinePickingObstaclesModal: React.FC<OnlinePickingObstaclesModalPr
 
                       {/* 1-Click Follow-Up Actions + Resolve */}
                       <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {diag && diag.freeBlokFQty > 0 && (
+                        {diag && diag.alternateWarehouseLocs.length > 0 && diag.freeWarehouseAndKolianQty > 0 ? (
                           <button
                             type="button"
-                            disabled={busyActionKey === `bf::${g.key}`}
-                            onClick={() => handleSendToBlokF(g, diag)}
+                            disabled={busyActionKey === `wh::${g.key}`}
+                            onClick={() => handleReopenWarehouse(g, diag)}
                             className="py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
                           >
-                            {busyActionKey === `bf::${g.key}` ? (
+                            {busyActionKey === `wh::${g.key}` ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              <Send className="w-3.5 h-3.5" />
+                              <RotateCcw className="w-3.5 h-3.5" />
                             )}
-                            Kirim Sisa ke Picking Blok F
+                            Lanjutkan Sisa Picking → {diag.alternateWarehouseLocs[0].lokasi}
                           </button>
-                        )}
+                        ) : (
+                          <>
+                            {diag && diag.freeBlokFQty > 0 && (
+                              <button
+                                type="button"
+                                disabled={busyActionKey === `bf::${g.key}`}
+                                onClick={() => handleSendToBlokF(g, diag)}
+                                className="py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
+                              >
+                                {busyActionKey === `bf::${g.key}` ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Send className="w-3.5 h-3.5" />
+                                )}
+                                Kirim Sisa ke Picking Blok F
+                              </button>
+                            )}
 
-                        <button
-                          type="button"
-                          disabled={busyActionKey === `wh::${g.key}`}
-                          onClick={() => handleReopenWarehouse(g)}
-                          className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 disabled:opacity-60"
-                        >
-                          {busyActionKey === `wh::${g.key}` ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <RotateCcw className="w-3.5 h-3.5" />
-                          )}
-                          Lanjutkan Sisa Picking Warehouse
-                        </button>
+                            <button
+                              type="button"
+                              disabled={busyActionKey === `wh::${g.key}`}
+                              onClick={() => handleReopenWarehouse(g, diag)}
+                              className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 disabled:opacity-60"
+                            >
+                              {busyActionKey === `wh::${g.key}` ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <RotateCcw className="w-3.5 h-3.5" />
+                              )}
+                              Lanjutkan Sisa Picking Warehouse
+                            </button>
+                          </>
+                        )}
 
                         {onMoveOrdersToPending && orderNos.length > 0 && (
                           <button

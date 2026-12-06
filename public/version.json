@@ -1,13 +1,11 @@
 {
-  "version": "v2.65.1",
-  "versionCode": 851,
+  "version": "v2.66.0",
+  "versionCode": 860,
   "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v851-1700",
-  "releaseTitle": "WMS v2.65.1 — Isolasi Role Hambatan Picking (Store vs Admin & CS)",
+  "buildHash": "wms-261206-v860-1002",
+  "releaseTitle": "WMS v2.66.0 — Scan Foto Dokumen Lampiran Penerimaan Barang (1 Foto = 1 Data)",
   "releaseNotes": [
-    "Menyembunyikan banner dan modal Hambatan Picking beserta query audit gudang dari akun Store dan user tidak berkepentingan",
-    "Membuka akses Hambatan Picking di tab Marketplace khusus Customer Service",
-    "Memperbarui aturan tampilan Store di GEMINI.md dan skills WMS"
+    "Fitur baru Scan Foto Dokumen di Penerimaan Barang Store: foto langsung via Kamera HP / Kamera Beruntun / upload banyak foto dari Galeri, data form kertas & tulisan tangan otomatis terbaca, operator tinggal cocokkan lalu simpan massal (1 foto = 1 data Supabase + upload foto Google Drive)."
   ],
   "minSupportedVersion": "v2.0.0"
 }

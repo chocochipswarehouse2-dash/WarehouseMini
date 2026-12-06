@@ -3366,6 +3366,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
           allOrders={orders}
           setup={setup}
           stockMap={stockMap}
+          onStockMapUpdated={setStockMap}
           loadingStock={loadingStock}
           actor={actorName}
           marketplace="tiktok"
@@ -3460,6 +3461,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
             orderSeqNo: al.order.daily_seq_no,
             recipientName: al.order.recipient_name,
             orderId: al.order.id,
+            initialLokasi: al.item.lokasi,
           }))}
           overPickAlerts={pickingProgress.overPickAlerts || []}
           wrongSkuAlerts={pickingProgress.wrongSkuAlerts || []}

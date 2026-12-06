@@ -42,6 +42,7 @@ import {
   fetchActivePickingReservationsForSkus,
   allocateBlocksByZoneWithReservations,
   fetchPickingObstacleResolutionsMap,
+  recordChannelStockSyncTimestamp,
   OverPickAlertEntry,
   WrongSkuAlertEntry,
   PickingObstacleResolutionsMap,
@@ -3464,6 +3465,7 @@ export async function fetchManualLiveAvailability(
     });
   }
 
+  recordChannelStockSyncTimestamp('manual');
   return result;
 }
 

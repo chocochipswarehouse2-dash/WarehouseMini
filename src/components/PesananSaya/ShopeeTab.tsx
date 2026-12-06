@@ -3229,6 +3229,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
           allOrders={orders}
           setup={setup}
           stockMap={stockMap}
+          onStockMapUpdated={setStockMap}
           loadingStock={loadingStock}
           actor={actorName}
           onClose={() => setProcessModalOrders(null)}
@@ -3322,6 +3323,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             orderSeqNo: al.order.daily_seq_no,
             recipientName: al.order.recipient_name,
             orderId: al.order.id,
+            initialLokasi: al.item.lokasi,
           }))}
           overPickAlerts={pickingProgress.overPickAlerts || []}
           wrongSkuAlerts={pickingProgress.wrongSkuAlerts || []}

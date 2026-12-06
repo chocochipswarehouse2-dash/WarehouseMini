@@ -12,6 +12,7 @@ import {
   MapPin,
   ChevronDown,
   ChevronRight,
+  RefreshCw,
 } from 'lucide-react';
 import { ProductItem } from '../../types';
 import { lookupProductBySku } from '../../utils/productLookup';
@@ -27,6 +28,12 @@ import {
   sortPickingItemsByLocationPriority,
 } from '../../services/igLiveService';
 
+import {
+  deltaSyncLiveStockForSkus,
+  getChannelStockSyncTimestamp,
+  StockDeltaChange,
+} from '../../services/pickingZoneAndAuditService';
+
 interface IgLiveProcessBatchModalProps {
   selectedOrders: IGLiveOrder[];
   allOrders: IGLiveOrder[];
@@ -38,6 +45,7 @@ interface IgLiveProcessBatchModalProps {
   onPrintChecklist: (plannedOrders: IGLivePlannedOrderWithSeq[], seqDate: string) => void;
   onPrintPickingSj: (blocks: IGLivePlannedCourierBlock[], invoiceMap?: Map<string, string>) => void;
   onCommitted: (updatedOrders: IGLiveOrder[]) => void;
+  onStockMapUpdated?: (nextStockMap: Map<string, SkuAvailabilityInfo>) => void;
   onShowToast: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
@@ -52,6 +60,7 @@ export const IgLiveProcessBatchModal: React.FC<IgLiveProcessBatchModalProps> = (
   onPrintChecklist,
   onPrintPickingSj,
   onCommitted,
+  onStockMapUpdated,
   onShowToast,
 }) => {
   const dateDefaults = useMemo(() => getIgLiveDefaultSeqDate('19:00'), []);
@@ -63,11 +72,76 @@ export const IgLiveProcessBatchModal: React.FC<IgLiveProcessBatchModalProps> = (
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [copiedBlockKey, setCopiedBlockKey] = useState<string>('');
   const [expandedBlock, setExpandedBlock] = useState<string>('');
+  const [liveStockMap, setLiveStockMap] = useState<Map<string, SkuAvailabilityInfo>>(
+    () => new Map(stockMap)
+  );
+  const [lastStockSyncIso, setLastStockSyncIso] = useState<string | null>(
+    () => getChannelStockSyncTimestamp('iglive') || new Date().toISOString()
+  );
+  const [deltaSyncing, setDeltaSyncing] = useState<boolean>(false);
+  const [deltaChanges, setDeltaChanges] = useState<StockDeltaChange[]>([]);
 
   const plan = useMemo(
     () => buildIgLivePlannedCourierBlocks(selectedOrders, allOrders, seqDate, productCatalog),
     [selectedOrders, allOrders, seqDate, productCatalog]
   );
+
+  const batchSkus = useMemo(() => {
+    const s = new Set<string>();
+    for (const block of plan.blocks) {
+      for (const it of block.pickingItems) {
+        if (it.sku) s.add(String(it.sku).trim().toUpperCase());
+      }
+    }
+    return Array.from(s);
+  }, [plan.blocks]);
+
+  const formatSyncTime = (iso?: string | null) => {
+    if (!iso) return '-';
+    try {
+      return new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    } catch {
+      return '-';
+    }
+  };
+
+  const runDeltaLocationSync = async (silentIfNoChange = false) => {
+    if (batchSkus.length === 0) return { stockMap: liveStockMap, changes: [] as StockDeltaChange[] };
+    setDeltaSyncing(true);
+    try {
+      const res = await deltaSyncLiveStockForSkus<SkuAvailabilityInfo>({
+        skus: batchSkus,
+        currentStockMap: liveStockMap,
+        sinceIso: lastStockSyncIso,
+        channelKey: 'iglive',
+      });
+      setLiveStockMap(res.stockMap);
+      setLastStockSyncIso(res.checkedAtIso);
+      if (res.changes.length > 0) {
+        setDeltaChanges(res.changes);
+        onStockMapUpdated?.(res.stockMap);
+      }
+      if (!silentIfNoChange) {
+        if (res.changes.length > 0) {
+          const preview = res.changes
+            .slice(0, 3)
+            .map((c) => `${c.sku} (${c.prevPrimaryLokasi}→${c.nextPrimaryLokasi})`)
+            .join(', ');
+          onShowToast(
+            `Delta Update selesai: ${res.changes.length} SKU berubah lokasi/stok (${preview}${res.changes.length > 3 ? `, +${res.changes.length - 3}` : ''}).`,
+            'info'
+          );
+        } else {
+          onShowToast('Delta Update: seluruh lokasi & stok SKU batch ini masih terkini.', 'success');
+        }
+      }
+      return { stockMap: res.stockMap, changes: res.changes };
+    } catch {
+      return { stockMap: liveStockMap, changes: [] as StockDeltaChange[] };
+    } finally {
+      setDeltaSyncing(false);
+    }
+  };
 
   const shortageSkus = useMemo(() => {
     const list: Array<{
@@ -82,7 +156,7 @@ export const IgLiveProcessBatchModal: React.FC<IgLiveProcessBatchModalProps> = (
     for (const block of plan.blocks) {
       for (const it of block.pickingItems) {
         if (seen.has(it.sku)) continue;
-        const avail = stockMap.get(it.sku);
+        const avail = liveStockMap.get(it.sku);
         const whQty = avail?.warehouseTotalQty ?? 0;
         if (whQty < it.qty_req) {
           seen.add(it.sku);
@@ -99,7 +173,7 @@ export const IgLiveProcessBatchModal: React.FC<IgLiveProcessBatchModalProps> = (
       }
     }
     return list;
-  }, [plan.blocks, stockMap, productCatalog]);
+  }, [plan.blocks, liveStockMap, productCatalog]);
 
   const totalWarehousePickQty = useMemo(
     () => plan.blocks.reduce((sum, b) => sum + b.totalPickQty, 0),
@@ -113,7 +187,7 @@ export const IgLiveProcessBatchModal: React.FC<IgLiveProcessBatchModalProps> = (
   };
 
   const handleCopyWaBlock = (block: IGLivePlannedCourierBlock) => {
-    const text = generateIgLivePickingWaMessage(block, stockMap);
+    const text = generateIgLivePickingWaMessage(block, liveStockMap);
     navigator.clipboard.writeText(text);
     setCopiedBlockKey(block.batchNoSj);
     setTimeout(() => setCopiedBlockKey(''), 2000);
@@ -125,12 +199,26 @@ export const IgLiveProcessBatchModal: React.FC<IgLiveProcessBatchModalProps> = (
     setSubmitting(true);
     setShowUnprintedConfirm(false);
     try {
+      // Pass 2 Auto Delta Update tepat sebelum Kunci & Kirim/Cetak
+      const deltaRes = await runDeltaLocationSync(true);
+      const freshStockMap = deltaRes.stockMap;
+      if (deltaRes.changes.length > 0) {
+        const preview = deltaRes.changes
+          .slice(0, 2)
+          .map((c) => `${c.sku}: ${c.prevPrimaryLokasi}→${c.nextPrimaryLokasi}`)
+          .join(', ');
+        onShowToast(
+          `Delta Update otomatis: ${deltaRes.changes.length} SKU diperbarui lokasinya sebelum kirim (${preview}${deltaRes.changes.length > 2 ? `, +${deltaRes.changes.length - 2}` : ''}).`,
+          'info'
+        );
+      }
+
       const shouldSendWa =
         pickingChannel === 'wa' || (pickingChannel === 'app' && alsoSendWaFromApp);
 
       const res = await commitIgLiveBatchPicking({
         blocks: plan.blocks,
-        stockMap,
+        stockMap: freshStockMap,
         actor,
         sendWaFonnte: shouldSendWa,
         gasUrl,
@@ -252,6 +340,51 @@ export const IgLiveProcessBatchModal: React.FC<IgLiveProcessBatchModalProps> = (
               </button>
             </div>
           </div>
+
+          {/* Pass 2 Delta Update Bar */}
+          {batchSkus.length > 0 && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                  <MapPin className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span>
+                    Lokasi rak terakhir disinkronkan <b className="font-mono text-slate-900 dark:text-white">{formatSyncTime(lastStockSyncIso)}</b> ·{' '}
+                    <span className="text-slate-500 dark:text-slate-400">
+                      Delta Update otomatis berjalan tepat saat Kunci &amp; Kirim/Cetak.
+                    </span>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={deltaSyncing || submitting}
+                  onClick={() => void runDeltaLocationSync(false)}
+                  className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 disabled:opacity-50 shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${deltaSyncing ? 'animate-spin' : ''}`} />
+                  {deltaSyncing ? 'Cek Delta...' : 'Delta Update Lokasi'}
+                </button>
+              </div>
+              {deltaChanges.length > 0 && (
+                <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-1.5 text-[10.5px]">
+                  <span className="font-bold text-indigo-700 dark:text-indigo-300">
+                    Perubahan terbaru ({deltaChanges.length} SKU):
+                  </span>
+                  {deltaChanges.slice(0, 6).map((c) => (
+                    <span
+                      key={c.sku}
+                      className={`px-1.5 py-0.5 rounded font-mono font-bold border ${
+                        c.changeType === 'BECAME_EMPTY'
+                          ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border-rose-300 dark:border-rose-800'
+                          : 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                      }`}
+                    >
+                      {c.sku}: {c.prevPrimaryLokasi}→{c.nextQty === 0 ? 'KOSONG' : c.nextPrimaryLokasi} [{c.nextQty}]
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Peringatan Stok Gudang Kosong / Kurang */}
           {shortageSkus.length > 0 && (
@@ -467,18 +600,25 @@ export const IgLiveProcessBatchModal: React.FC<IgLiveProcessBatchModalProps> = (
                   {isOpen && (
                     <div className="p-3 divide-y divide-slate-100 dark:divide-slate-800 max-h-52 overflow-y-auto">
                       {sortedPick.map((it) => {
-                        const avail = stockMap.get(it.sku);
+                        const avail = liveStockMap.get(it.sku);
                         const lok = avail?.primaryLokasi || '-';
                         const whQty = avail?.warehouseTotalQty ?? 0;
+                        const isKosongLoc = whQty <= 0 || !lok || lok === '-' || lok.toUpperCase() === 'KOSONG';
                         return (
                           <div
                             key={it.sku}
                             className="py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]"
                           >
                             <div className="min-w-0">
-                              <span className="inline-flex items-center gap-1 font-mono font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 mr-1.5">
-                                <MapPin className="w-3 h-3 text-indigo-600" />
-                                {lok} [{whQty}]
+                              <span
+                                className={`inline-flex items-center gap-1 font-mono font-bold px-1.5 py-0.5 rounded mr-1.5 ${
+                                  isKosongLoc
+                                    ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200'
+                                }`}
+                              >
+                                <MapPin className={`w-3 h-3 ${isKosongLoc ? 'text-rose-600 dark:text-rose-400' : 'text-indigo-600'}`} />
+                                {isKosongLoc ? 'Kosong [0]' : `${lok} [${whQty}]`}
                               </span>
                               <span className="font-mono font-bold text-slate-900 dark:text-white">
                                 {it.sku}

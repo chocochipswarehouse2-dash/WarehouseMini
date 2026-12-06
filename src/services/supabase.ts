@@ -6831,8 +6831,18 @@ export async function savePickingPriorBaselineForSj(
   }
 }
 
-function pickPrimaryFreshWarehouseLocation(stocks: StockRealtimeItem[]): string {
+function pickPrimaryFreshWarehouseLocation(
+  stocks: StockRealtimeItem[],
+  excludeLocations?: Iterable<string>
+): string {
   if (!Array.isArray(stocks) || stocks.length === 0) return '-';
+  const excludeSet = new Set<string>();
+  if (excludeLocations) {
+    for (const raw of excludeLocations) {
+      const clean = String(raw || '').trim().toUpperCase();
+      if (clean && clean !== '-' && clean !== 'KOSONG') excludeSet.add(clean);
+    }
+  }
   const locMap = new Map<string, { lokasi: string; qty: number; area: string }>();
   for (const stk of stocks) {
     const loc = String(stk.lokasi || '').trim().toUpperCase();
@@ -6859,18 +6869,28 @@ function pickPrimaryFreshWarehouseLocation(stocks: StockRealtimeItem[]): string 
     if (b.qty !== a.qty) return b.qty - a.qty;
     return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
   });
-  return sorted.length > 0 ? sorted[0].lokasi : '-';
+  if (sorted.length === 0) return '-';
+  if (excludeSet.size > 0) {
+    const alt = sorted.find((l) => !excludeSet.has(l.lokasi));
+    if (alt) return alt.lokasi;
+  }
+  return sorted[0].lokasi;
 }
 
 /**
  * Reopen ONLY the unpicked/short-picked items of a completed Picking SJ for continuation picking.
  * - Preserves already-fulfilled rows as `SELESAI` so they are never double-picked.
  * - Regenerates fresh rack locations from live `stok_real_fisik` (never relying on stale initial locations).
+ * - Prioritizes alternate fresh locations (Location 2) over previously failed locations when available.
  * - Preserves prior `qty_picked` baseline so `completePickingSuratJalanSupabase` only logs newly picked delta #OUT.
  */
 export async function reopenRemainingPickingSJSupabase(
   no_sj: string,
-  username: string
+  username: string,
+  options?: {
+    preferredLocationsBySku?: Record<string, string>;
+    excludeFailedLocations?: boolean;
+  }
 ): Promise<{
   ok: boolean;
   reason?: string;
@@ -6879,11 +6899,12 @@ export async function reopenRemainingPickingSJSupabase(
   activePickers: string[];
   reopenedCount: number;
   priorPickedBySku: Record<string, number>;
+  updatedLocationsBySku: Record<string, { prevLokasi: string; nextLokasi: string; isAlternate: boolean }>;
 }> {
   const cleanNoSj = String(no_sj || '').trim().toUpperCase();
   const cleanUser = String(username || 'Operator').trim();
   if (!cleanNoSj) {
-    return { ok: false, reason: 'Nomor Surat Jalan tidak valid.', items: [], freshStocksBySku: {}, activePickers: [], reopenedCount: 0, priorPickedBySku: {} };
+    return { ok: false, reason: 'Nomor Surat Jalan tidak valid.', items: [], freshStocksBySku: {}, activePickers: [], reopenedCount: 0, priorPickedBySku: {}, updatedLocationsBySku: {} };
   }
 
   try {
@@ -6902,7 +6923,7 @@ export async function reopenRemainingPickingSJSupabase(
     // 2. Fetch authoritative live rows for this SJ
     const currentRows = await fetchActiveSjRealtimeRowsSupabase(cleanNoSj);
     if (currentRows.length === 0) {
-      return { ok: false, reason: 'Data Surat Jalan tidak ditemukan di database.', items: [], freshStocksBySku: {}, activePickers: [], reopenedCount: 0, priorPickedBySku: {} };
+      return { ok: false, reason: 'Data Surat Jalan tidak ditemukan di database.', items: [], freshStocksBySku: {}, activePickers: [], reopenedCount: 0, priorPickedBySku: {}, updatedLocationsBySku: {} };
     }
 
     // 3. Identify ONLY regular rows that still have remaining qty (qty_picked < qty_req)
@@ -6921,14 +6942,15 @@ export async function reopenRemainingPickingSJSupabase(
         activePickers: [],
         reopenedCount: 0,
         priorPickedBySku: {},
+        updatedLocationsBySku: {},
       };
     }
 
-    // 4. Regenerate FRESH live warehouse rack locations for every remaining SKU
+    // 4. Regenerate FRESH live warehouse rack locations for every remaining SKU (forceRefresh=true agar tidak pakai cache 15dtk)
     const remainingSkus = Array.from(
       new Set(remainingRows.map((r) => String(r.sku || '').trim().toUpperCase()).filter(Boolean))
     );
-    const freshStocksList = await fetchStockForSkus(remainingSkus);
+    const freshStocksList = await fetchStockForSkus(remainingSkus, { forceRefresh: true });
     const freshStocksBySku: Record<string, StockRealtimeItem[]> = {};
     remainingSkus.forEach((s) => {
       freshStocksBySku[s] = [];
@@ -6946,8 +6968,11 @@ export async function reopenRemainingPickingSJSupabase(
     });
 
     const priorPickedBySku: Record<string, number> = {};
+    const updatedLocationsBySku: Record<string, { prevLokasi: string; nextLokasi: string; isAlternate: boolean }> = {};
     const updatedRows: PickingListItem[] = [];
     const patchPromises: Promise<any>[] = [];
+    const preferAlt = options?.excludeFailedLocations ?? true;
+    const preferredMap = options?.preferredLocationsBySku || {};
 
     for (const row of currentRows) {
       const skuKey = String(row.sku || '').trim().toUpperCase();
@@ -6972,9 +6997,29 @@ export async function reopenRemainingPickingSJSupabase(
 
       const isWarehouseTujuan = /manual\s*shipment|alter|marketplace|gudang|warehouse|retur/i.test(row.tujuan || '');
       const isStoreOnly = !isWarehouseTujuan && /store|toko|outlet/i.test(row.tujuan || '');
+      const prevLokasiClean = String(row.lokasi || '-').trim().toUpperCase() || '-';
+      const explicitPref = String(preferredMap[skuKey] || '').trim().toUpperCase();
       const freshLokasi = isStoreOnly
         ? (row.lokasi && row.lokasi !== '-' && row.lokasi !== 'KOSONG' ? row.lokasi : (row.tujuan || 'STORE'))
-        : pickPrimaryFreshWarehouseLocation(freshStocksBySku[skuKey] || []);
+        : explicitPref && explicitPref !== '-' && explicitPref !== 'KOSONG'
+          ? explicitPref
+          : pickPrimaryFreshWarehouseLocation(
+              freshStocksBySku[skuKey] || [],
+              preferAlt && prevLokasiClean !== '-' && prevLokasiClean !== 'KOSONG' ? [prevLokasiClean] : undefined
+            );
+
+      if (skuKey) {
+        updatedLocationsBySku[skuKey] = {
+          prevLokasi: prevLokasiClean,
+          nextLokasi: freshLokasi,
+          isAlternate:
+            Boolean(freshLokasi) &&
+            freshLokasi !== '-' &&
+            freshLokasi !== 'KOSONG' &&
+            prevLokasiClean !== '-' &&
+            prevLokasiClean !== freshLokasi,
+        };
+      }
 
       const nextPickerField = mergePickerNamesWithLastActor(row.picker_name, cleanUser);
       const updatedRow: PickingListItem = {
@@ -7063,6 +7108,7 @@ export async function reopenRemainingPickingSJSupabase(
       activePickers,
       reopenedCount: remainingRows.length,
       priorPickedBySku,
+      updatedLocationsBySku,
     };
   } catch (err) {
     console.warn('Failed to reopen remaining picking SJ:', err);
@@ -7074,6 +7120,7 @@ export async function reopenRemainingPickingSJSupabase(
       activePickers: [],
       reopenedCount: 0,
       priorPickedBySku: {},
+      updatedLocationsBySku: {},
     };
   }
 }

@@ -150,6 +150,7 @@ export interface PickingLogAuditResult {
 }
 
 export type ObstacleRootCause =
+  | 'TERSEDIA_DI_LOKASI_LAIN'
   | 'SELISIH_PESANAN'
   | 'SELISIH_STOK'
   | 'STOK_DI_BLOK_F'
@@ -165,6 +166,12 @@ export interface SkuObstacleDiagnosis {
   onProgressLocs?: Array<{ lokasi: string; qty: number }>;
   perbaikanLocs: Array<{ lokasi: string; qty: number }>;
   storeStocks: Array<{ store: string; qty: number }>;
+  /** Lokasi awal tugas picking yang gagal ditemukan picker beserta stok live saat ini */
+  failedOriginalLocs: Array<{ lokasi: string; liveQty: number }>;
+  /** Lokasi alternatif (Lokasi 2, 3, dst.) di Warehouse/Kolian yang berbeda dari lokasi gagal pertama */
+  alternateWarehouseLocs: Array<{ lokasi: string; qty: number; area: 'Warehouse' | 'Kolian' }>;
+  /** Lokasi terbaik yang disarankan untuk picking susulan (prioritas Lokasi 2 bila tersedia) */
+  suggestedNextLokasi?: string;
   warehouseQty: number;
   kolianQty: number;
   blokFQty: number;
@@ -175,6 +182,8 @@ export interface SkuObstacleDiagnosis {
   freeBlokFQty: number;
   holdingBatches: ActiveBatchHoldInfo[];
   recentOutToday: Array<{ invoice: string; qty: number; lokasi: string; operator: string; timestamp?: string }>;
+  recentInToday: Array<{ invoice: string; qty: number; lokasi: string; operator: string; timestamp?: string }>;
+  syncedAtIso: string;
   rootCause: ObstacleRootCause;
   rootCauseLabel: string;
   rootCauseHint: string;
@@ -721,7 +730,8 @@ export async function diagnosePickingObstaclesForSkus(
   shortBySku: Map<string, number>,
   storePriority: string[],
   productCatalog: ProductItem[],
-  excludeBatchIds: string[] = []
+  excludeBatchIds: string[] = [],
+  failedLocationsBySku?: Map<string, Set<string>>
 ): Promise<Map<string, SkuObstacleDiagnosis>> {
   const result = new Map<string, SkuObstacleDiagnosis>();
   const skus = Array.from(shortBySku.keys())
@@ -729,12 +739,23 @@ export async function diagnosePickingObstaclesForSkus(
     .filter(Boolean);
   if (skus.length === 0) return result;
 
-  // 3 query ringan tertarget HANYA untuk SKU bermasalah (biasanya 1-10 SKU)
-  const [stockRows, reservationMap, recentOutRows] = await Promise.all([
+  const syncedAtIso = new Date().toISOString();
+
+  // 4 query ringan tertarget HANYA untuk SKU kurang/belum terpicking (item Picked 100% dilewati)
+  const expandedExcludeBatches = expandBatchIdsWithBlokF(excludeBatchIds);
+  const [stockRows, reservationMap, recentLogRows, batchPickingLocRows] = await Promise.all([
     fetchStockForSkus(skus, { forceRefresh: true }).catch(() => []),
-    fetchActivePickingReservationsForSkus(skus, expandBatchIdsWithBlokF(excludeBatchIds)),
+    fetchActivePickingReservationsForSkus(skus, expandedExcludeBatches),
     (async () => {
-      const all: Array<{ invoice?: string; sku?: string; qty?: number; lokasi?: string; operator?: string; timestamp?: string }> = [];
+      const all: Array<{
+        invoice?: string;
+        type?: string;
+        sku?: string;
+        qty?: number;
+        lokasi?: string;
+        operator?: string;
+        timestamp?: string;
+      }> = [];
       const inClause = skus.slice(0, 40).map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
       if (!inClause) return all;
       try {
@@ -742,7 +763,26 @@ export async function diagnosePickingObstaclesForSkus(
           'log_produk',
           'GET',
           null,
-          `select=invoice,sku,qty,lokasi,operator,timestamp&sku=in.(${encodeURIComponent(inClause)})&type=in.(OUT,ADJ_OUT)&order=id.desc&limit=120`
+          `select=invoice,type,sku,qty,lokasi,operator,timestamp&sku=in.(${encodeURIComponent(inClause)})&type=in.(OUT,ADJ_OUT,IN,ADJ_IN)&order=id.desc&limit=160`
+        );
+        if (Array.isArray(rows)) all.push(...rows);
+      } catch {
+        // fail-safe
+      }
+      return all;
+    })(),
+    (async () => {
+      const all: Array<{ sku?: string; lokasi?: string }> = [];
+      if (expandedExcludeBatches.length === 0) return all;
+      const skuClause = skus.slice(0, 40).map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
+      const sjClause = expandedExcludeBatches.slice(0, 30).map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
+      if (!skuClause || !sjClause) return all;
+      try {
+        const rows = await supabaseFetch<typeof all>(
+          'picking_list',
+          'GET',
+          null,
+          `select=sku,lokasi&no_sj=in.(${encodeURIComponent(sjClause)})&sku=in.(${encodeURIComponent(skuClause)})&limit=200`
         );
         if (Array.isArray(rows)) all.push(...rows);
       } catch {
@@ -752,11 +792,23 @@ export async function diagnosePickingObstaclesForSkus(
     })(),
   ]);
 
+  // Peta lokasi awal dari picking_list batch yang gagal (menjamin Lokasi 1 selalu akurat lintas channel)
+  const batchPickingLocBySku = new Map<string, Set<string>>();
+  for (const r of batchPickingLocRows) {
+    const s = String(r.sku || '').trim().toUpperCase();
+    const l = String(r.lokasi || '').trim().toUpperCase();
+    if (!s || !l || isKosongOrEmptyLocation(l)) continue;
+    if (!batchPickingLocBySku.has(s)) batchPickingLocBySku.set(s, new Set());
+    batchPickingLocBySku.get(s)!.add(l);
+  }
+
   const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
 
   for (const sku of skus) {
     const shortQty = shortBySku.get(sku) || 1;
-    const rows = stockRows.filter((r) => String(r.sku || '').trim().toUpperCase() === sku && (Number(r.sisa_stok) || 0) > 0);
+    const rows = stockRows.filter(
+      (r) => String(r.sku || '').trim().toUpperCase() === sku && (Number(r.sisa_stok) || 0) > 0
+    );
 
     const warehouseLocs: Array<{ lokasi: string; qty: number }> = [];
     const kolianLocs: Array<{ lokasi: string; qty: number }> = [];
@@ -780,6 +832,55 @@ export async function diagnosePickingObstaclesForSkus(
         kolianLocs.push({ lokasi: lok, qty });
       } else {
         warehouseLocs.push({ lokasi: lok, qty });
+      }
+    }
+
+    // Urutkan lokasi per zona (qty terbanyak dulu, lalu alfabetis)
+    const sortLocs = (arr: Array<{ lokasi: string; qty: number }>) =>
+      arr.sort((a, b) => (b.qty !== a.qty ? b.qty - a.qty : a.lokasi.localeCompare(b.lokasi)));
+    sortLocs(warehouseLocs);
+    sortLocs(kolianLocs);
+    sortLocs(blokFLocs);
+
+    // Identifikasi Lokasi Awal Gagal vs Lokasi Alternatif (Lokasi 2, 3, dst.)
+    const failedLocSet = new Set<string>();
+    const rawFailedSet = failedLocationsBySku?.get(sku);
+    if (rawFailedSet) {
+      for (const rawLok of rawFailedSet) {
+        const clean = String(rawLok || '').trim().toUpperCase();
+        if (clean && !isKosongOrEmptyLocation(clean)) {
+          failedLocSet.add(clean);
+        }
+      }
+    }
+    const fromPickingList = batchPickingLocBySku.get(sku);
+    if (fromPickingList) {
+      for (const plLok of fromPickingList) {
+        failedLocSet.add(plLok);
+      }
+    }
+
+    const liveQtyByLoc = new Map<string, number>();
+    for (const l of [...warehouseLocs, ...kolianLocs, ...blokFLocs]) {
+      liveQtyByLoc.set(l.lokasi, (liveQtyByLoc.get(l.lokasi) || 0) + l.qty);
+    }
+
+    const failedOriginalLocs = Array.from(failedLocSet).map((lok) => ({
+      lokasi: lok,
+      liveQty: liveQtyByLoc.get(lok) || 0,
+    }));
+
+    const alternateWarehouseLocs: Array<{ lokasi: string; qty: number; area: 'Warehouse' | 'Kolian' }> = [];
+    if (failedLocSet.size > 0) {
+      for (const l of warehouseLocs) {
+        if (!failedLocSet.has(l.lokasi)) {
+          alternateWarehouseLocs.push({ lokasi: l.lokasi, qty: l.qty, area: 'Warehouse' });
+        }
+      }
+      for (const l of kolianLocs) {
+        if (!failedLocSet.has(l.lokasi)) {
+          alternateWarehouseLocs.push({ lokasi: l.lokasi, qty: l.qty, area: 'Kolian' });
+        }
       }
     }
 
@@ -827,9 +928,11 @@ export async function diagnosePickingObstaclesForSkus(
       }
     }
 
-    const recentOutToday = recentOutRows
+    const recentOutToday = recentLogRows
       .filter((lg) => {
         if (String(lg.sku || '').trim().toUpperCase() !== sku) return false;
+        const t = String(lg.type || '').trim().toUpperCase();
+        if (t !== 'OUT' && t !== 'ADJ_OUT') return false;
         if (lg.timestamp) {
           const ts = new Date(lg.timestamp).getTime();
           if (Number.isFinite(ts) && ts < cutoff24h) return false;
@@ -845,26 +948,56 @@ export async function diagnosePickingObstaclesForSkus(
         timestamp: lg.timestamp,
       }));
 
-    // Diagnosa akar masalah
+    const recentInToday = recentLogRows
+      .filter((lg) => {
+        if (String(lg.sku || '').trim().toUpperCase() !== sku) return false;
+        const t = String(lg.type || '').trim().toUpperCase();
+        if (t !== 'IN' && t !== 'ADJ_IN') return false;
+        if (lg.timestamp) {
+          const ts = new Date(lg.timestamp).getTime();
+          if (Number.isFinite(ts) && ts < cutoff24h) return false;
+        }
+        return (Number(lg.qty) || 0) > 0;
+      })
+      .slice(0, 6)
+      .map((lg) => ({
+        invoice: String(lg.invoice || '-'),
+        qty: Number(lg.qty) || 0,
+        lokasi: String(lg.lokasi || '-'),
+        operator: cleanOperatorNameSimple(lg.operator),
+        timestamp: lg.timestamp,
+      }));
+
+    const suggestedNextLokasi =
+      alternateWarehouseLocs[0]?.lokasi ||
+      warehouseLocs[0]?.lokasi ||
+      kolianLocs[0]?.lokasi ||
+      blokFLocs[0]?.lokasi ||
+      undefined;
+
+    // Diagnosa akar masalah (prioritaskan temuan Lokasi 2 / Alternatif saat Re-Sync!)
     let rootCause: ObstacleRootCause;
     let rootCauseLabel: string;
     let rootCauseHint: string;
 
-    if (freeBlokFQty > 0 && warehouseQty + kolianQty === 0) {
+    if (alternateWarehouseLocs.length > 0 && freeWarehouseAndKolianQty > 0) {
+      const altStr = alternateWarehouseLocs.map((l) => `${l.lokasi} [${l.qty}]`).join(', ');
+      const failedStr = failedOriginalLocs.map((l) => `${l.lokasi} [${l.liveQty}]`).join(', ');
+      rootCause = 'TERSEDIA_DI_LOKASI_LAIN';
+      rootCauseLabel = `Tersedia di Lokasi Lain (${alternateWarehouseLocs[0].lokasi})`;
+      rootCauseHint = `Lokasi awal (${failedStr}) tidak terambil, namun hasil Re-Sync menemukan stok tersedia di lokasi lain: ${altStr}. Klik Lanjutkan Sisa Picking untuk langsung mengarahkan picker ke ${alternateWarehouseLocs[0].lokasi}.`;
+    } else if (freeBlokFQty > 0 && warehouseQty + kolianQty === 0) {
       rootCause = 'STOK_DI_BLOK_F';
       rootCauseLabel = 'Stok Tersedia di Blok F';
       rootCauseHint = `Warehouse & Kolian 0 pcs, tetapi ada ${freeBlokFQty} pcs bebas di Blok F (${blokFLocs.map((l) => `${l.lokasi} [${l.qty}]`).join(', ')}). Kirim sisa ke Tugas Picking Blok F.`;
-    } else if (
-      activeReservedQty > 0 &&
-      physicalPickableQty < activeReservedQty + shortQty
-    ) {
+    } else if (activeReservedQty > 0 && physicalPickableQty < activeReservedQty + shortQty) {
       rootCause = 'SELISIH_PESANAN';
       rootCauseLabel = 'Selisih Pesanan (Rebutan Antrean)';
       rootCauseHint = `Stok fisik ${physicalPickableQty} pcs, namun ${activeReservedQty} pcs sedang ditahan ${holdingBatches.length} batch lain (${holdingBatches.slice(0, 3).map((b) => `${b.no_sj} (${b.qty})`).join(', ')}). Fokus tarik Store / Pending.`;
     } else if (freeWarehouseAndKolianQty >= shortQty) {
       rootCause = 'SELISIH_STOK';
       rootCauseLabel = 'Indikasi Selisih Stok Fisik';
-      rootCauseHint = `Sistem mencatat masih ada ${freeWarehouseAndKolianQty} pcs bebas di Warehouse/Kolian (${[...warehouseLocs, ...kolianLocs].map((l) => `${l.lokasi} [${l.qty}]`).join(', ')}) tanpa antrean batch lain, namun gagal terambil. Cek fisik rak atau jadwalkan SO.`;
+      rootCauseHint = `Sistem mencatat masih ada ${freeWarehouseAndKolianQty} pcs bebas di Warehouse/Kolian (${[...warehouseLocs, ...kolianLocs].map((l) => `${l.lokasi} [${l.qty}]`).join(', ')}) tanpa lokasi cadangan lain, namun gagal terambil. Cek fisik rak atau jadwalkan SO.`;
     } else if (physicalPickableQty === 0 && recentOutToday.length > 0 && storeStocks.length > 0) {
       rootCause = 'SELISIH_PESANAN';
       rootCauseLabel = 'Selisih Pesanan (Baru Habis Diambil Batch Lain)';
@@ -899,6 +1032,9 @@ export async function diagnosePickingObstaclesForSkus(
       onProgressLocs,
       perbaikanLocs,
       storeStocks,
+      failedOriginalLocs,
+      alternateWarehouseLocs,
+      suggestedNextLokasi,
       warehouseQty,
       kolianQty,
       blokFQty,
@@ -909,6 +1045,8 @@ export async function diagnosePickingObstaclesForSkus(
       freeBlokFQty,
       holdingBatches,
       recentOutToday,
+      recentInToday,
+      syncedAtIso,
       rootCause,
       rootCauseLabel,
       rootCauseHint,
@@ -1045,12 +1183,27 @@ export async function sendShortageToBlokFPickingSupabase(params: {
 
 export async function sendShortageToWarehousePickingSupabase(
   parentBatchId: string,
-  actor: string = 'Admin'
-): Promise<{ success: boolean; error?: string }> {
+  actor: string = 'Admin',
+  options?: {
+    preferredLocationsBySku?: Record<string, string>;
+    excludeFailedLocations?: boolean;
+  }
+): Promise<{
+  success: boolean;
+  error?: string;
+  updatedLocationsBySku?: Record<string, { prevLokasi: string; nextLokasi: string; isAlternate: boolean }>;
+}> {
   const cleanParent = getParentBatchSjCode(parentBatchId);
   if (!cleanParent) return { success: false, error: 'Kode batch tidak valid.' };
-  const res = await reopenRemainingPickingSJSupabase(cleanParent, actor);
-  return { success: res.ok, error: res.reason };
+  const res = await reopenRemainingPickingSJSupabase(cleanParent, actor, {
+    preferredLocationsBySku: options?.preferredLocationsBySku,
+    excludeFailedLocations: options?.excludeFailedLocations ?? true,
+  });
+  return {
+    success: res.ok,
+    error: res.reason,
+    updatedLocationsBySku: res.updatedLocationsBySku,
+  };
 }
 
 export function generatePickingObstaclesWaReport(params: {
@@ -1423,4 +1576,274 @@ export function partitionPickingObstaclesForBanner<
     resolvedCount: resolvedShortKeys.size + resolvedOverCount + resolvedWrongCount,
   };
 }
+
+// ============================================================================
+// TWO-PASS PICKING LOCATION & DELTA STOCK UPDATE ENGINE (ZERO-WASTE EGRESS)
+// Pass 1: Saat Import / Load awal -> catat cursor waktu sync (`recordChannelStockSyncTimestamp`)
+// Pass 2: Tepat saat klik Cetak / Kirim Tugas Picking (atau tombol Delta Update) ->
+//         probe mutasi `log_produk` + `stok_real_fisik.updated_at` khusus SKU batch sejak cursor,
+//         lalu HANYA re-fetch `stok_real_fisik` untuk SKU yang benar-benar berubah (0-2 KB).
+// ============================================================================
+
+const channelLastStockSyncIsoMap = new Map<string, string>();
+
+export function recordChannelStockSyncTimestamp(channelKey: string, iso?: string): string {
+  const cleanKey = String(channelKey || 'default').trim().toLowerCase();
+  const stamp = iso || new Date().toISOString();
+  channelLastStockSyncIsoMap.set(cleanKey, stamp);
+  return stamp;
+}
+
+export function getChannelStockSyncTimestamp(channelKey: string): string | null {
+  const cleanKey = String(channelKey || 'default').trim().toLowerCase();
+  return channelLastStockSyncIsoMap.get(cleanKey) || null;
+}
+
+export type StockDeltaChangeType =
+  | 'MOVED_LOCATION'
+  | 'BECAME_EMPTY'
+  | 'RESTOCKED'
+  | 'QTY_CHANGED';
+
+export interface StockDeltaChange {
+  sku: string;
+  prevPrimaryLokasi: string;
+  nextPrimaryLokasi: string;
+  prevQty: number;
+  nextQty: number;
+  changeType: StockDeltaChangeType;
+}
+
+export interface DeltaStockSyncResult<T extends PickableAvailabilityLike> {
+  stockMap: Map<string, T>;
+  checkedAtIso: string;
+  usedDeltaProbe: boolean;
+  mutatedSkuCount: number;
+  changes: StockDeltaChange[];
+  activeReservations?: Map<string, ActiveSkuReservation>;
+}
+
+/**
+ * Menjalankan Delta Update Lokasi super-hemat egress khusus untuk SKU dalam batch aktif.
+ * - Jika `sinceIso` tersedia (< 18 jam) dan seluruh SKU target sudah ada di `currentStockMap`,
+ *   sistem hanya mengecek delta `log_produk` & `stok_real_fisik.updated_at` sejak `sinceIso` (~300–600B),
+ *   lalu hanya me-refetch `stok_real_fisik` untuk SKU yang benar-benar bermutasi.
+ * - Jika ada SKU baru yang belum ada di `currentStockMap`, hanya SKU yang belum ada + yang bermutasi yg ditarik.
+ * - Opsional sekaligus menyegarkan `activeReservations` agar antrean batch baru antar-admin ikut terdeteksi.
+ */
+export async function deltaSyncLiveStockForSkus<T extends PickableAvailabilityLike>(params: {
+  skus: string[];
+  currentStockMap: Map<string, T>;
+  sinceIso?: string | null;
+  channelKey?: string;
+  forceFullForSkus?: boolean;
+  alsoRefreshReservations?: boolean;
+  excludeBatchIds?: string[];
+  buildFallbackEntry?: (sku: string) => T;
+}): Promise<DeltaStockSyncResult<T>> {
+  const {
+    skus,
+    currentStockMap,
+    sinceIso,
+    channelKey,
+    forceFullForSkus = false,
+    alsoRefreshReservations = false,
+    excludeBatchIds = [],
+    buildFallbackEntry,
+  } = params;
+
+  const cleanSkus = Array.from(
+    new Set(skus.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))
+  );
+  const nowIso = new Date().toISOString();
+
+  if (cleanSkus.length === 0) {
+    return {
+      stockMap: new Map(currentStockMap),
+      checkedAtIso: nowIso,
+      usedDeltaProbe: true,
+      mutatedSkuCount: 0,
+      changes: [],
+      activeReservations: alsoRefreshReservations ? new Map() : undefined,
+    };
+  }
+
+  // Tentukan cursor sejak kapan kita cek delta
+  const effectiveSinceIso = sinceIso || (channelKey ? getChannelStockSyncTimestamp(channelKey) : null);
+  const sinceMs = effectiveSinceIso ? new Date(effectiveSinceIso).getTime() : NaN;
+  const maxDeltaWindowMs = 18 * 60 * 60 * 1000;
+  const canUseDelta =
+    !forceFullForSkus &&
+    Boolean(effectiveSinceIso) &&
+    Number.isFinite(sinceMs) &&
+    Date.now() - sinceMs >= 0 &&
+    Date.now() - sinceMs < maxDeltaWindowMs;
+
+  // Mundurkan 15 detik dari sinceIso untuk kompensasi clock-skew antar device/server
+  const safeSinceIso = canUseDelta
+    ? new Date(Math.max(0, sinceMs - 15_000)).toISOString()
+    : null;
+
+  const missingSkus = cleanSkus.filter((s) => !currentStockMap.has(s));
+  const trackedSkus = cleanSkus.filter((s) => currentStockMap.has(s));
+
+  const reservationsPromise = alsoRefreshReservations
+    ? fetchActivePickingReservationsForSkus(cleanSkus, expandBatchIdsWithBlokF(excludeBatchIds)).catch(
+        () => new Map<string, ActiveSkuReservation>()
+      )
+    : Promise.resolve(undefined);
+
+  let skusToRefetch = new Set<string>(missingSkus);
+  let usedDeltaProbe = false;
+
+  if (canUseDelta && safeSinceIso && trackedSkus.length > 0) {
+    usedDeltaProbe = true;
+    // Probe ringan paralel: log_produk (menangkap #OUT/#IN/ADJ termasuk baris stok 0 yang dihapus)
+    // + stok_real_fisik.updated_at (menangkap edit/putaway langsung di tabel stok)
+    const CHUNK_SIZE = 60;
+    const probeFailedRef = { failed: false };
+    for (let i = 0; i < trackedSkus.length; i += CHUNK_SIZE) {
+      const chunk = trackedSkus.slice(i, i + CHUNK_SIZE);
+      const inClause = chunk.map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
+      const encIn = encodeURIComponent(inClause);
+      const encSince = encodeURIComponent(safeSinceIso);
+
+      try {
+        const [logDelta, stockDelta] = await Promise.all([
+          supabaseFetch<Array<{ sku?: string }>>(
+            'log_produk',
+            'GET',
+            null,
+            `select=sku&sku=in.(${encIn})&timestamp=gt.${encSince}&limit=500`
+          ),
+          supabaseFetch<Array<{ sku?: string }>>(
+            'stok_real_fisik',
+            'GET',
+            null,
+            `select=sku&sku=in.(${encIn})&updated_at=gt.${encSince}&limit=500`
+          ),
+        ]);
+
+        if (Array.isArray(logDelta)) {
+          for (const row of logDelta) {
+            const k = String(row?.sku || '').trim().toUpperCase();
+            if (k) skusToRefetch.add(k);
+          }
+        }
+        if (Array.isArray(stockDelta)) {
+          for (const row of stockDelta) {
+            const k = String(row?.sku || '').trim().toUpperCase();
+            if (k) skusToRefetch.add(k);
+          }
+        }
+      } catch (err) {
+        console.warn('[DeltaStockSync] Probe gagal, fallback refresh target SKU batch:', err);
+        probeFailedRef.failed = true;
+        break;
+      }
+    }
+
+    if (probeFailedRef.failed) {
+      usedDeltaProbe = false;
+      skusToRefetch = new Set(cleanSkus);
+    }
+  } else if (!canUseDelta) {
+    skusToRefetch = new Set(cleanSkus);
+  }
+
+  const nextStockMap = new Map<string, T>(currentStockMap);
+  const changes: StockDeltaChange[] = [];
+  const refetchList = Array.from(skusToRefetch);
+
+  if (refetchList.length > 0) {
+    const freshRows = await fetchStockForSkus(refetchList, { forceRefresh: true }).catch(() => []);
+    const bySkuLocs = new Map<string, Array<{ lokasi: string; qty: number; area: string; priority: number }>>();
+    for (const row of freshRows) {
+      const sku = String(row.sku || '').trim().toUpperCase();
+      const lok = String(row.lokasi || '').trim().toUpperCase();
+      const qty = Number(row.sisa_stok) || 0;
+      if (!sku || !lok || qty <= 0) continue;
+      const priority = getPickingPriority(lok, row.area);
+      const area = getAreaFromLokasi(lok, row.area);
+      if (priority > 3 || area === 'Perbaikan' || area === 'Anomali') continue;
+      if (!bySkuLocs.has(sku)) bySkuLocs.set(sku, []);
+      bySkuLocs.get(sku)!.push({ lokasi: lok, qty, area, priority });
+    }
+
+    for (const sku of refetchList) {
+      const locs = (bySkuLocs.get(sku) || []).sort((a, b) => {
+        if (a.priority !== b.priority) return a.priority - b.priority;
+        if (b.qty !== a.qty) return b.qty - a.qty;
+        return a.lokasi.localeCompare(b.lokasi);
+      });
+      const nextWhTotal = locs.reduce((s, l) => s + l.qty, 0);
+      const nextPrimary = locs.length > 0 ? locs[0].lokasi : '-';
+
+      const prev = currentStockMap.get(sku);
+      const prevPrimary = prev?.primaryLokasi || '-';
+      const prevQty = prev?.warehouseTotalQty ?? 0;
+
+      const baseEntry: T =
+        prev
+          ? {
+              ...prev,
+              warehouseTotalQty: nextWhTotal,
+              primaryLokasi: nextPrimary,
+              locations: locs,
+            }
+          : buildFallbackEntry
+            ? {
+                ...buildFallbackEntry(sku),
+                warehouseTotalQty: nextWhTotal,
+                primaryLokasi: nextPrimary,
+                locations: locs,
+              }
+            : ({
+                sku,
+                warehouseTotalQty: nextWhTotal,
+                primaryLokasi: nextPrimary,
+                locations: locs,
+                storeStocks: [],
+              } as unknown as T);
+
+      nextStockMap.set(sku, baseEntry);
+
+      if (prev) {
+        const locChanged = prevPrimary !== nextPrimary;
+        const qtyChanged = prevQty !== nextWhTotal;
+        if (locChanged || qtyChanged) {
+          let changeType: StockDeltaChangeType = 'QTY_CHANGED';
+          if (prevQty > 0 && nextWhTotal === 0) changeType = 'BECAME_EMPTY';
+          else if (prevQty === 0 && nextWhTotal > 0) changeType = 'RESTOCKED';
+          else if (locChanged) changeType = 'MOVED_LOCATION';
+
+          changes.push({
+            sku,
+            prevPrimaryLokasi: prevPrimary,
+            nextPrimaryLokasi: nextPrimary,
+            prevQty,
+            nextQty: nextWhTotal,
+            changeType,
+          });
+        }
+      }
+    }
+  }
+
+  if (channelKey) {
+    recordChannelStockSyncTimestamp(channelKey, nowIso);
+  }
+
+  const activeReservations = await reservationsPromise;
+
+  return {
+    stockMap: nextStockMap,
+    checkedAtIso: nowIso,
+    usedDeltaProbe,
+    mutatedSkuCount: refetchList.length,
+    changes,
+    activeReservations,
+  };
+}
+
 

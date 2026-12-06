@@ -66,6 +66,7 @@ import {
   sortPickingItemsByLocationPriority,
 } from '../../services/igLiveService';
 import { DEFAULT_ONLINE_FULFILMENT_SETUP } from '../../services/onlineFulfilmentService';
+import { recordChannelStockSyncTimestamp } from '../../services/pickingZoneAndAuditService';
 import { getFormalStoreBrandName } from '../../services/emailService';
 import { isSuperadmin } from '../../services/permissions';
 import { BulkUpdateResiIgLiveModal } from './BulkUpdateResiIgLiveModal';
@@ -352,6 +353,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
               productCatalogRef.current,
               { forceRefresh: force }
             ).then((map) => {
+              recordChannelStockSyncTimestamp('iglive');
               setStockMap(map);
             })
           );
@@ -911,7 +913,8 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
 
   const handlePrintPickingSjA4 = async (
     blocks: IGLivePlannedCourierBlock[],
-    invoiceMap?: Map<string, string>
+    invoiceMap?: Map<string, string>,
+    skipStockRefetch = false
   ) => {
     if (blocks.length === 0) {
       onShowToast('Tidak ada blok kurir untuk dicetak di SJ Picking A4.', 'warning');
@@ -919,7 +922,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     }
 
     const allBlockOrders = blocks.flatMap((b) => b.plannedOrders.map((p) => p.order));
-    if (allBlockOrders.length > 0) {
+    if (!skipStockRefetch && allBlockOrders.length > 0) {
       try {
         const freshMap = await fetchLiveWarehouseAndStoreAvailability(
           allBlockOrders as any,
@@ -1917,12 +1920,13 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
             selectedOrders={processBatchOrders}
             allOrders={orders}
             stockMap={stockMap}
+            onStockMapUpdated={setStockMap}
             productCatalog={productCatalog}
             actor={actorName}
             gasUrl={gasUrl}
             onClose={() => setProcessBatchOrders(null)}
             onPrintChecklist={handlePrintChecklistA4}
-            onPrintPickingSj={handlePrintPickingSjA4}
+            onPrintPickingSj={(blocks, invoiceMap) => handlePrintPickingSjA4(blocks, invoiceMap, true)}
             onCommitted={(updatedOrders) => {
               setOrders(updatedOrders);
               setSelectedOrderIds(new Set());

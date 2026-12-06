@@ -16,6 +16,7 @@ import {
   ArrowRight,
   MapPin,
   Tag,
+  RefreshCw,
 } from 'lucide-react';
 import {
   OnlineOrder,
@@ -39,6 +40,9 @@ import {
   allocateBlocksByZoneWithReservations,
   ActiveSkuReservation,
   isKosongOrEmptyLocation,
+  deltaSyncLiveStockForSkus,
+  getChannelStockSyncTimestamp,
+  StockDeltaChange,
 } from '../../../services/pickingZoneAndAuditService';
 
 interface OnlineProcessBatchModalProps {
@@ -71,6 +75,7 @@ interface OnlineProcessBatchModalProps {
     }>;
     channel: PickingChannel;
   }) => void;
+  onStockMapUpdated?: (nextStockMap: Map<string, SkuAvailabilityInfo>) => void;
   onShowToast: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
@@ -97,6 +102,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
   onPrintLabelA6,
   onPrintPickingSj,
   onCompleted,
+  onStockMapUpdated,
   onShowToast,
 }) => {
   const dateDefaults = useMemo(() => getDefaultSeqDate(setup.closingHour), [setup.closingHour]);
@@ -115,6 +121,24 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
   } | null>(null);
   const [alreadyClaimedByOther, setAlreadyClaimedByOther] = useState<OnlineOrder[]>([]);
   const [activeReservations, setActiveReservations] = useState<Map<string, ActiveSkuReservation>>(new Map());
+  const channelSyncKey = `online:${marketplace}`;
+  const [liveStockMap, setLiveStockMap] = useState<Map<string, SkuAvailabilityInfo>>(() => new Map(stockMap));
+  const [lastStockSyncIso, setLastStockSyncIso] = useState<string | null>(
+    () => getChannelStockSyncTimestamp(channelSyncKey) || new Date().toISOString()
+  );
+  const [deltaSyncing, setDeltaSyncing] = useState<boolean>(false);
+  const [deltaChanges, setDeltaChanges] = useState<StockDeltaChange[]>([]);
+
+  useEffect(() => {
+    setLiveStockMap((prev) => {
+      if (stockMap.size === 0) return prev;
+      const merged = new Map(prev);
+      stockMap.forEach((val, key) => {
+        if (!merged.has(key)) merged.set(key, val);
+      });
+      return merged;
+    });
+  }, [stockMap]);
 
   const fonnteCfg = useMemo(() => getFonnteConfig(), []);
 
@@ -226,10 +250,10 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
             orderSeqNos: it.orderSeqNos,
           })),
         })),
-        stockMap,
+        liveStockMap,
         activeReservations
       ),
-    [planned.blocks, stockMap, activeReservations]
+    [planned.blocks, liveStockMap, activeReservations]
   );
 
   // Hitung item yang stok bebasnya kurang dari kebutuhan (memperhitungkan reservasi antrean picking aktif)
@@ -251,7 +275,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
     for (const alloc of zoneAllocations.values()) {
       for (const it of alloc.warehouseItems) {
         if (!it.isKosong) continue;
-        const avail = stockMap.get(it.sku);
+        const avail = liveStockMap.get(it.sku);
         const resv = activeReservations.get(it.sku);
         const existingIdx = seen.get(it.sku);
         if (existingIdx !== undefined) {
@@ -275,7 +299,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
       }
     }
     return list;
-  }, [zoneAllocations, stockMap, activeReservations]);
+  }, [zoneAllocations, liveStockMap, activeReservations]);
 
   const totalBlokFBlocksCount = useMemo(() => {
     let cnt = 0;
@@ -285,12 +309,65 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
     return cnt;
   }, [zoneAllocations]);
 
+  const formatSyncTime = (iso?: string | null) => {
+    if (!iso) return '-';
+    try {
+      return new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    } catch {
+      return '-';
+    }
+  };
+
+  // Pass 2: Delta Update Lokasi super-hemat egress (cek mutasi log_produk + stok_real_fisik sejak sync awal)
+  const runDeltaLocationSync = async (silentIfNoChange = false) => {
+    const skus = batchSkuSignature ? batchSkuSignature.split(',').filter(Boolean) : [];
+    if (skus.length === 0) return { stockMap: liveStockMap, changes: [] as StockDeltaChange[] };
+    setDeltaSyncing(true);
+    try {
+      const res = await deltaSyncLiveStockForSkus<SkuAvailabilityInfo>({
+        skus,
+        currentStockMap: liveStockMap,
+        sinceIso: lastStockSyncIso,
+        channelKey: channelSyncKey,
+        alsoRefreshReservations: true,
+      });
+      setLiveStockMap(res.stockMap);
+      setLastStockSyncIso(res.checkedAtIso);
+      if (res.activeReservations) {
+        setActiveReservations(res.activeReservations);
+      }
+      if (res.changes.length > 0) {
+        setDeltaChanges(res.changes);
+        onStockMapUpdated?.(res.stockMap);
+      }
+      if (!silentIfNoChange) {
+        if (res.changes.length > 0) {
+          const preview = res.changes
+            .slice(0, 3)
+            .map((c) => `${c.sku} (${c.prevPrimaryLokasi}→${c.nextPrimaryLokasi})`)
+            .join(', ');
+          onShowToast(
+            `Delta Update selesai: ${res.changes.length} SKU berubah lokasi/stok (${preview}${res.changes.length > 3 ? `, +${res.changes.length - 3}` : ''}).`,
+            'info'
+          );
+        } else {
+          onShowToast('Delta Update: seluruh lokasi & stok SKU batch ini masih sama (terkini).', 'success');
+        }
+      }
+      return { stockMap: res.stockMap, changes: res.changes };
+    } catch {
+      return { stockMap: liveStockMap, changes: [] as StockDeltaChange[] };
+    } finally {
+      setDeltaSyncing(false);
+    }
+  };
+
   const handleCopyWa = (block: PlannedCourierBlock) => {
     const alloc = zoneAllocations.get(block.batchNoSj);
     const blockWithAlloc: PlannedCourierBlock = alloc
       ? { ...block, zone: 'WAREHOUSE', allocatedItems: alloc.warehouseItems }
       : block;
-    const txt = generateOnlinePickingWaMessage(blockWithAlloc, stockMap, undefined, marketplace);
+    const txt = generateOnlinePickingWaMessage(blockWithAlloc, liveStockMap, undefined, marketplace);
     navigator.clipboard.writeText(txt);
     setCopiedBatch(block.batchNoSj);
     onShowToast(`Teks WA ${block.label} disalin`, 'info');
@@ -306,12 +383,27 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
     setShowChecklistWarning(false);
     setSubmitting(true);
     try {
+      // PASS 2 OTOMATIS (tepat di detik klik Kirim / Cetak):
+      // Cek delta mutasi sejak import / buka modal agar lokasi rak pada SJ/WA/App 100% terkini.
+      const deltaRes = await runDeltaLocationSync(true);
+      const freshStockMap = deltaRes.stockMap;
+      if (deltaRes.changes.length > 0) {
+        const movedPreview = deltaRes.changes
+          .slice(0, 2)
+          .map((c) => `${c.sku}: ${c.prevPrimaryLokasi}→${c.nextPrimaryLokasi}`)
+          .join(', ');
+        onShowToast(
+          `Delta Update otomatis: ${deltaRes.changes.length} SKU diperbarui lokasinya sebelum kirim (${movedPreview}${deltaRes.changes.length > 2 ? `, +${deltaRes.changes.length - 2}` : ''}).`,
+          'info'
+        );
+      }
+
       // Tugas Picking selalu dibuat di App untuk semua channel agar QR #OUT & status Picked selalu aktif
       const sendToApp = true;
       const sendWaFonnte = channel === 'wa' || (channel === 'app' && alsoSendWa);
       const res = await commitOnlineBatchPicking({
         blocks: planned.blocks,
-        stockMap,
+        stockMap: freshStockMap,
         allOrders,
         actor,
         sendToApp,
@@ -341,7 +433,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
         for (const cb of res.createdBatches) {
           if (cb.invoicePicking) invMap.set(cb.batchNoSj, cb.invoicePicking);
         }
-        onPrintPickingSj(res.actualBlocks, stockMap, invMap);
+        onPrintPickingSj(res.actualBlocks, freshStockMap, invMap);
       }
 
       onCompleted({
@@ -427,6 +519,52 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
                 Besok ({dateDefaults.tomorrowStr.slice(5)})
               </button>
             </div>
+          </div>
+
+          {/* Pass 2 Delta Update Bar (Hemat Egress — hanya cek mutasi sejak sync awal + otomatis saat Kirim/Cetak) */}
+          <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                <MapPin className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <span>
+                  Lokasi rak terakhir disinkronkan <b className="font-mono text-slate-900 dark:text-white">{formatSyncTime(lastStockSyncIso)}</b> ·{' '}
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Delta Update otomatis berjalan tepat saat klik Kirim / Cetak.
+                  </span>
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={deltaSyncing || submitting || !batchSkuSignature}
+                onClick={() => void runDeltaLocationSync(false)}
+                className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${deltaSyncing ? 'animate-spin' : ''}`} />
+                {deltaSyncing ? 'Cek Delta...' : 'Delta Update Lokasi'}
+              </button>
+            </div>
+            {deltaChanges.length > 0 && (
+              <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-1.5 text-[10.5px]">
+                <span className="font-bold text-indigo-700 dark:text-indigo-300">
+                  Perubahan terbaru ({deltaChanges.length} SKU):
+                </span>
+                {deltaChanges.slice(0, 6).map((c) => (
+                  <span
+                    key={c.sku}
+                    className={`px-1.5 py-0.5 rounded font-mono font-bold border ${
+                      c.changeType === 'BECAME_EMPTY'
+                        ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border-rose-300 dark:border-rose-800'
+                        : 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                    }`}
+                  >
+                    {c.sku}: {c.prevPrimaryLokasi}→{c.nextQty === 0 ? 'KOSONG' : c.nextPrimaryLokasi} [{c.nextQty}]
+                  </span>
+                ))}
+                {deltaChanges.length > 6 && (
+                  <span className="text-slate-500">+{deltaChanges.length - 6} lainnya</span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Peringatan Real-time jika ada pesanan yang ternyata sudah diproses admin lain */}
@@ -710,7 +848,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
                               Zona Warehouse ({block.batchNoSj})
                             </div>
                             {sortedWhItems.map((it, idx) => {
-                              const avail = stockMap.get(it.sku);
+                              const avail = liveStockMap.get(it.sku);
                               const isEmpty = it.isKosong || isKosongOrEmptyLocation(it.lokasi);
                               const master = lookupProductBySku(it.sku, undefined, it.nama_produk, it.size);
                               const dispName = master.nama_produk || it.nama_produk;

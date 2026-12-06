@@ -13,6 +13,7 @@ import {
   ChevronDown,
   ChevronRight,
   Store,
+  RefreshCw,
 } from 'lucide-react';
 import { ManualShipmentOrder, ProductItem } from '../../types';
 import { lookupProductBySku } from '../../utils/productLookup';
@@ -28,6 +29,12 @@ import {
   isMarketplaceFulfillmentItem,
 } from '../../services/gasManualShipment';
 
+import {
+  deltaSyncLiveStockForSkus,
+  getChannelStockSyncTimestamp,
+  StockDeltaChange,
+} from '../../services/pickingZoneAndAuditService';
+
 interface ManualProcessBatchModalProps {
   selectedOrders: ManualShipmentOrder[];
   allOrders: ManualShipmentOrder[];
@@ -38,6 +45,7 @@ interface ManualProcessBatchModalProps {
   onPrintChecklist: (plannedOrders: ManualPlannedOrderWithSeq[], seqDate: string) => void;
   onPrintPickingSj: (blocks: ManualPlannedCourierBlock[], invoiceMap?: Map<string, string>) => void;
   onCommitted: (updatedOrders: ManualShipmentOrder[]) => void;
+  onStockMapUpdated?: (nextStockMap: Map<string, ManualSkuAvailabilityInfo>) => void;
   onShowToast: (msg: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
@@ -51,6 +59,7 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
   onPrintChecklist,
   onPrintPickingSj,
   onCommitted,
+  onStockMapUpdated,
   onShowToast,
 }) => {
   const dateDefaults = useMemo(() => getManualDefaultSeqDate('19:00'), []);
@@ -62,11 +71,76 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [copiedBlockKey, setCopiedBlockKey] = useState<string>('');
   const [expandedBlock, setExpandedBlock] = useState<string>('');
+  const [liveStockMap, setLiveStockMap] = useState<Map<string, ManualSkuAvailabilityInfo>>(
+    () => new Map(stockMap)
+  );
+  const [lastStockSyncIso, setLastStockSyncIso] = useState<string | null>(
+    () => getChannelStockSyncTimestamp('manual') || new Date().toISOString()
+  );
+  const [deltaSyncing, setDeltaSyncing] = useState<boolean>(false);
+  const [deltaChanges, setDeltaChanges] = useState<StockDeltaChange[]>([]);
 
   const plan = useMemo(
     () => buildManualPlannedCourierBlocks(selectedOrders, allOrders, seqDate, productCatalog),
     [selectedOrders, allOrders, seqDate, productCatalog]
   );
+
+  const batchSkus = useMemo(() => {
+    const s = new Set<string>();
+    for (const block of plan.blocks) {
+      for (const it of block.pickingItems) {
+        if (it.sku) s.add(String(it.sku).trim().toUpperCase());
+      }
+    }
+    return Array.from(s);
+  }, [plan.blocks]);
+
+  const formatSyncTime = (iso?: string | null) => {
+    if (!iso) return '-';
+    try {
+      return new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    } catch {
+      return '-';
+    }
+  };
+
+  const runDeltaLocationSync = async (silentIfNoChange = false) => {
+    if (batchSkus.length === 0) return { stockMap: liveStockMap, changes: [] as StockDeltaChange[] };
+    setDeltaSyncing(true);
+    try {
+      const res = await deltaSyncLiveStockForSkus<ManualSkuAvailabilityInfo>({
+        skus: batchSkus,
+        currentStockMap: liveStockMap,
+        sinceIso: lastStockSyncIso,
+        channelKey: 'manual',
+      });
+      setLiveStockMap(res.stockMap);
+      setLastStockSyncIso(res.checkedAtIso);
+      if (res.changes.length > 0) {
+        setDeltaChanges(res.changes);
+        onStockMapUpdated?.(res.stockMap);
+      }
+      if (!silentIfNoChange) {
+        if (res.changes.length > 0) {
+          const preview = res.changes
+            .slice(0, 3)
+            .map((c) => `${c.sku} (${c.prevPrimaryLokasi}→${c.nextPrimaryLokasi})`)
+            .join(', ');
+          onShowToast(
+            `Delta Update selesai: ${res.changes.length} SKU berubah lokasi/stok (${preview}${res.changes.length > 3 ? `, +${res.changes.length - 3}` : ''}).`,
+            'info'
+          );
+        } else {
+          onShowToast('Delta Update: seluruh lokasi & stok SKU batch ini masih terkini.', 'success');
+        }
+      }
+      return { stockMap: res.stockMap, changes: res.changes };
+    } catch {
+      return { stockMap: liveStockMap, changes: [] as StockDeltaChange[] };
+    } finally {
+      setDeltaSyncing(false);
+    }
+  };
 
   const shortageSkus = useMemo(() => {
     const list: Array<{
@@ -81,7 +155,7 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
     for (const block of plan.blocks) {
       for (const it of block.pickingItems) {
         if (seen.has(it.sku)) continue;
-        const avail = stockMap.get(it.sku);
+        const avail = liveStockMap.get(it.sku);
         const whQty = avail?.warehouseTotalQty ?? 0;
         if (whQty < it.qty_req) {
           seen.add(it.sku);
@@ -98,7 +172,7 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
       }
     }
     return list;
-  }, [plan.blocks, stockMap, productCatalog]);
+  }, [plan.blocks, liveStockMap, productCatalog]);
 
   const storeFulfilledCount = useMemo(() => {
     let count = 0;
@@ -123,7 +197,7 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
   };
 
   const handleCopyWaBlock = (block: ManualPlannedCourierBlock) => {
-    const text = generateManualPickingWaMessage(block, stockMap);
+    const text = generateManualPickingWaMessage(block, liveStockMap);
     navigator.clipboard.writeText(text);
     setCopiedBlockKey(block.batchNoSj);
     setTimeout(() => setCopiedBlockKey(''), 2000);
@@ -135,12 +209,26 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
     setSubmitting(true);
     setShowUnprintedConfirm(false);
     try {
+      // Pass 2 Auto Delta Update tepat sebelum Kunci & Kirim/Cetak
+      const deltaRes = await runDeltaLocationSync(true);
+      const freshStockMap = deltaRes.stockMap;
+      if (deltaRes.changes.length > 0) {
+        const preview = deltaRes.changes
+          .slice(0, 2)
+          .map((c) => `${c.sku}: ${c.prevPrimaryLokasi}→${c.nextPrimaryLokasi}`)
+          .join(', ');
+        onShowToast(
+          `Delta Update otomatis: ${deltaRes.changes.length} SKU diperbarui lokasinya sebelum kirim (${preview}${deltaRes.changes.length > 2 ? `, +${deltaRes.changes.length - 2}` : ''}).`,
+          'info'
+        );
+      }
+
       const shouldSendWa =
         pickingChannel === 'wa' || (pickingChannel === 'app' && alsoSendWaFromApp);
 
       const res = await commitManualBatchPicking({
         blocks: plan.blocks,
-        stockMap,
+        stockMap: freshStockMap,
         actor,
         sendWaFonnte: shouldSendWa,
       });
@@ -275,6 +363,51 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
               </button>
             </div>
           </div>
+
+          {/* Pass 2 Delta Update Bar */}
+          {batchSkus.length > 0 && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                  <MapPin className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span>
+                    Lokasi rak terakhir disinkronkan <b className="font-mono text-slate-900 dark:text-white">{formatSyncTime(lastStockSyncIso)}</b> ·{' '}
+                    <span className="text-slate-500 dark:text-slate-400">
+                      Delta Update otomatis berjalan tepat saat Kunci &amp; Kirim/Cetak.
+                    </span>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={deltaSyncing || submitting}
+                  onClick={() => void runDeltaLocationSync(false)}
+                  className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${deltaSyncing ? 'animate-spin' : ''}`} />
+                  {deltaSyncing ? 'Cek Delta...' : 'Delta Update Lokasi'}
+                </button>
+              </div>
+              {deltaChanges.length > 0 && (
+                <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-1.5 text-[10.5px]">
+                  <span className="font-bold text-indigo-700 dark:text-indigo-300">
+                    Perubahan terbaru ({deltaChanges.length} SKU):
+                  </span>
+                  {deltaChanges.slice(0, 6).map((c) => (
+                    <span
+                      key={c.sku}
+                      className={`px-1.5 py-0.5 rounded font-mono font-bold border ${
+                        c.changeType === 'BECAME_EMPTY'
+                          ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border-rose-300 dark:border-rose-800'
+                          : 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                      }`}
+                    >
+                      {c.sku}: {c.prevPrimaryLokasi}→{c.nextQty === 0 ? 'KOSONG' : c.nextPrimaryLokasi} [{c.nextQty}]
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {selectedOrders.some((o) => o.batch_id || o.picking_invoice) && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 dark:border-emerald-800/70 dark:bg-emerald-950/30 p-3 flex items-start gap-2.5">
@@ -457,7 +590,7 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
               const isOpen = expandedBlock === block.batchNoSj;
               const sortedPick = sortManualPickingItemsByLocation(
                 block.pickingItems,
-                (it) => stockMap.get(it.sku)?.primaryLokasi || '-'
+                (it) => liveStockMap.get(it.sku)?.primaryLokasi || '-'
               );
 
               return (
@@ -519,7 +652,7 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
                         </div>
                       ) : (
                         sortedPick.map((it) => {
-                          const avail = stockMap.get(it.sku);
+                          const avail = liveStockMap.get(it.sku);
                           const lok = avail?.primaryLokasi || '-';
                           const whQty = avail?.warehouseTotalQty ?? 0;
                           return (

@@ -5628,7 +5628,8 @@ _WMS Warehouse System_`;
   // Format Cetak A4 #2 (Opsional): Surat Jalan (SJ) Picking List A4 ber-QR #OUT [invoice_picking]
   const handlePrintPickingSjA4 = async (
     blocks: ManualPlannedCourierBlock[],
-    invoiceMap?: Map<string, string>
+    invoiceMap?: Map<string, string>,
+    skipStockRefetch = false
   ) => {
     const validBlocks = (blocks || []).filter((b) => b.pickingItems.length > 0);
     if (validBlocks.length === 0) {
@@ -5640,7 +5641,7 @@ _WMS Warehouse System_`;
     validBlocks.forEach((b) => {
       b.plannedOrders.forEach((p) => allOrdersInBlocks.push(p.order));
     });
-    if (allOrdersInBlocks.length > 0) {
+    if (!skipStockRefetch && allOrdersInBlocks.length > 0) {
       try {
         const freshMap = await fetchManualLiveAvailability(allOrdersInBlocks, productCatalogRef.current, {
           forceRefresh: true,
@@ -8024,12 +8025,13 @@ _WMS Warehouse System_`;
           selectedOrders={processBatchOrders}
           allOrders={orders}
           stockMap={stockMap}
+          onStockMapUpdated={setStockMap}
           productCatalog={productCatalog}
           actor={session?.name || getUserPersonName(session?.username) || session?.username || 'Admin Gudang'}
           onShowToast={onShowToast}
           onPrintChecklist={(plannedOrders, seqDate) => handlePrintChecklistA4(plannedOrders, seqDate)}
           onPrintPickingSj={(blocks, invoiceMap) => {
-            void handlePrintPickingSjA4(blocks, invoiceMap);
+            void handlePrintPickingSjA4(blocks, invoiceMap, true);
           }}
           onCommitted={async (committedOrders) => {
             setSelectedOrders(new Set());
@@ -8323,6 +8325,9 @@ _WMS Warehouse System_`;
             orderNo: a.order?.no_pesanan || a.order?.no_transaksi_customer || '-',
             orderSeqNo: a.order?.daily_seq_no,
             recipientName: a.order?.nama_tujuan || '',
+            initialLokasi:
+              (a.item as any)?.lokasi ||
+              stockMap.get(String(a.item?.sku || '').trim().toUpperCase())?.primaryLokasi,
           }))}
           overPickAlerts={pickingProgress.overPickAlerts || []}
           wrongSkuAlerts={pickingProgress.wrongSkuAlerts || []}

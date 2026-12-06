@@ -23,6 +23,7 @@ import {
   allocateBlocksByZoneWithReservations,
   fetchPickingLogAuditForPickingRows,
   fetchPickingObstacleResolutionsMap,
+  recordChannelStockSyncTimestamp,
   type PickingZoneType,
   type ZoneAllocatedPickingItem,
   type OverPickAlertEntry,
@@ -5224,6 +5225,7 @@ export async function fetchLiveWarehouseAndStoreAvailability(
     });
   }
 
+  recordChannelStockSyncTimestamp(`online:${orders[0]?.marketplace || 'default'}`);
   return result;
 }
 

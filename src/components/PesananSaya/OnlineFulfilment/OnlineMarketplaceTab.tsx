@@ -3665,6 +3665,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
           allOrders={orders}
           setup={setup}
           stockMap={stockMap}
+          onStockMapUpdated={setStockMap}
           loadingStock={loadingStock}
           actor={actorName}
           marketplace={marketplace}
@@ -3759,6 +3760,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
             orderSeqNo: al.order.daily_seq_no,
             recipientName: al.order.recipient_name,
             orderId: al.order.id,
+            initialLokasi: al.item.lokasi,
           }))}
           overPickAlerts={pickingProgress.overPickAlerts || []}
           wrongSkuAlerts={pickingProgress.wrongSkuAlerts || []}

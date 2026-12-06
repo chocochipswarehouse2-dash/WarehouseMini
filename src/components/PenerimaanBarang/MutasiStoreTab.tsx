@@ -56,6 +56,7 @@ import {
 } from '../../services/penerimaanBarang';
 import { savePengirimanStoreBatch } from '../../services/pengirimanStore';
 import { CameraWatermarkModal } from './CameraWatermarkModal';
+import { DocumentPhotoBatchScanTab } from './DocumentPhotoBatchScanTab';
 import { SearchableSelect } from '../common/SearchableSelect';
 import { LoadingDockImageLightbox } from '../common/LoadingDockImageLightbox';
 
@@ -79,10 +80,10 @@ interface MutasiStoreTabProps {
 }
 
 export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowToast }) => {
-  const [subTab, setSubTab] = useState<'form' | 'riwayat'>('form');
+  const [subTab, setSubTab] = useState<'form' | 'scan' | 'riwayat'>('form');
 
   // Master Store Data
-  const [stores, setStores] = useState<{ id?: string; nama: string; fulfillment?: string }[]>([]);
+  const [stores, setStores] = useState<{ id?: string; nama: string; kode?: string; fulfillment?: string }[]>([]);
   const [loadingStores, setLoadingStores] = useState<boolean>(false);
   const [isStoreModalOpen, setIsStoreModalOpen] = useState<boolean>(false);
   const [newStoreName, setNewStoreName] = useState<string>('');
@@ -731,20 +732,20 @@ export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowT
 
   return (
     <div className="space-y-4">
-      {/* Sub Tab Switcher: Form Laporan vs Riwayat Laporan */}
+      {/* Sub Tab Switcher: Form Manual vs Scan Foto Dokumen vs Riwayat Laporan */}
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <div className="bg-slate-200/80 dark:bg-slate-800/80 p-1 rounded-xl flex items-center gap-1">
+        <div className="bg-slate-200/80 dark:bg-slate-800/80 p-1 rounded-xl flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
           <button
             type="button"
             onClick={() => setSubTab('form')}
-            className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+            className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
               subTab === 'form'
                 ? 'bg-white dark:bg-[#131d31] text-emerald-600 dark:text-emerald-400 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>Form Mutasi Store</span>
+            <span>Form Manual</span>
             {draftItems.length > 0 && (
               <span className="ml-1 px-1.5 py-0.2 bg-emerald-500 text-white rounded-full text-[10px]">
                 {draftItems.length}
@@ -753,20 +754,32 @@ export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowT
           </button>
           <button
             type="button"
+            onClick={() => setSubTab('scan')}
+            className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+              subTab === 'scan'
+                ? 'bg-white dark:bg-[#131d31] text-indigo-600 dark:text-indigo-400 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span>Scan Foto Dokumen</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setSubTab('riwayat')}
-            className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+            className={`px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
               subTab === 'riwayat'
                 ? 'bg-white dark:bg-[#131d31] text-emerald-600 dark:text-emerald-400 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>Riwayat Laporan ({riwayatList.length})</span>
+            <span>Riwayat ({riwayatList.length})</span>
           </button>
         </div>
 
         <div className="flex items-center gap-2">
-          {subTab === 'form' && (
+          {(subTab === 'form' || subTab === 'scan') && (
             <>
               <button
                 type="button"
@@ -789,9 +802,49 @@ export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowT
         </div>
       </div>
 
+      {/* VIEW: SCAN FOTO DOKUMEN LAMPIRAN (KEEP-ALIVE AGAR ANTREAN FOTO TIDAK HILANG SAAT PINDAH SUB-TAB) */}
+      <div className={subTab === 'scan' ? '' : 'hidden'}>
+        <DocumentPhotoBatchScanTab
+          stores={stores}
+          kategoriList={kategoriList}
+          picNama={picNama}
+          picUsername={picUsername}
+          onShowToast={onShowToast}
+          onOpenPhotoLightbox={handleOpenPhotoLightbox}
+          onBatchSaved={async () => {
+            await loadRiwayat();
+            setSubTab('riwayat');
+          }}
+        />
+      </div>
+
       {/* VIEW: FORM LAPORAN MULTI-ITEM */}
       {subTab === 'form' && (
         <form onSubmit={handleSubmitAll} className="space-y-4">
+          {/* Pintasan cepat Scan Foto Dokumen */}
+          <div className="bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-800/60 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-start sm:items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                <Camera className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                  Lebih cepat dengan Scan Foto Dokumen (1 Foto = 1 Data)
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Cukup foto form pengiriman atau pilih banyak foto dari galeri — data terisi otomatis, tinggal cocokkan lalu simpan sekaligus.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSubTab('scan')}
+              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold whitespace-nowrap flex items-center justify-center gap-1.5 shrink-0 transition-colors"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>Buka Scan Foto</span>
+            </button>
+          </div>
           {/* SECTION 1: HEADER INFORMASI KIRIMAN STORE */}
           <div className="bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800/80 pb-3">

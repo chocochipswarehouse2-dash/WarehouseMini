@@ -15,15 +15,13 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.65.1",
-  "versionCode": 851,
+  "version": "v2.66.0",
+  "versionCode": 860,
   "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v851-1700",
-  "releaseTitle": "WMS v2.65.1 — Isolasi Role Hambatan Picking (Store vs Admin & CS)",
+  "buildHash": "wms-261206-v860-1002",
+  "releaseTitle": "WMS v2.66.0 — Scan Foto Dokumen Lampiran Penerimaan Barang (1 Foto = 1 Data)",
   "releaseNotes": [
-    "Menyembunyikan banner dan modal Hambatan Picking beserta query audit gudang dari akun Store dan user tidak berkepentingan",
-    "Membuka akses Hambatan Picking di tab Marketplace khusus Customer Service",
-    "Memperbarui aturan tampilan Store di GEMINI.md dan skills WMS"
+    "Fitur baru Scan Foto Dokumen di Penerimaan Barang Store: foto langsung via Kamera HP / Kamera Beruntun / upload banyak foto dari Galeri, data form kertas & tulisan tangan otomatis terbaca, operator tinggal cocokkan lalu simpan massal (1 foto = 1 data Supabase + upload foto Google Drive)."
   ],
   "minSupportedVersion": "v2.0.0"
 };
@@ -33,12 +31,10 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "version": "v2.65.0",
     "versionCode": 850,
     "buildDate": "6 Desember 2026",
-    "buildHash": "wms-261206-v850-1622",
-    "releaseTitle": "WMS v2.65.0 — Lokasi Virtual OnProgress (NEW### & BIS###)",
+    "buildHash": "wms-261206-v850-0953",
+    "releaseTitle": "WMS v2.65.0 — Pemberian Lokasi 2x (Delta Update) & Re-Sync Lokasi Alternatif",
     "releaseNotes": [
-      "Menambahkan lokasi virtual NEW001–NEW999 dan BIS001–BIS999 dalam area OnProgress dengan kapasitas tanpa batas",
-      "Lokasi virtual OnProgress diprioritaskan setelah stok fisik utama (Priority 4) di penjualan, distribusi, dan picking agar produk on progress tidak terbaca kosong/sold",
-      "Melengkapi dukungan QR WA (#IN / #OUT / #LOK), filter Inventory, Kapasitas Rak (label ∞ / Tanpa Batas), dan preset cetak QR"
+      "Pemberian lokasi 2x (saat import + otomatis Delta Update tepat saat klik Kirim/Cetak Tugas Picking), serta fitur Re-Sync Delta khusus produk belum terpicking dengan deteksi Lokasi Alternatif (Lokasi 2) dan tombol 1-klik lanjut picking ke Lokasi 2 tanpa menyentuh item Picked."
     ],
     "minSupportedVersion": "v2.0.0"
   },
