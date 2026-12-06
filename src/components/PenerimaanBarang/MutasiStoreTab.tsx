@@ -33,6 +33,8 @@ import {
   ListPlus,
   Check,
   ZoomIn,
+  Table2,
+  LayoutGrid,
 } from 'lucide-react';
 import {
   UserSession,
@@ -187,6 +189,23 @@ export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowT
   const [filterDate, setFilterDate] = useState<string>('');
   const [filterKategori, setFilterKategori] = useState<string>('');
   const [selectedItemDetail, setSelectedItemDetail] = useState<PenerimaanMutasiStoreItem | null>(null);
+  const [riwayatViewMode, setRiwayatViewMode] = useState<'table' | 'card'>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = sessionStorage.getItem('wms_mutasi_store_riwayat_view_mode');
+        if (saved === 'table' || saved === 'card') return saved;
+      } catch {}
+      return window.innerWidth < 768 ? 'card' : 'table';
+    }
+    return 'table';
+  });
+
+  const handleSetRiwayatViewMode = (mode: 'table' | 'card') => {
+    setRiwayatViewMode(mode);
+    try {
+      sessionStorage.setItem('wms_mutasi_store_riwayat_view_mode', mode);
+    } catch {}
+  };
 
   // Load Initial Data
   useEffect(() => {
@@ -1519,10 +1538,40 @@ export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowT
                   <X className="w-4 h-4" />
                 </button>
               )}
+
+              {/* 2-Mode Switcher: Tabel & Kartu */}
+              <div className="inline-flex p-0.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/80 h-[34px] items-center">
+                <button
+                  type="button"
+                  onClick={() => handleSetRiwayatViewMode('table')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 h-full rounded-lg text-xs font-bold transition-colors ${
+                    riwayatViewMode === 'table'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                  }`}
+                  title="Tampilan Tabel"
+                >
+                  <Table2 className="w-3.5 h-3.5" />
+                  <span>Tabel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSetRiwayatViewMode('card')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 h-full rounded-lg text-xs font-bold transition-colors ${
+                    riwayatViewMode === 'card'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                  }`}
+                  title="Tampilan Kartu"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Kartu</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* List Kartu Riwayat */}
+          {/* List Riwayat (Mode Tabel / Kartu) */}
           {isLoadingRiwayat ? (
             <div className="text-center py-12 bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800">
               <Loader2 className="w-8 h-8 animate-spin text-emerald-500 mx-auto mb-2" />
@@ -1537,9 +1586,247 @@ export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowT
               <p className="text-xs text-slate-500 mt-1">
                 {searchQuery || filterDate || filterKategori
                   ? 'Tidak ada data yang sesuai dengan filter pencarian.'
-                  : 'Gunakan tab "Form Mutasi Store" untuk menginput penerimaan mutasi baru.'}
+                  : 'Gunakan tab "Form Manual" atau "Scan Foto Dokumen" untuk menginput penerimaan baru.'}
               </p>
             </div>
+          ) : riwayatViewMode === 'table' ? (
+            <>
+              {/* Desktop Executive Table */}
+              <div className="hidden md:block bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+                <div className="w-full overflow-x-auto">
+                  <table className="w-full min-w-[940px] text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50/90 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        <th className="py-3 px-3 w-11 text-center border-r border-slate-200/70 dark:border-slate-800">No</th>
+                        <th className="py-3 px-3 w-28 border-r border-slate-200/70 dark:border-slate-800">Tanggal</th>
+                        <th className="py-3 px-3 w-44 border-r border-slate-200/70 dark:border-slate-800">Asal Store & PIC</th>
+                        <th className="py-3 px-3 w-36 border-r border-slate-200/70 dark:border-slate-800">No. Surat Jalan</th>
+                        <th className="py-3 px-3 w-48 border-r border-slate-200/70 dark:border-slate-800">Kategori & UP Tujuan</th>
+                        <th className="py-3 px-3 border-r border-slate-200/70 dark:border-slate-800">Deskripsi / Rincian</th>
+                        <th className="py-3 px-3 w-24 text-right border-r border-slate-200/70 dark:border-slate-800">Qty</th>
+                        <th className="py-3 px-3 w-24 text-center border-r border-slate-200/70 dark:border-slate-800">Foto</th>
+                        <th className="py-3 pl-2 pr-3 w-24 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                      {filteredRiwayat.map((item, idx) => (
+                        <tr
+                          key={item.id}
+                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors align-top"
+                        >
+                          <td className="py-2.5 px-3 text-center font-mono text-[11px] text-slate-400 border-r border-slate-100 dark:border-slate-800/60">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap border-r border-slate-100 dark:border-slate-800/60">
+                            {item.tanggal_diterima}
+                          </td>
+                          <td className="py-2.5 px-3 border-r border-slate-100 dark:border-slate-800/60">
+                            <div className="font-bold text-slate-900 dark:text-white leading-snug">
+                              {item.asal_store_nama}
+                            </div>
+                            <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                              <User className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span className="truncate">{item.pic_nama}</span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 border-r border-slate-100 dark:border-slate-800/60">
+                            <span className="inline-flex max-w-full font-mono text-[11px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 px-2 py-0.5 rounded-md border border-amber-200/60 dark:border-amber-800/40 break-all">
+                              {item.no_surat_jalan || '-'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 border-r border-slate-100 dark:border-slate-800/60 space-y-1">
+                            {item.kategori_produk && (
+                              <div>
+                                <span className="inline-flex max-w-full px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-900/25 text-blue-700 dark:text-blue-300 text-[10px] font-bold border border-blue-200/60 dark:border-blue-800/40">
+                                  <span className="truncate">{item.kategori_produk}</span>
+                                </span>
+                              </div>
+                            )}
+                            {item.up_tujuan && (
+                              <div className="text-[11px] font-semibold text-purple-700 dark:text-purple-300 leading-snug">
+                                UP: {item.up_tujuan}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 border-r border-slate-100 dark:border-slate-800/60">
+                            <p
+                              className="text-xs text-slate-700 dark:text-slate-200 line-clamp-2 leading-relaxed"
+                              title={item.deskripsi || ''}
+                            >
+                              {item.deskripsi || <span className="text-slate-400 italic">-</span>}
+                            </p>
+                            {item.keterangan && (
+                              <p
+                                className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5"
+                                title={item.keterangan}
+                              >
+                                Cat: {item.keterangan}
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap border-r border-slate-100 dark:border-slate-800/60">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-mono text-xs font-extrabold border border-emerald-200/60 dark:border-emerald-800/40">
+                              {item.qty} {item.satuan_qty}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-center border-r border-slate-100 dark:border-slate-800/60">
+                            {item.foto_urls && item.foto_urls.length > 0 ? (
+                              <div className="inline-flex items-center justify-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleOpenPhotoLightbox(
+                                      item.foto_urls[0],
+                                      item.foto_urls,
+                                      0,
+                                      item.deskripsi || 'Dokumentasi Penerimaan',
+                                      item.asal_store_nama || 'Store'
+                                    )
+                                  }
+                                  className="relative w-10 h-10 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-900 hover:ring-2 hover:ring-indigo-500 transition-all"
+                                  title={`Lihat ${item.foto_urls.length} foto`}
+                                >
+                                  <img
+                                    src={item.foto_urls[0]}
+                                    alt="Foto"
+                                    className="w-full h-full object-cover"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                  {item.foto_urls.length > 1 && (
+                                    <span className="absolute bottom-0 right-0 px-1 bg-slate-900/85 text-white text-[9px] font-bold rounded-tl">
+                                      +{item.foto_urls.length - 1}
+                                    </span>
+                                  )}
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">-</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 pl-2 pr-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedItemDetail(item)}
+                                className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-blue-600 dark:text-blue-400 rounded-lg transition-colors"
+                                title="Lihat Detail & Foto Lengkap"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteRiwayat(item.id)}
+                                className="p-1.5 hover:bg-rose-50 dark:hover:bg-rose-900/30 text-rose-500 rounded-lg transition-colors"
+                                title="Hapus Laporan"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Footer Ringkasan Tabel */}
+                <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+                  <span>
+                    Menampilkan <strong className="text-slate-900 dark:text-white">{filteredRiwayat.length}</strong> data penerimaan store
+                  </span>
+                  <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                    Total Qty: {filteredRiwayat.reduce((acc, it) => acc + (Number(it.qty) || 0), 0)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Mobile Native Compact List-Table (ZERO Horizontal Scroll) */}
+              <div className="md:hidden bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden divide-y divide-slate-100 dark:divide-slate-800/80">
+                {filteredRiwayat.map((item) => (
+                  <div
+                    key={item.id}
+                    onClick={() => setSelectedItemDetail(item)}
+                    className="p-3 flex items-start gap-2.5 active:bg-slate-50 dark:active:bg-slate-800/50 transition-colors cursor-pointer"
+                  >
+                    {item.foto_urls && item.foto_urls.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenPhotoLightbox(
+                            item.foto_urls[0],
+                            item.foto_urls,
+                            0,
+                            item.deskripsi || 'Dokumentasi Penerimaan',
+                            item.asal_store_nama || 'Store'
+                          );
+                        }}
+                        className="w-11 h-11 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-900 shrink-0 mt-0.5 relative"
+                      >
+                        <img
+                          src={item.foto_urls[0]}
+                          alt="Foto"
+                          className="w-full h-full object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                        {item.foto_urls.length > 1 && (
+                          <span className="absolute bottom-0 right-0 px-1 bg-slate-900/85 text-white text-[9px] font-bold rounded-tl">
+                            +{item.foto_urls.length - 1}
+                          </span>
+                        )}
+                      </button>
+                    )}
+
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {item.asal_store_nama}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-mono text-[11px] font-extrabold shrink-0">
+                          {item.qty} {item.satuan_qty}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="font-mono">{item.tanggal_diterima}</span>
+                        <span>·</span>
+                        <span className="font-mono font-semibold text-amber-700 dark:text-amber-300 truncate max-w-[140px]">
+                          SJ: {item.no_surat_jalan || '-'}
+                        </span>
+                        {item.kategori_produk && (
+                          <>
+                            <span>·</span>
+                            <span className="text-blue-600 dark:text-blue-400 font-semibold truncate">
+                              {item.kategori_produk}
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                        <span className="truncate">
+                          {item.up_tujuan ? `UP: ${item.up_tujuan}` : ''}
+                          {item.up_tujuan && item.deskripsi ? ' · ' : ''}
+                          {item.deskripsi || item.pic_nama}
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteRiwayat(item.id);
+                      }}
+                      className="p-2 text-slate-400 hover:text-rose-500 rounded-lg shrink-0"
+                      title="Hapus Laporan"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {filteredRiwayat.map((item) => (

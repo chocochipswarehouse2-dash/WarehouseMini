@@ -4,6 +4,15 @@
 
 ---
 
+## v2.67.2 — 6 Desember 2026
+**Modul**: Opsi Tampilan 2-Mode (`Tabel` & `Kartu`) Riwayat Penerimaan Barang (`src/components/PenerimaanBarang/MutasiStoreTab.tsx`, `src/components/PenerimaanBarang/PenerimaanPaketTab.tsx`)
+- **Penambahan Switcher `Tabel` & `Kartu` pada Riwayat Penerimaan Store & Paket (0 Byte Egress)**:
+  - Menambahkan kontrol switcher 2-mode (`Tabel` | `Kartu`, tersimpan di `sessionStorage`) di sisi kanan bar pencarian & filter tab **Riwayat** pada `MutasiStoreTab` (Store) maupun `PenerimaanPaketTab` (Paket), dengan default otomatis **`Tabel`** di Desktop (`>= 768px`) dan **`Kartu`** di HP (`< 768px`).
+  - **Mode `Tabel` Desktop**: Menampilkan tabel penuh fluid dengan kolom Tanggal, Asal Store/Ekspedisi, No. SJ/Resi (`font-mono`), Kategori & UP Tujuan / Catatan, Deskripsi, Qty, thumbnail Foto (klik untuk zoom Lightbox penuh), Aksi (`Detail` & `Hapus`), serta bar ringkasan total baris & total Qty di bawah tabel.
+  - **Mode `Tabel` Mobile (`< 768px`)**: Daftar ringkas pas layar (`zero horizontal scroll`) yang ramah sentuh; ketuk baris membuka detail lengkap dan ketuk thumbnail langsung memperbesar foto.
+
+---
+
 ## v2.67.1 — 6 Desember 2026
 **Modul**: Perbaikan Kebocoran Tag Price `TP` (`350000`), Penegakan Tier-1 Prioritas Store, Tampilan Side-by-Side Wording Store, & Akses Cepat Pengaturan Urutan Store (`supabase.ts`, `pickingZoneAndAuditService.ts`, `storePullRequestUtils.ts`, `OnlineStorePullModal.tsx`, `OnlineFulfilmentSetupModal.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Perbaikan Salah Baca `TP — Tunjungan Plaza Surabaya (stok 350000 / 425000 / 450000)`**:

@@ -25,6 +25,8 @@ import {
   FileText,
   Barcode,
   ZoomIn,
+  Table2,
+  LayoutGrid,
 } from 'lucide-react';
 import {
   UserSession,
@@ -50,6 +52,23 @@ interface PenerimaanPaketTabProps {
 
 export const PenerimaanPaketTab: React.FC<PenerimaanPaketTabProps> = ({ session, onShowToast }) => {
   const [subTab, setSubTab] = useState<'form' | 'riwayat'>('form');
+  const [riwayatViewMode, setRiwayatViewMode] = useState<'table' | 'card'>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = sessionStorage.getItem('wms_penerimaan_paket_riwayat_view_mode');
+        if (saved === 'table' || saved === 'card') return saved;
+      } catch {}
+      return window.innerWidth < 768 ? 'card' : 'table';
+    }
+    return 'table';
+  });
+
+  const handleSetRiwayatViewMode = (mode: 'table' | 'card') => {
+    setRiwayatViewMode(mode);
+    try {
+      sessionStorage.setItem('wms_penerimaan_paket_riwayat_view_mode', mode);
+    } catch {}
+  };
 
   // Master Ekspedisi Data
   const [ekspedisiList, setEkspedisiList] = useState<string[]>([]);
@@ -632,22 +651,54 @@ export const PenerimaanPaketTab: React.FC<PenerimaanPaketTabProps> = ({ session,
                 onChange={(e) => setFilterDate(e.target.value)}
                 className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 outline-none h-[34px]"
               />
-              {(filterDate || filterEkspedisi) && (
+              {(filterDate || filterEkspedisi || searchQuery) && (
                 <button
                   type="button"
                   onClick={() => {
                     setFilterDate('');
                     setFilterEkspedisi('');
+                    setSearchQuery('');
                   }}
                   className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100"
+                  title="Reset Filter"
                 >
                   <X className="w-4 h-4" />
                 </button>
               )}
+
+              {/* 2-Mode Switcher: Tabel & Kartu */}
+              <div className="inline-flex p-0.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/80 h-[34px] items-center">
+                <button
+                  type="button"
+                  onClick={() => handleSetRiwayatViewMode('table')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 h-full rounded-lg text-xs font-bold transition-colors ${
+                    riwayatViewMode === 'table'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                  }`}
+                  title="Tampilan Tabel"
+                >
+                  <Table2 className="w-3.5 h-3.5" />
+                  <span>Tabel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSetRiwayatViewMode('card')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 h-full rounded-lg text-xs font-bold transition-colors ${
+                    riwayatViewMode === 'card'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                  }`}
+                  title="Tampilan Kartu"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Kartu</span>
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* List Kartu Riwayat */}
+          {/* List Riwayat (Mode Tabel / Kartu) */}
           {isLoadingRiwayat ? (
             <div className="text-center py-12 bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800">
               <Loader2 className="w-8 h-8 animate-spin text-blue-500 mx-auto mb-2" />
@@ -665,6 +716,207 @@ export const PenerimaanPaketTab: React.FC<PenerimaanPaketTabProps> = ({ session,
                   : 'Gunakan tab "Form Laporan" untuk mencatat paket ekspedisi baru.'}
               </p>
             </div>
+          ) : riwayatViewMode === 'table' ? (
+            <>
+              {/* Desktop Executive Table */}
+              <div className="hidden md:block bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+                <div className="w-full overflow-x-auto">
+                  <table className="w-full min-w-[860px] text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50/90 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        <th className="py-3 px-3 w-11 text-center border-r border-slate-200/70 dark:border-slate-800">No</th>
+                        <th className="py-3 px-3 w-28 border-r border-slate-200/70 dark:border-slate-800">Tanggal</th>
+                        <th className="py-3 px-3 w-40 border-r border-slate-200/70 dark:border-slate-800">Ekspedisi</th>
+                        <th className="py-3 px-3 w-44 border-r border-slate-200/70 dark:border-slate-800">No. Resi</th>
+                        <th className="py-3 px-3 border-r border-slate-200/70 dark:border-slate-800">Catatan / Kondisi</th>
+                        <th className="py-3 px-3 w-24 text-right border-r border-slate-200/70 dark:border-slate-800">Qty</th>
+                        <th className="py-3 px-3 w-32 border-r border-slate-200/70 dark:border-slate-800">PIC</th>
+                        <th className="py-3 px-3 w-20 text-center border-r border-slate-200/70 dark:border-slate-800">Foto</th>
+                        <th className="py-3 pl-2 pr-3 w-24 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                      {filteredRiwayat.map((item, idx) => (
+                        <tr
+                          key={item.id}
+                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors align-top"
+                        >
+                          <td className="py-2.5 px-3 text-center font-mono text-[11px] text-slate-400 border-r border-slate-100 dark:border-slate-800/60">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap border-r border-slate-100 dark:border-slate-800/60">
+                            {item.tanggal_diterima}
+                          </td>
+                          <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white border-r border-slate-100 dark:border-slate-800/60">
+                            {item.ekspedisi}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[11px] text-slate-700 dark:text-slate-200 break-all border-r border-slate-100 dark:border-slate-800/60">
+                            {item.no_resi || <span className="text-slate-400">-</span>}
+                          </td>
+                          <td className="py-2.5 px-3 border-r border-slate-100 dark:border-slate-800/60">
+                            <p
+                              className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2"
+                              title={item.keterangan || ''}
+                            >
+                              {item.keterangan || <span className="text-slate-400 italic">-</span>}
+                            </p>
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap border-r border-slate-100 dark:border-slate-800/60">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-mono text-xs font-extrabold border border-blue-200/60 dark:border-blue-800/40">
+                              {item.qty_paket} Paket
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-[11px] text-slate-600 dark:text-slate-300 border-r border-slate-100 dark:border-slate-800/60">
+                            {item.pic_nama}
+                          </td>
+                          <td className="py-2.5 px-3 text-center border-r border-slate-100 dark:border-slate-800/60">
+                            {item.foto_urls && item.foto_urls.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleOpenPhotoLightbox(
+                                    item.foto_urls[0],
+                                    item.foto_urls,
+                                    0,
+                                    `Paket ${item.ekspedisi} (Resi: ${item.no_resi})`,
+                                    'Penerimaan Paket'
+                                  )
+                                }
+                                className="relative w-10 h-10 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-900 hover:ring-2 hover:ring-indigo-500 transition-all"
+                                title={`Lihat ${item.foto_urls.length} foto`}
+                              >
+                                <img
+                                  src={item.foto_urls[0]}
+                                  alt="Foto"
+                                  className="w-full h-full object-cover"
+                                  referrerPolicy="no-referrer"
+                                />
+                                {item.foto_urls.length > 1 && (
+                                  <span className="absolute bottom-0 right-0 px-1 bg-slate-900/85 text-white text-[9px] font-bold rounded-tl">
+                                    +{item.foto_urls.length - 1}
+                                  </span>
+                                )}
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">-</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 pl-2 pr-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedItemDetail(item)}
+                                className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-blue-600 dark:text-blue-400 rounded-lg transition-colors"
+                                title="Lihat Detail & Foto Lengkap"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteRiwayat(item.id)}
+                                className="p-1.5 hover:bg-rose-50 dark:hover:bg-rose-900/30 text-rose-500 rounded-lg transition-colors"
+                                title="Hapus Laporan"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+                  <span>
+                    Menampilkan <strong className="text-slate-900 dark:text-white">{filteredRiwayat.length}</strong> data penerimaan paket
+                  </span>
+                  <span className="font-mono font-bold text-blue-700 dark:text-blue-400">
+                    Total: {filteredRiwayat.reduce((acc, it) => acc + (Number(it.qty_paket) || 0), 0)} Paket
+                  </span>
+                </div>
+              </div>
+
+              {/* Mobile Native Compact List-Table (ZERO Horizontal Scroll) */}
+              <div className="md:hidden bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden divide-y divide-slate-100 dark:divide-slate-800/80">
+                {filteredRiwayat.map((item) => (
+                  <div
+                    key={item.id}
+                    onClick={() => setSelectedItemDetail(item)}
+                    className="p-3 flex items-start gap-2.5 active:bg-slate-50 dark:active:bg-slate-800/50 transition-colors cursor-pointer"
+                  >
+                    {item.foto_urls && item.foto_urls.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenPhotoLightbox(
+                            item.foto_urls[0],
+                            item.foto_urls,
+                            0,
+                            `Paket ${item.ekspedisi} (Resi: ${item.no_resi})`,
+                            'Penerimaan Paket'
+                          );
+                        }}
+                        className="w-11 h-11 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-900 shrink-0 mt-0.5 relative"
+                      >
+                        <img
+                          src={item.foto_urls[0]}
+                          alt="Foto"
+                          className="w-full h-full object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                        {item.foto_urls.length > 1 && (
+                          <span className="absolute bottom-0 right-0 px-1 bg-slate-900/85 text-white text-[9px] font-bold rounded-tl">
+                            +{item.foto_urls.length - 1}
+                          </span>
+                        )}
+                      </button>
+                    )}
+
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {item.ekspedisi}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-mono text-[11px] font-extrabold shrink-0">
+                          {item.qty_paket} Paket
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="font-mono">{item.tanggal_diterima}</span>
+                        {item.no_resi && (
+                          <>
+                            <span>·</span>
+                            <span className="font-mono font-semibold text-slate-700 dark:text-slate-200 truncate max-w-[160px]">
+                              {item.no_resi}
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {item.keterangan ? `${item.keterangan} · ` : ''}
+                        {item.pic_nama}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteRiwayat(item.id);
+                      }}
+                      className="p-2 text-slate-400 hover:text-rose-500 rounded-lg shrink-0"
+                      title="Hapus Laporan"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {filteredRiwayat.map((item) => (
