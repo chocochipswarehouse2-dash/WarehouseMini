@@ -88,6 +88,7 @@ import {
 } from '../services/supabase';
 import { getPendingOfflineProduksiCount } from '../services/localDb';
 import { compressImage } from '../utils/imageCompressor';
+import { partialSearchMatch } from '../utils/sortUtils';
 import { uploadMultipleImagesToGdrive } from '../services/gdriveUpload';
 import {
   pushPenerimaanProduksiToGoogleSheet,
@@ -1036,15 +1037,18 @@ export const PenerimaanProduksiView: React.FC<PenerimaanProduksiViewProps> = ({
         const isCounted = item.recount_qty !== null && item.recount_qty !== undefined;
         if (isCounted) return false;
       }
-      // Filter Query
+      // Filter Query (multi-token partial search)
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchKode = (item.kode_produksi || '').toLowerCase().includes(q);
-        const matchSJ = (item.no_surat_jalan || '').toLowerCase().includes(q);
-        const matchWarna = (item.warna || '').toLowerCase().includes(q);
-        const matchKet = (item.keterangan || '').toLowerCase().includes(q);
-        const matchOp = (item.operator || '').toLowerCase().includes(q);
-        if (!matchKode && !matchSJ && !matchWarna && !matchKet && !matchOp) {
+        if (
+          !partialSearchMatch(
+            searchQuery,
+            item.kode_produksi,
+            item.no_surat_jalan,
+            item.warna,
+            item.keterangan,
+            item.operator
+          )
+        ) {
           return false;
         }
       }

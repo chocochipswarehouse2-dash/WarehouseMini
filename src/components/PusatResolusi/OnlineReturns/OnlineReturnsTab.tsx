@@ -30,6 +30,7 @@ import {
   PackageX,
 } from 'lucide-react';
 import { UserSession, ProductItem } from '../../../types';
+import { partialSearchMatch } from '../../../utils/sortUtils';
 import { playSuccessBeep, playErrorBeep } from '../../../services/audio';
 import {
   OnlineReturnCase,
@@ -373,18 +374,17 @@ export const OnlineReturnsTab: React.FC<OnlineReturnsTabProps> = ({
       }
 
       if (q) {
-        const hit =
-          c.order_no.toLowerCase().includes(q) ||
-          c.return_no.toLowerCase().includes(q) ||
-          c.return_tracking_no.toLowerCase().includes(q) ||
-          c.forward_tracking_no.toLowerCase().includes(q) ||
-          c.recipient_name.toLowerCase().includes(q) ||
-          c.buyer_username.toLowerCase().includes(q) ||
-          c.recipient_phone.toLowerCase().includes(q) ||
-          c.return_items.some(
-            (it) =>
-              it.sku.toLowerCase().includes(q) || it.nama_produk.toLowerCase().includes(q)
-          );
+        const hit = partialSearchMatch(
+          searchTerm,
+          c.order_no,
+          c.return_no,
+          c.return_tracking_no,
+          c.forward_tracking_no,
+          c.recipient_name,
+          c.buyer_username,
+          c.recipient_phone,
+          ...c.return_items.flatMap((it) => [it.sku, it.nama_produk, (it as any).size])
+        );
         if (!hit) return false;
       }
       return true;

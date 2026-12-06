@@ -30,6 +30,7 @@ import {
 } from '../../utils/csvToolsUtils';
 import { BatchBarcodePrintModal } from './BatchBarcodePrintModal';
 import { ChecklistPrintModal } from './ChecklistPrintModal';
+import { partialSearchMatch } from '../../utils/sortUtils';
 
 interface CsvBarcodeViewProps {
   products: ProductItem[];
@@ -181,18 +182,27 @@ export const CsvBarcodeView: React.FC<CsvBarcodeViewProps> = ({ products, onNoti
   }, [inventoryData, selectedProductNames, unselectedProductSkus, selectedCustomSkus]);
 
   const searchResults = useMemo(() => {
-    const q = productSearch.trim().toLowerCase();
+    const q = productSearch.trim();
     if (!q) return [];
-    const results: DealPosProductGroup[] = [];
+    const exactMatches: DealPosProductGroup[] = [];
+    const partialMatches: DealPosProductGroup[] = [];
+    const qLower = q.toLowerCase();
     for (const grp of inventoryData.productMap.values()) {
-      const nameMatch = grp.name.toLowerCase().includes(q) || grp.category.toLowerCase().includes(q);
-      const skuMatch = grp.variants.some((v) => v.sku.toLowerCase().includes(q));
-      if (nameMatch || skuMatch) {
-        results.push(grp);
-        if (results.length >= 40) break;
+      const hasExactSku = grp.variants.some((v) => v.sku.toLowerCase() === qLower);
+      if (hasExactSku) {
+        exactMatches.push(grp);
+        continue;
+      }
+      const match =
+        partialSearchMatch(q, grp.name, grp.category) ||
+        grp.variants.some((v) =>
+          partialSearchMatch(q, grp.name, grp.category, v.sku, (v as any).variant, (v as any).size)
+        );
+      if (match) {
+        partialMatches.push(grp);
       }
     }
-    return results;
+    return [...exactMatches, ...partialMatches].slice(0, 40);
   }, [inventoryData, productSearch]);
 
   const outletUnitsMap = useMemo(() => {
@@ -210,11 +220,11 @@ export const CsvBarcodeView: React.FC<CsvBarcodeViewProps> = ({ products, onNoti
   }, [inventoryData, allActiveSkusSet]);
 
   const filteredOutlets = useMemo(() => {
-    const q = outletSearch.trim().toLowerCase();
+    const q = outletSearch.trim();
     return inventoryData.outletCols.filter((o) => {
       if (q) {
-        const title = getOutletDisplayName(o.name).title.toLowerCase();
-        if (!o.name.toLowerCase().includes(q) && !title.includes(q)) return false;
+        const title = getOutletDisplayName(o.name).title;
+        if (!partialSearchMatch(q, o.name, title)) return false;
       }
       if (hideZeroOutlets && (outletUnitsMap.get(o.name) || 0) <= 0) return false;
       return true;

@@ -62,6 +62,8 @@ import { CURRENT_APP_VERSION, CURRENT_APP_VERSION_INFO, isNewerVersion } from '.
 import { useAppUpdate } from '../hooks/useAppUpdate';
 import { liveChatManager } from '../services/liveChatService';
 import { UserProfileModal, UserAvatar, syncAvatarFromDb } from './UserProfileModal';
+import { partialSearchMatch } from '../utils/sortUtils';
+import { searchAccessibleNavigation, type WmsSearchNavItem } from '../utils/wmsNavigationSearch';
 
 interface SidebarProps {
   session: UserSession | null;
@@ -90,6 +92,8 @@ interface SidebarProps {
   hasNewPickingAlert?: boolean;
   hasNewPesananAlert?: boolean;
   onSessionUpdate?: (patch: Partial<UserSession>) => void;
+  onOpenMenuSearch?: () => void;
+  onSelectNavSearchItem?: (item: WmsSearchNavItem) => void;
 }
 
 import { AppLogo } from './Logo';
@@ -121,6 +125,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   hasNewPickingAlert = false,
   hasNewPesananAlert = false,
   onSessionUpdate,
+  onOpenMenuSearch,
+  onSelectNavSearchItem,
 }) => {
   const [isProfileOpen, setIsProfileOpen] = React.useState(false);
   const [isDesktopHovered, setIsDesktopHovered] = React.useState(false);
@@ -973,19 +979,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
         const isCurrentPageInLauncherOnly = !bottomTabIds.has(activePage);
 
         const filteredOps = normalizedSearch
-          ? navItems.filter(
-              (item) =>
-                item.label.toLowerCase().includes(normalizedSearch) ||
-                item.shortLabel.toLowerCase().includes(normalizedSearch)
+          ? navItems.filter((item) =>
+              partialSearchMatch(mobileMenuSearch, item.label, item.shortLabel, item.description)
             )
           : navItems;
         const filteredHr = normalizedSearch
-          ? hrNavItems.filter(
-              (item) =>
-                item.label.toLowerCase().includes(normalizedSearch) ||
-                item.shortLabel.toLowerCase().includes(normalizedSearch)
+          ? hrNavItems.filter((item) =>
+              partialSearchMatch(mobileMenuSearch, item.label, item.shortLabel, item.description)
             )
           : hrNavItems;
+        const matchedSubFeatures = normalizedSearch
+          ? searchAccessibleNavigation(session, mobileMenuSearch)
+              .filter((x) => x.group !== 'halaman' && x.group !== 'hr')
+              .slice(0, 10)
+          : [];
 
         const getAppTileTone = (id: ActivePage, isHr: boolean, isActive: boolean) => {
           if (isActive) {
@@ -1280,14 +1287,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
 
                   {/* Pill Search Bar */}
-                  {totalAccessibleItems > 6 && (
+                  {totalAccessibleItems > 2 && (
                     <div className="relative">
                       <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="text"
                         value={mobileMenuSearch}
                         onChange={(e) => setMobileMenuSearch(e.target.value)}
-                        placeholder="Cari modul atau fitur..."
+                        placeholder="Cari menu, halaman, atau fitur..."
                         className="w-full h-10 pl-10 pr-9 rounded-full bg-slate-100 dark:bg-slate-800/90 text-xs font-semibold text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-primary-500/30"
                       />
                       {mobileMenuSearch && (
@@ -1357,7 +1364,43 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </div>
                   )}
 
-                  {normalizedSearch && filteredOps.length === 0 && filteredHr.length === 0 && (
+                  {/* Matching Sub-Tabs & Features (Role-Aware Partial Search) */}
+                  {normalizedSearch && matchedSubFeatures.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Sub-Tab &amp; Fitur Tersedia
+                      </div>
+                      <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 divide-y divide-slate-200/70 dark:divide-slate-700/50 overflow-hidden">
+                        {matchedSubFeatures.map((feat) => (
+                          <button
+                            key={feat.id}
+                            type="button"
+                            onClick={() => {
+                              setMobileMenuSearch('');
+                              onCloseMobile();
+                              onSelectNavSearchItem?.(feat);
+                            }}
+                            className="w-full min-h-[46px] px-3.5 py-2 flex items-center justify-between gap-2.5 text-left active:bg-slate-200/60 dark:active:bg-slate-700/50 cursor-pointer"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                                {feat.title}
+                              </div>
+                              <div className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                                {feat.parentLabel ? `${feat.parentLabel} · ` : ''}{feat.subtitle}
+                              </div>
+                            </div>
+                            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {normalizedSearch &&
+                    filteredOps.length === 0 &&
+                    filteredHr.length === 0 &&
+                    matchedSubFeatures.length === 0 && (
                     <div className="py-8 text-center space-y-2.5">
                       <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
                         Modul "{mobileMenuSearch}" tidak ditemukan
@@ -1545,6 +1588,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
             )}
           </div>
+
+          {/* Quick Global Menu Search Trigger */}
+          {onOpenMenuSearch && session && (
+            <div className="px-2.5 pt-2.5 pb-0.5">
+              <button
+                type="button"
+                onClick={onOpenMenuSearch}
+                title="Cari Menu, Halaman & Fitur (Ctrl+K)"
+                className={`w-full h-9 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/90 dark:bg-slate-800/70 hover:bg-white dark:hover:bg-slate-800 hover:border-indigo-400 text-slate-600 dark:text-slate-300 flex items-center transition-colors cursor-pointer ${
+                  effectiveCollapsed ? 'justify-center px-0' : 'justify-between px-2.5 gap-2'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Search className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                  {!effectiveCollapsed && (
+                    <span className="text-[11px] font-semibold truncate">Cari menu &amp; fitur...</span>
+                  )}
+                </div>
+                {!effectiveCollapsed && (
+                  <kbd className="px-1.5 py-0.5 text-[9px] font-mono font-bold rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-400 shrink-0">
+                    Ctrl K
+                  </kbd>
+                )}
+              </button>
+            </div>
+          )}
 
           {/* Scrollable Navigation & Tools */}
           <div className="flex-1 overflow-y-auto py-3 space-y-4 no-scrollbar">

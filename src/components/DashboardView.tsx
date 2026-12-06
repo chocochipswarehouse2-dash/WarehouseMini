@@ -700,6 +700,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     window.addEventListener('wms_recount_outbox_updated', handleSyncEvents);
     window.addEventListener('wms_recount_queue_updated', handleSyncEvents);
     window.addEventListener('wms_recount_audit_updated', handleRecountUpdated);
+    if (typeof window !== 'undefined' && (window as any).__wms_pending_anomaly_modal) {
+      delete (window as any).__wms_pending_anomaly_modal;
+      setIsAnomalyModalOpen(true);
+    }
+    const handleOpenAnomalyModalEvent = () => {
+      if (typeof window !== 'undefined') {
+        delete (window as any).__wms_pending_anomaly_modal;
+      }
+      setIsAnomalyModalOpen(true);
+    };
+    window.addEventListener('wms_open_anomaly_modal', handleOpenAnomalyModalEvent);
     return () => {
       window.removeEventListener('storage', handleSyncEvents);
       window.removeEventListener('wms_produksi_draft_updated', handleSyncEvents);
@@ -707,6 +718,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       window.removeEventListener('wms_recount_outbox_updated', handleSyncEvents);
       window.removeEventListener('wms_recount_queue_updated', handleSyncEvents);
       window.removeEventListener('wms_recount_audit_updated', handleRecountUpdated);
+      window.removeEventListener('wms_open_anomaly_modal', handleOpenAnomalyModalEvent);
     };
   }, [refreshLocalDraftAndQueueState]);
 

@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { NumberInput } from '../common/NumberInput';
 import { Plus, Search, Check, Tag } from 'lucide-react';
 import { ProductItem } from '../../types';
+import { rankProductPartialMatches } from '../../utils/sortUtils';
 import {
   ProductBarcodeItem,
   formatProductPriceWithTag,
@@ -62,21 +63,19 @@ export const TabInputManual: React.FC<TabInputManualProps> = ({
 
   const filteredCatalog = React.useMemo(() => {
     if (!catalogSearch.trim() || !productCatalog.length) return [];
-    const query = catalogSearch.toLowerCase().trim();
-    return productCatalog
-      .filter((p) => {
-        const sku = String(p.k || '').toLowerCase();
-        const nama = String(p.n || p.p || '').toLowerCase();
-        const size = String(p.s || '').toLowerCase();
-        const lokasi = String(p.lokasi || '').toLowerCase();
-        return (
-          sku.includes(query) ||
-          nama.includes(query) ||
-          size.includes(query) ||
-          lokasi.includes(query)
-        );
-      })
-      .slice(0, 20);
+    return rankProductPartialMatches(
+      catalogSearch,
+      productCatalog,
+      (p) => ({
+        sku: p.k || (p as any).sku || '',
+        name: String(p.n || p.p || p.nama_produk || ''),
+        size: String(p.s || p.size || ''),
+        color: String((p as any).warna || (p as any).color || ''),
+        category: String(p.category || (p as any).kategori || ''),
+        location: String(p.lokasi || ''),
+      }),
+      25
+    );
   }, [catalogSearch, productCatalog]);
 
   const handleSelectFromCatalog = (product: ProductItem) => {

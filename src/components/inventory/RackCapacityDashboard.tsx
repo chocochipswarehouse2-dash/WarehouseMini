@@ -73,6 +73,8 @@ import {
   resolveProductDisplaySize,
   inferCategoryFromProductName,
   lookupCategoryByName,
+  partialSearchMatch,
+  rankProductPartialMatches,
 } from '../../utils/sortUtils';
 import {
   type RackCapacityConfig,
@@ -334,6 +336,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   const [simFromLoc, setSimFromLoc] = useState('');
   const [simToLoc, setSimToLoc] = useState('');
   const [simSku, setSimSku] = useState('');
+  const [isSimSkuOpen, setIsSimSkuOpen] = useState(false);
   const [simQty, setSimQty] = useState<number>(1);
   const [copiedSimText, setCopiedSimText] = useState(false);
   const [isSjPrintModalOpen, setIsSjPrintModalOpen] = useState(false);
@@ -1004,13 +1007,10 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       if (statusFilter === 'EMPTY' && activeStatus !== 'EMPTY') return false;
 
       if (q) {
-        const matchLoc = s.lokasi.includes(q);
-        const matchCat = s.category.toUpperCase().includes(q);
-        const matchArea = s.area.toUpperCase().includes(q);
-        const matchSku = s.items.some(
-          (it) => it.sku.toUpperCase().includes(q) || it.nama_produk.toUpperCase().includes(q)
-        );
-        if (!matchLoc && !matchCat && !matchArea && !matchSku) return false;
+        const hit =
+          partialSearchMatch(q, s.lokasi, s.category, s.area) ||
+          s.items.some((it) => partialSearchMatch(q, it.sku, it.nama_produk, it.size, s.lokasi));
+        if (!hit) return false;
       }
 
       return true;
@@ -2750,17 +2750,74 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 className="w-full px-3 py-1.5 text-xs font-mono bg-slate-50 dark:bg-[#0E1420] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
               />
             </div>
-            <div>
+            <div className="relative">
               <label className="block text-[11px] font-bold text-slate-500 mb-1">
-                Kode SKU Produk
+                Kode SKU / Cari Produk
               </label>
               <input
                 type="text"
                 value={simSku}
-                onChange={(e) => setSimSku(e.target.value.toUpperCase())}
-                placeholder="Ketik SKU (Nama & Size otomatis)"
+                onFocus={() => setIsSimSkuOpen(true)}
+                onBlur={() => setTimeout(() => setIsSimSkuOpen(false), 180)}
+                onChange={(e) => {
+                  setSimSku(e.target.value);
+                  setIsSimSkuOpen(true);
+                }}
+                placeholder="Ketik SKU atau nama/size produk..."
                 className="w-full px-3 py-1.5 text-xs font-mono bg-slate-50 dark:bg-[#0E1420] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
               />
+              {isSimSkuOpen && simSku.trim().length >= 2 && (() => {
+                const sourceSlot = simFromLoc ? allSlots.find((s) => s.lokasi.toUpperCase() === simFromLoc.trim().toUpperCase()) : null;
+                const candidateItems = sourceSlot?.items?.length
+                  ? sourceSlot.items.map((it) => ({ k: it.sku, p: it.nama_produk, s: it.size, lokasi: sourceSlot.lokasi }))
+                  : (productCatalog || []);
+                const hits = rankProductPartialMatches(
+                  simSku,
+                  candidateItems,
+                  (p: any) => ({
+                    sku: p.k || p.sku || '',
+                    name: p.p || p.nama_produk || p.n || '',
+                    size: p.s || p.size || '',
+                    color: p.warna || p.color || '',
+                    category: p.category || p.kategori || '',
+                    location: p.lokasi || '',
+                  }),
+                  10
+                );
+                if (hits.length === 0) return null;
+                if (hits.length === 1 && String((hits[0] as any).k || '').toUpperCase() === simSku.trim().toUpperCase()) return null;
+                return (
+                  <div className="absolute left-0 right-0 top-full mt-1 z-30 max-h-44 overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl divide-y divide-slate-100 dark:divide-slate-800">
+                    {hits.map((p: any) => {
+                      const pSku = String(p.k || p.sku || '').toUpperCase();
+                      const pName = String(p.p || p.nama_produk || p.n || pSku);
+                      const pSize = String(p.s || p.size || '');
+                      return (
+                        <button
+                          key={pSku}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setSimSku(pSku);
+                            setIsSimSkuOpen(false);
+                          }}
+                          className="w-full px-2.5 py-1.5 text-left hover:bg-indigo-50 dark:hover:bg-indigo-950/50 cursor-pointer flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-mono font-bold text-indigo-600 dark:text-indigo-400 truncate">{pSku}</div>
+                            <div className="text-[11px] text-slate-700 dark:text-slate-200 truncate">{pName}</div>
+                          </div>
+                          {pSize && pSize !== '-' && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300 shrink-0">
+                              {pSize}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </div>
             <div>
               <label className="block text-[11px] font-bold text-slate-500 mb-1">

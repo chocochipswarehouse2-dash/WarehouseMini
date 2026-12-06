@@ -23,6 +23,7 @@ import {
   analyzeStockTakeRecommendations,
   StockTakeLocationRecommendation,
 } from '../../utils/stockTakeRecommendationUtils';
+import { partialSearchMatch } from '../../utils/sortUtils';
 
 interface StockTakeRecommendationModalProps {
   isOpen: boolean;
@@ -139,12 +140,12 @@ export const StockTakeRecommendationModal: React.FC<StockTakeRecommendationModal
       }
 
       if (!q) return true;
-      if (rec.lokasi.toLowerCase().includes(q)) return true;
-      if (rec.area.toLowerCase().includes(q)) return true;
-      if (rec.affectedSkus.some((s) => s.toLowerCase().includes(q))) return true;
-      if (rec.reasons.some((r) => r.toLowerCase().includes(q))) return true;
-      if (rec.itemsInLocation.some((it) => it.nama_produk.toLowerCase().includes(q))) return true;
-      return false;
+      return (
+        partialSearchMatch(searchQuery, rec.lokasi, rec.area, ...rec.affectedSkus, ...rec.reasons) ||
+        rec.itemsInLocation.some((it) =>
+          partialSearchMatch(searchQuery, it.sku, it.nama_produk, (it as any).size, rec.lokasi)
+        )
+      );
     });
   }, [summary.recommendations, filterTab, searchQuery, criticalOrHighSet]);
 

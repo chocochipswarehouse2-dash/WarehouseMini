@@ -44,7 +44,7 @@ import {
 import { fetchWithDeltaSync, clearDeltaSyncCache } from '../../services/gasSync';
 import { playSuccessBeep, playErrorBeep } from '../../services/audio';
 import { SuratJalanSelisihMessageParams, generateSuratJalanSelisihMessage, getWhatsAppWebUrl } from '../../services/whatsapp';
-import { formatProductNameWithSize, resolveProductName, resolveProductDisplaySize, cleanProductName, extractCleanSizeToken, isRealSize, isCorruptedColorCodeSize } from '../../utils/sortUtils';
+import { formatProductNameWithSize, resolveProductName, resolveProductDisplaySize, cleanProductName, extractCleanSizeToken, isRealSize, isCorruptedColorCodeSize, partialSearchMatch } from '../../utils/sortUtils';
 import { lookupProductBySku } from '../../utils/productLookup';
 import { isWarehouseLocation, shareShortageToPickingAppSupabase } from '../../services/supabase';
 import { DistribusiPickingModal } from './DistribusiPickingModal';
@@ -2065,13 +2065,16 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
         (riwayatTypeFilter === 'PENERIMAAN' && isPenerimaan) ||
         (riwayatTypeFilter === 'PENGIRIMAN' && !isPenerimaan);
 
-      const q = searchFilter.trim().toLowerCase();
+      const q = searchFilter.trim();
       const matchSearch =
         !q ||
-        r.no_sj.toLowerCase().includes(q) ||
-        (r.source || '').toLowerCase().includes(q) ||
-        (r.destination || '').toLowerCase().includes(q) ||
-        r.items.some((i) => i.sku.toLowerCase().includes(q) || i.nama_produk.toLowerCase().includes(q));
+        partialSearchMatch(
+          q,
+          r.no_sj,
+          r.source,
+          r.destination,
+          ...r.items.flatMap((i) => [i.sku, i.nama_produk, (i as any).size])
+        );
 
       const matchStatus =
         statusFilter === 'ALL' ||

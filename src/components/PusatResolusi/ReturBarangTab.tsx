@@ -70,7 +70,7 @@ import {
   ensurePickingInvoiceForSjSupabase,
 } from '../../services/supabase';
 import { lookupProductBySku } from '../../utils/productLookup';
-import { isCorruptedColorCodeSize } from '../../utils/sortUtils';
+import { isCorruptedColorCodeSize, partialSearchMatch, rankProductPartialMatches } from '../../utils/sortUtils';
 import {
   ReturBarangOrder,
   ReturOriginalItem,
@@ -478,18 +478,24 @@ export default function ReturBarangTab({
 
   // Pencarian Katalog Produk untuk Produk Pesanan (Diretur)
   useEffect(() => {
-    const q = searchOrigQuery.trim().toLowerCase();
+    const q = searchOrigQuery.trim();
     if (!q || q.length < 2) {
       setSearchOrigResults([]);
       return;
     }
-    const localMatches = (productCatalog || [])
-      .filter(p => {
-        const sku = (p.k || (p as any).sku || '').toLowerCase();
-        const name = (p.p || (p as any).nama_produk || p.n || '').toLowerCase();
-        return sku.includes(q) || name.includes(q);
-      })
-      .slice(0, 12);
+    const localMatches = rankProductPartialMatches(
+      q,
+      productCatalog || [],
+      (p) => ({
+        sku: p.k || (p as any).sku || '',
+        name: p.p || (p as any).nama_produk || p.n || '',
+        size: p.s || (p as any).size || '',
+        color: (p as any).warna || (p as any).color || '',
+        category: p.category || (p as any).kategori || '',
+        location: p.lokasi || '',
+      }),
+      15
+    );
     setSearchOrigResults(localMatches);
 
     if (localMatches.length < 5) {
@@ -499,7 +505,19 @@ export default function ReturBarangTab({
             setSearchOrigResults(prev => {
               const map = new Map<string, ProductItem>();
               [...prev, ...live].forEach(it => map.set(it.k || (it as any).sku, it));
-              return Array.from(map.values()).slice(0, 15);
+              return rankProductPartialMatches(
+                q,
+                Array.from(map.values()),
+                (p) => ({
+                  sku: p.k || (p as any).sku || '',
+                  name: p.p || (p as any).nama_produk || p.n || '',
+                  size: p.s || (p as any).size || '',
+                  color: (p as any).warna || (p as any).color || '',
+                  category: p.category || (p as any).kategori || '',
+                  location: p.lokasi || '',
+                }),
+                15
+              );
             });
           }
         }).catch(() => {});
@@ -510,18 +528,24 @@ export default function ReturBarangTab({
 
   // Pencarian Katalog Produk untuk Produk Pengganti
   useEffect(() => {
-    const q = searchRepQuery.trim().toLowerCase();
+    const q = searchRepQuery.trim();
     if (!q || q.length < 2) {
       setSearchRepResults([]);
       return;
     }
-    const localMatches = (productCatalog || [])
-      .filter(p => {
-        const sku = (p.k || (p as any).sku || '').toLowerCase();
-        const name = (p.p || (p as any).nama_produk || p.n || '').toLowerCase();
-        return sku.includes(q) || name.includes(q);
-      })
-      .slice(0, 12);
+    const localMatches = rankProductPartialMatches(
+      q,
+      productCatalog || [],
+      (p) => ({
+        sku: p.k || (p as any).sku || '',
+        name: p.p || (p as any).nama_produk || p.n || '',
+        size: p.s || (p as any).size || '',
+        color: (p as any).warna || (p as any).color || '',
+        category: p.category || (p as any).kategori || '',
+        location: p.lokasi || '',
+      }),
+      15
+    );
     setSearchRepResults(localMatches);
 
     if (localMatches.length < 5) {
@@ -531,7 +555,19 @@ export default function ReturBarangTab({
             setSearchRepResults(prev => {
               const map = new Map<string, ProductItem>();
               [...prev, ...live].forEach(it => map.set(it.k || (it as any).sku, it));
-              return Array.from(map.values()).slice(0, 15);
+              return rankProductPartialMatches(
+                q,
+                Array.from(map.values()),
+                (p) => ({
+                  sku: p.k || (p as any).sku || '',
+                  name: p.p || (p as any).nama_produk || p.n || '',
+                  size: p.s || (p as any).size || '',
+                  color: (p as any).warna || (p as any).color || '',
+                  category: p.category || (p as any).kategori || '',
+                  location: p.lokasi || '',
+                }),
+                15
+              );
             });
           }
         }).catch(() => {});
@@ -954,19 +990,26 @@ export default function ReturBarangTab({
     }
 
     if (searchTerm.trim()) {
-      const q = searchTerm.trim().toLowerCase();
+      const q = searchTerm.trim();
       list = list.filter(
         o =>
-          o.no_retur?.toLowerCase().includes(q) ||
-          o.no_pesanan_asal?.toLowerCase().includes(q) ||
-          o.outlet_order?.toLowerCase().includes(q) ||
-          o.nama_customer?.toLowerCase().includes(q) ||
-          o.no_hp?.toLowerCase().includes(q) ||
-          o.no_resi?.toLowerCase().includes(q) ||
-          o.no_sj_gudang_retur?.toLowerCase().includes(q) ||
-          o.no_invoice_return?.toLowerCase().includes(q) ||
-          (o.produk_pesanan || []).some(it => it.sku?.toLowerCase().includes(q) || it.nama_produk?.toLowerCase().includes(q)) ||
-          (o.produk_pengganti || []).some(it => it.sku?.toLowerCase().includes(q) || it.nama_produk?.toLowerCase().includes(q))
+          partialSearchMatch(
+            q,
+            o.no_retur,
+            o.no_pesanan_asal,
+            o.outlet_order,
+            o.nama_customer,
+            o.no_hp,
+            o.no_resi,
+            o.no_sj_gudang_retur,
+            o.no_invoice_return
+          ) ||
+          (o.produk_pesanan || []).some(it =>
+            partialSearchMatch(q, it.sku, it.nama_produk, (it as any).size)
+          ) ||
+          (o.produk_pengganti || []).some(it =>
+            partialSearchMatch(q, it.sku, it.nama_produk, (it as any).size)
+          )
       );
     }
 

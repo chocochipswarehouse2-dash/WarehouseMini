@@ -46,6 +46,7 @@ import {
 } from '../../services/gasTarikanMD';
 import { QcPengerjaanWorkspace } from './QcPengerjaanWorkspace';
 import { QcBeritaAcaraModal } from './QcBeritaAcaraModal';
+import { partialSearchMatch } from '../../utils/sortUtils';
 
 interface QcPengerjaanTabProps {
   session: UserSession | null;
@@ -212,14 +213,19 @@ export const QcPengerjaanTab: React.FC<QcPengerjaanTabProps> = ({
     return currentJobsPool.filter((j) => {
       // Search
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchKode = j.kode_produksi.toLowerCase().includes(q);
-        const matchNama = (j.nama_produk || '').toLowerCase().includes(q);
-        const matchSj = j.no_surat_jalan.toLowerCase().includes(q);
-        const matchWarna = (j.warna || '').toLowerCase().includes(q);
-        const matchKategori = (j.kategori || '').toLowerCase().includes(q);
-        const matchPic = (j.pic_list || []).some((p) => p.toLowerCase().includes(q));
-        if (!matchKode && !matchNama && !matchSj && !matchWarna && !matchKategori && !matchPic) return false;
+        if (
+          !partialSearchMatch(
+            searchQuery,
+            j.kode_produksi,
+            j.nama_produk,
+            j.no_surat_jalan,
+            j.warna,
+            j.kategori,
+            ...(j.pic_list || [])
+          )
+        ) {
+          return false;
+        }
       }
 
       // Filter Status

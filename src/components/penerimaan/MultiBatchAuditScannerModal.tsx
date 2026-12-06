@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { PenerimaanProduksiItem } from '../../types';
 import { formatDatesSummary } from '../../services/gasProduksiSync';
-import { getSizeWeight } from '../../utils/sortUtils';
+import { getSizeWeight, partialSearchMatch } from '../../utils/sortUtils';
 import type { CodeAuditGroup } from './AuditHitungUlangTab';
 
 export interface MultiBatchAuditScannerModalProps {
@@ -194,14 +194,16 @@ export const MultiBatchAuditScannerModal: React.FC<MultiBatchAuditScannerModalPr
   }, [isOpen, pendingGroups]);
 
   const filteredGroups = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = search.trim();
     return pendingGroups.filter((g) => {
       if (kategoriFilter !== 'Semua' && g.kategori !== kategoriFilter) return false;
       if (!q) return true;
-      return (
-        g.kode_produksi.toLowerCase().includes(q) ||
-        (g.nama_produk || '').toLowerCase().includes(q) ||
-        (g.vendor_up || '').toLowerCase().includes(q)
+      return partialSearchMatch(
+        q,
+        g.kode_produksi,
+        g.nama_produk,
+        g.vendor_up,
+        ...(g.distinct_colors || [])
       );
     });
   }, [pendingGroups, search, kategoriFilter]);

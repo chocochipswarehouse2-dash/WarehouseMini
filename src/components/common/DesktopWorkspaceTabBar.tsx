@@ -27,6 +27,8 @@ import {
   Sparkles,
   Maximize2,
   Minimize2,
+  Search,
+  Scale,
 } from 'lucide-react';
 import { ActivePage, UserSession } from '../../types';
 import { canAccessPage } from '../../services/permissions';
@@ -49,6 +51,7 @@ export const WORKSPACE_PAGE_META: Record<string, WorkspacePageMeta> = {
   manual_shipment: { id: 'manual_shipment', label: 'Pesanan Saya', shortLabel: 'Pesanan', icon: Package, pickerHidden: true },
   pusat_resolusi: { id: 'pusat_resolusi', label: 'Pusat Resolusi', shortLabel: 'Resolusi', icon: ShieldAlert },
   rekap_tagihan_jne: { id: 'rekap_tagihan_jne', label: 'Rekap Tagihan JNE', shortLabel: 'Tagihan JNE', icon: Receipt },
+  balancing_analytics: { id: 'balancing_analytics', label: 'Analisa & Balancing', shortLabel: 'Balancing', icon: Scale },
   produksi: { id: 'produksi', label: 'Produksi', shortLabel: 'Produksi', icon: Factory },
   trello_up: { id: 'trello_up', label: 'Koleksi UP (Trello)', shortLabel: 'Trello UP', icon: LayoutGrid },
   loading_dock: { id: 'loading_dock', label: 'Loading Dock & Picking', shortLabel: 'Loading Dock', icon: Truck },
@@ -99,6 +102,7 @@ interface DesktopWorkspaceTabBarProps {
   onSelectTab: (page: ActivePage) => void;
   onCloseTab: (page: ActivePage) => void;
   onOpenCompanion: (page: ActivePage | null) => void;
+  onOpenMenuSearch?: () => void;
   onOpenAiModal?: () => void;
   onOpenNotificationHub?: () => void;
   maxKeepAliveTabs: number;
@@ -112,6 +116,7 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
   onSelectTab,
   onCloseTab,
   onOpenCompanion,
+  onOpenMenuSearch,
   onOpenAiModal,
   onOpenNotificationHub,
   maxKeepAliveTabs,
@@ -301,8 +306,23 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
         </div>
       </div>
 
-      {/* Right: Notification Hub, Asisten AI & Universal Companion Slide-Over Trigger */}
+      {/* Right: Search Menu, Notification Hub, Asisten AI & Universal Companion Slide-Over Trigger */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {onOpenMenuSearch && (
+          <button
+            type="button"
+            onClick={onOpenMenuSearch}
+            className="flex items-center gap-2 h-8 px-2.5 rounded-xl text-xs font-medium bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/80 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors cursor-pointer whitespace-nowrap"
+            title="Cari Menu, Halaman & Fitur (Ctrl+K)"
+          >
+            <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="hidden xl:inline">Cari Menu...</span>
+            <kbd className="hidden xl:inline-block px-1.5 py-0.5 text-[10px] font-mono font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-slate-500 dark:text-slate-400">
+              Ctrl K
+            </kbd>
+          </button>
+        )}
+
         {onOpenNotificationHub && (
           <NotificationHubButton
             onClick={onOpenNotificationHub}

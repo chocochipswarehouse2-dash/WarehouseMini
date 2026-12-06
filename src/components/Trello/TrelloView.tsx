@@ -41,6 +41,7 @@ import {
 import { TrelloPrintA4Modal } from './TrelloPrintA4Modal';
 import { TrelloMultiSelectDropdown, UpListOption } from './TrelloMultiSelectDropdown';
 import { TrelloImage, getProxiedTrelloImageUrl } from './TrelloImage';
+import { partialSearchMatch } from '../../utils/sortUtils';
 
 interface TrelloViewProps {
   session?: UserSession | null;
@@ -370,13 +371,8 @@ export const TrelloView: React.FC<TrelloViewProps> = ({
     }
 
     if (deferredSearch.trim()) {
-      const q = deferredSearch.toLowerCase().trim();
-      list = list.filter(
-        (i) =>
-          i.item_code.toLowerCase().includes(q) ||
-          i.item_name.toLowerCase().includes(q) ||
-          i.card_name.toLowerCase().includes(q) ||
-          i.up_code.toLowerCase().includes(q)
+      list = list.filter((i) =>
+        partialSearchMatch(deferredSearch, i.item_code, i.item_name, i.card_name, i.up_code)
       );
     }
 

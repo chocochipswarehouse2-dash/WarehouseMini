@@ -29,6 +29,7 @@ import { playSuccessBeep, playErrorBeep } from '../../services/audio';
 import { getUserPersonName } from '../../utils/userResolver';
 import { isSuperadmin } from '../../services/permissions';
 import { lookupProductBySku } from '../../utils/productLookup';
+import { partialSearchMatch } from '../../utils/sortUtils';
 import { getLocalDbMeta, setLocalDbMeta } from '../../services/localDb';
 import { CameraScanner } from '../CameraScanner';
 import { compressImage } from '../../utils/imageCompressor';
@@ -805,13 +806,14 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
       if (filterSource !== 'all' && r.source_type !== filterSource) return false;
       if (filterStatus !== 'all' && r.status !== filterStatus) return false;
       if (!q) return true;
-      return (
-        r.packing_no.toLowerCase().includes(q) ||
-        r.order_no.toLowerCase().includes(q) ||
-        r.tracking_no.toLowerCase().includes(q) ||
-        r.operator_name.toLowerCase().includes(q) ||
-        r.recipient_name.toLowerCase().includes(q) ||
-        r.expected_items.some((it) => it.sku.toLowerCase().includes(q) || it.nama_produk.toLowerCase().includes(q))
+      return partialSearchMatch(
+        searchQuery,
+        r.packing_no,
+        r.order_no,
+        r.tracking_no,
+        r.operator_name,
+        r.recipient_name,
+        ...r.expected_items.flatMap((it) => [it.sku, it.nama_produk, (it as any).size])
       );
     });
   }, [records, outboxItems, filterDate, filterSource, filterStatus, searchQuery]);

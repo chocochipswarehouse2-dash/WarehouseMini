@@ -26,6 +26,7 @@ import {
 import * as XLSX from 'xlsx';
 import type { ProductItem } from '../../types';
 import { getAreaFromLokasi } from '../../services/supabase';
+import { rankProductPartialMatches } from '../../utils/sortUtils';
 
 export interface InventoryCartItem {
   sku: string;
@@ -346,22 +347,28 @@ export const InventoryPickingCartDrawer: React.FC<InventoryPickingCartDrawerProp
 
   // Autocomplete Suggestions (hanya menampilkan produk yang berlokasi di Area terpilih!)
   const searchSuggestions = useMemo(() => {
-    const q = quickSearch.trim().toUpperCase();
+    const q = quickSearch.trim();
     if (!q || q.length < 2) return [];
 
+    const ranked = rankProductPartialMatches(
+      q,
+      scopedAvailableRows,
+      (r) => ({
+        sku: r.sku || '',
+        name: r.produk || '',
+        size: r.size || '',
+        location: (r.locations || []).map((l) => l.lokasi || '').join(' '),
+      }),
+      20
+    );
     const results: typeof availableRows = [];
     const seen = new Set<string>();
-
-    for (const r of scopedAvailableRows) {
+    for (const r of ranked) {
       const skuUpper = (r.sku || '').toUpperCase();
-      const prodUpper = (r.produk || '').toUpperCase();
-      const locMatch = (r.locations || []).some((l) => (l.lokasi || '').toUpperCase().includes(q));
-      if (skuUpper.includes(q) || prodUpper.includes(q) || locMatch) {
-        if (!seen.has(skuUpper)) {
-          seen.add(skuUpper);
-          results.push(r);
-          if (results.length >= 12) break;
-        }
+      if (!seen.has(skuUpper)) {
+        seen.add(skuUpper);
+        results.push(r);
+        if (results.length >= 12) break;
       }
     }
     return results;

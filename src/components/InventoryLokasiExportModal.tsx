@@ -41,6 +41,7 @@ import {
   resolveProductDisplaySize,
   extractSizeFromSku,
   cleanProductName,
+  partialSearchMatch,
 } from '../utils/sortUtils';
 import {
   LOCATION_BLOCK_OPTIONS,
@@ -335,10 +336,10 @@ export const InventoryLokasiExportModal: React.FC<InventoryLokasiExportModalProp
 
   // Filtered dropdown location list based on search input
   const filteredLocationOptions = useMemo(() => {
-    const q = searchLocationQuery.trim().toLowerCase();
+    const q = searchLocationQuery.trim();
     if (!q) return allAvailableLocations;
-    return allAvailableLocations.filter(
-      (loc) => loc.lokasi.toLowerCase().includes(q) || loc.area.toLowerCase().includes(q)
+    return allAvailableLocations.filter((loc) =>
+      partialSearchMatch(q, loc.lokasi, loc.area)
     );
   }, [allAvailableLocations, searchLocationQuery]);
 
@@ -620,14 +621,10 @@ export const InventoryLokasiExportModal: React.FC<InventoryLokasiExportModalProp
 
   // Filter items in location by search query (SKU or Name)
   const filteredLocationItems = useMemo(() => {
-    const q = itemSearchQuery.trim().toLowerCase();
+    const q = itemSearchQuery.trim();
     if (!q) return allSelectedLocationItems;
-    return allSelectedLocationItems.filter(
-      (item) =>
-        item.sku.toLowerCase().includes(q) ||
-        item.nama_produk.toLowerCase().includes(q) ||
-        item.size.toLowerCase().includes(q) ||
-        item.lokasi.toLowerCase().includes(q)
+    return allSelectedLocationItems.filter((item) =>
+      partialSearchMatch(q, item.sku, item.nama_produk, item.size, item.lokasi)
     );
   }, [allSelectedLocationItems, itemSearchQuery]);
 

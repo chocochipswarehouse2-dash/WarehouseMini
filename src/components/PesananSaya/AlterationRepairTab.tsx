@@ -81,7 +81,7 @@ import { PhotoLightboxModal } from './PhotoLightboxModal';
 import { StoreHelpModal } from './StoreHelpModal';
 import { compressImage } from '../../utils/imageCompressor';
 import { uploadImageToGdrive } from '../../services/gdriveUpload';
-import { partialSearchMatch } from '../../utils/sortUtils';
+import { partialSearchMatch, rankProductPartialMatches } from '../../utils/sortUtils';
 import { lookupProductBySku } from '../../utils/productLookup';
 import { isStandaloneArOrder } from '../../utils/alterationUtils';
 import { searchActiveProductsLive } from '../../services/supabase';
@@ -362,14 +362,18 @@ export const AlterationRepairTab: React.FC<AlterationRepairTabProps> = ({
     if (!catalogSearch) return [];
     const cleanQ = catalogSearch.trim();
     if (!cleanQ) return [];
-    return allCatalogProducts.filter((p) =>
-      partialSearchMatch(
-        cleanQ,
-        String(p.k || (p as any).sku || ''),
-        String(p.n || p.p || (p as any).nama_produk || (p as any).deskripsi || ''),
-        String(p.size || p.s || ''),
-        String(p.category || (p as any).kategori || '')
-      )
+    return rankProductPartialMatches(
+      cleanQ,
+      allCatalogProducts,
+      (p) => ({
+        sku: String(p.k || (p as any).sku || ''),
+        name: String(p.n || p.p || (p as any).nama_produk || (p as any).deskripsi || ''),
+        size: String(p.size || p.s || ''),
+        color: String((p as any).warna || (p as any).color || ''),
+        category: String(p.category || (p as any).kategori || ''),
+        location: String(p.lokasi || ''),
+      }),
+      25
     );
   };
 

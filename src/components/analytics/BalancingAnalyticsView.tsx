@@ -34,6 +34,7 @@ import { UserSession } from '../../types';
 import { getUserPersonName } from '../../utils/userResolver';
 import { isSuperadmin } from '../../services/permissions';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
+import { partialSearchMatch } from '../../utils/sortUtils';
 import {
   AnalyticsStoreConfigEntry,
   BalancingCoreSnapshot,
@@ -437,11 +438,13 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
       if (balCategory !== 'ALL' && r.macro_category !== balCategory) return false;
       if (balPriority !== 'ALL' && r.priority !== balPriority) return false;
       if (!q) return true;
-      return (
-        r.sku.toLowerCase().includes(q) ||
-        r.product_name.toLowerCase().includes(q) ||
-        r.donor_outlet.toLowerCase().includes(q) ||
-        r.receiver_outlet.toLowerCase().includes(q)
+      return partialSearchMatch(
+        balSearch,
+        r.sku,
+        r.product_name,
+        r.donor_outlet,
+        r.receiver_outlet,
+        r.macro_category
       );
     });
     return sortRecommendationsList(filtered, balSort.key, balSort.dir);
@@ -457,10 +460,12 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
       if (repCategory !== 'ALL' && r.macro_category !== repCategory) return false;
       if (repPriority !== 'ALL' && r.priority !== repPriority) return false;
       if (!q) return true;
-      return (
-        r.sku.toLowerCase().includes(q) ||
-        r.product_name.toLowerCase().includes(q) ||
-        r.receiver_outlet.toLowerCase().includes(q)
+      return partialSearchMatch(
+        repSearch,
+        r.sku,
+        r.product_name,
+        r.receiver_outlet,
+        r.macro_category
       );
     });
     return sortRecommendationsList(filtered, repSort.key, repSort.dir);
@@ -476,10 +481,12 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
       if (pullCategory !== 'ALL' && r.macro_category !== pullCategory) return false;
       if (pullPriority !== 'ALL' && !r.priority.toLowerCase().includes(pullPriority.toLowerCase())) return false;
       if (!q) return true;
-      return (
-        r.sku.toLowerCase().includes(q) ||
-        r.product_name.toLowerCase().includes(q) ||
-        r.donor_outlet.toLowerCase().includes(q)
+      return partialSearchMatch(
+        pullSearch,
+        r.sku,
+        r.product_name,
+        r.donor_outlet,
+        r.macro_category
       );
     });
     return sortRecommendationsList(filtered, pullSort.key, pullSort.dir);
@@ -494,11 +501,14 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
       if (catColor !== 'ALL' && c.color_group !== catColor) return false;
       if (catInStockOnly && (Number(c.tot_stock) || 0) <= 0) return false;
       if (!q) return true;
-      return (
-        c.sku.toLowerCase().includes(q) ||
-        c.product_name.toLowerCase().includes(q) ||
-        c.category.toLowerCase().includes(q) ||
-        c.variant.toLowerCase().includes(q)
+      return partialSearchMatch(
+        catSearch,
+        c.sku,
+        c.product_name,
+        c.category,
+        c.variant,
+        c.macro_category,
+        c.color_group
       );
     });
     return sortByKey(filtered, catSort.key, catSort.dir, (c, k) => {

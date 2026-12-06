@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { lookupProductBySku } from '../utils/productLookup';
+import { partialSearchMatch } from '../utils/sortUtils';
 
 export interface ThermalTicketItem {
   id?: string | number;
@@ -196,14 +197,17 @@ export const ThermalStickerModal: React.FC<ThermalStickerModalProps> = ({
 
       // Search query matching (SKU, Nama, No Tiket, Size, Warna, Lokasi)
       if (deferredSearch.trim()) {
-        const q = deferredSearch.toUpperCase().trim();
-        const noMatch = t.ticket_no.toUpperCase().includes(q);
-        const skuMatch = t.sku.toUpperCase().includes(q);
-        const namaMatch = t.nama_produk.toUpperCase().includes(q);
-        const sizeMatch = (t.size || '').toUpperCase().includes(q);
-        const lokMatch = (t.lokasi_sekarang || '').toUpperCase().includes(q);
-        const katMatch = (t.kategori_rusak || '').toUpperCase().includes(q);
-        if (!noMatch && !skuMatch && !namaMatch && !sizeMatch && !lokMatch && !katMatch) {
+        if (
+          !partialSearchMatch(
+            deferredSearch,
+            t.ticket_no,
+            t.sku,
+            t.nama_produk,
+            t.size,
+            t.lokasi_sekarang,
+            t.kategori_rusak
+          )
+        ) {
           return false;
         }
       }

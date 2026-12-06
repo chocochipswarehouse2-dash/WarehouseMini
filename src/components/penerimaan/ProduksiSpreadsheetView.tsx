@@ -60,6 +60,7 @@ import { PushSuratJalanModal } from './PushSuratJalanModal';
 import { PushDateSheetsModal } from './PushDateSheetsModal';
 import { ProduksiActionSheet } from './ProduksiActionSheet';
 import { lookupProductBySku } from '../../utils/productLookup';
+import { partialSearchMatch } from '../../utils/sortUtils';
 
 interface ProduksiSpreadsheetViewProps {
   dataList: PenerimaanProduksiItem[];
@@ -1053,16 +1054,18 @@ export const ProduksiSpreadsheetView: React.FC<ProduksiSpreadsheetViewProps> = (
     }
 
     if (!effectiveQuery) return result;
-    return result.filter(
-      (b) =>
-        b.code.toLowerCase().includes(effectiveQuery) ||
-        b.colorGroups.some((cg) => cg.color.toLowerCase().includes(effectiveQuery)) ||
-        (b.productName && b.productName.toLowerCase().includes(effectiveQuery)) ||
-        (b.upVendor && b.upVendor.toLowerCase().includes(effectiveQuery)) ||
-        (b.catatan && b.catatan.toLowerCase().includes(effectiveQuery)) ||
-        (b.distinctSjs && b.distinctSjs.some((s) => s.no_surat_jalan.toLowerCase().includes(effectiveQuery))) ||
-        (b.dateToSjMap && Object.values(b.dateToSjMap).some((sjs) => sjs.some((sj) => sj.toLowerCase().includes(effectiveQuery)))) ||
-        (b.dateSlots && b.dateSlots.some((d) => d && d.toLowerCase().includes(effectiveQuery)))
+    return result.filter((b) =>
+      partialSearchMatch(
+        effectiveQuery,
+        b.code,
+        b.productName,
+        b.upVendor,
+        b.catatan,
+        ...b.colorGroups.map((cg) => cg.color),
+        ...(b.distinctSjs || []).map((s) => s.no_surat_jalan),
+        ...(b.dateSlots || []),
+        ...(b.dateToSjMap ? Object.values(b.dateToSjMap).flat() : [])
+      )
     );
   }, [blocks, dateFrom, dateTo, recountFilter, effectiveQuery]);
 

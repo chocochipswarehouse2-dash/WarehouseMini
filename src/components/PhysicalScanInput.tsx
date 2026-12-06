@@ -1,7 +1,7 @@
 import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { Barcode, Zap, CornerDownLeft, Loader2, Globe } from 'lucide-react';
 import { ProductItem } from '../types';
-import { partialSearchMatch } from '../utils/sortUtils';
+import { rankProductPartialMatches } from '../utils/sortUtils';
 import { searchActiveProductsLive } from '../services/supabase';
 
 interface PhysicalScanInputProps {
@@ -76,34 +76,21 @@ export const PhysicalScanInput: React.FC<PhysicalScanInputProps> = ({ onScan, pr
 
   const cleanVal = value.trim();
 
-  // Local suggestions with multi-field fallback (nama produk, SKU, size, category)
-  // Exact SKU matches are prioritized to the very top so users can always see and click them!
   const localSuggestions = useMemo(() => {
     if (!cleanVal) return [];
-
-    const upperVal = cleanVal.toUpperCase();
-    const exactMatches: ProductItem[] = [];
-    const otherMatches: ProductItem[] = [];
-
-    for (const p of products) {
-      const sku = (p.k || (p as any).sku || '').toUpperCase();
-      if (sku === upperVal) {
-        exactMatches.push(p);
-      } else if (
-        partialSearchMatch(
-          cleanVal,
-          sku,
-          p.p || (p as any).nama_produk || p.n,
-          p.s || (p as any).size,
-          p.category || (p as any).kategori
-        )
-      ) {
-        otherMatches.push(p);
-      }
-      if (exactMatches.length + otherMatches.length >= 30) break;
-    }
-
-    return [...exactMatches, ...otherMatches];
+    return rankProductPartialMatches(
+      cleanVal,
+      products,
+      (p) => ({
+        sku: p.k || (p as any).sku || '',
+        name: p.p || (p as any).nama_produk || p.n || '',
+        size: p.s || (p as any).size || '',
+        color: (p as any).warna || (p as any).color || '',
+        category: p.category || (p as any).kategori || '',
+        location: p.lokasi || '',
+      }),
+      30
+    );
   }, [cleanVal, products]);
 
   // Debounced live search if localSuggestions is empty and query >= 2 chars

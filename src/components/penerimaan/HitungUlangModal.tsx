@@ -43,6 +43,7 @@ import {
   HitungUlangRowItem,
   HitungUlangExportPayload,
 } from '../../utils/excelHitungUlangExporter';
+import { partialSearchMatch } from '../../utils/sortUtils';
 
 interface HitungUlangModalProps {
   isOpen: boolean;
@@ -120,8 +121,7 @@ export const HitungUlangModal: React.FC<HitungUlangModalProps> = ({
   // Filtered distinct codes based on dropsearch query
   const searchedDistinctCodes = useMemo(() => {
     if (!multiSearchQuery.trim()) return distinctCodes;
-    const q = multiSearchQuery.trim().toLowerCase();
-    return distinctCodes.filter((c) => c.toLowerCase().includes(q));
+    return distinctCodes.filter((c) => partialSearchMatch(multiSearchQuery, c));
   }, [distinctCodes, multiSearchQuery]);
 
   const availableDatesForCode = useMemo(() => {
@@ -1559,12 +1559,12 @@ export const HitungUlangModal: React.FC<HitungUlangModalProps> = ({
             <div className="space-y-3">
               {recountHistoryList
                 .filter((log) => {
-                  if (!historySearchQuery) return true;
-                  const q = historySearchQuery.toLowerCase();
-                  return (
-                    log.kode_produksi.toLowerCase().includes(q) ||
-                    log.auditor.toLowerCase().includes(q) ||
-                    (log.general_notes && log.general_notes.toLowerCase().includes(q))
+                  if (!historySearchQuery.trim()) return true;
+                  return partialSearchMatch(
+                    historySearchQuery,
+                    log.kode_produksi,
+                    log.auditor,
+                    log.general_notes
                   );
                 })
                 .map((log) => {

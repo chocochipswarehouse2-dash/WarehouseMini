@@ -35,6 +35,7 @@ import { UserSession, ProductItem } from '../../../types';
 import { StickyTableScrollContainer } from '../StickyTableScrollContainer';
 import { ResponsiveMenuPopover } from '../../common/ResponsiveMenuPopover';
 import { isSuperadmin } from '../../../services/permissions';
+import { partialSearchMatch } from '../../../utils/sortUtils';
 import { playSuccessBeep, playErrorBeep } from '../../../services/audio';
 import {
   OnlineOrder,
@@ -961,17 +962,18 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       }
 
       if (q) {
+        const seqNum = q.startsWith('#') ? Number(q.slice(1)) : Number(q);
         const hit =
-          o.order_no.toLowerCase().includes(q) ||
-          (o.tracking_no || '').toLowerCase().includes(q) ||
-          (o.batch_id || '').toLowerCase().includes(q) ||
-          (o.daily_seq_no ? `#${o.daily_seq_no}` === q || String(o.daily_seq_no) === q : false) ||
-          (o.recipient_name || '').toLowerCase().includes(q) ||
-          (o.recipient_phone || '').toLowerCase().includes(q) ||
-          (o.courier_name || '').toLowerCase().includes(q) ||
-          o.items.some(
-            (it) =>
-              it.sku.toLowerCase().includes(q) || it.nama_produk.toLowerCase().includes(q)
+          (!isNaN(seqNum) && seqNum > 0 && o.daily_seq_no === seqNum) ||
+          partialSearchMatch(
+            searchTerm,
+            o.order_no,
+            o.tracking_no,
+            o.batch_id,
+            o.recipient_name,
+            o.recipient_phone,
+            o.courier_name,
+            ...o.items.flatMap((it) => [it.sku, it.nama_produk, (it as any).size])
           );
         if (!hit) return false;
       }

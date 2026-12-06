@@ -19,7 +19,7 @@ import {
   formatRetailProductName,
   sanitizeLabelVariant,
 } from '../utils/csvToolsUtils';
-import { extractSizeFromSku } from '../utils/sortUtils';
+import { extractSizeFromSku, rankProductPartialMatches } from '../utils/sortUtils';
 import {
   DEFAULT_THERMAL_BARCODE_CONFIG,
   THERMAL_CONFIG_UPDATED_EVENT,
@@ -174,27 +174,32 @@ export const CetakBarcodeProdukView: React.FC<CetakBarcodeProdukViewProps> = ({
   }, [catalogBySkuMap]);
 
   const searchResults = useMemo<CatalogProductGroup[]>(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim();
     if (!q) return [];
 
-    const matched: CatalogVariantEntry[] = [];
+    const categoryLower = searchCategoryFilter.toLowerCase();
+    const pool: CatalogVariantEntry[] = [];
     for (const entry of catalogBySkuMap.values()) {
       if (
         searchCategoryFilter !== 'ALL' &&
-        entry.category.toLowerCase() !== searchCategoryFilter.toLowerCase()
+        entry.category.toLowerCase() !== categoryLower
       ) {
         continue;
       }
-      if (
-        entry.name.toLowerCase().includes(q) ||
-        entry.variant.toLowerCase().includes(q) ||
-        entry.category.toLowerCase().includes(q) ||
-        entry.sku.toLowerCase().includes(q)
-      ) {
-        matched.push(entry);
-        if (matched.length >= 160) break;
-      }
+      pool.push(entry);
     }
+
+    const matched = rankProductPartialMatches(
+      q,
+      pool,
+      (entry) => ({
+        sku: entry.sku,
+        name: entry.name,
+        size: entry.variant,
+        category: entry.category,
+      }),
+      160
+    );
 
     const groupsMap = new Map<string, CatalogProductGroup>();
     matched.forEach((item) => {

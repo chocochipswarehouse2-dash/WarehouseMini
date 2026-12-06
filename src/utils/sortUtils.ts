@@ -92,6 +92,129 @@ export function partialSearchMatch(
 }
 
 /**
+ * Matches a search query across common product fields (SKU, name, size, color, category, location)
+ * using whitespace-separated partial keywords in any order.
+ */
+export function matchProductPartial(
+  query: string,
+  product: any,
+  ...extraTargets: (string | number | boolean | null | undefined)[]
+): boolean {
+  if (!query || !query.trim()) return true;
+  if (!product || typeof product !== 'object') {
+    return partialSearchMatch(query, ...extraTargets);
+  }
+  return partialSearchMatch(
+    query,
+    product.k,
+    product.sku,
+    product.p,
+    product.nama_produk,
+    product.n,
+    product.name,
+    product.product_name,
+    product.produk,
+    product.s,
+    product.size,
+    product.warna,
+    product.color,
+    product.category,
+    product.kategori,
+    product.lokasi,
+    product.kode_produksi,
+    ...extraTargets
+  );
+}
+
+export interface ProductPartialFields {
+  sku?: string;
+  name?: string;
+  size?: string;
+  color?: string;
+  category?: string;
+  location?: string;
+  extra?: (string | number | boolean | null | undefined)[];
+}
+
+/**
+ * Filters and ranks items using multi-token partial matching without dropping exact SKU matches
+ * via early iteration cutoffs. Ties are sorted alphabetically by name, then by size weight.
+ */
+export function rankProductPartialMatches<T>(
+  query: string,
+  items: T[],
+  getFields: (item: T) => ProductPartialFields,
+  limit = 30
+): T[] {
+  const trimmed = (query || '').trim();
+  if (!trimmed || !Array.isArray(items) || items.length === 0) return [];
+
+  const qLower = trimmed.toLowerCase();
+  const keywords = getPartialKeywords(trimmed);
+  if (keywords.length === 0) return [];
+
+  const scored: { item: T; score: number; name: string; size: string }[] = [];
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const f = getFields(item);
+    const sku = f.sku || '';
+    const name = f.name || '';
+    const size = f.size || '';
+    const color = f.color || '';
+    const category = f.category || '';
+    const location = f.location || '';
+    const extra = f.extra || [];
+
+    if (!partialSearchMatch(trimmed, sku, name, size, color, category, location, ...extra)) {
+      continue;
+    }
+
+    const skuLower = sku.toLowerCase().trim();
+    const nameLower = name.toLowerCase().trim();
+    const sizeLower = size.toLowerCase().trim();
+    const colorLower = color.toLowerCase().trim();
+    const locLower = location.toLowerCase().trim();
+
+    let score = 0;
+    if (skuLower && skuLower === qLower) score += 300;
+    else if (skuLower && skuLower.startsWith(qLower)) score += 160;
+    else if (skuLower && skuLower.includes(qLower)) score += 70;
+
+    if (nameLower && nameLower === qLower) score += 150;
+    else if (nameLower && nameLower.startsWith(qLower)) score += 100;
+    else if (nameLower && nameLower.includes(qLower)) score += 50;
+
+    for (let k = 0; k < keywords.length; k++) {
+      const tok = keywords[k];
+      if (skuLower === tok) score += 35;
+      else if (skuLower.startsWith(tok)) score += 25;
+      else if (skuLower.includes(tok)) score += 15;
+
+      if (nameLower.startsWith(tok)) score += 25;
+      else if (nameLower.includes(tok)) score += 15;
+
+      if (sizeLower === tok) score += 35;
+      else if (sizeLower.includes(tok)) score += 10;
+
+      if (colorLower.includes(tok)) score += 15;
+      if (locLower.includes(tok)) score += 10;
+    }
+
+    scored.push({ item, score, name, size });
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const nameCmp = a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+    if (nameCmp !== 0) return nameCmp;
+    return getSizeWeight(a.size) - getSizeWeight(b.size);
+  });
+
+  return scored.slice(0, limit).map((s) => s.item);
+}
+
+/**
  * Fuzzy search that splits a search query by spaces and checks if ALL terms exist
  * within the target string.
  */

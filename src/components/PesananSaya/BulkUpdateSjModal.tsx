@@ -27,6 +27,7 @@ import {
 } from '../../services/gasManualShipment';
 import { isRealAlterItem, isStandaloneArOrder } from '../../utils/alterationUtils';
 import { lookupProductBySku } from '../../utils/productLookup';
+import { partialSearchMatch } from '../../utils/sortUtils';
 
 interface BulkUpdateSjModalProps {
   isOpen: boolean;
@@ -267,17 +268,14 @@ export const BulkUpdateSjModal: React.FC<BulkUpdateSjModalProps> = ({
       }
       if (q) {
         const o = e.order;
-        const matchOrder =
-          (o.no_pesanan || '').toLowerCase().includes(q) ||
-          (o.no_transaksi_customer || '').toLowerCase().includes(q) ||
-          (o.nama_pengirim || '').toLowerCase().includes(q) ||
-          (o.nama_tujuan || '').toLowerCase().includes(q) ||
-          e.existingSjList.some((s) => s.toLowerCase().includes(q));
-        if (matchOrder) return true;
-        return e.mktItems.some(
-          (m) =>
-            (m.item.sku || '').toLowerCase().includes(q) ||
-            m.officialName.toLowerCase().includes(q)
+        return partialSearchMatch(
+          searchTerm,
+          o.no_pesanan,
+          o.no_transaksi_customer,
+          o.nama_pengirim,
+          o.nama_tujuan,
+          ...e.existingSjList,
+          ...e.mktItems.flatMap((m) => [m.item.sku, m.officialName, m.officialSize])
         );
       }
       return true;

@@ -15,6 +15,7 @@ import {
   type ComputedRackSlot,
 } from '../../services/rackCapacityService';
 import type { PutawayTask } from '../../types';
+import { partialSearchMatch } from '../../utils/sortUtils';
 
 interface PutawayCreateModalProps {
   isOpen: boolean;
@@ -92,7 +93,7 @@ export const PutawayCreateModal: React.FC<PutawayCreateModalProps> = ({
   }, [eligibleSlots]);
 
   const filteredSlots = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim();
     return eligibleSlots.filter((slot) => {
       const isTransit =
         slot.area.toUpperCase() === 'TRANSIT' || slot.lokasi.toUpperCase().startsWith('X');
@@ -100,12 +101,9 @@ export const PutawayCreateModal: React.FC<PutawayCreateModalProps> = ({
       if (areaFilter === 'KOLIAN' && isTransit) return false;
 
       if (!q) return true;
-      if (slot.lokasi.toLowerCase().includes(q)) return true;
-      if (slot.area.toLowerCase().includes(q)) return true;
-      return (slot.items || []).some(
-        (it) =>
-          it.sku.toLowerCase().includes(q) ||
-          (it.nama_produk || '').toLowerCase().includes(q)
+      if (partialSearchMatch(q, slot.lokasi, slot.area)) return true;
+      return (slot.items || []).some((it) =>
+        partialSearchMatch(q, slot.lokasi, slot.area, it.sku, it.nama_produk, it.size)
       );
     });
   }, [eligibleSlots, areaFilter, searchQuery]);

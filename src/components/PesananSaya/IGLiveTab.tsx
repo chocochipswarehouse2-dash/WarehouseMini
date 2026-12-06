@@ -74,6 +74,7 @@ import { IGLiveOrderViews, getIgLiveStatusMeta, isIgLiveFinishedOrCancelled } fr
 import { IgLiveProcessBatchModal } from './IgLiveProcessBatchModal';
 import { IgLiveReprintBatchModal, IgLiveReprintDocType } from './IgLiveReprintBatchModal';
 import { lookupProductBySku } from '../../utils/productLookup';
+import { partialSearchMatch, rankProductPartialMatches } from '../../utils/sortUtils';
 import QRCode from 'qrcode';
 
 import {
@@ -149,6 +150,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
   const [isFilterExpanded, setIsFilterExpanded] = useState<boolean>(false);
   const [isMobileFilterOpen, setIsMobileFilterOpen] = useState<boolean>(false);
   const [isUtilsMenuOpen, setIsUtilsMenuOpen] = useState<boolean>(false);
+  const [focusedFormItemIdx, setFocusedFormItemIdx] = useState<number | null>(null);
   const utilsBtnRef = useRef<HTMLButtonElement>(null);
 
   // Selection
@@ -539,24 +541,25 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       if (filterPrintStatus === 'printed_picking' && !o.is_picking_printed) return false;
 
       if (q) {
-        const hay = [
-          o.no_pesanan,
-          o.username_ig,
-          o.nama_pembeli,
-          o.no_telp,
-          o.no_resi,
-          o.ekspedisi,
-          o.layanan,
-          o.batch_id,
-          o.picking_invoice,
-          o.catatan,
-          o.daily_seq_no ? `#${o.daily_seq_no}` : '',
-          ...(o.items || []).flatMap((it) => [it.sku, it.nama_produk, it.size, it.lokasi]),
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
+        const hit =
+          partialSearchMatch(
+            q,
+            o.no_pesanan,
+            o.username_ig,
+            o.nama_pembeli,
+            o.no_telp,
+            o.no_resi,
+            o.ekspedisi,
+            o.layanan,
+            o.batch_id,
+            o.picking_invoice,
+            o.catatan,
+            o.daily_seq_no ? `#${o.daily_seq_no}` : ''
+          ) ||
+          (o.items || []).some((it) =>
+            partialSearchMatch(q, it.sku, it.nama_produk, it.size, it.lokasi)
+          );
+        if (!hit) return false;
       }
       return true;
     });
@@ -2575,15 +2578,77 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                         key={idx}
                         className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 grid grid-cols-12 gap-2 items-center"
                       >
-                        <div className="col-span-4">
-                          <label className="text-[10px] text-slate-500 font-bold block mb-0.5">SKU</label>
+                        <div className="col-span-4 relative">
+                          <label className="text-[10px] text-slate-500 font-bold block mb-0.5">SKU / Cari Produk</label>
                           <input
                             type="text"
-                            placeholder="Ketik SKU..."
+                            placeholder="Ketik SKU atau nama/size produk..."
                             value={it.sku}
-                            onChange={(e) => handleItemSkuChange(idx, e.target.value)}
+                            onFocus={() => setFocusedFormItemIdx(idx)}
+                            onBlur={() => setTimeout(() => setFocusedFormItemIdx((prev) => (prev === idx ? null : prev)), 180)}
+                            onChange={(e) => {
+                              setFocusedFormItemIdx(idx);
+                              handleItemSkuChange(idx, e.target.value);
+                            }}
                             className="w-full p-1.5 text-xs font-mono font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded"
                           />
+                          {focusedFormItemIdx === idx &&
+                            it.sku.trim().length >= 2 &&
+                            (() => {
+                              const suggestions = rankProductPartialMatches(
+                                it.sku,
+                                productCatalog,
+                                (p) => ({
+                                  sku: p.k || (p as any).sku || '',
+                                  name: p.p || (p as any).nama_produk || p.n || '',
+                                  size: p.s || (p as any).size || '',
+                                  color: (p as any).warna || (p as any).color || '',
+                                  category: p.category || (p as any).kategori || '',
+                                  location: p.lokasi || '',
+                                }),
+                                10
+                              );
+                              if (suggestions.length === 0) return null;
+                              const exactMatch =
+                                suggestions.length === 1 &&
+                                String(suggestions[0].k || '').toUpperCase() === it.sku.trim().toUpperCase();
+                              if (exactMatch) return null;
+                              return (
+                                <div className="absolute left-0 right-0 top-full mt-1 z-30 max-h-48 overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl divide-y divide-slate-100 dark:divide-slate-800">
+                                  {suggestions.map((prod) => {
+                                    const pSku = String(prod.k || (prod as any).sku || '').trim().toUpperCase();
+                                    const pName = String(prod.p || (prod as any).nama_produk || prod.n || pSku);
+                                    const pSize = String(prod.s || (prod as any).size || '');
+                                    return (
+                                      <button
+                                        key={pSku}
+                                        type="button"
+                                        onMouseDown={(e) => {
+                                          e.preventDefault();
+                                          handleItemSkuChange(idx, pSku);
+                                          setFocusedFormItemIdx(null);
+                                        }}
+                                        className="w-full px-2.5 py-1.5 text-left hover:bg-indigo-50 dark:hover:bg-indigo-950/50 cursor-pointer flex items-center justify-between gap-2"
+                                      >
+                                        <div className="min-w-0 flex-1">
+                                          <div className="text-[11px] font-mono font-bold text-indigo-600 dark:text-indigo-400 truncate">
+                                            {pSku}
+                                          </div>
+                                          <div className="text-[11px] text-slate-700 dark:text-slate-200 truncate">
+                                            {pName}
+                                          </div>
+                                        </div>
+                                        {pSize && pSize !== '-' && (
+                                          <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300 shrink-0">
+                                            {pSize}
+                                          </span>
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            })()}
                         </div>
                         <div className="col-span-4">
                           <label className="text-[10px] text-slate-500 font-bold block mb-0.5">

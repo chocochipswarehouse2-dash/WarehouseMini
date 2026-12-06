@@ -4,6 +4,21 @@
 
 ---
 
+## v2.64.0 — 6 Desember 2026
+**Modul**: Navigasi Global Role-Aware (`wmsNavigationSearch.ts`, `GlobalMenuSearchModal.tsx`, `Sidebar.tsx`, `DesktopWorkspaceTabBar.tsx`, `App.tsx`, `DashboardWorkToolsGrid.tsx`), Pencarian Parsial Produk Lintas Modul (`sortUtils.ts`, `supabase.ts`, `PhysicalScanInput.tsx`, `ReturBarangTab.tsx`, `AlterationRepairTab.tsx`, `IGLiveTab.tsx`, `PeminjamanView.tsx`, `CetakBarcode`, `CsvBarcodeView`, `RackCapacityDashboard`, `Inventory*`, `KatalogProdukView`, tabs pesanan/resolusi/produksi/analisa), & Perapian Notifikasi + Live Chat Floating Bubble (`Toast.tsx`, `LiveChatFloatingWidget.tsx`, `.agents/skills/wms-live-chat-guardrails/SKILL.md`)
+- **1. Fitur Baru: Pencarian Cepat Menu, Halaman, Sub-Tab & Fitur Sesuai Role Akses (`Ctrl+K` / `⌘K`)**:
+  - Membuat katalog indeks navigasi terpusat `getAccessibleNavigationItems` & `searchAccessibleNavigation` (`src/utils/wmsNavigationSearch.ts`) dengan isolasi izin role ketat (`canAccessPage`, `canAccessSettings`, `isStoreAccountSession`, `canAccessPackingScan`, dll.) — murni **0 byte egress**, **bukan** pencarian produk, dan akun Store/Gudang/HR/CS/Peminjaman hanya bisa melihat & mencari menu/sub-tab/fitur yang diizinkan oleh role-nya.
+  - Menambahkan modal Command Palette **`GlobalMenuSearchModal.tsx`** (dukungan multi-kata parsial urutan bebas misal `"cek sj"`, `"barc 2d"`, `"serah kur"`, `"retur shop"`, navigasi keyboard `↑/↓/Enter/Esc`, filter kategori, & riwayat "Terakhir Dibuka" yang ikut terfilter izin role).
+  - Menambahkan tombol pemicu di Sidebar Desktop, Workspace Tab Bar Desktop, Header Mobile, serta meningkatkan pencarian App Launcher Mobile & Alat Bantu Kerja Dashboard dengan hasil Sub-Tab & Fitur parsial.
+- **2. Perbaikan Total Pencarian Parsial Produk di Seluruh Modul Input & Filter**:
+  - Menambahkan helper terperingkat `matchProductPartial` & `rankProductPartialMatches` (`src/utils/sortUtils.ts`) yang memprioritaskan kecocokan SKU persis agar pencarian multi-kata (`"havela black s"`, `"havela s"`, `"26ktn"`) lintas SKU, nama produk, size, warna, kategori, & rak bekerja konsisten di `PhysicalScanInput`, `ReturBarangTab`, `IGLiveTab` (beserta dropdown saran SKU inline baru), `AlterationRepairTab`, `PeminjamanView`, `CetakBarcodeProdukView`, `TabInputManual`, `TabKatalogMultiSelect`, `CsvBarcodeView`, `RackCapacityDashboard`, `InventoryPickingCartDrawer`, `LocationRelocationModal`, `PutawayCreateModal`, `PutawayWorkspaceModal`, `ThermalStickerModal`, `KatalogProdukView`, tab-tab `PesananSaya` & `PusatResolusi`, `UniversalPackingWorkspace`, `BalancingAnalyticsView`, `DistributionAnalyticsTab`, `TrelloView`, dan modul `Produksi/Audit/QC`.
+  - Memperbaiki fallback live Supabase `searchActiveProductsLive` (`src/services/supabase.ts`) menggunakan 1 token jangkar paling selektif (`%anchorToken%`, tetap hemat egress `limit=50`) lalu menyaring seluruh kata parsial di client + peringkat `rankProductPartialMatches`.
+- **3. Perapian Notifikasi Ganda & Perbaikan Klik Bubble Live Chat**:
+  - Menghapus 2 banner melayang besar duplikat (`newManualShipmentAlert` & `newPickingTaskAlert`) dari layar utama (`App.tsx`), memindahkan `ToastContainer` (`Toast.tsx`) ke `top-14` agar tidak menutupi bar atas, menghapus panah ganda (`→ →`), membatasi maksimal 2 toast aktif terdeduplikasi dengan durasi singkat (`3,5 dtk` / `6 dtk`), sementara lencana notifikasi Sidebar & riwayat Notification Hub tetap aktif penuh.
+  - Memperbaiki `LiveChatFloatingWidget.tsx`: menonaktifkan pop-up toast hitam tambahan yang tumpang-tindih serta mengunci posisi bubble `"Pesan Baru"` dengan rapi di pojok kanan bawah (`bottom-[84px] lg:bottom-5 right-3 sm:right-5`, bebas menutupi tengah tabel/filter), dan saat bubble diklik kini selalu membuka **Daftar Obrolan (Inbox, `selectRoom(null)`)** lebih dulu agar user bebas memilih chat yang ingin dibaca dari beberapa pesan belum dibaca.
+
+---
+
 ## v2.63.1 — 6 Desember 2026
 **Modul**: Standarisasi Tampilan Size Master Produk Lintas Modul (`src/components/PickingTasksView.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlinePickingObstaclesModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineProcessBatchModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/ManualProcessBatchModal.tsx`, `src/components/PesananSaya/IgLiveProcessBatchModal.tsx`, `src/components/PesananSaya/OrderActionSheet.tsx`, `src/components/inventory/PutawayCreateModal.tsx`, `src/components/inventory/PutawayWorkspaceModal.tsx`, `src/components/inventory/LocationPurgeModal.tsx`, `src/components/PusatResolusi/OnlineReturns/OnlineReturnsTab.tsx`, `src/services/pickingZoneAndAuditService.ts`)
 - **Audit & Perbaikan Data `Size` Produk Berbasis Lookup SKU Master Produk (`lookupProductBySku`)**:
@@ -27,6 +42,15 @@
   - Menyediakan modal **`OnlinePickingObstaclesModal`** (Desktop & Mobile) lintas Shopee, TikTok, Website, WooCommerce, & Manual Shipment dengan kroscek stok on-demand khusus SKU bermasalah, diagnosa otomatis (`SELISIH_PESANAN`, `SELISIH_STOK`, `STOK_DI_BLOK_F`, `HANYA_DI_STORE`, `STOK_HABIS_TOTAL`), dan aksi 1-klik (`Kirim Sisa ke Picking Blok F`, `Lanjutkan Sisa Picking Warehouse`, `Pindahkan ke Pending`, `Salin Laporan WA`).
 - **5. Aturan Visual Wajib — Teks Warna Merah Bold untuk Lokasi Stok Store & Kosong**:
   - Menyeragamkan seluruh info lokasi stok **Store** (`Store: ...`) dan **Kosong / Tanpa Lokasi** (`Kosong` / `KOSONG`) menjadi **teks Merah Bold** baik pada tampilan layar (tabel, kartu, detail pesanan, modal proses batch, modal hambatan) maupun pada seluruh cetakan kertas A4 (`LEMBAR CEKLIS ADMIN`, `SJ PICKING A4`, `PICKING LIST`).
+
+---
+
+## v2.62.1 — 6 Desember 2026
+**Modul**: Cetak Label Barcode & QR Thermal 50×20mm (`src/utils/thermalBarcodeEngine.ts`, `src/components/tools/SingleThermalLabel.tsx`, `src/components/tools/ThermalLabelSettingsPanel.tsx`, `src/components/katalog/KatalogBarcodeModal.tsx`, `.agents/skills/wms-barcode-label-printing/SKILL.md`)
+- **Perombakan Total Standar Cetak QR Code 2D (Boutique Editorial Grid, 1D Barcode Tetap Utuh)**:
+  - Menambahkan helper terpadu `getQrBoxSizeMm` (pemetaan ukuran fisik `12.6–15.6mm`, default `46px` = `14.5mm`, render `qrMm * 16` px tajam tanpa blur) dan `getAutoQrTextMetrics` untuk auto-scaling tipografi per baris agar tidak pernah terpotong.
+  - Menata alignment presisi 1:1 WYSIWYG antara pratinjau (`SingleThermalLabel.tsx`, `KatalogBarcodeModal.tsx`) dan output cetak (`thermalBarcodeEngine.ts`, `KatalogBarcodeModal.tsx`): padding horizontal simetris `2.0mm`, QR kiri sejajar vertikal sempurna dengan garis pemisah `0.6pt solid #000000` (`margin: 0 2.0mm`) dan blok teks kanan setinggi tepat `qrMm`, pembagian grup atas (**Nama Model** + **Warna** + **Badge Size berbingkai rata kanan**) dan grup bawah (**SKU Mono** + **Harga `tabular-nums`** + **Tag Kustom hitam-putih**) dipisah garis tipis `0.45pt`, serta kontras tinta `#000000` murni untuk cetak thermal tajam.
+  - Memperbarui `ThermalLabelSettingsPanel.tsx` untuk menampilkan ukuran kotak QR fisik dalam `mm` (`13.1mm–15.6mm`) berdampingan dengan `px`.
 
 ---
 

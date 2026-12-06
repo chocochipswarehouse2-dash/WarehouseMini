@@ -32,6 +32,7 @@ import {
   batchDeleteCorruptedSkus,
   updateProductName,
 } from '../utils/anomalyUtils';
+import { partialSearchMatch } from '../utils/sortUtils';
 
 interface InventoryAnomalyModalProps {
   isOpen: boolean;
@@ -108,13 +109,14 @@ export const InventoryAnomalyModal: React.FC<InventoryAnomalyModalProps> = ({
     }
 
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      list = list.filter(
-        (a) =>
-          a.sku.toLowerCase().includes(q) ||
-          a.nama_produk.toLowerCase().includes(q) ||
-          (a.master_nama_produk && a.master_nama_produk.toLowerCase().includes(q)) ||
-          a.locations.some((l) => l.lokasi.toLowerCase().includes(q))
+      list = list.filter((a) =>
+        partialSearchMatch(
+          searchQuery,
+          a.sku,
+          a.nama_produk,
+          a.master_nama_produk,
+          ...a.locations.map((l) => l.lokasi)
+        )
       );
     }
 

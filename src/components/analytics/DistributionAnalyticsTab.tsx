@@ -28,6 +28,7 @@ import {
   WeeklyDistributionChart,
   WeeklyReturnCauseChart,
 } from './DistributionCharts';
+import { partialSearchMatch } from '../../utils/sortUtils';
 
 interface DistributionAnalyticsTabProps {
   data?: DistributionAnalytics | null;
@@ -169,15 +170,10 @@ export const DistributionAnalyticsTab: React.FC<DistributionAnalyticsTabProps> =
   }, [data.store_ranking, retSearch]);
 
   const filteredReturnSkus = useMemo(() => {
-    const q = retSkuSearch.trim().toLowerCase();
+    const q = retSkuSearch.trim();
     return data.top_returned_skus.filter((row) => {
       if (retCauseFilter !== 'ALL' && row.primary_cause !== retCauseFilter) return false;
-      if (
-        q &&
-        !row.sku.toLowerCase().includes(q) &&
-        !row.product_name.toLowerCase().includes(q) &&
-        !row.macro_category.toLowerCase().includes(q)
-      ) {
+      if (q && !partialSearchMatch(q, row.sku, row.product_name, row.macro_category)) {
         return false;
       }
       return true;

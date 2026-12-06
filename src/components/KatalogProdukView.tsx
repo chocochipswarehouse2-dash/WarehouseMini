@@ -59,7 +59,7 @@ import {
   isCodeLike,
   cleanBaseProductName,
 } from './katalog/katalogStorage';
-import { cleanProductName } from '../utils/sortUtils';
+import { cleanProductName, partialSearchMatch } from '../utils/sortUtils';
 import { isRealSize } from './CetakBarcode/types';
 import { getAllProductsFromLocalDb } from '../services/localDb';
 import { getSupabaseClient } from '../services/supabase';
@@ -382,17 +382,26 @@ export const KatalogProdukView: React.FC<KatalogProdukViewProps> = ({ session, o
           }
 
           if (!q) return true;
-          const matchName = it.deskripsi.toLowerCase().includes(q);
-          const matchNo = it.nomor.toLowerCase().includes(q);
-          const matchOnline = effectiveOnline ? effectiveOnline.toLowerCase().includes(q) : false;
-          const matchOffline = effectiveOffline ? effectiveOffline.toLowerCase().includes(q) : false;
-          const matchVariant = it.variants.some(
-            (v) =>
-              v.sku.toLowerCase().includes(q) ||
-              v.warna.toLowerCase().includes(q) ||
-              v.size.toLowerCase().includes(q)
+          const matchItem = partialSearchMatch(
+            searchQuery,
+            it.deskripsi,
+            it.nomor,
+            effectiveOnline,
+            effectiveOffline
           );
-          return matchName || matchNo || matchVariant || matchOnline || matchOffline;
+          if (matchItem) return true;
+          return it.variants.some((v) =>
+            partialSearchMatch(
+              searchQuery,
+              it.deskripsi,
+              it.nomor,
+              v.sku,
+              v.warna,
+              v.size,
+              effectiveOnline,
+              effectiveOffline
+            )
+          );
         });
         return { ...b, items: filteredItems };
       })

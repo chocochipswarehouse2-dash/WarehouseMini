@@ -89,7 +89,7 @@ import {
 } from '../../utils/transactionGenerator';
 import { getUserPersonName, formatOperatorWithPersonName } from '../../utils/userResolver';
 import { lookupProductBySku } from '../../utils/productLookup';
-import { isCorruptedColorCodeSize } from '../../utils/sortUtils';
+import { isCorruptedColorCodeSize, partialSearchMatch } from '../../utils/sortUtils';
 import { globalRealtimeStore } from '../../services/store';
 import { liveChatManager } from '../../services/liveChatService';
 import {
@@ -5454,23 +5454,26 @@ _WMS Warehouse System_`;
       result = result.filter(o => !!(o.is_picking_printed && o.is_label_printed));
     }
 
-    // Search filter (termasuk pencarian #NoUrut seperti #1, #12 dan Batch ID MS-...)
+    // Search filter (multi-token partial search + #NoUrut exact match)
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase().trim();
       const seqNumQuery = q.startsWith('#') ? Number(q.slice(1)) : NaN;
-      result = result.filter(o => 
+      result = result.filter(o =>
         (!isNaN(seqNumQuery) && seqNumQuery > 0 && Number(o.daily_seq_no) === seqNumQuery) ||
-        (o.batch_id && o.batch_id.toLowerCase().includes(q)) ||
-        (o.picking_invoice && o.picking_invoice.toLowerCase().includes(q)) ||
-        (o.no_pesanan && o.no_pesanan.toLowerCase().includes(q)) ||
-        (o.no_transaksi_customer && o.no_transaksi_customer.toLowerCase().includes(q)) ||
-        (o.jasa_kirim && o.jasa_kirim.toLowerCase().includes(q)) ||
-        (o.no_transaksi_pengirim && o.no_transaksi_pengirim.some(p => p.toLowerCase().includes(q))) ||
-        (o.nama_tujuan && o.nama_tujuan.toLowerCase().includes(q)) ||
-        (o.nama_pengirim && o.nama_pengirim.toLowerCase().includes(q)) ||
-        (o.no_resi && o.no_resi.toLowerCase().includes(q)) ||
-        (o.no_telp_tujuan && o.no_telp_tujuan.toLowerCase().includes(q)) ||
-        (o.items && o.items.some(i => i.nama_produk?.toLowerCase().includes(q) || i.sku?.toLowerCase().includes(q) || i.no_sj_dealpos?.toLowerCase().includes(q)))
+        partialSearchMatch(
+          searchTerm,
+          o.batch_id,
+          o.picking_invoice,
+          o.no_pesanan,
+          o.no_transaksi_customer,
+          o.jasa_kirim,
+          o.nama_tujuan,
+          o.nama_pengirim,
+          o.no_resi,
+          o.no_telp_tujuan,
+          ...(o.no_transaksi_pengirim || []),
+          ...(o.items || []).flatMap((i) => [i.nama_produk, i.sku, i.size, i.no_sj_dealpos])
+        )
       );
     }
 

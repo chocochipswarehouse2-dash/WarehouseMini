@@ -81,7 +81,7 @@ import {
 } from '../utils/localStore';
 import { savePendingOfflinePeminjaman, getAllProductsFromLocalDb } from '../services/localDb';
 import {
-  fuzzySearchMultiple,
+  rankProductPartialMatches,
   extractSizeFromSku,
   formatProductNameWithSize,
   cleanProductName,
@@ -596,16 +596,19 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
   const editCatalogSuggestions = useMemo(() => {
     const q = editProductSearch.trim();
     if (!q || q.length < 2) return [];
-    const results: any[] = [];
-    for (let i = 0; i < combinedMasterCatalog.length; i++) {
-      const prod: any = combinedMasterCatalog[i];
-      if (!prod) continue;
-      if (fuzzySearchMultiple(q, [prod.nama_produk as string, prod.sku as string, prod.nama as string, prod.size as string])) {
-        results.push(prod);
-        if (results.length >= 8) break;
-      }
-    }
-    return results;
+    return rankProductPartialMatches(
+      q,
+      combinedMasterCatalog,
+      (prod: any) => ({
+        sku: String(prod?.sku || prod?.k || ''),
+        name: String(prod?.nama_produk || prod?.nama || prod?.p || ''),
+        size: String(prod?.size || prod?.s || ''),
+        color: String(prod?.warna || prod?.color || ''),
+        category: String(prod?.category || prod?.kategori || ''),
+        location: String(prod?.lokasi || ''),
+      }),
+      10
+    );
   }, [combinedMasterCatalog, editProductSearch]);
 
   // Load SPS records and real-time stocks from Supabase on mount & set up realtime listener

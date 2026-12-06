@@ -44,6 +44,7 @@ import {
   isSuperadmin,
 } from '../services/permissions';
 import { fetchPutawayTasks } from '../services/putawayService';
+import { partialSearchMatch } from '../utils/sortUtils';
 
 export type WorkToolCategory = 'all' | 'warehouse' | 'inbound_outbound' | 'order_qc' | 'utility';
 
@@ -657,15 +658,11 @@ export const DashboardWorkToolsGrid: React.FC<DashboardWorkToolsGridProps> = ({
   const allowedTools = useMemo(() => allTools.filter((t) => t.allowed), [allTools]);
 
   const filteredTools = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
+    const q = searchTerm.trim();
     return allowedTools.filter((t) => {
       if (selectedCategory !== 'all' && t.category !== selectedCategory) return false;
       if (!q) return true;
-      return (
-        t.title.toLowerCase().includes(q) ||
-        t.subtitle.toLowerCase().includes(q) ||
-        t.keywords.includes(q)
-      );
+      return partialSearchMatch(q, t.title, t.shortTitle, t.subtitle, t.keywords);
     });
   }, [allowedTools, selectedCategory, searchTerm]);
 

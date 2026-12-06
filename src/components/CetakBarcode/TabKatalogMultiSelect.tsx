@@ -14,7 +14,7 @@ import {
   formatProductPriceWithTag,
   isRealSize,
 } from './types';
-import { extractSizeFromSku } from '../../utils/sortUtils';
+import { extractSizeFromSku, partialSearchMatch } from '../../utils/sortUtils';
 
 interface TabKatalogMultiSelectProps {
   productCatalog: ProductItem[];
@@ -69,23 +69,23 @@ export const TabKatalogMultiSelect: React.FC<TabKatalogMultiSelectProps> = ({
 
   // Filtered Products List
   const filteredProducts = useMemo(() => {
-    const query = searchQuery.toLowerCase().trim();
+    const query = searchQuery.trim();
 
     return productCatalog.filter((p) => {
-      // 1. Search Query
+      // 1. Search Query (multi-token partial search across SKU, nama, size, lokasi, kategori, warna)
       if (query) {
-        const sku = String(p.k || (p as any).sku || '').toLowerCase();
-        const nama = String(p.n || p.p || p.nama_produk || '').toLowerCase();
-        const size = String(p.s || p.size || '').toLowerCase();
-        const lokasi = String(p.lokasi || '').toLowerCase();
-        const cat = String(p.category || (p as any).kategori || '').toLowerCase();
-
-        const match =
-          sku.includes(query) ||
-          nama.includes(query) ||
-          size.includes(query) ||
-          lokasi.includes(query) ||
-          cat.includes(query);
+        const match = partialSearchMatch(
+          query,
+          String(p.k || (p as any).sku || ''),
+          String(p.n || ''),
+          String(p.p || ''),
+          String(p.nama_produk || ''),
+          String(p.s || ''),
+          String(p.size || ''),
+          String((p as any).warna || (p as any).color || ''),
+          String(p.lokasi || ''),
+          String(p.category || (p as any).kategori || '')
+        );
         if (!match) return false;
       }
 

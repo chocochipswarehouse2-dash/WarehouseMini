@@ -31,6 +31,7 @@ import {
 import { PhysicalScanInput } from '../PhysicalScanInput';
 import { CameraScanner } from '../CameraScanner';
 import type { ComputedRackSlot } from '../../services/rackCapacityService';
+import { partialSearchMatch } from '../../utils/sortUtils';
 import {
   fetchPutawayTasks,
   joinPutawayTask,
@@ -687,14 +688,13 @@ export const PutawayWorkspaceModal: React.FC<PutawayWorkspaceModalProps> = ({
   );
 
   const visibleGroupedItems = useMemo(() => {
-    const q = searchFilter.trim().toLowerCase();
+    const q = searchFilter.trim();
     const groups = new Map<string, PutawayTaskItem[]>();
 
     for (const it of taskState.items || []) {
       if (hideCompleted && it.qty_placed >= it.qty_target) continue;
-      if (q) {
-        const hay = `${it.sku} ${it.nama_produk} ${it.recommended_lokasi} ${it.source_lokasi} ${it.size}`.toLowerCase();
-        if (!hay.includes(q)) continue;
+      if (q && !partialSearchMatch(q, it.sku, it.nama_produk, it.recommended_lokasi, it.source_lokasi, it.size)) {
+        continue;
       }
       const key = (it.recommended_lokasi || '').trim().toUpperCase() || 'PILIH MANUAL';
       const arr = groups.get(key) || [];

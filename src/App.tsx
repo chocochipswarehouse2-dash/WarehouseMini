@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, startTransition } from 'react';
 import confetti from 'canvas-confetti';
 import {
-  Menu, Scan, FileText, ShieldAlert, Package, X, Tag, BellRing, ShoppingBag, Sparkles } from 'lucide-react';
+  Menu, Scan, FileText, ShieldAlert, Package, X, Tag, BellRing, ShoppingBag, Sparkles, Search } from 'lucide-react';
 
 import {
   CategoryType,
@@ -36,6 +36,8 @@ import { DesktopPwaBanner } from './components/DesktopPwaBanner';
 import { PwaUpdatePrompt } from './components/PwaUpdatePrompt';
 import { AppUpdateModal } from './components/common/AppUpdateModal';
 import { AppUpdateFloatingWidget } from './components/common/AppUpdateFloatingWidget';
+import { GlobalMenuSearchModal } from './components/common/GlobalMenuSearchModal';
+import { recordRecentNavigationId, type WmsSearchNavItem } from './utils/wmsNavigationSearch';
 import {
   DesktopWorkspaceTabBar,
   DesktopCompanionDrawer,
@@ -531,7 +533,7 @@ export default function App() {
   // Active module page (mendukung deep link & reload F5 dari URL)
   const [activePage, setActivePage] = useState<ActivePage>(() => getPageFromUrl(session));
   const [visitedPages, setVisitedPages] = useState<Set<ActivePage>>(() => new Set<ActivePage>([getPageFromUrl(session)]));
-  const [inventoryInitialTab, setInventoryInitialTab] = useState<'capacity' | 'inventory' | 'scanner' | 'logs' | undefined>(() => {
+  const [inventoryInitialTab, setInventoryInitialTab] = useState<'capacity' | 'inventory' | 'visual_3d' | 'scanner' | 'logs' | undefined>(() => {
     if (typeof window === 'undefined') return undefined;
     const p = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
     if (p === 'scanner' || p === 'scan' || p === 'operasi-stok') return 'scanner';
@@ -1269,6 +1271,19 @@ export default function App() {
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState<boolean>(false);
   const [isNotificationHubOpen, setIsNotificationHubOpen] = useState<boolean>(false);
+  const [isMenuSearchOpen, setIsMenuSearchOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!session) return;
+    const handleShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsMenuSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, [session]);
   const [allowedAiUsers, setAllowedAiUsers] = useState<string[]>(() => {
     try {
       const cached = localStorage.getItem('wms_ai_allowed_users');
@@ -1390,7 +1405,7 @@ export default function App() {
     setDarkMode((prev) => !prev);
   };
 
-  // Toast helper (mendukung klik langsung ke halaman tujuan & auto-hide maksimal 10 detik)
+  // Toast helper (terdeduplikasi, maksimal 2 toast aktif, auto-hide singkat agar tidak memenuhi layar)
   const showToast = useCallback(
     (
       message: string,
@@ -1398,16 +1413,204 @@ export default function App() {
       options?: { onClick?: () => void; actionLabel?: string }
     ) => {
       const id = Date.now().toString() + Math.random().toString(36).substring(2, 5);
-      setToasts((prev) => [
-        ...prev,
-        { id, message, type, onClick: options?.onClick, actionLabel: options?.actionLabel },
-      ]);
+      const cleanMsg = String(message || '').trim();
+      setToasts((prev) => {
+        const filtered = prev.filter((t) => String(t.message || '').trim() !== cleanMsg);
+        const next = [
+          ...filtered,
+          { id, message, type, onClick: options?.onClick, actionLabel: options?.actionLabel },
+        ];
+        return next.slice(-2);
+      });
 
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, options?.onClick ? 10000 : 4500);
+      }, options?.onClick ? 6000 : 3500);
     },
     []
+  );
+
+  const handleExecuteNavigationItem = useCallback(
+    (item: WmsSearchNavItem) => {
+      if (!session) return;
+      recordRecentNavigationId(session.username, item.id);
+      const act = item.action;
+
+      switch (act.type) {
+        case 'page': {
+          handleSelectPage(act.page);
+          break;
+        }
+        case 'pesanan_tab': {
+          const target = {
+            tab: act.tab,
+            subTab: act.tab,
+            manualSubTab: act.manualSubTab,
+          };
+          if (typeof window !== 'undefined') {
+            (window as any).__wms_pending_pesanan_target = target;
+            window.dispatchEvent(new CustomEvent('wms_open_pesanan_target', { detail: target }));
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('wms_open_pesanan_target', { detail: target }));
+            }, 140);
+          }
+          handleSelectPage('pesanan_saya');
+          break;
+        }
+        case 'resolusi_tab': {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('wms_open_resolusi_tab', { detail: { tab: act.tab } }));
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('wms_open_resolusi_tab', { detail: { tab: act.tab } }));
+            }, 140);
+          }
+          handleSelectPage('pusat_resolusi');
+          break;
+        }
+        case 'loading_dock_tab': {
+          setLoadingDockInitialTab(act.tab);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('wms_open_loading_dock_tab', { detail: { tab: act.tab } }));
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('wms_open_loading_dock_tab', { detail: { tab: act.tab } }));
+            }, 140);
+          }
+          handleSelectPage('loading_dock');
+          break;
+        }
+        case 'inventory_tab': {
+          setInventoryInitialTab(act.tab);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('wms_open_inventory_tab', { detail: { tab: act.tab } }));
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('wms_open_inventory_tab', { detail: { tab: act.tab } }));
+            }, 140);
+          }
+          handleSelectPage('inventory', act.tab);
+          break;
+        }
+        case 'rack_tool': {
+          setInventoryInitialTab('capacity');
+          if (typeof window !== 'undefined') {
+            (window as any).__wms_pending_rack_tool = act.tool;
+            window.dispatchEvent(new CustomEvent('wms_open_inventory_tab', { detail: { tab: 'capacity' } }));
+            window.dispatchEvent(new CustomEvent('wms_rack_capacity_tool', { detail: { tool: act.tool } }));
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('wms_rack_capacity_tool', { detail: { tool: act.tool } }));
+            }, 180);
+          }
+          handleSelectPage('inventory', 'capacity');
+          break;
+        }
+        case 'packing_mode': {
+          if (typeof window !== 'undefined') {
+            (window as any).__wms_pending_packing_mode = act.mode;
+            window.dispatchEvent(new CustomEvent('wms_open_packing_mode', { detail: { mode: act.mode } }));
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('wms_open_packing_mode', { detail: { mode: act.mode } }));
+            }, 140);
+          }
+          handleSelectPage('packing');
+          break;
+        }
+        case 'produksi_tab': {
+          if (typeof window !== 'undefined') {
+            const target = { tab: act.tab };
+            (window as any).__wms_pending_produksi_target = target;
+            window.dispatchEvent(new CustomEvent('wms_open_produksi_tab', { detail: target }));
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('wms_open_produksi_tab', { detail: target }));
+            }, 140);
+          }
+          handleSelectPage('produksi');
+          break;
+        }
+        case 'cetak_label_tab': {
+          setCetakLabelInitialTab(act.tab);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('wms_open_cetak_label_tab', { detail: { tab: act.tab } }));
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('wms_open_cetak_label_tab', { detail: { tab: act.tab } }));
+            }, 140);
+          }
+          handleSelectPage('cetak_label', act.tab);
+          break;
+        }
+        case 'agenda_tab': {
+          setAgendaInitialTab(act.tab);
+          handleSelectPage('agenda', act.tab);
+          break;
+        }
+        case 'hr_approval_tab': {
+          if (typeof window !== 'undefined') {
+            (window as any).__wms_pending_hr_tab = act.section;
+            window.dispatchEvent(new CustomEvent('wms_open_hr_approval_tab', { detail: { section: act.section } }));
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('wms_open_hr_approval_tab', { detail: { section: act.section } }));
+            }, 140);
+          }
+          handleSelectPage('hr_approval');
+          break;
+        }
+        case 'settings_tab': {
+          if (!canAccessSettings(session)) {
+            showToast('Akses ditolak: Pengaturan Sistem hanya untuk akun @warehouse.', 'warning');
+            return;
+          }
+          if (typeof window !== 'undefined') {
+            (window as any).__wms_pending_settings_tab = act.tab;
+            window.dispatchEvent(new CustomEvent('wms_open_settings_tab', { detail: { tab: act.tab } }));
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('wms_open_settings_tab', { detail: { tab: act.tab } }));
+            }, 140);
+          }
+          handleSelectPage('pengaturan_sistem');
+          break;
+        }
+        case 'popup': {
+          if (act.popup === 'scanner') handleSelectPage('scanner');
+          else if (act.popup === 'produksi_input') handleSelectPage('popup_produksi_input');
+          else if (act.popup === 'hitung_ulang') handleSelectPage('popup_hitung_ulang');
+          else if (act.popup === 'anomaly') {
+            if (typeof window !== 'undefined') {
+              (window as any).__wms_pending_anomaly_modal = true;
+              window.dispatchEvent(new CustomEvent('wms_open_anomaly_modal'));
+              window.setTimeout(() => {
+                window.dispatchEvent(new CustomEvent('wms_open_anomaly_modal'));
+              }, 150);
+            }
+            handleSelectPage('dashboard');
+          } else if (act.popup === 'lokasi_export') {
+            setInventoryInitialTab('capacity');
+            if (typeof window !== 'undefined') {
+              (window as any).__wms_pending_lokasi_export = true;
+              window.dispatchEvent(new CustomEvent('wms_open_inventory_tab', { detail: { tab: 'capacity' } }));
+              window.dispatchEvent(new CustomEvent('wms_open_lokasi_export_modal'));
+              window.setTimeout(() => {
+                window.dispatchEvent(new CustomEvent('wms_open_lokasi_export_modal'));
+              }, 160);
+            }
+            handleSelectPage('inventory', 'capacity');
+          } else if (act.popup === 'import_stok') {
+            setIsImportModalOpen(true);
+          } else if (act.popup === 'location_purge') {
+            if (isSuperadmin(session)) setIsLocationPurgeOpen(true);
+          } else if (act.popup === 'ai') {
+            if (userCanAccessAi) setIsAiModalOpen(true);
+          } else if (act.popup === 'update_db') {
+            if (canAccessSettings(session)) setIsUpdateDatabaseOpen(true);
+          } else if (act.popup === 'profile') {
+            window.dispatchEvent(new CustomEvent('wms_open_user_profile'));
+          } else if (act.popup === 'theme') {
+            setIsThemePickerOpen(true);
+          } else if (act.popup === 'app_update') {
+            setIsUpdateModalOpen(true);
+          }
+          break;
+        }
+      }
+    },
+    [session, handleSelectPage, showToast, userCanAccessAi]
   );
 
   // Auto-hide floating popup banners strictly after 10 seconds (10000 ms)
@@ -4603,147 +4806,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Toast Notifications */}
+      {/* Toast Notifications (Tunggal, Maks 2, Di Bawah Bar Atas) */}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
-
-      {/* Floating Incoming Manual Shipment (Store Order) Banner — Tampil di semua halaman Laptop & HP Admin */}
-      {newManualShipmentAlert && isSuperadmin(session) && (
-        <aside
-          role="status"
-          aria-live="polite"
-          aria-label="Notifikasi Pesanan Store Baru"
-          className="fixed bottom-36 sm:bottom-24 right-4 left-4 sm:left-auto sm:max-w-md z-50 animate-in fade-in slide-in-from-bottom-5 duration-300"
-        >
-          <div
-            onClick={() => {
-              navigateToNotificationTarget({
-                page: 'pesanan_saya',
-                subTab: 'manual_shipment',
-                manualSubTab: 'rekap',
-                orderId: newManualShipmentAlert.orderId,
-                isAlter: newManualShipmentAlert.isAlter,
-              });
-            }}
-            className="bg-gradient-to-r from-indigo-600 to-blue-600 text-white p-3.5 rounded-2xl shadow-xl shadow-indigo-600/30 border border-indigo-300/40 flex items-center justify-between gap-3 cursor-pointer"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0 animate-pulse">
-                <ShoppingBag className="w-5 h-5 text-white" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[10px] font-black uppercase tracking-wider text-indigo-200 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-                  <span>
-                    {newManualShipmentAlert.isAlter
-                      ? 'Form Alter / Repair Store Masuk!'
-                      : 'Pesanan Baru Store Masuk!'}
-                  </span>
-                </div>
-                <div className="text-sm font-black truncate">
-                  {newManualShipmentAlert.storeName} • #{newManualShipmentAlert.orderId}
-                </div>
-                <div className="text-[11px] text-indigo-100 truncate font-medium">
-                  Customer: {newManualShipmentAlert.customerName} ({newManualShipmentAlert.itemCount} pcs •{' '}
-                  {newManualShipmentAlert.jasaKirim})
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  navigateToNotificationTarget({
-                    page: 'pesanan_saya',
-                    subTab: 'manual_shipment',
-                    manualSubTab: 'rekap',
-                    orderId: newManualShipmentAlert.orderId,
-                    isAlter: newManualShipmentAlert.isAlter,
-                  });
-                }}
-                className="px-3 py-1.5 bg-white text-indigo-600 hover:bg-indigo-50 rounded-xl text-xs font-black shadow-sm cursor-pointer transition-all active:scale-95"
-              >
-                Lihat Rekap
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setNewManualShipmentAlert(null);
-                }}
-                aria-label="Tutup pemberitahuan pesanan baru"
-                className="p-1.5 text-white/80 hover:text-white rounded-lg hover:bg-white/10 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </aside>
-      )}
-
-      {/* Floating Incoming Picking Task Banner */}
-      {newPickingTaskAlert && (
-        <aside
-          role="status"
-          aria-live="polite"
-          aria-label="Notifikasi Tugas Picking Baru"
-          className="fixed bottom-20 sm:bottom-6 right-4 left-4 sm:left-auto sm:max-w-md z-50 animate-in fade-in slide-in-from-bottom-5 duration-300"
-        >
-          <div
-            onClick={() => {
-              navigateToNotificationTarget({
-                page: 'picking_tasks',
-                subTab: 'picking_tasks',
-              });
-            }}
-            className="bg-gradient-to-r from-primary-500 to-amber-600 text-white p-3.5 rounded-2xl shadow-xl shadow-primary-500/30 border border-orange-300/40 flex items-center justify-between gap-3 cursor-pointer"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0 animate-pulse">
-                <Package className="w-5 h-5 text-white" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[10px] font-black uppercase tracking-wider text-orange-200 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-                  <span>Tugas Picking Masuk!</span>
-                </div>
-                <div className="text-sm font-black truncate">
-                  SJ #{newPickingTaskAlert.no_sj} ({newPickingTaskAlert.count} Item)
-                </div>
-                <div className="text-[11px] text-orange-100 truncate font-medium">
-                  Tujuan: {newPickingTaskAlert.tujuan}
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  navigateToNotificationTarget({
-                    page: 'picking_tasks',
-                    subTab: 'picking_tasks',
-                  });
-                }}
-                className="px-3 py-1.5 bg-white text-primary-500 hover:bg-orange-50 rounded-xl text-xs font-black shadow-sm cursor-pointer transition-all active:scale-95"
-              >
-                Buka
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setNewPickingTaskAlert(null);
-                }}
-                aria-label="Tutup pemberitahuan tugas picking baru"
-                className="p-1.5 text-white/80 hover:text-white rounded-lg hover:bg-white/10 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </aside>
-      )}
 
       {/* Login Modal Overlay */}
       <LoginModal
@@ -4803,6 +4867,8 @@ export default function App() {
         totalScannedCount={scannedData.length}
         hasNewPickingAlert={!!newPickingTaskAlert}
         hasNewPesananAlert={!!newManualShipmentAlert}
+        onOpenMenuSearch={() => setIsMenuSearchOpen(true)}
+        onSelectNavSearchItem={handleExecuteNavigationItem}
       />
 
       {/* Main App Container (Page Content) */}
@@ -4905,6 +4971,18 @@ export default function App() {
 
           <div className="flex items-center gap-1.5 shrink-0">
             {session && (
+              <button
+                type="button"
+                onClick={() => setIsMenuSearchOpen(true)}
+                className="w-9 h-9 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/70 active:scale-95 transition-all cursor-pointer shrink-0"
+                title="Cari Menu, Halaman & Fitur"
+                aria-label="Cari Menu dan Fitur"
+              >
+                <Search className="w-4 h-4" />
+              </button>
+            )}
+
+            {session && (
               <NotificationHubButton
                 onClick={() => setIsNotificationHubOpen(true)}
                 username={session.username}
@@ -4936,6 +5014,7 @@ export default function App() {
             onSelectTab={handleSelectPage}
             onCloseTab={handleCloseDesktopTab}
             onOpenCompanion={handleOpenCompanion}
+            onOpenMenuSearch={() => setIsMenuSearchOpen(true)}
             onOpenAiModal={userCanAccessAi ? () => setIsAiModalOpen(true) : undefined}
             onOpenNotificationHub={() => setIsNotificationHubOpen(true)}
             maxKeepAliveTabs={MAX_KEEP_ALIVE_TABS}
@@ -6038,6 +6117,15 @@ export default function App() {
         onNavigateTarget={(target) => {
           navigateToNotificationTarget(target);
         }}
+      />
+
+      {/* Global Role-Aware Partial Menu & Feature Search Modal (Ctrl+K) */}
+      <GlobalMenuSearchModal
+        isOpen={isMenuSearchOpen}
+        onClose={() => setIsMenuSearchOpen(false)}
+        session={session}
+        activePage={activePage}
+        onSelectItem={handleExecuteNavigationItem}
       />
 
       {/* Custom Confirm Dialog (replaces window.confirm for PWA Builder / TWA compat) */}

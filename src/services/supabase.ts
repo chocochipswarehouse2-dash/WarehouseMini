@@ -50,7 +50,7 @@ import {
   NoteChecklistItem,
 } from '../types';
 export type { StockRealtimeItem };
-import { extractSizeFromSku, formatProductNameWithSize, cleanProductName, isRealSize, inferCategoryFromProductName, lookupCategoryByName } from '../utils/sortUtils';
+import { extractSizeFromSku, formatProductNameWithSize, cleanProductName, isRealSize, inferCategoryFromProductName, lookupCategoryByName, partialSearchMatch, rankProductPartialMatches } from '../utils/sortUtils';
 import { setGlobalProductCatalog, lookupProductBySku } from '../utils/productLookup';
 import { registerUserNames, getUserPersonName } from '../utils/userResolver';
 import { ALL_PERMISSIONS, ROLE_DEFAULT_PERMISSIONS, isNonStoreChocoAccount, isSuperadmin } from './permissions';
@@ -4992,10 +4992,19 @@ export async function searchActiveProductsLive(keyword: string): Promise<Product
   const cleanQ = (keyword || '').trim();
   if (!cleanQ || cleanQ.length < 2) return [];
 
+  // Pilih satu anchor token yang paling selektif (0 extra queries per token) lalu filter multi-token di client
+  const tokens = cleanQ.split(/\s+/).filter(Boolean);
+  const skuLikeTokens = tokens
+    .filter((t) => t.length >= 3 && /\d/.test(t))
+    .sort((a, b) => b.length - a.length);
+  const longTokens = tokens
+    .filter((t) => t.length >= 2)
+    .sort((a, b) => b.length - a.length);
+  const anchorToken = skuLikeTokens[0] || longTokens[0] || tokens[0] || cleanQ;
+  const encodedAnchorWildcard = encodeURIComponent(`%${anchorToken}%`);
+
   const foundMap = new Map<string, ProductItem>();
   const { url: supaUrl, key: supaKey } = getStoredSupabaseConfig();
-  const encodedQ = encodeURIComponent(cleanQ);
-  const encodedWildcard = encodeURIComponent(`%${cleanQ}%`);
 
   const headers = {
     apikey: supaKey,
@@ -5003,16 +5012,15 @@ export async function searchActiveProductsLive(keyword: string): Promise<Product
     'Content-Type': 'application/json',
   };
 
-  // 1. Search master_produk directly by SKU prefix & exact SKU (instant index scan)
-  // and by nama_produk wildcard (parallel)
+  // 1. Search master_produk by wildcard anchor across SKU & nama_produk (bounded limit=50)
   try {
     const [resMasterSku, resMasterName] = await Promise.all([
       fetch(
-        `${supaUrl}/rest/v1/master_produk?select=sku,nama_produk,kategori,size,price,dealpos_channels&sku=ilike.${encodedQ}%25&limit=30`,
+        `${supaUrl}/rest/v1/master_produk?select=sku,nama_produk,kategori,size,price,dealpos_channels&sku=ilike.${encodedAnchorWildcard}&limit=50`,
         { headers }
       ).then(r => r.ok ? r.json() : []).catch(() => []),
       fetch(
-        `${supaUrl}/rest/v1/master_produk?select=sku,nama_produk,kategori,size,price,dealpos_channels&nama_produk=ilike.${encodedWildcard}&limit=30`,
+        `${supaUrl}/rest/v1/master_produk?select=sku,nama_produk,kategori,size,price,dealpos_channels&nama_produk=ilike.${encodedAnchorWildcard}&limit=50`,
         { headers }
       ).then(r => r.ok ? r.json() : []).catch(() => [])
     ]);
@@ -5020,7 +5028,13 @@ export async function searchActiveProductsLive(keyword: string): Promise<Product
     const masterRows = [...(Array.isArray(resMasterSku) ? resMasterSku : []), ...(Array.isArray(resMasterName) ? resMasterName : [])];
     for (const r of masterRows) {
       const item = extractProductFromRow(r);
-      if (item && item.k && !isDummyProduct(item) && !foundMap.has(item.k)) {
+      if (
+        item &&
+        item.k &&
+        !isDummyProduct(item) &&
+        !foundMap.has(item.k) &&
+        partialSearchMatch(cleanQ, item.k, item.p, item.s, item.category, item.lokasi)
+      ) {
         foundMap.set(item.k, item);
       }
     }
@@ -5029,10 +5043,10 @@ export async function searchActiveProductsLive(keyword: string): Promise<Product
   }
 
   // 2. Also check stok_real_fisik for any active physically located products
-  if (foundMap.size < 20) {
+  if (foundMap.size < 15) {
     try {
       const r1 = await fetch(
-        `${supaUrl}/rest/v1/stok_real_fisik?select=sku,nama_produk,size,lokasi,sisa_stok&or=(nama_produk.ilike.${encodedWildcard},sku.ilike.${encodedWildcard})&limit=30`,
+        `${supaUrl}/rest/v1/stok_real_fisik?select=sku,nama_produk,size,lokasi,sisa_stok&or=(nama_produk.ilike.${encodedAnchorWildcard},sku.ilike.${encodedAnchorWildcard})&limit=50`,
         { headers }
       );
       if (r1.ok) {
@@ -5042,16 +5056,19 @@ export async function searchActiveProductsLive(keyword: string): Promise<Product
             const sku = String(r.sku || '').trim().toUpperCase();
             if (!sku || foundMap.has(sku)) continue;
             const cleanName = cleanProductName(r.nama_produk || sku);
+            const size = r.size || 'Default';
+            const lokasi = r.lokasi || '';
+            if (!partialSearchMatch(cleanQ, sku, cleanName, size, lokasi)) continue;
             foundMap.set(sku, {
               k: sku,
               sku: sku,
               p: cleanName,
               nama_produk: cleanName,
-              s: r.size || 'Default',
-              size: r.size || 'Default',
+              s: size,
+              size: size,
               category: 'Pakaian',
               kategori: 'Pakaian',
-              lokasi: r.lokasi || '',
+              lokasi,
               price: 0,
             });
           }
@@ -5062,7 +5079,18 @@ export async function searchActiveProductsLive(keyword: string): Promise<Product
     }
   }
 
-  return Array.from(foundMap.values());
+  return rankProductPartialMatches(
+    cleanQ,
+    Array.from(foundMap.values()),
+    (it) => ({
+      sku: it.k,
+      name: it.p,
+      size: it.s,
+      category: it.category,
+      location: it.lokasi,
+    }),
+    30
+  );
 }
 
 let memoryChannelStocksCache: {

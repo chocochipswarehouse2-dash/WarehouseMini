@@ -65,7 +65,7 @@ import {
   MasterRecountDeltaItem,
   formatDatesSummary,
 } from '../../services/gasProduksiSync';
-import { getSizeWeight } from '../../utils/sortUtils';
+import { getSizeWeight, partialSearchMatch } from '../../utils/sortUtils';
 import { ProduksiActionSheet } from './ProduksiActionSheet';
 import { MultiBatchAuditScannerModal } from './MultiBatchAuditScannerModal';
 import {
@@ -902,15 +902,16 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
     }
 
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      list = list.filter(
-        (g) =>
-          g.kode_produksi.toLowerCase().includes(q) ||
-          g.nama_produk.toLowerCase().includes(q) ||
-          (g.vendor_up && g.vendor_up.toLowerCase().includes(q)) ||
-          (g.last_auditor && g.last_auditor.toLowerCase().includes(q)) ||
-          (g.catatan_petunjuk && g.catatan_petunjuk.toLowerCase().includes(q)) ||
-          g.distinct_colors.some((c) => c.toLowerCase().includes(q))
+      list = list.filter((g) =>
+        partialSearchMatch(
+          searchQuery,
+          g.kode_produksi,
+          g.nama_produk,
+          g.vendor_up,
+          g.last_auditor,
+          g.catatan_petunjuk,
+          ...g.distinct_colors
+        )
       );
     }
 
@@ -1980,9 +1981,7 @@ export const AuditHitungUlangTab: React.FC<AuditHitungUlangTabProps> = ({
     const list = allCodeGroups.filter(
       (g) =>
         !pickerSearch.trim() ||
-        g.kode_produksi.toLowerCase().includes(pickerSearch.toLowerCase()) ||
-        g.nama_produk.toLowerCase().includes(pickerSearch.toLowerCase()) ||
-        (g.vendor_up && g.vendor_up.toLowerCase().includes(pickerSearch.toLowerCase()))
+        partialSearchMatch(pickerSearch, g.kode_produksi, g.nama_produk, g.vendor_up, ...(g.distinct_colors || []))
     );
 
     return list.sort((a, b) => {

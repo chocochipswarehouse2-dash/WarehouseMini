@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import type { ProductItem, StockRealtimeItem, UserSession } from '../../types';
 import { getAreaFromLokasi, normalizeLokasi, fetchDistinctDatabaseLocations } from '../../services/supabase';
+import { partialSearchMatch } from '../../utils/sortUtils';
 import {
   buildEnrichedCatalogMap,
   computeAllRackSlots,
@@ -415,10 +416,10 @@ export const LocationRelocationModal: React.FC<LocationRelocationModalProps> = (
       }
     }
 
-    const q = fromInput.trim().toUpperCase();
+    const q = fromInput.trim();
     const list = Array.from(map.values()).filter((it) => {
       if (!q) return true;
-      return it.lokasi.includes(q) || it.area.toUpperCase().includes(q);
+      return partialSearchMatch(q, it.lokasi, it.area);
     });
 
     list.sort((a, b) => {
@@ -470,7 +471,7 @@ export const LocationRelocationModal: React.FC<LocationRelocationModalProps> = (
     const q = toInput.trim().toUpperCase();
     const list = Array.from(map.values()).filter((it) => {
       if (!q) return true;
-      return it.lokasi.includes(q) || it.area.toUpperCase().includes(q);
+      return partialSearchMatch(q, it.lokasi, it.area);
     });
 
     // Prioritize exact prefix match first, then empty/most space available
@@ -529,13 +530,10 @@ export const LocationRelocationModal: React.FC<LocationRelocationModalProps> = (
 
   const filteredPreviewItems = useMemo(() => {
     if (!isOpen) return [];
-    const q = itemSearch.trim().toUpperCase();
+    const q = itemSearch.trim();
     if (!q) return relocationPlan.itemsToMove;
-    return relocationPlan.itemsToMove.filter(
-      (it) =>
-        it.sku.toUpperCase().includes(q) ||
-        it.nama_produk.toUpperCase().includes(q) ||
-        it.size.toUpperCase().includes(q)
+    return relocationPlan.itemsToMove.filter((it) =>
+      partialSearchMatch(q, it.sku, it.nama_produk, it.size)
     );
   }, [isOpen, relocationPlan.itemsToMove, itemSearch]);
 
@@ -639,9 +637,9 @@ export const LocationRelocationModal: React.FC<LocationRelocationModalProps> = (
 
   const getBatchSourceSuggestions = useCallback(
     (query: string) => {
-      const q = (query || '').trim().toUpperCase();
+      const q = (query || '').trim();
       return allSourceOptions
-        .filter((it) => !q || it.lokasi.includes(q) || it.area.toUpperCase().includes(q))
+        .filter((it) => !q || partialSearchMatch(q, it.lokasi, it.area))
         .slice(0, 25);
     },
     [allSourceOptions]
@@ -654,7 +652,7 @@ export const LocationRelocationModal: React.FC<LocationRelocationModalProps> = (
         .filter((it) => {
           if (it.lokasi === excludeSource) return false;
           if (!q) return true;
-          return it.lokasi.includes(q) || it.area.toUpperCase().includes(q);
+          return partialSearchMatch(q, it.lokasi, it.area);
         })
         .sort((a, b) => {
           if (q) {
