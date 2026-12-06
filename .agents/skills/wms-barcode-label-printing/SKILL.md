@@ -66,8 +66,12 @@ Skill ini mengunci standar cetak stiker barcode & QR produk agar seluruh modul (
     2. Kode SKU (`JetBrains Mono`, `<= 7.8pt`, `font-weight: 700`, `letter-spacing: 0.25px`)
     3. Harga Produk (`Quicksand`, `<= 11.0pt`, Extra Bold `800`)
     4. Nama Produk + Size (`getAutoBarcodeNameFontPt`, `4.8–7.6pt`, + pinned `flex-shrink: 0` `(${cleanVar})`)
-- **QR Code 2D**:
-  - QR box kiri (`11.5–16.5mm`, standar `13.5mm`) + info box kanan (`Nama Model`, `Warna | Size`, `SKU` mono, `Harga`).
+- **QR Code 2D (Boutique Editorial Grid — `getQrBoxSizeMm`, `getAutoQrTextMetrics`)**:
+  - Ukuran QR fisik dihitung konsisten lewat `getQrBoxSizeMm` (`32–54px` → `12.6–15.6mm`, default `46px` = `14.5mm`, di-render tajam `qrMm * 16` px dengan `margin: 0` & `image-rendering: pixelated`).
+  - **Lanskap (`50×20mm`)**: padding horizontal simetris `0 2.0mm`, kotak QR kiri (`qrMm × qrMm`), **garis pemisah vertikal `0.6pt solid #000000` setinggi tepat `qrMm` dengan jarak simetris `2.0mm` kiri-kanan**, serta blok informasi kanan setinggi tepat `qrMm` (`justify-content: space-between`, flush atas-bawah sejajar persis dengan sisi atas dan bawah kotak QR).
+  - **Tinta Hitam Pekat `#000000` & Tipografi Auto-Fit (`getAutoQrTextMetrics`)**: semua teks memakai `#000000` (tanpa abu-abu pudar agar tajam di head thermal), terbagi menjadi grup atas (**Nama Model** + baris **Warna** & **Kotak Size** berbingkai `0.65pt solid #000000` rata kanan), garis pemisah horizontal `0.45pt solid #000000`, serta grup bawah (**SKU** monospace + **Harga** `tabular-nums` & optional **Tag Kustom** hitam-putih terbalik).
+  - **Potret (`20×50mm`)**: kolom vertikal terpusat (`padding: 2.0mm 1.6mm`), kotak QR atas, garis pemisah horizontal `0.6pt` selebar `qrMm`, lalu blok info terpusat di bawahnya.
+  - Pratinjau (`SingleThermalLabel.tsx`, `KatalogBarcodeModal.tsx`) dan hasil cetak (`thermalBarcodeEngine.ts`, `KatalogBarcodeModal.tsx`) wajib menjaga rasio dan alignment **1:1 WYSIWYG**.
 - **Pembatas Outlet (`★ PEMBATAS OUTLET ★`)**:
   - Latar hitam pekat (`#000000`) selebar penuh `100%` (1-line) tanpa celah putih di sisi mana pun, garis putus-putus tipis `0.6pt dashed #ffffff`, nama outlet tebal (`9pt`), dan ringkasan `TOTAL: X PCS • Y SKU`.
 

@@ -9,6 +9,8 @@ import {
   ThermalBarcodeConfig,
   ThermalPrintItem,
   getAutoBarcodeNameFontPt,
+  getAutoQrTextMetrics,
+  getQrBoxSizeMm,
   getThermalFontFamilyCss,
   getThermalTransformCss,
 } from '../../utils/thermalBarcodeEngine';
@@ -31,12 +33,16 @@ export const SingleThermalLabel: React.FC<SingleThermalLabelProps> = ({
 
   const codeValue = String(item.sku || item.barcode || '1234567890').trim();
   const formattedPrice = formatLabelPriceDisplay(item.price, config as any);
-  const { qrRow1, qrRow2, barcodeFullName, cleanBaseName, cleanVar } = parseLabelNameAndVariant(
+  const { mainName, color, qrRow1, barcodeFullName, cleanBaseName, cleanVar } = parseLabelNameAndVariant(
     item.name || '',
     item.size
   );
   const z = isPreview ? zoom : 1;
   const fontFam = getThermalFontFamilyCss(config.fontFamily);
+  const isPortrait = config.printOrientation === 'portrait';
+  const baseWidthMm = isPortrait ? Number(config.labelHeightMm) || 20 : Number(config.labelWidthMm) || 50;
+  const baseHeightMm = isPortrait ? Number(config.labelWidthMm) || 50 : Number(config.labelHeightMm) || 20;
+  const qrMm = getQrBoxSizeMm(config.qrSize, baseWidthMm, baseHeightMm, isPortrait);
 
   // Render 1D Barcode via npm JsBarcode
   useEffect(() => {
@@ -58,13 +64,13 @@ export const SingleThermalLabel: React.FC<SingleThermalLabelProps> = ({
     }
   }, [config.codeType, config.barcodeFormat, config.barcodeWidth, config.barcodeHeight, codeValue, z]);
 
-  // Render 2D QR Code via npm QRCode (100% offline, sharp data URL)
+  // Render 2D QR Code via npm QRCode (100% offline, high-DPI sharp data URL)
   useEffect(() => {
     let active = true;
     if (config.codeType === 'qrcode') {
-      const qrPx = Math.round((Number(config.qrSize) || 42) * z);
+      const qrRenderPx = Math.max(180, Math.round(qrMm * 16));
       QRCode.toDataURL(codeValue, {
-        width: qrPx * 2,
+        width: qrRenderPx,
         margin: 0,
         errorCorrectionLevel: 'M',
         color: { dark: '#000000', light: '#ffffff' },
@@ -80,12 +86,9 @@ export const SingleThermalLabel: React.FC<SingleThermalLabelProps> = ({
     return () => {
       active = false;
     };
-  }, [config.codeType, config.qrSize, codeValue, z]);
+  }, [config.codeType, qrMm, codeValue]);
 
   const effectiveTransform = getThermalTransformCss(config, z);
-  const isPortrait = config.printOrientation === 'portrait';
-  const baseWidthMm = isPortrait ? Number(config.labelHeightMm) || 20 : Number(config.labelWidthMm) || 50;
-  const baseHeightMm = isPortrait ? Number(config.labelWidthMm) || 50 : Number(config.labelHeightMm) || 20;
 
   const labelStyle: React.CSSProperties = {
     width: `${baseWidthMm * z}mm`,
@@ -100,109 +103,277 @@ export const SingleThermalLabel: React.FC<SingleThermalLabelProps> = ({
   };
 
   if (config.codeType === 'qrcode') {
-    const qrPx = Math.round((Number(config.qrSize) || 42) * z);
-    const hasPriceOrCustom =
-      (config.showPrice !== false && Boolean(formattedPrice)) || Boolean(config.customText?.trim());
+    const customTagStr = (config.customText || '').trim();
+    const skuDisplay = `${config.skuPrefix || ''}${codeValue}`;
+    const hasPrice = config.showPrice !== false && Boolean(formattedPrice);
+    const priceDisplay = hasPrice ? formattedPrice : '';
+    const infoWidthMm = isPortrait
+      ? Math.max(15, baseWidthMm - 3.2)
+      : Math.max(16, baseWidthMm - 4.0 - qrMm - 4.2);
+    const { namePt, variantPt, sizeBadgePt, skuPt, pricePt, tagPt } = getAutoQrTextMetrics({
+      mainName: mainName || qrRow1,
+      skuText: skuDisplay,
+      priceText: priceDisplay,
+      config,
+      infoWidthMm,
+      qrMm,
+    });
+
+    const hasTopName = config.showProductName !== false;
+    const hasTopVariant = config.showVariantSize !== false && Boolean(color || cleanVar);
+    const hasTopGroup = hasTopName || hasTopVariant;
+    const hasBottomSku = config.showSku !== false;
+    const hasBottomPriceRow = hasPrice || Boolean(customTagStr);
+    const hasBottomGroup = hasBottomSku || hasBottomPriceRow;
+    const isUppercaseName = config.productNameCase === 'uppercase';
+
+    const renderQrInfoContent = () => (
+      <>
+        {hasTopGroup && (
+          <div
+            style={{ gap: `${0.55 * z}mm` }}
+            className="flex flex-col min-w-0 w-full"
+          >
+            {hasTopName && (
+              <div
+                style={{
+                  fontSize: `${namePt * z}pt`,
+                  fontWeight: config.productNameBold ? 700 : 400,
+                  fontStyle: config.productNameItalic ? 'italic' : 'normal',
+                  lineHeight: 1.05,
+                  color: '#000000',
+                  letterSpacing: isUppercaseName ? '0.02em' : '-0.01em',
+                  textTransform: isUppercaseName ? 'uppercase' : 'none',
+                  textAlign: isPortrait ? 'center' : 'left',
+                }}
+                className="truncate w-full"
+                title={mainName || qrRow1}
+              >
+                {mainName || qrRow1}
+              </div>
+            )}
+            {hasTopVariant && (
+              <div
+                style={{ gap: `${1.0 * z}mm` }}
+                className={`flex items-center w-full min-w-0 ${
+                  color || !isPortrait ? 'justify-between' : 'justify-center'
+                }`}
+              >
+                {color ? (
+                  <span
+                    style={{
+                      fontSize: `${variantPt * z}pt`,
+                      fontWeight: config.variantBold ? 700 : 600,
+                      fontStyle: config.variantItalic ? 'italic' : 'normal',
+                      color: '#000000',
+                      lineHeight: 1.05,
+                    }}
+                    className="min-w-0 truncate"
+                    title={color}
+                  >
+                    {color}
+                  </span>
+                ) : cleanVar && !isPortrait ? (
+                  <span
+                    style={{
+                      fontSize: `${Math.max(4.8, variantPt - 1.0) * z}pt`,
+                      fontWeight: 600,
+                      letterSpacing: '0.08em',
+                      color: '#000000',
+                      lineHeight: 1.05,
+                    }}
+                  >
+                    SIZE
+                  </span>
+                ) : null}
+                {cleanVar && (
+                  <span
+                    style={{
+                      minWidth: `${3.6 * z}mm`,
+                      padding: `${0.25 * z}mm ${1.05 * z}mm`,
+                      borderWidth: `${0.65 * z}pt`,
+                      borderStyle: 'solid',
+                      borderColor: '#000000',
+                      borderRadius: `${0.5 * z}mm`,
+                      fontSize: `${sizeBadgePt * z}pt`,
+                      fontWeight: 800,
+                      lineHeight: 1,
+                      color: '#000000',
+                    }}
+                    className="inline-flex items-center justify-center shrink-0 whitespace-nowrap"
+                  >
+                    {cleanVar}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {hasTopGroup && hasBottomGroup && (
+          <div
+            style={{ borderTopWidth: `${0.45 * z}pt`, borderTopStyle: 'solid', borderTopColor: '#000000' }}
+            className="w-full h-0 shrink-0"
+          />
+        )}
+
+        {hasBottomGroup && (
+          <div
+            style={{ gap: `${0.45 * z}mm` }}
+            className="flex flex-col min-w-0 w-full"
+          >
+            {hasBottomSku && (
+              <div
+                style={{
+                  fontFamily: "'JetBrains Mono', monospace",
+                  fontSize: `${skuPt * z}pt`,
+                  fontWeight: config.skuBold ? 700 : 600,
+                  fontStyle: config.skuItalic ? 'italic' : 'normal',
+                  color: '#000000',
+                  letterSpacing: '0.25px',
+                  lineHeight: 1.05,
+                  textAlign: isPortrait ? 'center' : 'left',
+                }}
+                className="truncate w-full"
+                title={skuDisplay}
+              >
+                {skuDisplay}
+              </div>
+            )}
+            {hasBottomPriceRow && (
+              <div
+                style={{ gap: `${1.0 * z}mm` }}
+                className={`flex items-center w-full min-w-0 ${
+                  hasPrice && customTagStr
+                    ? 'justify-between'
+                    : isPortrait
+                      ? 'justify-center'
+                      : 'justify-start'
+                }`}
+              >
+                {hasPrice && (
+                  <span
+                    style={{
+                      fontSize: `${pricePt * z}pt`,
+                      fontWeight: config.priceBold ? 800 : 400,
+                      fontStyle: config.priceItalic ? 'italic' : 'normal',
+                      color: '#000000',
+                      lineHeight: 1,
+                      letterSpacing: '-0.02em',
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                    className="truncate"
+                  >
+                    {priceDisplay}
+                  </span>
+                )}
+                {customTagStr && (
+                  <span
+                    style={{
+                      backgroundColor: '#000000',
+                      color: '#ffffff',
+                      padding: `${0.3 * z}mm ${1.0 * z}mm`,
+                      borderRadius: `${0.45 * z}mm`,
+                      fontSize: `${tagPt * z}pt`,
+                      fontWeight: 800,
+                      lineHeight: 1,
+                      letterSpacing: '0.04em',
+                    }}
+                    className="shrink-0 whitespace-nowrap"
+                  >
+                    {customTagStr}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </>
+    );
+
+    if (isPortrait) {
+      return (
+        <div
+          style={{
+            ...labelStyle,
+            padding: `${2.0 * z}mm ${1.6 * z}mm`,
+          }}
+          className={`bg-white text-black flex flex-col items-center justify-center relative border border-slate-300 print:border-0 ${
+            isPreview ? 'shadow-xs rounded-xs select-none' : ''
+          }`}
+          title={`${codeValue} - ${barcodeFullName}`}
+        >
+          <div
+            style={{ width: `${qrMm * z}mm`, height: `${qrMm * z}mm` }}
+            className="shrink-0 flex items-center justify-center bg-white"
+          >
+            {qrDataUrl && (
+              <img
+                src={qrDataUrl}
+                alt={codeValue}
+                style={{ width: `${qrMm * z}mm`, height: `${qrMm * z}mm`, imageRendering: 'pixelated' }}
+                className="block"
+              />
+            )}
+          </div>
+          <div
+            style={{
+              width: `${qrMm * z}mm`,
+              borderTopWidth: `${0.6 * z}pt`,
+              borderTopStyle: 'solid',
+              borderTopColor: '#000000',
+              margin: `${2.0 * z}mm 0`,
+            }}
+            className="h-0 shrink-0"
+          />
+          <div className="w-full flex-1 min-h-0 flex flex-col justify-between overflow-hidden text-center">
+            {renderQrInfoContent()}
+          </div>
+        </div>
+      );
+    }
 
     return (
       <div
-        style={labelStyle}
-        className={`bg-white text-slate-900 flex ${
-          isPortrait ? 'flex-col justify-center text-center' : 'flex-row items-center'
-        } relative border border-slate-300 print:border-0 ${
+        style={{
+          ...labelStyle,
+          padding: `0 ${2.0 * z}mm`,
+        }}
+        className={`bg-white text-black flex flex-row items-center justify-start relative border border-slate-300 print:border-0 ${
           isPreview ? 'shadow-xs rounded-xs select-none' : ''
         }`}
         title={`${codeValue} - ${barcodeFullName}`}
       >
         <div
-          style={{
-            width: `${qrPx}px`,
-            height: `${qrPx}px`,
-            marginRight: isPortrait ? 0 : `${2.0 * z}mm`,
-            marginBottom: isPortrait ? `${1.0 * z}mm` : 0,
-          }}
+          style={{ width: `${qrMm * z}mm`, height: `${qrMm * z}mm` }}
           className="shrink-0 flex items-center justify-center bg-white"
         >
           {qrDataUrl && (
             <img
               src={qrDataUrl}
               alt={codeValue}
-              style={{ width: `${qrPx}px`, height: `${qrPx}px`, imageRendering: 'pixelated' }}
+              style={{ width: `${qrMm * z}mm`, height: `${qrMm * z}mm`, imageRendering: 'pixelated' }}
               className="block"
             />
           )}
         </div>
 
         <div
-          className={`flex-1 min-w-0 flex flex-col justify-between h-full overflow-hidden ${
-            isPortrait ? 'text-center items-center' : 'text-left'
-          }`}
-          style={{ padding: `${0.4 * z}mm 0` }}
+          style={{
+            height: `${qrMm * z}mm`,
+            borderLeftWidth: `${0.6 * z}pt`,
+            borderLeftStyle: 'solid',
+            borderLeftColor: '#000000',
+            margin: `0 ${2.0 * z}mm`,
+          }}
+          className="w-0 shrink-0"
+        />
+
+        <div
+          style={{ height: `${qrMm * z}mm` }}
+          className="flex-1 min-w-0 flex flex-col justify-between overflow-hidden text-left"
         >
-          {config.showProductName && (
-            <div
-              style={{
-                fontSize: `${(Number(config.productNameSize) || 7.5) * z}pt`,
-                fontWeight: config.productNameBold ? 700 : 400,
-                fontStyle: config.productNameItalic ? 'italic' : 'normal',
-                textTransform: config.productNameCase === 'uppercase' ? 'uppercase' : 'none',
-                lineHeight: 1.15,
-              }}
-              className="truncate text-slate-950 w-full"
-              title={qrRow1}
-            >
-              {qrRow1}
-            </div>
-          )}
-          {config.showVariantSize && qrRow2 ? (
-            <div
-              style={{
-                fontSize: `${(Number(config.variantSize) || 7.0) * z}pt`,
-                fontWeight: config.variantBold ? 700 : 400,
-                fontStyle: config.variantItalic ? 'italic' : 'normal',
-                lineHeight: 1.15,
-              }}
-              className="text-slate-700 truncate w-full"
-              title={qrRow2}
-            >
-              {qrRow2}
-            </div>
-          ) : null}
-          {config.showSku !== false && (
-            <div
-              style={{
-                fontFamily: "'JetBrains Mono', monospace",
-                fontSize: `${(Number(config.skuSize) || 6.5) * z}pt`,
-                fontWeight: config.skuBold ? 700 : 400,
-                fontStyle: config.skuItalic ? 'italic' : 'normal',
-                lineHeight: 1.1,
-              }}
-              className="text-slate-600 truncate w-full"
-            >
-              {config.skuPrefix || ''}
-              {codeValue}
-            </div>
-          )}
-          {hasPriceOrCustom && (
-            <div
-              style={{
-                fontSize: `${(Number(config.priceSize) || 9.0) * z}pt`,
-                fontWeight: config.priceBold ? 800 : 400,
-                fontStyle: config.priceItalic ? 'italic' : 'normal',
-                lineHeight: 1.1,
-              }}
-              className="text-slate-950 truncate tracking-tight w-full"
-            >
-              {config.customText && config.customText.trim() ? (
-                <span>
-                  <span style={{ fontWeight: 800 }}>{config.customText.trim()}</span>
-                  {config.showPrice !== false && formattedPrice ? ` • ${formattedPrice}` : ''}
-                </span>
-              ) : (
-                <span>{formattedPrice}</span>
-              )}
-            </div>
-          )}
+          {renderQrInfoContent()}
         </div>
       </div>
     );

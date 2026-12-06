@@ -83,7 +83,7 @@ export const DEFAULT_THERMAL_BARCODE_CONFIG: ThermalBarcodeConfig = {
   barcodeFormat: 'CODE128',
   barcodeHeight: 22,
   barcodeWidth: 1.2,
-  qrSize: 42,
+  qrSize: 46,
 
   showProductName: true,
   productNameSize: 7.5,
@@ -141,7 +141,7 @@ function sanitizeLoadedConfig(raw: Partial<ThermalBarcodeConfig> | null | undefi
   merged.priceSize = Number.isFinite(pPrice) ? Math.min(Math.max(pPrice, 6.5), 14) : 9.5;
 
   const qrPx = Number(merged.qrSize);
-  merged.qrSize = Number.isFinite(qrPx) ? Math.min(Math.max(qrPx, 32), 54) : 42;
+  merged.qrSize = Number.isFinite(qrPx) ? Math.min(Math.max(qrPx, 32), 54) : 46;
 
   const bH = Number(merged.barcodeHeight);
   merged.barcodeHeight = Number.isFinite(bH) ? Math.min(Math.max(bH, 16), 32) : 22;
@@ -244,6 +244,71 @@ export function getAutoBarcodeNameFontPt(
   return Math.max(4.8, Math.min(cappedBase, fitPt));
 }
 
+/**
+ * Maps the configured QR pixel setting (32-54px) to a crisp physical millimeter
+ * square size (12.0-15.6mm) so QR, hairline divider, and text align 1:1 in preview & print.
+ */
+export function getQrBoxSizeMm(
+  qrSizePx = 46,
+  cellWidthMm = 50,
+  cellHeightMm = 20,
+  isPortrait = false
+): number {
+  const qrPx = Math.min(Math.max(Number(qrSizePx) || 46, 32), 54);
+  const rawMm = 12.6 + ((qrPx - 32) / 22) * 3.0;
+  const maxAllowedMm = Math.max(12.0, Math.min(15.6, (isPortrait ? Number(cellWidthMm) || 20 : Number(cellHeightMm) || 20) - 3.6));
+  const clamped = Math.max(12.0, Math.min(maxAllowedMm, rawMm));
+  return Math.round(clamped * 10) / 10;
+}
+
+/**
+ * Computes auto-fitted typography metrics for the 2D QR boutique editorial label
+ * so model name, variant/size badge, SKU, and price stay sharp without clipping.
+ */
+export function getAutoQrTextMetrics(params: {
+  mainName: string;
+  skuText: string;
+  priceText: string;
+  config: ThermalBarcodeConfig;
+  infoWidthMm: number;
+  qrMm: number;
+}): {
+  namePt: number;
+  variantPt: number;
+  sizeBadgePt: number;
+  skuPt: number;
+  pricePt: number;
+  tagPt: number;
+} {
+  const { mainName, skuText, priceText, config, infoWidthMm } = params;
+  const availPt = Math.max(36, (Number(infoWidthMm) || 26) * 2.83465 * 0.94);
+
+  const isUpper = config.productNameCase === 'uppercase';
+  const isNameBold = config.productNameBold !== false;
+  const nameBase = Math.min(Number(config.productNameSize) || 7.5, 8.6);
+  const nameLen = String(mainName || '').trim().length;
+  const nameCharFactor = (isUpper ? 0.62 : 0.52) * (isNameBold ? 1.04 : 1.0);
+  const nameFit = nameLen > 0 ? Math.floor((availPt / (nameLen * nameCharFactor)) * 10) / 10 : nameBase;
+  const namePt = Math.max(5.4, Math.min(nameBase, nameFit));
+
+  const variantPt = Math.min(Math.max(Number(config.variantSize) || 6.5, 5.2), 7.2);
+  const sizeBadgePt = Math.min(Math.max(Math.round((variantPt - 0.3) * 10) / 10, 5.0), 6.8);
+
+  const skuBase = Math.min(Number(config.skuSize) || 6.2, 6.8);
+  const skuLen = String(skuText || '').trim().length;
+  const skuFit = skuLen > 0 ? Math.floor((availPt / (skuLen * 0.62)) * 10) / 10 : skuBase;
+  const skuPt = Math.max(4.8, Math.min(skuBase, skuFit));
+
+  const priceBase = Math.min(Number(config.priceSize) || 9.0, 9.8);
+  const priceLen = String(priceText || '').trim().length;
+  const priceFit = priceLen > 0 ? Math.floor((availPt / (priceLen * 0.56)) * 10) / 10 : priceBase;
+  const pricePt = Math.max(6.5, Math.min(priceBase, priceFit));
+
+  const tagPt = Math.max(4.8, Math.min(5.6, Math.round(pricePt * 0.58 * 10) / 10));
+
+  return { namePt, variantPt, sizeBadgePt, skuPt, pricePt, tagPt };
+}
+
 export function buildThermalPrintHtml(
   printPages: Array<Array<ThermalPrintItem | null>>,
   config: ThermalBarcodeConfig,
@@ -305,7 +370,7 @@ export function buildThermalPrintHtml(
 
       const codeValue = String(item.sku || item.barcode || '1234567890').trim();
       const formattedPrice = formatLabelPriceDisplay(item.price, config as any);
-      const { qrRow1, qrRow2, barcodeFullName, cleanBaseName, cleanVar } = parseLabelNameAndVariant(
+      const { mainName, color, qrRow1, barcodeFullName, cleanBaseName, cleanVar } = parseLabelNameAndVariant(
         item.name || '',
         item.size
       );
@@ -322,46 +387,127 @@ export function buildThermalPrintHtml(
 
       if (config.codeType === 'qrcode') {
         const qrDataUrl = assets.qrCache.get(codeValue) || '';
-        const qrPx = Number(config.qrSize) || 42;
-        const qrNamePt = Number(config.productNameSize) || 7.5;
-        const qrVarPt = Number(config.variantSize) || 7.0;
-        const qrSkuPt = Number(config.skuSize) || 6.5;
-        const qrPricePt = Number(config.priceSize) || 9.0;
+        const qrMm = getQrBoxSizeMm(config.qrSize, cellWidthMm, cellHeightMm, isPortrait);
+        const skuDisplay = `${config.skuPrefix || ''}${codeValue}`;
+        const hasPrice = config.showPrice !== false && Boolean(formattedPrice);
+        const priceDisplay = hasPrice ? formattedPrice : '';
+        const infoWidthMm = isPortrait
+          ? Math.max(15, cellWidthMm - 3.2)
+          : Math.max(16, cellWidthMm - 4.0 - qrMm - 4.2);
+        const { namePt, variantPt, sizeBadgePt, skuPt, pricePt, tagPt } = getAutoQrTextMetrics({
+          mainName: mainName || qrRow1,
+          skuText: skuDisplay,
+          priceText: priceDisplay,
+          config,
+          infoWidthMm,
+          qrMm,
+        });
 
-        stickersHtml +=
-          `<div class="sticker-cell sticker-cell-qr" style="width: ${cellWidthMm}mm !important; height: ${cellHeightMm}mm !important; margin: 0 auto !important; box-sizing: border-box; padding: ${
-            config.printPaddingMm || 1.0
-          }mm 1.5mm; display: flex; flex-direction: ${isPortrait ? 'column' : 'row'}; align-items: center; justify-content: ${
-            isPortrait ? 'center' : 'flex-start'
-          }; overflow: hidden; background: #ffffff; color: #000000; font-family: ${fontFam};">` +
-          `<div style="width: ${qrPx}px; height: ${qrPx}px; flex-shrink: 0; margin-right: ${
-            isPortrait ? '0' : '2.2mm'
-          }; margin-bottom: ${isPortrait ? '1mm' : '0'}; display: flex; align-items: center; justify-content: center;">` +
-          (qrDataUrl
-            ? `<img src="${qrDataUrl}" style="width:${qrPx}px;height:${qrPx}px;display:block;image-rendering:pixelated;" />`
-            : '') +
-          `</div>` +
-          `<div class="qr-text-wrap" style="flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; height: ${
-            isPortrait ? 'auto' : '100%'
-          }; overflow: hidden; padding: 0.4mm 0; line-height: 1.15; text-align: ${isPortrait ? 'center' : 'left'};">` +
-          (config.showProductName
-            ? `<div style="font-size: ${qrNamePt}pt; font-weight: ${pNameWeight}; font-style: ${pNameStyle}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #000000; text-transform: ${
-                config.productNameCase === 'uppercase' ? 'uppercase' : 'none'
-              };">${escapeHtml(qrRow1)}</div>`
-            : '') +
-          (config.showVariantSize && qrRow2
-            ? `<div style="font-size: ${qrVarPt}pt; font-weight: ${varWeight}; font-style: ${varStyle}; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(qrRow2)}</div>`
-            : '') +
-          (config.showSku !== false
-            ? `<div style="font-family: 'JetBrains Mono', monospace; font-size: ${qrSkuPt}pt; font-weight: ${skuWeight}; font-style: ${skuStyle}; color: #475569; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(
-                config.skuPrefix || ''
-              )}${escapeHtml(codeValue)}</div>`
-            : '') +
-          (priceLineHtml
-            ? `<div style="font-size: ${qrPricePt}pt; font-weight: ${priceWeight}; font-style: ${priceStyle}; color: #000000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${priceLineHtml}</div>`
-            : '') +
-          `</div>` +
-          `</div>`;
+        const hasTopName = config.showProductName !== false;
+        const hasTopVariant = config.showVariantSize !== false && Boolean(color || cleanVar);
+        const hasTopGroup = hasTopName || hasTopVariant;
+        const hasBottomSku = config.showSku !== false;
+        const hasBottomPriceRow = hasPrice || Boolean(customTagStr);
+        const hasBottomGroup = hasBottomSku || hasBottomPriceRow;
+
+        const topGroupHtml = hasTopGroup
+          ? `<div style="display: flex; flex-direction: column; gap: 0.55mm; min-width: 0; width: 100%;">` +
+            (hasTopName
+              ? `<div style="font-size: ${namePt}pt; font-weight: ${pNameWeight}; font-style: ${pNameStyle}; line-height: 1.05; color: #000000; letter-spacing: ${
+                  config.productNameCase === 'uppercase' ? '0.02em' : '-0.01em'
+                }; text-transform: ${
+                  config.productNameCase === 'uppercase' ? 'uppercase' : 'none'
+                }; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;${
+                  isPortrait ? ' text-align: center;' : ''
+                }">${escapeHtml(mainName || qrRow1)}</div>`
+              : '') +
+            (hasTopVariant
+              ? `<div style="display: flex; align-items: center; justify-content: ${
+                  color || !isPortrait ? 'space-between' : 'center'
+                }; gap: 1.0mm; width: 100%; min-width: 0;">` +
+                (color
+                  ? `<span style="font-size: ${variantPt}pt; font-weight: ${
+                      config.variantBold ? '700' : '600'
+                    }; font-style: ${varStyle}; color: #000000; line-height: 1.05; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(
+                      color
+                    )}</span>`
+                  : cleanVar && !isPortrait
+                    ? `<span style="font-size: ${Math.max(4.8, variantPt - 1.0)}pt; font-weight: 600; letter-spacing: 0.08em; color: #000000; line-height: 1.05;">SIZE</span>`
+                    : '') +
+                (cleanVar
+                  ? `<span style="display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; min-width: 3.6mm; padding: 0.25mm 1.05mm; border: 0.65pt solid #000000; border-radius: 0.5mm; font-size: ${sizeBadgePt}pt; font-weight: 800; line-height: 1; color: #000000; white-space: nowrap;">${escapeHtml(
+                      cleanVar
+                    )}</span>`
+                  : '') +
+                `</div>`
+              : '') +
+            `</div>`
+          : '';
+
+        const middleRuleHtml =
+          hasTopGroup && hasBottomGroup
+            ? `<div style="width: 100%; height: 0; border-top: 0.45pt solid #000000; flex-shrink: 0;"></div>`
+            : '';
+
+        const bottomGroupHtml = hasBottomGroup
+          ? `<div style="display: flex; flex-direction: column; gap: 0.45mm; min-width: 0; width: 100%;">` +
+            (hasBottomSku
+              ? `<div style="font-family: 'JetBrains Mono', monospace; font-size: ${skuPt}pt; font-weight: ${
+                  config.skuBold ? '700' : '600'
+                }; font-style: ${skuStyle}; color: #000000; letter-spacing: 0.25px; line-height: 1.05; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;${
+                  isPortrait ? ' text-align: center;' : ''
+                }">${escapeHtml(skuDisplay)}</div>`
+              : '') +
+            (hasBottomPriceRow
+              ? `<div style="display: flex; align-items: center; justify-content: ${
+                  hasPrice && customTagStr ? 'space-between' : isPortrait ? 'center' : 'flex-start'
+                }; gap: 1.0mm; width: 100%; min-width: 0;">` +
+                (hasPrice
+                  ? `<span style="font-size: ${pricePt}pt; font-weight: ${priceWeight}; font-style: ${priceStyle}; color: #000000; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(
+                      priceDisplay
+                    )}</span>`
+                  : '') +
+                (customTagStr
+                  ? `<span style="background: #000000; color: #ffffff; padding: 0.3mm 1.0mm; border-radius: 0.45mm; font-size: ${tagPt}pt; font-weight: 800; line-height: 1; letter-spacing: 0.04em; flex-shrink: 0; white-space: nowrap;">${escapeHtml(
+                      customTagStr
+                    )}</span>`
+                  : '') +
+                `</div>`
+              : '') +
+            `</div>`
+          : '';
+
+        if (isPortrait) {
+          stickersHtml +=
+            `<div class="sticker-cell sticker-cell-qr" style="width: ${cellWidthMm}mm !important; height: ${cellHeightMm}mm !important; margin: 0 auto !important; box-sizing: border-box; padding: 2.0mm 1.6mm; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; background: #ffffff; color: #000000; font-family: ${fontFam};">` +
+            `<div style="width: ${qrMm}mm; height: ${qrMm}mm; flex-shrink: 0; display: flex; align-items: center; justify-content: center;">` +
+            (qrDataUrl
+              ? `<img src="${qrDataUrl}" style="width:${qrMm}mm;height:${qrMm}mm;display:block;image-rendering:pixelated;" />`
+              : '') +
+            `</div>` +
+            `<div style="width: ${qrMm}mm; height: 0; border-top: 0.6pt solid #000000; margin: 2.0mm 0; flex-shrink: 0;"></div>` +
+            `<div class="qr-text-wrap" style="width: 100%; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; text-align: center;">` +
+            topGroupHtml +
+            middleRuleHtml +
+            bottomGroupHtml +
+            `</div>` +
+            `</div>`;
+        } else {
+          stickersHtml +=
+            `<div class="sticker-cell sticker-cell-qr" style="width: ${cellWidthMm}mm !important; height: ${cellHeightMm}mm !important; margin: 0 auto !important; box-sizing: border-box; padding: 0 2.0mm; display: flex; flex-direction: row; align-items: center; justify-content: flex-start; overflow: hidden; background: #ffffff; color: #000000; font-family: ${fontFam};">` +
+            `<div style="width: ${qrMm}mm; height: ${qrMm}mm; flex-shrink: 0; display: flex; align-items: center; justify-content: center;">` +
+            (qrDataUrl
+              ? `<img src="${qrDataUrl}" style="width:${qrMm}mm;height:${qrMm}mm;display:block;image-rendering:pixelated;" />`
+              : '') +
+            `</div>` +
+            `<div style="width: 0; height: ${qrMm}mm; border-left: 0.6pt solid #000000; margin: 0 2.0mm; flex-shrink: 0;"></div>` +
+            `<div class="qr-text-wrap" style="flex: 1; min-width: 0; height: ${qrMm}mm; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; text-align: left;">` +
+            topGroupHtml +
+            middleRuleHtml +
+            bottomGroupHtml +
+            `</div>` +
+            `</div>`;
+        }
       } else {
         const barcodeSvgHtml =
           assets.barcodeCache.get(codeValue) ||
@@ -500,11 +646,15 @@ export async function executeDirectInPageThermalPrint(
   const barcodeCache = new Map<string, string>();
 
   if (config.codeType === 'qrcode') {
-    const qrPx = Number(config.qrSize) || 42;
+    const isPortrait = config.printOrientation === 'portrait';
+    const cellWidthMm = isPortrait ? (Number(config.labelHeightMm) || 20) : (Number(config.labelWidthMm) || 50);
+    const cellHeightMm = isPortrait ? (Number(config.labelWidthMm) || 50) : (Number(config.labelHeightMm) || 20);
+    const qrMm = getQrBoxSizeMm(config.qrSize, cellWidthMm, cellHeightMm, isPortrait);
+    const qrRenderPx = Math.max(180, Math.round(qrMm * 16));
     for (const val of uniqueCodes) {
       try {
         const dataUrl = await QRCode.toDataURL(val, {
-          width: qrPx * 3,
+          width: qrRenderPx,
           margin: 0,
           errorCorrectionLevel: 'M',
           color: { dark: '#000000', light: '#ffffff' },

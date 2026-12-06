@@ -69,9 +69,10 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
         try {
           const qrText = entry.sku && entry.sku !== '-' ? entry.sku : `${entry.nama_produk}-${entry.warna}`;
           const qrUrl = await QRCode.toDataURL(qrText, {
-            width: 140,
-            margin: 1,
+            width: 240,
+            margin: 0,
             errorCorrectionLevel: 'M',
+            color: { dark: '#000000', light: '#ffffff' },
           });
           return { ...entry, qrDataUrl: qrUrl };
         } catch {
@@ -116,8 +117,8 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
       .flatMap((entry) => {
         const copies = Math.max(0, entry.copies || 0);
         const qrTag = entry.qrDataUrl
-          ? `<img src="${entry.qrDataUrl}" alt="QR" style="width: 13.5mm; height: 13.5mm; object-fit: contain; image-rendering: pixelated; display: block;" />`
-          : `<div style="font-size: 8px; font-weight: bold; text-align: center;">${entry.sku}</div>`;
+          ? `<img src="${entry.qrDataUrl}" alt="QR" style="width: 14.5mm; height: 14.5mm; object-fit: contain; image-rendering: pixelated; display: block;" />`
+          : `<div style="font-size: 7pt; font-weight: 700; text-align: center;">${escapeHtml(entry.sku)}</div>`;
 
         let rawPrice = String(entry.price || '').replace(/^Rp\s*/i, '').trim();
         let displayPrice = '';
@@ -125,7 +126,8 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
           displayPrice = rawPrice.startsWith('Rp') ? rawPrice : `Rp ${rawPrice}`;
         }
 
-        const variantText = [entry.warna, isRealSize(entry.size) ? entry.size : ''].filter(Boolean).join(' | ') || 'Default';
+        const cleanSize = isRealSize(entry.size) ? String(entry.size).trim() : '';
+        const cleanColor = entry.warna && entry.warna !== '-' ? String(entry.warna).trim() : '';
 
         return Array.from({ length: copies }).map(
           () => `
@@ -134,11 +136,23 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
               <div class="thermal-qr-container">
                 ${qrTag}
               </div>
+              <div class="thermal-qr-divider"></div>
               <div class="thermal-info-container">
-                <div class="thermal-line-title" title="${escapeHtml(entry.nama_produk)}">${escapeHtml(entry.nama_produk)}</div>
-                <div class="thermal-line-variant" title="${escapeHtml(variantText)}">${escapeHtml(variantText)}</div>
-                <div class="thermal-line-sku">${escapeHtml(entry.sku)}</div>
-                ${displayPrice ? `<div class="thermal-line-price">${escapeHtml(displayPrice)}</div>` : ''}
+                <div class="thermal-info-top">
+                  <div class="thermal-line-title" title="${escapeHtml(entry.nama_produk)}">${escapeHtml(entry.nama_produk)}</div>
+                  ${(cleanColor || cleanSize) ? `
+                  <div class="thermal-line-variant-row">
+                    ${cleanColor
+                      ? `<span class="thermal-line-variant" title="${escapeHtml(cleanColor)}">${escapeHtml(cleanColor)}</span>`
+                      : `<span class="thermal-size-label">SIZE</span>`}
+                    ${cleanSize ? `<span class="thermal-size-badge">${escapeHtml(cleanSize)}</span>` : ''}
+                  </div>` : ''}
+                </div>
+                <div class="thermal-info-hairline"></div>
+                <div class="thermal-info-bottom">
+                  <div class="thermal-line-sku">${escapeHtml(entry.sku)}</div>
+                  ${displayPrice ? `<div class="thermal-line-price">${escapeHtml(displayPrice)}</div>` : ''}
+                </div>
               </div>
             </div>
           </div>
@@ -226,7 +240,7 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
               max-height: 20mm !important;
               margin: 0 auto !important;
               box-sizing: border-box !important;
-              padding: 1.0mm 1.5mm !important;
+              padding: 0 2.0mm !important;
               display: flex !important;
               flex-direction: row !important;
               align-items: center !important;
@@ -236,70 +250,125 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
               color: #000000 !important;
             }
             .thermal-qr-container {
-              width: 13.5mm !important;
-              height: 13.5mm !important;
-              margin-right: 1.5mm !important;
-              margin-bottom: 0 !important;
+              width: 14.5mm !important;
+              height: 14.5mm !important;
               flex-shrink: 0 !important;
               display: flex !important;
               align-items: center !important;
               justify-content: center !important;
               background: #ffffff !important;
             }
+            .thermal-qr-divider {
+              width: 0 !important;
+              height: 14.5mm !important;
+              border-left: 0.6pt solid #000000 !important;
+              margin: 0 2.0mm !important;
+              flex-shrink: 0 !important;
+            }
             .thermal-info-container {
               flex: 1 !important;
               min-width: 0 !important;
+              height: 14.5mm !important;
               display: flex !important;
               flex-direction: column !important;
-              justify-content: center !important;
+              justify-content: space-between !important;
               overflow: hidden !important;
-              padding-right: 0.5mm !important;
-              text-align: left;
+              text-align: left !important;
+            }
+            .thermal-info-top {
+              display: flex !important;
+              flex-direction: column !important;
+              gap: 0.55mm !important;
+              min-width: 0 !important;
+              width: 100% !important;
+            }
+            .thermal-info-hairline {
+              width: 100% !important;
+              height: 0 !important;
+              border-top: 0.45pt solid #000000 !important;
+              flex-shrink: 0 !important;
+            }
+            .thermal-info-bottom {
+              display: flex !important;
+              flex-direction: column !important;
+              gap: 0.45mm !important;
+              min-width: 0 !important;
+              width: 100% !important;
             }
             .thermal-line-title {
               font-family: 'Quicksand', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
-              font-size: 9.2pt !important;
-              font-weight: 600 !important;
-              line-height: 1.15 !important;
+              font-size: 7.5pt !important;
+              font-weight: 700 !important;
+              line-height: 1.05 !important;
               white-space: nowrap !important;
               overflow: hidden !important;
               text-overflow: ellipsis !important;
               color: #000000 !important;
-              letter-spacing: -0.05px !important;
+              letter-spacing: -0.01em !important;
+            }
+            .thermal-line-variant-row {
+              display: flex !important;
+              align-items: center !important;
+              justify-content: space-between !important;
+              gap: 1.0mm !important;
+              width: 100% !important;
+              min-width: 0 !important;
             }
             .thermal-line-variant {
               font-family: 'Quicksand', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
-              font-size: 8.4pt !important;
+              font-size: 6.5pt !important;
               font-weight: 600 !important;
-              line-height: 1.15 !important;
+              line-height: 1.05 !important;
               white-space: nowrap !important;
               overflow: hidden !important;
               text-overflow: ellipsis !important;
-              color: #111111 !important;
-              letter-spacing: -0.05px !important;
-              margin-bottom: 0.15mm !important;
+              color: #000000 !important;
+              min-width: 0 !important;
+            }
+            .thermal-size-label {
+              font-size: 5.5pt !important;
+              font-weight: 600 !important;
+              letter-spacing: 0.08em !important;
+              color: #000000 !important;
+              line-height: 1.05 !important;
+            }
+            .thermal-size-badge {
+              display: inline-flex !important;
+              align-items: center !important;
+              justify-content: center !important;
+              flex-shrink: 0 !important;
+              min-width: 3.6mm !important;
+              padding: 0.25mm 1.05mm !important;
+              border: 0.65pt solid #000000 !important;
+              border-radius: 0.5mm !important;
+              font-size: 6.2pt !important;
+              font-weight: 800 !important;
+              line-height: 1 !important;
+              color: #000000 !important;
+              white-space: nowrap !important;
             }
             .thermal-line-sku {
-              font-size: 7.0pt !important;
+              font-size: 6.2pt !important;
               font-weight: 600 !important;
-              font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace, sans-serif !important;
+              font-family: 'JetBrains Mono', monospace !important;
               white-space: nowrap !important;
               overflow: hidden !important;
               text-overflow: ellipsis !important;
-              color: #222222 !important;
-              line-height: 1.1 !important;
-              margin: 0.2mm 0 !important;
-              letter-spacing: 0px !important;
+              color: #000000 !important;
+              line-height: 1.05 !important;
+              letter-spacing: 0.25px !important;
             }
             .thermal-line-price {
               font-family: 'Quicksand', sans-serif !important;
-              font-size: 12.0pt !important;
-              font-weight: 700 !important;
+              font-size: 9.2pt !important;
+              font-weight: 800 !important;
+              font-variant-numeric: tabular-nums !important;
               white-space: nowrap !important;
               overflow: hidden !important;
+              text-overflow: ellipsis !important;
               color: #000000 !important;
-              line-height: 1.05 !important;
-              letter-spacing: -0.1px !important;
+              line-height: 1 !important;
+              letter-spacing: -0.02em !important;
             }
           </style>
         </head>
@@ -469,37 +538,91 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
             </h4>
             {entries[0] && (
               <div
-                className="inline-block p-2 bg-white text-black border border-slate-300 shadow-xs rounded-sm"
+                className="inline-block bg-white text-black border border-slate-300 shadow-xs rounded-xs overflow-hidden"
                 style={{
-                  width: '260px',
-                  height: '104px',
+                  width: '70mm',
+                  height: '28mm',
+                  padding: '0 2.8mm',
                   fontFamily: "'Quicksand', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
                 }}
               >
-                <div className="flex items-center h-full gap-2">
-                  <div className="w-18 h-18 shrink-0 flex items-center justify-center bg-white border border-slate-200 rounded-xs p-0.5">
+                <div className="flex items-center h-full">
+                  <div
+                    className="shrink-0 flex items-center justify-center bg-white"
+                    style={{ width: '20.3mm', height: '20.3mm' }}
+                  >
                     {entries[0].qrDataUrl ? (
-                      <img src={entries[0].qrDataUrl} alt="QR" className="w-full h-full object-contain" />
+                      <img
+                        src={entries[0].qrDataUrl}
+                        alt="QR"
+                        className="w-full h-full object-contain block"
+                        style={{ imageRendering: 'pixelated' }}
+                      />
                     ) : (
                       <QrCode className="w-8 h-8 text-slate-400" />
                     )}
                   </div>
-                  <div className="flex-1 min-w-0 flex flex-col justify-center leading-tight">
-                    <div className="text-[11px] font-semibold text-black truncate tracking-tight">
-                      {entries[0].nama_produk}
+                  <div
+                    className="w-0 shrink-0"
+                    style={{
+                      height: '20.3mm',
+                      borderLeft: '0.84pt solid #000000',
+                      margin: '0 2.8mm',
+                    }}
+                  />
+                  <div
+                    className="flex-1 min-w-0 flex flex-col justify-between overflow-hidden text-left"
+                    style={{ height: '20.3mm' }}
+                  >
+                    <div className="flex flex-col min-w-0" style={{ gap: '0.75mm' }}>
+                      <div
+                        className="font-bold text-black truncate"
+                        style={{ fontSize: '10.5pt', lineHeight: 1.05, letterSpacing: '-0.01em' }}
+                      >
+                        {entries[0].nama_produk}
+                      </div>
+                      <div className="flex items-center justify-between gap-1.5 min-w-0">
+                        <span
+                          className="font-semibold text-black truncate min-w-0"
+                          style={{ fontSize: '9.1pt', lineHeight: 1.05 }}
+                        >
+                          {entries[0].warna && entries[0].warna !== '-' ? entries[0].warna : 'SIZE'}
+                        </span>
+                        {isRealSize(entries[0].size) && (
+                          <span
+                            className="inline-flex items-center justify-center shrink-0 font-extrabold text-black whitespace-nowrap"
+                            style={{
+                              minWidth: '5mm',
+                              padding: '0.35mm 1.45mm',
+                              border: '0.9pt solid #000000',
+                              borderRadius: '0.7mm',
+                              fontSize: '8.7pt',
+                              lineHeight: 1,
+                            }}
+                          >
+                            {entries[0].size}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <div className="text-[10px] font-semibold text-slate-800 truncate mt-0.5">
-                      {[entries[0].warna, entries[0].size && entries[0].size !== 'Default' ? entries[0].size : ''].filter(Boolean).join(' | ') || 'Default'}
-                    </div>
-                    <div className="text-[9px] font-mono font-semibold text-slate-700 truncate mt-0.5">
-                      {entries[0].sku}
-                    </div>
-                    <div className="text-sm font-bold text-black truncate mt-1 tracking-tight">
-                      {entries[0].price
-                        ? entries[0].price.toString().startsWith('Rp')
-                          ? entries[0].price
-                          : `Rp ${entries[0].price}`
-                        : '-'}
+                    <div className="w-full h-0 shrink-0" style={{ borderTop: '0.63pt solid #000000' }} />
+                    <div className="flex flex-col min-w-0" style={{ gap: '0.6mm' }}>
+                      <div
+                        className="font-mono font-semibold text-black truncate"
+                        style={{ fontSize: '8.7pt', lineHeight: 1.05, letterSpacing: '0.25px' }}
+                      >
+                        {entries[0].sku}
+                      </div>
+                      <div
+                        className="font-extrabold text-black truncate tabular-nums"
+                        style={{ fontSize: '12.8pt', lineHeight: 1, letterSpacing: '-0.02em' }}
+                      >
+                        {entries[0].price
+                          ? entries[0].price.toString().startsWith('Rp')
+                            ? entries[0].price
+                            : `Rp ${entries[0].price}`
+                          : '-'}
+                      </div>
                     </div>
                   </div>
                 </div>

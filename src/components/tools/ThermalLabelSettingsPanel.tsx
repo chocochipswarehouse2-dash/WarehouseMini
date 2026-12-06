@@ -10,6 +10,7 @@ import {
 import { formatLabelPriceDisplay } from '../../utils/csvToolsUtils';
 import {
   ThermalBarcodeConfig,
+  getQrBoxSizeMm,
   getThermalFontFamilyCss,
 } from '../../utils/thermalBarcodeEngine';
 
@@ -171,7 +172,16 @@ export const ThermalLabelSettingsPanel: React.FC<ThermalLabelSettingsPanelProps>
                 <QrCode className="w-3.5 h-3.5" />
                 <span>QR Code 2D</span>
               </div>
-              <div className="text-[10px] font-normal opacity-80 mt-0.5">Kotak {config.qrSize || 42}px</div>
+              <div className="text-[10px] font-normal opacity-80 mt-0.5">
+                Kotak{' '}
+                {getQrBoxSizeMm(
+                  config.qrSize,
+                  config.labelWidthMm,
+                  config.labelHeightMm,
+                  config.printOrientation === 'portrait'
+                ).toFixed(1)}{' '}
+                mm ({config.qrSize || 46}px)
+              </div>
             </button>
           </div>
         </div>
@@ -650,36 +660,51 @@ export const ThermalLabelSettingsPanel: React.FC<ThermalLabelSettingsPanelProps>
         {config.codeType === 'qrcode' ? (
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-400">
-              <span>Ukuran Kotak QR (Pixel):</span>
+              <span>Ukuran Kotak QR (Fisik mm / Pixel):</span>
               <span className="font-mono text-indigo-600 dark:text-indigo-400 font-extrabold">
-                {config.qrSize || 42} px
+                {getQrBoxSizeMm(
+                  config.qrSize,
+                  config.labelWidthMm,
+                  config.labelHeightMm,
+                  config.printOrientation === 'portrait'
+                ).toFixed(1)}{' '}
+                mm ({config.qrSize || 46} px)
               </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <input
                 type="range"
-                min="32"
-                max="50"
+                min="34"
+                max="54"
                 step="2"
-                value={config.qrSize || 42}
+                value={config.qrSize || 46}
                 onChange={(e) => update({ qrSize: parseInt(e.target.value, 10) })}
-                className="flex-1 accent-indigo-600"
+                className="flex-1 min-w-[140px] accent-indigo-600"
               />
               <div className="flex gap-1">
-                {[36, 42, 46, 50].map((sz) => (
-                  <button
-                    key={sz}
-                    type="button"
-                    onClick={() => update({ qrSize: sz })}
-                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border cursor-pointer ${
-                      (config.qrSize || 42) === sz
-                        ? 'bg-indigo-600 text-white border-indigo-600'
-                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                    }`}
-                  >
-                    {sz}px
-                  </button>
-                ))}
+                {[38, 42, 46, 50, 54].map((sz) => {
+                  const mmVal = getQrBoxSizeMm(
+                    sz,
+                    config.labelWidthMm,
+                    config.labelHeightMm,
+                    config.printOrientation === 'portrait'
+                  );
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => update({ qrSize: sz })}
+                      title={`${sz}px (${mmVal.toFixed(1)} mm)`}
+                      className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border cursor-pointer ${
+                        (config.qrSize || 46) === sz
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {mmVal.toFixed(1)}mm
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

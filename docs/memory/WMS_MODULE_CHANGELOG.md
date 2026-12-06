@@ -4,6 +4,15 @@
 
 ---
 
+## v2.62.1 — 6 Desember 2026
+**Modul**: Cetak Label Barcode & QR Thermal 50×20mm (`src/utils/thermalBarcodeEngine.ts`, `src/components/tools/SingleThermalLabel.tsx`, `src/components/tools/ThermalLabelSettingsPanel.tsx`, `src/components/katalog/KatalogBarcodeModal.tsx`, `.agents/skills/wms-barcode-label-printing/SKILL.md`)
+- **Perombakan Total Standar Cetak QR Code 2D (Boutique Editorial Grid, 1D Barcode Tetap Utuh)**:
+  - Menambahkan helper terpadu `getQrBoxSizeMm` (pemetaan ukuran fisik `12.6–15.6mm`, default `46px` = `14.5mm`, render `qrMm * 16` px tajam tanpa blur) dan `getAutoQrTextMetrics` untuk auto-scaling tipografi per baris agar tidak pernah terpotong.
+  - Menata alignment presisi 1:1 WYSIWYG antara pratinjau (`SingleThermalLabel.tsx`, `KatalogBarcodeModal.tsx`) dan output cetak (`thermalBarcodeEngine.ts`, `KatalogBarcodeModal.tsx`): padding horizontal simetris `2.0mm`, QR kiri sejajar vertikal sempurna dengan garis pemisah `0.6pt solid #000000` (`margin: 0 2.0mm`) dan blok teks kanan setinggi tepat `qrMm`, pembagian grup atas (**Nama Model** + **Warna** + **Badge Size berbingkai rata kanan**) dan grup bawah (**SKU Mono** + **Harga `tabular-nums`** + **Tag Kustom hitam-putih**) dipisah garis tipis `0.45pt`, serta kontras tinta `#000000` murni untuk cetak thermal tajam.
+  - Memperbarui `ThermalLabelSettingsPanel.tsx` untuk menampilkan ukuran kotak QR fisik dalam `mm` (`13.1mm–15.6mm`) berdampingan dengan `px`.
+
+---
+
 ## v2.62.0 — 5 Desember 2026
 **Modul**: Fulfilment Online Multi-Admin (Shopee, TikTok/Tokopedia, Website, WooCommerce) & Scan Packing/Serah Terima Universal (`src/services/onlineFulfilmentService.ts`, `src/hooks/useOnlineOrdersSmartSync.ts`, `src/components/PesananSaya/OnlineFulfilment/OnlineProcessBatchModal.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineDeleteOrderConfirmModal.tsx`, `src/components/PesananSaya/ShopeeTab.tsx`, `src/components/PesananSaya/TikTokTab.tsx`, `src/components/PesananSaya/OnlineFulfilment/OnlineMarketplaceTab.tsx`, `src/services/universalFulfilmentScanService.ts`, `src/components/packing/UniversalPackingWorkspace.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **1. Pre-Import Server Sync Anti-Timpa (`syncLatestOrdersBeforeImport`)**:
