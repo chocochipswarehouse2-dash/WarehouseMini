@@ -388,6 +388,13 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
         </span>
       );
     }
+    if (prog.status === 'waiting_blok_f') {
+      return (
+        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-300 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-700 inline-block">
+          Menunggu Blok F ({prog.pickedQty}/{prog.requiredQty})
+        </span>
+      );
+    }
     if (prog.status === 'picking') {
       return (
         <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700 inline-block">
@@ -1230,6 +1237,11 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                               Dipick ({pickProg.pickedQty}/{pickProg.requiredQty})
                             </span>
                           )}
+                          {pickProg?.status === 'waiting_blok_f' && (
+                            <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-300 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-700">
+                              Menunggu Blok F
+                            </span>
+                          )}
                           {pickProg?.status === 'short' && (
                             <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-rose-600 text-white">
                               Kurang {pickProg.shortQty}
@@ -1405,15 +1417,15 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                           : `Rak ${lokasiLabel}${typeof whQty === 'number' ? ` (Stok ${whQty})` : ''}`
                                       }
                                       className={`inline-flex max-w-full min-w-0 items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
-                                        whQty === 0
-                                          ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                                        whQty === 0 || !lokasiLabel || lokasiLabel === '-' || lokasiLabel.toLowerCase().includes('belum ada rak')
+                                          ? 'bg-rose-50 text-rose-600 border-rose-300 dark:bg-rose-950/60 dark:text-rose-400 dark:border-rose-800'
                                           : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
                                       }`}
                                     >
                                       <MapPin className="w-2.5 h-2.5 shrink-0" />
                                       <span className="truncate min-w-0">
                                         {!lokasiLabel || lokasiLabel === '-' || lokasiLabel.toLowerCase().includes('belum ada rak')
-                                          ? 'Belum Ada Rak'
+                                          ? 'Kosong'
                                           : `Rak ${lokasiLabel}`}
                                         {typeof whQty === 'number' ? ` [${whQty}]` : ''}
                                       </span>
@@ -1422,8 +1434,8 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                   {(pickProg?.status === 'short' || whQty === 0) &&
                                     avail?.storeStocks &&
                                     avail.storeStocks.length > 0 && (
-                                      <div className="text-[9.5px] font-semibold text-amber-700 dark:text-amber-300 mt-0.5 break-words leading-tight">
-                                        Stok Toko: {avail.storeStocks.map((s) => `${s.store}[${s.qty}]`).join(' · ')}
+                                      <div className="text-[9.5px] font-bold text-rose-600 dark:text-rose-400 mt-0.5 break-words leading-tight">
+                                        Store: {avail.storeStocks.map((s) => `${s.store}[${s.qty}]`).join(' · ')}
                                       </div>
                                     )}
                                 </>

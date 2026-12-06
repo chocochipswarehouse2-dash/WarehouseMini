@@ -1,9 +1,9 @@
 {
-  "version": "v2.62.1",
-  "versionCode": 821,
+  "version": "v2.63.1",
+  "versionCode": 831,
   "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v821-1433",
-  "releaseTitle": "WMS v2.62.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261206-v831-0752",
+  "releaseTitle": "WMS v2.63.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menutup kebocoran CSS cetak 105×148mm / 100×150mm dari tab Cetak Label & tab Pesanan keep-alive yang membuat Lembar Ceklis Admin A4 menyusut dan terpotong",
     "Menambahkan koordinasi isolasi sesi cetak lintas tab (printSessionGuard) dan aturan eksplisit A4 Portrait pada Website, WooCommerce, Shopee, dan TikTok",

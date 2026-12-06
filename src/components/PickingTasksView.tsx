@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useDeferredValue, useMemo, useCallb
 import confetti from 'canvas-confetti';
 import QRCode from 'qrcode';
 import { NumberInput } from './common/NumberInput';
+import { isBlokFSjCode, isKosongOrEmptyLocation } from '../services/pickingZoneAndAuditService';
 import {
   Package,
   Search,
@@ -262,7 +263,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
   const deferredSearch = useDeferredValue(search);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'SELESAI'>('ACTIVE');
   const [categoryFilter, setCategoryFilter] = useState<
-    'ALL' | 'PENGIRIMAN_STORE' | 'ORDER' | 'SPS' | 'MANUAL_ALTER' | 'RETUR' | 'KERANJANG_ORDER'
+    'ALL' | 'BLOK_F' | 'PENGIRIMAN_STORE' | 'ORDER' | 'SPS' | 'MANUAL_ALTER' | 'RETUR' | 'KERANJANG_ORDER'
   >('ALL');
 
   // Realtime Stock cache per SKU across all warehouse locations
@@ -350,6 +351,9 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
   const resolveProductName = useCallback(
     (sku: string, rawName?: string) => {
       const cleanSku = (sku || '').trim().toUpperCase();
+      const lookup = lookupProductBySku(cleanSku, catalogMap, rawName);
+      if (lookup.found && lookup.nama_produk) return lookup.nama_produk;
+
       const cleanRaw = (rawName || '').trim();
       const isSku =
         !cleanRaw ||
@@ -363,7 +367,22 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
 
       return cleanRaw || cleanSku;
     },
-    [fastFindCatalogProduct]
+    [catalogMap, fastFindCatalogProduct]
+  );
+
+  const resolveProductSize = useCallback(
+    (sku: string, rawSize?: string) => {
+      const cleanSku = (sku || '').trim().toUpperCase();
+      if (!cleanSku) return (rawSize || '').trim() || '-';
+      const lookup = lookupProductBySku(cleanSku, catalogMap, undefined, rawSize);
+      if (lookup.found && lookup.size && lookup.size !== '-') return lookup.size;
+      const cat = fastFindCatalogProduct(cleanSku);
+      const catSize = String(cat?.s || (cat as any)?.size || (cat as any)?.variant || '').trim();
+      if (catSize && catSize !== '-') return catSize;
+      const fallback = String(rawSize || '').trim();
+      return fallback && fallback !== '-' ? fallback : '-';
+    },
+    [catalogMap, fastFindCatalogProduct]
   );
 
   // Scanner & Input Modes: 'fisik' | 'manual' | 'kamera'
@@ -1968,9 +1987,14 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
     []
   );
 
+  const isBlokFGroup = React.useCallback((g: PickingSuratJalanGroup): boolean => {
+    return isBlokFSjCode(g.no_sj) || String(g.tujuan || '').toUpperCase().includes('[BLOK F]');
+  }, []);
+
   const categoryCounts = React.useMemo(() => {
     const counts = {
       ALL: 0,
+      BLOK_F: 0,
       PENGIRIMAN_STORE: 0,
       ORDER: 0,
       SPS: 0,
@@ -1982,10 +2006,11 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
       if (statusFilter === 'ACTIVE' && g.status === 'SELESAI') continue;
       if (statusFilter === 'SELESAI' && g.status !== 'SELESAI') continue;
       counts.ALL += 1;
+      if (isBlokFGroup(g)) counts.BLOK_F += 1;
       counts[getPickingCategory(g)] += 1;
     }
     return counts;
-  }, [sjGroups, statusFilter, getPickingCategory]);
+  }, [sjGroups, statusFilter, getPickingCategory, isBlokFGroup]);
 
   // Filtered SJ list for display
   const filteredSJs = React.useMemo(() => {
@@ -2004,13 +2029,15 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
       if (statusFilter === 'ACTIVE' && g.status === 'SELESAI') return false;
       if (statusFilter === 'SELESAI' && g.status !== 'SELESAI') return false;
 
-      if (categoryFilter !== 'ALL' && getPickingCategory(g) !== categoryFilter) {
+      if (categoryFilter === 'BLOK_F') {
+        if (!isBlokFGroup(g)) return false;
+      } else if (categoryFilter !== 'ALL' && getPickingCategory(g) !== categoryFilter) {
         return false;
       }
 
       return true;
     });
-  }, [sjGroups, deferredSearch, statusFilter, categoryFilter, getPickingCategory]);
+  }, [sjGroups, deferredSearch, statusFilter, categoryFilter, getPickingCategory, isBlokFGroup]);
 
   // Action: Petugas GET 1 SJ (Mulai Picking)
 
@@ -2352,13 +2379,18 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
               locText = locs.map((l) => (l.qty && l.qty > 0 ? `${l.lokasi} (${l.qty} pcs)` : l.lokasi)).join(', ');
             }
           }
+          const itemSize = resolveProductSize(it.sku, it.size);
+          const isEmptyPrintLoc = !locText || locText === '-' || locText.toUpperCase().includes('KOSONG');
+          const locCellStyle = isEmptyPrintLoc
+            ? 'padding: 6px; border: 1px solid #cbd5e1; font-family: monospace; font-weight: 700; color: #dc2626; -webkit-print-color-adjust: exact; print-color-adjust: exact;'
+            : 'padding: 6px; border: 1px solid #cbd5e1; font-family: monospace; font-weight: 700;';
           return `
       <tr>
         <td style="text-align:center; padding: 6px; border: 1px solid #cbd5e1;">${idx + 1}</td>
-        <td style="padding: 6px; border: 1px solid #cbd5e1; font-family: monospace; font-weight: 700;">${locText}</td>
+        <td style="${locCellStyle}">${isEmptyPrintLoc && locText === '-' ? 'KOSONG' : locText}</td>
         <td style="padding: 6px; border: 1px solid #cbd5e1; font-family: monospace; font-weight: 700;">${it.sku}</td>
         <td style="padding: 6px; border: 1px solid #cbd5e1; font-weight: bold;">${resolveProductName(it.sku, it.nama_produk)}</td>
-        <td style="text-align:center; padding: 6px; border: 1px solid #cbd5e1;">${it.size || '-'}</td>
+        <td style="text-align:center; padding: 6px; border: 1px solid #cbd5e1; font-weight: 700;">${itemSize}</td>
         <td style="text-align:center; padding: 6px; border: 1px solid #cbd5e1; font-weight: 900;">${it.qty_req}</td>
         <td style="text-align:center; padding: 6px; border: 1px solid #cbd5e1;"><div style="width:14px;height:14px;border:1.5px solid #0f172a;margin:0 auto;"></div></td>
       </tr>
@@ -5428,6 +5460,11 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                   <h1 className="text-xl font-black font-mono text-slate-800 dark:text-white uppercase tracking-tight">
                     {activeSJ.no_sj}
                   </h1>
+                  {isBlokFGroup(activeSJ) && (
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase bg-indigo-600 text-white shadow-2xs">
+                      ZONA BLOK F
+                    </span>
+                  )}
                   <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-primary-500/10 text-primary-500 border border-primary-500/20">
                     {activeSJ.status}
                   </span>
@@ -5799,8 +5836,15 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                                           className="w-full text-left p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-xs flex justify-between items-center transition-colors cursor-pointer"
                                         >
                                           <div>
-                                            <div className="font-mono font-bold text-slate-800 dark:text-white">{m.sku}</div>
-                                            <div className="text-[11px] text-slate-500">{m.nama_produk}</div>
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                              <span className="font-mono font-bold text-slate-800 dark:text-white">{m.sku}</span>
+                                              {resolveProductSize(m.sku, m.size) !== '-' && (
+                                                <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-700 dark:text-slate-300">
+                                                  Size {resolveProductSize(m.sku, m.size)}
+                                                </span>
+                                              )}
+                                            </div>
+                                            <div className="text-[11px] text-slate-500">{resolveProductName(m.sku, m.nama_produk)}</div>
                                           </div>
                                           <div className="text-right">
                                             <span className="text-[10px] font-bold text-slate-400 block">
@@ -5826,7 +5870,14 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                                           className="w-full text-left p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-xs flex justify-between items-center transition-colors cursor-pointer"
                                         >
                                           <div>
-                                            <div className="font-mono font-bold text-slate-800 dark:text-white">{m.k}</div>
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                              <span className="font-mono font-bold text-slate-800 dark:text-white">{m.k}</span>
+                                              {m.s && m.s !== '-' && (
+                                                <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-700 dark:text-slate-300">
+                                                  Size {m.s}
+                                                </span>
+                                              )}
+                                            </div>
                                             <div className="text-[11px] text-slate-500">{m.p}</div>
                                           </div>
                                           <span className="text-[10px] font-bold text-slate-400">Rak: {m.lokasi || '-'}</span>
@@ -5930,9 +5981,16 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                         📍 Rak: {unexp.lokasi_picked || unexp.lokasi || '-'}
                       </span>
                     </div>
-                    <span className="text-xs font-mono font-bold text-slate-800 dark:text-white">{unexp.sku}</span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs font-mono font-bold text-slate-800 dark:text-white">{unexp.sku}</span>
+                      {resolveProductSize(unexp.sku, unexp.size) !== '-' && (
+                        <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold text-slate-700 dark:text-slate-300">
+                          Size {resolveProductSize(unexp.sku, unexp.size)}
+                        </span>
+                      )}
+                    </div>
                     <div className="text-xs font-bold text-slate-700 dark:text-slate-300 mt-0.5">
-                      {unexp.nama_produk}
+                      {resolveProductName(unexp.sku, unexp.nama_produk)}
                     </div>
                   </div>
 
@@ -7034,11 +7092,18 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
 
               <div className="p-4 space-y-3">
                 <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 space-y-1.5">
-                  <div className="text-xs font-mono font-black text-rose-700 dark:text-rose-300">
-                    SKU: {overPickAlertModal.sku}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-mono font-black text-rose-700 dark:text-rose-300">
+                      SKU: {overPickAlertModal.sku}
+                    </span>
+                    {resolveProductSize(overPickAlertModal.sku) !== '-' && (
+                      <span className="px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900/70 border border-rose-200 dark:border-rose-800 text-[10.5px] font-bold text-slate-800 dark:text-slate-200">
+                        Size {resolveProductSize(overPickAlertModal.sku)}
+                      </span>
+                    )}
                   </div>
                   <div className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
-                    {overPickAlertModal.nama_produk}
+                    {resolveProductName(overPickAlertModal.sku, overPickAlertModal.nama_produk)}
                   </div>
                   <div className="text-xs text-slate-600 dark:text-slate-300 pt-1">
                     {overPickAlertModal.previousPicker &&
@@ -7219,11 +7284,18 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                         it.qty_picked > 0 || isItemKosong
                           ? resolvePickingItemActualPicker(it, '')
                           : '';
+                      const resolvedSize = resolveProductSize(it.sku, it.size);
+                      const isEmptyLoc = isKosongOrEmptyLocation(locDisplay);
                       return (
                         <div key={idx} className="p-3 flex justify-between items-center gap-2 text-xs">
                           <div className="min-w-0">
                             <div className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 flex-wrap">
                               <span>{resolveProductName(it.sku, it.nama_produk)}</span>
+                              {resolvedSize !== '-' && (
+                                <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200">
+                                  Size {resolvedSize}
+                                </span>
+                              )}
                               {isItemKosong && (
                                 <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 text-[10px] font-black">
                                   🚫 KOSONG DI RAK
@@ -7232,8 +7304,12 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                             </div>
                             <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                               <span>{it.sku}</span>
-                              {it.size ? <span>• Size: {it.size}</span> : null}
-                              <span>• 📍 {locDisplay}</span>
+                              {resolvedSize !== '-' && <span className="font-sans font-bold text-slate-700 dark:text-slate-300">• Size: {resolvedSize}</span>}
+                              {isEmptyLoc ? (
+                                <span className="font-sans font-bold text-rose-600 dark:text-rose-400">• 📍 Kosong</span>
+                              ) : (
+                                <span>• 📍 {locDisplay}</span>
+                              )}
                               {actualPicker && (
                                 <span className="font-sans font-bold text-indigo-600 dark:text-indigo-400">
                                   • 👷 {parsePickerNamesList(actualPicker).map((p) => formatOperatorWithPersonName(p)).join(', ')}
@@ -7281,20 +7357,30 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                     })}
 
                     {/* Unexpected Items */}
-                    {unexpectedItems.map((it, idx) => (
-                      <div key={'unexp-' + idx} className="p-3 bg-primary-50/50 dark:bg-primary-950/20 flex justify-between items-center text-xs">
-                        <div>
-                          <div className="font-bold text-primary-700 dark:text-primary-300 flex items-center gap-1">
-                            <span className="text-[9px] bg-primary-200 dark:bg-primary-900 px-1.5 py-0.5 rounded font-extrabold">SALAH</span>
-                            {it.nama_produk}
+                    {unexpectedItems.map((it, idx) => {
+                      const unexpSize = resolveProductSize(it.sku, it.size);
+                      return (
+                        <div key={'unexp-' + idx} className="p-3 bg-primary-50/50 dark:bg-primary-950/20 flex justify-between items-center text-xs">
+                          <div>
+                            <div className="font-bold text-primary-700 dark:text-primary-300 flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[9px] bg-primary-200 dark:bg-primary-900 px-1.5 py-0.5 rounded font-extrabold">SALAH</span>
+                              <span>{resolveProductName(it.sku, it.nama_produk)}</span>
+                              {unexpSize !== '-' && (
+                                <span className="px-1.5 py-0.2 rounded bg-white/80 dark:bg-slate-800 border border-primary-200 dark:border-primary-800 text-[10px] font-bold text-slate-700 dark:text-slate-200">
+                                  Size {unexpSize}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-mono text-primary-400">
+                              {it.sku}{unexpSize !== '-' ? ` • Size: ${unexpSize}` : ''}
+                            </div>
                           </div>
-                          <div className="text-[11px] font-mono text-primary-400">{it.sku}</div>
+                          <div className="text-right font-mono font-bold text-primary-600 dark:text-primary-400">
+                            +{it.qty_picked} Pcs
+                          </div>
                         </div>
-                        <div className="text-right font-mono font-bold text-primary-600 dark:text-primary-400">
-                          +{it.qty_picked} Pcs
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -7503,6 +7589,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
           {(
             [
               { id: 'ALL', label: 'Semua' },
+              { id: 'BLOK_F', label: 'Blok F' },
               { id: 'PENGIRIMAN_STORE', label: 'Pengiriman Store' },
               { id: 'ORDER', label: 'Order' },
               { id: 'SPS', label: 'SPS' },
@@ -7792,6 +7879,11 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                       <span className="text-sm sm:text-base font-black font-mono text-slate-800 dark:text-white uppercase tracking-tight">
                         {group.no_sj}
                       </span>
+                      {isBlokFGroup(group) && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-indigo-600 text-white">
+                          BLOK F
+                        </span>
+                      )}
                       <span
                         className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
                           isDone
@@ -8043,14 +8135,19 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
 
                   {/* Preview First 3 items */}
                   <div className="flex flex-wrap gap-1.5 pt-1">
-                    {group.items.slice(0, 3).map((it, i) => (
-                      <span
-                        key={i}
-                        className="text-[11px] font-bold bg-slate-50 dark:bg-[#0f172a] text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-800"
-                      >
-                        {it.nama_produk} <b className="font-mono text-indigo-600 dark:text-indigo-400">({it.qty_picked}/{it.qty_req})</b>
-                      </span>
-                    ))}
+                    {group.items.slice(0, 3).map((it, i) => {
+                      const prevSize = resolveProductSize(it.sku, it.size);
+                      return (
+                        <span
+                          key={i}
+                          className="text-[11px] font-bold bg-slate-50 dark:bg-[#0f172a] text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-800"
+                        >
+                          {resolveProductName(it.sku, it.nama_produk)}
+                          {prevSize !== '-' ? ` (${prevSize})` : ''}{' '}
+                          <b className="font-mono text-indigo-600 dark:text-indigo-400">({it.qty_picked}/{it.qty_req})</b>
+                        </span>
+                      );
+                    })}
                     {group.items.length > 3 && (
                       <span className="text-[11px] font-bold text-slate-400 px-1 py-0.5">
                         +{group.items.length - 3} item lainnya
@@ -8146,6 +8243,8 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                   {viewCompletedSJ.items.map((it, idx) => {
                     const selisih = it.qty_picked - it.qty_req;
                     const isItemKosong = Boolean(it.is_kosong || it.status === 'KOSONG');
+                    const resolvedSize = resolveProductSize(it.sku, it.size);
+                    const isEmptyLoc = isKosongOrEmptyLocation(it.lokasi);
                     const itemPickerList =
                       it.qty_picked > 0 || isItemKosong
                         ? parsePickerNamesList(it.picker_name)
@@ -8155,15 +8254,31 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                         <div className="min-w-0">
                           <div className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 flex-wrap">
                             <span>{resolveProductName(it.sku, it.nama_produk)}</span>
+                            {resolvedSize !== '-' && (
+                              <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200">
+                                Size {resolvedSize}
+                              </span>
+                            )}
                             {isItemKosong && (
                               <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 text-[10px] font-black">
                                 🚫 KOSONG DI RAK
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
                             <span>{it.sku}</span>
-                            <span>• 📍 {it.lokasi || '-'}</span>
+                            {resolvedSize !== '-' && (
+                              <span className="font-sans font-bold text-slate-700 dark:text-slate-300">
+                                • Size: {resolvedSize}
+                              </span>
+                            )}
+                            {isEmptyLoc ? (
+                              <span className="font-sans font-bold text-rose-600 dark:text-rose-400">
+                                • 📍 Kosong
+                              </span>
+                            ) : (
+                              <span>• 📍 {it.lokasi}</span>
+                            )}
                             {itemPickerList.length > 0 && (
                               <span className="font-sans font-bold text-indigo-600 dark:text-indigo-400">
                                 • 👷 {itemPickerList.map((p) => formatOperatorWithPersonName(p)).join(', ')}
@@ -8171,7 +8286,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                             )}
                           </div>
                         </div>
-                        <div className="text-right">
+                        <div className="text-right shrink-0">
                           <div className="font-mono font-black text-sm">
                             {it.qty_picked} / {it.qty_req} Pcs
                           </div>
@@ -8190,17 +8305,29 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                       </div>
                     );
                   })}
-                  {viewCompletedSJ.unexpected_items.map((it, idx) => (
-                    <div key={'unexp-' + idx} className="p-3 bg-primary-50/50 dark:bg-primary-950/20 flex justify-between items-center text-xs">
-                      <div>
-                        <div className="font-bold text-primary-700 dark:text-primary-300">[SALAH AMBIL] {it.nama_produk}</div>
-                        <div className="text-[11px] font-mono text-primary-400">{it.sku}</div>
+                  {viewCompletedSJ.unexpected_items.map((it, idx) => {
+                    const unexpSize = resolveProductSize(it.sku, it.size);
+                    return (
+                      <div key={'unexp-' + idx} className="p-3 bg-primary-50/50 dark:bg-primary-950/20 flex justify-between items-center text-xs">
+                        <div>
+                          <div className="font-bold text-primary-700 dark:text-primary-300 flex items-center gap-1.5 flex-wrap">
+                            <span>[SALAH AMBIL] {resolveProductName(it.sku, it.nama_produk)}</span>
+                            {unexpSize !== '-' && (
+                              <span className="px-1.5 py-0.2 rounded bg-white/80 dark:bg-slate-800 border border-primary-200 dark:border-primary-800 text-[10px] font-bold text-slate-700 dark:text-slate-200">
+                                Size {unexpSize}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] font-mono text-primary-400">
+                            {it.sku}{unexpSize !== '-' ? ` • Size: ${unexpSize}` : ''}
+                          </div>
+                        </div>
+                        <div className="text-right font-mono font-bold text-primary-600">
+                          +{it.qty_picked} Pcs
+                        </div>
                       </div>
-                      <div className="text-right font-mono font-bold text-primary-600">
-                        +{it.qty_picked} Pcs
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -8495,9 +8622,16 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                   {editingItemData.type === 'UNEXPECTED' ? 'Koreksi Barang Salah Ambil' : 'Edit Item Picking'}
                 </span>
                 <h2 className="text-base font-black text-slate-800 dark:text-white mt-1">
-                  {editingItemData.nama_produk}
+                  {resolveProductName(editingItemData.sku, editingItemData.nama_produk)}
                 </h2>
-                <div className="text-xs font-mono font-bold text-primary-500">{editingItemData.sku}</div>
+                <div className="text-xs font-mono font-bold text-primary-500 flex items-center gap-1.5 flex-wrap">
+                  <span>{editingItemData.sku}</span>
+                  {resolveProductSize(editingItemData.sku) !== '-' && (
+                    <span className="font-sans px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-[10.5px] font-bold text-slate-700 dark:text-slate-200">
+                      Size {resolveProductSize(editingItemData.sku)}
+                    </span>
+                  )}
+                </div>
               </div>
               <button
                 onClick={() => {
@@ -8533,11 +8667,15 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                     className="w-full p-2.5 bg-white dark:bg-[#131d31] border border-blue-300 dark:border-blue-700 rounded-xl text-xs font-bold text-slate-800 dark:text-white outline-none"
                   >
                     <option value="">-- Tetap sebagai Salah Ambil (atau pilih SKU tujuan) --</option>
-                    {activeItems.map((it, idx) => (
-                      <option key={idx} value={it.sku}>
-                        {it.sku} - {it.nama_produk} (Target: {it.qty_req}, Sudah Pick: {it.qty_picked})
-                      </option>
-                    ))}
+                    {activeItems.map((it, idx) => {
+                      const optSize = resolveProductSize(it.sku, it.size);
+                      return (
+                        <option key={idx} value={it.sku}>
+                          {it.sku} - {resolveProductName(it.sku, it.nama_produk)}
+                          {optSize !== '-' ? ` [Size ${optSize}]` : ''} (Target: {it.qty_req}, Sudah Pick: {it.qty_picked})
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
               )}

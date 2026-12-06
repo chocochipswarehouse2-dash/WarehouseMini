@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { NumberInput } from '../common/NumberInput';
 import {
-  Package, PackageCheck, Search, Plus, Trash2, Send, RefreshCw, Printer, AlertTriangle, Check, CheckCircle2, FileText, ChevronDown, QrCode, ShoppingBag, X, MapPin, Truck, History, Calendar, User, ArrowLeft, Copy, Clock, MessageCircle, MessageSquare, ExternalLink, Store, FileCheck, Layers, AlertOctagon, RotateCcw, Ban, SendHorizonal, Scissors, Sparkles, Camera, Image as ImageIcon, Upload, Eye, Loader2, Mail, Filter, Cog, Play, CheckSquare, Building2, LayoutGrid, Table, GitFork, ShieldAlert, HelpCircle, ArrowUpDown, MoreHorizontal
+  Package, PackageCheck, Search, Plus, Trash2, Send, RefreshCw, Printer, AlertTriangle, AlertCircle, Check, CheckCircle2, FileText, ChevronDown, QrCode, ShoppingBag, X, MapPin, Truck, History, Calendar, User, ArrowLeft, Copy, Clock, MessageCircle, MessageSquare, ExternalLink, Store, FileCheck, Layers, AlertOctagon, RotateCcw, Ban, SendHorizonal, Scissors, Sparkles, Camera, Image as ImageIcon, Upload, Eye, Loader2, Mail, Filter, Cog, Play, CheckSquare, Building2, LayoutGrid, Table, GitFork, ShieldAlert, HelpCircle, ArrowUpDown, MoreHorizontal
 } from 'lucide-react';
 import { AlterationCameraModal } from './AlterationCameraModal';
 import { PhotoLightboxModal } from './PhotoLightboxModal';
@@ -77,6 +77,8 @@ import {
 import { clearDeltaSyncCache } from '../../services/gasSync';
 import { sendFonnteMessage, getFonnteConfig } from '../../services/whatsapp';
 import { supabaseFetch, fetchStockForSkus, isWarehouseLocation, getPickingPriority, StockRealtimeItem, searchActiveProductsLive, syncSmartLowEgressCache } from '../../services/supabase';
+import { OnlinePickingObstaclesModal } from './OnlineFulfilment/OnlinePickingObstaclesModal';
+import { isKosongOrEmptyLocation } from '../../services/pickingZoneAndAuditService';
 import QRCode from 'qrcode';
 import {
   generateCustomerTransactionNumber,
@@ -393,7 +395,11 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
     itemStatusMap: new Map(),
     orderStatusMap: new Map(),
     batchMetaMap: new Map(),
+    shortPickAlerts: [],
+    overPickAlerts: [],
+    wrongSkuAlerts: [],
   });
+  const [showObstaclesModal, setShowObstaclesModal] = useState(false);
   const [processBatchOrders, setProcessBatchOrders] = useState<ManualShipmentOrder[] | null>(null);
   const [reprintModalMode, setReprintModalMode] = useState<ManualReprintDocType | null>(null);
   const [filterStartDate, setFilterStartDate] = useState<string>('');
@@ -6150,6 +6156,30 @@ _WMS Warehouse System_`;
         />
 
         <div className="flex-1 min-w-0 bg-slate-50/50 dark:bg-slate-900/50">
+          {((pickingProgress.shortPickAlerts?.length || 0) > 0 ||
+            (pickingProgress.overPickAlerts?.length || 0) > 0 ||
+            (pickingProgress.wrongSkuAlerts?.length || 0) > 0) && (
+            <div className="mx-3 mt-2 mb-1 p-3 rounded-xl border border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 font-bold">
+                <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                <span>
+                  Hambatan Picking Manual Shipment:{' '}
+                  {(pickingProgress.shortPickAlerts?.length || 0) > 0 && `${pickingProgress.shortPickAlerts!.length} kurang`}
+                  {(pickingProgress.overPickAlerts?.length || 0) > 0 &&
+                    `${(pickingProgress.shortPickAlerts?.length || 0) > 0 ? ' · ' : ''}${pickingProgress.overPickAlerts!.length} lebih ambil`}
+                  {(pickingProgress.wrongSkuAlerts?.length || 0) > 0 &&
+                    `${(pickingProgress.shortPickAlerts?.length || 0) > 0 || (pickingProgress.overPickAlerts?.length || 0) > 0 ? ' · ' : ''}${pickingProgress.wrongSkuAlerts!.length} salah ambil SKU`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowObstaclesModal(true)}
+                className="py-1.5 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold shrink-0 self-start sm:self-auto"
+              >
+                Kroscek Stok &amp; Tindak Lanjut
+              </button>
+            </div>
+          )}
           <RekapOrderViews
             viewMode={viewMode}
             filteredOrders={filteredOrders}
@@ -7544,10 +7574,21 @@ _WMS Warehouse System_`;
                                                 {avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')}
                                               </div>
                                             ) : (
-                                              <div>{item.lokasi || '-'}</div>
+                                              <div
+                                                style={
+                                                  isKosongOrEmptyLocation(item.lokasi)
+                                                    ? { color: '#dc2626', fontWeight: 700, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }
+                                                    : undefined
+                                                }
+                                              >
+                                                {isKosongOrEmptyLocation(item.lokasi) ? 'KOSONG' : item.lokasi}
+                                              </div>
                                             )}
                                             {storeFallback && (
-                                              <div className="text-[7.5px] font-bold text-gray-700 mt-0.5 leading-tight">
+                                              <div
+                                                className="text-[7.5px] font-bold mt-0.5 leading-tight"
+                                                style={{ color: '#dc2626', fontWeight: 700, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+                                              >
                                                 {storeFallback}
                                               </div>
                                             )}
@@ -7678,9 +7719,20 @@ _WMS Warehouse System_`;
                               {idx + 1}
                             </td>
                             <td className="border border-black p-1.5 font-mono font-black text-[10px] bg-gray-50">
-                              <div>{lokasiString}</div>
+                              <div
+                                style={
+                                  isKosongOrEmptyLocation(lokasiString)
+                                    ? { color: '#dc2626', fontWeight: 700, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }
+                                    : undefined
+                                }
+                              >
+                                {isKosongOrEmptyLocation(lokasiString) ? 'KOSONG' : lokasiString}
+                              </div>
                               {storeFallback && (
-                                <div className="text-[8px] font-bold text-gray-700 mt-0.5 leading-tight">
+                                <div
+                                  className="text-[8px] font-bold mt-0.5 leading-tight"
+                                  style={{ color: '#dc2626', fontWeight: 700, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+                                >
                                   {storeFallback}
                                 </div>
                               )}
@@ -7905,11 +7957,28 @@ _WMS Warehouse System_`;
                                     avail && avail.warehouseTotalQty < reqQty && avail.storeStocks.length > 0
                                       ? `Store: ${avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')}`
                                       : '';
+                                  const locDisplay =
+                                    item.lokasi ||
+                                    (avail && avail.locations.length > 0
+                                      ? avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')
+                                      : '-');
+                                  const isLocKosong = isKosongOrEmptyLocation(locDisplay);
                                   return (
                                     <>
-                                      <div>{item.lokasi || (avail && avail.locations.length > 0 ? avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ') : '-')}</div>
+                                      <div
+                                        style={
+                                          isLocKosong
+                                            ? { color: '#dc2626', fontWeight: 700, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }
+                                            : undefined
+                                        }
+                                      >
+                                        {isLocKosong ? 'KOSONG' : locDisplay}
+                                      </div>
                                       {storeFallback && (
-                                        <div className="text-[7.5px] font-bold text-gray-700 mt-0.5 leading-tight">
+                                        <div
+                                          className="text-[7.5px] font-bold mt-0.5 leading-tight"
+                                          style={{ color: '#dc2626', fontWeight: 700, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+                                        >
                                           {storeFallback}
                                         </div>
                                       )}
@@ -8288,6 +8357,33 @@ _WMS Warehouse System_`;
           />
         );
       })()}
+      {showObstaclesModal && (
+        <OnlinePickingObstaclesModal
+          marketplaceLabel="Manual Shipment"
+          shortPickAlerts={(pickingProgress.shortPickAlerts || []).map((a) => ({
+            sku: String(a.item?.sku || '').trim().toUpperCase(),
+            nama_produk: String(a.item?.nama_produk || a.item?.sku || ''),
+            size: a.item?.size || '',
+            shortQty: a.shortQty,
+            batchNoSj: a.batchNoSj,
+            invoicePicking: a.invoicePicking,
+            orderNo: a.order?.no_pesanan || a.order?.no_transaksi_customer || '-',
+            orderSeqNo: a.order?.daily_seq_no,
+            recipientName: a.order?.nama_tujuan || '',
+          }))}
+          overPickAlerts={pickingProgress.overPickAlerts || []}
+          wrongSkuAlerts={pickingProgress.wrongSkuAlerts || []}
+          storePriority={['MKG', 'PIM', 'PIK', 'GC', 'SBY', 'BDG', 'MDN', 'BALI']}
+          productCatalog={productCatalog}
+          onClose={() => setShowObstaclesModal(false)}
+          onAfterPickingAction={() => {
+            fetchManualPickingProgress(ordersRef.current)
+              .then((p) => setPickingProgress(p))
+              .catch(() => {});
+          }}
+          onShowToast={(msg, type) => onShowToast(msg, type)}
+        />
+      )}
     </>
   );
 };

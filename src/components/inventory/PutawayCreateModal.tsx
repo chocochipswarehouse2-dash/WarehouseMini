@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { lookupProductBySku } from '../../utils/productLookup';
 import {
   X,
   Search,
@@ -324,20 +325,30 @@ export const PutawayCreateModal: React.FC<PutawayCreateModalProps> = ({
 
                     {previewItems.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {previewItems.map((it) => (
-                          <span
-                            key={it.sku}
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800/80 text-[10px] text-slate-700 dark:text-slate-300 max-w-full"
-                          >
-                            <span className="font-mono font-bold text-slate-900 dark:text-white">
-                              {it.sku}
+                        {previewItems.map((it) => {
+                          const master = lookupProductBySku(it.sku, undefined, it.nama_produk);
+                          const dispName = master.nama_produk || it.nama_produk;
+                          const dispSize = master.size && master.size !== '-' ? master.size : '';
+                          return (
+                            <span
+                              key={it.sku}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800/80 text-[10px] text-slate-700 dark:text-slate-300 max-w-full"
+                            >
+                              <span className="font-mono font-bold text-slate-900 dark:text-white">
+                                {it.sku}
+                              </span>
+                              {dispSize && (
+                                <span className="px-1 py-0.2 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold text-slate-800 dark:text-slate-200">
+                                  {dispSize}
+                                </span>
+                              )}
+                              <span className="truncate max-w-[140px]">{dispName}</span>
+                              <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                                ×{it.qty}
+                              </span>
                             </span>
-                            <span className="truncate max-w-[140px]">{it.nama_produk}</span>
-                            <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
-                              ×{it.qty}
-                            </span>
-                          </span>
-                        ))}
+                          );
+                        })}
                         {extraItemCount > 0 && (
                           <span className="text-[10px] font-semibold text-slate-400">
                             +{extraItemCount} SKU lainnya

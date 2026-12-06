@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { lookupProductBySku } from '../../utils/productLookup';
 import {
   X,
   AlertTriangle,
@@ -842,20 +843,30 @@ export const LocationPurgeModal: React.FC<LocationPurgeModalProps> = ({
                       <span className="text-[10px] text-slate-400 font-normal">Menampilkan maks 5 sample</span>
                     </div>
                     <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-36 overflow-y-auto">
-                      {previewData.stockItems.slice(0, 5).map((item, idx) => (
-                        <div key={`${item.sku}_${item.lokasi}_${idx}`} className="px-3 py-1.5 flex items-center justify-between text-xs">
-                          <div>
-                            <span className="font-mono font-bold text-slate-900 dark:text-white">{item.sku}</span>
-                            <span className="text-slate-500 ml-2 text-[11px]">{item.nama_produk}</span>
+                      {previewData.stockItems.slice(0, 5).map((item, idx) => {
+                        const m = lookupProductBySku(item.sku, undefined, item.nama_produk);
+                        const dispName = m.nama_produk || item.nama_produk;
+                        const dispSize = m.size && m.size !== '-' ? m.size : '';
+                        return (
+                          <div key={`${item.sku}_${item.lokasi}_${idx}`} className="px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono font-bold text-slate-900 dark:text-white">{item.sku}</span>
+                              {dispSize && (
+                                <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200">
+                                  Size {dispSize}
+                                </span>
+                              )}
+                              <span className="text-slate-500 text-[11px] truncate">{dispName}</span>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono">
+                                {item.lokasi}
+                              </span>
+                              <span className="font-bold text-slate-800 dark:text-slate-200">{item.sisa_stok} pcs</span>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono">
-                              {item.lokasi}
-                            </span>
-                            <span className="font-bold text-slate-800 dark:text-slate-200">{item.sisa_stok} pcs</span>
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}

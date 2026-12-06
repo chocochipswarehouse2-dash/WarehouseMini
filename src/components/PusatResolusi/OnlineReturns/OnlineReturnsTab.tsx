@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { lookupProductBySku } from '../../../utils/productLookup';
 import * as XLSX from 'xlsx';
 import {
   Upload,
@@ -1562,12 +1563,18 @@ export const OnlineReturnsTab: React.FC<OnlineReturnsTabProps> = ({
                       <div className="font-mono text-[10.5px] text-slate-500 truncate">
                         {c.order_no} · {totalQty} pcs · {c.return_tracking_no || c.forward_tracking_no || '-'}
                       </div>
-                      {firstItem && (
-                        <div className="text-[11px] text-slate-700 dark:text-slate-300 truncate">
-                          {firstItem.nama_produk}
-                          {c.return_items.length > 1 ? ` (+${c.return_items.length - 1} item)` : ''}
-                        </div>
-                      )}
+                      {firstItem && (() => {
+                        const m = lookupProductBySku(firstItem.sku, undefined, firstItem.nama_produk, firstItem.size);
+                        const dispName = m.nama_produk || firstItem.nama_produk;
+                        const dispSize = m.size && m.size !== '-' ? m.size : firstItem.size && firstItem.size !== '-' ? firstItem.size : '';
+                        return (
+                          <div className="text-[11px] text-slate-700 dark:text-slate-300 truncate">
+                            {dispName}
+                            {dispSize ? ` (${dispSize})` : ''}
+                            {c.return_items.length > 1 ? ` (+${c.return_items.length - 1} item)` : ''}
+                          </div>
+                        );
+                      })()}
                     </div>
                     <button
                       type="button"
@@ -1635,14 +1642,20 @@ export const OnlineReturnsTab: React.FC<OnlineReturnsTabProps> = ({
                       ))}
 
                       <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                        {c.return_items.slice(0, 2).map((it, idx) => (
-                          <div key={`${it.sku}-${idx}`} className="py-1 flex items-center justify-between gap-2">
-                            <div className="min-w-0 truncate">
-                              <span className="font-mono font-bold">{it.sku}</span> · {it.nama_produk}
+                        {c.return_items.slice(0, 2).map((it, idx) => {
+                          const m = lookupProductBySku(it.sku, undefined, it.nama_produk, it.size);
+                          const dispName = m.nama_produk || it.nama_produk;
+                          const dispSize = m.size && m.size !== '-' ? m.size : it.size && it.size !== '-' ? it.size : '';
+                          return (
+                            <div key={`${it.sku}-${idx}`} className="py-1 flex items-center justify-between gap-2">
+                              <div className="min-w-0 truncate">
+                                <span className="font-mono font-bold">{it.sku}</span>
+                                {dispSize ? <span className="ml-1 font-bold text-slate-700 dark:text-slate-200">[{dispSize}]</span> : null} · {dispName}
+                              </div>
+                              <span className="font-mono font-bold shrink-0">×{it.qty_return}</span>
                             </div>
-                            <span className="font-mono font-bold shrink-0">×{it.qty_return}</span>
-                          </div>
-                        ))}
+                          );
+                        })}
                         {c.return_items.length > 2 && (
                           <div className="py-1 text-[10px] text-indigo-600 font-semibold">
                             +{c.return_items.length - 2} produk lainnya ({totalQty} pcs total)

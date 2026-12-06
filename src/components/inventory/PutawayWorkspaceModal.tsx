@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { lookupProductBySku } from '../../utils/productLookup';
 import { NumberInput } from '../common/NumberInput';
 import confetti from 'canvas-confetti';
 import {
@@ -1389,9 +1390,23 @@ export const PutawayWorkspaceModal: React.FC<PutawayWorkspaceModalProps> = ({
                                 }`}
                               >
                                 <td className="py-2.5 pl-4 pr-2 align-middle">
-                                  <div className="text-xs font-bold text-slate-900 dark:text-white truncate" title={item.nama_produk}>
-                                    {item.nama_produk}
-                                  </div>
+                                  {(() => {
+                                    const m = lookupProductBySku(item.sku, undefined, item.nama_produk, item.size);
+                                    const dispName = m.nama_produk || item.nama_produk;
+                                    const dispSize = m.size && m.size !== '-' ? m.size : item.size && item.size !== '-' ? item.size : '';
+                                    return (
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate" title={dispName}>
+                                          {dispName}
+                                        </span>
+                                        {dispSize && (
+                                          <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono font-bold text-[10px] text-slate-700 dark:text-slate-200 shrink-0">
+                                            Size {dispSize}
+                                          </span>
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
                                   {(item.recommended_reason || item.note || (item.placements || []).length > 0) && (
                                     <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                                       {item.recommended_reason && (
@@ -1544,7 +1559,7 @@ export const PutawayWorkspaceModal: React.FC<PutawayWorkspaceModalProps> = ({
                                   Dari {item.source_lokasi}
                                 </span>
                                 <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 font-mono font-bold text-[10px] text-slate-700 dark:text-slate-300">
-                                  Size {item.size}
+                                  Size {lookupProductBySku(item.sku, undefined, item.nama_produk, item.size).size || item.size || '-'}
                                 </span>
                                 {item.status === 'KENDALA' && (
                                   <span className="px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 text-[10px] font-bold">
@@ -1554,7 +1569,7 @@ export const PutawayWorkspaceModal: React.FC<PutawayWorkspaceModalProps> = ({
                               </div>
 
                               <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                                {item.nama_produk}
+                                {lookupProductBySku(item.sku, undefined, item.nama_produk, item.size).nama_produk || item.nama_produk}
                               </div>
 
                               <div className="text-[11px] text-slate-500 dark:text-slate-400">

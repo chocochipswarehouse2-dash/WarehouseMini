@@ -32,6 +32,18 @@ import { lookupProductBySku } from '../utils/productLookup';
 import { getStoreCode } from '../utils/transactionGenerator';
 import { getFonnteConfig, sendFonnteMessage } from './whatsapp';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
+import { reconcilePendingPickingWithWaLogs } from './pickingSync';
+import {
+  expandBatchIdsWithBlokF,
+  getParentBatchSjCode,
+  getBlokFSjCode,
+  isBlokFSjCode,
+  fetchPickingLogAuditForPickingRows,
+  fetchActivePickingReservationsForSkus,
+  allocateBlocksByZoneWithReservations,
+  OverPickAlertEntry,
+  WrongSkuAlertEntry,
+} from './pickingZoneAndAuditService';
 
 export const DEFAULT_MANUAL_SHIPMENT_GAS_URL = '';
 
@@ -2719,7 +2731,14 @@ export interface ManualSkuAvailabilityInfo {
   storeStocks: Array<{ store: string; qty: number }>;
 }
 
-export type ManualItemPickingLiveStatus = 'waiting' | 'picked' | 'picking' | 'short' | 'store' | 'untracked';
+export type ManualItemPickingLiveStatus =
+  | 'waiting'
+  | 'waiting_blok_f'
+  | 'picked'
+  | 'picking'
+  | 'short'
+  | 'store'
+  | 'untracked';
 
 export interface ManualItemPickingProgress {
   status: ManualItemPickingLiveStatus;
@@ -2727,6 +2746,7 @@ export interface ManualItemPickingProgress {
   requiredQty: number;
   shortQty: number;
   invoicePicking?: string;
+  blokFInvoicePicking?: string;
   pickerName?: string;
   lokasiPicked?: string;
 }
@@ -2736,7 +2756,7 @@ export interface ManualPickingProgressResult {
   orderStatusMap: Map<
     string,
     {
-      status: 'picked' | 'picking' | 'short' | 'waiting' | 'store_only' | 'untracked';
+      status: 'picked' | 'picking' | 'waiting_blok_f' | 'short' | 'waiting' | 'store_only' | 'untracked';
       pickedQty: number;
       requiredQty: number;
       shortQty: number;
@@ -2744,6 +2764,16 @@ export interface ManualPickingProgressResult {
     }
   >;
   batchMetaMap: Map<string, { invoicePicking: string; isCompleted: boolean; totalReq: number; totalPicked: number }>;
+  blokFBatchMetaMap?: Map<string, { invoicePicking: string; isCompleted: boolean; totalReq: number; totalPicked: number }>;
+  shortPickAlerts?: Array<{
+    order: ManualShipmentOrder;
+    item: ManualShipmentItem;
+    shortQty: number;
+    batchNoSj: string;
+    invoicePicking?: string;
+  }>;
+  overPickAlerts?: OverPickAlertEntry[];
+  wrongSkuAlerts?: WrongSkuAlertEntry[];
 }
 
 function formatLocalYmd(d: Date): string {
@@ -3506,6 +3536,7 @@ export async function commitManualBatchPicking(params: {
   actor: string;
   sendWaFonnte: boolean;
   waGroupTarget?: string;
+  blokFWaGroupTarget?: string;
 }): Promise<{
   updatedOrders: ManualShipmentOrder[];
   createdBatches: Array<{
@@ -3518,9 +3549,10 @@ export async function commitManualBatchPicking(params: {
     waText: string;
     waSent: boolean;
     waError?: string;
+    zone?: 'WAREHOUSE' | 'BLOK_F';
   }>;
 }> {
-  const { blocks, stockMap, actor, sendWaFonnte, waGroupTarget } = params;
+  const { blocks, stockMap, actor, sendWaFonnte, waGroupTarget, blokFWaGroupTarget } = params;
   const nowIso = new Date().toISOString();
   const createdBatches: Array<{
     batchNoSj: string;
@@ -3532,31 +3564,172 @@ export async function commitManualBatchPicking(params: {
     waText: string;
     waSent: boolean;
     waError?: string;
+    zone?: 'WAREHOUSE' | 'BLOK_F';
   }> = [];
 
   const updatedOrders: ManualShipmentOrder[] = [];
 
+  // Reservasi Virtual Stok lintas-channel aktif (on-demand hanya untuk SKU di batch ini)
+  const batchSkus = new Set<string>();
+  for (const b of blocks) {
+    for (const it of b.pickingItems) {
+      if (it.sku) batchSkus.add(String(it.sku).trim().toUpperCase());
+    }
+  }
+  const activeReservations =
+    batchSkus.size > 0
+      ? await fetchActivePickingReservationsForSkus(Array.from(batchSkus)).catch(() => new Map())
+      : new Map();
+
+  const zoneAllocations = allocateBlocksByZoneWithReservations(
+    blocks.map((b) => ({
+      batchNoSj: b.batchNoSj,
+      pickingItems: b.pickingItems.map((it) => ({
+        sku: it.sku,
+        nama_produk: it.nama_produk,
+        size: it.size,
+        qty_req: it.qty_req,
+        orderSeqNos: it.orderSeqNos,
+      })),
+    })),
+    stockMap as any,
+    activeReservations
+  );
+
   for (const block of blocks) {
     let invoicePicking: string | undefined;
     let alreadyExistedInApp = false;
+    const alloc = zoneAllocations.get(block.batchNoSj);
+    const hasBlokFSplit = Boolean(alloc && alloc.blokFItems.length > 0);
 
-    // WAJIB idempoten: buat atau pakai tugas picking di App Tugas Picking (picking_list) tanpa pernah mengirim 2x
+    // WAJIB idempoten: buat atau pakai tugas picking Zona Warehouse di App Tugas Picking (picking_list)
     if (block.pickingItems.length > 0) {
-      const ensureRes = await ensureManualBatchPickingTaskOnce({
-        batchNoSj: block.batchNoSj,
-        tujuan: `Manual Shipment - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
-        orders: block.plannedOrders.map((p) => p.order),
-        stockMap,
-      });
-      invoicePicking = ensureRes.invoicePicking;
-      alreadyExistedInApp = ensureRes.alreadyExists;
+      if (!hasBlokFSplit) {
+        const ensureRes = await ensureManualBatchPickingTaskOnce({
+          batchNoSj: block.batchNoSj,
+          tujuan: `Manual Shipment - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
+          orders: block.plannedOrders.map((p) => p.order),
+          stockMap,
+        });
+        invoicePicking = ensureRes.invoicePicking;
+        alreadyExistedInApp = ensureRes.alreadyExists;
+      } else {
+        // Jika ada pemisahan Zona Warehouse vs Blok F:
+        // 1) Cek idempoten untuk batch Warehouse (<batchNoSj>)
+        const whItems = alloc!.warehouseItems;
+        if (whItems.length > 0) {
+          const existingWh = await supabaseFetch<Array<{ id: number; invoice_picking?: string }>>(
+            'picking_list',
+            'GET',
+            null,
+            `select=id,invoice_picking&no_sj=eq.${encodeURIComponent(block.batchNoSj)}&limit=10`
+          ).catch(() => []);
+          if (Array.isArray(existingWh) && existingWh.length > 0) {
+            invoicePicking = existingWh.find((r) => r.invoice_picking)?.invoice_picking;
+            alreadyExistedInApp = true;
+          } else {
+            const whPayload = sortManualPickingItemsByLocation(
+              whItems.map((it) => ({
+                sku: it.sku,
+                nama_produk: it.nama_produk,
+                size: it.size || '-',
+                lokasi: it.lokasi || '-',
+                qty_req: it.qty_req,
+              })),
+              (it) => it.lokasi
+            );
+            const appRes = await createPickingSuratJalanSupabase(
+              block.batchNoSj,
+              `Manual Shipment - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
+              whPayload
+            );
+            invoicePicking = appRes.invoice_picking;
+          }
+        }
+
+        // 2) Buat tugas terpisah Zona Blok F (<batchNoSj>-BF) secara idempoten
+        const bfSj = getBlokFSjCode(block.batchNoSj);
+        const existingBf = await supabaseFetch<Array<{ id: number; invoice_picking?: string }>>(
+          'picking_list',
+          'GET',
+          null,
+          `select=id,invoice_picking&no_sj=eq.${encodeURIComponent(bfSj)}&limit=10`
+        ).catch(() => []);
+        let bfInvoice: string | undefined;
+        let bfAlreadyExisted = false;
+        if (Array.isArray(existingBf) && existingBf.length > 0) {
+          bfInvoice = existingBf.find((r) => r.invoice_picking)?.invoice_picking;
+          bfAlreadyExisted = true;
+        } else {
+          const bfPayload = sortManualPickingItemsByLocation(
+            alloc!.blokFItems.map((it) => ({
+              sku: it.sku,
+              nama_produk: it.nama_produk,
+              size: it.size || '-',
+              lokasi: it.lokasi || 'TIKTOK',
+              qty_req: it.qty_req,
+            })),
+            (it) => it.lokasi
+          );
+          const bfRes = await createPickingSuratJalanSupabase(
+            bfSj,
+            `[BLOK F] Manual Shipment - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
+            bfPayload
+          );
+          bfInvoice = bfRes.invoice_picking;
+        }
+        if (!invoicePicking) invoicePicking = bfInvoice;
+
+        const bfLines = [
+          `📦 *TUGAS PICKING BLOK F — MANUAL SHIPMENT (${block.label.toUpperCase()})*`,
+          `No. SJ Blok F: *${bfSj}*`,
+          ...(bfInvoice ? [`Kode Scan WA: *#OUT ${bfInvoice}*`] : []),
+          `No. Urut Pesanan: *#${block.seqStart} – #${block.seqEnd}*`,
+          `────────────────────`,
+          ...alloc!.blokFItems.map(
+            (it, idx) =>
+              `${idx + 1}. *[${it.lokasi}]* ${it.sku} — ${it.nama_produk}${it.size && it.size !== '-' ? ` (${it.size})` : ''} × *${it.qty_req}*`
+          ),
+          `────────────────────`,
+          `⚠️ *Khusus area Blok F (Shopee/TikTok/IGLive/Studio).* Scan dengan kode *#OUT ${bfInvoice || bfSj}*.`,
+        ];
+        const bfWaText = bfLines.join('\n');
+        let bfWaSent = false;
+        let bfWaError: string | undefined;
+        if (sendWaFonnte) {
+          const bfTarget = (blokFWaGroupTarget || waGroupTarget || getFonnteConfig().groupTarget || '').trim();
+          if (bfTarget) {
+            try {
+              const waRes = await sendFonnteMessage(bfTarget, bfWaText);
+              bfWaSent = waRes.success;
+              if (!waRes.success) bfWaError = waRes.message;
+            } catch (err: any) {
+              bfWaError = err?.message || 'Gagal kirim WA Blok F';
+            }
+          } else {
+            bfWaError = 'Target grup WhatsApp Blok F belum diatur';
+          }
+        }
+        createdBatches.push({
+          batchNoSj: bfSj,
+          courierGroup: block.courierGroup,
+          seqStart: block.seqStart,
+          seqEnd: block.seqEnd,
+          invoicePicking: bfInvoice,
+          alreadyExistedInApp: bfAlreadyExisted,
+          waText: bfWaText,
+          waSent: bfWaSent,
+          waError: bfWaError,
+          zone: 'BLOK_F',
+        });
+      }
     }
 
     const waText = generateManualPickingWaMessage(block, stockMap, invoicePicking);
     let waSent = false;
     let waError: string | undefined;
 
-    if (sendWaFonnte && block.pickingItems.length > 0) {
+    if (sendWaFonnte && block.pickingItems.length > 0 && (!hasBlokFSplit || (alloc?.warehouseItems.length ?? 0) > 0)) {
       const target = (waGroupTarget || getFonnteConfig().groupTarget || '').trim();
       if (target) {
         try {
@@ -3581,6 +3754,7 @@ export async function commitManualBatchPicking(params: {
       waText,
       waSent,
       waError,
+      zone: 'WAREHOUSE',
     });
 
     // Update setiap order di dalam blok ini secara paralel per chunk 5
@@ -3606,7 +3780,7 @@ export async function commitManualBatchPicking(params: {
             action: 'edited',
             note: `Diproses dalam Batch ${block.batchNoSj} dengan No. Urut Harian #${entry.seqNo} (${entry.seqDate})${
               invoicePicking ? ` · Picking: ${invoicePicking}` : ''
-            }.`,
+            }${hasBlokFSplit ? ` (+ Blok F: ${getBlokFSjCode(block.batchNoSj)})` : ''}.`,
           };
 
           const needsResi = orderNeedsResi(ord);
@@ -3651,6 +3825,30 @@ export async function commitManualBatchPicking(params: {
   return { updatedOrders, createdBatches };
 }
 
+async function fetchManualPickingRowsBySj(sjList: string[]): Promise<PickingListItem[]> {
+  const expandedIds = expandBatchIdsWithBlokF(sjList);
+  if (expandedIds.length === 0) return [];
+  const pickingRows: PickingListItem[] = [];
+  const CHUNK_SIZE = 35;
+  for (let i = 0; i < expandedIds.length; i += CHUNK_SIZE) {
+    const chunk = expandedIds.slice(i, i + CHUNK_SIZE);
+    const inClause = chunk.map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
+    try {
+      // HANYA kolom valid pada skema public.picking_list (menghindari HTTP 400 PostgREST)
+      const rows = await supabaseFetch<PickingListItem[]>(
+        'picking_list',
+        'GET',
+        null,
+        `select=id,invoice_picking,no_sj,sku,nama_produk,qty_req,qty_picked,status,lokasi,picker_name&no_sj=in.(${encodeURIComponent(inClause)})&limit=1000`
+      );
+      if (Array.isArray(rows)) pickingRows.push(...rows);
+    } catch (err) {
+      console.warn('[ManualShipment] Gagal memuat status live Tugas Picking:', err);
+    }
+  }
+  return pickingRows;
+}
+
 export async function fetchManualPickingProgress(
   orders: ManualShipmentOrder[]
 ): Promise<ManualPickingProgressResult> {
@@ -3658,7 +3856,7 @@ export async function fetchManualPickingProgress(
   const orderStatusMap = new Map<
     string,
     {
-      status: 'picked' | 'picking' | 'short' | 'waiting' | 'store_only' | 'untracked';
+      status: 'picked' | 'picking' | 'waiting_blok_f' | 'short' | 'waiting' | 'store_only' | 'untracked';
       pickedQty: number;
       requiredQty: number;
       shortQty: number;
@@ -3669,6 +3867,17 @@ export async function fetchManualPickingProgress(
     string,
     { invoicePicking: string; isCompleted: boolean; totalReq: number; totalPicked: number }
   >();
+  const blokFBatchMetaMap = new Map<
+    string,
+    { invoicePicking: string; isCompleted: boolean; totalReq: number; totalPicked: number }
+  >();
+  const shortPickAlerts: Array<{
+    order: ManualShipmentOrder;
+    item: ManualShipmentItem;
+    shortQty: number;
+    batchNoSj: string;
+    invoicePicking?: string;
+  }> = [];
 
   // Kumpulkan baik batch_id (MS-YYMMDD-B1-...) maupun no_pesanan (untuk order individual yang dibuat sebelum batch)
   const sjCandidates = new Set<string>();
@@ -3680,78 +3889,142 @@ export async function fetchManualPickingProgress(
 
   const cleanIds = Array.from(sjCandidates).filter(Boolean);
   if (cleanIds.length === 0) {
-    return { itemStatusMap, orderStatusMap, batchMetaMap };
+    return {
+      itemStatusMap,
+      orderStatusMap,
+      batchMetaMap,
+      blokFBatchMetaMap,
+      shortPickAlerts,
+      overPickAlerts: [],
+      wrongSkuAlerts: [],
+    };
   }
 
-  const pickingRows: PickingListItem[] = [];
-  const CHUNK_SIZE = 40;
-  for (let i = 0; i < cleanIds.length; i += CHUNK_SIZE) {
-    const chunk = cleanIds.slice(i, i + CHUNK_SIZE);
-    const inClause = chunk.map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
+  let pickingRows = await fetchManualPickingRowsBySj(cleanIds);
+  if (pickingRows.length === 0) {
+    return {
+      itemStatusMap,
+      orderStatusMap,
+      batchMetaMap,
+      blokFBatchMetaMap,
+      shortPickAlerts,
+      overPickAlerts: [],
+      wrongSkuAlerts: [],
+    };
+  }
+
+  // Audit log_produk (#OUT invoice) — deteksi Over Pick, Wrong SKU, dan rekonsiliasi scan WA yang belum tersinkron
+  let audit = await fetchPickingLogAuditForPickingRows(pickingRows).catch(() => ({
+    overPickAlerts: [] as OverPickAlertEntry[],
+    wrongSkuAlerts: [] as WrongSkuAlertEntry[],
+    unreconciledInvoices: [] as string[],
+  }));
+
+  if (audit.unreconciledInvoices.length > 0) {
     try {
-      const rows = await supabaseFetch<PickingListItem[]>(
-        'picking_list',
-        'GET',
-        null,
-        `select=id,invoice_picking,no_sj,sku,qty_req,qty_picked,status,lokasi,lokasi_picked,picker_name,is_kosong&no_sj=in.(${encodeURIComponent(inClause)})&limit=1000`
-      );
-      if (Array.isArray(rows)) pickingRows.push(...rows);
-    } catch (err) {
-      console.warn('[ManualShipment] Gagal memuat status live Tugas Picking:', err);
+      await reconcilePendingPickingWithWaLogs(pickingRows);
+      pickingRows = await fetchManualPickingRowsBySj(cleanIds);
+      audit = await fetchPickingLogAuditForPickingRows(pickingRows).catch(() => audit);
+    } catch {
+      // Tetap lanjut dengan data aktual
     }
   }
 
-  if (pickingRows.length === 0) {
-    return { itemStatusMap, orderStatusMap, batchMetaMap };
-  }
+  // Pisahkan baris berdasarkan parent SJ (menggabungkan <sj> dan <sj>-BF)
+  const whRowsByParent = new Map<string, PickingListItem[]>();
+  const bfRowsByParent = new Map<string, PickingListItem[]>();
+  const allRowsByParent = new Map<string, PickingListItem[]>();
 
-  const rowsBySj = new Map<string, PickingListItem[]>();
   for (const row of pickingRows) {
-    const sj = String(row.no_sj || '').trim().toUpperCase();
-    if (!sj) continue;
-    if (!rowsBySj.has(sj)) rowsBySj.set(sj, []);
-    rowsBySj.get(sj)!.push(row);
+    const rawSj = String(row.no_sj || '').trim().toUpperCase();
+    if (!rawSj) continue;
+    const parentSj = getParentBatchSjCode(rawSj);
+    if (!allRowsByParent.has(parentSj)) allRowsByParent.set(parentSj, []);
+    allRowsByParent.get(parentSj)!.push(row);
+
+    if (isBlokFSjCode(rawSj)) {
+      if (!bfRowsByParent.has(parentSj)) bfRowsByParent.set(parentSj, []);
+      bfRowsByParent.get(parentSj)!.push(row);
+    } else {
+      if (!whRowsByParent.has(parentSj)) whRowsByParent.set(parentSj, []);
+      whRowsByParent.get(parentSj)!.push(row);
+    }
   }
 
   const remainingBySjSku = new Map<
     string,
     {
       remainingPicked: number;
-      isCompleted: boolean;
-      isKosong: boolean;
+      warehouseCompleted: boolean;
+      hasBlokFRows: boolean;
+      blokFCompleted: boolean;
+      allZonesCompleted: boolean;
       invoicePicking: string;
+      blokFInvoicePicking: string;
       pickerName: string;
       lokasiPicked: string;
     }
   >();
 
-  for (const [sj, rows] of rowsBySj.entries()) {
-    const isCompleted = rows.length > 0 && rows.every((r) => r.status === 'SELESAI');
-    const invoicePicking = rows.find((r) => r.invoice_picking)?.invoice_picking || '';
-    const totalReq = rows.reduce((s, r) => s + (Number(r.qty_req) || 0), 0);
-    const totalPicked = rows.reduce((s, r) => s + (Number(r.qty_picked) || 0), 0);
-    batchMetaMap.set(sj, { invoicePicking, isCompleted, totalReq, totalPicked });
+  for (const [parentSj, allRows] of allRowsByParent.entries()) {
+    const whRows = whRowsByParent.get(parentSj) || [];
+    const bfRows = bfRowsByParent.get(parentSj) || [];
 
-    for (const r of rows) {
+    const whCompleted = whRows.length === 0 ? true : whRows.every((r) => r.status === 'SELESAI');
+    const bfCompleted = bfRows.length === 0 ? true : bfRows.every((r) => r.status === 'SELESAI');
+    const allCompleted = whCompleted && bfCompleted;
+
+    const whInvoice = whRows.find((r) => r.invoice_picking)?.invoice_picking || '';
+    const bfInvoice = bfRows.find((r) => r.invoice_picking)?.invoice_picking || '';
+    const totalReq = allRows.reduce((s, r) => s + (Number(r.qty_req) || 0), 0);
+    const totalPicked = allRows.reduce((s, r) => s + (Number(r.qty_picked) || 0), 0);
+
+    batchMetaMap.set(parentSj, {
+      invoicePicking: whInvoice || bfInvoice,
+      isCompleted: allCompleted,
+      totalReq,
+      totalPicked,
+    });
+
+    if (bfRows.length > 0) {
+      blokFBatchMetaMap.set(parentSj, {
+        invoicePicking: bfInvoice,
+        isCompleted: bfCompleted,
+        totalReq: bfRows.reduce((s, r) => s + (Number(r.qty_req) || 0), 0),
+        totalPicked: bfRows.reduce((s, r) => s + (Number(r.qty_picked) || 0), 0),
+      });
+    }
+
+    for (const r of allRows) {
       const sku = String(r.sku || '').trim().toUpperCase();
-      const key = `${sj}::${sku}`;
-      const prev = remainingBySjSku.get(key);
+      const key = `${parentSj}::${sku}`;
+      const isBf = isBlokFSjCode(String(r.no_sj || ''));
       const picked = Number(r.qty_picked) || 0;
-      const kosong = Boolean(r.is_kosong) || (isCompleted && picked < (Number(r.qty_req) || 0));
+      const prev = remainingBySjSku.get(key);
       if (prev) {
         prev.remainingPicked += picked;
-        prev.isCompleted = prev.isCompleted && r.status === 'SELESAI';
-        prev.isKosong = prev.isKosong || kosong;
+        if (isBf) {
+          prev.hasBlokFRows = true;
+          prev.blokFCompleted = prev.blokFCompleted && r.status === 'SELESAI';
+          if (!prev.blokFInvoicePicking && r.invoice_picking) prev.blokFInvoicePicking = r.invoice_picking;
+        } else {
+          prev.warehouseCompleted = prev.warehouseCompleted && r.status === 'SELESAI';
+          if (!prev.invoicePicking && r.invoice_picking) prev.invoicePicking = r.invoice_picking;
+        }
+        prev.allZonesCompleted = prev.warehouseCompleted && (!prev.hasBlokFRows || prev.blokFCompleted);
         if (!prev.pickerName && r.picker_name) prev.pickerName = r.picker_name;
-        if (!prev.lokasiPicked && (r.lokasi_picked || r.lokasi)) prev.lokasiPicked = r.lokasi_picked || r.lokasi;
+        if (!prev.lokasiPicked && r.lokasi) prev.lokasiPicked = r.lokasi;
       } else {
         remainingBySjSku.set(key, {
           remainingPicked: picked,
-          isCompleted: r.status === 'SELESAI',
-          isKosong: kosong,
-          invoicePicking: r.invoice_picking || invoicePicking,
+          warehouseCompleted: isBf ? whCompleted : r.status === 'SELESAI',
+          hasBlokFRows: isBf,
+          blokFCompleted: isBf ? r.status === 'SELESAI' : bfCompleted,
+          allZonesCompleted: isBf ? whCompleted && r.status === 'SELESAI' : r.status === 'SELESAI' && bfCompleted,
+          invoicePicking: !isBf ? r.invoice_picking || whInvoice : whInvoice || r.invoice_picking || '',
+          blokFInvoicePicking: isBf ? r.invoice_picking || bfInvoice : '',
           pickerName: r.picker_name || '',
-          lokasiPicked: r.lokasi_picked || r.lokasi || '',
+          lokasiPicked: r.lokasi || '',
         });
       }
     }
@@ -3766,13 +4039,19 @@ export async function fetchManualPickingProgress(
 
   for (const order of sortedOrders) {
     const orderKey = String(order.no_pesanan || order.id || '').trim();
-    const batchSj = String(order.batch_id || '').trim().toUpperCase();
-    const singleSj = String(order.no_pesanan || '').trim().toUpperCase();
-    const activeSj = batchSj && rowsBySj.has(batchSj) ? batchSj : singleSj && rowsBySj.has(singleSj) ? singleSj : '';
+    const batchSj = getParentBatchSjCode(String(order.batch_id || '').trim().toUpperCase());
+    const singleSj = getParentBatchSjCode(String(order.no_pesanan || '').trim().toUpperCase());
+    const activeSj =
+      batchSj && allRowsByParent.has(batchSj)
+        ? batchSj
+        : singleSj && allRowsByParent.has(singleSj)
+        ? singleSj
+        : '';
 
     let orderReqTotal = 0;
     let orderPickedTotal = 0;
     let orderShortTotal = 0;
+    let hasWaitingBlokF = false;
     let hasWarehouseItem = false;
     let hasTrackedWarehouseItem = false;
     let orderInvoicePicking: string | undefined;
@@ -3821,7 +4100,8 @@ export async function fetchManualPickingProgress(
 
       const allocated = Math.min(qty, Math.max(0, pool.remainingPicked));
       pool.remainingPicked = Math.max(0, pool.remainingPicked - allocated);
-      const sjDone = batchMetaMap.get(activeSj)?.isCompleted || pool.isCompleted;
+      const allZonesDone = Boolean(batchMetaMap.get(activeSj)?.isCompleted) || pool.allZonesCompleted;
+      const waitingBf = pool.hasBlokFRows && !pool.blokFCompleted && pool.warehouseCompleted;
 
       orderPickedTotal += allocated;
 
@@ -3832,10 +4112,23 @@ export async function fetchManualPickingProgress(
           requiredQty: qty,
           shortQty: 0,
           invoicePicking: pool.invoicePicking,
+          blokFInvoicePicking: pool.blokFInvoicePicking || undefined,
           pickerName: pool.pickerName,
           lokasiPicked: pool.lokasiPicked,
         });
-      } else if (sjDone || pool.isKosong) {
+      } else if (waitingBf) {
+        hasWaitingBlokF = true;
+        itemStatusMap.set(itemMapKey, {
+          status: 'waiting_blok_f',
+          pickedQty: allocated,
+          requiredQty: qty,
+          shortQty: qty - allocated,
+          invoicePicking: pool.invoicePicking,
+          blokFInvoicePicking: pool.blokFInvoicePicking || undefined,
+          pickerName: pool.pickerName,
+          lokasiPicked: pool.lokasiPicked,
+        });
+      } else if (allZonesDone) {
         const shortQty = qty - allocated;
         orderShortTotal += shortQty;
         itemStatusMap.set(itemMapKey, {
@@ -3844,8 +4137,16 @@ export async function fetchManualPickingProgress(
           requiredQty: qty,
           shortQty,
           invoicePicking: pool.invoicePicking,
+          blokFInvoicePicking: pool.blokFInvoicePicking || undefined,
           pickerName: pool.pickerName,
           lokasiPicked: pool.lokasiPicked,
+        });
+        shortPickAlerts.push({
+          order,
+          item,
+          shortQty,
+          batchNoSj: activeSj,
+          invoicePicking: pool.invoicePicking || pool.blokFInvoicePicking || undefined,
         });
       } else {
         itemStatusMap.set(itemMapKey, {
@@ -3854,6 +4155,7 @@ export async function fetchManualPickingProgress(
           requiredQty: qty,
           shortQty: qty - allocated,
           invoicePicking: pool.invoicePicking,
+          blokFInvoicePicking: pool.blokFInvoicePicking || undefined,
           pickerName: pool.pickerName,
           lokasiPicked: pool.lokasiPicked,
         });
@@ -3891,6 +4193,14 @@ export async function fetchManualPickingProgress(
           shortQty: orderShortTotal,
           invoicePicking: orderInvoicePicking,
         });
+      } else if (hasWaitingBlokF) {
+        orderStatusMap.set(orderKey, {
+          status: 'waiting_blok_f',
+          pickedQty: orderPickedTotal,
+          requiredQty: orderReqTotal,
+          shortQty: orderReqTotal - orderPickedTotal,
+          invoicePicking: orderInvoicePicking,
+        });
       } else if (orderPickedTotal > 0) {
         orderStatusMap.set(orderKey, {
           status: 'picking',
@@ -3911,7 +4221,15 @@ export async function fetchManualPickingProgress(
     }
   }
 
-  return { itemStatusMap, orderStatusMap, batchMetaMap };
+  return {
+    itemStatusMap,
+    orderStatusMap,
+    batchMetaMap,
+    blokFBatchMetaMap,
+    shortPickAlerts,
+    overPickAlerts: audit.overPickAlerts,
+    wrongSkuAlerts: audit.wrongSkuAlerts,
+  };
 }
 
 

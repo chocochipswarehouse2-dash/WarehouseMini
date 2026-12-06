@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { lookupProductBySku } from '../../../utils/productLookup';
 import {
   Upload,
   RefreshCw,
@@ -76,8 +77,7 @@ import {
   getDefaultSeqDate,
   getNextDailySeqStart,
   fetchLiveWarehouseAndStoreAvailability,
-  fetchPickingRowsForOnlineBatches,
-  computeOrderPickingProgress,
+  fetchOnlinePickingProgressWithAudit,
   buildPlannedCourierBlocks,
   generateOnlinePickingWaMessage,
   getOrderFinancialSummary,
@@ -98,6 +98,8 @@ import { OnlineHandoverScanModal } from './OnlineHandoverScanModal';
 import { OnlineReprintBatchModal } from './OnlineReprintBatchModal';
 import { OnlineLabelA6PrintArea } from './OnlineLabelA6PrintArea';
 import { OnlineDeleteOrderConfirmModal } from './OnlineDeleteOrderConfirmModal';
+import { OnlinePickingObstaclesModal } from './OnlinePickingObstaclesModal';
+import { isBlokFSjCode, isKosongOrEmptyLocation } from '../../../services/pickingZoneAndAuditService';
 import { useOnlineOrdersSmartSync } from '../../../hooks/useOnlineOrdersSmartSync';
 import {
   A4_PRINT_PAGE_STYLE,
@@ -334,6 +336,7 @@ function getOrderPickingBadge(
   let tracked = 0;
   let picked = 0;
   let waiting = 0;
+  let waitingBlokF = 0;
   let picking = 0;
   let shortCount = 0;
 
@@ -344,6 +347,7 @@ function getOrderPickingBadge(
     tracked++;
     if (prog.status === 'picked') picked++;
     else if (prog.status === 'short') shortCount++;
+    else if (prog.status === 'waiting_blok_f') waitingBlokF++;
     else if (prog.status === 'waiting') waiting++;
     else if (prog.status === 'picking') picking++;
   });
@@ -366,6 +370,12 @@ function getOrderPickingBadge(
     return {
       label: '✓ Picked Lengkap',
       cls: 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700',
+    };
+  }
+  if (waitingBlokF > 0) {
+    return {
+      label: `Menunggu Blok F (${picked}/${tracked})`,
+      cls: 'bg-indigo-50 text-indigo-700 border-indigo-300 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-700',
     };
   }
   if (waiting === tracked && picking === 0 && picked === 0) {
@@ -459,8 +469,12 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   const [pickingProgress, setPickingProgress] = useState<OnlinePickingProgressResult>({
     itemStatusMap: new Map(),
     batchMetaMap: new Map(),
+    blokFBatchMetaMap: new Map(),
     shortPickAlerts: [],
+    overPickAlerts: [],
+    wrongSkuAlerts: [],
   });
+  const [showObstaclesModal, setShowObstaclesModal] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const [viewMode, setViewMode] = useState<ViewMode>(() =>
@@ -614,18 +628,25 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
 
     if (shouldFetchStock) setLoadingStock(true);
     try {
-      const [availMap, pickingRows] = await Promise.all([
+      const [availMap, progressRes] = await Promise.all([
         shouldFetchStock && activeForStock.length > 0
           ? fetchLiveWarehouseAndStoreAvailability(activeForStock, currentSetup, productCatalog, {
               forceRefresh: Boolean(options?.forceRefreshStock),
             })
           : Promise.resolve(null),
         batchIds.length > 0
-          ? fetchPickingRowsForOnlineBatches(batchIds)
-          : Promise.resolve([]),
+          ? fetchOnlinePickingProgressWithAudit(processingOrders)
+          : Promise.resolve<OnlinePickingProgressResult>({
+              itemStatusMap: new Map(),
+              batchMetaMap: new Map(),
+              blokFBatchMetaMap: new Map(),
+              shortPickAlerts: [],
+              overPickAlerts: [],
+              wrongSkuAlerts: [],
+            }),
       ]);
       if (availMap) setStockMap(availMap);
-      setPickingProgress(computeOrderPickingProgress(processingOrders, pickingRows));
+      setPickingProgress(progressRes);
     } finally {
       if (shouldFetchStock) setLoadingStock(false);
     }
@@ -701,6 +722,13 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   const loadAllRef = useRef(loadAll);
   loadAllRef.current = loadAll;
 
+  const ordersRef = useRef(orders);
+  ordersRef.current = orders;
+  const setupRef = useRef(setup);
+  setupRef.current = setup;
+  const refreshPickingOnlyRef = useRef(refreshLiveAvailabilityAndPicking);
+  refreshPickingOnlyRef.current = refreshLiveAvailabilityAndPicking;
+
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const onMutated = (e: Event) => {
@@ -717,6 +745,25 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       window.removeEventListener('wms_online_orders_mutated', onMutated);
     };
   }, [marketplace]);
+
+  // Sinkron status picking live saat operator menyelesaikan tugas di PickingTasksView / WA #OUT (debounced, 0 stock refetch)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onPickingUpdated = () => {
+      if (!isTabActive || (typeof document !== 'undefined' && document.hidden)) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        refreshPickingOnlyRef.current(ordersRef.current, setupRef.current, { forceStock: false });
+      }, 750);
+    };
+    window.addEventListener('wms_picking_list_updated', onPickingUpdated);
+    window.addEventListener('picking_list_updated', onPickingUpdated);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('wms_picking_list_updated', onPickingUpdated);
+      window.removeEventListener('picking_list_updated', onPickingUpdated);
+    };
+  }, [isTabActive]);
 
   useOnlineOrdersSmartSync({
     marketplace,
@@ -1796,6 +1843,11 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                     Sedang Dipick{pickProg.pickedQty > 0 ? ` (${pickProg.pickedQty}/${pickProg.requiredQty})` : ''}
                   </span>
                 )}
+                {pickProg?.status === 'waiting_blok_f' && (
+                  <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-300 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-700">
+                    Menunggu Blok F
+                  </span>
+                )}
                 {pickProg?.status === 'waiting' && (
                   <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
                     Menunggu Pick
@@ -1812,8 +1864,8 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                 (pickProg?.status === 'short' || (whQty === 0 && it.item_type !== 'packaging')) &&
                 avail?.storeStocks &&
                 avail.storeStocks.length > 0 && (
-                  <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 mt-0.5">
-                    Stok Store: {avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ')}
+                  <div className="text-[10px] font-bold text-rose-600 dark:text-rose-400 mt-0.5">
+                    Store: {avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ')}
                   </div>
                 )}
             </div>
@@ -2239,37 +2291,73 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
           </div>
         )}
 
-        {/* Short Pick Alert di tab Sedang Diproses & Menunggu Pickup */}
-        {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && pickingProgress.shortPickAlerts.length > 0 && (
-          <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200 space-y-1.5 text-xs">
-            <div className="flex items-center gap-2 font-bold">
-              <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-              <span>
-                {pickingProgress.shortPickAlerts.length} item tidak terambil penuh saat picking selesai (Short Pick) — perlu tindak lanjut manual:
-              </span>
+        {/* Banner Hambatan Picking (Kurang / Lebih Ambil / Salah Ambil SKU) */}
+        {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') &&
+          (pickingProgress.shortPickAlerts.length > 0 ||
+            (pickingProgress.overPickAlerts?.length || 0) > 0 ||
+            (pickingProgress.wrongSkuAlerts?.length || 0) > 0) && (
+            <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200 space-y-2 text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                  <span>
+                    Temuan Hambatan Picking:{' '}
+                    {pickingProgress.shortPickAlerts.length > 0 && `${pickingProgress.shortPickAlerts.length} kurang`}
+                    {(pickingProgress.overPickAlerts?.length || 0) > 0 &&
+                      `${pickingProgress.shortPickAlerts.length > 0 ? ' · ' : ''}${pickingProgress.overPickAlerts!.length} lebih ambil`}
+                    {(pickingProgress.wrongSkuAlerts?.length || 0) > 0 &&
+                      `${pickingProgress.shortPickAlerts.length > 0 || (pickingProgress.overPickAlerts?.length || 0) > 0 ? ' · ' : ''}${pickingProgress.wrongSkuAlerts!.length} salah ambil SKU`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowObstaclesModal(true)}
+                  className="py-1.5 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold shrink-0 self-start sm:self-auto"
+                >
+                  Kroscek Stok &amp; Tindak Lanjut
+                </button>
+              </div>
+              {pickingProgress.shortPickAlerts.length > 0 && (
+                <div className="space-y-1 text-[11px] max-h-28 overflow-y-auto">
+                  {pickingProgress.shortPickAlerts.slice(0, 6).map((al, i) => {
+                    const cleanSku = String(al.item.sku || '').trim().toUpperCase();
+                    const avail = stockMap.get(cleanSku);
+                    const master = lookupProductBySku(cleanSku, productCatalog, al.item.nama_produk, al.item.size);
+                    const dispName = master.nama_produk || al.item.nama_produk || cleanSku;
+                    const dispSize = master.size && master.size !== '-' ? master.size : al.item.size && al.item.size !== '-' ? al.item.size : '';
+                    return (
+                      <div key={`${al.order.id}-${al.item.sku}-${i}`} className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                          <b>#{al.order.daily_seq_no || '-'}</b>
+                          <span className="font-mono">{al.order.order_no}</span>
+                          <span>·</span>
+                          <b className="font-mono">{cleanSku}</b>
+                          <span>({dispName})</span>
+                          {dispSize && (
+                            <span className="px-1.5 py-0.2 rounded bg-white/90 dark:bg-slate-900/70 border border-rose-200 dark:border-rose-800 text-[10px] font-bold text-slate-800 dark:text-slate-100">
+                              Size {dispSize}
+                            </span>
+                          )}
+                          <span>·</span>
+                          <b className="text-rose-700 dark:text-rose-300">Kurang {al.shortQty} pcs</b>
+                        </span>
+                        <span className="font-bold text-rose-600 dark:text-rose-400">
+                          {avail?.storeStocks?.length
+                            ? `Store: ${avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ')}`
+                            : 'Kosong (Cek Kroscek Stok)'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                  {pickingProgress.shortPickAlerts.length > 6 && (
+                    <div className="text-[10.5px] font-semibold text-rose-700 dark:text-rose-300">
+                      +{pickingProgress.shortPickAlerts.length - 6} item kurang lainnya — klik tombol Kroscek Stok untuk detail lengkap.
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-            <div className="space-y-1 text-[11px] max-h-32 overflow-y-auto">
-              {pickingProgress.shortPickAlerts.map((al, i) => {
-                const avail = stockMap.get(String(al.item.sku || '').trim().toUpperCase());
-                return (
-                  <div key={`${al.order.id}-${al.item.sku}-${i}`} className="flex flex-wrap items-center justify-between gap-2">
-                    <span>
-                      <b>#{al.order.daily_seq_no || '-'}</b>{' '}
-                      <span className="font-mono">{al.order.order_no}</span> ·{' '}
-                      <b className="font-mono">{al.item.sku}</b> ({al.item.nama_produk}) ·{' '}
-                      <b className="text-rose-700 dark:text-rose-300">Kurang {al.shortQty} pcs</b>
-                    </span>
-                    <span className="font-semibold text-amber-800 dark:text-amber-300">
-                      {avail?.storeStocks?.length
-                        ? `Stok Store: ${avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ')}`
-                        : 'Cek stok store / hubungi pembeli'}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
+          )}
 
         {/* 7 Tab Status Horizontal Swipe */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
@@ -3087,12 +3175,12 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                                     ) : (
                                       <span
                                         className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
-                                          whQty === 0
-                                            ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                                          whQty === 0 || isKosongOrEmptyLocation(lokasiLabel)
+                                            ? 'bg-rose-50 text-rose-600 border-rose-300 dark:bg-rose-950/60 dark:text-rose-400 dark:border-rose-800'
                                             : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
                                         }`}
                                       >
-                                        {lokasiLabel}
+                                        {whQty === 0 && isKosongOrEmptyLocation(lokasiLabel) ? 'Kosong' : lokasiLabel}
                                         {typeof whQty === 'number' ? ` [${whQty}]` : ''}
                                       </span>
                                     )}
@@ -3103,7 +3191,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                                           {avail.storeStocks.map((s) => (
                                             <span
                                               key={s.store}
-                                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold border bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700"
+                                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold border bg-rose-50 text-rose-600 border-rose-300 dark:bg-rose-950/60 dark:text-rose-400 dark:border-rose-800"
                                             >
                                               {s.store} [{s.qty}]
                                             </span>
@@ -3609,6 +3697,53 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
             else if (mode === 'label_a6') handlePrintLabelA6Orders(selectedOrders);
             else handleReprintPickingFromProcessing(selectedOrders);
           }}
+        />
+      )}
+
+      {/* Modal Hambatan Picking & Kroscek Stok */}
+      {showObstaclesModal && (
+        <OnlinePickingObstaclesModal
+          marketplaceLabel={meta.label}
+          shortPickAlerts={pickingProgress.shortPickAlerts.map((al) => ({
+            sku: al.item.sku,
+            nama_produk: al.item.nama_produk,
+            size: al.item.size,
+            shortQty: al.shortQty,
+            batchNoSj: al.batchNoSj,
+            invoicePicking: al.invoicePicking,
+            orderNo: al.order.order_no,
+            orderSeqNo: al.order.daily_seq_no,
+            recipientName: al.order.recipient_name,
+            orderId: al.order.id,
+          }))}
+          overPickAlerts={pickingProgress.overPickAlerts || []}
+          wrongSkuAlerts={pickingProgress.wrongSkuAlerts || []}
+          storePriority={setup.storePriority}
+          productCatalog={productCatalog}
+          blokFWaGroupTarget={setup.blokFWaGroupTarget}
+          onClose={() => setShowObstaclesModal(false)}
+          onMoveOrdersToPending={async (orderNos, suggestedReason) => {
+            const targetIds = orders
+              .filter((o) => orderNos.includes(o.order_no) && o.wms_status !== 'pending')
+              .map((o) => o.id);
+            if (targetIds.length === 0) {
+              onShowToast('Pesanan terdampak sudah berada di tab Pending.', 'info');
+              return;
+            }
+            try {
+              const next = await moveOrdersToPending(targetIds, suggestedReason, orders, actorName);
+              const filtered = next.filter((o) => o.marketplace === marketplace);
+              setOrders(filtered);
+              onShowToast(`${targetIds.length} pesanan dipindahkan ke Pending.`, 'success');
+              refreshLiveAvailabilityAndPicking(filtered, setup, { forceStock: false });
+            } catch (err: any) {
+              onShowToast(err?.message || 'Gagal memindahkan ke Pending', 'error');
+            }
+          }}
+          onAfterPickingAction={() => {
+            refreshLiveAvailabilityAndPicking(orders, setup, { forceStock: false });
+          }}
+          onShowToast={onShowToast}
         />
       )}
 
@@ -4341,9 +4476,20 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                             )}
                             <td className="border border-black p-1 font-mono font-bold">{it.sku}</td>
                             <td className="border border-black p-1 text-center font-mono font-bold bg-gray-50">
-                              <div>{lok}</div>
+                              <div
+                                style={
+                                  it.item_type !== 'packaging' && (isKosongOrEmptyLocation(lok) || (avail && avail.warehouseTotalQty === 0))
+                                    ? { color: '#dc2626', fontWeight: 700, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }
+                                    : undefined
+                                }
+                              >
+                                {it.item_type !== 'packaging' && isKosongOrEmptyLocation(lok) ? 'KOSONG' : lok}
+                              </div>
                               {storeFallback && (
-                                <div className="text-[7.5px] font-bold text-gray-700 leading-tight mt-0.5 border-t border-dashed border-gray-400 pt-0.5">
+                                <div
+                                  className="text-[7.5px] font-bold leading-tight mt-0.5 border-t border-dashed border-gray-400 pt-0.5"
+                                  style={{ color: '#dc2626', fontWeight: 700, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+                                >
                                   Store: {storeFallback}
                                 </div>
                               )}
@@ -4372,16 +4518,59 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
           {printPayload.blocks.map((block, bIdx) => {
             const invoiceCode = printPayload.invoiceMap?.get(block.batchNoSj) || block.batchNoSj;
             const qrSrc = printQrMap[block.batchNoSj];
-            const sortedItems = sortPickingItemsByLocationPriority(
-              block.pickingItems,
-              (it) => stockMap.get(it.sku)?.primaryLokasi || '-'
-            );
+            const isBlokFBlock = block.zone === 'BLOK_F' || isBlokFSjCode(block.batchNoSj);
+            const hasAllocated = Array.isArray(block.allocatedItems) && block.allocatedItems.length > 0;
+            const printRows = hasAllocated
+              ? sortPickingItemsByLocationPriority(block.allocatedItems!, (it) => it.lokasi || '-').map((it) => ({
+                  key: `${it.sku}-${it.lokasi}-${it.isKosong ? 'k' : 'a'}`,
+                  sku: it.sku,
+                  nama_produk: it.nama_produk,
+                  size: it.size,
+                  qty_req: it.qty_req,
+                  orderSeqNos: it.orderSeqNos,
+                  lok: it.isKosong
+                    ? it.kosongReason === 'TERPAKAI_BATCH_LAIN'
+                      ? 'KOSONG (TERPAKAI BATCH)'
+                      : 'KOSONG'
+                    : it.locationDetail || it.lokasi || '-',
+                  isKosong: it.isKosong || isKosongOrEmptyLocation(it.lokasi),
+                  storeStocks: it.storeStocks,
+                }))
+              : sortPickingItemsByLocationPriority(
+                  block.pickingItems,
+                  (it) => stockMap.get(it.sku)?.primaryLokasi || '-'
+                ).map((it) => {
+                  const avail = stockMap.get(it.sku);
+                  const rawLok = avail?.primaryLokasi || '-';
+                  const isEmpty = isKosongOrEmptyLocation(rawLok) || (avail ? avail.warehouseTotalQty === 0 : false);
+                  return {
+                    key: it.sku,
+                    sku: it.sku,
+                    nama_produk: it.nama_produk,
+                    size: it.size,
+                    qty_req: it.qty_req,
+                    orderSeqNos: it.orderSeqNos,
+                    lok: isEmpty ? 'KOSONG' : rawLok,
+                    isKosong: isEmpty,
+                    storeStocks:
+                      avail && avail.warehouseTotalQty < (Number(it.qty_req) || 1) ? avail.storeStocks : [],
+                  };
+                });
+
             return (
               <div key={block.batchNoSj} className={`p-4 ${bIdx > 0 ? 'break-before-page' : ''}`}>
                 <div className="flex justify-between items-center border-b-2 border-black pb-2 mb-3 gap-3">
                   <div>
+                    {isBlokFBlock && (
+                      <div
+                        className="inline-block px-2 py-0.5 mb-1 text-[10px] font-black uppercase tracking-wider border-2 border-black"
+                        style={{ backgroundColor: '#eef2ff', color: '#3730a3', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+                      >
+                        ZONA BLOK F — KHUSUS PIC BLOK F (SHOPEE / TIKTOK / IGLIVE / STUDIO)
+                      </div>
+                    )}
                     <h1 className="text-base font-black uppercase">
-                      SURAT JALAN PICKING {meta.upperTitle} — {block.label.toUpperCase()}
+                      SURAT JALAN PICKING {isBlokFBlock ? 'BLOK F ' : ''}{meta.upperTitle} — {block.label.toUpperCase()}
                     </h1>
                     <div className="text-[10px] mt-0.5">
                       Batch: <b>{block.batchNoSj}</b> · No: <b>#{block.seqStart} – #{block.seqEnd}</b> ({block.totalOrders} pesanan · {block.totalPickQty} pcs)
@@ -4402,40 +4591,47 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                     <tr className="bg-gray-200">
                       <th className="border border-black p-1.5 w-[14%]">No</th>
                       <th className="border border-black p-1.5 w-[20%]">SKU</th>
-                      <th className="border border-black p-1.5 w-[12%]">Lokasi</th>
-                      <th className="border border-black p-1.5 w-[38%]">Nama Produk</th>
+                      <th className="border border-black p-1.5 w-[15%]">Lokasi</th>
+                      <th className="border border-black p-1.5 w-[35%]">Nama Produk</th>
                       <th className="border border-black p-1.5 w-[8%]">Qty</th>
                       <th className="border border-black p-1.5 w-[8%]">Ceklis</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {sortedItems.map((it) => {
-                      const avail = stockMap.get(it.sku);
-                      const lok = avail?.primaryLokasi || '-';
+                    {printRows.map((row) => {
                       const storeFallback =
-                        avail &&
-                        avail.warehouseTotalQty < (Number(it.qty_req) || 1) &&
-                        avail.storeStocks.length > 0
-                          ? avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')
+                        row.storeStocks && row.storeStocks.length > 0
+                          ? row.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')
                           : '';
                       return (
-                        <tr key={it.sku}>
+                        <tr key={row.key}>
                           <td className="border border-black p-1.5 font-mono font-bold text-[9.5px]">
-                            {it.orderSeqNos.map((n) => `#${n}`).join(', ')}
+                            {row.orderSeqNos.map((n) => `#${n}`).join(', ')}
                           </td>
-                          <td className="border border-black p-1.5 font-mono font-bold">{it.sku}</td>
+                          <td className="border border-black p-1.5 font-mono font-bold">{row.sku}</td>
                           <td className="border border-black p-1.5 text-center font-mono font-black text-xs bg-gray-100">
-                            <div>{lok}</div>
+                            <div
+                              style={
+                                row.isKosong
+                                  ? { color: '#dc2626', fontWeight: 700, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }
+                                  : undefined
+                              }
+                            >
+                              {row.lok}
+                            </div>
                             {storeFallback && (
-                              <div className="text-[8px] font-bold text-gray-800 leading-tight mt-0.5 border-t border-dashed border-gray-500 pt-0.5">
+                              <div
+                                className="text-[8px] font-bold leading-tight mt-0.5 border-t border-dashed border-gray-500 pt-0.5"
+                                style={{ color: '#dc2626', fontWeight: 700, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+                              >
                                 Store: {storeFallback}
                               </div>
                             )}
                           </td>
                           <td className="border border-black p-1.5">
-                            {it.nama_produk} {it.size && it.size !== '-' ? `(${it.size})` : ''}
+                            {row.nama_produk} {row.size && row.size !== '-' ? `(${row.size})` : ''}
                           </td>
-                          <td className="border border-black p-1.5 text-center font-black text-xs">{it.qty_req}</td>
+                          <td className="border border-black p-1.5 text-center font-black text-xs">{row.qty_req}</td>
                           <td className="border border-black p-1.5 text-center">☐</td>
                         </tr>
                       );

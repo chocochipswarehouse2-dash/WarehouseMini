@@ -637,6 +637,22 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
                 )}
               </div>
 
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                <h3 className="font-bold text-slate-900 dark:text-white">
+                  Grup WA Khusus Tugas Picking Zona Blok F (Shopee / TikTok / IGLive / Studio)
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Jika batch memiliki stok di area Blok F, tugas picking otomatis dipisah (<span className="font-mono font-semibold">-BF</span>) dengan QR <span className="font-mono font-semibold">#OUT</span> tersendiri dan dikirim ke grup ini. Jika dikosongkan, mengikuti grup WA picking utama.
+                </p>
+                <input
+                  type="text"
+                  value={draft.blokFWaGroupTarget || ''}
+                  onChange={(e) => setDraft({ ...draft, blokFWaGroupTarget: e.target.value })}
+                  placeholder="ID Grup WA Blok F (mis. 120363xxxxxxxx@g.us — opsional)"
+                  className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono"
+                />
+              </div>
+
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
                 <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex items-start justify-between gap-3">
                   <div className="flex items-start gap-2">

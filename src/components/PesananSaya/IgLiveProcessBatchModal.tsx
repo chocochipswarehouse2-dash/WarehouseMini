@@ -14,6 +14,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { ProductItem } from '../../types';
+import { lookupProductBySku } from '../../utils/productLookup';
 import {
   IGLiveOrder,
   IGLivePlannedCourierBlock,
@@ -72,6 +73,7 @@ export const IgLiveProcessBatchModal: React.FC<IgLiveProcessBatchModalProps> = (
     const list: Array<{
       sku: string;
       nama_produk: string;
+      size: string;
       req: number;
       whQty: number;
       storeStocks: Array<{ store: string; qty: number }>;
@@ -84,9 +86,11 @@ export const IgLiveProcessBatchModal: React.FC<IgLiveProcessBatchModalProps> = (
         const whQty = avail?.warehouseTotalQty ?? 0;
         if (whQty < it.qty_req) {
           seen.add(it.sku);
+          const master = lookupProductBySku(it.sku, productCatalog, it.nama_produk, it.size);
           list.push({
             sku: it.sku,
-            nama_produk: it.nama_produk,
+            nama_produk: master.nama_produk || it.nama_produk,
+            size: master.size && master.size !== '-' ? master.size : it.size || '-',
             req: it.qty_req,
             whQty,
             storeStocks: avail?.storeStocks || [],
@@ -95,7 +99,7 @@ export const IgLiveProcessBatchModal: React.FC<IgLiveProcessBatchModalProps> = (
       }
     }
     return list;
-  }, [plan.blocks, stockMap]);
+  }, [plan.blocks, stockMap, productCatalog]);
 
   const totalWarehousePickQty = useMemo(
     () => plan.blocks.reduce((sum, b) => sum + b.totalPickQty, 0),
@@ -264,8 +268,13 @@ export const IgLiveProcessBatchModal: React.FC<IgLiveProcessBatchModalProps> = (
                     key={s.sku}
                     className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-white/80 dark:bg-slate-900/70 px-2.5 py-1 rounded-lg border border-amber-200/80 dark:border-amber-800/60"
                   >
-                    <div>
-                      <span className="font-mono font-bold text-slate-900 dark:text-white">{s.sku}</span>{' '}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">{s.sku}</span>
+                      {s.size && s.size !== '-' && (
+                        <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200">
+                          Size {s.size}
+                        </span>
+                      )}
                       <span className="text-slate-600 dark:text-slate-300">— {s.nama_produk}</span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -273,7 +282,7 @@ export const IgLiveProcessBatchModal: React.FC<IgLiveProcessBatchModalProps> = (
                         Butuh {s.req} · Gudang {s.whQty}
                       </span>
                       {s.storeStocks.length > 0 && (
-                        <span className="font-mono text-[10.5px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200">
+                        <span className="font-mono font-bold text-[10.5px] px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400">
                           Store: {s.storeStocks.map((st) => `${st.store}[${st.qty}]`).join(' · ')}
                         </span>
                       )}

@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { lookupProductBySku } from '../../utils/productLookup';
 import {
   X,
   Eye,
@@ -596,12 +597,22 @@ export const OrderActionSheet: React.FC<OrderActionSheetProps> = ({
                       className="px-3 py-2.5 flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
-                          {it.nama_produk || it.sku}
-                        </p>
-                        <p className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                          {it.sku} · x{it.qty} · {it.fulfillment || 'Marketplace'}
-                        </p>
+                        {(() => {
+                          const m = lookupProductBySku(it.sku, undefined, it.nama_produk, it.size);
+                          const dispName = m.nama_produk || it.nama_produk || it.sku;
+                          const dispSize = m.size && m.size !== '-' ? m.size : it.size && it.size !== '-' ? it.size : '';
+                          return (
+                            <>
+                              <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                                {dispName}
+                                {dispSize ? <span className="ml-1.5 text-[10.5px] font-bold text-indigo-600 dark:text-indigo-400">({dispSize})</span> : null}
+                              </p>
+                              <p className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                                {it.sku}{dispSize ? ` · Size ${dispSize}` : ''} · x{it.qty} · {it.fulfillment || 'Marketplace'}
+                              </p>
+                            </>
+                          );
+                        })()}
                       </div>
                       {isSold ? (
                         <button

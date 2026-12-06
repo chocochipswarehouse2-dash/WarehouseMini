@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { lookupProductBySku } from '../../../utils/productLookup';
 import {
   X,
   Printer,
@@ -33,6 +34,12 @@ import {
   fetchServerOrdersStatusByIds,
 } from '../../../services/onlineFulfilmentService';
 import { getFonnteConfig } from '../../../services/whatsapp';
+import {
+  fetchActivePickingReservationsForSkus,
+  allocateBlocksByZoneWithReservations,
+  ActiveSkuReservation,
+  isKosongOrEmptyLocation,
+} from '../../../services/pickingZoneAndAuditService';
 
 interface OnlineProcessBatchModalProps {
   selectedOrders: OnlineOrder[];
@@ -107,6 +114,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
     batchIndexStartOverride?: number;
   } | null>(null);
   const [alreadyClaimedByOther, setAlreadyClaimedByOther] = useState<OnlineOrder[]>([]);
+  const [activeReservations, setActiveReservations] = useState<Map<string, ActiveSkuReservation>>(new Map());
 
   const fonnteCfg = useMemo(() => getFonnteConfig(), []);
 
@@ -175,40 +183,114 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
     [effectiveSelectedOrders, allOrders, seqDate, setup, marketplace, serverSeqOverride]
   );
 
-  // Hitung item yang stok gudangnya kurang dari total kebutuhan di batch
-  const shortageSummary = useMemo(() => {
-    const reqBySku = new Map<string, { sku: string; nama: string; size: string; qtyReq: number }>();
-    for (const block of planned.blocks) {
-      for (const it of block.pickingItems) {
-        const prev = reqBySku.get(it.sku);
-        if (prev) prev.qtyReq += it.qty_req;
-        else reqBySku.set(it.sku, { sku: it.sku, nama: it.nama_produk, size: it.size, qtyReq: it.qty_req });
+  // Ambil reservasi stok dari antrean picking_list aktif lintas channel (on-demand hanya untuk SKU batch ini)
+  const batchSkuSignature = useMemo(() => {
+    const skus = new Set<string>();
+    for (const b of planned.blocks) {
+      for (const it of b.pickingItems) {
+        if (it.sku) skus.add(String(it.sku).trim().toUpperCase());
       }
     }
+    return Array.from(skus).sort().join(',');
+  }, [planned.blocks]);
+
+  useEffect(() => {
+    if (!batchSkuSignature) {
+      setActiveReservations(new Map());
+      return;
+    }
+    let cancelled = false;
+    fetchActivePickingReservationsForSkus(batchSkuSignature.split(','))
+      .then((resMap) => {
+        if (!cancelled) setActiveReservations(resMap);
+      })
+      .catch(() => {
+        if (!cancelled) setActiveReservations(new Map());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [batchSkuSignature]);
+
+  // Alokasi 2-Zona (Warehouse vs Blok F) memperhitungkan antrean picking aktif lintas channel
+  const zoneAllocations = useMemo(
+    () =>
+      allocateBlocksByZoneWithReservations(
+        planned.blocks.map((b) => ({
+          batchNoSj: b.batchNoSj,
+          pickingItems: b.pickingItems.map((it) => ({
+            sku: it.sku,
+            nama_produk: it.nama_produk,
+            size: it.size,
+            qty_req: it.qty_req,
+            orderSeqNos: it.orderSeqNos,
+          })),
+        })),
+        stockMap,
+        activeReservations
+      ),
+    [planned.blocks, stockMap, activeReservations]
+  );
+
+  // Hitung item yang stok bebasnya kurang dari kebutuhan (memperhitungkan reservasi antrean picking aktif)
+  const shortageSummary = useMemo(() => {
     const list: Array<{
       sku: string;
       nama: string;
       size: string;
       qtyReq: number;
       whQty: number;
+      reservedQty: number;
+      kosongQty: number;
+      reason: 'STOK_FISIK_KURANG' | 'TERPAKAI_BATCH_LAIN';
+      holdingBatches: Array<{ no_sj: string; qty: number }>;
       storeStocks: Array<{ store: string; qty: number }>;
     }> = [];
-    for (const item of reqBySku.values()) {
-      const avail = stockMap.get(item.sku);
-      const whQty = avail?.warehouseTotalQty ?? 0;
-      if (whQty < item.qtyReq) {
-        list.push({
-          ...item,
-          whQty,
-          storeStocks: avail?.storeStocks || [],
-        });
+    const seen = new Map<string, number>();
+
+    for (const alloc of zoneAllocations.values()) {
+      for (const it of alloc.warehouseItems) {
+        if (!it.isKosong) continue;
+        const avail = stockMap.get(it.sku);
+        const resv = activeReservations.get(it.sku);
+        const existingIdx = seen.get(it.sku);
+        if (existingIdx !== undefined) {
+          list[existingIdx].kosongQty += it.qty_req;
+          list[existingIdx].qtyReq += it.qty_req;
+        } else {
+          seen.set(it.sku, list.length);
+          list.push({
+            sku: it.sku,
+            nama: it.nama_produk,
+            size: it.size,
+            qtyReq: it.qty_req,
+            whQty: avail?.warehouseTotalQty ?? 0,
+            reservedQty: resv?.totalReserved ?? 0,
+            kosongQty: it.qty_req,
+            reason: it.kosongReason === 'TERPAKAI_BATCH_LAIN' ? 'TERPAKAI_BATCH_LAIN' : 'STOK_FISIK_KURANG',
+            holdingBatches: (resv?.holdingBatches || []).map((h) => ({ no_sj: h.no_sj, qty: h.qty })),
+            storeStocks: avail?.storeStocks || [],
+          });
+        }
       }
     }
     return list;
-  }, [planned.blocks, stockMap]);
+  }, [zoneAllocations, stockMap, activeReservations]);
+
+  const totalBlokFBlocksCount = useMemo(() => {
+    let cnt = 0;
+    for (const alloc of zoneAllocations.values()) {
+      if (alloc.hasBlokF) cnt += 1;
+    }
+    return cnt;
+  }, [zoneAllocations]);
 
   const handleCopyWa = (block: PlannedCourierBlock) => {
-    const txt = generateOnlinePickingWaMessage(block, stockMap, undefined, marketplace);
+    const alloc = zoneAllocations.get(block.batchNoSj);
+    const blockWithAlloc: PlannedCourierBlock = alloc
+      ? { ...block, zone: 'WAREHOUSE', allocatedItems: alloc.warehouseItems }
+      : block;
+    const txt = generateOnlinePickingWaMessage(blockWithAlloc, stockMap, undefined, marketplace);
     navigator.clipboard.writeText(txt);
     setCopiedBatch(block.batchNoSj);
     onShowToast(`Teks WA ${block.label} disalin`, 'info');
@@ -369,27 +451,60 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
             </div>
           )}
 
-          {/* Info Stok Kurang di Gudang + Stok Store Maks 3 */}
+          {/* Info Stok Kurang / Terpakai Antrean Picking Aktif + Stok Store (WAJIB MERAH BOLD) */}
           {!loadingStock && shortageSummary.length > 0 && (
-            <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 space-y-1.5">
-              <div className="flex items-center gap-2 font-bold">
-                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                <span>{shortageSummary.length} SKU stok rak gudang kurang dari kebutuhan batch</span>
+            <div className="p-3 rounded-xl border border-rose-300 bg-rose-50/80 dark:border-rose-800 dark:bg-rose-950/40 text-slate-800 dark:text-slate-100 space-y-1.5">
+              <div className="flex items-center gap-2 font-bold text-rose-700 dark:text-rose-400">
+                <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                <span>
+                  {shortageSummary.length} SKU stok bebas kurang — tetap masuk lembar picking Warehouse dengan tanda Kosong
+                </span>
               </div>
-              <div className="space-y-1 text-[11px] max-h-28 overflow-y-auto">
+              <div className="space-y-1.5 text-[11px] max-h-36 overflow-y-auto">
                 {shortageSummary.map((s) => (
-                  <div key={s.sku} className="flex flex-wrap items-center justify-between gap-2">
-                    <span>
-                      <b className="font-mono">{s.sku}</b> — {s.nama} ({s.size}): butuh <b>{s.qtyReq}</b>, rak gudang{' '}
-                      <b>{s.whQty}</b>
-                    </span>
-                    <span className="font-semibold text-amber-800 dark:text-amber-300">
+                  <div
+                    key={s.sku}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 bg-white/80 dark:bg-slate-900/60 px-2.5 py-1.5 rounded-lg border border-rose-200/70 dark:border-rose-900/60"
+                  >
+                    <div>
+                      <b className="font-mono">{s.sku}</b> — {s.nama} ({s.size}):{' '}
+                      <span className="font-bold text-rose-600 dark:text-rose-400">
+                        Kosong ×{s.kosongQty}
+                      </span>{' '}
+                      (Stok fisik rak: <b>{s.whQty}</b>
+                      {s.reservedQty > 0 ? `, terpakai antrean picking: ${s.reservedQty}` : ''})
+                      {s.reason === 'TERPAKAI_BATCH_LAIN' && s.holdingBatches.length > 0 && (
+                        <div className="text-[10px] text-amber-700 dark:text-amber-300 font-semibold mt-0.5">
+                          Dipakai batch aktif: {s.holdingBatches.slice(0, 3).map((h) => `${h.no_sj} (${h.qty})`).join(', ')}
+                        </div>
+                      )}
+                    </div>
+                    <span className="font-bold text-rose-600 dark:text-rose-400 shrink-0">
                       {s.storeStocks.length > 0
-                        ? `Stok Store: ${s.storeStocks.map((st) => `${st.store} [${st.qty}]`).join(' · ')}`
-                        : 'Stok store prioritas kosong'}
+                        ? `Store: ${s.storeStocks.map((st) => `${st.store} [${st.qty}]`).join(' · ')}`
+                        : 'Kosong (Store juga kosong)'}
                     </span>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {/* Info Pemisahan 2 Zona Warehouse vs Blok F */}
+          {!loadingStock && totalBlokFBlocksCount > 0 && (
+            <div className="p-3 rounded-xl border border-indigo-200 bg-indigo-50/70 dark:border-indigo-800 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200 text-[11px] flex items-start gap-2">
+              <MapPin className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold">
+                  Pemisahan 2 Zona Aktif ({totalBlokFBlocksCount} blok memiliki stok di area Blok F)
+                </div>
+                <div className="mt-0.5 leading-relaxed">
+                  Tugas picking otomatis dipisah menjadi <b>Warehouse</b> (<span className="font-mono">batch_id</span>) dan{' '}
+                  <b>Blok F</b> (<span className="font-mono">batch_id-BF</span>) dengan QR <span className="font-mono">#OUT</span> dan kertas SJ berbeda.
+                  {setup.blokFWaGroupTarget
+                    ? ` Pesan WA Blok F dikirim ke grup khusus (${setup.blokFWaGroupTarget}).`
+                    : ' Grup WA khusus Blok F belum diisi di Pengaturan (sementara ikut grup WA utama).'}
+                </div>
               </div>
             </div>
           )}
@@ -519,10 +634,18 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
             <div className="space-y-2">
               {planned.blocks.map((block) => {
                 const isExp = expandedBlock === block.batchNoSj;
-                const sortedPickItems = sortPickingItemsByLocationPriority(
-                  block.pickingItems,
-                  (it) => stockMap.get(it.sku)?.primaryLokasi || '-'
-                );
+                const alloc = zoneAllocations.get(block.batchNoSj);
+                const whQtyTotal = alloc ? alloc.warehouseItems.reduce((s, x) => s + x.qty_req, 0) : block.totalPickQty;
+                const bfQtyTotal = alloc ? alloc.blokFItems.reduce((s, x) => s + x.qty_req, 0) : 0;
+                const kosongQtyTotal = alloc
+                  ? alloc.warehouseItems.filter((x) => x.isKosong).reduce((s, x) => s + x.qty_req, 0)
+                  : 0;
+                const sortedWhItems = alloc
+                  ? sortPickingItemsByLocationPriority(alloc.warehouseItems, (it) => it.lokasi || '-')
+                  : [];
+                const sortedBfItems = alloc
+                  ? sortPickingItemsByLocationPriority(alloc.blokFItems, (it) => it.lokasi || 'TIKTOK')
+                  : [];
 
                 return (
                   <div
@@ -541,8 +664,18 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
                           </span>
                           <span className="font-mono text-[10px] text-slate-500">{block.batchNoSj}</span>
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {block.totalOrders} pesanan · {block.pickingItems.length} SKU ({block.totalPickQty} pcs diambil dari rak)
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          <span>{block.totalOrders} pesanan · Warehouse: <b>{whQtyTotal} pcs</b></span>
+                          {bfQtyTotal > 0 && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 font-bold text-[10px]">
+                              + Blok F (-BF): {bfQtyTotal} pcs
+                            </span>
+                          )}
+                          {kosongQtyTotal > 0 && (
+                            <span className="font-bold text-rose-600 dark:text-rose-400 text-[10px]">
+                              · Kosong: {kosongQtyTotal} pcs
+                            </span>
+                          )}
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -570,31 +703,97 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
                     </div>
 
                     {isExp && (
-                      <div className="border-t border-slate-100 dark:border-slate-800 px-3.5 py-2 bg-slate-50/60 dark:bg-slate-800/30 divide-y divide-slate-100 dark:divide-slate-800 max-h-48 overflow-y-auto">
-                        {sortedPickItems.map((it) => {
-                          const avail = stockMap.get(it.sku);
-                          return (
-                            <div key={it.sku} className="py-1.5 flex items-center justify-between gap-2 text-[11px]">
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 font-mono font-bold text-[10px]">
-                                    <MapPin className="w-2.5 h-2.5" />
-                                    {avail?.primaryLokasi || '-'}
-                                  </span>
-                                  <span className="font-mono font-bold text-slate-900 dark:text-white">{it.sku}</span>
-                                  <span className="text-slate-600 dark:text-slate-300 truncate">{it.nama_produk}</span>
-                                </div>
-                                <div className="text-[10px] text-slate-500 mt-0.5">
-                                  Untuk pesanan: {it.orderSeqNos.map((n) => `#${n}`).join(', ')}
-                                  {avail ? ` · Stok rak: ${avail.warehouseTotalQty} pcs` : ''}
-                                </div>
-                              </div>
-                              <span className="font-extrabold text-slate-900 dark:text-white tabular-nums shrink-0">
-                                ×{it.qty_req}
-                              </span>
+                      <div className="border-t border-slate-100 dark:border-slate-800 px-3.5 py-2 bg-slate-50/60 dark:bg-slate-800/30 space-y-2 max-h-56 overflow-y-auto">
+                        {sortedWhItems.length > 0 && (
+                          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 pb-1">
+                              Zona Warehouse ({block.batchNoSj})
                             </div>
-                          );
-                        })}
+                            {sortedWhItems.map((it, idx) => {
+                              const avail = stockMap.get(it.sku);
+                              const isEmpty = it.isKosong || isKosongOrEmptyLocation(it.lokasi);
+                              const master = lookupProductBySku(it.sku, undefined, it.nama_produk, it.size);
+                              const dispName = master.nama_produk || it.nama_produk;
+                              const dispSize = master.size && master.size !== '-' ? master.size : it.size && it.size !== '-' ? it.size : '';
+                              return (
+                                <div key={`${it.sku}-wh-${idx}`} className="py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      {isEmpty ? (
+                                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-800 font-mono font-bold text-rose-600 dark:text-rose-400 text-[10px]">
+                                          {it.kosongReason === 'TERPAKAI_BATCH_LAIN' ? 'KOSONG (TERPAKAI BATCH)' : 'KOSONG'}
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 font-mono font-bold text-[10px]">
+                                          <MapPin className="w-2.5 h-2.5" />
+                                          {it.lokasi}
+                                        </span>
+                                      )}
+                                      <span className="font-mono font-bold text-slate-900 dark:text-white">{it.sku}</span>
+                                      {dispSize && (
+                                        <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200">
+                                          Size {dispSize}
+                                        </span>
+                                      )}
+                                      <span className="text-slate-600 dark:text-slate-300 truncate">{dispName}</span>
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2">
+                                      <span>Pesanan: {it.orderSeqNos.map((n) => `#${n}`).join(', ')}</span>
+                                      {!isEmpty && it.locationDetail && <span>· Rak: {it.locationDetail}</span>}
+                                      {isEmpty && avail && avail.storeStocks.length > 0 && (
+                                        <span className="font-bold text-rose-600 dark:text-rose-400">
+                                          · Store: {avail.storeStocks.map((st) => `${st.store} [${st.qty}]`).join(', ')}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <span className="font-extrabold text-slate-900 dark:text-white tabular-nums shrink-0">
+                                    ×{it.qty_req}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {sortedBfItems.length > 0 && (
+                          <div className="divide-y divide-indigo-100 dark:divide-indigo-900/50 pt-1.5 border-t border-indigo-200 dark:border-indigo-900/60">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 pb-1">
+                              Zona Blok F ({alloc?.blokFBatchNoSj}) — Tugas &amp; QR Terpisah
+                            </div>
+                            {sortedBfItems.map((it, idx) => {
+                              const master = lookupProductBySku(it.sku, undefined, it.nama_produk, it.size);
+                              const dispName = master.nama_produk || it.nama_produk;
+                              const dispSize = master.size && master.size !== '-' ? master.size : it.size && it.size !== '-' ? it.size : '';
+                              return (
+                                <div key={`${it.sku}-bf-${idx}`} className="py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-600 text-white font-mono font-bold text-[10px]">
+                                        <MapPin className="w-2.5 h-2.5" />
+                                        {it.lokasi}
+                                      </span>
+                                      <span className="font-mono font-bold text-slate-900 dark:text-white">{it.sku}</span>
+                                      {dispSize && (
+                                        <span className="px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold text-indigo-700 dark:text-indigo-200">
+                                          Size {dispSize}
+                                        </span>
+                                      )}
+                                      <span className="text-slate-600 dark:text-slate-300 truncate">{dispName}</span>
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 mt-0.5">
+                                      Pesanan: {it.orderSeqNos.map((n) => `#${n}`).join(', ')}
+                                      {it.locationDetail ? ` · Rak: ${it.locationDetail}` : ''}
+                                    </div>
+                                  </div>
+                                  <span className="font-extrabold text-indigo-700 dark:text-indigo-300 tabular-nums shrink-0">
+                                    ×{it.qty_req}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

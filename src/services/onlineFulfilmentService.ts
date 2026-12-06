@@ -14,6 +14,21 @@ import { sendFonnteMessage, getFonnteConfig } from './whatsapp';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 import { lookupProductBySku } from '../utils/productLookup';
 import { getCachedHandoverList } from './pengirimanPaket';
+import {
+  expandBatchIdsWithBlokF,
+  getParentBatchSjCode,
+  getBlokFSjCode,
+  isBlokFSjCode,
+  fetchActivePickingReservationsForSkus,
+  allocateBlocksByZoneWithReservations,
+  fetchPickingLogAuditForPickingRows,
+  type PickingZoneType,
+  type ZoneAllocatedPickingItem,
+  type OverPickAlertEntry,
+  type WrongSkuAlertEntry,
+  type PickingLogAuditResult,
+} from './pickingZoneAndAuditService';
+import { reconcilePendingPickingWithWaLogs } from './pickingSync';
 
 export type OnlineMarketplace = 'shopee' | 'tiktok' | 'website' | 'woocommerce' | string;
 
@@ -270,6 +285,7 @@ export interface OnlineFulfilmentSetup {
     instantBlockMin: number;
   };
   waAlertPhones: string[];
+  blokFWaGroupTarget?: string;
   templates: ImportTemplateConfig[];
   wooDefaultCourier?: string;
   updated_at?: string;
@@ -372,6 +388,7 @@ export const DEFAULT_ONLINE_FULFILMENT_SETUP: OnlineFulfilmentSetup = {
     instantBlockMin: 60,
   },
   waAlertPhones: [],
+  blokFWaGroupTarget: '',
   wooDefaultCourier: 'JNE REG',
   templates: [
     {
@@ -4512,11 +4529,14 @@ export interface PlannedCourierBlock {
   courierGroup: CourierGroup;
   label: string;
   batchNoSj: string;
+  parentBatchNoSj?: string;
+  zone?: PickingZoneType;
   seqDate: string;
   seqStart: number;
   seqEnd: number;
   plannedOrders: PlannedOrderWithSeq[];
   pickingItems: PlannedPickingAggregateItem[];
+  allocatedItems?: ZoneAllocatedPickingItem[];
   totalOrders: number;
   totalPickQty: number;
 }
@@ -4529,7 +4549,14 @@ export interface SkuAvailabilityInfo {
   storeStocks: Array<{ store: string; qty: number }>;
 }
 
-export type ItemPickingLiveStatus = 'waiting' | 'picked' | 'picking' | 'short' | 'manual' | 'untracked';
+export type ItemPickingLiveStatus =
+  | 'waiting'
+  | 'waiting_blok_f'
+  | 'picked'
+  | 'picking'
+  | 'short'
+  | 'manual'
+  | 'untracked';
 
 export interface ItemPickingProgress {
   status: ItemPickingLiveStatus;
@@ -4537,6 +4564,7 @@ export interface ItemPickingProgress {
   requiredQty: number;
   shortQty: number;
   invoicePicking?: string;
+  blokFInvoicePicking?: string;
   pickerName?: string;
   lokasiPicked?: string;
 }
@@ -4552,7 +4580,10 @@ export interface ShortPickAlertEntry {
 export interface OnlinePickingProgressResult {
   itemStatusMap: Map<string, ItemPickingProgress>;
   batchMetaMap: Map<string, { invoicePicking: string; isCompleted: boolean; totalReq: number; totalPicked: number }>;
+  blokFBatchMetaMap?: Map<string, { blokFSj: string; invoicePicking: string; isCompleted: boolean; totalReq: number; totalPicked: number }>;
   shortPickAlerts: ShortPickAlertEntry[];
+  overPickAlerts?: OverPickAlertEntry[];
+  wrongSkuAlerts?: WrongSkuAlertEntry[];
 }
 
 function formatLocalDateYmd(d: Date): string {
@@ -5223,27 +5254,46 @@ export function generateOnlinePickingWaMessage(
   marketplace: OnlineMarketplace = 'shopee'
 ): string {
   const mpTitle = getMarketplaceLabel(marketplace).toUpperCase();
+  const isBlokF = block.zone === 'BLOK_F' || isBlokFSjCode(block.batchNoSj);
   const lines: string[] = [];
-  lines.push(`📦 *TUGAS PICKING ${mpTitle} — ${block.label.toUpperCase()}*`);
-  lines.push(`Kode Batch: *${block.batchNoSj}*`);
+  if (isBlokF) {
+    lines.push(`📍 *TUGAS PICKING BLOK F — ${mpTitle} (${block.label.toUpperCase()})*`);
+    lines.push(`Kode SJ Blok F: *${block.batchNoSj}* (Induk: ${block.parentBatchNoSj || getParentBatchSjCode(block.batchNoSj)})`);
+  } else {
+    lines.push(`📦 *TUGAS PICKING ${mpTitle} — ${block.label.toUpperCase()}*`);
+    lines.push(`Kode Batch: *${block.batchNoSj}*`);
+  }
   lines.push(`No. Urut: *#${block.seqStart} – #${block.seqEnd}* (${block.totalOrders} pesanan · ${block.totalPickQty} pcs)`);
   if (invoicePicking) {
     lines.push(`Tag Scan WA: \`#OUT ${invoicePicking}\``);
   }
   lines.push('');
 
-  const itemsWithLoc = sortPickingItemsByLocationPriority(
-    block.pickingItems.map((it) => {
-      const avail = stockMap.get(it.sku);
-      return {
-        ...it,
-        lokasi: avail?.primaryLokasi || '-',
-        whQty: avail?.warehouseTotalQty ?? 0,
-        storeStocks: avail?.storeStocks || [],
-      };
-    }),
-    (it) => it.lokasi
-  );
+  const itemsWithLoc =
+    Array.isArray(block.allocatedItems) && block.allocatedItems.length > 0
+      ? sortPickingItemsByLocationPriority(
+          block.allocatedItems.map((it) => ({
+            ...it,
+            lokasi: it.isKosong && it.lokasi === '-' ? (it.kosongReason === 'TERPAKAI_BATCH_LAIN' ? 'KOSONG (TERPAKAI BATCH LAIN)' : 'STOK KOSONG') : it.lokasi || '-',
+            whQty: it.freeBeforeQty,
+            storeStocks: it.storeStocks || [],
+          })),
+          (it) => (it.isKosong && it.lokasi.includes('KOSONG') ? 'KOSONG' : it.lokasi)
+        )
+      : sortPickingItemsByLocationPriority(
+          block.pickingItems.map((it) => {
+            const avail = stockMap.get(it.sku);
+            return {
+              ...it,
+              lokasi: avail?.primaryLokasi || '-',
+              locationDetail: avail?.primaryLokasi || '-',
+              isKosong: (avail?.warehouseTotalQty ?? 0) < it.qty_req,
+              whQty: avail?.warehouseTotalQty ?? 0,
+              storeStocks: avail?.storeStocks || [],
+            };
+          }),
+          (it) => it.lokasi
+        );
 
   const byLoc = new Map<string, typeof itemsWithLoc>();
   for (const it of itemsWithLoc) {
@@ -5257,9 +5307,12 @@ export function generateOnlinePickingWaMessage(
     for (const it of list) {
       const seqLabel = it.orderSeqNos.map((n) => `#${n}`).join(', ');
       lines.push(`• *${it.sku}* — ${it.nama_produk} (${it.size}) × *${it.qty_req} pcs* [${seqLabel}]`);
-      if (it.whQty < it.qty_req && it.storeStocks.length > 0) {
-        const stTxt = it.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ');
-        lines.push(`  _⚠️ Stok gudang ${it.whQty} pcs · Store: ${stTxt}_`);
+      if (it.isKosong || it.whQty < it.qty_req) {
+        const stTxt = it.storeStocks.length > 0
+          ? it.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ')
+          : 'Store kosong';
+        const note = it.locationDetail && it.locationDetail !== loc ? `${it.locationDetail} · ` : '';
+        lines.push(`  _⚠️ ${note}Store: ${stTxt}_`);
       }
     }
   }
@@ -5573,68 +5626,175 @@ export async function commitOnlineBatchPicking(params: {
       );
     };
 
+    // 4. Tarik antrean picking_list aktif lintas channel (on-demand) untuk Virtual Stock Reservation + Split 2 Zona (Warehouse vs Blok F)
+    const allCommitSkus = Array.from(
+      new Set(rebuilt.blocks.flatMap((b) => b.pickingItems.map((it) => it.sku)).filter(Boolean))
+    );
+    const activeReservations = await fetchActivePickingReservationsForSkus(
+      allCommitSkus,
+      expandBatchIdsWithBlokF(rebuilt.blocks.map((b) => b.batchNoSj))
+    );
+    const zoneAllocations = allocateBlocksByZoneWithReservations(rebuilt.blocks, stockMap, activeReservations);
+    const printBlocks: PlannedCourierBlock[] = [];
+    const blokFWaTarget = String(effectiveSetup.blokFWaGroupTarget || '').trim();
+
     const succeededBlockOrderIds = new Set<string>();
     for (const block of rebuilt.blocks) {
-      let invoicePicking: string | undefined;
-      if (block.pickingItems.length > 0) {
-        const pickingPayload = sortPickingItemsByLocationPriority(
-          block.pickingItems.map((it) => {
-            const avail = stockMap.get(it.sku);
-            return {
-              sku: it.sku,
-              nama_produk: it.nama_produk,
-              size: it.size || '-',
-              lokasi: avail?.primaryLokasi || '-',
-              qty_req: it.qty_req,
-            };
-          }),
+      const alloc = zoneAllocations.get(block.batchNoSj);
+      const warehouseItems = alloc?.warehouseItems || [];
+      const blokFItems = alloc?.blokFItems || [];
+
+      let whInvoicePicking: string | undefined;
+      let bfInvoicePicking: string | undefined;
+
+      // 4A. Tugas Picking Zona Warehouse (A-E, Aksesoris, X, R/V/Z + item Stok Kosong/Store)
+      if (warehouseItems.length > 0) {
+        const whPayload = sortPickingItemsByLocationPriority(
+          warehouseItems.map((it) => ({
+            sku: it.sku,
+            nama_produk: it.nama_produk,
+            size: it.size || '-',
+            lokasi: it.lokasi || '-',
+            qty_req: it.qty_req,
+          })),
           (it) => it.lokasi
         );
-
         try {
           const appRes = await createPickingSuratJalanSupabase(
             block.batchNoSj,
             `${mpLabel} - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
-            pickingPayload
+            whPayload
           );
-          invoicePicking = appRes.invoice_picking;
+          whInvoicePicking = appRes.invoice_picking;
         } catch (pickErr) {
           await rollbackBlockOrders(block);
           throw pickErr;
         }
+
+        const whBlock: PlannedCourierBlock = {
+          ...block,
+          parentBatchNoSj: block.batchNoSj,
+          zone: 'WAREHOUSE',
+          pickingItems: warehouseItems.map((it) => ({
+            sku: it.sku,
+            nama_produk: it.nama_produk,
+            size: it.size,
+            qty_req: it.qty_req,
+            orderSeqNos: it.orderSeqNos,
+            orderNos: it.orderNos,
+          })),
+          allocatedItems: warehouseItems,
+          totalPickQty: warehouseItems.reduce((s, it) => s + it.qty_req, 0),
+        };
+        printBlocks.push(whBlock);
+
+        const waText = generateOnlinePickingWaMessage(whBlock, stockMap, whInvoicePicking, mp);
+        let waSent = false;
+        let waError: string | undefined;
+
+        if (sendWaFonnte) {
+          const target = (waGroupTarget || getFonnteConfig().groupTarget || '').trim();
+          if (target) {
+            try {
+              const waRes = await sendFonnteMessage(target, waText);
+              waSent = waRes.success;
+              if (!waRes.success) waError = waRes.message;
+            } catch (err: any) {
+              waError = err?.message || 'Gagal kirim WhatsApp';
+            }
+          } else {
+            waError = 'Target grup WhatsApp belum diatur';
+          }
+        }
+
+        createdBatches.push({
+          batchNoSj: block.batchNoSj,
+          courierGroup: block.courierGroup,
+          seqStart: block.seqStart,
+          seqEnd: block.seqEnd,
+          invoicePicking: whInvoicePicking,
+          waText,
+          waSent,
+          waError,
+        });
+      }
+
+      // 4B. Tugas Picking Zona Blok F (SHOPEE, TIKTOK, IGLIVE, STUDIO) — SJ & QR terpisah (`<batch>-BF`)
+      if (blokFItems.length > 0) {
+        const blokFSj = getBlokFSjCode(block.batchNoSj);
+        const bfPayload = sortPickingItemsByLocationPriority(
+          blokFItems.map((it) => ({
+            sku: it.sku,
+            nama_produk: it.nama_produk,
+            size: it.size || '-',
+            lokasi: it.lokasi || 'BLOK F',
+            qty_req: it.qty_req,
+          })),
+          (it) => it.lokasi
+        );
+        try {
+          const bfRes = await createPickingSuratJalanSupabase(
+            blokFSj,
+            `[BLOK F] ${mpLabel} - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
+            bfPayload
+          );
+          bfInvoicePicking = bfRes.invoice_picking;
+        } catch (pickErr) {
+          await rollbackBlockOrders(block);
+          throw pickErr;
+        }
+
+        const bfBlock: PlannedCourierBlock = {
+          ...block,
+          batchNoSj: blokFSj,
+          parentBatchNoSj: block.batchNoSj,
+          zone: 'BLOK_F',
+          label: `${block.label} · BLOK F`,
+          pickingItems: blokFItems.map((it) => ({
+            sku: it.sku,
+            nama_produk: it.nama_produk,
+            size: it.size,
+            qty_req: it.qty_req,
+            orderSeqNos: it.orderSeqNos,
+            orderNos: it.orderNos,
+          })),
+          allocatedItems: blokFItems,
+          totalPickQty: blokFItems.reduce((s, it) => s + it.qty_req, 0),
+        };
+        printBlocks.push(bfBlock);
+
+        const bfWaText = generateOnlinePickingWaMessage(bfBlock, stockMap, bfInvoicePicking, mp);
+        let bfWaSent = false;
+        let bfWaError: string | undefined;
+
+        if (sendWaFonnte) {
+          const target = (blokFWaTarget || waGroupTarget || getFonnteConfig().groupTarget || '').trim();
+          if (target) {
+            try {
+              const waRes = await sendFonnteMessage(target, bfWaText);
+              bfWaSent = waRes.success;
+              if (!waRes.success) bfWaError = waRes.message;
+            } catch (err: any) {
+              bfWaError = err?.message || 'Gagal kirim WhatsApp Blok F';
+            }
+          } else {
+            bfWaError = 'Target grup WhatsApp Blok F belum diatur';
+          }
+        }
+
+        createdBatches.push({
+          batchNoSj: blokFSj,
+          courierGroup: block.courierGroup,
+          seqStart: block.seqStart,
+          seqEnd: block.seqEnd,
+          invoicePicking: bfInvoicePicking,
+          waText: bfWaText,
+          waSent: bfWaSent,
+          waError: bfWaError,
+        });
       }
 
       for (const entry of block.plannedOrders) succeededBlockOrderIds.add(entry.order.id);
-
-      const waText = generateOnlinePickingWaMessage(block, stockMap, invoicePicking, mp);
-      let waSent = false;
-      let waError: string | undefined;
-
-      if (sendWaFonnte) {
-        const target = (waGroupTarget || getFonnteConfig().groupTarget || '').trim();
-        if (target) {
-          try {
-            const waRes = await sendFonnteMessage(target, waText);
-            waSent = waRes.success;
-            if (!waRes.success) waError = waRes.message;
-          } catch (err: any) {
-            waError = err?.message || 'Gagal kirim WhatsApp';
-          }
-        } else {
-          waError = 'Target grup WhatsApp belum diatur';
-        }
-      }
-
-      createdBatches.push({
-        batchNoSj: block.batchNoSj,
-        courierGroup: block.courierGroup,
-        seqStart: block.seqStart,
-        seqEnd: block.seqEnd,
-        invoicePicking,
-        waText,
-        waSent,
-        waError,
-      });
     }
 
     // Sinkronkan cache lokal & watermark setelah sukses
@@ -5679,7 +5839,7 @@ export async function commitOnlineBatchPicking(params: {
     return {
       updatedOrders,
       createdBatches,
-      actualBlocks: rebuilt.blocks,
+      actualBlocks: printBlocks.length > 0 ? printBlocks : rebuilt.blocks,
       actualPlannedOrders: rebuilt.plannedOrders,
       skippedOrders,
       seqAdjusted,
@@ -5790,7 +5950,8 @@ export async function commitOnlineBatchPicking(params: {
 }
 
 export async function fetchPickingRowsForOnlineBatches(batchIds: string[]): Promise<PickingListItem[]> {
-  const cleanIds = Array.from(new Set(batchIds.map((b) => String(b || '').trim()).filter(Boolean)));
+  // Ekspansi otomatis dengan suffix `-BF` agar progres Zona Warehouse + Zona Blok F terbaca bersamaan
+  const cleanIds = expandBatchIdsWithBlokF(batchIds);
   if (cleanIds.length === 0) return [];
 
   const allRows: PickingListItem[] = [];
@@ -5799,11 +5960,12 @@ export async function fetchPickingRowsForOnlineBatches(batchIds: string[]): Prom
     const chunk = cleanIds.slice(i, i + CHUNK_SIZE);
     const inClause = chunk.map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
     try {
+      // HANYA kolom nyata di skema public.picking_list (JANGAN masukkan lokasi_picked / is_kosong -> HTTP 400!)
       const rows = await supabaseFetch<PickingListItem[]>(
         'picking_list',
         'GET',
         null,
-        `select=id,invoice_picking,no_sj,sku,qty_req,qty_picked,status,lokasi,lokasi_picked,picker_name,is_kosong&no_sj=in.(${encodeURIComponent(inClause)})&limit=1000`
+        `select=id,invoice_picking,no_sj,sku,nama_produk,qty_req,qty_picked,status,lokasi,picker_name&no_sj=in.(${encodeURIComponent(inClause)})&limit=1000`
       );
       if (Array.isArray(rows)) allRows.push(...rows);
     } catch (err) {
@@ -5813,62 +5975,181 @@ export async function fetchPickingRowsForOnlineBatches(batchIds: string[]): Prom
   return allRows;
 }
 
+/**
+ * Menarik status live picking + klarifikasi `#OUT [invoice_picking]` terhadap `log_produk`
+ * (menangkap Kurang/Short Pick, Lebih/Over Pick, Salah Ambil/Wrong SKU, & Menunggu Blok F),
+ * sekaligus catch-up rekonsiliasi scan WA jika ada invoice aktif yang sudah discan `#OUT`.
+ */
+export async function fetchOnlinePickingProgressWithAudit(
+  processingOrders: OnlineOrder[]
+): Promise<OnlinePickingProgressResult> {
+  const batchIds = processingOrders.map((o) => o.batch_id).filter(Boolean);
+  if (batchIds.length === 0) {
+    return {
+      itemStatusMap: new Map(),
+      batchMetaMap: new Map(),
+      blokFBatchMetaMap: new Map(),
+      shortPickAlerts: [],
+      overPickAlerts: [],
+      wrongSkuAlerts: [],
+    };
+  }
+
+  let pickingRows = await fetchPickingRowsForOnlineBatches(batchIds);
+  if (pickingRows.length === 0) {
+    return {
+      itemStatusMap: new Map(),
+      batchMetaMap: new Map(),
+      blokFBatchMetaMap: new Map(),
+      shortPickAlerts: [],
+      overPickAlerts: [],
+      wrongSkuAlerts: [],
+    };
+  }
+
+  let audit = await fetchPickingLogAuditForPickingRows(pickingRows);
+
+  // Jika ada scan WA `#OUT [invoice_picking]` yang belum ter-reconcile ke picking_list, jalankan 1x catch-up
+  if (audit.unreconciledInvoices.length > 0) {
+    const reconciled = await reconcilePendingPickingWithWaLogs(pickingRows, false).catch(() => 0);
+    if (reconciled > 0) {
+      pickingRows = await fetchPickingRowsForOnlineBatches(batchIds);
+      audit = await fetchPickingLogAuditForPickingRows(pickingRows);
+    }
+  }
+
+  return computeOrderPickingProgress(processingOrders, pickingRows, audit);
+}
+
 export function computeOrderPickingProgress(
   processingOrders: OnlineOrder[],
-  pickingRows: PickingListItem[]
+  pickingRows: PickingListItem[],
+  logAudit?: PickingLogAuditResult
 ): OnlinePickingProgressResult {
   const itemStatusMap = new Map<string, ItemPickingProgress>();
   const batchMetaMap = new Map<
     string,
     { invoicePicking: string; isCompleted: boolean; totalReq: number; totalPicked: number }
   >();
+  const blokFBatchMetaMap = new Map<
+    string,
+    { blokFSj: string; invoicePicking: string; isCompleted: boolean; totalReq: number; totalPicked: number }
+  >();
   const shortPickAlerts: ShortPickAlertEntry[] = [];
+  const overPickAlerts: OverPickAlertEntry[] = logAudit?.overPickAlerts || [];
+  const wrongSkuAlerts: WrongSkuAlertEntry[] = logAudit?.wrongSkuAlerts || [];
 
   if (!pickingRows.length) {
-    return { itemStatusMap, batchMetaMap, shortPickAlerts };
+    return { itemStatusMap, batchMetaMap, blokFBatchMetaMap, shortPickAlerts, overPickAlerts, wrongSkuAlerts };
   }
 
-  // Kelompokkan picking_list per batch (no_sj) dan SKU
-  const rowsByBatch = new Map<string, PickingListItem[]>();
+  // Kelompokkan picking_list per batch induk (menggabungkan `<batch_id>` Warehouse + `<batch_id>-BF` Blok F)
+  const whRowsByParent = new Map<string, PickingListItem[]>();
+  const bfRowsByParent = new Map<string, PickingListItem[]>();
+  const allRowsByParent = new Map<string, PickingListItem[]>();
+
   for (const row of pickingRows) {
-    const sj = String(row.no_sj || '').trim().toUpperCase();
-    if (!sj) continue;
-    if (!rowsByBatch.has(sj)) rowsByBatch.set(sj, []);
-    rowsByBatch.get(sj)!.push(row);
+    const rawSj = String(row.no_sj || '').trim().toUpperCase();
+    if (!rawSj) continue;
+    const parentSj = getParentBatchSjCode(rawSj);
+    if (!allRowsByParent.has(parentSj)) allRowsByParent.set(parentSj, []);
+    allRowsByParent.get(parentSj)!.push(row);
+
+    if (isBlokFSjCode(rawSj)) {
+      if (!bfRowsByParent.has(parentSj)) bfRowsByParent.set(parentSj, []);
+      bfRowsByParent.get(parentSj)!.push(row);
+    } else {
+      if (!whRowsByParent.has(parentSj)) whRowsByParent.set(parentSj, []);
+      whRowsByParent.get(parentSj)!.push(row);
+    }
   }
 
   const remainingByBatchSku = new Map<
     string,
-    { remainingPicked: number; isCompleted: boolean; isKosong: boolean; invoicePicking: string; pickerName: string; lokasiPicked: string }
+    {
+      remainingPicked: number;
+      whCompleted: boolean;
+      hasWhRow: boolean;
+      bfCompleted: boolean;
+      hasBfRow: boolean;
+      bfPendingQty: number;
+      isKosong: boolean;
+      invoicePicking: string;
+      blokFInvoicePicking: string;
+      pickerName: string;
+      lokasiPicked: string;
+    }
   >();
 
-  for (const [sj, rows] of rowsByBatch.entries()) {
-    const isBatchCompleted = rows.length > 0 && rows.every((r) => r.status === 'SELESAI');
-    const invoicePicking = rows.find((r) => r.invoice_picking)?.invoice_picking || '';
-    const totalReq = rows.reduce((s, r) => s + (Number(r.qty_req) || 0), 0);
-    const totalPicked = rows.reduce((s, r) => s + (Number(r.qty_picked) || 0), 0);
-    batchMetaMap.set(sj, { invoicePicking, isCompleted: isBatchCompleted, totalReq, totalPicked });
+  for (const [parentSj, allRows] of allRowsByParent.entries()) {
+    const whRows = whRowsByParent.get(parentSj) || [];
+    const bfRows = bfRowsByParent.get(parentSj) || [];
 
-    for (const r of rows) {
+    const isWhCompleted = whRows.length === 0 || whRows.every((r) => String(r.status || '').toUpperCase() === 'SELESAI');
+    const isBfCompleted = bfRows.length === 0 || bfRows.every((r) => String(r.status || '').toUpperCase() === 'SELESAI');
+    const isAllCompleted = isWhCompleted && isBfCompleted;
+
+    const whInvoice = whRows.find((r) => r.invoice_picking)?.invoice_picking || '';
+    const bfInvoice = bfRows.find((r) => r.invoice_picking)?.invoice_picking || '';
+    const totalReq = allRows.reduce((s, r) => s + (Number(r.qty_req) || 0), 0);
+    const totalPicked = allRows.reduce((s, r) => s + (Number(r.qty_picked) || 0), 0);
+
+    batchMetaMap.set(parentSj, {
+      invoicePicking: whInvoice || bfInvoice,
+      isCompleted: isAllCompleted,
+      totalReq,
+      totalPicked,
+    });
+
+    if (bfRows.length > 0) {
+      blokFBatchMetaMap.set(parentSj, {
+        blokFSj: getBlokFSjCode(parentSj),
+        invoicePicking: bfInvoice,
+        isCompleted: isBfCompleted,
+        totalReq: bfRows.reduce((s, r) => s + (Number(r.qty_req) || 0), 0),
+        totalPicked: bfRows.reduce((s, r) => s + (Number(r.qty_picked) || 0), 0),
+      });
+    }
+
+    for (const r of allRows) {
       const sku = String(r.sku || '').trim().toUpperCase();
-      const key = `${sj}::${sku}`;
-      const prev = remainingByBatchSku.get(key);
+      const key = `${parentSj}::${sku}`;
+      const isBfRow = isBlokFSjCode(r.no_sj);
+      const rowStatus = String(r.status || '').toUpperCase();
+      const rowDone = rowStatus === 'SELESAI';
       const picked = Number(r.qty_picked) || 0;
-      const kosong = Boolean(r.is_kosong) || (isBatchCompleted && picked < (Number(r.qty_req) || 0));
+      const req = Number(r.qty_req) || 0;
+      const rowKosong = rowStatus === 'KOSONG' || (rowDone && picked < req);
+
+      const prev = remainingByBatchSku.get(key);
       if (prev) {
         prev.remainingPicked += picked;
-        prev.isCompleted = prev.isCompleted && r.status === 'SELESAI';
-        prev.isKosong = prev.isKosong || kosong;
+        if (isBfRow) {
+          prev.hasBfRow = true;
+          prev.bfCompleted = prev.bfCompleted && rowDone;
+          if (!rowDone) prev.bfPendingQty += Math.max(0, req - picked);
+          if (!prev.blokFInvoicePicking && r.invoice_picking) prev.blokFInvoicePicking = r.invoice_picking;
+        } else {
+          prev.hasWhRow = true;
+          prev.whCompleted = prev.whCompleted && rowDone;
+          if (!prev.invoicePicking && r.invoice_picking) prev.invoicePicking = r.invoice_picking;
+        }
+        prev.isKosong = prev.isKosong || rowKosong;
         if (!prev.pickerName && r.picker_name) prev.pickerName = r.picker_name;
-        if (!prev.lokasiPicked && (r.lokasi_picked || r.lokasi)) prev.lokasiPicked = r.lokasi_picked || r.lokasi;
+        if (!prev.lokasiPicked && r.lokasi) prev.lokasiPicked = r.lokasi;
       } else {
         remainingByBatchSku.set(key, {
           remainingPicked: picked,
-          isCompleted: r.status === 'SELESAI',
-          isKosong: kosong,
-          invoicePicking: r.invoice_picking || invoicePicking,
+          hasWhRow: !isBfRow,
+          whCompleted: isBfRow ? isWhCompleted : rowDone,
+          hasBfRow: isBfRow,
+          bfCompleted: isBfRow ? rowDone : isBfCompleted,
+          bfPendingQty: isBfRow && !rowDone ? Math.max(0, req - picked) : 0,
+          isKosong: rowKosong,
+          invoicePicking: !isBfRow ? r.invoice_picking || whInvoice : whInvoice,
+          blokFInvoicePicking: isBfRow ? r.invoice_picking || bfInvoice : bfInvoice,
           pickerName: r.picker_name || '',
-          lokasiPicked: r.lokasi_picked || r.lokasi || '',
+          lokasiPicked: r.lokasi || '',
         });
       }
     }
@@ -5883,8 +6164,8 @@ export function computeOrderPickingProgress(
   });
 
   for (const order of sortedOrders) {
-    const batchKey = String(order.batch_id || '').trim().toUpperCase();
-    const hasTrackedBatch = Boolean(batchKey && rowsByBatch.has(batchKey));
+    const batchKey = getParentBatchSjCode(order.batch_id);
+    const hasTrackedBatch = Boolean(batchKey && allRowsByParent.has(batchKey));
 
     order.items.forEach((item, idx) => {
       const itemMapKey = `${order.id}::${idx}::${item.sku}`;
@@ -5922,7 +6203,11 @@ export function computeOrderPickingProgress(
 
       const allocated = Math.min(item.qty, Math.max(0, pool.remainingPicked));
       pool.remainingPicked = Math.max(0, pool.remainingPicked - allocated);
-      const batchDone = batchMetaMap.get(batchKey)?.isCompleted || pool.isCompleted;
+
+      const allZonesDoneForSku =
+        (!pool.hasWhRow || pool.whCompleted) && (!pool.hasBfRow || pool.bfCompleted);
+      const waitingOnlyForBlokF =
+        pool.hasBfRow && !pool.bfCompleted && (!pool.hasWhRow || pool.whCompleted);
 
       if (allocated >= item.qty) {
         itemStatusMap.set(itemMapKey, {
@@ -5930,18 +6215,55 @@ export function computeOrderPickingProgress(
           pickedQty: allocated,
           requiredQty: item.qty,
           shortQty: 0,
-          invoicePicking: pool.invoicePicking,
+          invoicePicking: pool.invoicePicking || pool.blokFInvoicePicking,
+          blokFInvoicePicking: pool.blokFInvoicePicking || undefined,
           pickerName: pool.pickerName,
           lokasiPicked: pool.lokasiPicked,
         });
-      } else if (batchDone || pool.isKosong) {
+      } else if (waitingOnlyForBlokF && pool.bfPendingQty > 0) {
+        // Warehouse sudah selesai, sisa barang sedang menunggu PIC Blok F -> BUKAN Short Pick palsu!
+        const coveredByPendingBf = Math.min(item.qty - allocated, pool.bfPendingQty);
+        pool.bfPendingQty = Math.max(0, pool.bfPendingQty - coveredByPendingBf);
+        const realShort = item.qty - allocated - coveredByPendingBf;
+        if (realShort > 0) {
+          itemStatusMap.set(itemMapKey, {
+            status: 'short',
+            pickedQty: allocated,
+            requiredQty: item.qty,
+            shortQty: realShort,
+            invoicePicking: pool.invoicePicking || pool.blokFInvoicePicking,
+            blokFInvoicePicking: pool.blokFInvoicePicking || undefined,
+            pickerName: pool.pickerName,
+            lokasiPicked: pool.lokasiPicked,
+          });
+          shortPickAlerts.push({
+            order,
+            item,
+            shortQty: realShort,
+            batchNoSj: batchKey,
+            invoicePicking: pool.invoicePicking || pool.blokFInvoicePicking,
+          });
+        } else {
+          itemStatusMap.set(itemMapKey, {
+            status: 'waiting_blok_f',
+            pickedQty: allocated,
+            requiredQty: item.qty,
+            shortQty: item.qty - allocated,
+            invoicePicking: pool.invoicePicking || pool.blokFInvoicePicking,
+            blokFInvoicePicking: pool.blokFInvoicePicking || undefined,
+            pickerName: pool.pickerName,
+            lokasiPicked: pool.lokasiPicked,
+          });
+        }
+      } else if (allZonesDoneForSku || (pool.isKosong && !pool.hasBfRow)) {
         const shortQty = item.qty - allocated;
         itemStatusMap.set(itemMapKey, {
           status: 'short',
           pickedQty: allocated,
           requiredQty: item.qty,
           shortQty,
-          invoicePicking: pool.invoicePicking,
+          invoicePicking: pool.invoicePicking || pool.blokFInvoicePicking,
+          blokFInvoicePicking: pool.blokFInvoicePicking || undefined,
           pickerName: pool.pickerName,
           lokasiPicked: pool.lokasiPicked,
         });
@@ -5950,7 +6272,7 @@ export function computeOrderPickingProgress(
           item,
           shortQty,
           batchNoSj: batchKey,
-          invoicePicking: pool.invoicePicking,
+          invoicePicking: pool.invoicePicking || pool.blokFInvoicePicking,
         });
       } else {
         itemStatusMap.set(itemMapKey, {
@@ -5958,7 +6280,8 @@ export function computeOrderPickingProgress(
           pickedQty: allocated,
           requiredQty: item.qty,
           shortQty: item.qty - allocated,
-          invoicePicking: pool.invoicePicking,
+          invoicePicking: pool.invoicePicking || pool.blokFInvoicePicking,
+          blokFInvoicePicking: pool.blokFInvoicePicking || undefined,
           pickerName: pool.pickerName,
           lokasiPicked: pool.lokasiPicked,
         });
@@ -5966,7 +6289,7 @@ export function computeOrderPickingProgress(
     });
   }
 
-  return { itemStatusMap, batchMetaMap, shortPickAlerts };
+  return { itemStatusMap, batchMetaMap, blokFBatchMetaMap, shortPickAlerts, overPickAlerts, wrongSkuAlerts };
 }
 
 export async function moveOrdersToPending(
