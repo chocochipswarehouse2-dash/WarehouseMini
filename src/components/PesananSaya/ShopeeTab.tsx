@@ -89,7 +89,11 @@ import { OnlineReprintBatchModal } from './OnlineFulfilment/OnlineReprintBatchMo
 import { OnlineLabelA6PrintArea } from './OnlineFulfilment/OnlineLabelA6PrintArea';
 import { OnlineDeleteOrderConfirmModal } from './OnlineFulfilment/OnlineDeleteOrderConfirmModal';
 import { OnlinePickingObstaclesModal } from './OnlineFulfilment/OnlinePickingObstaclesModal';
-import { isBlokFSjCode, isKosongOrEmptyLocation } from '../../services/pickingZoneAndAuditService';
+import {
+  isBlokFSjCode,
+  isKosongOrEmptyLocation,
+  partitionPickingObstaclesForBanner,
+} from '../../services/pickingZoneAndAuditService';
 import { useOnlineOrdersSmartSync } from '../../hooks/useOnlineOrdersSmartSync';
 import {
   A4_PRINT_PAGE_STYLE,
@@ -1920,72 +1924,105 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
         )}
 
         {/* Banner Hambatan Picking (Kurang / Lebih Ambil / Salah Ambil SKU) */}
-        {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') &&
-          (pickingProgress.shortPickAlerts.length > 0 ||
-            (pickingProgress.overPickAlerts?.length || 0) > 0 ||
-            (pickingProgress.wrongSkuAlerts?.length || 0) > 0) && (
-            <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200 space-y-2 text-xs">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-2 font-bold">
-                  <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                  <span>
-                    Temuan Hambatan Picking:{' '}
-                    {pickingProgress.shortPickAlerts.length > 0 && `${pickingProgress.shortPickAlerts.length} kurang`}
-                    {(pickingProgress.overPickAlerts?.length || 0) > 0 &&
-                      `${pickingProgress.shortPickAlerts.length > 0 ? ' · ' : ''}${pickingProgress.overPickAlerts!.length} lebih ambil`}
-                    {(pickingProgress.wrongSkuAlerts?.length || 0) > 0 &&
-                      `${pickingProgress.shortPickAlerts.length > 0 || (pickingProgress.overPickAlerts?.length || 0) > 0 ? ' · ' : ''}${pickingProgress.wrongSkuAlerts!.length} salah ambil SKU`}
-                  </span>
+        {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && (() => {
+          const { activeShortAlerts, activeOverAlerts, activeWrongAlerts, resolvedCount } =
+            partitionPickingObstaclesForBanner(
+              pickingProgress.shortPickAlerts,
+              pickingProgress.overPickAlerts,
+              pickingProgress.wrongSkuAlerts,
+              pickingProgress.obstacleResolutions
+            );
+          const hasActive =
+            activeShortAlerts.length > 0 || activeOverAlerts.length > 0 || activeWrongAlerts.length > 0;
+          if (hasActive) {
+            return (
+              <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200 space-y-2 text-xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 font-bold">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                    <span>
+                      Temuan Hambatan Picking:{' '}
+                      {activeShortAlerts.length > 0 && `${activeShortAlerts.length} kurang`}
+                      {activeOverAlerts.length > 0 &&
+                        `${activeShortAlerts.length > 0 ? ' · ' : ''}${activeOverAlerts.length} lebih ambil`}
+                      {activeWrongAlerts.length > 0 &&
+                        `${activeShortAlerts.length > 0 || activeOverAlerts.length > 0 ? ' · ' : ''}${activeWrongAlerts.length} salah ambil SKU`}
+                    </span>
+                    {resolvedCount > 0 && (
+                      <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10.5px] font-bold">
+                        {resolvedCount} sudah Resolve
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowObstaclesModal(true)}
+                    className="py-1.5 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold shrink-0 self-start sm:self-auto"
+                  >
+                    Kroscek Stok &amp; Tindak Lanjut
+                  </button>
+                </div>
+                {activeShortAlerts.length > 0 && (
+                  <div className="space-y-1 text-[11px] max-h-28 overflow-y-auto">
+                    {activeShortAlerts.slice(0, 6).map((al, i) => {
+                      const cleanSku = String(al.item.sku || '').trim().toUpperCase();
+                      const avail = stockMap.get(cleanSku);
+                      const master = lookupProductBySku(cleanSku, productCatalog, al.item.nama_produk, al.item.size);
+                      const dispName = master.nama_produk || al.item.nama_produk || cleanSku;
+                      const dispSize = master.size && master.size !== '-' ? master.size : al.item.size && al.item.size !== '-' ? al.item.size : '';
+                      return (
+                        <div key={`${al.order.id}-${al.item.sku}-${i}`} className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                            <b>#{al.order.daily_seq_no || '-'}</b>
+                            <span className="font-mono">{al.order.order_no}</span>
+                            <span>·</span>
+                            <b className="font-mono">{cleanSku}</b>
+                            <span>({dispName})</span>
+                            {dispSize && (
+                              <span className="px-1.5 py-0.2 rounded bg-white/90 dark:bg-slate-900/70 border border-rose-200 dark:border-rose-800 text-[10px] font-bold text-slate-800 dark:text-slate-100">
+                                Size {dispSize}
+                              </span>
+                            )}
+                            <span>·</span>
+                            <b className="text-rose-700 dark:text-rose-300">Kurang {al.shortQty} pcs</b>
+                          </span>
+                          <span className="font-bold text-rose-600 dark:text-rose-400">
+                            {avail?.storeStocks?.length
+                              ? `Store: ${avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ')}`
+                              : 'Kosong (Cek Kroscek Stok)'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                    {activeShortAlerts.length > 6 && (
+                      <div className="text-[10.5px] font-semibold text-rose-700 dark:text-rose-300">
+                        +{activeShortAlerts.length - 6} item kurang lainnya — klik tombol Kroscek Stok untuk detail lengkap.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          }
+          if (resolvedCount > 0) {
+            return (
+              <div className="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/70 dark:border-emerald-800/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 font-semibold">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>Semua hambatan picking pada batch aktif sudah diselesaikan ({resolvedCount} Resolve).</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowObstaclesModal(true)}
-                  className="py-1.5 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold shrink-0 self-start sm:self-auto"
+                  className="py-1 px-2.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold shrink-0"
                 >
-                  Kroscek Stok &amp; Tindak Lanjut
+                  Lihat Riwayat
                 </button>
               </div>
-              {pickingProgress.shortPickAlerts.length > 0 && (
-                <div className="space-y-1 text-[11px] max-h-28 overflow-y-auto">
-                  {pickingProgress.shortPickAlerts.slice(0, 6).map((al, i) => {
-                    const cleanSku = String(al.item.sku || '').trim().toUpperCase();
-                    const avail = stockMap.get(cleanSku);
-                    const master = lookupProductBySku(cleanSku, productCatalog, al.item.nama_produk, al.item.size);
-                    const dispName = master.nama_produk || al.item.nama_produk || cleanSku;
-                    const dispSize = master.size && master.size !== '-' ? master.size : al.item.size && al.item.size !== '-' ? al.item.size : '';
-                    return (
-                      <div key={`${al.order.id}-${al.item.sku}-${i}`} className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                          <b>#{al.order.daily_seq_no || '-'}</b>
-                          <span className="font-mono">{al.order.order_no}</span>
-                          <span>·</span>
-                          <b className="font-mono">{cleanSku}</b>
-                          <span>({dispName})</span>
-                          {dispSize && (
-                            <span className="px-1.5 py-0.2 rounded bg-white/90 dark:bg-slate-900/70 border border-rose-200 dark:border-rose-800 text-[10px] font-bold text-slate-800 dark:text-slate-100">
-                              Size {dispSize}
-                            </span>
-                          )}
-                          <span>·</span>
-                          <b className="text-rose-700 dark:text-rose-300">Kurang {al.shortQty} pcs</b>
-                        </span>
-                        <span className="font-bold text-rose-600 dark:text-rose-400">
-                          {avail?.storeStocks?.length
-                            ? `Store: ${avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ')}`
-                            : 'Kosong (Cek Kroscek Stok)'}
-                        </span>
-                      </div>
-                    );
-                  })}
-                  {pickingProgress.shortPickAlerts.length > 6 && (
-                    <div className="text-[10.5px] font-semibold text-rose-700 dark:text-rose-300">
-                      +{pickingProgress.shortPickAlerts.length - 6} item kurang lainnya — klik tombol Kroscek Stok untuk detail lengkap.
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+            );
+          }
+          return null;
+        })()}
 
         {/* 7 Tab Status Horizontal Swipe */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
@@ -3286,6 +3323,11 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
           storePriority={setup.storePriority}
           productCatalog={productCatalog}
           blokFWaGroupTarget={setup.blokFWaGroupTarget}
+          actorName={actorName}
+          obstacleResolutions={pickingProgress.obstacleResolutions}
+          onResolutionsChange={(nextMap) => {
+            setPickingProgress((prev) => ({ ...prev, obstacleResolutions: nextMap }));
+          }}
           onClose={() => setShowObstaclesModal(false)}
           onMoveOrdersToPending={async (orderNos, suggestedReason) => {
             const targetIds = orders

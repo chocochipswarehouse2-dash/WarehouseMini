@@ -41,8 +41,10 @@ import {
   fetchPickingLogAuditForPickingRows,
   fetchActivePickingReservationsForSkus,
   allocateBlocksByZoneWithReservations,
+  fetchPickingObstacleResolutionsMap,
   OverPickAlertEntry,
   WrongSkuAlertEntry,
+  PickingObstacleResolutionsMap,
 } from './pickingZoneAndAuditService';
 
 export const DEFAULT_MANUAL_SHIPMENT_GAS_URL = '';
@@ -2774,6 +2776,7 @@ export interface ManualPickingProgressResult {
   }>;
   overPickAlerts?: OverPickAlertEntry[];
   wrongSkuAlerts?: WrongSkuAlertEntry[];
+  obstacleResolutions?: PickingObstacleResolutionsMap;
 }
 
 function formatLocalYmd(d: Date): string {
@@ -4221,6 +4224,14 @@ export async function fetchManualPickingProgress(
     }
   }
 
+  const hasAnyAlert =
+    shortPickAlerts.length > 0 ||
+    audit.overPickAlerts.length > 0 ||
+    audit.wrongSkuAlerts.length > 0;
+  const obstacleResolutions = hasAnyAlert
+    ? await fetchPickingObstacleResolutionsMap(false).catch(() => ({}))
+    : {};
+
   return {
     itemStatusMap,
     orderStatusMap,
@@ -4229,6 +4240,7 @@ export async function fetchManualPickingProgress(
     shortPickAlerts,
     overPickAlerts: audit.overPickAlerts,
     wrongSkuAlerts: audit.wrongSkuAlerts,
+    obstacleResolutions,
   };
 }
 

@@ -22,11 +22,13 @@ import {
   fetchActivePickingReservationsForSkus,
   allocateBlocksByZoneWithReservations,
   fetchPickingLogAuditForPickingRows,
+  fetchPickingObstacleResolutionsMap,
   type PickingZoneType,
   type ZoneAllocatedPickingItem,
   type OverPickAlertEntry,
   type WrongSkuAlertEntry,
   type PickingLogAuditResult,
+  type PickingObstacleResolutionsMap,
 } from './pickingZoneAndAuditService';
 import { reconcilePendingPickingWithWaLogs } from './pickingSync';
 
@@ -4584,6 +4586,7 @@ export interface OnlinePickingProgressResult {
   shortPickAlerts: ShortPickAlertEntry[];
   overPickAlerts?: OverPickAlertEntry[];
   wrongSkuAlerts?: WrongSkuAlertEntry[];
+  obstacleResolutions?: PickingObstacleResolutionsMap;
 }
 
 function formatLocalDateYmd(d: Date): string {
@@ -6018,7 +6021,15 @@ export async function fetchOnlinePickingProgressWithAudit(
     }
   }
 
-  return computeOrderPickingProgress(processingOrders, pickingRows, audit);
+  const progress = computeOrderPickingProgress(processingOrders, pickingRows, audit);
+  const hasAnyAlert =
+    progress.shortPickAlerts.length > 0 ||
+    (progress.overPickAlerts?.length || 0) > 0 ||
+    (progress.wrongSkuAlerts?.length || 0) > 0;
+  if (hasAnyAlert) {
+    progress.obstacleResolutions = await fetchPickingObstacleResolutionsMap(false).catch(() => ({}));
+  }
+  return progress;
 }
 
 export function computeOrderPickingProgress(

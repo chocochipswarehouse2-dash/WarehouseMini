@@ -7,6 +7,8 @@ import {
   createPickingSuratJalanSupabase,
   reopenRemainingPickingSJSupabase,
   isNoRackLocationToken,
+  getSystemDocs,
+  saveSystemDoc,
 } from './supabase';
 import { lookupProductBySku } from '../utils/productLookup';
 import { sendFonnteMessage } from './whatsapp';
@@ -1112,3 +1114,301 @@ export function generatePickingObstaclesWaReport(params: {
 
   return lines.join('\n').trim();
 }
+
+// ============================================================================
+// PERSISTENT PICKING OBSTACLE RESOLUTIONS (Multi-Admin Sync via wms_system_docs)
+// Zero-Waste Egress: hanya diambil bila ada temuan aktif; cache memori 60 detik
+// + cermin localStorage + auto-prune entri > 30 hari agar payload tetap kecil.
+// ============================================================================
+
+export const PICKING_OBSTACLE_RESOLUTIONS_DOC_ID = 'picking_obstacle_resolutions_v1';
+const LOCAL_PICKING_OBSTACLE_RESOLUTIONS_KEY = 'wms_picking_obstacle_resolutions_v1';
+const PICKING_OBSTACLE_RESOLUTIONS_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const PICKING_OBSTACLE_RESOLUTIONS_CACHE_TTL_MS = 60 * 1000;
+
+export type PickingObstacleKind = 'short' | 'over' | 'wrong';
+
+export interface PickingObstacleResolutionEntry {
+  key: string;
+  kind: PickingObstacleKind;
+  batchNoSj: string;
+  invoicePicking?: string;
+  sku: string;
+  nama_produk?: string;
+  size?: string;
+  qtySnapshot: number;
+  note: string;
+  resolvedBy: string;
+  resolvedAt: string;
+}
+
+export type PickingObstacleResolutionsMap = Record<string, PickingObstacleResolutionEntry>;
+
+let obstacleResolutionsMemoryCache: { data: PickingObstacleResolutionsMap; fetchedAt: number } | null = null;
+
+export function buildPickingObstacleKey(
+  kind: PickingObstacleKind,
+  batchOrInvoice: string | undefined | null,
+  sku: string | undefined | null
+): string {
+  const cleanSku = String(sku || '').trim().toUpperCase();
+  const cleanRef =
+    kind === 'short'
+      ? getParentBatchSjCode(batchOrInvoice)
+      : String(batchOrInvoice || '').trim().toUpperCase();
+  return `${kind.toUpperCase()}::${cleanRef || 'UNKNOWN'}::${cleanSku || 'UNKNOWN'}`;
+}
+
+export function isPickingObstacleResolved(
+  resolutionsMap: PickingObstacleResolutionsMap | undefined | null,
+  key: string,
+  currentQty?: number
+): boolean {
+  if (!resolutionsMap || !key) return false;
+  const entry = resolutionsMap[key];
+  if (!entry) return false;
+  // Jika jumlah selisih meningkat melebihi snapshot saat di-resolve, otomatis munculkan lagi agar anomali baru tidak tersembunyi.
+  if (
+    typeof currentQty === 'number' &&
+    Number.isFinite(currentQty) &&
+    currentQty > 0 &&
+    typeof entry.qtySnapshot === 'number' &&
+    entry.qtySnapshot > 0 &&
+    currentQty > entry.qtySnapshot
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function parsePickingObstacleResolutionsJson(raw?: string | null): PickingObstacleResolutionsMap {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: PickingObstacleResolutionsMap = {};
+    const nowMs = Date.now();
+    for (const [k, val] of Object.entries(parsed)) {
+      if (!k || !val || typeof val !== 'object') continue;
+      const e = val as any;
+      const resolvedAt = String(e.resolvedAt || '');
+      const ts = resolvedAt ? new Date(resolvedAt).getTime() : NaN;
+      if (Number.isFinite(ts) && nowMs - ts > PICKING_OBSTACLE_RESOLUTIONS_RETENTION_MS) continue;
+      const kind: PickingObstacleKind =
+        e.kind === 'over' || e.kind === 'wrong' ? e.kind : 'short';
+      out[k] = {
+        key: String(e.key || k),
+        kind,
+        batchNoSj: String(e.batchNoSj || '').trim().toUpperCase(),
+        invoicePicking: e.invoicePicking ? String(e.invoicePicking).trim().toUpperCase() : undefined,
+        sku: String(e.sku || '').trim().toUpperCase(),
+        nama_produk: e.nama_produk ? String(e.nama_produk) : undefined,
+        size: e.size ? String(e.size) : undefined,
+        qtySnapshot: Math.max(1, Number(e.qtySnapshot) || 1),
+        note: String(e.note || '').trim(),
+        resolvedBy: String(e.resolvedBy || 'Admin').trim(),
+        resolvedAt: resolvedAt || new Date(nowMs).toISOString(),
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function getCachedPickingObstacleResolutionsMap(): PickingObstacleResolutionsMap {
+  if (obstacleResolutionsMemoryCache) {
+    return obstacleResolutionsMemoryCache.data;
+  }
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = localStorage.getItem(LOCAL_PICKING_OBSTACLE_RESOLUTIONS_KEY);
+      if (raw) {
+        const parsed = parsePickingObstacleResolutionsJson(raw);
+        obstacleResolutionsMemoryCache = { data: parsed, fetchedAt: 0 };
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {};
+}
+
+export async function fetchPickingObstacleResolutionsMap(
+  forceRefresh = false
+): Promise<PickingObstacleResolutionsMap> {
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    obstacleResolutionsMemoryCache &&
+    obstacleResolutionsMemoryCache.fetchedAt > 0 &&
+    now - obstacleResolutionsMemoryCache.fetchedAt < PICKING_OBSTACLE_RESOLUTIONS_CACHE_TTL_MS
+  ) {
+    return obstacleResolutionsMemoryCache.data;
+  }
+
+  try {
+    const docs = await getSystemDocs(PICKING_OBSTACLE_RESOLUTIONS_DOC_ID, forceRefresh);
+    const content = docs?.[0]?.content;
+    const parsed = parsePickingObstacleResolutionsJson(content);
+    obstacleResolutionsMemoryCache = { data: parsed, fetchedAt: Date.now() };
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        localStorage.setItem(LOCAL_PICKING_OBSTACLE_RESOLUTIONS_KEY, JSON.stringify(parsed));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return parsed;
+  } catch {
+    return getCachedPickingObstacleResolutionsMap();
+  }
+}
+
+function broadcastObstacleResolutionsUpdated(nextMap: PickingObstacleResolutionsMap) {
+  obstacleResolutionsMemoryCache = { data: nextMap, fetchedAt: Date.now() };
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      localStorage.setItem(LOCAL_PICKING_OBSTACLE_RESOLUTIONS_KEY, JSON.stringify(nextMap));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('wms_picking_obstacles_resolved_updated', {
+        detail: { resolutions: nextMap },
+      })
+    );
+  }
+}
+
+export async function resolvePickingObstacleSupabase(
+  entry: Omit<PickingObstacleResolutionEntry, 'resolvedAt'> & { resolvedAt?: string }
+): Promise<PickingObstacleResolutionsMap> {
+  const nowIso = entry.resolvedAt || new Date().toISOString();
+  const latest = await fetchPickingObstacleResolutionsMap(true);
+  const nextMap: PickingObstacleResolutionsMap = { ...latest };
+
+  // Auto-prune entri kadaluwarsa > 30 hari
+  const nowMs = Date.now();
+  for (const [k, v] of Object.entries(nextMap)) {
+    const ts = new Date(v.resolvedAt || 0).getTime();
+    if (Number.isFinite(ts) && nowMs - ts > PICKING_OBSTACLE_RESOLUTIONS_RETENTION_MS) {
+      delete nextMap[k];
+    }
+  }
+
+  nextMap[entry.key] = {
+    ...entry,
+    batchNoSj: String(entry.batchNoSj || '').trim().toUpperCase(),
+    invoicePicking: entry.invoicePicking ? String(entry.invoicePicking).trim().toUpperCase() : undefined,
+    sku: String(entry.sku || '').trim().toUpperCase(),
+    qtySnapshot: Math.max(1, Number(entry.qtySnapshot) || 1),
+    note: String(entry.note || '').trim() || 'Diselesaikan oleh Admin',
+    resolvedBy: String(entry.resolvedBy || 'Admin').trim(),
+    resolvedAt: nowIso,
+  };
+
+  await saveSystemDoc({
+    section_id: PICKING_OBSTACLE_RESOLUTIONS_DOC_ID,
+    content: JSON.stringify(nextMap),
+    updated_by: nextMap[entry.key].resolvedBy,
+    updated_at: nowIso,
+  });
+
+  broadcastObstacleResolutionsUpdated(nextMap);
+  return nextMap;
+}
+
+export async function unresolvePickingObstacleSupabase(
+  key: string,
+  actor = 'Admin'
+): Promise<PickingObstacleResolutionsMap> {
+  const nowIso = new Date().toISOString();
+  const latest = await fetchPickingObstacleResolutionsMap(true);
+  const nextMap: PickingObstacleResolutionsMap = { ...latest };
+  delete nextMap[key];
+
+  await saveSystemDoc({
+    section_id: PICKING_OBSTACLE_RESOLUTIONS_DOC_ID,
+    content: JSON.stringify(nextMap),
+    updated_by: String(actor || 'Admin').trim(),
+    updated_at: nowIso,
+  });
+
+  broadcastObstacleResolutionsUpdated(nextMap);
+  return nextMap;
+}
+
+/**
+ * Helper terpadu untuk memisahkan temuan hambatan picking yang masih AKTIF
+ * vs sudah TERSELESAIKAN (Resolved) pada banner seluruh kanal pesanan.
+ */
+export function partitionPickingObstaclesForBanner<
+  TShort extends { batchNoSj: string; shortQty: number; item: { sku: string } }
+>(
+  shortPickAlerts: TShort[] | undefined,
+  overPickAlerts: OverPickAlertEntry[] | undefined,
+  wrongSkuAlerts: WrongSkuAlertEntry[] | undefined,
+  resolutionsMap: PickingObstacleResolutionsMap | undefined
+): {
+  activeShortAlerts: TShort[];
+  activeOverAlerts: OverPickAlertEntry[];
+  activeWrongAlerts: WrongSkuAlertEntry[];
+  resolvedCount: number;
+} {
+  const shortList = shortPickAlerts || [];
+  const overList = overPickAlerts || [];
+  const wrongList = wrongSkuAlerts || [];
+
+  // Agregasi total shortQty per (parentBatch, sku) agar evaluasi qtySnapshot konsisten dengan modal
+  const shortQtyByKey = new Map<string, number>();
+  for (const al of shortList) {
+    const key = buildPickingObstacleKey('short', al.batchNoSj, al.item?.sku);
+    shortQtyByKey.set(key, (shortQtyByKey.get(key) || 0) + Math.max(1, Number(al.shortQty) || 1));
+  }
+
+  const resolvedShortKeys = new Set<string>();
+  const activeShortAlerts: TShort[] = [];
+  for (const al of shortList) {
+    const key = buildPickingObstacleKey('short', al.batchNoSj, al.item?.sku);
+    const totalShort = shortQtyByKey.get(key) || al.shortQty;
+    if (isPickingObstacleResolved(resolutionsMap, key, totalShort)) {
+      resolvedShortKeys.add(key);
+    } else {
+      activeShortAlerts.push(al);
+    }
+  }
+
+  let resolvedOverCount = 0;
+  const activeOverAlerts: OverPickAlertEntry[] = [];
+  for (const ov of overList) {
+    const key = buildPickingObstacleKey('over', ov.invoicePicking || ov.batchNoSj, ov.sku);
+    if (isPickingObstacleResolved(resolutionsMap, key, ov.overQty)) {
+      resolvedOverCount++;
+    } else {
+      activeOverAlerts.push(ov);
+    }
+  }
+
+  let resolvedWrongCount = 0;
+  const activeWrongAlerts: WrongSkuAlertEntry[] = [];
+  for (const wr of wrongList) {
+    const key = buildPickingObstacleKey('wrong', wr.invoicePicking || wr.batchNoSj, wr.sku);
+    if (isPickingObstacleResolved(resolutionsMap, key, wr.qty)) {
+      resolvedWrongCount++;
+    } else {
+      activeWrongAlerts.push(wr);
+    }
+  }
+
+  return {
+    activeShortAlerts,
+    activeOverAlerts,
+    activeWrongAlerts,
+    resolvedCount: resolvedShortKeys.size + resolvedOverCount + resolvedWrongCount,
+  };
+}
+
