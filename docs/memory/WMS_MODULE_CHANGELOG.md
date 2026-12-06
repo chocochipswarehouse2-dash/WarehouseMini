@@ -4,6 +4,15 @@
 
 ---
 
+## v2.67.4 — 6 Desember 2026
+**Modul**: Penjumlahan Stok OnProgress ke Total "Semua Warehouse" & Dashboard Global (`RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`, `DashboardView.tsx`, `pickingZoneAndAuditService.ts`)
+- **Stok Virtual `OnProgress` (`NEW001–999`, `BIS001–999`) Ikut Dijumlahkan ke Total "Semua" (0 Byte Egress Tambahan)**:
+  - **`RackCapacityDashboard.tsx` & `RackCapacityMobileView.tsx`**: Menjumlahkan `onProgressStats.totalFilled`, `onProgressStats.totalSimulated`, `onProgressStats.rackCount`, `onProgressStats.safeCount`, dan `onProgressStats.emptyCount` ke dalam **`Semua Warehouse` (`warehouseTotal` & scope `ALL`)** — sehingga KPI angka total stok di Desktop maupun Hero Ring Mobile selalu mencerminkan `Rak A–E + Koli + OnProgress` (kapasitas fisik tetap dari `Rak + Koli`, dan `OnProgress` tetap tanpa batas kapasitas serta dikecualikan dari overload/auto-relokasi/putaway). Saat scope `ALL` dipilih, lokasi `OnProgress` ikut tampil di daftar slot, dengan subtitle merinci `+ OnProgress (N pcs)`.
+  - **`DashboardView.tsx`**: Menyelaraskan KPI **Kapasitas Gudang** & kartu **Warehouse Global** agar ikut menghitung stok `OnProgress` (`whFilled = rak.filled + koli.filled + onProgress.filled`) dan menampilkan rincian `OnProgress: N` jika > 0.
+  - **`pickingZoneAndAuditService.ts` (`deltaSyncLiveStockForSkus`)**: Melonggarkan filter dari `priority > 3` ke `priority > 4` (tetap mengecualikan `Perbaikan`, `Sortir`, & `Anomali`) agar lokasi `OnProgress` (Priority 4) tidak terpotong saat delta sync stok live dan tetap sinkron dengan `warehouseTotalQty` alokasi awal.
+
+---
+
 ## v2.67.3 — 6 Desember 2026
 **Modul**: Perbaikan Crash, Lemot, & Infinite Egress Loop pada Modal Hambatan Picking (`OnlinePickingObstaclesModal.tsx`, `pickingZoneAndAuditService.ts`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `ManualShipmentTab.tsx`)
 - **Penghapusan Total Infinite Microtask Render & Fetch Loop (Penyebab Browser Freeze/Crash + Badai Egress Supabase)**:

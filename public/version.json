@@ -1,9 +1,9 @@
 {
-  "version": "v2.67.3",
-  "versionCode": 873,
+  "version": "v2.67.4",
+  "versionCode": 874,
   "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v873-1417",
-  "releaseTitle": "WMS v2.67.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261206-v874-2237",
+  "releaseTitle": "WMS v2.67.4 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Memperbaiki pembacaan Tag Price TP (350000) agar tidak terbaca sebagai stok Tunjungan Plaza Surabaya",
     "Menegakkan Tier-1 Urutan Prioritas Store serta menampilkan wording siap salin langsung di samping daftar item + tombol cepat Atur Urutan Store"

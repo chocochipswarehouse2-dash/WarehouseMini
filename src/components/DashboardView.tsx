@@ -956,6 +956,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     const rak = { filled: 0, cap: 0, overload: 0, racks: 0 };
     const koli = { filled: 0, cap: 0, overload: 0, racks: 0 };
+    const onProgress = { filled: 0, racks: 0 };
     const shopee = { filled: 0, cap: 0 };
     const tiktok = { filled: 0, cap: 0 };
     const studio = { filled: 0, cap: 0 };
@@ -966,8 +967,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       const a = (s.area || '').toUpperCase();
       const l = (s.lokasi || '').toUpperCase();
 
-      const isRak = a === 'WAREHOUSE' || /^[ABCDE]-?\d+/i.test(l);
+      const isOnProgress = Boolean(s.isUnlimitedCapacity || a === 'ONPROGRESS' || /^(NEW|BIS)\d{3}$/i.test(l));
+      const isRak = !isOnProgress && (a === 'WAREHOUSE' || /^[ABCDE]-?\d+/i.test(l));
       const isKoli =
+        !isOnProgress &&
         !isRak &&
         (a === 'KOLIAN' ||
           a === 'KOLI' ||
@@ -979,7 +982,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           l === 'TRANSIT' ||
           /^(CC|PMK|DF)-?\d*/i.test(l));
 
-      if (isRak) {
+      if (isOnProgress) {
+        onProgress.racks++;
+        onProgress.filled += s.currentQty;
+      } else if (isRak) {
         rak.racks++;
         rak.filled += s.currentQty;
         rak.cap += s.maxCapacity;
@@ -1004,7 +1010,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
     }
 
-    const whFilled = rak.filled + koli.filled;
+    const whFilled = rak.filled + koli.filled + onProgress.filled;
     const whCap = rak.cap + koli.cap;
     const pct = (f: number, c: number) => (c > 0 ? Math.round((f / c) * 100) : 0);
 
@@ -1017,6 +1023,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         overload: rak.overload + koli.overload,
         rakFilled: rak.filled,
         koliFilled: koli.filled,
+        onProgressFilled: onProgress.filled,
       },
       shopee: { filled: shopee.filled, cap: shopee.cap || 400, percent: pct(shopee.filled, shopee.cap || 400) },
       tiktok: { filled: tiktok.filled, cap: tiktok.cap || 250, percent: pct(tiktok.filled, tiktok.cap || 250) },
@@ -1343,7 +1350,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 Kapasitas Penyimpanan Gudang &amp; Channel
               </h2>
               <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                Tingkat keterisian area gudang utama (Rak A–E + Koli) dan area channel
+                Tingkat keterisian area gudang utama (Rak A–E + Koli + OnProgress) dan area channel
               </p>
             </div>
           </div>
@@ -1391,6 +1398,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
               Rak A–E: <b className="font-mono">{capacitySummary.warehouse.rakFilled.toLocaleString('id-ID')}</b> · Koli: <b className="font-mono">{capacitySummary.warehouse.koliFilled.toLocaleString('id-ID')}</b>
+              {capacitySummary.warehouse.onProgressFilled > 0 && (
+                <> · OnProgress: <b className="font-mono">{capacitySummary.warehouse.onProgressFilled.toLocaleString('id-ID')}</b></>
+              )}
             </p>
           </div>
 

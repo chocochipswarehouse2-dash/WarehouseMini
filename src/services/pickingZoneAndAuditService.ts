@@ -1927,7 +1927,7 @@ export async function deltaSyncLiveStockForSkus<T extends PickableAvailabilityLi
       if (!sku || !lok || qty <= 0) continue;
       const priority = getPickingPriority(lok, row.area);
       const area = getAreaFromLokasi(lok, row.area);
-      if (priority > 3 || area === 'Perbaikan' || area === 'Anomali') continue;
+      if (priority > 4 || area === 'Perbaikan' || area === 'Sortir' || area === 'Anomali') continue;
       if (!bySkuLocs.has(sku)) bySkuLocs.set(sku, []);
       bySkuLocs.get(sku)!.push({ lokasi: lok, qty, area, priority });
     }

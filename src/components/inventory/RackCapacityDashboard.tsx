@@ -833,16 +833,16 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     const blokFPercent =
       blokFStats.totalCapacity > 0 ? Math.round((blokFStats.totalFilled / blokFStats.totalCapacity) * 100) : 0;
 
-    // Kapasitas Warehouse = Penyimpanan RAK + Koli secara total kapasitas
+    // Kapasitas Warehouse (Semua) = Penyimpanan RAK + Koli + Stok Virtual OnProgress (kapasitas fisik tetap dari Rak + Koli)
     const whTotalCapacity = rakStats.totalCapacity + koliStats.totalCapacity;
-    const whTotalFilled = rakStats.totalFilled + koliStats.totalFilled;
-    const whTotalSimulated = rakStats.totalSimulated + koliStats.totalSimulated;
+    const whTotalFilled = rakStats.totalFilled + koliStats.totalFilled + onProgressStats.totalFilled;
+    const whTotalSimulated = rakStats.totalSimulated + koliStats.totalSimulated + onProgressStats.totalSimulated;
     const whPercent = whTotalCapacity > 0 ? Math.round((whTotalFilled / whTotalCapacity) * 100) : 0;
     const whOverload = rakStats.overloadCount + koliStats.overloadCount;
     const whWarningFull = rakStats.warningFullCount + koliStats.warningFullCount;
-    const whSafe = rakStats.safeCount + koliStats.safeCount;
-    const whEmpty = rakStats.emptyCount + koliStats.emptyCount;
-    const whTotalRacks = rakStats.rackCount + koliStats.rackCount;
+    const whSafe = rakStats.safeCount + koliStats.safeCount + onProgressStats.safeCount;
+    const whEmpty = rakStats.emptyCount + koliStats.emptyCount + onProgressStats.emptyCount;
+    const whTotalRacks = rakStats.rackCount + koliStats.rackCount + onProgressStats.rackCount;
 
     // Determine Top KPI active numbers based on selectedArea
     let activeKpi = {
@@ -857,7 +857,10 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       overloadCount: whOverload,
     };
     let kpiTitle = 'KAPASITAS WAREHOUSE (TOTAL)';
-    let kpiSubtitle = `Rak A–E (${rakStats.totalFilled.toLocaleString('id-ID')} pcs) + Koli (${koliStats.totalFilled.toLocaleString('id-ID')} pcs)`;
+    let kpiSubtitle =
+      onProgressStats.totalFilled > 0 || onProgressStats.rackCount > 0
+        ? `Rak A–E (${rakStats.totalFilled.toLocaleString('id-ID')} pcs) + Koli (${koliStats.totalFilled.toLocaleString('id-ID')} pcs) + OnProgress (${onProgressStats.totalFilled.toLocaleString('id-ID')} pcs)`
+        : `Rak A–E (${rakStats.totalFilled.toLocaleString('id-ID')} pcs) + Koli (${koliStats.totalFilled.toLocaleString('id-ID')} pcs)`;
 
     const selAreaUp = (selectedArea || '').toUpperCase();
     if (selAreaUp === 'RAK_ABCD' || selAreaUp === 'WAREHOUSE') {
@@ -1034,8 +1037,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       } else if (selAreaUp === 'ON_PROGRESS' || selAreaUp === 'ONPROGRESS') {
         if (!isOnProgress) return false;
       } else if (selAreaUp === 'ALL') {
-        // Warehouse Total: Rak ABCD + Koli (kecuali saat user memilih zona spesifik seperti Aksesoris/Transit/Blok F/Perbaikan/OnProgress)
-        if (selectedZoneId === 'ALL' && !isRak && !isKoli) return false;
+        // Warehouse Total: Rak ABCD + Koli + OnProgress (kecuali saat user memilih zona spesifik seperti Blok F)
+        if (selectedZoneId === 'ALL' && !isRak && !isKoli && !isOnProgress) return false;
       } else if (selectedArea) {
         if (s.area.toUpperCase() !== selAreaUp) return false;
       }
@@ -2072,7 +2075,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 key: 'ALL',
                 active: selectedArea === 'ALL',
                 title: 'Semua Warehouse',
-                subtitle: `${summaryStats.warehouseTotal.totalRacks} lokasi (Rak + Koli)`,
+                subtitle: `${summaryStats.warehouseTotal.totalRacks} lokasi (Rak + Koli${summaryStats.onProgress.rackCount > 0 ? ' + OnProgress' : ''})`,
                 percent: summaryStats.warehouseTotal.overallPercent,
                 filled: summaryStats.warehouseTotal.totalFilled,
                 cap: summaryStats.warehouseTotal.totalCapacity,

@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.67.3",
-  "versionCode": 873,
+  "version": "v2.67.4",
+  "versionCode": 874,
   "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v873-1417",
-  "releaseTitle": "WMS v2.67.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261206-v874-2237",
+  "releaseTitle": "WMS v2.67.4 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Memperbaiki pembacaan Tag Price TP (350000) agar tidak terbaca sebagai stok Tunjungan Plaza Surabaya",
     "Menegakkan Tier-1 Urutan Prioritas Store serta menampilkan wording siap salin langsung di samping daftar item + tombol cepat Atur Urutan Store"
@@ -28,6 +28,18 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.67.3",
+    "versionCode": 873,
+    "buildDate": "6 Desember 2026",
+    "buildHash": "wms-261206-v873-1417",
+    "releaseTitle": "WMS v2.67.3 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Memperbaiki pembacaan Tag Price TP (350000) agar tidak terbaca sebagai stok Tunjungan Plaza Surabaya",
+      "Menegakkan Tier-1 Urutan Prioritas Store serta menampilkan wording siap salin langsung di samping daftar item + tombol cepat Atur Urutan Store"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.67.2",
     "versionCode": 872,
@@ -106,19 +118,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Perbaikan bug tanda outlet Living World Tangerang (chocolwt) agar tidak tertukar dengan Bazaar Living World Tangerang",
       "Isolasi tegas pencocokan akun Store reguler vs outlet Bazaar lintas Pesanan, Permak, Dashboard, Pengiriman Store, dan Login"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.64.0",
-    "versionCode": 840,
-    "buildDate": "6 Desember 2026",
-    "buildHash": "wms-261206-v840-1529",
-    "releaseTitle": "WMS v2.64.0 — Cari Menu Sesuai Role, Partial Search Produk & Notifikasi Rapi",
-    "releaseNotes": [
-      "Fitur baru Pencarian Cepat Menu, Halaman & Fitur (Ctrl+K) yang ketat sesuai izin role masing-masing akun (bukan produk, 0 byte egress)",
-      "Perbaikan pencarian parsial multi-kata pada seluruh input & filter produk lintas modul beserta fallback live Supabase",
-      "Perapian notifikasi bebas duplikat (maks 2 toast rapi di bawah bar atas) dan perbaikan bubble Live Chat terjangkar pojok kanan bawah yang selalu membuka Daftar Obrolan (Inbox) terlebih dulu"
     ],
     "minSupportedVersion": "v2.0.0"
   }
