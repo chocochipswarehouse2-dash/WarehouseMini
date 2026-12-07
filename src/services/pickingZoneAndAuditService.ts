@@ -783,6 +783,7 @@ const NON_STORE_DIAG_KEYS = new Set([
   'WH', 'QC', 'GA', 'LOG', 'MAP', 'LIVE', 'STUDIO', 'PERMAK', 'DEFECT',
   'WEB', 'SHP', 'TPD', 'TTK', 'LZD', 'WOO',
   'PRICE', 'HARGA', 'TAG_PRICE', 'TAGPRICE', 'HPP', 'COGS', 'UNIT_PRICE', 'MODAL',
+  'CABANG', 'B',
 ]);
 
 /**
@@ -1083,17 +1084,28 @@ export async function diagnosePickingObstaclesForSkus(
         const code = String(storeCode || '').trim().toUpperCase();
         if (!code || seenStores.has(code) || NON_STORE_DIAG_KEYS.has(code)) continue;
         seenStores.add(code);
-        const rawVal = code === 'TP' ? (dpCabang[code] ?? dpB[code] ?? bMap[code]) : (bMap[code] ?? dpMap[code] ?? dpCabang[code] ?? dpB[code]);
+        const rawVal =
+          code === 'TP'
+            ? (dpCabang[code] ?? dpB[code] ?? bMap[code])
+            : (dpCabang[code] ?? dpB[code] ?? dpMap[code] ?? bMap[code]);
         const q = Number(rawVal ?? 0) || 0;
         if (q > 0 && !isCorruptedTpPrice(code, q)) storeStocks.push({ store: code, qty: q });
       }
-      for (const [k, v] of Object.entries({ ...dpB, ...dpCabang, ...bMap })) {
-        const code = String(k || '').trim().toUpperCase();
-        if (!code || seenStores.has(code) || NON_STORE_DIAG_KEYS.has(code)) continue;
-        const q = Number(v) || 0;
-        if (q > 0 && !isCorruptedTpPrice(code, q)) {
-          seenStores.add(code);
-          storeStocks.push({ store: code, qty: q });
+      for (const sourceSpec of [
+        { map: dpCabang, allowTp: true },
+        { map: dpB, allowTp: true },
+        { map: dpMap, allowTp: false },
+        { map: bMap, allowTp: true },
+      ]) {
+        for (const [k, v] of Object.entries(sourceSpec.map)) {
+          const code = String(k || '').trim().toUpperCase();
+          if (!code || seenStores.has(code) || NON_STORE_DIAG_KEYS.has(code)) continue;
+          if (!sourceSpec.allowTp && code === 'TP') continue;
+          const q = Number(v) || 0;
+          if (q > 0 && !isCorruptedTpPrice(code, q)) {
+            seenStores.add(code);
+            storeStocks.push({ store: code, qty: q });
+          }
         }
       }
 

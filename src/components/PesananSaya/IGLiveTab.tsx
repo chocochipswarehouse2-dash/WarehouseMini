@@ -71,6 +71,7 @@ import {
   DEFAULT_ONLINE_FULFILMENT_SETUP,
   fetchOnlineFulfilmentSetup,
   hydrateStockMapStoreStocks,
+  resolveDisplayStoreStocksForItem,
   OnlineFulfilmentSetup,
   saveOnlineFulfilmentSetup,
 } from '../../services/onlineFulfilmentService';
@@ -3488,21 +3489,58 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                                       '-'
                                     ) : (() => {
                                       const reqQty = Number(item.qty) || 1;
+                                      const fallbackLocText =
+                                        avail && avail.locations.length > 0
+                                          ? avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')
+                                          : item.lokasi || '-';
+                                      const isEmptyLoc =
+                                        avail
+                                          ? avail.warehouseTotalQty === 0 || avail.locations.length === 0
+                                          : !item.lokasi ||
+                                            item.lokasi === '-' ||
+                                            item.lokasi.trim().toUpperCase() === 'KOSONG';
+                                      const resolvedStores = resolveDisplayStoreStocksForItem({
+                                        sku: cleanSku,
+                                        reqQty,
+                                        avail,
+                                        lokasiLabel: item.lokasi || '-',
+                                        setup: fulfilmentSetup,
+                                        productCatalog,
+                                      });
                                       const storeFallback =
-                                        avail && avail.warehouseTotalQty < reqQty && avail.storeStocks.length > 0
-                                          ? `Store: ${avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')}`
+                                        resolvedStores.length > 0
+                                          ? `Store: ${resolvedStores.map((s) => `${s.store} [${s.qty}]`).join(', ')}`
                                           : '';
                                       return (
                                         <>
                                           {avail && avail.locations.length > 0 ? (
-                                            <span className="font-black">
-                                              {avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')}
-                                            </span>
+                                            <span className="font-black">{fallbackLocText}</span>
                                           ) : (
-                                            <span>{item.lokasi || '-'}</span>
+                                            <span
+                                              style={
+                                                isEmptyLoc
+                                                  ? {
+                                                      color: '#dc2626',
+                                                      fontWeight: 700,
+                                                      WebkitPrintColorAdjust: 'exact',
+                                                      printColorAdjust: 'exact',
+                                                    }
+                                                  : undefined
+                                              }
+                                            >
+                                              {isEmptyLoc ? 'KOSONG' : fallbackLocText}
+                                            </span>
                                           )}
                                           {storeFallback && (
-                                            <div className="text-[7.5px] font-bold text-gray-700 mt-0.5 leading-tight">
+                                            <div
+                                              className="text-[7.5px] font-bold mt-0.5 leading-tight"
+                                              style={{
+                                                color: '#dc2626',
+                                                fontWeight: 700,
+                                                WebkitPrintColorAdjust: 'exact',
+                                                printColorAdjust: 'exact',
+                                              }}
+                                            >
                                               {storeFallback}
                                             </div>
                                           )}

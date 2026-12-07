@@ -82,6 +82,8 @@ import {
   fetchLiveWarehouseAndStoreAvailability,
   hydrateStockMapStoreStocks,
   fetchMissingActiveSkusAvailability,
+  computeDisplayStoreStocksForSku,
+  resolveDisplayStoreStocksForItem,
   fetchOnlinePickingProgressWithAudit,
   buildPlannedCourierBlocks,
   generateOnlinePickingWaMessage,
@@ -3460,11 +3462,21 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                                         {typeof whQty === 'number' ? ` [${whQty}]` : ''}
                                       </span>
                                     )}
-                                    {(itemPickProg?.status === 'short' || (whQty === 0 && it.item_type !== 'packaging')) &&
-                                      avail?.storeStocks &&
-                                      avail.storeStocks.length > 0 && (
+                                    {(() => {
+                                      const displayStoreStocks = resolveDisplayStoreStocksForItem({
+                                        sku: cleanSku,
+                                        itemType: it.item_type,
+                                        reqQty: Number(it.qty) || 1,
+                                        avail,
+                                        lokasiLabel,
+                                        isShort: itemPickProg?.status === 'short',
+                                        setup,
+                                        productCatalog,
+                                      });
+                                      if (displayStoreStocks.length === 0) return null;
+                                      return (
                                         <div className="flex flex-wrap gap-1 mt-1">
-                                          {avail.storeStocks.map((s) => (
+                                          {displayStoreStocks.map((s) => (
                                             <span
                                               key={s.store}
                                               className="inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold border bg-rose-50 text-rose-600 border-rose-300 dark:bg-rose-950/60 dark:text-rose-400 dark:border-rose-800"
@@ -3473,7 +3485,8 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                                             </span>
                                           ))}
                                         </div>
-                                      )}
+                                      );
+                                    })()}
                                   </td>
                                 )}
 
@@ -4771,19 +4784,26 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                   <tbody>
                     {blk.list.map(({ order, seqNo }) =>
                       order.items.map((it, itemIdx) => {
-                        const avail = stockMap.get(String(it.sku || '').trim().toUpperCase());
+                        const cleanSku = String(it.sku || '').trim().toUpperCase();
+                        const avail = stockMap.get(cleanSku);
                         const lok =
                           it.item_type === 'packaging'
                             ? '-'
                             : avail?.primaryLokasi && avail.primaryLokasi !== '-'
                               ? avail.primaryLokasi
                               : it.lokasi || '-';
+                        const resolvedStores = resolveDisplayStoreStocksForItem({
+                          sku: cleanSku,
+                          itemType: it.item_type,
+                          reqQty: Number(it.qty) || 1,
+                          avail,
+                          lokasiLabel: lok,
+                          setup,
+                          productCatalog,
+                        });
                         const storeFallback =
-                          it.item_type !== 'packaging' &&
-                          avail &&
-                          avail.warehouseTotalQty < (Number(it.qty) || 1) &&
-                          avail.storeStocks.length > 0
-                            ? avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(', ')
+                          resolvedStores.length > 0
+                            ? resolvedStores.map((s) => `${s.store} [${s.qty}]`).join(', ')
                             : '';
                         return (
                           <tr key={`${order.id}-${itemIdx}`}>
@@ -4849,21 +4869,30 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
             const isBlokFBlock = block.zone === 'BLOK_F' || isBlokFSjCode(block.batchNoSj);
             const hasAllocated = Array.isArray(block.allocatedItems) && block.allocatedItems.length > 0;
             const printRows = hasAllocated
-              ? sortPickingItemsByLocationPriority(block.allocatedItems!, (it) => it.lokasi || '-').map((it) => ({
-                  key: `${it.sku}-${it.lokasi}-${it.isKosong ? 'k' : 'a'}`,
-                  sku: it.sku,
-                  nama_produk: it.nama_produk,
-                  size: it.size,
-                  qty_req: it.qty_req,
-                  orderSeqNos: it.orderSeqNos,
-                  lok: it.isKosong
-                    ? it.kosongReason === 'TERPAKAI_BATCH_LAIN'
-                      ? 'KOSONG (TERPAKAI BATCH)'
-                      : 'KOSONG'
-                    : it.locationDetail || it.lokasi || '-',
-                  isKosong: it.isKosong || isKosongOrEmptyLocation(it.lokasi),
-                  storeStocks: it.storeStocks,
-                }))
+              ? sortPickingItemsByLocationPriority(block.allocatedItems!, (it) => it.lokasi || '-').map((it) => {
+                  const isKosong = it.isKosong || isKosongOrEmptyLocation(it.lokasi);
+                  const resolvedStores =
+                    it.storeStocks && it.storeStocks.length > 0
+                      ? it.storeStocks
+                      : isKosong
+                        ? computeDisplayStoreStocksForSku(it.sku, setup, productCatalog)
+                        : [];
+                  return {
+                    key: `${it.sku}-${it.lokasi}-${it.isKosong ? 'k' : 'a'}`,
+                    sku: it.sku,
+                    nama_produk: it.nama_produk,
+                    size: it.size,
+                    qty_req: it.qty_req,
+                    orderSeqNos: it.orderSeqNos,
+                    lok: it.isKosong
+                      ? it.kosongReason === 'TERPAKAI_BATCH_LAIN'
+                        ? 'KOSONG (TERPAKAI BATCH)'
+                        : 'KOSONG'
+                      : it.locationDetail || it.lokasi || '-',
+                    isKosong,
+                    storeStocks: resolvedStores,
+                  };
+                })
               : sortPickingItemsByLocationPriority(
                   block.pickingItems,
                   (it) => stockMap.get(it.sku)?.primaryLokasi || '-'
@@ -4880,8 +4909,14 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                     orderSeqNos: it.orderSeqNos,
                     lok: isEmpty ? 'KOSONG' : rawLok,
                     isKosong: isEmpty,
-                    storeStocks:
-                      avail && avail.warehouseTotalQty < (Number(it.qty_req) || 1) ? avail.storeStocks : [],
+                    storeStocks: resolveDisplayStoreStocksForItem({
+                      sku: it.sku,
+                      reqQty: Number(it.qty_req) || 1,
+                      avail,
+                      lokasiLabel: rawLok,
+                      setup,
+                      productCatalog,
+                    }),
                   };
                 });
 

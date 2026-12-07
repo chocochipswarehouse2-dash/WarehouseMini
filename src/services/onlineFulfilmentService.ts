@@ -5223,6 +5223,36 @@ export function computeDisplayStoreStocksForSku(
 }
 
 /**
+ * Resolusi stok cabang/Store siap tampil untuk baris tabel atau cetakan A4 (Checklist / SJ Picking),
+ * tetap fallback 0-egress ke Master Produk (`computeDisplayStoreStocksForSku`) apabila item sedang KOSONG
+ * tetapi `stockMap` tidak memiliki entri untuk SKU terkait (mis. pesanan sudah Handed Over / Cetak Ulang).
+ */
+export function resolveDisplayStoreStocksForItem(params: {
+  sku: string;
+  itemType?: string;
+  reqQty?: number;
+  avail?: SkuAvailabilityInfo;
+  lokasiLabel?: string;
+  isShort?: boolean;
+  setup: Pick<OnlineFulfilmentSetup, 'storePriority' | 'maxStoresShown' | 'minStoreStock'>;
+  productCatalog?: ProductItem[];
+}): Array<{ store: string; qty: number }> {
+  if (params.itemType === 'packaging') return [];
+  const reqQty = Math.max(1, Number(params.reqQty) || 1);
+  const lok = String(params.lokasiLabel || '').trim().toUpperCase();
+  const lokIsEmpty =
+    !lok || lok === '-' || lok === '--' || lok === 'KOSONG' || lok === 'N/A' || lok.startsWith('KOSONG');
+  const needsStoreInfo =
+    Boolean(params.isShort) ||
+    (params.avail ? params.avail.warehouseTotalQty < reqQty : lokIsEmpty);
+  if (!needsStoreInfo) return [];
+  if (params.avail?.storeStocks && params.avail.storeStocks.length > 0) {
+    return params.avail.storeStocks;
+  }
+  return computeDisplayStoreStocksForSku(params.sku, params.setup, params.productCatalog || []);
+}
+
+/**
  * Hidrasi reaktif 0-egress `storeStocks` pada stockMap ketika `productCatalog` selesai dimuat
  * atau setting prioritas store berubah. Hanya mengalokasikan Map baru jika ada perubahan nyata.
  */

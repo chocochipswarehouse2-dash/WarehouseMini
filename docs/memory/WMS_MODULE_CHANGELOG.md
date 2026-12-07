@@ -4,6 +4,16 @@
 
 ---
 
+## v2.69.1 — 7 Desember 2026
+**Modul**: Perbaikan Stok Store Tidak Tampil di Lembar Ceklis A4, SJ Picking A4, & Tabel Saat Cache `b` Stale / SKU Belum di `stockMap` (`supabase.ts`, `storePullRequestUtils.ts`, `pickingZoneAndAuditService.ts`, `onlineFulfilmentService.ts`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Precedence `dealpos_channels > b` & Delta Sync (`supabase.ts`, `storePullRequestUtils.ts`, `pickingZoneAndAuditService.ts`)**:
+  - Memperbaiki **`syncSmartLowEgressCache()`** (`supabase.ts`) agar ikut menyinkronkan `b` dan `d` saat delta-merge `master_produk` (sebelumnya hanya `dealpos_channels` yang di-merge sehingga nilai `0` lama pada `b` tertinggal).
+  - Membalik urutan baca di **`getAllStoreStocksForSku`** dan **`diagnosePickingObstaclesForSkus`** menjadi `dpCabang > dpB > dpMap > bMap` sehingga cache `b` yang stale (`0`) tidak pernah menutupi stok cabang terbaru di `dealpos_channels`, sekaligus memindai flat `dealpos_channels` untuk Store non-prioritas (tetap memblokir `dpMap.TP` Tag Price `>= 10000` serta key `'CABANG'` & `'B'`).
+- **Fallback 0-Byte Egress di Lembar Ceklis A4, SJ Picking A4, & Tabel (`onlineFulfilmentService.ts`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`)**:
+  - Menambahkan **`resolveDisplayStoreStocksForItem`** sehingga apabila pesanan berstatus selesai (`handed_over`) atau dicetak ulang membuat SKU `KOSONG` (mis. `BF26KBX02BAD`) belum berada di `stockMap`, cetakan **Lembar Ceklis Admin A4**, **SJ Picking A4**, **IG Live Ceklis A4**, dan kolom **Lokasi** tabel otomatis menampilkan cadangan Store (`Store: LMP [1], LVL [2], LWS [2]`) langsung dari Master Produk (**0 byte egress**, Merah Bold).
+
+---
+
 ## v2.69.0 — 7 Desember 2026
 **Modul**: Rekap Laporan Cut-Off Harian Pesanan Diproses Format PDF & Excel Lintas 5 Kanal (`onlineFulfilmentService.ts`, `onlineCutoffReportExport.ts`, `OnlineDailyCutoffReportModal.tsx`, `PesananSayaView.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `whatsapp.ts`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Laporan Cut-Off Harian PDF & Excel (`onlineCutoffReportExport.ts` & `OnlineDailyCutoffReportModal.tsx`)**:

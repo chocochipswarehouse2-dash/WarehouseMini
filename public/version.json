@@ -1,13 +1,13 @@
 {
-  "version": "v2.69.0",
-  "versionCode": 890,
+  "version": "v2.69.1",
+  "versionCode": 891,
   "buildDate": "7 Desember 2026",
-  "buildHash": "wms-261207-v890-1301",
-  "releaseTitle": "WMS v2.69.0 — Rekap Laporan Cut-Off Harian Pesanan Diproses (PDF & Excel)",
+  "buildHash": "wms-261207-v891-1826",
+  "releaseTitle": "WMS v2.69.1 — Perbaikan Stok Store Tidak Muncul di Lembar Ceklis A4 & Stale Delta Cache",
   "releaseNotes": [
-    "Rekap Cut-Off Harian PDF & Excel untuk pesanan yang sudah berpindah dari Siap Diproses (tanpa kolom lokasi picking)",
-    "Mendukung 5 kanal lengkap: Shopee, TikTok & Tokopedia, Website, WooCommerce, dan Lazada (satuan maupun gabungan Semua Kanal)",
-    "Akses cepat di header Pesanan Saya & menu Utilitas tab Marketplace dengan query on-demand hemat egress & isolasi role non-Store"
+    "Memperbaiki bug stok Store tidak muncul saat Cetak Lembar Ceklis A4 / SJ Picking / tabel ketika SKU belum di stockMap (fallback 0-egress ke Master Produk)",
+    "Memperbaiki prioritas baca dealpos_channels atas cache b yang stale dan melengkapi merge b & d di syncSmartLowEgressCache()",
+    "Menambahkan pembacaan flat dealpos_channels untuk Store non-prioritas sambil tetap memblokir Tag Price TP"
   ],
   "minSupportedVersion": "v2.0.0"
 }

@@ -9611,9 +9611,20 @@ export async function syncSmartLowEgressCache(): Promise<{
               for (const m of fresh) {
                 const key = String(m.k).toUpperCase();
                 const ex = byKey.get(key);
-                // Master menimpa HANYA field master; lokasi/stok lokal (l, f, q) dipertahankan
+                // Master menimpa HANYA field master + channel DealPOS; lokasi/stok lokal (l, f, q) dipertahankan
                 const merged: ProductItem = ex
-                  ? { ...ex, p: m.p, nama_produk: m.p as any, s: m.s || '', size: m.s || '', kategori: m.kategori ?? ex.kategori, price: m.price ?? ex.price, dealpos_channels: m.dealpos_channels ?? ex.dealpos_channels } as ProductItem
+                  ? {
+                      ...ex,
+                      p: m.p,
+                      nama_produk: m.p as any,
+                      s: m.s || '',
+                      size: m.s || '',
+                      kategori: m.kategori ?? ex.kategori,
+                      price: m.price ?? ex.price,
+                      b: m.b ?? ex.b,
+                      d: m.d ?? ex.d,
+                      dealpos_channels: m.dealpos_channels ?? ex.dealpos_channels,
+                    } as ProductItem
                   : m;
                 patched.push(merged);
                 byKey.set(key, merged);

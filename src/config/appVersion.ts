@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.69.0",
-  "versionCode": 890,
+  "version": "v2.69.1",
+  "versionCode": 891,
   "buildDate": "7 Desember 2026",
-  "buildHash": "wms-261207-v890-1301",
-  "releaseTitle": "WMS v2.69.0 — Rekap Laporan Cut-Off Harian Pesanan Diproses (PDF & Excel)",
+  "buildHash": "wms-261207-v891-1826",
+  "releaseTitle": "WMS v2.69.1 — Perbaikan Stok Store Tidak Muncul di Lembar Ceklis A4 & Stale Delta Cache",
   "releaseNotes": [
-    "Rekap Cut-Off Harian PDF & Excel untuk pesanan yang sudah berpindah dari Siap Diproses (tanpa kolom lokasi picking)",
-    "Mendukung 5 kanal lengkap: Shopee, TikTok & Tokopedia, Website, WooCommerce, dan Lazada (satuan maupun gabungan Semua Kanal)",
-    "Akses cepat di header Pesanan Saya & menu Utilitas tab Marketplace dengan query on-demand hemat egress & isolasi role non-Store"
+    "Memperbaiki bug stok Store tidak muncul saat Cetak Lembar Ceklis A4 / SJ Picking / tabel ketika SKU belum di stockMap (fallback 0-egress ke Master Produk)",
+    "Memperbaiki prioritas baca dealpos_channels atas cache b yang stale dan melengkapi merge b & d di syncSmartLowEgressCache()",
+    "Menambahkan pembacaan flat dealpos_channels untuk Store non-prioritas sambil tetap memblokir Tag Price TP"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.69.0",
+    "versionCode": 890,
+    "buildDate": "7 Desember 2026",
+    "buildHash": "wms-261207-v890-1301",
+    "releaseTitle": "WMS v2.69.0 — Rekap Laporan Cut-Off Harian Pesanan Diproses (PDF & Excel)",
+    "releaseNotes": [
+      "Rekap Cut-Off Harian PDF & Excel untuk pesanan yang sudah berpindah dari Siap Diproses (tanpa kolom lokasi picking)",
+      "Mendukung 5 kanal lengkap: Shopee, TikTok & Tokopedia, Website, WooCommerce, dan Lazada (satuan maupun gabungan Semua Kanal)",
+      "Akses cepat di header Pesanan Saya & menu Utilitas tab Marketplace dengan query on-demand hemat egress & isolasi role non-Store"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.68.1",
     "versionCode": 881,
@@ -110,17 +123,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Filter pesanan stok Gudang 0 dan perlu tarik stok Store di seluruh tab Marketplace aktif (Shopee, TikTok & Tokopedia, Website, WooCommerce, IG Live)",
       "Generator wording siap salin per Store yang menggabungkan item lintas pesanan ke sesedikit mungkin Store dan selalu mencantumkan No. Pesanan tiap item"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.66.1",
-    "versionCode": 861,
-    "buildDate": "6 Desember 2026",
-    "buildHash": "wms-261206-v861-1046",
-    "releaseTitle": "WMS v2.66.1 — Perbaikan Kamera HP Scan Foto Dokumen (Anti-Restart PWA)",
-    "releaseNotes": [
-      "Fitur baru Scan Foto Dokumen di Penerimaan Barang Store: foto langsung via Kamera HP / Kamera Beruntun / upload banyak foto dari Galeri, data form kertas & tulisan tangan otomatis terbaca, operator tinggal cocokkan lalu simpan massal (1 foto = 1 data Supabase + upload foto Google Drive)."
     ],
     "minSupportedVersion": "v2.0.0"
   }

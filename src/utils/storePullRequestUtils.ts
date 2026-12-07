@@ -133,6 +133,8 @@ const NON_STORE_CHANNEL_KEYS = new Set([
   'MODAL',
   'RETAIL',
   'SELL_PRICE',
+  'CABANG',
+  'B',
 ]);
 
 /**
@@ -190,7 +192,7 @@ export function getAllStoreStocksForSku(
     const rawVal =
       code === 'TP'
         ? dpCabang[code] ?? dpB[code] ?? bMap[code]
-        : bMap[code] ?? dpMap[code] ?? dpCabang[code] ?? dpB[code];
+        : dpCabang[code] ?? dpB[code] ?? dpMap[code] ?? bMap[code];
     const qty = Number(rawVal) || 0;
     if (qty > 0 && !isCorruptedPriceAsStock(code, qty, masterPrice)) {
       seen.add(code);
@@ -203,10 +205,16 @@ export function getAllStoreStocksForSku(
     }
   }
 
-  for (const sourceMap of [bMap, dpCabang, dpB]) {
-    for (const [k, v] of Object.entries(sourceMap)) {
+  for (const sourceSpec of [
+    { map: dpCabang, allowTp: true },
+    { map: dpB, allowTp: true },
+    { map: dpMap, allowTp: false },
+    { map: bMap, allowTp: true },
+  ]) {
+    for (const [k, v] of Object.entries(sourceSpec.map)) {
       const code = String(k || '').trim().toUpperCase();
       if (!code || seen.has(code) || NON_STORE_CHANNEL_KEYS.has(code)) continue;
+      if (!sourceSpec.allowTp && code === 'TP') continue;
       const qty = Number(v) || 0;
       if (qty > 0 && !isCorruptedPriceAsStock(code, qty, masterPrice)) {
         seen.add(code);
