@@ -30,6 +30,7 @@ import {
   Pencil,
   Trash2,
   Store,
+  FileSpreadsheet,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { UserSession, ProductItem } from '../../../types';
@@ -2299,6 +2300,22 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                       className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
                     >
                       <Store className="w-3.5 h-3.5 shrink-0" /> Urutan Prioritas Store
+                    </button>
+                  )}
+                  {canViewPickingObstacles && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUtilityMenuOpen(false);
+                        window.dispatchEvent(
+                          new CustomEvent('wms_open_online_cutoff_report', {
+                            detail: { marketplace },
+                          })
+                        );
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" /> Rekap Laporan Cut-Off (PDF/Excel)
                     </button>
                   )}
                   {(activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && uniqueBatches.length > 0 && (

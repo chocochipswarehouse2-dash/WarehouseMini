@@ -1,12 +1,17 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Package, Store, ShoppingBag, 
-  Globe, ShoppingCart, Tag, Radio 
+  Globe, ShoppingCart, Tag, Radio, FileSpreadsheet 
 } from 'lucide-react';
 import { UserSession, ProductItem } from '../../types';
 import { ManualShipmentTab } from './ManualShipmentTab';
 import { IGLiveTab } from './IGLiveTab';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
+import {
+  ALL_ONLINE_REPORT_MARKETPLACES,
+  OnlineMarketplace,
+} from '../../services/onlineFulfilmentService';
+import { OnlineDailyCutoffReportModal } from './OnlineFulfilment/OnlineDailyCutoffReportModal';
 
 interface PesananSayaViewProps {
   session: UserSession | null;
@@ -17,7 +22,7 @@ interface PesananSayaViewProps {
 
 type TabType = 'manual_shipment' | 'shopee' | 'iglive' | 'tiktok' | 'website' | 'woocommerce' | 'lazada';
 
-import { hasPermission, isSuperadmin } from '../../services/permissions';
+import { hasPermission, isSuperadmin, isStoreAccountSession } from '../../services/permissions';
 import { ShopeeTab } from './ShopeeTab';
 import { TikTokTab } from './TikTokTab';
 import { WebsiteTab } from './WebsiteTab';
@@ -105,6 +110,33 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
     return () => window.removeEventListener('wms_open_pesanan_target', handleOpenTarget);
   }, [tabs]);
 
+  const allowedReportMarketplaces = useMemo<OnlineMarketplace[]>(() => {
+    if (isStoreAccountSession(session)) return [];
+    return ALL_ONLINE_REPORT_MARKETPLACES.filter(
+      (mp) => userIsAdmin || hasPermission(session, `tab_ops_pesanan_${mp}`)
+    );
+  }, [session, userIsAdmin]);
+  const canAccessCutoffReport = allowedReportMarketplaces.length > 0;
+  const [showCutoffReportModal, setShowCutoffReportModal] = useState<boolean>(false);
+  const [cutoffInitialMarketplaces, setCutoffInitialMarketplaces] = useState<
+    OnlineMarketplace[] | undefined
+  >(undefined);
+
+  useEffect(() => {
+    if (!canAccessCutoffReport) return;
+    const handleOpenCutoff = (e: Event) => {
+      const mp = (e as CustomEvent)?.detail?.marketplace as OnlineMarketplace | undefined;
+      if (mp && allowedReportMarketplaces.includes(mp)) {
+        setCutoffInitialMarketplaces([mp]);
+      } else {
+        setCutoffInitialMarketplaces(undefined);
+      }
+      setShowCutoffReportModal(true);
+    };
+    window.addEventListener('wms_open_online_cutoff_report', handleOpenCutoff);
+    return () => window.removeEventListener('wms_open_online_cutoff_report', handleOpenCutoff);
+  }, [canAccessCutoffReport, allowedReportMarketplaces]);
+
   const renderDummyTab = (name: string) => (
     <div className="flex flex-col items-center justify-center py-20 px-2 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-center">
       <div className="w-16 h-16 bg-slate-100 dark:bg-slate-800 rounded-full flex items-center justify-center mb-2">
@@ -123,23 +155,40 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
   return (
     <div className="flex flex-col space-y-2 sm:space-y-3 pb-2 sm:pb-3">
       {/* Liquid Glass Sliding Pill & Mobile Expanding Channel Tabs */}
-      <div className="shrink-0 print:hidden">
-        <MobileExpandingTabs
-          ariaLabel="Kanal Pesanan"
-          variant="pill"
-          activeId={activeTab}
-          onChange={(id) => setActiveTab(id as TabType)}
-          items={tabs.map((tab) => ({
-            id: tab.id,
-            label: tab.label,
-            shortLabel: tab.shortLabel,
-            icon: tab.icon,
-            activePillClassName: tab.color,
-            activeTextClassName: 'text-white',
-            buttonId: `tab-pesanan-${tab.id}`,
-            isComingSoon: tab.isComingSoon,
-          }))}
-        />
+      <div className="shrink-0 print:hidden flex items-center justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <MobileExpandingTabs
+            ariaLabel="Kanal Pesanan"
+            variant="pill"
+            activeId={activeTab}
+            onChange={(id) => setActiveTab(id as TabType)}
+            items={tabs.map((tab) => ({
+              id: tab.id,
+              label: tab.label,
+              shortLabel: tab.shortLabel,
+              icon: tab.icon,
+              activePillClassName: tab.color,
+              activeTextClassName: 'text-white',
+              buttonId: `tab-pesanan-${tab.id}`,
+              isComingSoon: tab.isComingSoon,
+            }))}
+          />
+        </div>
+        {canAccessCutoffReport && (
+          <button
+            type="button"
+            onClick={() => {
+              setCutoffInitialMarketplaces(undefined);
+              setShowCutoffReportModal(true);
+            }}
+            className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700/70 inline-flex items-center gap-1.5 shrink-0 shadow-xs transition-colors cursor-pointer"
+            title="Rekap Laporan Cut-Off Harian (PDF & Excel)"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <span className="hidden sm:inline">Rekap Cut-Off</span>
+            <span className="sm:hidden">Cut-Off</span>
+          </button>
+        )}
       </div>
 
       {/* Tab Content Area */}
@@ -221,6 +270,17 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
           );
         })}
       </div>
+
+      {canAccessCutoffReport && (
+        <OnlineDailyCutoffReportModal
+          isOpen={showCutoffReportModal}
+          onClose={() => setShowCutoffReportModal(false)}
+          session={session}
+          allowedMarketplaces={allowedReportMarketplaces}
+          initialMarketplaces={cutoffInitialMarketplaces}
+          onShowToast={onShowToast}
+        />
+      )}
     </div>
   );
 };

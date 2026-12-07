@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.68.1",
-  "versionCode": 881,
+  "version": "v2.69.0",
+  "versionCode": 890,
   "buildDate": "7 Desember 2026",
-  "buildHash": "wms-261207-v881-1224",
-  "releaseTitle": "WMS v2.68.1 — Picking WA Grup Marketplace & Blok F + Perbaikan Stok Store Kosong",
+  "buildHash": "wms-261207-v890-1301",
+  "releaseTitle": "WMS v2.69.0 — Rekap Laporan Cut-Off Harian Pesanan Diproses (PDF & Excel)",
   "releaseNotes": [
-    "Grup WA khusus Picking Online (120363430508883535@g.us) & Blok F (6289651864089-1537358005@g.us)",
-    "Anti false-positive Fonnte HTTP 200 status:false, Test Kirim & Kirim Ulang WA, serta whitelist Grup Blok F di GAS Webhook",
-    "Perbaikan bug stok Store (BTS/CPJ/MKG) sempat hilang di user lain saat katalog terlambat termuat / pesanan baru masuk via Smart Sync (0 byte egress tambahan)"
+    "Rekap Cut-Off Harian PDF & Excel untuk pesanan yang sudah berpindah dari Siap Diproses (tanpa kolom lokasi picking)",
+    "Mendukung 5 kanal lengkap: Shopee, TikTok & Tokopedia, Website, WooCommerce, dan Lazada (satuan maupun gabungan Semua Kanal)",
+    "Akses cepat di header Pesanan Saya & menu Utilitas tab Marketplace dengan query on-demand hemat egress & isolasi role non-Store"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.68.1",
+    "versionCode": 881,
+    "buildDate": "7 Desember 2026",
+    "buildHash": "wms-261207-v881-1224",
+    "releaseTitle": "WMS v2.68.1 — Picking WA Grup Marketplace & Blok F + Perbaikan Stok Store Kosong",
+    "releaseNotes": [
+      "Grup WA khusus Picking Online (120363430508883535@g.us) & Blok F (6289651864089-1537358005@g.us)",
+      "Anti false-positive Fonnte HTTP 200 status:false, Test Kirim & Kirim Ulang WA, serta whitelist Grup Blok F di GAS Webhook",
+      "Perbaikan bug stok Store (BTS/CPJ/MKG) sempat hilang di user lain saat katalog terlambat termuat / pesanan baru masuk via Smart Sync (0 byte egress tambahan)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.68.0",
     "versionCode": 880,

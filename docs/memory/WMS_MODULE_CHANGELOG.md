@@ -4,6 +4,15 @@
 
 ---
 
+## v2.69.0 — 7 Desember 2026
+**Modul**: Rekap Laporan Cut-Off Harian Pesanan Diproses Format PDF & Excel Lintas 5 Kanal (`onlineFulfilmentService.ts`, `onlineCutoffReportExport.ts`, `OnlineDailyCutoffReportModal.tsx`, `PesananSayaView.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `whatsapp.ts`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Laporan Cut-Off Harian PDF & Excel (`onlineCutoffReportExport.ts` & `OnlineDailyCutoffReportModal.tsx`)**:
+  - Menambahkan modal & generator ekspor **`Rekap Cut-Off`** (`PDF Landscape A4` via `jsPDF` + `autoTable` & `Excel .xlsx` 2-sheet via `ExcelJS`: `Ringkasan Cut-Off` dan `Detail Pesanan` dengan rumus `=SUM(...)`, format teks `'@'` untuk No. Pesanan/No. Resi/SKU, dan blok tanda tangan 3 kolom).
+  - **Filter Ketat Pasca-Siap Diproses & Tanpa Lokasi Picking**: Hanya merangkum pesanan terimpor WMS yang telah berpindah dari status `Siap Diproses` (`wms_status` di `processing`, `packed`, `ready_pickup`, `handed_over`, `pending`, `hold`, `check`; serta opsi sertakan `cancelled`/`returned`) pada tanggal `daily_seq_date` / timestamp WIB terpilih, **tanpa melampirkan kolom lokasi picking** dan tanpa fetch `stok_real_fisik`.
+  - **Cakupan 5 Kanal Lengkap (Shopee, TikTok & Tokopedia, Website, WooCommerce, & Lazada)**: Memperluas `ALL_ONLINE_REPORT_MARKETPLACES`, `getMarketplaceLabel('lazada')` = `'Lazada'`, `getMarketplaceBatchPrefix('lazada')` = `'LZD'`, serta routing WA `LZD-`/`LAZADA` di `whatsapp.ts`; user bisa memilih semua kanal sekaligus atau memilih kanal tertentu di memori (0 byte egress tambahan) dan mengaksesnya lewat tombol **`Rekap Cut-Off`** di `PesananSayaView` maupun menu `⋯` di tiap tab Marketplace (diblokir untuk akun Store).
+
+---
+
 ## v2.68.1 — 7 Desember 2026
 **Modul**: Perbaikan Modul Picking WA Grup (Pesanan Online/Marketplace & Blok F), Anti False-Positive Fonnte, Whitelist Webhook GAS, & Hidrasi Stok Store 0-Egress (`whatsapp.ts`, `onlineFulfilmentService.ts`, `pickingZoneAndAuditService.ts`, `gasManualShipment.ts`, `igLiveService.ts`, `pickingSync.ts`, `PickingTasksView.tsx`, `OnlineFulfilmentSetupModal.tsx`, `OnlineProcessBatchModal.tsx`, `OnlinePickingObstaclesModal.tsx`, `OnlineMarketplaceTab.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `IGLiveTab.tsx`, `gas/Code.js`, `gas/fonnte_handler.js`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Perbaikan Stok Store (`BTS [1]`, `CPJ [1]`, `MKG [1]`) Sempat Tidak Muncul di User Lain (`0 Byte Egress`, `onlineFulfilmentService.ts`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`, `OnlineProcessBatchModal.tsx`)**:

@@ -34,6 +34,7 @@ export function resolvePickingWaGroupForSj(params: {
     sj.startsWith('TIK-') ||
     sj.startsWith('WEB-') ||
     sj.startsWith('WOO-') ||
+    sj.startsWith('LZD-') ||
     sj.startsWith('IGL-');
   const isOnlineTujuan =
     tujuan.startsWith('SHOPEE') ||
@@ -41,6 +42,7 @@ export function resolvePickingWaGroupForSj(params: {
     tujuan.startsWith('TOKOPEDIA') ||
     tujuan.startsWith('WEBSITE') ||
     tujuan.startsWith('WOOCOMMERCE') ||
+    tujuan.startsWith('LAZADA') ||
     tujuan.startsWith('IG LIVE');
 
   if (isOnlineSj || isOnlineTujuan) {

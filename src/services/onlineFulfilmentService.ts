@@ -39,12 +39,27 @@ import {
 } from './pickingZoneAndAuditService';
 import { reconcilePendingPickingWithWaLogs } from './pickingSync';
 
-export type OnlineMarketplace = 'shopee' | 'tiktok' | 'website' | 'woocommerce' | string;
+export type OnlineMarketplace =
+  | 'shopee'
+  | 'tiktok'
+  | 'website'
+  | 'woocommerce'
+  | 'lazada'
+  | string;
+
+export const ALL_ONLINE_REPORT_MARKETPLACES: OnlineMarketplace[] = [
+  'shopee',
+  'tiktok',
+  'website',
+  'woocommerce',
+  'lazada',
+];
 
 export function getMarketplaceLabel(mp: OnlineMarketplace): string {
   if (mp === 'tiktok') return 'TikTok/Tokopedia';
   if (mp === 'website') return 'Website';
   if (mp === 'woocommerce') return 'WooCommerce';
+  if (mp === 'lazada') return 'Lazada';
   return 'Shopee';
 }
 
@@ -52,6 +67,7 @@ export function getMarketplaceBatchPrefix(mp: OnlineMarketplace): string {
   if (mp === 'tiktok') return 'TTK';
   if (mp === 'website') return 'WEB';
   if (mp === 'woocommerce') return 'WOO';
+  if (mp === 'lazada') return 'LZD';
   return 'SHP';
 }
 
@@ -443,6 +459,8 @@ export const DEFAULT_ONLINE_FULFILMENT_SETUP: OnlineFulfilmentSetup = {
 // =========================================================================
 const ORDERS_SELECT_COLS =
   'id,marketplace,order_source,order_no,tracking_no,courier_raw,courier_name,courier_group,service_tier,marketplace_status,wms_status,order_created_at,paid_at,ship_by_deadline,shipping_arranged_at,is_preorder,preorder_reason,has_resi_on_first_import,urgent_resi_alert,is_manual_edited,manual_edit_logs,hold_reason,hold_detected_stage,check_reason,cancel_reason,pending_reason,pending_at,pending_by,daily_seq_date,daily_seq_no,batch_id,basket_code,buyer_username,recipient_name,recipient_phone,shipping_address,city,province,buyer_note,seller_note,items,last_import_mode,last_imported_at,imported_by,created_at,updated_at';
+const CUTOFF_REPORT_SELECT_COLS =
+  'id,marketplace,order_source,order_no,tracking_no,courier_name,courier_group,service_tier,marketplace_status,wms_status,order_created_at,paid_at,ship_by_deadline,shipping_arranged_at,daily_seq_date,daily_seq_no,batch_id,buyer_username,recipient_name,recipient_phone,city,items,last_imported_at,imported_by,created_at,updated_at';
 const JOBS_SELECT_COLS =
   'id,marketplace,import_mode,file_name,total_rows,total_orders,summary,imported_by,created_at';
 
@@ -7151,5 +7169,178 @@ export async function enrichWebsiteOrdersWithAddresses(
     updatedCount: changedOrders.length,
     notFoundCount,
     updatedOrders: changedOrders,
+  };
+}
+
+// =========================================================================
+// REKAP LAPORAN CUT-OFF HARIAN PESANAN DIPROSES (MULTI-KANAL)
+// =========================================================================
+
+/**
+ * Konversi tanggal / timestamp ke format YYYY-MM-DD zona waktu WIB (Asia/Jakarta, UTC+7).
+ */
+export function getTodayWibDateString(now: Date = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+  } catch {
+    const wibMs = now.getTime() + 7 * 60 * 60 * 1000;
+    return new Date(wibMs).toISOString().slice(0, 10);
+  }
+}
+
+export function extractWibDateFromTimestamp(ts?: string | null): string {
+  const raw = String(ts || '').trim();
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return getTodayWibDateString(parsed);
+}
+
+/**
+ * Filter deterministik pesanan yang berhasil diimpor & telah berpindah dari status
+ * "Siap Diproses" (`new` / `preorder`) pada tanggal cut-off terpilih.
+ */
+export function filterDailyProcessedCutoffOrders(
+  orders: OnlineOrder[],
+  params: {
+    date: string;
+    marketplaces?: OnlineMarketplace[];
+    includeCancelledOrReturned?: boolean;
+  }
+): OnlineOrder[] {
+  const targetDate = String(params.date || '').trim();
+  if (!targetDate) return [];
+  const mpSet = new Set(
+    (params.marketplaces && params.marketplaces.length > 0
+      ? params.marketplaces
+      : ALL_ONLINE_REPORT_MARKETPLACES
+    ).map((m) => String(m || '').trim().toLowerCase())
+  );
+  const includeCancelledOrReturned = Boolean(params.includeCancelledOrReturned);
+
+  const byId = new Map<string, OnlineOrder>();
+  for (const ord of orders) {
+    if (!ord || !ord.id) continue;
+    const mp = String(ord.marketplace || 'shopee').trim().toLowerCase();
+    if (!mpSet.has(mp)) continue;
+
+    // Wajib sudah berpindah dari Siap Diproses / Pre-order
+    if (ord.wms_status === 'new' || ord.wms_status === 'preorder') continue;
+    if (
+      !includeCancelledOrReturned &&
+      (ord.wms_status === 'cancelled' || ord.wms_status === 'returned')
+    ) {
+      continue;
+    }
+
+    const seqDate = String(ord.daily_seq_date || '').trim();
+    const matchesDate = seqDate
+      ? seqDate === targetDate
+      : extractWibDateFromTimestamp(ord.shipping_arranged_at || ord.updated_at) === targetDate;
+    if (!matchesDate) continue;
+
+    byId.set(ord.id, ord);
+  }
+
+  return Array.from(byId.values());
+}
+
+/**
+ * Query ON-DEMAND khusus Laporan Cut-Off Harian (tanpa polling & tanpa fetch stok lokasi).
+ */
+export async function fetchDailyProcessedCutoffOrders(params: {
+  date: string;
+  marketplaces?: OnlineMarketplace[];
+  includeCancelledOrReturned?: boolean;
+}): Promise<{
+  orders: OnlineOrder[];
+  storageMode: 'table' | 'system_docs';
+  fetchedAtIso: string;
+}> {
+  const targetDate = String(params.date || '').trim() || getTodayWibDateString();
+  const marketplaces =
+    params.marketplaces && params.marketplaces.length > 0
+      ? params.marketplaces
+      : ALL_ONLINE_REPORT_MARKETPLACES;
+  const includeCancelledOrReturned = Boolean(params.includeCancelledOrReturned);
+  const fetchedAtIso = new Date().toISOString();
+
+  const startUtc = new Date(`${targetDate}T00:00:00+07:00`).toISOString();
+  const endUtc = new Date(`${targetDate}T23:59:59.999+07:00`).toISOString();
+  const excludedStatuses = includeCancelledOrReturned
+    ? '(new,preorder)'
+    : '(new,preorder,cancelled,returned)';
+  const mpList = marketplaces.map((m) => encodeURIComponent(String(m).trim())).join(',');
+
+  if (tableModeKnown !== 'system_docs') {
+    try {
+      const PAGE_SIZE = 1000;
+      const MAX_ROWS = 5000;
+      const rawRows: OnlineOrder[] = [];
+      let offset = 0;
+
+      while (offset < MAX_ROWS) {
+        const query = [
+          `select=${CUTOFF_REPORT_SELECT_COLS}`,
+          `marketplace=in.(${mpList})`,
+          `wms_status=not.in.${excludedStatuses}`,
+          `or=(daily_seq_date.eq.${encodeURIComponent(targetDate)},and(updated_at.gte.${encodeURIComponent(startUtc)},updated_at.lte.${encodeURIComponent(endUtc)}))`,
+          `order=marketplace.asc,daily_seq_no.asc.nullslast,updated_at.asc`,
+          `limit=${PAGE_SIZE}`,
+          `offset=${offset}`,
+        ].join('&');
+
+        const page = await fulfilmentSupabaseFetch<OnlineOrder[]>(
+          'online_orders',
+          'GET',
+          undefined,
+          query
+        );
+        if (!Array.isArray(page) || page.length === 0) break;
+        rawRows.push(...page);
+        if (page.length < PAGE_SIZE) break;
+        offset += PAGE_SIZE;
+      }
+
+      tableModeKnown = 'table';
+      return {
+        orders: filterDailyProcessedCutoffOrders(rawRows, {
+          date: targetDate,
+          marketplaces,
+          includeCancelledOrReturned,
+        }),
+        storageMode: 'table',
+        fetchedAtIso,
+      };
+    } catch (err) {
+      if (!isMissingTableError(err)) throw err;
+      tableModeKnown = 'system_docs';
+    }
+  }
+
+  // Fallback wms_system_docs
+  const docs = await getSystemDocs(DOCS_SECTION_ORDERS, true);
+  let allDocOrders: OnlineOrder[] = [];
+  if (docs.length > 0 && docs[0].content) {
+    try {
+      const parsed = JSON.parse(docs[0].content);
+      if (Array.isArray(parsed)) allDocOrders = parsed;
+    } catch {}
+  }
+
+  return {
+    orders: filterDailyProcessedCutoffOrders(allDocOrders, {
+      date: targetDate,
+      marketplaces,
+      includeCancelledOrReturned,
+    }),
+    storageMode: 'system_docs',
+    fetchedAtIso,
   };
 }
