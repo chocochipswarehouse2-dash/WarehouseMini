@@ -98,6 +98,7 @@ import { OnlineLabelA6PrintArea } from './OnlineFulfilment/OnlineLabelA6PrintAre
 import { OnlineDeleteOrderConfirmModal } from './OnlineFulfilment/OnlineDeleteOrderConfirmModal';
 import { OnlinePickingObstaclesModal } from './OnlineFulfilment/OnlinePickingObstaclesModal';
 import { OnlineStorePullModal } from './OnlineFulfilment/OnlineStorePullModal';
+import { OnlineChecklistA4PrintView } from './OnlineFulfilment/OnlineChecklistA4PrintView';
 import {
   adaptOnlineOrdersForStorePull,
   getOrderStorePullStatus,
@@ -4370,139 +4371,43 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       {isTabActive && printPayload?.type === 'checklist' && (() => {
         const groupedByOption = new Map<
           string,
-          { label: string; rank: number; list: PlannedOrderWithSeq[] }
+          { label: string; rank: number; courierGroup?: CourierGroup; list: PlannedOrderWithSeq[] }
         >();
         for (const entry of printPayload.orders) {
           const info = getTikTokDeliveryBlockInfo(entry.order);
           if (!groupedByOption.has(info.key)) {
-            groupedByOption.set(info.key, { label: info.label, rank: info.rank, list: [] });
+            groupedByOption.set(info.key, {
+              label: info.label,
+              rank: info.rank,
+              courierGroup: entry.order.courier_group,
+              list: [],
+            });
           }
           groupedByOption.get(info.key)!.list.push(entry);
         }
         const blocksToPrint = Array.from(groupedByOption.entries())
           .sort((a, b) => a[1].rank - b[1].rank)
           .map(([key, val]) => ({
-            group: key,
+            key,
             label: val.label,
+            courierGroup: val.courierGroup,
             list: [...val.list].sort((a, b) => a.seqNo - b.seqNo),
           }));
 
         return (
-          <div className="hidden print:block bg-white text-black">
-            {blocksToPrint.map((blk, bIdx) => (
-              <div key={blk.group} className={`p-4 ${bIdx > 0 ? 'break-before-page' : ''}`}>
-                <div className="flex justify-between items-start border-b-2 border-black pb-2 mb-3">
-                  <div>
-                    <h1 className="text-base font-black uppercase">
-                      LEMBAR CEKLIS ADMIN TIKTOK & TOKOPEDIA — {blk.label.toUpperCase()}
-                    </h1>
-                    <div className="text-[10px]">
-                      Tanggal Urutan: <b>{printPayload.seqDate}</b> · No:{' '}
-                      <b>
-                        #{blk.list[0]?.seqNo} – #{blk.list[blk.list.length - 1]?.seqNo}
-                      </b>{' '}
-                      ({blk.list.length} pesanan) · Dicetak: {new Date().toLocaleString('id-ID')}
-                    </div>
-                  </div>
-                  <div className="text-right text-[10px] font-mono">
-                    Admin Ceklis: _______________
-                  </div>
-                </div>
-                <table className="w-full border-collapse text-[9.5px]">
-                  <thead>
-                    <tr className="bg-gray-200">
-                      <th className="border border-black p-1 w-[5%]">No</th>
-                      <th className="border border-black p-1 w-[15%]">No. Pesanan & Resi</th>
-                      <th className="border border-black p-1 w-[12%]">Penerima</th>
-                      <th className="border border-black p-1 w-[15%]">SKU</th>
-                      <th className="border border-black p-1 w-[8%]">Lokasi</th>
-                      <th className="border border-black p-1 w-[33%]">Nama Produk</th>
-                      <th className="border border-black p-1 w-[6%]">Qty</th>
-                      <th className="border border-black p-1 w-[6%]">Ceklis</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {blk.list.map(({ order, seqNo }) =>
-                      order.items.map((it, itemIdx) => {
-                        const cleanSku = String(it.sku || '').trim().toUpperCase();
-                        const avail = stockMap.get(cleanSku);
-                        const lok =
-                          it.item_type === 'packaging'
-                            ? '-'
-                            : avail?.primaryLokasi && avail.primaryLokasi !== '-'
-                              ? avail.primaryLokasi
-                              : it.lokasi || '-';
-                        const resolvedStores = resolveDisplayStoreStocksForItem({
-                          sku: cleanSku,
-                          itemType: it.item_type,
-                          reqQty: Number(it.qty) || 1,
-                          avail,
-                          lokasiLabel: lok,
-                          setup,
-                          productCatalog,
-                        });
-                        const storeFallback =
-                          resolvedStores.length > 0
-                            ? resolvedStores.map((s) => `${s.store} [${s.qty}]`).join(', ')
-                            : '';
-                        return (
-                          <tr key={`${order.id}-${itemIdx}`}>
-                            {itemIdx === 0 && (
-                              <>
-                                <td rowSpan={order.items.length} className="border border-black p-1 text-center font-black text-xs">
-                                  #{seqNo}
-                                </td>
-                                <td rowSpan={order.items.length} className="border border-black p-1 font-mono">
-                                  <div className="font-bold">{order.order_no}</div>
-                                  {order.tracking_no && <div className="text-[8.5px]">{order.tracking_no}</div>}
-                                  <div className="text-[8px] text-gray-700 font-sans">{order.courier_name}</div>
-                                </td>
-                                <td rowSpan={order.items.length} className="border border-black p-1">
-                                  {order.recipient_name}
-                                </td>
-                              </>
-                            )}
-                            <td className="border border-black p-1 font-mono font-bold">{it.sku}</td>
-                            <td className="border border-black p-1 text-center font-mono font-bold bg-gray-50">
-                              <div
-                                style={
-                                  it.item_type !== 'packaging' && (isKosongOrEmptyLocation(lok) || (avail && avail.warehouseTotalQty === 0))
-                                    ? { color: '#dc2626', fontWeight: 700, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }
-                                    : undefined
-                                }
-                              >
-                                {it.item_type !== 'packaging' && isKosongOrEmptyLocation(lok) ? 'KOSONG' : lok}
-                              </div>
-                              {storeFallback && (
-                                <div
-                                  className="text-[7.5px] font-bold leading-tight mt-0.5 border-t border-dashed border-gray-400 pt-0.5"
-                                  style={{ color: '#dc2626', fontWeight: 700, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
-                                >
-                                  Store: {storeFallback}
-                                </div>
-                              )}
-                            </td>
-                            <td className="border border-black p-1">
-                              {it.nama_produk}
-                              {it.size && it.size !== '-' ? ` (${it.size})` : ''}
-                              {it.item_type === 'gift' ? ' [HADIAH]' : it.item_type === 'packaging' ? ' [KEMASAN]' : ''}
-                            </td>
-                            <td className="border border-black p-1 text-center font-bold">{it.qty}</td>
-                            <td className="border border-black p-1 text-center">☐</td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            ))}
-          </div>
+          <OnlineChecklistA4PrintView
+            platformTitle="TIKTOK & TOKOPEDIA"
+            blocks={blocksToPrint}
+            seqDate={printPayload.seqDate}
+            stockMap={stockMap}
+            setup={setup}
+            productCatalog={productCatalog}
+          />
         );
       })()}
 
       {printPayload?.type === 'picking_sj' && (
-        <div className="hidden print:block bg-white text-black">
+        <div className="hidden print:block bg-white text-black wms-a4-print-root">
           {printPayload.blocks.map((block, bIdx) => {
             const invoiceCode = printPayload.invoiceMap?.get(block.batchNoSj) || block.batchNoSj;
             const qrSrc = printQrMap[block.batchNoSj];
@@ -4561,37 +4466,53 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                 });
 
             return (
-              <div key={block.batchNoSj} className={`p-4 ${bIdx > 0 ? 'break-before-page' : ''}`}>
-                <div className="flex justify-between items-center border-b-2 border-black pb-2 mb-3 gap-3">
-                  <div>
-                    {isBlokFBlock && (
-                      <div
-                        className="inline-block px-2 py-0.5 mb-1 text-[10px] font-black uppercase tracking-wider border-2 border-black"
-                        style={{ backgroundColor: '#eef2ff', color: '#3730a3', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
-                      >
-                        ZONA BLOK F — KHUSUS PIC BLOK F (SHOPEE / TIKTOK / IGLIVE / STUDIO)
-                      </div>
-                    )}
-                    <h1 className="text-base font-black uppercase">
-                      SURAT JALAN PICKING {isBlokFBlock ? 'BLOK F ' : ''}TIKTOK & TOKOPEDIA — {block.label.toUpperCase()}
-                    </h1>
-                    <div className="text-[10px] mt-0.5">
-                      Batch: <b>{block.batchNoSj}</b> · No: <b>#{block.seqStart} – #{block.seqEnd}</b> ({block.totalOrders} pesanan · {block.totalPickQty} pcs)
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 border border-black px-2 py-1 shrink-0">
-                    {qrSrc && (
-                      <img src={qrSrc} alt={`QR #OUT ${invoiceCode}`} className="w-14 h-14 block" />
-                    )}
-                    <div className="text-right font-mono text-[9.5px]">
-                      <div className="font-bold">Scan WA:</div>
-                      <div className="font-black">#OUT {invoiceCode}</div>
-                    </div>
-                  </div>
-                </div>
+              <div key={block.batchNoSj} className={bIdx > 0 ? 'wms-print-page-break' : ''}>
                 <table className="w-full border-collapse text-[10px]">
                   <thead>
-                    <tr className="bg-gray-200">
+                    <tr>
+                      <th
+                        colSpan={6}
+                        style={{
+                          border: 'none',
+                          padding: '0 0 8px 0',
+                          backgroundColor: '#ffffff',
+                          textAlign: 'left',
+                          fontWeight: 'normal',
+                        }}
+                      >
+                        <div className="flex justify-between items-center border-b-2 border-black pb-2 gap-3">
+                          <div>
+                            {isBlokFBlock && (
+                              <div
+                                className="inline-block px-2 py-0.5 mb-1 text-[10px] font-black uppercase tracking-wider border-2 border-black"
+                                style={{ backgroundColor: '#eef2ff', color: '#3730a3', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+                              >
+                                ZONA BLOK F — KHUSUS PIC BLOK F (SHOPEE / TIKTOK / IGLIVE / STUDIO)
+                              </div>
+                            )}
+                            <h1 className="text-base font-black uppercase">
+                              SURAT JALAN PICKING {isBlokFBlock ? 'BLOK F ' : ''}TIKTOK & TOKOPEDIA — {block.label.toUpperCase()}
+                            </h1>
+                            <div className="text-[10px] mt-0.5">
+                              Batch: <b>{block.batchNoSj}</b> · No: <b>#{block.seqStart} – #{block.seqEnd}</b> ({block.totalOrders} pesanan · {block.totalPickQty} pcs)
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 border border-black px-2 py-1 shrink-0">
+                            {qrSrc && (
+                              <img src={qrSrc} alt={`QR #OUT ${invoiceCode}`} className="w-14 h-14 block" />
+                            )}
+                            <div className="text-right font-mono text-[9.5px]">
+                              <div className="font-bold">Scan WA:</div>
+                              <div className="font-black">#OUT {invoiceCode}</div>
+                            </div>
+                          </div>
+                        </div>
+                      </th>
+                    </tr>
+                    <tr
+                      className="bg-gray-200"
+                      style={{ backgroundColor: '#e5e7eb', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+                    >
                       <th className="border border-black p-1.5 w-[14%]">No</th>
                       <th className="border border-black p-1.5 w-[20%]">SKU</th>
                       <th className="border border-black p-1.5 w-[15%]">Lokasi</th>
@@ -4660,7 +4581,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
           0
         );
         return (
-          <div className="hidden print:block p-4 bg-white text-black">
+          <div className="hidden print:block bg-white text-black wms-a4-print-root">
             <div className="flex justify-between items-start border-b-2 border-black pb-2 mb-3">
               <div>
                 <h1 className="text-base font-black uppercase">

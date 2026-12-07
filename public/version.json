@@ -1,13 +1,14 @@
 {
-  "version": "v2.69.1",
-  "versionCode": 891,
+  "version": "v2.69.2",
+  "versionCode": 892,
   "buildDate": "7 Desember 2026",
-  "buildHash": "wms-261207-v891-1826",
-  "releaseTitle": "WMS v2.69.1 — Perbaikan Stok Store Tidak Muncul di Lembar Ceklis A4 & Stale Delta Cache",
+  "buildHash": "wms-261207-v892-2041",
+  "releaseTitle": "WMS v2.69.2 — Pembaruan Layout Cetak Lembar Ceklis A4 (Kolom Ekspedisi Berwarna, Jeda Pesanan & Header Berulang)",
   "releaseNotes": [
-    "Memperbaiki bug stok Store tidak muncul saat Cetak Lembar Ceklis A4 / SJ Picking / tabel ketika SKU belum di stockMap (fallback 0-egress ke Master Produk)",
-    "Memperbaiki prioritas baca dealpos_channels atas cache b yang stale dan melengkapi merge b & d di syncSmartLowEgressCache()",
-    "Menambahkan pembacaan flat dealpos_channels untuk Store non-prioritas sambil tetap memblokir Tag Price TP"
+    "Memisahkan kolom Ekspedisi dari No. Pesanan & Resi pada Lembar Ceklis Admin A4 (Shopee, TikTok, Website, WooCommerce, IG Live)",
+    "Menambahkan warna font berbeda untuk setiap ekspedisi (Instan, Same Day, JNE, SPX, J&T, SiCepat, AnterAja, dan ekspedisi lainnya)",
+    "Menambahkan jeda 1 baris tipis pemisah antar No. Pesanan agar mudah dicek",
+    "Memperbaiki margin halaman A4 (10mm 8mm) dan mengulang judul + header tabel otomatis di setiap halaman cetak"
   ],
   "minSupportedVersion": "v2.0.0"
 }

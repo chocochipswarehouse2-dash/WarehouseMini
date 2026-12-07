@@ -656,7 +656,6 @@ html.dark .dark\:border-\[\#0f1523\] {
     transform: none !important;
   }
 }
-@media print { @page { margin: 0; } }
 
 /* Desktop Split-Pane (Panel Pendamping Berdampingan) Layout Safety */
 .wms-split-pane {

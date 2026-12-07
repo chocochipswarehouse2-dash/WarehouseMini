@@ -97,6 +97,7 @@ import QRCode from 'qrcode';
 
 import {
   claimPrintSession,
+  getCourierPrintColorStyle,
   subscribePrintSessionClaim,
 } from '../../utils/printSessionGuard';
 
@@ -3134,7 +3135,37 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
             }
             @page {
               size: ${printPayload.mode === 'labelA6' ? '100mm 150mm' : 'A4 portrait'};
-              margin: ${printPayload.mode === 'labelA6' ? '0mm' : '4mm 6mm'};
+              margin: ${printPayload.mode === 'labelA6' ? '0mm' : '10mm 8mm'};
+            }
+            @page wms-a4-page {
+              size: A4 portrait;
+              margin: 10mm 8mm;
+            }
+            .wms-a4-print-root {
+              page: wms-a4-page;
+              width: 100% !important;
+              max-width: none !important;
+              margin: 0 !important;
+              padding: 0 !important;
+            }
+            .wms-a4-print-root table {
+              border-collapse: collapse !important;
+              width: 100% !important;
+            }
+            .wms-a4-print-root thead {
+              display: table-header-group !important;
+            }
+            .wms-a4-print-root tr {
+              break-inside: avoid !important;
+              page-break-inside: avoid !important;
+            }
+            .wms-a4-print-root tbody.wms-order-keep-together {
+              break-inside: avoid !important;
+              page-break-inside: avoid !important;
+            }
+            .wms-a4-print-root .wms-print-page-break {
+              break-before: page !important;
+              page-break-before: always !important;
             }
           }
         `}</style>
@@ -3320,7 +3351,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
 
       {/* B. Format A4 #1: Lembar Ceklis Admin & QC Packing IG Live */}
       {printPayload?.mode === 'checklistA4' && (
-        <div id="iglive-print-area" className="hidden print:block bg-white w-full text-black p-2 max-w-[850px] mx-auto text-[9.5px]">
+        <div id="iglive-print-area" className="hidden print:block bg-white w-full text-black wms-a4-print-root text-[9.5px]">
           {(() => {
             const plannedList = printPayload.plannedOrders || [];
             const seqDateStr = printPayload.seqDate || defaultSeqDate.todayStr;
@@ -3341,221 +3372,252 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
 
             return (
               <>
-                <div className="border-b-2 border-black pb-2 mb-3 flex justify-between items-start">
-                  <div>
-                    <h1 className="text-base font-black tracking-tight uppercase">
-                      LEMBAR CEKLIS PESANAN IG LIVE (ADMIN &amp; QC PACKING)
-                    </h1>
-                    <div className="text-[10px] text-gray-700 mt-0.5">
-                      Format A4 #1 &bull; Urut berdasarkan <b>#No. Urut Harian ({seqDateStr})</b>
-                    </div>
-                  </div>
-                  <div className="text-right text-[9.5px] font-mono">
-                    <div>
-                      <b>Tgl Urut:</b> {seqDateStr}
-                    </div>
-                    <div>
-                      <b>Tgl Cetak:</b> {todayStr}
-                    </div>
-                    <div>
-                      <b>Operator:</b> {actorName}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex justify-between items-center text-[10px] mb-3 bg-gray-100 p-2 border border-gray-300 rounded font-mono">
-                  <div>
-                    <b>Total Pesanan:</b> {totalOrders} Pesanan
-                  </div>
-                  <div>
-                    <b>Total Fisik:</b> {totalPcs} Pcs
-                  </div>
-                  <div>
-                    <b>Rentang #Urut:</b> #{plannedList[0]?.seqNo || 1} &ndash; #
-                    {plannedList[plannedList.length - 1]?.seqNo || totalOrders}
-                  </div>
-                  <div>
-                    <b>Paraf Admin QC:</b> ________________
-                  </div>
-                </div>
-
                 {Array.from(grouped.entries()).map(([group, groupOrders], gIdx) => {
                   const batchIds = Array.from(
                     new Set(groupOrders.map((p) => p.order.batch_id).filter(Boolean))
                   ).join(', ');
+                  const headerCourierStyle = getCourierPrintColorStyle(group, IGLIVE_COURIER_GROUP_LABELS[group]);
                   return (
-                    <div key={group} className={gIdx > 0 ? 'mt-4' : ''}>
-                      <div className="bg-black text-white px-2.5 py-1 text-[10px] font-black uppercase flex justify-between items-center">
-                        <span>
-                          KELOMPOK KURIR: {IGLIVE_COURIER_GROUP_LABELS[group]} ({groupOrders.length} PESANAN)
-                        </span>
-                        <span className="font-mono text-[9.5px]">
-                          BATCH: {batchIds || '-'} &bull; #{groupOrders[0]?.seqNo}&ndash;#
-                          {groupOrders[groupOrders.length - 1]?.seqNo}
-                        </span>
-                      </div>
-
+                    <div key={group} className={gIdx > 0 ? 'wms-print-page-break' : ''}>
                       <table className="w-full border-collapse text-[9px]">
                         <thead>
-                          <tr className="bg-gray-200">
-                            <th className="border border-black p-1 text-center font-black w-[6%]">#Urut</th>
-                            <th className="border border-black p-1 text-left font-black w-[16%]">
-                              No. Pesanan &amp; @IG
+                          <tr>
+                            <th
+                              colSpan={10}
+                              style={{
+                                border: 'none',
+                                padding: '0 0 6px 0',
+                                backgroundColor: '#ffffff',
+                                textAlign: 'left',
+                                fontWeight: 'normal',
+                              }}
+                            >
+                              <div className="border-b-2 border-black pb-1.5 mb-1.5 flex justify-between items-start">
+                                <div>
+                                  <h1 className="text-base font-black tracking-tight uppercase leading-tight">
+                                    LEMBAR CEKLIS PESANAN IG LIVE —{' '}
+                                    <span style={headerCourierStyle}>
+                                      {IGLIVE_COURIER_GROUP_LABELS[group].toUpperCase()}
+                                    </span>
+                                  </h1>
+                                  <div className="text-[9.5px] text-black mt-0.5">
+                                    Tanggal Urutan: <b>{seqDateStr}</b> · Total Semua Kurir: <b>{totalOrders} pesanan ({totalPcs} pcs)</b> · Dicetak: {todayStr} · Operator: {actorName}
+                                  </div>
+                                </div>
+                                <div className="text-right text-[9.5px] font-mono font-semibold shrink-0">
+                                  <div>Paraf Admin QC: _______________</div>
+                                </div>
+                              </div>
+                              <div
+                                className="px-2 py-1 text-[9.5px] font-black uppercase flex justify-between items-center border border-black"
+                                style={{
+                                  backgroundColor: '#f1f5f9',
+                                  WebkitPrintColorAdjust: 'exact',
+                                  printColorAdjust: 'exact',
+                                }}
+                              >
+                                <span style={headerCourierStyle}>
+                                  KELOMPOK KURIR: {IGLIVE_COURIER_GROUP_LABELS[group]} ({groupOrders.length} PESANAN)
+                                </span>
+                                <span className="font-mono text-[9px] text-black">
+                                  BATCH: {batchIds || '-'} &bull; #{groupOrders[0]?.seqNo}&ndash;#
+                                  {groupOrders[groupOrders.length - 1]?.seqNo}
+                                </span>
+                              </div>
                             </th>
-                            <th className="border border-black p-1 text-left font-black w-[13%]">
-                              Kurir &amp; Resi
+                          </tr>
+                          <tr
+                            style={{
+                              backgroundColor: '#e5e7eb',
+                              WebkitPrintColorAdjust: 'exact',
+                              printColorAdjust: 'exact',
+                            }}
+                          >
+                            <th className="border border-black p-1 text-center font-black w-[5%]">#Urut</th>
+                            <th className="border border-black p-1 text-left font-black w-[10%]">Ekspedisi</th>
+                            <th className="border border-black p-1 text-left font-black w-[14%]">
+                              No. Pesanan &amp; Resi
                             </th>
-                            <th className="border border-black p-1 text-left font-black w-[15%]">Customer</th>
-                            <th className="border border-black p-1 text-left font-black w-[13%]">SKU</th>
+                            <th className="border border-black p-1 text-left font-black w-[12%]">Customer</th>
+                            <th className="border border-black p-1 text-left font-black w-[12%]">SKU</th>
                             <th className="border border-black p-1 text-left font-black w-[21%]">
                               Nama Produk &amp; Size
                             </th>
                             <th className="border border-black p-1 text-center font-black w-[4%]">Qty</th>
-                            <th className="border border-black p-1 text-center font-black w-[8%]">Rak</th>
+                            <th className="border border-black p-1 text-center font-black w-[9%]">Rak</th>
                             <th className="border border-black p-1 text-center font-black w-[4%]">Cek</th>
+                            <th className="border border-black p-1 text-left font-black w-[9%]">Catatan</th>
                           </tr>
                         </thead>
-                        <tbody>
-                          {groupOrders.map((planned) => {
-                            const order = planned.order;
-                            const items = order.items && order.items.length > 0 ? order.items : [];
-                            const rowCount = Math.max(1, items.length);
-                            const hideLoc = isIgLiveFinishedOrCancelled(order);
+                        {groupOrders.map((planned, orderIdx) => {
+                          const order = planned.order;
+                          const items = order.items && order.items.length > 0 ? order.items : [];
+                          const rowCount = Math.max(1, items.length);
+                          const hideLoc = isIgLiveFinishedOrCancelled(order);
+                          const courierText = [order.ekspedisi, order.layanan].filter(Boolean).join(' ') || IGLIVE_COURIER_GROUP_LABELS[group];
+                          const courierStyle = getCourierPrintColorStyle(group, courierText);
+                          const hasMoreOrders = orderIdx < groupOrders.length - 1;
 
-                            return items.map((item, itemIdx) => {
-                              const cleanSku = (item.sku || '').trim().toUpperCase();
-                              const lookup = lookupProductBySku(
-                                cleanSku,
-                                productCatalog,
-                                item.nama_produk,
-                                item.size
-                              );
-                              const cleanName = lookup.found ? lookup.nama_produk : item.nama_produk || cleanSku;
-                              const cleanSize = lookup.found ? lookup.size || '-' : item.size || '-';
-                              const avail = stockMap.get(cleanSku);
+                          return (
+                            <tbody
+                              key={`${order.no_pesanan}-${orderIdx}`}
+                              className={rowCount <= 8 ? 'wms-order-keep-together' : undefined}
+                            >
+                              {items.map((item, itemIdx) => {
+                                const cleanSku = (item.sku || '').trim().toUpperCase();
+                                const lookup = lookupProductBySku(
+                                  cleanSku,
+                                  productCatalog,
+                                  item.nama_produk,
+                                  item.size
+                                );
+                                const cleanName = lookup.found ? lookup.nama_produk : item.nama_produk || cleanSku;
+                                const cleanSize = lookup.found ? lookup.size || '-' : item.size || '-';
+                                const avail = stockMap.get(cleanSku);
+                                const innerTopBorder =
+                                  itemIdx > 0 ? 'border-t border-t-slate-400' : 'border-t border-t-black';
+                                const innerBottomBorder =
+                                  itemIdx < rowCount - 1 ? 'border-b border-b-slate-400' : 'border-b border-b-black';
 
-                              return (
-                                <tr key={`${order.no_pesanan}-${itemIdx}`}>
-                                  {itemIdx === 0 && (
-                                    <>
-                                      <td
-                                        rowSpan={rowCount}
-                                        className="border border-black p-1 text-center align-top font-mono font-black text-[11px] bg-gray-50"
-                                      >
-                                        #{planned.seqNo}
-                                      </td>
-                                      <td rowSpan={rowCount} className="border border-black p-1 align-top">
-                                        <div className="font-mono font-black text-[9.5px]">{order.no_pesanan}</div>
-                                        {order.username_ig && (
-                                          <div className="font-bold text-[8.5px] text-gray-700">
-                                            {order.username_ig}
-                                          </div>
-                                        )}
-                                      </td>
-                                      <td rowSpan={rowCount} className="border border-black p-1 align-top">
-                                        <div className="font-bold text-[8.5px]">
-                                          {order.ekspedisi} {order.layanan}
-                                        </div>
-                                        {order.no_resi && order.no_resi !== '-' && (
-                                          <div className="font-mono text-[8px]">Resi: {order.no_resi}</div>
-                                        )}
-                                      </td>
-                                      <td rowSpan={rowCount} className="border border-black p-1 align-top">
-                                        <div className="font-bold text-[9px]">{order.nama_pembeli}</div>
-                                        {order.no_telp && (
-                                          <div className="font-mono text-[8px] text-gray-700">{order.no_telp}</div>
-                                        )}
-                                        {order.catatan && (
-                                          <div className="text-[7.5px] italic text-gray-600 mt-0.5">
-                                            Note: {order.catatan}
-                                          </div>
-                                        )}
-                                      </td>
-                                    </>
-                                  )}
-                                  <td className="border border-black p-1 align-top font-mono font-bold text-[8.5px]">
-                                    {cleanSku || '-'}
-                                  </td>
-                                  <td className="border border-black p-1 align-top">
-                                    <div className="font-semibold text-[8.5px] leading-snug">
-                                      {cleanName} {cleanSize && cleanSize !== '-' ? `(${cleanSize})` : ''}
-                                    </div>
-                                  </td>
-                                  <td className="border border-black p-1 text-center align-top font-mono font-black text-[10px]">
-                                    {item.qty || 1}
-                                  </td>
-                                  <td className="border border-black p-1 text-center align-top font-mono text-[8.5px]">
-                                    {hideLoc ? (
-                                      '-'
-                                    ) : (() => {
-                                      const reqQty = Number(item.qty) || 1;
-                                      const fallbackLocText =
-                                        avail && avail.locations.length > 0
-                                          ? avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')
-                                          : item.lokasi || '-';
-                                      const isEmptyLoc =
-                                        avail
-                                          ? avail.warehouseTotalQty === 0 || avail.locations.length === 0
-                                          : !item.lokasi ||
-                                            item.lokasi === '-' ||
-                                            item.lokasi.trim().toUpperCase() === 'KOSONG';
-                                      const resolvedStores = resolveDisplayStoreStocksForItem({
-                                        sku: cleanSku,
-                                        reqQty,
-                                        avail,
-                                        lokasiLabel: item.lokasi || '-',
-                                        setup: fulfilmentSetup,
-                                        productCatalog,
-                                      });
-                                      const storeFallback =
-                                        resolvedStores.length > 0
-                                          ? `Store: ${resolvedStores.map((s) => `${s.store} [${s.qty}]`).join(', ')}`
-                                          : '';
-                                      return (
-                                        <>
-                                          {avail && avail.locations.length > 0 ? (
-                                            <span className="font-black">{fallbackLocText}</span>
-                                          ) : (
-                                            <span
-                                              style={
-                                                isEmptyLoc
-                                                  ? {
-                                                      color: '#dc2626',
-                                                      fontWeight: 700,
-                                                      WebkitPrintColorAdjust: 'exact',
-                                                      printColorAdjust: 'exact',
-                                                    }
-                                                  : undefined
-                                              }
-                                            >
-                                              {isEmptyLoc ? 'KOSONG' : fallbackLocText}
-                                            </span>
+                                return (
+                                  <tr key={`${order.no_pesanan}-${itemIdx}`}>
+                                    {itemIdx === 0 && (
+                                      <>
+                                        <td
+                                          rowSpan={rowCount}
+                                          className="border border-black p-1 text-center align-top font-mono font-black text-[10.5px] bg-gray-50"
+                                        >
+                                          #{planned.seqNo}
+                                        </td>
+                                        <td rowSpan={rowCount} className="border border-black p-1 align-top text-[8.5px] leading-snug break-words">
+                                          <span style={courierStyle}>{courierText}</span>
+                                        </td>
+                                        <td rowSpan={rowCount} className="border border-black p-1 align-top font-mono">
+                                          <div className="font-black text-[9px] break-all">{order.no_pesanan}</div>
+                                          {order.no_resi && order.no_resi !== '-' && (
+                                            <div className="text-[8px] text-slate-700 break-all">{order.no_resi}</div>
                                           )}
-                                          {storeFallback && (
-                                            <div
-                                              className="text-[7.5px] font-bold mt-0.5 leading-tight"
-                                              style={{
-                                                color: '#dc2626',
-                                                fontWeight: 700,
-                                                WebkitPrintColorAdjust: 'exact',
-                                                printColorAdjust: 'exact',
-                                              }}
-                                            >
-                                              {storeFallback}
+                                          {order.username_ig && (
+                                            <div className="font-sans font-semibold text-[8px] text-gray-700">
+                                              {order.username_ig}
                                             </div>
                                           )}
-                                        </>
-                                      );
-                                    })()}
-                                  </td>
-                                  <td className="border border-black p-1 text-center align-middle">
-                                    <div className="w-3.5 h-3.5 border border-black mx-auto" />
-                                  </td>
+                                        </td>
+                                        <td rowSpan={rowCount} className="border border-black p-1 align-top">
+                                          <div className="font-bold text-[8.5px]">{order.nama_pembeli}</div>
+                                          {order.no_telp && (
+                                            <div className="font-mono text-[8px] text-gray-700">{order.no_telp}</div>
+                                          )}
+                                        </td>
+                                      </>
+                                    )}
+                                    <td className={`border-x border-black ${innerTopBorder} ${innerBottomBorder} p-1 align-top font-mono font-bold text-[8.5px]`}>
+                                      {cleanSku || '-'}
+                                    </td>
+                                    <td className={`border-x border-black ${innerTopBorder} ${innerBottomBorder} p-1 align-top`}>
+                                      <div className="font-semibold text-[8.5px] leading-snug">
+                                        {cleanName} {cleanSize && cleanSize !== '-' ? `(${cleanSize})` : ''}
+                                      </div>
+                                    </td>
+                                    <td className={`border-x border-black ${innerTopBorder} ${innerBottomBorder} p-1 text-center align-top font-mono font-black text-[9.5px]`}>
+                                      {item.qty || 1}
+                                    </td>
+                                    <td className={`border-x border-black ${innerTopBorder} ${innerBottomBorder} p-1 text-center align-top font-mono text-[8.5px]`}>
+                                      {hideLoc ? (
+                                        '-'
+                                      ) : (() => {
+                                        const reqQty = Number(item.qty) || 1;
+                                        const fallbackLocText =
+                                          avail && avail.locations.length > 0
+                                            ? avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')
+                                            : item.lokasi || '-';
+                                        const isEmptyLoc =
+                                          avail
+                                            ? avail.warehouseTotalQty === 0 || avail.locations.length === 0
+                                            : !item.lokasi ||
+                                              item.lokasi === '-' ||
+                                              item.lokasi.trim().toUpperCase() === 'KOSONG';
+                                        const resolvedStores = resolveDisplayStoreStocksForItem({
+                                          sku: cleanSku,
+                                          reqQty,
+                                          avail,
+                                          lokasiLabel: item.lokasi || '-',
+                                          setup: fulfilmentSetup,
+                                          productCatalog,
+                                        });
+                                        const storeFallback =
+                                          resolvedStores.length > 0
+                                            ? `Store: ${resolvedStores.map((s) => `${s.store} [${s.qty}]`).join(', ')}`
+                                            : '';
+                                        return (
+                                          <>
+                                            {avail && avail.locations.length > 0 ? (
+                                              <span className="font-black">{fallbackLocText}</span>
+                                            ) : (
+                                              <span
+                                                style={
+                                                  isEmptyLoc
+                                                    ? {
+                                                        color: '#dc2626',
+                                                        fontWeight: 700,
+                                                        WebkitPrintColorAdjust: 'exact',
+                                                        printColorAdjust: 'exact',
+                                                      }
+                                                    : undefined
+                                                }
+                                              >
+                                                {isEmptyLoc ? 'KOSONG' : fallbackLocText}
+                                              </span>
+                                            )}
+                                            {storeFallback && (
+                                              <div
+                                                className="text-[7.5px] font-bold mt-0.5 leading-tight"
+                                                style={{
+                                                  color: '#dc2626',
+                                                  fontWeight: 700,
+                                                  WebkitPrintColorAdjust: 'exact',
+                                                  printColorAdjust: 'exact',
+                                                }}
+                                              >
+                                                {storeFallback}
+                                              </div>
+                                            )}
+                                          </>
+                                        );
+                                      })()}
+                                    </td>
+                                    <td className={`border-x border-black ${innerTopBorder} ${innerBottomBorder} p-1 text-center align-middle`}>
+                                      <div className="w-3.5 h-3.5 border border-black mx-auto" />
+                                    </td>
+                                    {itemIdx === 0 && (
+                                      <td rowSpan={rowCount} className="border border-black p-1 align-top text-[7.5px] text-gray-700">
+                                        {order.catatan || '-'}
+                                      </td>
+                                    )}
+                                  </tr>
+                                );
+                              })}
+                              {hasMoreOrders && (
+                                <tr>
+                                  <td
+                                    colSpan={10}
+                                    style={{
+                                      height: '5px',
+                                      padding: 0,
+                                      backgroundColor: '#e2e8f0',
+                                      borderTop: '1px solid #000000',
+                                      borderBottom: '1px solid #000000',
+                                      borderLeft: '1px solid #000000',
+                                      borderRight: '1px solid #000000',
+                                      WebkitPrintColorAdjust: 'exact',
+                                      printColorAdjust: 'exact',
+                                    }}
+                                  />
                                 </tr>
-                              );
-                            });
-                          })}
-                        </tbody>
+                              )}
+                            </tbody>
+                          );
+                        })}
                       </table>
                     </div>
                   );

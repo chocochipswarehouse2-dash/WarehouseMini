@@ -4,6 +4,18 @@
 
 ---
 
+## v2.69.2 — 7 Desember 2026
+**Modul**: Pembaruan Layout Cetak Lembar Ceklis Admin A4 & SJ Picking A4 (`OnlineChecklistA4PrintView.tsx`, `printSessionGuard.ts`, `index.css`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`, `.agents/skills/wms-print-receipt-documents/SKILL.md`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Pemisahan Kolom Ekspedisi & Warna Font Khusus (`OnlineChecklistA4PrintView.tsx`, `printSessionGuard.ts`, `IGLiveTab.tsx`)**:
+  - Memisahkan **`Ekspedisi`** dari **`No. Pesanan & Resi`** menjadi kolom terpisah pada Lembar Ceklis Admin A4 (`Shopee`, `TikTok & Tokopedia`, `Website`, `WooCommerce`, dan `IG Live`).
+  - Menambahkan **`getCourierPrintColorStyle`** untuk membedakan warna font cetak tiap ekspedisi (`Instan` merah tua, `Same Day` oranye tua, `JNE` hijau tua, `SPX` biru royal, `J&T` ungu, `SiCepat` teal, `AnterAja` magenta, `Ninja/IDX` indigo, serta ekspedisi lainnya secara deterministik).
+- **Jeda Baris Tipis Antar No. Pesanan**:
+  - Menambahkan 1 baris pemisah tipis (`height: 5px`, `#e2e8f0`) di antara satu pesanan dengan pesanan berikutnya agar mudah dibaca & dicek.
+- **Header Berulang & Margin Seragam Antar Halaman (`printSessionGuard.ts`, `index.css`)**:
+  - Memindahkan judul dokumen & ringkasan batch ke dalam `<thead>` pada Lembar Ceklis A4 maupun SJ Picking A4 agar judul & header kolom otomatis berulang di halaman ke-2 dst., menghapus `@page { margin: 0 }` global di `index.css`, dan menerapkan `@page wms-a4-page { size: A4 portrait; margin: 10mm 8mm; }` pada `.wms-a4-print-root`.
+
+---
+
 ## v2.69.1 — 7 Desember 2026
 **Modul**: Perbaikan Stok Store Tidak Tampil di Lembar Ceklis A4, SJ Picking A4, & Tabel Saat Cache `b` Stale / SKU Belum di `stockMap` (`supabase.ts`, `storePullRequestUtils.ts`, `pickingZoneAndAuditService.ts`, `onlineFulfilmentService.ts`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Precedence `dealpos_channels > b` & Delta Sync (`supabase.ts`, `storePullRequestUtils.ts`, `pickingZoneAndAuditService.ts`)**:

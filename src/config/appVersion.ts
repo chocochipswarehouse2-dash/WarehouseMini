@@ -15,20 +15,34 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.69.1",
-  "versionCode": 891,
+  "version": "v2.69.2",
+  "versionCode": 892,
   "buildDate": "7 Desember 2026",
-  "buildHash": "wms-261207-v891-1826",
-  "releaseTitle": "WMS v2.69.1 — Perbaikan Stok Store Tidak Muncul di Lembar Ceklis A4 & Stale Delta Cache",
+  "buildHash": "wms-261207-v892-2041",
+  "releaseTitle": "WMS v2.69.2 — Pembaruan Layout Cetak Lembar Ceklis A4 (Kolom Ekspedisi Berwarna, Jeda Pesanan & Header Berulang)",
   "releaseNotes": [
-    "Memperbaiki bug stok Store tidak muncul saat Cetak Lembar Ceklis A4 / SJ Picking / tabel ketika SKU belum di stockMap (fallback 0-egress ke Master Produk)",
-    "Memperbaiki prioritas baca dealpos_channels atas cache b yang stale dan melengkapi merge b & d di syncSmartLowEgressCache()",
-    "Menambahkan pembacaan flat dealpos_channels untuk Store non-prioritas sambil tetap memblokir Tag Price TP"
+    "Memisahkan kolom Ekspedisi dari No. Pesanan & Resi pada Lembar Ceklis Admin A4 (Shopee, TikTok, Website, WooCommerce, IG Live)",
+    "Menambahkan warna font berbeda untuk setiap ekspedisi (Instan, Same Day, JNE, SPX, J&T, SiCepat, AnterAja, dan ekspedisi lainnya)",
+    "Menambahkan jeda 1 baris tipis pemisah antar No. Pesanan agar mudah dicek",
+    "Memperbaiki margin halaman A4 (10mm 8mm) dan mengulang judul + header tabel otomatis di setiap halaman cetak"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.69.1",
+    "versionCode": 891,
+    "buildDate": "7 Desember 2026",
+    "buildHash": "wms-261207-v891-1826",
+    "releaseTitle": "WMS v2.69.1 — Perbaikan Stok Store Tidak Muncul di Lembar Ceklis A4 & Stale Delta Cache",
+    "releaseNotes": [
+      "Memperbaiki bug stok Store tidak muncul saat Cetak Lembar Ceklis A4 / SJ Picking / tabel ketika SKU belum di stockMap (fallback 0-egress ke Master Produk)",
+      "Memperbaiki prioritas baca dealpos_channels atas cache b yang stale dan melengkapi merge b & d di syncSmartLowEgressCache()",
+      "Menambahkan pembacaan flat dealpos_channels untuk Store non-prioritas sambil tetap memblokir Tag Price TP"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.69.0",
     "versionCode": 890,
@@ -111,18 +125,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Memperbaiki pembacaan Tag Price TP (350000) agar tidak terbaca sebagai stok Tunjungan Plaza Surabaya",
       "Menegakkan Tier-1 Urutan Prioritas Store serta menampilkan wording siap salin langsung di samping daftar item + tombol cepat Atur Urutan Store"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.67.0",
-    "versionCode": 870,
-    "buildDate": "6 Desember 2026",
-    "buildHash": "wms-261206-v870-1756",
-    "releaseTitle": "WMS v2.67.0 — Filter Stok Gudang 0 & Wording Permintaan Tarik Store Lintas Marketplace",
-    "releaseNotes": [
-      "Filter pesanan stok Gudang 0 dan perlu tarik stok Store di seluruh tab Marketplace aktif (Shopee, TikTok & Tokopedia, Website, WooCommerce, IG Live)",
-      "Generator wording siap salin per Store yang menggabungkan item lintas pesanan ke sesedikit mungkin Store dan selalu mencantumkan No. Pesanan tiap item"
     ],
     "minSupportedVersion": "v2.0.0"
   }
