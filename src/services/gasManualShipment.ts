@@ -30,7 +30,11 @@ import {
 import { globalRealtimeStore } from './store';
 import { lookupProductBySku } from '../utils/productLookup';
 import { getStoreCode } from '../utils/transactionGenerator';
-import { getFonnteConfig, sendFonnteMessage } from './whatsapp';
+import {
+  getFonnteConfig,
+  sendFonnteMessage,
+  DEFAULT_BLOK_F_PICKING_WA_GROUP,
+} from './whatsapp';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 import { reconcilePendingPickingWithWaLogs } from './pickingSync';
 import {
@@ -3959,7 +3963,7 @@ export async function commitManualBatchPicking(params: {
         let bfWaSent = false;
         let bfWaError: string | undefined;
         if (sendWaFonnte) {
-          const bfTarget = (blokFWaGroupTarget || waGroupTarget || getFonnteConfig().groupTarget || '').trim();
+          const bfTarget = (blokFWaGroupTarget || DEFAULT_BLOK_F_PICKING_WA_GROUP).trim();
           if (bfTarget) {
             try {
               const waRes = await sendFonnteMessage(bfTarget, bfWaText);

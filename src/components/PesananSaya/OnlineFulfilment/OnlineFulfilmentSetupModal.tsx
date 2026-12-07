@@ -11,6 +11,7 @@ import {
   Copy,
   Check,
   Loader2,
+  Send,
 } from 'lucide-react';
 import {
   OnlineFulfilmentSetup,
@@ -18,6 +19,11 @@ import {
   COURIER_GROUP_LABELS,
   SpecialItemRule,
 } from '../../../services/onlineFulfilmentService';
+import {
+  sendFonnteMessage,
+  DEFAULT_ONLINE_PICKING_WA_GROUP,
+  DEFAULT_BLOK_F_PICKING_WA_GROUP,
+} from '../../../services/whatsapp';
 import { STORE_CODE_TO_FULL_NAME } from '../../../services/gasManualShipment';
 import { resolveStoreFullName } from '../../../utils/storePullRequestUtils';
 
@@ -42,9 +48,19 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
   onSave,
   onShowToast,
 }) => {
-  const [draft, setDraft] = useState<OnlineFulfilmentSetup>(() => JSON.parse(JSON.stringify(setup)));
+  const [draft, setDraft] = useState<OnlineFulfilmentSetup>(() => {
+    const cloned = JSON.parse(JSON.stringify(setup)) as OnlineFulfilmentSetup;
+    if (!String(cloned.onlineWaGroupTarget || '').trim()) {
+      cloned.onlineWaGroupTarget = DEFAULT_ONLINE_PICKING_WA_GROUP;
+    }
+    if (!String(cloned.blokFWaGroupTarget || '').trim()) {
+      cloned.blokFWaGroupTarget = DEFAULT_BLOK_F_PICKING_WA_GROUP;
+    }
+    return cloned;
+  });
   const [activeTab, setActiveTab] = useState<SetupTab>(initialTab);
   const [saving, setSaving] = useState(false);
+  const [testingWaKey, setTestingWaKey] = useState<'online' | 'blokf' | null>(null);
 
   const [newPoSku, setNewPoSku] = useState('');
   const [newSpecialCode, setNewSpecialCode] = useState('');
@@ -124,6 +140,30 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
     setCopiedSqlHint(true);
     onShowToast('Path skrip SQL disalin: tools/sql/fulfilment_online_jalur_c.sql', 'info');
     setTimeout(() => setCopiedSqlHint(false), 2000);
+  };
+
+  const handleTestWaGroup = async (key: 'online' | 'blokf', target: string, label: string) => {
+    const clean = String(target || '').trim();
+    if (!clean) {
+      onShowToast(`ID ${label} masih kosong.`, 'warning');
+      return;
+    }
+    setTestingWaKey(key);
+    try {
+      const res = await sendFonnteMessage(
+        clean,
+        `✅ *TEST KONEKSI PICKING WA — ${label.toUpperCase()}*\nGrup ini terhubung sebagai penerima tugas picking WMS Chocochips.`
+      );
+      if (res.success) {
+        onShowToast(`Pesan test berhasil dikirim ke ${label} (${clean}).`, 'success');
+      } else {
+        onShowToast(`Gagal kirim ke ${label}: ${res.message}`, 'error');
+      }
+    } catch (err: any) {
+      onShowToast(err?.message || `Gagal test kirim WA ke ${label}`, 'error');
+    } finally {
+      setTestingWaKey(null);
+    }
   };
 
   const handleSubmit = async () => {
@@ -672,20 +712,72 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
                 )}
               </div>
 
-              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
-                <h3 className="font-bold text-slate-900 dark:text-white">
-                  Grup WA Khusus Tugas Picking Zona Blok F (Shopee / TikTok / IGLive / Studio)
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Jika batch memiliki stok di area Blok F, tugas picking otomatis dipisah (<span className="font-mono font-semibold">-BF</span>) dengan QR <span className="font-mono font-semibold">#OUT</span> tersendiri dan dikirim ke grup ini. Jika dikosongkan, mengikuti grup WA picking utama.
-                </p>
-                <input
-                  type="text"
-                  value={draft.blokFWaGroupTarget || ''}
-                  onChange={(e) => setDraft({ ...draft, blokFWaGroupTarget: e.target.value })}
-                  placeholder="ID Grup WA Blok F (mis. 120363xxxxxxxx@g.us — opsional)"
-                  className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono"
-                />
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="space-y-1.5">
+                  <h3 className="font-bold text-slate-900 dark:text-white">
+                    Grup WA Picking Pesanan Online / Marketplace (Zona Warehouse)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Seluruh tugas picking Warehouse untuk pesanan <b>Shopee, TikTok, Website, WooCommerce, &amp; IG Live</b> dikirim ke grup WA ini.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={draft.onlineWaGroupTarget || ''}
+                      onChange={(e) => setDraft({ ...draft, onlineWaGroupTarget: e.target.value })}
+                      placeholder={`ID Grup WA Picking Online (default: ${DEFAULT_ONLINE_PICKING_WA_GROUP})`}
+                      className="flex-1 py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono"
+                    />
+                    <button
+                      type="button"
+                      disabled={testingWaKey !== null}
+                      onClick={() =>
+                        void handleTestWaGroup(
+                          'online',
+                          draft.onlineWaGroupTarget || DEFAULT_ONLINE_PICKING_WA_GROUP,
+                          'Grup WA Picking Online'
+                        )
+                      }
+                      className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5 shrink-0 disabled:opacity-50 cursor-pointer"
+                    >
+                      {testingWaKey === 'online' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5 text-emerald-600" />}
+                      <span>Test Kirim</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <h3 className="font-bold text-slate-900 dark:text-white">
+                    Grup WA Khusus Tugas Picking Zona Blok F (Shopee / TikTok / IGLive / Studio)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Jika batch memiliki stok di area Blok F, tugas picking otomatis dipisah (<span className="font-mono font-semibold">-BF</span>) dengan QR <span className="font-mono font-semibold">#OUT</span> tersendiri dan dikirim khusus ke grup ini.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={draft.blokFWaGroupTarget || ''}
+                      onChange={(e) => setDraft({ ...draft, blokFWaGroupTarget: e.target.value })}
+                      placeholder={`ID Grup WA Blok F (default: ${DEFAULT_BLOK_F_PICKING_WA_GROUP})`}
+                      className="flex-1 py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono"
+                    />
+                    <button
+                      type="button"
+                      disabled={testingWaKey !== null}
+                      onClick={() =>
+                        void handleTestWaGroup(
+                          'blokf',
+                          draft.blokFWaGroupTarget || DEFAULT_BLOK_F_PICKING_WA_GROUP,
+                          'Grup WA Blok F'
+                        )
+                      }
+                      className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5 shrink-0 disabled:opacity-50 cursor-pointer"
+                    >
+                      {testingWaKey === 'blokf' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5 text-indigo-600" />}
+                      <span>Test Kirim</span>
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800">

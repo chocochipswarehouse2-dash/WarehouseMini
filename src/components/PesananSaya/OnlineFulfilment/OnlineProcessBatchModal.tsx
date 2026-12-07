@@ -33,7 +33,11 @@ import {
   sortPickingItemsByLocationPriority,
   fetchServerSeqAndBatchState,
   fetchServerOrdersStatusByIds,
+  resolveOnlineWaGroupTarget,
+  resolveBlokFWaGroupTarget,
+  computeDisplayStoreStocksForSku,
 } from '../../../services/onlineFulfilmentService';
+import { getBlokFSjCode } from '../../../services/pickingZoneAndAuditService';
 import { getFonnteConfig } from '../../../services/whatsapp';
 import {
   fetchActivePickingReservationsForSkus,
@@ -141,6 +145,8 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
   }, [stockMap]);
 
   const fonnteCfg = useMemo(() => getFonnteConfig(), []);
+  const effectiveOnlineWaGroup = useMemo(() => resolveOnlineWaGroupTarget(setup), [setup]);
+  const effectiveBlokFWaGroup = useMemo(() => resolveBlokFWaGroupTarget(setup), [setup]);
 
   // Cek urutan nomor terbaru & status aktual pesanan langsung ke server (~300B + status target)
   // agar nomor # yang tampil & dicetak di Ceklis selalu sinkron lintas admin.
@@ -330,6 +336,13 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
         sinceIso: lastStockSyncIso,
         channelKey: channelSyncKey,
         alsoRefreshReservations: true,
+        buildFallbackEntry: (sku) => ({
+          sku,
+          warehouseTotalQty: 0,
+          primaryLokasi: '-',
+          locations: [],
+          storeStocks: computeDisplayStoreStocksForSku(sku, setup),
+        }),
       });
       setLiveStockMap(res.stockMap);
       setLastStockSyncIso(res.checkedAtIso);
@@ -362,15 +375,26 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
     }
   };
 
-  const handleCopyWa = (block: PlannedCourierBlock) => {
+  const handleCopyWa = (block: PlannedCourierBlock, zone: 'WAREHOUSE' | 'BLOK_F' = 'WAREHOUSE') => {
     const alloc = zoneAllocations.get(block.batchNoSj);
-    const blockWithAlloc: PlannedCourierBlock = alloc
-      ? { ...block, zone: 'WAREHOUSE', allocatedItems: alloc.warehouseItems }
-      : block;
-    const txt = generateOnlinePickingWaMessage(blockWithAlloc, liveStockMap, undefined, marketplace);
+    let targetBlock: PlannedCourierBlock = block;
+    if (zone === 'BLOK_F' && alloc && alloc.blokFItems.length > 0) {
+      targetBlock = {
+        ...block,
+        batchNoSj: getBlokFSjCode(block.batchNoSj),
+        parentBatchNoSj: block.batchNoSj,
+        zone: 'BLOK_F',
+        label: `${block.label} · BLOK F`,
+        allocatedItems: alloc.blokFItems,
+        totalPickQty: alloc.blokFItems.reduce((s, it) => s + it.qty_req, 0),
+      };
+    } else if (alloc) {
+      targetBlock = { ...block, zone: 'WAREHOUSE', allocatedItems: alloc.warehouseItems };
+    }
+    const txt = generateOnlinePickingWaMessage(targetBlock, liveStockMap, undefined, marketplace);
     navigator.clipboard.writeText(txt);
-    setCopiedBatch(block.batchNoSj);
-    onShowToast(`Teks WA ${block.label} disalin`, 'info');
+    setCopiedBatch(`${block.batchNoSj}:${zone}`);
+    onShowToast(`Teks WA ${targetBlock.label} disalin`, 'info');
     setTimeout(() => setCopiedBatch(null), 2000);
   };
 
@@ -408,7 +432,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
         actor,
         sendToApp,
         sendWaFonnte,
-        waGroupTarget: fonnteCfg.groupTarget,
+        waGroupTarget: effectiveOnlineWaGroup,
         marketplace,
         setup,
         seqDate,
@@ -639,9 +663,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
                 <div className="mt-0.5 leading-relaxed">
                   Tugas picking otomatis dipisah menjadi <b>Warehouse</b> (<span className="font-mono">batch_id</span>) dan{' '}
                   <b>Blok F</b> (<span className="font-mono">batch_id-BF</span>) dengan QR <span className="font-mono">#OUT</span> dan kertas SJ berbeda.
-                  {setup.blokFWaGroupTarget
-                    ? ` Pesan WA Blok F dikirim ke grup khusus (${setup.blokFWaGroupTarget}).`
-                    : ' Grup WA khusus Blok F belum diisi di Pengaturan (sementara ikut grup WA utama).'}
+                  Pesan WA Blok F otomatis dikirim ke <span className="font-mono font-semibold">{effectiveBlokFWaGroup}</span>.
                 </div>
               </div>
             </div>
@@ -758,9 +780,29 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
                   className="rounded border-slate-300 text-indigo-600"
                 />
                 <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                  Sekaligus kirim pengumuman tugas ke Grup WA ({fonnteCfg.groupTarget || 'belum diatur'})
+                  Sekaligus kirim daftar picking ke Grup WA Online ({effectiveOnlineWaGroup})
                 </span>
               </label>
+            )}
+
+            {(channel === 'wa' || (channel === 'app' && alsoSendWa)) && (
+              <div className="p-2.5 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 text-[11px] space-y-1">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-emerald-900 dark:text-emerald-200">
+                  <span>
+                    Target Grup Online: <b className="font-mono">{effectiveOnlineWaGroup}</b>
+                  </span>
+                  {totalBlokFBlocksCount > 0 && (
+                    <span>
+                      · Grup Blok F (-BF): <b className="font-mono">{effectiveBlokFWaGroup}</b>
+                    </span>
+                  )}
+                </div>
+                {!fonnteCfg.token && (
+                  <div className="text-rose-600 dark:text-rose-400 font-bold">
+                    ⚠️ Token Fonnte belum terisi. Atur Token Fonnte di Pengaturan &gt; Integrasi WhatsApp agar pesan WA terkirim.
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
@@ -821,17 +863,34 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleCopyWa(block);
+                            handleCopyWa(block, 'WAREHOUSE');
                           }}
                           className="py-1 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold flex items-center gap-1"
                         >
-                          {copiedBatch === block.batchNoSj ? (
+                          {copiedBatch === `${block.batchNoSj}:WAREHOUSE` ? (
                             <Check className="w-3 h-3 text-emerald-600" />
                           ) : (
                             <Copy className="w-3 h-3" />
                           )}
                           Salin WA
                         </button>
+                        {bfQtyTotal > 0 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCopyWa(block, 'BLOK_F');
+                            }}
+                            className="py-1 px-2 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold flex items-center gap-1"
+                          >
+                            {copiedBatch === `${block.batchNoSj}:BLOK_F` ? (
+                              <Check className="w-3 h-3 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                            Salin Blok F
+                          </button>
+                        )}
                         {isExp ? (
                           <ChevronDown className="w-4 h-4 text-slate-400" />
                         ) : (

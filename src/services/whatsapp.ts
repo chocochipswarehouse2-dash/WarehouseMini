@@ -1,7 +1,62 @@
 import { PeminjamanRecord, ProductItem } from '../types';
 import { extractSizeFromSku, formatProductNameWithSize, resolveProductName, resolveProductDisplaySize, cleanProductName } from '../utils/sortUtils';
 import { lookupProductBySku } from '../utils/productLookup';
-import { getSettings } from './settings';
+import { getSettings, fetchWmsSettings } from './settings';
+
+export const DEFAULT_ONLINE_PICKING_WA_GROUP = '120363430508883535@g.us';
+export const DEFAULT_BLOK_F_PICKING_WA_GROUP = '6289651864089-1537358005@g.us';
+
+/**
+ * Tentukan grup WA tujuan untuk pengiriman tugas picking berdasarkan No. SJ / tujuan.
+ */
+export function resolvePickingWaGroupForSj(params: {
+  noSj?: string;
+  tujuan?: string;
+  onlineWaGroupTarget?: string;
+  blokFWaGroupTarget?: string;
+  fallbackGroupTarget?: string;
+}): { target: string; zone: 'blok_f' | 'online' | 'warehouse'; label: string } {
+  const sj = String(params.noSj || '').trim().toUpperCase();
+  const tujuan = String(params.tujuan || '').trim().toUpperCase();
+
+  if (sj.endsWith('-BF') || tujuan.includes('[BLOK F]') || tujuan.includes('BLOK F')) {
+    return {
+      target: String(params.blokFWaGroupTarget || DEFAULT_BLOK_F_PICKING_WA_GROUP).trim(),
+      zone: 'blok_f',
+      label: 'Grup WA Blok F',
+    };
+  }
+
+  const isOnlineSj =
+    sj.startsWith('SHP-') ||
+    sj.startsWith('TTK-') ||
+    sj.startsWith('TKT-') ||
+    sj.startsWith('TIK-') ||
+    sj.startsWith('WEB-') ||
+    sj.startsWith('WOO-') ||
+    sj.startsWith('IGL-');
+  const isOnlineTujuan =
+    tujuan.startsWith('SHOPEE') ||
+    tujuan.startsWith('TIKTOK') ||
+    tujuan.startsWith('TOKOPEDIA') ||
+    tujuan.startsWith('WEBSITE') ||
+    tujuan.startsWith('WOOCOMMERCE') ||
+    tujuan.startsWith('IG LIVE');
+
+  if (isOnlineSj || isOnlineTujuan) {
+    return {
+      target: String(params.onlineWaGroupTarget || DEFAULT_ONLINE_PICKING_WA_GROUP).trim(),
+      zone: 'online',
+      label: 'Grup WA Picking Online',
+    };
+  }
+
+  return {
+    target: String(params.fallbackGroupTarget || getFonnteConfig().groupTarget || '').trim(),
+    zone: 'warehouse',
+    label: 'Grup WA Gudang',
+  };
+}
 
 export interface FonnteConfig {
   token: string;
@@ -108,8 +163,15 @@ export async function sendFonnteMessage(
   message: string,
   customToken?: string
 ): Promise<SendFonnteResult> {
-  const token = customToken || getFonnteConfig().token;
+  let token = String(customToken || getFonnteConfig().token || '').trim();
   const cleanTarget = normalizeWhatsAppNumber(target);
+
+  if (!token) {
+    try {
+      const refreshed = await fetchWmsSettings(false);
+      token = String(refreshed?.fonnte_token || getFonnteConfig().token || '').trim();
+    } catch {}
+  }
 
   if (!token) {
     return {
@@ -136,7 +198,9 @@ export async function sendFonnteMessage(
     const formData = new URLSearchParams();
     formData.append('target', cleanTarget);
     formData.append('message', message.trim());
-    formData.append('countryCode', '62');
+    if (!cleanTarget.includes('@g.us')) {
+      formData.append('countryCode', '62');
+    }
 
     const response = await fetch('https://api.fonnte.com/send', {
       method: 'POST',
@@ -146,16 +210,18 @@ export async function sendFonnteMessage(
       body: formData,
     });
 
-    const data = await response.json();
+    const data = await response.json().catch(() => ({} as any));
+    const explicitlyFailed = data?.status === false || data?.status === 'false';
+    const explicitlySucceeded = data?.status === true || data?.status === 'true';
 
-    if (data.status === true || data.status === 'true' || response.ok) {
+    if (!explicitlyFailed && (explicitlySucceeded || (response.ok && data?.status === undefined))) {
       return {
         success: true,
         message: 'Pesan berhasil dikirim via Fonnte.',
         response: data,
       };
     } else {
-      const errMsg = data.reason || data.detail || data.message || 'Gagal mengirim pesan via Fonnte.';
+      const errMsg = data?.reason || data?.detail || data?.message || 'Gagal mengirim pesan via Fonnte.';
       return {
         success: false,
         message: `Fonnte Error: ${errMsg}`,

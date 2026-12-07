@@ -15,18 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.68.0",
-  "versionCode": 880,
+  "version": "v2.68.1",
+  "versionCode": 881,
   "buildDate": "7 Desember 2026",
-  "buildHash": "wms-261207-v880-0923",
-  "releaseTitle": "WMS v2.68.0 — Store Pull Wording v2, Tabel Multi-Filter & Scan Foto Pengiriman, dan Scan Packing Manual",
+  "buildHash": "wms-261207-v881-1224",
+  "releaseTitle": "WMS v2.68.1 — Picking WA Grup Marketplace & Blok F + Perbaikan Stok Store Kosong",
   "releaseNotes": [
-    "Pembaruan wording tarik store (shortage-only, Instan Urgent/Same Day Medium), tabel kolom terpisah + multi-filter/sort di Penerimaan, Riwayat SJ, & Pengiriman Store, fitur Scan Foto Dokumen Pengiriman, serta mode Scan Manual di Stasiun Packing."
+    "Grup WA khusus Picking Online (120363430508883535@g.us) & Blok F (6289651864089-1537358005@g.us)",
+    "Anti false-positive Fonnte HTTP 200 status:false, Test Kirim & Kirim Ulang WA, serta whitelist Grup Blok F di GAS Webhook",
+    "Perbaikan bug stok Store (BTS/CPJ/MKG) sempat hilang di user lain saat katalog terlambat termuat / pesanan baru masuk via Smart Sync (0 byte egress tambahan)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.68.0",
+    "versionCode": 880,
+    "buildDate": "7 Desember 2026",
+    "buildHash": "wms-261207-v880-0923",
+    "releaseTitle": "WMS v2.68.0 — Store Pull Wording v2, Tabel Multi-Filter & Scan Foto Pengiriman, dan Scan Packing Manual",
+    "releaseNotes": [
+      "Pembaruan wording tarik store (shortage-only, Instan Urgent/Same Day Medium), tabel kolom terpisah + multi-filter/sort di Penerimaan, Riwayat SJ, & Pengiriman Store, fitur Scan Foto Dokumen Pengiriman, serta mode Scan Manual di Stasiun Packing."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.67.4",
     "versionCode": 874,
@@ -95,28 +108,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.66.1 — Perbaikan Kamera HP Scan Foto Dokumen (Anti-Restart PWA)",
     "releaseNotes": [
       "Fitur baru Scan Foto Dokumen di Penerimaan Barang Store: foto langsung via Kamera HP / Kamera Beruntun / upload banyak foto dari Galeri, data form kertas & tulisan tangan otomatis terbaca, operator tinggal cocokkan lalu simpan massal (1 foto = 1 data Supabase + upload foto Google Drive)."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.66.0",
-    "versionCode": 860,
-    "buildDate": "6 Desember 2026",
-    "buildHash": "wms-261206-v860-1002",
-    "releaseTitle": "WMS v2.66.0 — Scan Foto Dokumen Lampiran Penerimaan Barang (1 Foto = 1 Data)",
-    "releaseNotes": [
-      "Fitur baru Scan Foto Dokumen di Penerimaan Barang Store: foto langsung via Kamera HP / Kamera Beruntun / upload banyak foto dari Galeri, data form kertas & tulisan tangan otomatis terbaca, operator tinggal cocokkan lalu simpan massal (1 foto = 1 data Supabase + upload foto Google Drive)."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.65.0",
-    "versionCode": 850,
-    "buildDate": "6 Desember 2026",
-    "buildHash": "wms-261206-v850-0953",
-    "releaseTitle": "WMS v2.65.0 — Pemberian Lokasi 2x (Delta Update) & Re-Sync Lokasi Alternatif",
-    "releaseNotes": [
-      "Pemberian lokasi 2x (saat import + otomatis Delta Update tepat saat klik Kirim/Cetak Tugas Picking), serta fitur Re-Sync Delta khusus produk belum terpicking dengan deteksi Lokasi Alternatif (Lokasi 2) dan tombol 1-klik lanjut picking ke Lokasi 2 tanpa menyentuh item Picked."
     ],
     "minSupportedVersion": "v2.0.0"
   }

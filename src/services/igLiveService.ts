@@ -10,7 +10,11 @@ import {
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 import { cleanProductName, extractSizeFromSku } from '../utils/sortUtils';
 import { getGlobalProductCatalogMap, lookupProductBySku } from '../utils/productLookup';
-import { getFonnteConfig, sendFonnteMessage } from './whatsapp';
+import {
+  getFonnteConfig,
+  sendFonnteMessage,
+  DEFAULT_ONLINE_PICKING_WA_GROUP,
+} from './whatsapp';
 import {
   SkuAvailabilityInfo,
   fetchLiveWarehouseAndStoreAvailability,
@@ -2064,7 +2068,7 @@ export async function commitIgLiveBatchPicking(params: {
     let waError: string | undefined;
 
     if (sendWaFonnte && block.pickingItems.length > 0) {
-      const target = (waGroupTarget || getFonnteConfig().groupTarget || '').trim();
+      const target = (waGroupTarget || DEFAULT_ONLINE_PICKING_WA_GROUP || getFonnteConfig().groupTarget || '').trim();
       if (target) {
         try {
           const waRes = await sendFonnteMessage(target, waText);

@@ -1,11 +1,13 @@
 {
-  "version": "v2.68.0",
-  "versionCode": 880,
+  "version": "v2.68.1",
+  "versionCode": 881,
   "buildDate": "7 Desember 2026",
-  "buildHash": "wms-261207-v880-0923",
-  "releaseTitle": "WMS v2.68.0 — Store Pull Wording v2, Tabel Multi-Filter & Scan Foto Pengiriman, dan Scan Packing Manual",
+  "buildHash": "wms-261207-v881-1224",
+  "releaseTitle": "WMS v2.68.1 — Picking WA Grup Marketplace & Blok F + Perbaikan Stok Store Kosong",
   "releaseNotes": [
-    "Pembaruan wording tarik store (shortage-only, Instan Urgent/Same Day Medium), tabel kolom terpisah + multi-filter/sort di Penerimaan, Riwayat SJ, & Pengiriman Store, fitur Scan Foto Dokumen Pengiriman, serta mode Scan Manual di Stasiun Packing."
+    "Grup WA khusus Picking Online (120363430508883535@g.us) & Blok F (6289651864089-1537358005@g.us)",
+    "Anti false-positive Fonnte HTTP 200 status:false, Test Kirim & Kirim Ulang WA, serta whitelist Grup Blok F di GAS Webhook",
+    "Perbaikan bug stok Store (BTS/CPJ/MKG) sempat hilang di user lain saat katalog terlambat termuat / pesanan baru masuk via Smart Sync (0 byte egress tambahan)"
   ],
   "minSupportedVersion": "v2.0.0"
 }

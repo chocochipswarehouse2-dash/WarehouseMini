@@ -1,5 +1,10 @@
 import { supabaseFetch } from './supabase';
-import { sendFonnteMessage, getFonnteConfig, normalizeWhatsAppNumber } from './whatsapp';
+import {
+  sendFonnteMessage,
+  getFonnteConfig,
+  normalizeWhatsAppNumber,
+  resolvePickingWaGroupForSj,
+} from './whatsapp';
 import { PickingListItem } from '../types';
 
 function cleanOperatorName(raw?: string): string {
@@ -334,10 +339,15 @@ async function executePickingSync(
     // 4. Kirim 1 ringkasan peringatan via Fonnte (anti-spam per invoice) jika ada selisih kurang/lebih
     if (anomalies.length > 0 && rowsToPatch.length > 0 && !alertedInvoices.has(rawInvoice)) {
       const fonnteCfg = getFonnteConfig();
-      if (fonnteCfg.token && fonnteCfg.groupTarget && fonnteCfg.autoSendEnabled) {
+      const noSj = pickingRows[0]?.no_sj || rawInvoice;
+      const resolvedGroup = resolvePickingWaGroupForSj({
+        noSj,
+        tujuan: pickingRows[0]?.tujuan,
+        fallbackGroupTarget: fonnteCfg.groupTarget,
+      });
+      if (fonnteCfg.token && resolvedGroup.target && fonnteCfg.autoSendEnabled) {
         alertedInvoices.add(rawInvoice);
-        const targetGroup = normalizeWhatsAppNumber(fonnteCfg.groupTarget);
-        const noSj = pickingRows[0]?.no_sj || rawInvoice;
+        const targetGroup = normalizeWhatsAppNumber(resolvedGroup.target);
         const lines = anomalies.slice(0, 12).map((a) => {
           const diff = a.req - a.picked;
           const label = diff > 0 ? `Kurang ${diff}` : `Lebih ${Math.abs(diff)}`;

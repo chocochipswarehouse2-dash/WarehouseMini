@@ -77,6 +77,7 @@ var ALLOWED_GROUPS_MUTASI = [
 var ALLOWED_GROUPS_LOG_PRODUCT = [
   "120363426359702090@g.us",
   "120363430508883535@g.us",
+  "6289651864089-1537358005@g.us",
   "120363410159735625@g.us",
   "120363410565626286@g.us"
 ];
@@ -134,7 +135,7 @@ function handleWhatsAppScan(payload) {
         groupId = cand;
         break;
       }
-      if (cand.length >= 15 && /^\d+$/.test(cand)) {
+      if (cand.length >= 15 && /^[\d-]+$/.test(cand)) {
         var withSuffix = cand + '@g.us';
         if (ALLOWED_GROUPS_LOG_PRODUCT.indexOf(withSuffix) > -1 || ALLOWED_GROUPS_MUTASI.indexOf(withSuffix) > -1) {
           groupId = withSuffix;

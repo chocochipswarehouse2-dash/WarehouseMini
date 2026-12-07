@@ -10,9 +10,15 @@ import {
   getAreaFromLokasi,
   getPickingPriority,
 } from './supabase';
-import { sendFonnteMessage, getFonnteConfig } from './whatsapp';
+import {
+  sendFonnteMessage,
+  getFonnteConfig,
+  DEFAULT_ONLINE_PICKING_WA_GROUP,
+  DEFAULT_BLOK_F_PICKING_WA_GROUP,
+} from './whatsapp';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
-import { lookupProductBySku } from '../utils/productLookup';
+import { lookupProductBySku, getGlobalProductCatalogMap } from '../utils/productLookup';
+import { getAllStoreStocksForSku } from '../utils/storePullRequestUtils';
 import { getCachedHandoverList } from './pengirimanPaket';
 import {
   expandBatchIdsWithBlokF,
@@ -288,6 +294,7 @@ export interface OnlineFulfilmentSetup {
     instantBlockMin: number;
   };
   waAlertPhones: string[];
+  onlineWaGroupTarget?: string;
   blokFWaGroupTarget?: string;
   templates: ImportTemplateConfig[];
   wooDefaultCourier?: string;
@@ -391,7 +398,8 @@ export const DEFAULT_ONLINE_FULFILMENT_SETUP: OnlineFulfilmentSetup = {
     instantBlockMin: 60,
   },
   waAlertPhones: [],
-  blokFWaGroupTarget: '',
+  onlineWaGroupTarget: DEFAULT_ONLINE_PICKING_WA_GROUP,
+  blokFWaGroupTarget: DEFAULT_BLOK_F_PICKING_WA_GROUP,
   wooDefaultCourier: 'JNE REG',
   templates: [
     {
@@ -3485,6 +3493,44 @@ async function writeIdbOrdersSnapshot(
   } catch {}
 }
 
+export function resolveOnlineWaGroupTarget(
+  setup?: Partial<OnlineFulfilmentSetup> | null,
+  override?: string
+): string {
+  return (
+    String(override || '').trim() ||
+    String(setup?.onlineWaGroupTarget || '').trim() ||
+    DEFAULT_ONLINE_PICKING_WA_GROUP
+  );
+}
+
+export function resolveBlokFWaGroupTarget(
+  setup?: Partial<OnlineFulfilmentSetup> | null,
+  override?: string
+): string {
+  return (
+    String(override || '').trim() ||
+    String(setup?.blokFWaGroupTarget || '').trim() ||
+    DEFAULT_BLOK_F_PICKING_WA_GROUP
+  );
+}
+
+export function normalizeOnlineFulfilmentSetup(
+  raw?: Partial<OnlineFulfilmentSetup> | null
+): OnlineFulfilmentSetup {
+  const parsed = raw || {};
+  return {
+    ...DEFAULT_ONLINE_FULFILMENT_SETUP,
+    ...parsed,
+    onlineWaGroupTarget: resolveOnlineWaGroupTarget(parsed),
+    blokFWaGroupTarget: resolveBlokFWaGroupTarget(parsed),
+    importStaleness: {
+      ...DEFAULT_ONLINE_FULFILMENT_SETUP.importStaleness,
+      ...(parsed.importStaleness || {}),
+    },
+  };
+}
+
 export async function fetchOnlineFulfilmentSetup(forceRefresh = false): Promise<OnlineFulfilmentSetup> {
   if (!forceRefresh && setupMemoryCache && Date.now() - setupMemoryCache.ts < SWR_TTL_MS) {
     return setupMemoryCache.setup;
@@ -3511,8 +3557,9 @@ export async function fetchOnlineFulfilmentSetup(forceRefresh = false): Promise<
           );
           if (wm && wm.latestMarker && wm.latestMarker === idbSnap.watermark) {
             setupTableModeKnown = 'table';
-            setupMemoryCache = { setup: idbSnap.setup, watermark: wm.latestMarker, ts: Date.now() };
-            return idbSnap.setup;
+            const normalizedSnap = normalizeOnlineFulfilmentSetup(idbSnap.setup);
+            setupMemoryCache = { setup: normalizedSnap, watermark: wm.latestMarker, ts: Date.now() };
+            return normalizedSnap;
           }
         }
 
@@ -3523,12 +3570,7 @@ export async function fetchOnlineFulfilmentSetup(forceRefresh = false): Promise<
         if (Array.isArray(rows) && rows.length > 0 && rows[0]?.config) {
           const parsed = rows[0].config;
           const merged: OnlineFulfilmentSetup = {
-            ...DEFAULT_ONLINE_FULFILMENT_SETUP,
-            ...parsed,
-            importStaleness: {
-              ...DEFAULT_ONLINE_FULFILMENT_SETUP.importStaleness,
-              ...(parsed.importStaleness || {}),
-            },
+            ...normalizeOnlineFulfilmentSetup(parsed),
             updated_at: rows[0].updated_at || parsed.updated_at,
           };
           const wm = rows[0].updated_at || '';
@@ -3554,8 +3596,9 @@ export async function fetchOnlineFulfilmentSetup(forceRefresh = false): Promise<
           `section_id=eq.${encodeURIComponent(DOCS_SECTION_SETUP)}`
         );
         if (wm && wm.latestMarker && wm.latestMarker === idbSnap.watermark) {
-          setupMemoryCache = { setup: idbSnap.setup, watermark: wm.latestMarker, ts: Date.now() };
-          return idbSnap.setup;
+          const normalizedSnap = normalizeOnlineFulfilmentSetup(idbSnap.setup);
+          setupMemoryCache = { setup: normalizedSnap, watermark: wm.latestMarker, ts: Date.now() };
+          return normalizedSnap;
         }
       }
 
@@ -3563,12 +3606,7 @@ export async function fetchOnlineFulfilmentSetup(forceRefresh = false): Promise<
       if (docs.length > 0 && docs[0].content) {
         const parsed = JSON.parse(docs[0].content) as Partial<OnlineFulfilmentSetup>;
         const merged: OnlineFulfilmentSetup = {
-          ...DEFAULT_ONLINE_FULFILMENT_SETUP,
-          ...parsed,
-          importStaleness: {
-            ...DEFAULT_ONLINE_FULFILMENT_SETUP.importStaleness,
-            ...(parsed.importStaleness || {}),
-          },
+          ...normalizeOnlineFulfilmentSetup(parsed),
           updated_at: docs[0].updated_at,
         };
         const wm = docs[0].updated_at || '';
@@ -3580,9 +3618,10 @@ export async function fetchOnlineFulfilmentSetup(forceRefresh = false): Promise<
       console.warn('[OnlineFulfilment] Gagal memuat setup dari cloud, memakai default:', err);
     }
 
-    if (idbSnap?.setup) return idbSnap.setup;
-    setupMemoryCache = { setup: DEFAULT_ONLINE_FULFILMENT_SETUP, watermark: '', ts: Date.now() };
-    return DEFAULT_ONLINE_FULFILMENT_SETUP;
+    if (idbSnap?.setup) return normalizeOnlineFulfilmentSetup(idbSnap.setup);
+    const defaultNorm = normalizeOnlineFulfilmentSetup(DEFAULT_ONLINE_FULFILMENT_SETUP);
+    setupMemoryCache = { setup: defaultNorm, watermark: '', ts: Date.now() };
+    return defaultNorm;
   };
 
   inflightSetupPromise = run().finally(() => {
@@ -5146,6 +5185,106 @@ export function buildPlannedCourierBlocks(
   };
 }
 
+/**
+ * Hitung daftar stok cabang/store tampil untuk 1 SKU berdasarkan Setup Fulfilment & Master Produk
+ * (0 byte egress tambahan: memakai getAllStoreStocksForSku yang aman dari tag price TP & mendukung fallback non-prioritas).
+ */
+export function computeDisplayStoreStocksForSku(
+  sku: string,
+  setup: Pick<OnlineFulfilmentSetup, 'storePriority' | 'maxStoresShown' | 'minStoreStock'>,
+  productCatalog: ProductItem[] = [],
+  fallbackStoreStocks: Array<{ store: string; qty: number }> = []
+): Array<{ store: string; qty: number }> {
+  const storePriority = setup.storePriority || DEFAULT_ONLINE_FULFILMENT_SETUP.storePriority;
+  const maxStores = Math.max(1, Number(setup.maxStoresShown) || 3);
+  const minStoreStock = Math.max(1, Number(setup.minStoreStock) || 1);
+  return getAllStoreStocksForSku(sku, productCatalog, storePriority, fallbackStoreStocks)
+    .filter((s) => s.qty >= minStoreStock)
+    .slice(0, maxStores)
+    .map((s) => ({ store: s.store, qty: s.qty }));
+}
+
+/**
+ * Hidrasi reaktif 0-egress `storeStocks` pada stockMap ketika `productCatalog` selesai dimuat
+ * atau setting prioritas store berubah. Hanya mengalokasikan Map baru jika ada perubahan nyata.
+ */
+export function hydrateStockMapStoreStocks(
+  stockMap: Map<string, SkuAvailabilityInfo>,
+  setup: Pick<OnlineFulfilmentSetup, 'storePriority' | 'maxStoresShown' | 'minStoreStock'>,
+  productCatalog: ProductItem[] = []
+): Map<string, SkuAvailabilityInfo> {
+  if (stockMap.size === 0) return stockMap;
+  if ((!productCatalog || productCatalog.length === 0) && !getGlobalProductCatalogMap()) {
+    return stockMap;
+  }
+
+  let changed = false;
+  const next = new Map<string, SkuAvailabilityInfo>();
+
+  stockMap.forEach((info, sku) => {
+    const prevStores = info.storeStocks || [];
+    const nextStores = computeDisplayStoreStocksForSku(sku, setup, productCatalog, prevStores);
+    const isSame =
+      prevStores.length === nextStores.length &&
+      prevStores.every((s, idx) => s.store === nextStores[idx].store && s.qty === nextStores[idx].qty);
+
+    if (isSame) {
+      next.set(sku, info);
+    } else {
+      changed = true;
+      next.set(sku, {
+        ...info,
+        storeStocks: nextStores,
+      });
+    }
+  });
+
+  return changed ? next : stockMap;
+}
+
+/**
+ * Ambil ketersediaan stok live khusus SKU aktif yang belum ada di `currentStockMap`
+ * (dipakai oleh Smart Delta Sync agar pesanan baru dari admin lain tetap mendapat badge Store/Lokasi tanpa re-fetch penuh).
+ */
+export async function fetchMissingActiveSkusAvailability(
+  orders: OnlineOrder[],
+  currentStockMap: Map<string, SkuAvailabilityInfo>,
+  setup: OnlineFulfilmentSetup,
+  productCatalog: ProductItem[] = [],
+  marketplace?: OnlineMarketplace
+): Promise<Map<string, SkuAvailabilityInfo> | null> {
+  const missingSkus = new Set<string>();
+  for (const ord of orders) {
+    if (
+      ord.wms_status !== 'new' &&
+      ord.wms_status !== 'processing' &&
+      ord.wms_status !== 'packed' &&
+      ord.wms_status !== 'ready_pickup' &&
+      ord.wms_status !== 'pending'
+    ) {
+      continue;
+    }
+    for (const it of ord.items) {
+      if (it.item_type === 'packaging') continue;
+      const clean = String(it.sku || '').trim().toUpperCase();
+      if (clean && !currentStockMap.has(clean)) {
+        missingSkus.add(clean);
+      }
+    }
+  }
+  if (missingSkus.size === 0) return null;
+
+  const syntheticOrder = [
+    {
+      marketplace: marketplace || orders[0]?.marketplace || 'shopee',
+      items: Array.from(missingSkus).map((sku) => ({ sku, item_type: 'sale' as const })),
+    } as OnlineOrder,
+  ];
+  return fetchLiveWarehouseAndStoreAvailability(syntheticOrder, setup, productCatalog, {
+    forceRefresh: false,
+  });
+}
+
 export async function fetchLiveWarehouseAndStoreAvailability(
   orders: OnlineOrder[],
   setup: OnlineFulfilmentSetup,
@@ -5186,10 +5325,6 @@ export async function fetchLiveWarehouseAndStoreAvailability(
     bySkuLocs.get(sku)!.push({ lokasi: lok, qty, area, priority });
   }
 
-  const storePriority = setup.storePriority || DEFAULT_ONLINE_FULFILMENT_SETUP.storePriority;
-  const maxStores = setup.maxStoresShown || 3;
-  const minStoreStock = setup.minStoreStock || 1;
-
   for (const sku of uniqueSkus) {
     const locs = (bySkuLocs.get(sku) || []).sort((a, b) => {
       if (a.priority !== b.priority) return a.priority - b.priority;
@@ -5198,22 +5333,7 @@ export async function fetchLiveWarehouseAndStoreAvailability(
     });
 
     const lookup = lookupProductBySku(sku, productCatalog);
-    const masterAny = lookup.masterItem as any;
-    const bMap = masterAny?.b && typeof masterAny.b === 'object' ? masterAny.b : {};
-    const dpMap = masterAny?.dealpos_channels && typeof masterAny.dealpos_channels === 'object' ? masterAny.dealpos_channels : {};
-    const dpCabang = dpMap?.cabang && typeof dpMap.cabang === 'object' ? dpMap.cabang : {};
-    const dpB = dpMap?.b && typeof dpMap.b === 'object' ? dpMap.b : {};
-
-    const storeStocks: Array<{ store: string; qty: number }> = [];
-    for (const storeCode of storePriority) {
-      const code = String(storeCode || '').trim().toUpperCase();
-      if (!code) continue;
-      const qty = Number(bMap[code] ?? dpMap[code] ?? dpCabang[code] ?? dpB[code] ?? 0) || 0;
-      if (qty >= minStoreStock) {
-        storeStocks.push({ store: code, qty });
-        if (storeStocks.length >= maxStores) break;
-      }
-    }
+    const storeStocks = computeDisplayStoreStocksForSku(sku, setup, productCatalog);
 
     const fallbackLoc = lookup.masterItem?.lokasi ? String(lookup.masterItem.lokasi).trim().toUpperCase() : '';
     result.set(sku, {
@@ -5325,6 +5445,89 @@ export function generateOnlinePickingWaMessage(
   return lines.join('\n');
 }
 
+export async function resendOnlineBatchPickingWa(params: {
+  block: PlannedCourierBlock;
+  stockMap: Map<string, SkuAvailabilityInfo>;
+  setup?: OnlineFulfilmentSetup;
+  marketplace?: OnlineMarketplace;
+  whInvoicePicking?: string;
+  bfInvoicePicking?: string;
+}): Promise<{
+  sentCount: number;
+  details: Array<{ zone: 'WAREHOUSE' | 'BLOK_F'; target: string; success: boolean; error?: string }>;
+}> {
+  const { block, stockMap, setup, whInvoicePicking, bfInvoicePicking } = params;
+  const mp: OnlineMarketplace = params.marketplace || block.plannedOrders[0]?.order?.marketplace || 'shopee';
+  const skus = Array.from(new Set(block.pickingItems.map((it) => it.sku).filter(Boolean)));
+  const activeReservations = skus.length
+    ? await fetchActivePickingReservationsForSkus(skus, expandBatchIdsWithBlokF([block.batchNoSj])).catch(
+        () => new Map()
+      )
+    : new Map();
+  const zoneMap = allocateBlocksByZoneWithReservations([block], stockMap, activeReservations);
+  const alloc = zoneMap.get(block.batchNoSj);
+  const warehouseItems = alloc?.warehouseItems || [];
+  const blokFItems = alloc?.blokFItems || [];
+  const details: Array<{ zone: 'WAREHOUSE' | 'BLOK_F'; target: string; success: boolean; error?: string }> = [];
+
+  if (warehouseItems.length > 0 || blokFItems.length === 0) {
+    const whBlock: PlannedCourierBlock = {
+      ...block,
+      parentBatchNoSj: block.batchNoSj,
+      zone: 'WAREHOUSE',
+      allocatedItems: warehouseItems.length > 0 ? warehouseItems : block.allocatedItems,
+      totalPickQty:
+        warehouseItems.length > 0
+          ? warehouseItems.reduce((s, it) => s + it.qty_req, 0)
+          : block.totalPickQty,
+    };
+    const target = resolveOnlineWaGroupTarget(setup);
+    const msg = generateOnlinePickingWaMessage(whBlock, stockMap, whInvoicePicking, mp);
+    const res = await sendFonnteMessage(target, msg);
+    details.push({
+      zone: 'WAREHOUSE',
+      target,
+      success: res.success,
+      error: res.success ? undefined : res.message,
+    });
+  }
+
+  if (blokFItems.length > 0) {
+    const blokFSj = getBlokFSjCode(block.batchNoSj);
+    const bfBlock: PlannedCourierBlock = {
+      ...block,
+      batchNoSj: blokFSj,
+      parentBatchNoSj: block.batchNoSj,
+      zone: 'BLOK_F',
+      label: `${block.label} · BLOK F`,
+      pickingItems: blokFItems.map((it) => ({
+        sku: it.sku,
+        nama_produk: it.nama_produk,
+        size: it.size,
+        qty_req: it.qty_req,
+        orderSeqNos: it.orderSeqNos,
+        orderNos: it.orderNos,
+      })),
+      allocatedItems: blokFItems,
+      totalPickQty: blokFItems.reduce((s, it) => s + it.qty_req, 0),
+    };
+    const target = resolveBlokFWaGroupTarget(setup);
+    const msg = generateOnlinePickingWaMessage(bfBlock, stockMap, bfInvoicePicking || whInvoicePicking, mp);
+    const res = await sendFonnteMessage(target, msg);
+    details.push({
+      zone: 'BLOK_F',
+      target,
+      success: res.success,
+      error: res.success ? undefined : res.message,
+    });
+  }
+
+  return {
+    sentCount: details.filter((d) => d.success).length,
+    details,
+  };
+}
+
 export async function commitOnlineBatchPicking(params: {
   blocks: PlannedCourierBlock[];
   stockMap: Map<string, SkuAvailabilityInfo>;
@@ -5347,6 +5550,7 @@ export async function commitOnlineBatchPicking(params: {
     waText: string;
     waSent: boolean;
     waError?: string;
+    waTarget?: string;
   }>;
   actualBlocks: PlannedCourierBlock[];
   actualPlannedOrders: PlannedOrderWithSeq[];
@@ -5370,6 +5574,7 @@ export async function commitOnlineBatchPicking(params: {
     waText: string;
     waSent: boolean;
     waError?: string;
+    waTarget?: string;
   }> = [];
 
   const skippedOrders: Array<{
@@ -5641,7 +5846,8 @@ export async function commitOnlineBatchPicking(params: {
     );
     const zoneAllocations = allocateBlocksByZoneWithReservations(rebuilt.blocks, stockMap, activeReservations);
     const printBlocks: PlannedCourierBlock[] = [];
-    const blokFWaTarget = String(effectiveSetup.blokFWaGroupTarget || '').trim();
+    const onlineWaTarget = resolveOnlineWaGroupTarget(effectiveSetup, waGroupTarget);
+    const blokFWaTarget = resolveBlokFWaGroupTarget(effectiveSetup);
 
     const succeededBlockOrderIds = new Set<string>();
     for (const block of rebuilt.blocks) {
@@ -5698,7 +5904,7 @@ export async function commitOnlineBatchPicking(params: {
         let waError: string | undefined;
 
         if (sendWaFonnte) {
-          const target = (waGroupTarget || getFonnteConfig().groupTarget || '').trim();
+          const target = onlineWaTarget;
           if (target) {
             try {
               const waRes = await sendFonnteMessage(target, waText);
@@ -5708,7 +5914,7 @@ export async function commitOnlineBatchPicking(params: {
               waError = err?.message || 'Gagal kirim WhatsApp';
             }
           } else {
-            waError = 'Target grup WhatsApp belum diatur';
+            waError = 'Target grup WhatsApp Picking Online belum diatur';
           }
         }
 
@@ -5721,6 +5927,7 @@ export async function commitOnlineBatchPicking(params: {
           waText,
           waSent,
           waError,
+          waTarget: onlineWaTarget,
         });
       }
 
@@ -5773,7 +5980,7 @@ export async function commitOnlineBatchPicking(params: {
         let bfWaError: string | undefined;
 
         if (sendWaFonnte) {
-          const target = (blokFWaTarget || waGroupTarget || getFonnteConfig().groupTarget || '').trim();
+          const target = blokFWaTarget;
           if (target) {
             try {
               const waRes = await sendFonnteMessage(target, bfWaText);
@@ -5796,6 +6003,7 @@ export async function commitOnlineBatchPicking(params: {
           waText: bfWaText,
           waSent: bfWaSent,
           waError: bfWaError,
+          waTarget: blokFWaTarget,
         });
       }
 
@@ -5885,7 +6093,7 @@ export async function commitOnlineBatchPicking(params: {
     let waError: string | undefined;
 
     if (sendWaFonnte) {
-      const target = (waGroupTarget || getFonnteConfig().groupTarget || '').trim();
+      const target = resolveOnlineWaGroupTarget(effectiveSetup, waGroupTarget);
       if (target) {
         try {
           const waRes = await sendFonnteMessage(target, waText);
@@ -5895,7 +6103,7 @@ export async function commitOnlineBatchPicking(params: {
           waError = err?.message || 'Gagal kirim WhatsApp';
         }
       } else {
-        waError = 'Target grup WhatsApp belum diatur';
+        waError = 'Target grup WhatsApp Picking Online belum diatur';
       }
     }
 
@@ -5908,6 +6116,7 @@ export async function commitOnlineBatchPicking(params: {
       waText,
       waSent,
       waError,
+      waTarget: resolveOnlineWaGroupTarget(effectiveSetup, waGroupTarget),
     });
 
     for (const entry of block.plannedOrders) {

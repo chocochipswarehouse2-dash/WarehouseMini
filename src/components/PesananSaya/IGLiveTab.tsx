@@ -70,6 +70,7 @@ import {
 import {
   DEFAULT_ONLINE_FULFILMENT_SETUP,
   fetchOnlineFulfilmentSetup,
+  hydrateStockMapStoreStocks,
   OnlineFulfilmentSetup,
   saveOnlineFulfilmentSetup,
 } from '../../services/onlineFulfilmentService';
@@ -178,7 +179,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
   const [copiedResiOrderId, setCopiedResiOrderId] = useState<string | null>(null);
 
   // Live Warehouse Stock & Picking Progress (Minimal Egress)
-  const [stockMap, setStockMap] = useState<Map<string, SkuAvailabilityInfo>>(new Map());
+  const [rawStockMap, setStockMap] = useState<Map<string, SkuAvailabilityInfo>>(new Map());
   const [pickingRows, setPickingRows] = useState<PickingListItem[]>([]);
   const [isRefreshingLive, setIsRefreshingLive] = useState<boolean>(false);
   const hasFetchedInitialStockRef = useRef<boolean>(false);
@@ -208,6 +209,16 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
   const [showStorePullModal, setShowStorePullModal] = useState<boolean>(false);
   const [fulfilmentSetup, setFulfilmentSetup] = useState<OnlineFulfilmentSetup>(
     DEFAULT_ONLINE_FULFILMENT_SETUP
+  );
+  const stockMap = useMemo(
+    () => hydrateStockMapStoreStocks(rawStockMap, fulfilmentSetup, productCatalog),
+    [
+      rawStockMap,
+      fulfilmentSetup.storePriority,
+      fulfilmentSetup.maxStoresShown,
+      fulfilmentSetup.minStoreStock,
+      productCatalog,
+    ]
   );
   const [showSetupModal, setShowSetupModal] = useState<boolean>(false);
 
@@ -350,6 +361,8 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
   useEffect(() => {
     productCatalogRef.current = productCatalog;
   }, [productCatalog]);
+  const fulfilmentSetupRef = useRef(fulfilmentSetup);
+  fulfilmentSetupRef.current = fulfilmentSetup;
 
   const batchIdsSignature = useMemo(() => {
     const set = new Set<string>();
@@ -383,7 +396,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
           tasks.push(
             fetchLiveWarehouseAndStoreAvailability(
               [{ items: skus.map((sku) => ({ sku })) } as any],
-              DEFAULT_ONLINE_FULFILMENT_SETUP,
+              fulfilmentSetupRef.current,
               productCatalogRef.current,
               { forceRefresh: force }
             ).then((map) => {
@@ -416,7 +429,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     setIsRefreshingLive(true);
     fetchLiveWarehouseAndStoreAvailability(
       targets as any,
-      DEFAULT_ONLINE_FULFILMENT_SETUP,
+      fulfilmentSetupRef.current,
       productCatalogRef.current,
       { forceRefresh: true }
     )
@@ -1031,7 +1044,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       try {
         const freshMap = await fetchLiveWarehouseAndStoreAvailability(
           allBlockOrders as any,
-          DEFAULT_ONLINE_FULFILMENT_SETUP,
+          fulfilmentSetupRef.current,
           productCatalogRef.current,
           { forceRefresh: true }
         );

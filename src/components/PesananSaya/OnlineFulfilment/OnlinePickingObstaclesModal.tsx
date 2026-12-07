@@ -586,12 +586,17 @@ const OnlinePickingObstaclesModalInner: React.FC<OnlinePickingObstaclesModalProp
         ],
         blokFWaGroupTarget,
       });
-      onShowToast(
-        `Tugas picking Blok F (${res.blokFSj}${res.invoicePicking ? ` · ${res.invoicePicking}` : ''}) berhasil dikirim${
-          res.waSent ? ' + WA Blok F terkirim' : ''
-        }.`,
-        'success'
-      );
+      if (res.waSent) {
+        onShowToast(
+          `Tugas picking Blok F (${res.blokFSj}${res.invoicePicking ? ` · ${res.invoicePicking}` : ''}) + WA Blok F berhasil dikirim.`,
+          'success'
+        );
+      } else {
+        onShowToast(
+          `Tugas picking Blok F (${res.blokFSj}${res.invoicePicking ? ` · ${res.invoicePicking}` : ''}) dibuat di App${res.waError ? `, Info WA: ${res.waError}` : '.'}`,
+          res.waError ? 'warning' : 'success'
+        );
+      }
       onAfterPickingAction?.();
     } catch (err: any) {
       onShowToast(err?.message || 'Gagal mengirim tugas ke Blok F', 'error');

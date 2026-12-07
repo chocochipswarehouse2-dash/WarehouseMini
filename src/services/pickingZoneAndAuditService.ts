@@ -11,7 +11,7 @@ import {
   saveSystemDoc,
 } from './supabase';
 import { lookupProductBySku, buildProductLookupMap } from '../utils/productLookup';
-import { sendFonnteMessage } from './whatsapp';
+import { sendFonnteMessage, DEFAULT_BLOK_F_PICKING_WA_GROUP } from './whatsapp';
 
 export const BLOK_F_SJ_SUFFIX = '-BF';
 
@@ -1304,7 +1304,7 @@ export async function sendShortageToBlokFPickingSupabase(params: {
 
   let waSent = false;
   let waError: string | undefined;
-  const target = String(blokFWaGroupTarget || '').trim();
+  const target = String(blokFWaGroupTarget || '').trim() || DEFAULT_BLOK_F_PICKING_WA_GROUP;
   if (target) {
     const lines = [
       `📍 *TUGAS PICKING BLOK F (SUSULAN) — ${marketplaceLabel.toUpperCase()}*`,

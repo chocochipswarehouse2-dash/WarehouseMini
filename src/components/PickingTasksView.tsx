@@ -145,7 +145,13 @@ import { sortAlphabeticalAndSize, fuzzySearchMultiple, fuzzySearch, partialSearc
 import { reconcilePendingPickingWithWaLogs } from '../services/pickingSync';
 import { lookupProductBySku } from '../utils/productLookup';
 import { formatOperatorWithPersonName, getUserPersonName } from '../utils/userResolver';
-import { generateRefillPickingGroupMessage, sendFonnteMessage, getFonnteConfig, getWhatsAppWebUrl } from '../services/whatsapp';
+import {
+  generateRefillPickingGroupMessage,
+  sendFonnteMessage,
+  getFonnteConfig,
+  getWhatsAppWebUrl,
+  resolvePickingWaGroupForSj,
+} from '../services/whatsapp';
 
 
 interface PickingTasksViewProps {
@@ -2224,22 +2230,29 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
     }
 
     const fonnteCfg = getFonnteConfig();
+    const resolvedGroup = resolvePickingWaGroupForSj({
+      noSj: group.no_sj,
+      tujuan: group.tujuan,
+      fallbackGroupTarget: fonnteCfg.groupTarget,
+    });
+    const targetGroup = resolvedGroup.target;
+
     if (!fonnteCfg.token) {
       onNotify(`Pesan Picking List "${group.no_sj}" disalin ke clipboard! Membuka WhatsApp...`, 'info');
-      window.open(getWhatsAppWebUrl(fonnteCfg.groupTarget || '', text), '_blank');
+      window.open(getWhatsAppWebUrl(targetGroup || '', text), '_blank');
       return;
     }
 
-    if (!fonnteCfg.groupTarget) {
-      onNotify(`Target grup gudang belum diatur di Pengaturan. Teks "${group.no_sj}" telah disalin ke clipboard.`, 'warning');
+    if (!targetGroup) {
+      onNotify(`Target ${resolvedGroup.label} belum diatur di Pengaturan. Teks "${group.no_sj}" telah disalin ke clipboard.`, 'warning');
       window.open(getWhatsAppWebUrl('', text), '_blank');
       return;
     }
 
     try {
-      const res = await sendFonnteMessage(fonnteCfg.groupTarget, text, fonnteCfg.token);
+      const res = await sendFonnteMessage(targetGroup, text, fonnteCfg.token);
       if (res.success) {
-        onNotify(`✅ Picking List WA (${group.no_sj}) berhasil dikirim ke Grup Gudang via Fonnte!`, 'success');
+        onNotify(`✅ Picking List WA (${group.no_sj}) berhasil dikirim ke ${resolvedGroup.label} (${targetGroup}) via Fonnte!`, 'success');
       } else {
         onNotify(`Gagal kirim via Fonnte: ${res.message}. (Pesan telah disalin ke clipboard)`, 'warning');
       }

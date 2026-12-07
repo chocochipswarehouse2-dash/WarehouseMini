@@ -79,9 +79,12 @@ import {
   getDefaultSeqDate,
   getNextDailySeqStart,
   fetchLiveWarehouseAndStoreAvailability,
+  hydrateStockMapStoreStocks,
+  fetchMissingActiveSkusAvailability,
   fetchOnlinePickingProgressWithAudit,
   buildPlannedCourierBlocks,
   generateOnlinePickingWaMessage,
+  resendOnlineBatchPickingWa,
   getOrderFinancialSummary,
   getLatestResiChange,
   updateOnlineOrderTrackingNo,
@@ -481,7 +484,11 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const [stockMap, setStockMap] = useState<Map<string, SkuAvailabilityInfo>>(new Map());
+  const [rawStockMap, setStockMap] = useState<Map<string, SkuAvailabilityInfo>>(new Map());
+  const stockMap = useMemo(
+    () => hydrateStockMapStoreStocks(rawStockMap, setup, productCatalog),
+    [rawStockMap, setup.storePriority, setup.maxStoresShown, setup.minStoreStock, productCatalog]
+  );
   const [loadingStock, setLoadingStock] = useState(false);
   const [pickingProgress, setPickingProgress] = useState<OnlinePickingProgressResult>({
     itemStatusMap: new Map(),
@@ -691,7 +698,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     try {
       const [availMap, progressRes] = await Promise.all([
         shouldFetchStock && activeForStock.length > 0
-          ? fetchLiveWarehouseAndStoreAvailability(activeForStock, currentSetup, productCatalog, {
+          ? fetchLiveWarehouseAndStoreAvailability(activeForStock, currentSetup, productCatalogRef.current, {
               forceRefresh: Boolean(options?.forceRefreshStock),
             })
           : Promise.resolve(null),
@@ -787,6 +794,10 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   ordersRef.current = orders;
   const setupRef = useRef(setup);
   setupRef.current = setup;
+  const productCatalogRef = useRef(productCatalog);
+  productCatalogRef.current = productCatalog;
+  const stockMapRef = useRef(stockMap);
+  stockMapRef.current = stockMap;
   const refreshPickingOnlyRef = useRef(refreshLiveAvailabilityAndPicking);
   refreshPickingOnlyRef.current = refreshLiveAvailabilityAndPicking;
 
@@ -834,7 +845,24 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       setOrders(res.orders);
       syncArchiveCountsFromOrders(res.orders, res.archiveCounts);
       setStorageMode(res.storageMode);
-      refreshLiveAvailabilityAndPicking(res.orders, setup, { forceStock: false });
+      refreshLiveAvailabilityAndPicking(res.orders, setupRef.current, { forceStock: false });
+      fetchMissingActiveSkusAvailability(
+        res.orders,
+        stockMapRef.current,
+        setupRef.current,
+        productCatalogRef.current,
+        marketplace
+      )
+        .then((freshMap) => {
+          if (freshMap && freshMap.size > 0) {
+            setStockMap((prev) => {
+              const next = new Map(prev);
+              freshMap.forEach((val, key) => next.set(key, val));
+              return next;
+            });
+          }
+        })
+        .catch(() => {});
     },
   });
 
@@ -3878,14 +3906,15 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
             refreshLiveAvailabilityAndPicking(tiktokOrders, setup, { forceStock: false });
 
             const waWarnings = res.createdBatches.filter((b) => b.waError).map((b) => b.waError);
-            if (waWarnings.length > 0 && res.channel === 'wa') {
+            const waSentCount = res.createdBatches.filter((b) => b.waSent).length;
+            if (waWarnings.length > 0) {
               onShowToast(
-                `${res.createdBatches.length} batch diproses & dikirim ke Tugas Picking App. Info WA: ${waWarnings[0]}`,
+                `${res.createdBatches.length} batch diproses & masuk Tugas Picking App. Gagal kirim WA: ${waWarnings[0]}`,
                 'warning'
               );
             } else {
               onShowToast(
-                `${res.createdBatches.length} blok tugas picking dikirim ke App & diproses`,
+                `${res.createdBatches.length} blok tugas picking dikirim ke App${waSentCount > 0 ? ` · ${waSentCount} pesan WA terkirim ke Grup` : ''}`,
                 'success'
               );
             }
@@ -4423,7 +4452,8 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                           generateOnlinePickingWaMessage(
                             { ...built.blocks[0], batchNoSj: actionOrder.batch_id || built.blocks[0].batchNoSj },
                             stockMap,
-                            meta?.invoicePicking
+                            meta?.invoicePicking,
+                            marketplace
                           ),
                           'Teks WA Picking'
                         );
@@ -4434,6 +4464,48 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                   >
                     <div className="font-bold text-slate-900 dark:text-white">Salin Teks WA Picking Batch Ini</div>
                     <div className="text-[11px] text-slate-500">Untuk dikirim ulang ke grup WA picker.</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const batchOrders = actionOrder.batch_id
+                        ? orders.filter((o) => o.batch_id === actionOrder.batch_id)
+                        : [actionOrder];
+                      const built = buildPlannedCourierBlocks(
+                        batchOrders,
+                        [],
+                        batchOrders[0]?.daily_seq_date || getDefaultSeqDate(setup.closingHour).todayStr,
+                        setup,
+                        marketplace
+                      );
+                      const batchId = actionOrder.batch_id || built.blocks[0]?.batchNoSj;
+                      setActionOrder(null);
+                      if (!built.blocks[0] || !batchId) return;
+                      const meta = pickingProgress.batchMetaMap.get(batchId.toUpperCase());
+                      const bfMeta = pickingProgress.blokFBatchMetaMap?.get(batchId.toUpperCase());
+                      try {
+                        const res = await resendOnlineBatchPickingWa({
+                          block: { ...built.blocks[0], batchNoSj: batchId },
+                          stockMap,
+                          setup,
+                          marketplace,
+                          whInvoicePicking: meta?.invoicePicking,
+                          bfInvoicePicking: bfMeta?.invoicePicking,
+                        });
+                        const errs = res.details.filter((d) => !d.success && d.error).map((d) => d.error);
+                        if (res.sentCount > 0 && errs.length === 0) {
+                          onShowToast(`Tugas Picking WA (${res.details.map((d) => d.target).join(', ')}) berhasil dikirim.`, 'success');
+                        } else {
+                          onShowToast(`Info WA: ${errs[0] || 'Sebagian gagal dikirim ke grup WA.'}`, 'warning');
+                        }
+                      } catch (err: any) {
+                        onShowToast(err?.message || 'Gagal mengirim ke Grup WA Picking', 'error');
+                      }
+                    }}
+                    className="w-full text-left p-3 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/40 dark:bg-emerald-950/20 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 min-h-[48px]"
+                  >
+                    <div className="font-bold text-emerald-700 dark:text-emerald-300">Kirim ke Grup WA Picking (Fonnte)</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">Otomatis routing ke Grup Picking Online &amp; Blok F (-BF).</div>
                   </button>
                 </>
               )}
