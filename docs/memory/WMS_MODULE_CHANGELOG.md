@@ -4,6 +4,24 @@
 
 ---
 
+## v2.68.0 — 7 Desember 2026
+**Modul**: Wording Tarik Store v2, Tabel Multi-Filter/Sort (Penerimaan Barang, Riwayat SJ, Pengiriman Store), Scan Foto Dokumen Pengiriman, & Scan Packing Manual (`storePullRequestUtils.ts`, `OnlineStorePullModal.tsx`, `MultiSelectFilterPopover.tsx`, `MutasiStoreTab.tsx`, `DistribusiStoreTab.tsx`, `PengirimanDocPhotoScanTab.tsx`, `PengirimanStoreTab.tsx`, `universalFulfilmentScanService.ts`, `UniversalPackingWorkspace.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
+- **Penyempurnaan Wording Tarik Store (`storePullRequestUtils.ts` & `OnlineStorePullModal.tsx`)**:
+  - Memperbarui template pesan permintaan tarik Store menjadi lebih ringkas & operasional sesuai SOP tim: pembuka `"Mohon bantuan untuk disiapkan dan dimutasikan dealpos ke Warehouse untuk kebutuhan pesanan {channel}:"`, dikelompokkan rapi per `No. Pesanan`, baris batas kirim `SLA : DD MMM, HH.mm`, serta penutup `"Mohon konfirmasinya agar dapat saya aturkan pengambilan produknya melalui gosend/grab ataupun kurir internal (OB). Terima kasih."`.
+  - **Klasifikasi Urgensi Ketat (Tanpa Emoji `⚠️`)**: **Instan = URGENT** (`— INSTAN (URGENT)` + baris atas `URGENT — Mohon dapat dikonfirmasi dan diproses segera.`), **Same Day = MEDIUM** (`— SAME DAY (MEDIUM)` tanpa tag urgent, kecuali batas SLA tersisa `<= 1 jam`), dan **Reguler dengan SLA `<= 1 jam` = URGENT**.
+  - **Shortage-Only Qty & Pengaturan Urutan Store**: Mengunci qty permintaan di wording strictly pada kekurangan stok (`shortageQty = max(0, orderedQty - whQty)`) dan memindahkan pengaturan urutan prioritas Store secara eksklusif ke modal **`Pengaturan Fulfilment`** (`OnlineFulfilmentSetupModal`).
+- **Pemisahan Kolom & Multi-Filter/Sort Penerimaan Barang (`MutasiStoreTab.tsx` + `MultiSelectFilterPopover.tsx`)**:
+  - Memecah kolom gabungan pada tabel Desktop Riwayat Penerimaan menjadi 11 kolom terpisah (`No | Tanggal | Asal Store | PIC | No. Surat Jalan | Kategori | UP Tujuan | Deskripsi / Rincian | Qty | Foto | Aksi`), menambahkan komponen reusable **`MultiSelectFilterPopover`** (multi-pilih `Asal Store`, `PIC`, `Kategori`, `UP Tujuan`) dan **`MultiSortPopover`** + klik / `Shift+Klik` header kolom untuk pengurutan bertingkat (0 byte egress).
+- **Tampilan 2-Mode (`Tabel` | `Kartu`) & Multi-Sort Riwayat Pengecekan SJ (`DistribusiStoreTab.tsx`)**:
+  - Menambahkan switcher `Tabel` | `Kartu` (`wms_distribusi_riwayat_view_mode`) + `MultiSortPopover` serta tabel Desktop 12-kolom dengan baris rincian *expandable* inline (`colSpan`) dan daftar ringkas Mobile.
+- **Pengiriman Store: `Scan Foto Dokumen` + 2-Mode `Tabel | Kartu` (`PengirimanDocPhotoScanTab.tsx` & `PengirimanStoreTab.tsx`)**:
+  - Menambahkan sub-tab keep-alive **`Scan Foto Dokumen`** pada `PengirimanStoreTab` memakai In-App `getUserMedia` rear camera (aman dari restart PWA) + galeri multi-foto, parsing AI `/api/ai`, draft IndexedDB (`wms_pengiriman_doc_scan_draft_v1`), cek duplikat No. SJ, dan simpan batch ke `Dispatched`.
+  - Menambahkan switcher 2-mode **`Tabel` | `Kartu`** + `MultiSortPopover` berkolom terpisah rapi pada tab **`Dispatched`**, **`Proses Kirim`**, dan **`Histori Kirim`**.
+- **Scan Packing Mode `Scan Pesanan | Scan Manual` (`UniversalPackingWorkspace.tsx` & `universalFulfilmentScanService.ts`)**:
+  - Menambahkan toggle **`Scan Pesanan`** (komparasi item pesanan lintas 8 channel termasuk `retur_barang` Pusat Resolusi terhadap `produk_pengganti`) dan **`Scan Manual`** (`source_type: 'manual_packing'`, `createManualPackingSessionOrder`) untuk pendataan bebas & pencatatan timestamp scan packing + foto GDrive tanpa komparasi pesanan tertentu.
+
+---
+
 ## v2.67.4 — 6 Desember 2026
 **Modul**: Penjumlahan Stok OnProgress ke Total "Semua Warehouse" & Dashboard Global (`RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`, `DashboardView.tsx`, `pickingZoneAndAuditService.ts`)
 - **Stok Virtual `OnProgress` (`NEW001–999`, `BIS001–999`) Ikut Dijumlahkan ke Total "Semua" (0 Byte Egress Tambahan)**:

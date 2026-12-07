@@ -39,6 +39,11 @@ import {
   Undo2,
   Sparkles,
   Truck,
+  LayoutGrid,
+  Table2,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import {
   UserSession,
@@ -80,6 +85,38 @@ import { LoadingDockImageLightbox } from '../common/LoadingDockImageLightbox';
 import { KoliMarkingPrintModal } from './KoliMarkingPrintModal';
 import { SuratJalanPrintModal } from './SuratJalanPrintModal';
 import { SearchableSelect } from '../common/SearchableSelect';
+import {
+  MultiSortPopover,
+  multiSortItems,
+  SortRule,
+  MultiSortFieldOption,
+} from '../common/MultiSelectFilterPopover';
+import { PengirimanDocPhotoScanTab } from './PengirimanDocPhotoScanTab';
+
+type DispatchedSortField = 'tanggal' | 'store_tujuan' | 'no_sj' | 'total_koli' | 'pic_nama';
+type HistoriSortField = 'tanggalKirim' | 'tripId' | 'storeTujuan' | 'dikirimOleh' | 'totalKoli';
+
+const DEFAULT_DISPATCHED_SORT: SortRule<DispatchedSortField>[] = [
+  { field: 'tanggal', dir: 'desc' },
+];
+const DISPATCHED_SORT_FIELDS: MultiSortFieldOption<DispatchedSortField>[] = [
+  { field: 'tanggal', label: 'Tanggal', ascLabel: 'Terlama', descLabel: 'Terbaru' },
+  { field: 'store_tujuan', label: 'Store Tujuan', ascLabel: 'A -> Z', descLabel: 'Z -> A' },
+  { field: 'no_sj', label: 'No. Surat Jalan', ascLabel: 'A -> Z', descLabel: 'Z -> A' },
+  { field: 'total_koli', label: 'Jumlah Koli', ascLabel: 'Terkecil', descLabel: 'Terbesar' },
+  { field: 'pic_nama', label: 'PIC', ascLabel: 'A -> Z', descLabel: 'Z -> A' },
+];
+
+const DEFAULT_HISTORI_SORT: SortRule<HistoriSortField>[] = [
+  { field: 'tanggalKirim', dir: 'desc' },
+];
+const HISTORI_SORT_FIELDS: MultiSortFieldOption<HistoriSortField>[] = [
+  { field: 'tanggalKirim', label: 'Tanggal Kirim', ascLabel: 'Terlama', descLabel: 'Terbaru' },
+  { field: 'tripId', label: 'No. SJ Kirim', ascLabel: 'A -> Z', descLabel: 'Z -> A' },
+  { field: 'storeTujuan', label: 'Store Tujuan', ascLabel: 'A -> Z', descLabel: 'Z -> A' },
+  { field: 'dikirimOleh', label: 'Driver / Kurir', ascLabel: 'A -> Z', descLabel: 'Z -> A' },
+  { field: 'totalKoli', label: 'Jumlah Koli', ascLabel: 'Terkecil', descLabel: 'Terbesar' },
+];
 
 interface PengirimanStoreTabProps {
   session?: UserSession | null;
@@ -127,8 +164,27 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
   session = null,
   onShowToast = () => {},
 }) => {
-  // Sub-tab Navigation: Laporan, Dispatched, Kirim, Histori
-  const [activeSubTab, setActiveSubTab] = useState<'laporan' | 'dispatched' | 'kirim' | 'histori'>('laporan');
+  // Sub-tab Navigation: Laporan, Scan Foto, Dispatched, Kirim, Histori
+  const [activeSubTab, setActiveSubTab] = useState<'laporan' | 'scan_foto' | 'dispatched' | 'kirim' | 'histori'>('laporan');
+  const [hasOpenedScanFoto, setHasOpenedScanFoto] = useState<boolean>(false);
+  const [viewMode, setViewMode] = useState<'table' | 'card'>(() => {
+    try {
+      const saved = sessionStorage.getItem('wms_pengiriman_store_view_mode');
+      if (saved === 'table' || saved === 'card') return saved;
+    } catch {}
+    return typeof window !== 'undefined' && window.innerWidth < 768 ? 'card' : 'table';
+  });
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('wms_pengiriman_store_view_mode', viewMode);
+    } catch {}
+  }, [viewMode]);
+  const [dispatchedSortRules, setDispatchedSortRules] = useState<SortRule<DispatchedSortField>[]>(
+    DEFAULT_DISPATCHED_SORT
+  );
+  const [historiSortRules, setHistoriSortRules] = useState<SortRule<HistoriSortField>[]>(
+    DEFAULT_HISTORI_SORT
+  );
 
   // Master Store Data
   const [stores, setStores] = useState<{ id?: string; nama: string; fulfillment?: string }[]>([]);
@@ -757,7 +813,7 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
 
   const filteredDispatched = useMemo(() => {
     const q = searchDispatched.trim().toLowerCase();
-    return dispatchedReports.filter((r) => {
+    const filtered = dispatchedReports.filter((r) => {
       const matchSearch =
         q === '' ||
         r.store_tujuan.toLowerCase().includes(q) ||
@@ -782,7 +838,24 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
         (filterLabelStatusDispatched === 'unprinted' && !r.is_label_printed);
       return matchSearch && matchStore && matchLabel;
     });
-  }, [dispatchedReports, searchDispatched, filterStoreDispatched, filterLabelStatusDispatched]);
+    return multiSortItems(filtered, dispatchedSortRules, {
+      tanggal: (r) => r.tanggal_laporan || r.created_at || r.id,
+      store_tujuan: (r) => r.store_tujuan || '',
+      no_sj: (r) =>
+        (r.items || [])
+          .map((it) => it.no_surat_jalan)
+          .filter((s) => isValidNoSj(s))
+          .join(', ') || r.id,
+      total_koli: (r) => Number(r.total_koli || 0),
+      pic_nama: (r) => r.pic_nama || '',
+    });
+  }, [
+    dispatchedReports,
+    searchDispatched,
+    filterStoreDispatched,
+    filterLabelStatusDispatched,
+    dispatchedSortRules,
+  ]);
 
   const handleToggleSelectDispatched = (id: string) => {
     setSelectedDispatchedIds((prev) =>
@@ -1684,7 +1757,7 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
 
   const filteredHistoriBatches = useMemo(() => {
     const q = searchHistori.trim().toLowerCase();
-    return historiBatches.filter((b) => {
+    const filtered = historiBatches.filter((b) => {
       const matchSearch =
         q === '' ||
         b.tripId.toLowerCase().includes(q) ||
@@ -1716,7 +1789,14 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
 
       return matchSearch && matchStore && matchStatus;
     });
-  }, [historiBatches, searchHistori, filterStoreHistori, filterStatusHistori]);
+    return multiSortItems(filtered, historiSortRules, {
+      tanggalKirim: (b) => `${b.tanggalKirim || ''} ${b.waktuKirim || ''} ${b.createdAt || ''}`,
+      tripId: (b) => b.tripId || '',
+      storeTujuan: (b) => b.storeTujuan || '',
+      dikirimOleh: (b) => b.dikirimOleh || '',
+      totalKoli: (b) => Number(b.totalKoli || 0),
+    });
+  }, [historiBatches, searchHistori, filterStoreHistori, filterStatusHistori, historiSortRules]);
 
   const totalKoliHistori = useMemo(() => {
     return filteredHistoriBatches.reduce((acc, b) => acc + (b.totalKoli || 0), 0);
@@ -1741,6 +1821,23 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
           >
             <FileText className="w-3.5 h-3.5 shrink-0" />
             <span>1. Input Barang</span>
+          </button>
+
+          {/* 1B. Scan Foto Dokumen */}
+          <button
+            type="button"
+            onClick={() => {
+              setHasOpenedScanFoto(true);
+              setActiveSubTab('scan_foto');
+            }}
+            className={`shrink-0 whitespace-nowrap py-2 px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer select-none ${
+              activeSubTab === 'scan_foto'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+            }`}
+          >
+            <Camera className="w-3.5 h-3.5 shrink-0" />
+            <span>Scan Foto Dokumen</span>
           </button>
 
           {/* 2. Antrean Dispatched */}
@@ -2137,6 +2234,29 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
       )}
 
       {/* ==================================================================== */}
+      {/* 1B. SUB-TAB: SCAN FOTO DOKUMEN PENGIRIMAN (KEEP-ALIVE MOUNTED)       */}
+      {/* ==================================================================== */}
+      {hasOpenedScanFoto && (
+        <div className={activeSubTab === 'scan_foto' ? 'block' : 'hidden'}>
+          <PengirimanDocPhotoScanTab
+            stores={stores}
+            existingReports={reports}
+            picNama={session?.name || 'Petugas Gudang'}
+            picUsername={session?.username || 'operator'}
+            onShowToast={onShowToast}
+            onOpenPhotoLightbox={(url, title) => {
+              setPreviewPhotoUrl(url);
+              setPreviewPhotoTitle(title || 'Preview Foto Dokumen Pengiriman');
+            }}
+            onBatchSaved={() => {
+              void loadReportsList();
+              setActiveSubTab('dispatched');
+            }}
+          />
+        </div>
+      )}
+
+      {/* ==================================================================== */}
       {/* 2. SUB-TAB: ANTREAN DISPATCHED (SIAP KIRIM)                          */}
       {/* ==================================================================== */}
       {activeSubTab === 'dispatched' && (
@@ -2238,6 +2358,44 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
+              <MultiSortPopover
+                rules={dispatchedSortRules}
+                onChange={setDispatchedSortRules}
+                fields={DISPATCHED_SORT_FIELDS}
+                defaultRules={DEFAULT_DISPATCHED_SORT}
+              />
+
+              <div
+                className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                role="group"
+                aria-label="Mode tampilan Dispatched"
+              >
+                <button
+                  type="button"
+                  onClick={() => setViewMode('table')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer ${
+                    viewMode === 'table'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  <Table2 className="w-3.5 h-3.5" />
+                  <span>Tabel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('card')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer ${
+                    viewMode === 'card'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Kartu</span>
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={handleSelectAllDispatched}
@@ -2326,6 +2484,290 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
                 Gunakan tab <strong>1. Input Barang</strong> untuk menambahkan barang yang siap dikirim ke store.
               </p>
             </div>
+          ) : viewMode === 'table' ? (
+            <>
+              {/* DESKTOP TABLE DISPATCHED (11 KOLOM TERPISAH RAPI) */}
+              <div className="hidden md:block bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs overflow-hidden">
+                <div className="w-full overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead className="bg-slate-50 dark:bg-slate-800/70 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                      <tr>
+                        <th className="px-3 py-2.5 text-center w-10">
+                          <button
+                            type="button"
+                            onClick={handleSelectAllDispatched}
+                            className="text-slate-400 hover:text-indigo-600 cursor-pointer"
+                            aria-label="Pilih semua dispatched"
+                          >
+                            {selectedDispatchedIds.length === filteredDispatched.length && filteredDispatched.length > 0 ? (
+                              <CheckSquare className="w-4 h-4 text-indigo-600" />
+                            ) : (
+                              <Square className="w-4 h-4" />
+                            )}
+                          </button>
+                        </th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Tanggal</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Store Tujuan</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">No. SJ</th>
+                        <th className="px-3 py-2.5 min-w-[200px]">Deskripsi / Barang</th>
+                        <th className="px-3 py-2.5 text-right whitespace-nowrap">Qty</th>
+                        <th className="px-3 py-2.5 text-center whitespace-nowrap">Koli</th>
+                        <th className="px-3 py-2.5 text-center whitespace-nowrap">Label</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">PIC</th>
+                        <th className="px-3 py-2.5 text-center whitespace-nowrap">Foto</th>
+                        <th className="px-3 py-2.5 text-right whitespace-nowrap">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {filteredDispatched.map((rep) => {
+                        const isChecked = selectedDispatchedIds.includes(rep.id);
+                        const validSjs = Array.from(
+                          new Set(
+                            (rep.items || [])
+                              .map((it) => it.no_surat_jalan)
+                              .filter((s): s is string => isValidNoSj(s))
+                          )
+                        );
+                        const qtySummary = (rep.items || [])
+                          .map((it) => `${it.qty} ${it.satuan}`)
+                          .slice(0, 2)
+                          .join(', ');
+                        const descSummary = (rep.items || [])
+                          .map((it) => it.deskripsi)
+                          .filter(Boolean)
+                          .join('; ');
+                        const allItemPhotos = Array.from(
+                          new Set([
+                            ...((rep.items || []).map((it) => it.foto_barang).filter(Boolean) as string[]),
+                            ...(rep.foto_urls || []).filter(Boolean),
+                          ])
+                        );
+                        const hasEstimatedKoli = (rep.items || []).some((it) => it.is_estimated_koli);
+                        return (
+                          <tr
+                            key={rep.id}
+                            className={`transition-colors ${
+                              isChecked
+                                ? 'bg-indigo-50/50 dark:bg-indigo-950/30'
+                                : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
+                            }`}
+                          >
+                            <td className="px-3 py-2.5 text-center align-top">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleSelectDispatched(rep.id)}
+                                className="text-slate-400 hover:text-indigo-600 cursor-pointer"
+                              >
+                                {isChecked ? (
+                                  <CheckSquare className="w-4 h-4 text-indigo-600" />
+                                ) : (
+                                  <Square className="w-4 h-4" />
+                                )}
+                              </button>
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap align-top">
+                              <div>{rep.tanggal_laporan || '-'}</div>
+                              <div className="text-[10px] text-slate-400">{rep.id}</div>
+                            </td>
+                            <td className="px-3 py-2.5 font-extrabold text-slate-900 dark:text-white uppercase max-w-[160px] truncate align-top" title={rep.store_tujuan}>
+                              {rep.store_tujuan}
+                            </td>
+                            <td className="px-3 py-2.5 align-top whitespace-nowrap">
+                              {validSjs.length > 0 ? (
+                                <div className="flex flex-col gap-0.5">
+                                  {validSjs.slice(0, 2).map((sj) => (
+                                    <span key={sj} className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                                      {sj}
+                                    </span>
+                                  ))}
+                                  {validSjs.length > 2 && (
+                                    <span className="text-[10px] text-slate-400">+{validSjs.length - 2} SJ</span>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-slate-400">-</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-slate-800 dark:text-slate-100 max-w-[260px] align-top">
+                              <div className="font-semibold line-clamp-2" title={descSummary}>
+                                {descSummary || '-'}
+                              </div>
+                              <div className="text-[10px] text-slate-400 mt-0.5">{rep.items.length} item</div>
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap align-top">
+                              {qtySummary || '-'}
+                            </td>
+                            <td className="px-3 py-2.5 text-center whitespace-nowrap align-top">
+                              {hasEstimatedKoli && rep.items.length === 1 ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={confirmingKoliReportId === rep.id || rep.total_koli <= 1}
+                                    onClick={() => handleQuickUpdateDispatchedKoli(rep, Math.max(1, rep.total_koli - 1))}
+                                    className="w-5 h-5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex items-center justify-center cursor-pointer disabled:opacity-40"
+                                  >
+                                    <Minus className="w-2.5 h-2.5" />
+                                  </button>
+                                  <span className="font-mono font-bold text-amber-700 dark:text-amber-300 px-1">
+                                    ~{rep.total_koli}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={confirmingKoliReportId === rep.id}
+                                    onClick={() => handleQuickUpdateDispatchedKoli(rep, rep.total_koli + 1)}
+                                    className="w-5 h-5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 flex items-center justify-center cursor-pointer disabled:opacity-40"
+                                  >
+                                    <Plus className="w-2.5 h-2.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="font-mono font-bold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                                  {rep.total_koli} Koli
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-center whitespace-nowrap align-top">
+                              {rep.is_label_printed ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700">
+                                  <CheckCircle2 className="w-2.5 h-2.5" />
+                                  Siap
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-700">
+                                  Belum
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 max-w-[110px] truncate align-top">
+                              {rep.pic_nama || '-'}
+                            </td>
+                            <td className="px-3 py-2.5 text-center align-top">
+                              {allItemPhotos.length > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPreviewPhotoUrl(allItemPhotos[0]);
+                                    setPreviewPhotoTitle(`Foto Dispatched: ${rep.store_tujuan}`);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 cursor-pointer"
+                                >
+                                  <img
+                                    src={allItemPhotos[0]}
+                                    alt="Foto"
+                                    className="w-5 h-5 rounded object-cover"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                  <span className="text-[10px] font-bold">{allItemPhotos.length}</span>
+                                </button>
+                              ) : (
+                                <span className="text-slate-400">-</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap align-top">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handlePrintLabelsForReport(rep)}
+                                  className="p-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-400 hover:bg-slate-50 cursor-pointer"
+                                  title={rep.is_label_printed ? 'Cetak Ulang Label' : 'Cetak Label'}
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditDispatched(rep)}
+                                  className="p-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 cursor-pointer"
+                                  title="Edit"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteReport(rep)}
+                                  className="p-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-400 hover:bg-rose-50 cursor-pointer"
+                                  title="Batalkan"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSendSelectedFromDispatched(rep)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <span>Kirim</span>
+                                  <ArrowRight className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* MOBILE COMPACT TABLE LIST DISPATCHED (< md, zero horizontal scroll) */}
+              <div className="md:hidden bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden shadow-2xs">
+                {filteredDispatched.map((rep) => {
+                  const isChecked = selectedDispatchedIds.includes(rep.id);
+                  return (
+                    <div key={rep.id} className="p-3 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSelectDispatched(rep.id)}
+                          className="flex items-center gap-2 text-left min-w-0 cursor-pointer"
+                        >
+                          {isChecked ? (
+                            <CheckSquare className="w-4 h-4 text-indigo-600 shrink-0" />
+                          ) : (
+                            <Square className="w-4 h-4 text-slate-400 shrink-0" />
+                          )}
+                          <span className="font-extrabold text-xs text-slate-900 dark:text-white uppercase truncate">
+                            {rep.store_tujuan}
+                          </span>
+                        </button>
+                        <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 shrink-0">
+                          {rep.total_koli} Koli
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                        {(rep.items || []).map((it) => `${it.deskripsi} (${it.qty} ${it.satuan})`).join(', ')}
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="font-mono text-[10px] text-slate-400 truncate">
+                          {rep.tanggal_laporan} · {rep.pic_nama}
+                        </span>
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handlePrintLabelsForReport(rep)}
+                            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-400"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditDispatched(rep)}
+                            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSendSelectedFromDispatched(rep)}
+                            className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold"
+                          >
+                            Kirim
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3.5">
               {filteredDispatched.map((rep) => {
@@ -2767,22 +3209,54 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
                 </div>
 
                 {dispatchedForSelectedStore.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleToggleAllKirimForStore}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {selectedReportIdsForKirim.length === dispatchedForSelectedStore.length ? (
-                      <CheckSquare className="w-3.5 h-3.5 text-indigo-600" />
-                    ) : (
-                      <Square className="w-3.5 h-3.5 text-slate-400" />
-                    )}
-                    <span>
-                      {selectedReportIdsForKirim.length === dispatchedForSelectedStore.length
-                        ? 'Batal Pilih Semua'
-                        : `Pilih Semua (${dispatchedForSelectedStore.length})`}
-                    </span>
-                  </button>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <div
+                      className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                      role="group"
+                      aria-label="Mode tampilan Proses Kirim"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('table')}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                          viewMode === 'table'
+                            ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        <Table2 className="w-3 h-3" />
+                        <span>Tabel</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('card')}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                          viewMode === 'card'
+                            ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        <LayoutGrid className="w-3 h-3" />
+                        <span>Kartu</span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleToggleAllKirimForStore}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {selectedReportIdsForKirim.length === dispatchedForSelectedStore.length ? (
+                        <CheckSquare className="w-3.5 h-3.5 text-indigo-600" />
+                      ) : (
+                        <Square className="w-3.5 h-3.5 text-slate-400" />
+                      )}
+                      <span>
+                        {selectedReportIdsForKirim.length === dispatchedForSelectedStore.length
+                          ? 'Batal Pilih Semua'
+                          : `Pilih Semua (${dispatchedForSelectedStore.length})`}
+                      </span>
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -2803,6 +3277,164 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
                   >
                     + Tambah Barang ke Antrean
                   </button>
+                </div>
+              ) : viewMode === 'table' ? (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead className="bg-slate-50 dark:bg-slate-800/70 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                        <tr>
+                          <th className="px-2.5 py-2 text-center w-9">
+                            <button
+                              type="button"
+                              onClick={handleToggleAllKirimForStore}
+                              className="text-slate-400 hover:text-indigo-600 cursor-pointer"
+                            >
+                              {selectedReportIdsForKirim.length === dispatchedForSelectedStore.length ? (
+                                <CheckSquare className="w-4 h-4 text-indigo-600" />
+                              ) : (
+                                <Square className="w-4 h-4" />
+                              )}
+                            </button>
+                          </th>
+                          <th className="px-2.5 py-2 whitespace-nowrap">Tanggal</th>
+                          <th className="px-2.5 py-2 whitespace-nowrap">No. SJ</th>
+                          <th className="px-2.5 py-2 min-w-[180px]">Deskripsi / Barang</th>
+                          <th className="px-2.5 py-2 text-right whitespace-nowrap">Qty</th>
+                          <th className="px-2.5 py-2 text-center whitespace-nowrap">Koli</th>
+                          <th className="px-2.5 py-2 text-center whitespace-nowrap">Label</th>
+                          <th className="px-2.5 py-2 whitespace-nowrap">PIC</th>
+                          <th className="px-2.5 py-2 text-center whitespace-nowrap">Foto</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {dispatchedForSelectedStore.map((r) => {
+                          const isSelected = selectedReportIdsForKirim.includes(r.id);
+                          const validSjs = Array.from(
+                            new Set(
+                              (r.items || [])
+                                .map((it) => it.no_surat_jalan)
+                                .filter((s): s is string => isValidNoSj(s))
+                            )
+                          );
+                          const allPhotos = Array.from(
+                            new Set([
+                              ...((r.items || []).map((it) => it.foto_barang).filter(Boolean) as string[]),
+                              ...(r.foto_urls || []).filter(Boolean),
+                            ])
+                          );
+                          return (
+                            <tr
+                              key={r.id}
+                              onClick={() => handleToggleSelectKirimItem(r.id)}
+                              className={`cursor-pointer transition-colors ${
+                                isSelected
+                                  ? 'bg-indigo-50/50 dark:bg-indigo-950/30'
+                                  : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
+                              }`}
+                            >
+                              <td className="px-2.5 py-2.5 text-center align-top">
+                                {isSelected ? (
+                                  <CheckSquare className="w-4 h-4 text-indigo-600 mx-auto" />
+                                ) : (
+                                  <Square className="w-4 h-4 text-slate-400 mx-auto" />
+                                )}
+                              </td>
+                              <td className="px-2.5 py-2.5 font-mono text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap align-top">
+                                <div>{r.tanggal_laporan}</div>
+                                <div className="text-[10px] text-slate-400">{r.id}</div>
+                              </td>
+                              <td className="px-2.5 py-2.5 font-mono font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap align-top">
+                                {validSjs.length > 0 ? validSjs.join(', ') : '-'}
+                              </td>
+                              <td className="px-2.5 py-2.5 text-slate-800 dark:text-slate-100 align-top">
+                                {(r.items || []).map((it, idx) => (
+                                  <div key={it.id || idx} className="font-semibold leading-snug">
+                                    {it.deskripsi}
+                                  </div>
+                                ))}
+                              </td>
+                              <td className="px-2.5 py-2.5 text-right font-mono font-bold whitespace-nowrap align-top">
+                                {(r.items || []).map((it) => `${it.qty} ${it.satuan}`).join(', ')}
+                              </td>
+                              <td className="px-2.5 py-2.5 text-center whitespace-nowrap align-top">
+                                <span className="font-mono font-bold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                                  {r.total_koli} Koli
+                                </span>
+                              </td>
+                              <td className="px-2.5 py-2.5 text-center whitespace-nowrap align-top">
+                                {r.is_label_printed ? (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700">
+                                    Siap
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200 dark:border-amber-700">
+                                    Belum
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-2.5 py-2.5 text-slate-600 dark:text-slate-300 max-w-[100px] truncate align-top">
+                                {r.pic_nama}
+                              </td>
+                              <td
+                                className="px-2.5 py-2.5 text-center align-top"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {allPhotos.length > 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPreviewPhotoUrl(allPhotos[0]);
+                                      setPreviewPhotoTitle(`Foto Barang ${r.store_tujuan}`);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer"
+                                  >
+                                    <Camera className="w-3 h-3 text-indigo-500" />
+                                    <span className="text-[10px] font-bold">{allPhotos.length}</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-slate-400">-</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                    {dispatchedForSelectedStore.map((r) => {
+                      const isSelected = selectedReportIdsForKirim.includes(r.id);
+                      return (
+                        <div
+                          key={r.id}
+                          onClick={() => handleToggleSelectKirimItem(r.id)}
+                          className={`p-3 flex items-start gap-2.5 cursor-pointer ${
+                            isSelected ? 'bg-indigo-50/40 dark:bg-indigo-950/30' : ''
+                          }`}
+                        >
+                          {isSelected ? (
+                            <CheckSquare className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                          ) : (
+                            <Square className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                          )}
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[11px] font-bold text-slate-800 dark:text-white truncate">
+                                {r.id}
+                              </span>
+                              <span className="font-mono text-[11px] font-bold text-indigo-600 shrink-0">
+                                {r.total_koli} Koli
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                              {(r.items || []).map((it) => it.deskripsi).join(', ')}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
@@ -3224,8 +3856,48 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
               </div>
             </div>
 
-            <div className="text-xs font-bold text-slate-600 dark:text-slate-300 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 shrink-0">
-              {filteredHistoriBatches.length} SJ · {totalKoliHistori} Koli
+            <div className="flex items-center gap-2 flex-wrap">
+              <MultiSortPopover
+                rules={historiSortRules}
+                onChange={setHistoriSortRules}
+                fields={HISTORI_SORT_FIELDS}
+                defaultRules={DEFAULT_HISTORI_SORT}
+              />
+
+              <div
+                className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                role="group"
+                aria-label="Mode tampilan Histori Kirim"
+              >
+                <button
+                  type="button"
+                  onClick={() => setViewMode('table')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer ${
+                    viewMode === 'table'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  <Table2 className="w-3.5 h-3.5" />
+                  <span>Tabel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('card')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer ${
+                    viewMode === 'card'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Kartu</span>
+                </button>
+              </div>
+
+              <div className="text-xs font-bold text-slate-600 dark:text-slate-300 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 shrink-0">
+                {filteredHistoriBatches.length} SJ · {totalKoliHistori} Koli
+              </div>
             </div>
           </div>
 
@@ -3239,93 +3911,59 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
                 Pengiriman yang diproses di tab <strong>3. Proses Kirim</strong> otomatis tercatat di sini per Nomor SJ.
               </p>
             </div>
-          ) : (
+          ) : viewMode === 'table' ? (
             <>
-              {/* DESKTOP TABLE (lg:table-fixed proportional columns) */}
+              {/* DESKTOP TABLE HISTORI KIRIM (KOLOM TERPISAH RAPI) */}
               <div className="hidden md:block bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs overflow-hidden">
                 <div className="w-full overflow-x-auto">
-                  <table className="w-full lg:table-fixed text-left text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 font-bold border-b border-slate-200 dark:border-slate-800">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead className="bg-slate-50 dark:bg-slate-800/70 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                       <tr>
-                        <th className="px-3.5 py-2.5 lg:w-[17%]">No. SJ &amp; Tanggal</th>
-                        <th className="px-3.5 py-2.5 lg:w-[18%]">Store Tujuan</th>
-                        <th className="px-3.5 py-2.5 lg:w-[19%]">Muatan &amp; Ringkasan</th>
-                        <th className="px-3.5 py-2.5 lg:w-[15%]">Driver &amp; Catatan</th>
-                        <th className="px-3.5 py-2.5 lg:w-[10%]">Dokumentasi</th>
-                        <th className="px-3.5 py-2.5 lg:w-[9%]">Status</th>
-                        <th className="px-3.5 py-2.5 lg:w-[12%] text-right">Aksi</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Tanggal Kirim</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">No. SJ Kirim</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Store Tujuan</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Driver / Kurir</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Armada / Nopol</th>
+                        <th className="px-3 py-2.5 text-right whitespace-nowrap">Item</th>
+                        <th className="px-3 py-2.5 text-right whitespace-nowrap">Koli</th>
+                        <th className="px-3 py-2.5 text-center whitespace-nowrap">Foto</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                        <th className="px-3 py-2.5 text-right whitespace-nowrap">Aksi</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {filteredHistoriBatches.map((batch) => {
                         const isCancelled = batch.status === 'cancelled';
-                        const itemSummary = batch.reports
-                          .flatMap((r) => r.items)
-                          .map((it) => it.deskripsi)
-                          .filter(Boolean)
-                          .join(', ');
-
                         return (
                           <tr
                             key={batch.tripId}
                             onClick={() => setSelectedBatchDetail(batch)}
                             className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors cursor-pointer group"
                           >
-                            {/* 1. No. SJ & Tanggal */}
-                            <td className="px-3.5 py-3 align-top">
-                              <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400 group-hover:underline truncate" title={batch.tripId}>
-                                {batch.tripId}
-                              </div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                                {[batch.tanggalKirim, batch.waktuKirim].filter(Boolean).join(' · ')}
-                              </div>
+                            <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap align-middle">
+                              {[batch.tanggalKirim, batch.waktuKirim].filter(Boolean).join(' ') || '-'}
                             </td>
-
-                            {/* 2. Store Tujuan */}
-                            <td className="px-3.5 py-3 align-top">
-                              <div
-                                className="font-extrabold text-slate-900 dark:text-white uppercase truncate"
-                                title={batch.storeTujuan}
-                              >
-                                {batch.storeTujuan}
-                              </div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                {batch.reports.length} lap · {batch.totalItemCount} barang
-                              </div>
+                            <td className="px-3 py-2.5 font-mono font-bold text-indigo-600 dark:text-indigo-400 group-hover:underline whitespace-nowrap align-middle">
+                              {batch.tripId}
                             </td>
-
-                            {/* 3. Muatan & Ringkasan */}
-                            <td className="px-3.5 py-3 align-top">
-                              <span className="inline-flex items-center gap-1 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-bold text-[11px] px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-800">
-                                {batch.totalKoli} Koli
+                            <td className="px-3 py-2.5 font-extrabold text-slate-900 dark:text-white uppercase max-w-[180px] truncate align-middle" title={batch.storeTujuan}>
+                              {batch.storeTujuan}
+                            </td>
+                            <td className="px-3 py-2.5 font-semibold text-slate-800 dark:text-slate-200 max-w-[140px] truncate align-middle" title={batch.dikirimOleh}>
+                              {batch.dikirimOleh || '-'}
+                            </td>
+                            <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 whitespace-nowrap align-middle">
+                              {[batch.armada, batch.noPolisi].filter(Boolean).join(' · ') || '-'}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono text-slate-700 dark:text-slate-200 tabular-nums whitespace-nowrap align-middle">
+                              {batch.totalItemCount}
+                            </td>
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap align-middle">
+                              <span className="font-mono font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded border border-indigo-200 dark:border-indigo-800">
+                                {batch.totalKoli}
                               </span>
-                              {itemSummary && (
-                                <div
-                                  className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 truncate"
-                                  title={itemSummary}
-                                >
-                                  {itemSummary}
-                                </div>
-                              )}
                             </td>
-
-                            {/* 4. Driver & Catatan */}
-                            <td className="px-3.5 py-3 align-top">
-                              <div className="font-semibold text-slate-800 dark:text-slate-200 truncate" title={batch.dikirimOleh}>
-                                {batch.dikirimOleh}
-                              </div>
-                              {batch.catatanKirim && (
-                                <div
-                                  className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5"
-                                  title={batch.catatanKirim}
-                                >
-                                  {batch.catatanKirim}
-                                </div>
-                              )}
-                            </td>
-
-                            {/* 5. Dokumentasi */}
-                            <td className="px-3.5 py-3 align-top" onClick={(e) => e.stopPropagation()}>
+                            <td className="px-3 py-2.5 text-center align-middle" onClick={(e) => e.stopPropagation()}>
                               {batch.allPhotos.length > 0 ? (
                                 <button
                                   type="button"
@@ -3333,39 +3971,32 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
                                     setPreviewPhotoUrl(batch.allPhotos[0]);
                                     setPreviewPhotoTitle(`Dokumentasi ${batch.tripId} — ${batch.storeTujuan}`);
                                   }}
-                                  className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 cursor-pointer"
-                                  title={`${batch.tripPhotos.length} foto kirim · ${batch.itemPhotos.length} foto barang`}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 cursor-pointer"
                                 >
                                   <img
                                     src={batch.allPhotos[0]}
                                     alt="Foto"
-                                    className="w-5 h-5 rounded object-cover shrink-0"
+                                    className="w-5 h-5 rounded object-cover"
                                     referrerPolicy="no-referrer"
                                   />
-                                  <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
-                                    {batch.allPhotos.length} Foto
-                                  </span>
+                                  <span className="text-[10px] font-bold">{batch.allPhotos.length}</span>
                                 </button>
                               ) : (
-                                <span className="text-slate-400 text-[11px]">-</span>
+                                <span className="text-slate-400">-</span>
                               )}
                             </td>
-
-                            {/* 6. Status */}
-                            <td className="px-3.5 py-3 align-top">
+                            <td className="px-3 py-2.5 whitespace-nowrap align-middle">
                               {isCancelled ? (
-                                <span className="inline-flex items-center gap-1 bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800 font-bold text-[10px] px-2 py-0.5 rounded-full">
+                                <span className="inline-flex items-center bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800 font-bold text-[10px] px-2 py-0.5 rounded-full">
                                   Dibatalkan
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700 font-bold text-[10px] px-2 py-0.5 rounded-full">
+                                <span className="inline-flex items-center bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700 font-bold text-[10px] px-2 py-0.5 rounded-full">
                                   Terkirim
                                 </span>
                               )}
                             </td>
-
-                            {/* 7. Aksi (Neutral Outline/Ghost) */}
-                            <td className="px-3.5 py-3 align-top text-right" onClick={(e) => e.stopPropagation()}>
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap align-middle" onClick={(e) => e.stopPropagation()}>
                               <div className="inline-flex items-center justify-end gap-1">
                                 <button
                                   type="button"
@@ -3375,7 +4006,6 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
                                 >
                                   <Eye className="w-3.5 h-3.5" />
                                 </button>
-
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -3393,7 +4023,6 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
                                 >
                                   <Printer className="w-3.5 h-3.5" />
                                 </button>
-
                                 {!isCancelled && (
                                   <>
                                     <button
@@ -3424,8 +4053,48 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
                 </div>
               </div>
 
-              {/* MOBILE CARD LIST (HP / SELULER < md, zero horizontal scroll) */}
-              <div className="md:hidden space-y-2.5">
+              {/* MOBILE COMPACT LIST HISTORI (< md) */}
+              <div className="md:hidden bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden shadow-2xs">
+                {filteredHistoriBatches.map((batch) => {
+                  const isCancelled = batch.status === 'cancelled';
+                  return (
+                    <div
+                      key={batch.tripId}
+                      onClick={() => setSelectedBatchDetail(batch)}
+                      className="p-3 space-y-1 cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400 truncate">
+                          {batch.tripId}
+                        </span>
+                        <span className="font-mono text-[11px] font-bold text-slate-800 dark:text-slate-100 shrink-0">
+                          {batch.totalKoli} Koli
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-extrabold text-slate-900 dark:text-white uppercase truncate">
+                          {batch.storeTujuan}
+                        </span>
+                        {isCancelled ? (
+                          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 shrink-0">
+                            Dibatalkan
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 shrink-0">
+                            Terkirim
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500">
+                        {[batch.tanggalKirim, batch.dikirimOleh].filter(Boolean).join(' · ')}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
                 {filteredHistoriBatches.map((batch) => {
                   const isCancelled = batch.status === 'cancelled';
                   const itemSummary = batch.reports
@@ -3547,8 +4216,7 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
                     </div>
                   );
                 })}
-              </div>
-            </>
+            </div>
           )}
         </div>
       )}

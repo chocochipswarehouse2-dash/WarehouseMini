@@ -35,7 +35,16 @@ import {
   ZoomIn,
   Table2,
   LayoutGrid,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
+import {
+  MultiSelectFilterPopover,
+  MultiSortPopover,
+  multiSortItems,
+  SortRule,
+} from '../common/MultiSelectFilterPopover';
 import {
   UserSession,
   PenerimaanMutasiStoreItem,
@@ -187,7 +196,13 @@ export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowT
   const [isLoadingRiwayat, setIsLoadingRiwayat] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [filterDate, setFilterDate] = useState<string>('');
-  const [filterKategori, setFilterKategori] = useState<string>('');
+  const [filterStores, setFilterStores] = useState<string[]>([]);
+  const [filterPics, setFilterPics] = useState<string[]>([]);
+  const [filterKategoris, setFilterKategoris] = useState<string[]>([]);
+  const [filterTujuans, setFilterTujuans] = useState<string[]>([]);
+  type MutasiSortField = 'tanggal' | 'asal_store' | 'pic' | 'no_sj' | 'kategori' | 'up_tujuan' | 'qty';
+  const DEFAULT_MUTASI_SORT: SortRule<MutasiSortField>[] = [{ field: 'tanggal', dir: 'desc' }];
+  const [sortRules, setSortRules] = useState<SortRule<MutasiSortField>[]>(DEFAULT_MUTASI_SORT);
   const [selectedItemDetail, setSelectedItemDetail] = useState<PenerimaanMutasiStoreItem | null>(null);
   const [riwayatViewMode, setRiwayatViewMode] = useState<'table' | 'card'>(() => {
     if (typeof window !== 'undefined') {
@@ -737,24 +752,100 @@ export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowT
     }
   };
 
-  // Filtered Riwayat
+  const riwayatFilterOptions = useMemo(() => {
+    const storeCounts = new Map<string, number>();
+    const picCounts = new Map<string, number>();
+    const katCounts = new Map<string, number>();
+    const tujuanCounts = new Map<string, number>();
+
+    for (const item of riwayatList) {
+      const st = String(item.asal_store_nama || '').trim();
+      if (st) storeCounts.set(st, (storeCounts.get(st) || 0) + 1);
+      const pic = String(item.pic_nama || '').trim();
+      if (pic) picCounts.set(pic, (picCounts.get(pic) || 0) + 1);
+      const kat = String(item.kategori_produk || '').trim();
+      if (kat) katCounts.set(kat, (katCounts.get(kat) || 0) + 1);
+      const tuj = String(item.up_tujuan || '').trim();
+      if (tuj) tujuanCounts.set(tuj, (tujuanCounts.get(tuj) || 0) + 1);
+    }
+
+    const toOpts = (m: Map<string, number>) =>
+      Array.from(m.entries())
+        .sort((a, b) => a[0].localeCompare(b[0], 'id'))
+        .map(([value, count]) => ({ value, label: value, count }));
+
+    return {
+      stores: toOpts(storeCounts),
+      pics: toOpts(picCounts),
+      kategoris: toOpts(katCounts),
+      tujuans: toOpts(tujuanCounts),
+    };
+  }, [riwayatList]);
+
+  const handleToggleColumnSort = (field: MutasiSortField, shiftKey: boolean) => {
+    setSortRules((prev) => {
+      const existingIdx = prev.findIndex((r) => r.field === field);
+      if (shiftKey) {
+        if (existingIdx !== -1) {
+          return prev.map((r, i) =>
+            i === existingIdx ? { ...r, dir: r.dir === 'asc' ? 'desc' : 'asc' } : r
+          );
+        }
+        return [...prev, { field, dir: field === 'tanggal' || field === 'qty' ? 'desc' : 'asc' }];
+      }
+      if (existingIdx === 0) {
+        return [{ field, dir: prev[0].dir === 'asc' ? 'desc' : 'asc' }];
+      }
+      return [{ field, dir: field === 'tanggal' || field === 'qty' ? 'desc' : 'asc' }];
+    });
+  };
+
+  // Filtered & Multi-Sorted Riwayat
   const filteredRiwayat = useMemo(() => {
-    return riwayatList.filter((item) => {
+    const q = searchQuery.trim().toLowerCase();
+    const storeSet = new Set(filterStores);
+    const picSet = new Set(filterPics);
+    const katSet = new Set(filterKategoris);
+    const tujuanSet = new Set(filterTujuans);
+
+    const filtered = riwayatList.filter((item) => {
       const matchQuery =
-        !searchQuery ||
-        item.asal_store_nama.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (item.no_surat_jalan && item.no_surat_jalan.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (item.kategori_produk && item.kategori_produk.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (item.up_tujuan && item.up_tujuan.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        item.deskripsi.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        item.pic_nama.toLowerCase().includes(searchQuery.toLowerCase());
+        !q ||
+        item.asal_store_nama.toLowerCase().includes(q) ||
+        (item.no_surat_jalan && item.no_surat_jalan.toLowerCase().includes(q)) ||
+        (item.kategori_produk && item.kategori_produk.toLowerCase().includes(q)) ||
+        (item.up_tujuan && item.up_tujuan.toLowerCase().includes(q)) ||
+        item.deskripsi.toLowerCase().includes(q) ||
+        item.pic_nama.toLowerCase().includes(q);
 
       const matchDate = !filterDate || item.tanggal_diterima === filterDate;
-      const matchKategori = !filterKategori || item.kategori_produk === filterKategori;
+      const matchStore = storeSet.size === 0 || storeSet.has(String(item.asal_store_nama || '').trim());
+      const matchPic = picSet.size === 0 || picSet.has(String(item.pic_nama || '').trim());
+      const matchKategori = katSet.size === 0 || katSet.has(String(item.kategori_produk || '').trim());
+      const matchTujuan = tujuanSet.size === 0 || tujuanSet.has(String(item.up_tujuan || '').trim());
 
-      return matchQuery && matchDate && matchKategori;
+      return matchQuery && matchDate && matchStore && matchPic && matchKategori && matchTujuan;
     });
-  }, [riwayatList, searchQuery, filterDate, filterKategori]);
+
+    return multiSortItems(filtered, sortRules, {
+      tanggal: (it) => `${it.tanggal_diterima || ''} ${it.created_at || ''}`,
+      asal_store: (it) => it.asal_store_nama || '',
+      pic: (it) => it.pic_nama || '',
+      no_sj: (it) => it.no_surat_jalan || '',
+      kategori: (it) => it.kategori_produk || '',
+      up_tujuan: (it) => it.up_tujuan || '',
+      qty: (it) => Number(it.qty) || 0,
+    });
+  }, [
+    riwayatList,
+    searchQuery,
+    filterDate,
+    filterStores,
+    filterPics,
+    filterKategoris,
+    filterTujuans,
+    sortRules,
+  ]);
 
   // Hitung total Qty pada antrean draft
   const totalDraftQty = useMemo(() => {
@@ -1501,41 +1592,79 @@ export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowT
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              {/* Filter Kategori (Searchable) */}
-              <div className="min-w-[180px]">
-                <SearchableSelect
-                  options={[
-                    { value: '', label: 'Semua Kategori' },
-                    ...kategoriList.map((c) => ({ value: c, label: c })),
-                  ]}
-                  value={filterKategori}
-                  onChange={(val) => setFilterKategori(val)}
-                  placeholder="Filter Kategori"
-                  searchPlaceholder="Cari kategori..."
-                  allowCustom={false}
-                  size="sm"
-                />
-              </div>
+              <MultiSelectFilterPopover
+                label="Asal Store"
+                options={riwayatFilterOptions.stores}
+                selected={filterStores}
+                onChange={setFilterStores}
+                searchPlaceholder="Cari store..."
+              />
+              <MultiSelectFilterPopover
+                label="PIC"
+                options={riwayatFilterOptions.pics}
+                selected={filterPics}
+                onChange={setFilterPics}
+                searchPlaceholder="Cari PIC..."
+              />
+              <MultiSelectFilterPopover
+                label="Kategori"
+                options={riwayatFilterOptions.kategoris}
+                selected={filterKategoris}
+                onChange={setFilterKategoris}
+                searchPlaceholder="Cari kategori..."
+              />
+              <MultiSelectFilterPopover
+                label="UP Tujuan"
+                options={riwayatFilterOptions.tujuans}
+                selected={filterTujuans}
+                onChange={setFilterTujuans}
+                searchPlaceholder="Cari tujuan..."
+              />
 
               {/* Filter Date */}
               <input
                 type="date"
                 value={filterDate}
                 onChange={(e) => setFilterDate(e.target.value)}
-                className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 outline-none h-[34px]"
+                className="px-2.5 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-300 outline-none h-8"
               />
-              {(filterDate || filterKategori || searchQuery) && (
+
+              <MultiSortPopover
+                rules={sortRules}
+                onChange={setSortRules}
+                defaultRules={DEFAULT_MUTASI_SORT}
+                fields={[
+                  { field: 'tanggal', label: 'Tanggal', ascLabel: 'Terlama', descLabel: 'Terbaru' },
+                  { field: 'asal_store', label: 'Asal Store' },
+                  { field: 'pic', label: 'PIC' },
+                  { field: 'no_sj', label: 'No. Surat Jalan' },
+                  { field: 'kategori', label: 'Kategori' },
+                  { field: 'up_tujuan', label: 'UP Tujuan' },
+                  { field: 'qty', label: 'Qty', ascLabel: 'Terkecil', descLabel: 'Terbanyak' },
+                ]}
+              />
+
+              {(filterDate ||
+                filterStores.length > 0 ||
+                filterPics.length > 0 ||
+                filterKategoris.length > 0 ||
+                filterTujuans.length > 0 ||
+                searchQuery) && (
                 <button
                   type="button"
                   onClick={() => {
                     setFilterDate('');
-                    setFilterKategori('');
+                    setFilterStores([]);
+                    setFilterPics([]);
+                    setFilterKategoris([]);
+                    setFilterTujuans([]);
                     setSearchQuery('');
                   }}
-                  className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100"
-                  title="Reset Filter"
+                  className="h-8 px-2 text-xs font-semibold text-rose-600 hover:text-rose-700 dark:text-rose-400 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center gap-1"
+                  title="Reset Semua Filter"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5" />
+                  <span>Reset</span>
                 </button>
               )}
 
@@ -1584,28 +1713,89 @@ export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowT
                 Belum ada data riwayat mutasi
               </h3>
               <p className="text-xs text-slate-500 mt-1">
-                {searchQuery || filterDate || filterKategori
+                {searchQuery ||
+                filterDate ||
+                filterStores.length > 0 ||
+                filterPics.length > 0 ||
+                filterKategoris.length > 0 ||
+                filterTujuans.length > 0
                   ? 'Tidak ada data yang sesuai dengan filter pencarian.'
                   : 'Gunakan tab "Form Manual" atau "Scan Foto Dokumen" untuk menginput penerimaan baru.'}
               </p>
             </div>
           ) : riwayatViewMode === 'table' ? (
             <>
-              {/* Desktop Executive Table */}
+              {/* Desktop Executive Table (11 Kolom Terpisah: Asal Store | PIC | Kategori | UP Tujuan) */}
               <div className="hidden md:block bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
                 <div className="w-full overflow-x-auto">
-                  <table className="w-full min-w-[940px] text-left border-collapse">
+                  <table className="w-full min-w-[1120px] text-left border-collapse">
                     <thead>
                       <tr className="bg-slate-50/90 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                         <th className="py-3 px-3 w-11 text-center border-r border-slate-200/70 dark:border-slate-800">No</th>
-                        <th className="py-3 px-3 w-28 border-r border-slate-200/70 dark:border-slate-800">Tanggal</th>
-                        <th className="py-3 px-3 w-44 border-r border-slate-200/70 dark:border-slate-800">Asal Store & PIC</th>
-                        <th className="py-3 px-3 w-36 border-r border-slate-200/70 dark:border-slate-800">No. Surat Jalan</th>
-                        <th className="py-3 px-3 w-48 border-r border-slate-200/70 dark:border-slate-800">Kategori & UP Tujuan</th>
+                        {(
+                          [
+                            { field: 'tanggal' as const, label: 'Tanggal', cls: 'w-28 border-r' },
+                            { field: 'asal_store' as const, label: 'Asal Store', cls: 'w-44 border-r' },
+                            { field: 'pic' as const, label: 'PIC', cls: 'w-32 border-r' },
+                            { field: 'no_sj' as const, label: 'No. Surat Jalan', cls: 'w-36 border-r' },
+                            { field: 'kategori' as const, label: 'Kategori', cls: 'w-36 border-r' },
+                            { field: 'up_tujuan' as const, label: 'UP Tujuan', cls: 'w-40 border-r' },
+                          ] as const
+                        ).map((col) => {
+                          const ruleIdx = sortRules.findIndex((r) => r.field === col.field);
+                          const activeRule = ruleIdx !== -1 ? sortRules[ruleIdx] : null;
+                          return (
+                            <th
+                              key={col.field}
+                              className={`py-3 px-3 ${col.cls} border-slate-200/70 dark:border-slate-800`}
+                            >
+                              <button
+                                type="button"
+                                onClick={(e) => handleToggleColumnSort(col.field, e.shiftKey)}
+                                className="inline-flex items-center gap-1 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer select-none"
+                                title="Klik untuk urutkan (Shift+Klik untuk tambah urutan bertingkat)"
+                              >
+                                <span>{col.label}</span>
+                                {activeRule ? (
+                                  <span className="inline-flex items-center text-indigo-600 dark:text-indigo-400">
+                                    {activeRule.dir === 'asc' ? (
+                                      <ArrowUp className="w-3 h-3" />
+                                    ) : (
+                                      <ArrowDown className="w-3 h-3" />
+                                    )}
+                                    {sortRules.length > 1 && (
+                                      <span className="text-[9px] font-mono ml-0.5">{ruleIdx + 1}</span>
+                                    )}
+                                  </span>
+                                ) : (
+                                  <ArrowUpDown className="w-2.5 h-2.5 opacity-40" />
+                                )}
+                              </button>
+                            </th>
+                          );
+                        })}
                         <th className="py-3 px-3 border-r border-slate-200/70 dark:border-slate-800">Deskripsi / Rincian</th>
-                        <th className="py-3 px-3 w-24 text-right border-r border-slate-200/70 dark:border-slate-800">Qty</th>
-                        <th className="py-3 px-3 w-24 text-center border-r border-slate-200/70 dark:border-slate-800">Foto</th>
-                        <th className="py-3 pl-2 pr-3 w-24 text-right">Aksi</th>
+                        <th className="py-3 px-3 w-24 text-right border-r border-slate-200/70 dark:border-slate-800">
+                          <button
+                            type="button"
+                            onClick={(e) => handleToggleColumnSort('qty', e.shiftKey)}
+                            className="inline-flex items-center justify-end gap-1 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer select-none"
+                            title="Klik untuk urutkan Qty"
+                          >
+                            <span>Qty</span>
+                            {(() => {
+                              const idx = sortRules.findIndex((r) => r.field === 'qty');
+                              if (idx === -1) return <ArrowUpDown className="w-2.5 h-2.5 opacity-40" />;
+                              return sortRules[idx].dir === 'asc' ? (
+                                <ArrowUp className="w-3 h-3 text-indigo-600" />
+                              ) : (
+                                <ArrowDown className="w-3 h-3 text-indigo-600" />
+                              );
+                            })()}
+                          </button>
+                        </th>
+                        <th className="py-3 px-3 w-20 text-center border-r border-slate-200/70 dark:border-slate-800">Foto</th>
+                        <th className="py-3 pl-2 pr-3 w-20 text-right">Aksi</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
@@ -1621,12 +1811,14 @@ export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowT
                             {item.tanggal_diterima}
                           </td>
                           <td className="py-2.5 px-3 border-r border-slate-100 dark:border-slate-800/60">
-                            <div className="font-bold text-slate-900 dark:text-white leading-snug">
+                            <span className="font-bold text-slate-900 dark:text-white leading-snug">
                               {item.asal_store_nama}
-                            </div>
-                            <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 border-r border-slate-100 dark:border-slate-800/60">
+                            <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1">
                               <User className="w-3 h-3 text-slate-400 shrink-0" />
-                              <span className="truncate">{item.pic_nama}</span>
+                              <span className="truncate">{item.pic_nama || '-'}</span>
                             </div>
                           </td>
                           <td className="py-2.5 px-3 border-r border-slate-100 dark:border-slate-800/60">
@@ -1634,19 +1826,19 @@ export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowT
                               {item.no_surat_jalan || '-'}
                             </span>
                           </td>
-                          <td className="py-2.5 px-3 border-r border-slate-100 dark:border-slate-800/60 space-y-1">
-                            {item.kategori_produk && (
-                              <div>
-                                <span className="inline-flex max-w-full px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-900/25 text-blue-700 dark:text-blue-300 text-[10px] font-bold border border-blue-200/60 dark:border-blue-800/40">
-                                  <span className="truncate">{item.kategori_produk}</span>
-                                </span>
-                              </div>
+                          <td className="py-2.5 px-3 border-r border-slate-100 dark:border-slate-800/60">
+                            {item.kategori_produk ? (
+                              <span className="inline-flex max-w-full px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-900/25 text-blue-700 dark:text-blue-300 text-[10px] font-bold border border-blue-200/60 dark:border-blue-800/40">
+                                <span className="truncate">{item.kategori_produk}</span>
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 text-[11px]">-</span>
                             )}
-                            {item.up_tujuan && (
-                              <div className="text-[11px] font-semibold text-purple-700 dark:text-purple-300 leading-snug">
-                                UP: {item.up_tujuan}
-                              </div>
-                            )}
+                          </td>
+                          <td className="py-2.5 px-3 border-r border-slate-100 dark:border-slate-800/60">
+                            <span className="text-[11px] font-semibold text-purple-700 dark:text-purple-300 leading-snug">
+                              {item.up_tujuan || '-'}
+                            </span>
                           </td>
                           <td className="py-2.5 px-3 border-r border-slate-100 dark:border-slate-800/60">
                             <p

@@ -8,7 +8,8 @@ import {
   Minus, Plus, RotateCcw, ArrowUpDown, ScanLine, Camera, Download,
   Edit3, ArrowLeftRight, Check, Search, Filter, Layers, ListFilter,
   Wifi, WifiOff, CloudOff, ArrowDownToLine, Truck, Calendar,
-  SlidersHorizontal, MoreVertical, ClipboardList, Loader2
+  SlidersHorizontal, MoreVertical, ClipboardList, Loader2, LayoutGrid, Table2,
+  ArrowUp, ArrowDown
 } from 'lucide-react';
 import {
   UserSession,
@@ -49,6 +50,12 @@ import { lookupProductBySku } from '../../utils/productLookup';
 import { isWarehouseLocation, shareShortageToPickingAppSupabase } from '../../services/supabase';
 import { DistribusiPickingModal } from './DistribusiPickingModal';
 import { MultiSelectDropsearch } from '../common/MultiSelectDropsearch';
+import {
+  MultiSortPopover,
+  multiSortItems,
+  SortRule,
+  MultiSortFieldOption,
+} from '../common/MultiSelectFilterPopover';
 import { DistribusiSelisihWaModal } from './DistribusiSelisihWaModal';
 import {
   buildOrGetQcMutasiJob,
@@ -69,6 +76,27 @@ import {
   PengecekanSjShippingStatus,
   PengecekanSjShippingOverride,
 } from '../../services/pengirimanStore';
+
+type RiwayatSortField =
+  | 'tanggal_sj'
+  | 'no_sj'
+  | 'source'
+  | 'destination'
+  | 'total_qty_sj'
+  | 'status_komparasi';
+
+const DEFAULT_RIWAYAT_SORT_RULES: SortRule<RiwayatSortField>[] = [
+  { field: 'tanggal_sj', dir: 'desc' },
+];
+
+const RIWAYAT_SORT_FIELDS: MultiSortFieldOption<RiwayatSortField>[] = [
+  { field: 'tanggal_sj', label: 'Tanggal SJ', ascLabel: 'Terlama', descLabel: 'Terbaru' },
+  { field: 'no_sj', label: 'No. Surat Jalan', ascLabel: 'A -> Z', descLabel: 'Z -> A' },
+  { field: 'source', label: 'Asal', ascLabel: 'A -> Z', descLabel: 'Z -> A' },
+  { field: 'destination', label: 'Tujuan', ascLabel: 'A -> Z', descLabel: 'Z -> A' },
+  { field: 'total_qty_sj', label: 'Qty SJ', ascLabel: 'Terkecil', descLabel: 'Terbesar' },
+  { field: 'status_komparasi', label: 'Komparasi', ascLabel: 'A -> Z', descLabel: 'Z -> A' },
+];
 
 interface TarikanMDViewProps {
   session: UserSession | null;
@@ -408,9 +436,21 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
   const [destinationFilter, setDestinationFilter] = useState<string[]>([]);
   const [dateFromFilter, setDateFromFilter] = useState<string>('');
   const [dateToFilter, setDateToFilter] = useState<string>('');
-  const [riwayatSortBy, setRiwayatSortBy] = useState<
-    'tanggal_desc' | 'tanggal_asc' | 'asal_asc' | 'asal_desc' | 'tujuan_asc' | 'tujuan_desc'
-  >('tanggal_desc');
+  const [riwayatViewMode, setRiwayatViewMode] = useState<'table' | 'card'>(() => {
+    try {
+      const saved = sessionStorage.getItem('wms_distribusi_riwayat_view_mode');
+      if (saved === 'table' || saved === 'card') return saved;
+    } catch {}
+    return typeof window !== 'undefined' && window.innerWidth < 768 ? 'card' : 'table';
+  });
+  const [riwayatSortRules, setRiwayatSortRules] = useState<SortRule<RiwayatSortField>[]>(
+    DEFAULT_RIWAYAT_SORT_RULES
+  );
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('wms_distribusi_riwayat_view_mode', riwayatViewMode);
+    } catch {}
+  }, [riwayatViewMode]);
   const [pickingModalDraft, setPickingModalDraft] = useState<PengecekanSJDraft | null>(null);
   const [pickingModalDrafts, setPickingModalDrafts] = useState<PengecekanSJDraft[]>([]);
   const [pickingModalInitialTab, setPickingModalInitialTab] = useState<'print' | 'whatsapp' | 'app'>('app');
@@ -2028,11 +2068,36 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
     dateToFilter
   );
 
+  const isCustomRiwayatSort =
+    riwayatSortRules.length !== DEFAULT_RIWAYAT_SORT_RULES.length ||
+    riwayatSortRules.some(
+      (r, idx) =>
+        !DEFAULT_RIWAYAT_SORT_RULES[idx] ||
+        DEFAULT_RIWAYAT_SORT_RULES[idx].field !== r.field ||
+        DEFAULT_RIWAYAT_SORT_RULES[idx].dir !== r.dir
+    );
+
   const activeSecondaryFilterCount =
     (sourceFilter.length > 0 ? 1 : 0) +
     (destinationFilter.length > 0 ? 1 : 0) +
     (dateFromFilter || dateToFilter ? 1 : 0) +
-    (riwayatSortBy !== 'tanggal_desc' ? 1 : 0);
+    (isCustomRiwayatSort ? 1 : 0);
+
+  const toggleRiwayatHeaderSort = useCallback((field: RiwayatSortField, append = false) => {
+    setRiwayatSortRules((prev) => {
+      const idx = prev.findIndex((r) => r.field === field);
+      if (!append) {
+        if (idx === 0 && prev.length === 1) {
+          return [{ field, dir: prev[0].dir === 'asc' ? 'desc' : 'asc' }];
+        }
+        return [{ field, dir: idx >= 0 && prev[idx].dir === 'asc' ? 'desc' : 'asc' }];
+      }
+      if (idx >= 0) {
+        return prev.map((r, i) => (i === idx ? { ...r, dir: r.dir === 'asc' ? 'desc' : 'asc' } : r));
+      }
+      return [...prev, { field, dir: 'asc' }];
+    });
+  }, []);
 
   const selesaiShippingCounts = useMemo(() => {
     let all = 0;
@@ -2115,39 +2180,17 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
       return matchType && matchSearch && matchStatus && matchShippingSubTab && matchSource && matchDestination && matchDate;
     });
 
-    const compareDateDesc = (a: PengecekanSJRecord, b: PengecekanSJRecord) => {
-      const dateA = getRecordIsoDate(a);
-      const dateB = getRecordIsoDate(b);
-      if (dateA !== dateB) return dateB.localeCompare(dateA);
-      const timeA = new Date(a.created_at || 0).getTime();
-      const timeB = new Date(b.created_at || 0).getTime();
-      return timeB - timeA;
-    };
-
-    return [...filtered].sort((a, b) => {
-      switch (riwayatSortBy) {
-        case 'tanggal_asc':
-          return -compareDateDesc(a, b);
-        case 'asal_asc': {
-          const cmp = (a.source || '').trim().localeCompare((b.source || '').trim(), 'id', { sensitivity: 'base' });
-          return cmp !== 0 ? cmp : compareDateDesc(a, b);
-        }
-        case 'asal_desc': {
-          const cmp = (b.source || '').trim().localeCompare((a.source || '').trim(), 'id', { sensitivity: 'base' });
-          return cmp !== 0 ? cmp : compareDateDesc(a, b);
-        }
-        case 'tujuan_asc': {
-          const cmp = (a.destination || '').trim().localeCompare((b.destination || '').trim(), 'id', { sensitivity: 'base' });
-          return cmp !== 0 ? cmp : compareDateDesc(a, b);
-        }
-        case 'tujuan_desc': {
-          const cmp = (b.destination || '').trim().localeCompare((a.destination || '').trim(), 'id', { sensitivity: 'base' });
-          return cmp !== 0 ? cmp : compareDateDesc(a, b);
-        }
-        case 'tanggal_desc':
-        default:
-          return compareDateDesc(a, b);
-      }
+    return multiSortItems(filtered, riwayatSortRules, {
+      tanggal_sj: (r) => {
+        const d = getRecordIsoDate(r) || String(r.tanggal_sj || '');
+        const t = r.created_at ? new Date(r.created_at).getTime() : 0;
+        return `${d}|${String(Number.isFinite(t) ? t : 0).padStart(15, '0')}`;
+      },
+      no_sj: (r) => r.no_sj || '',
+      source: (r) => r.source || '',
+      destination: (r) => r.destination || '',
+      total_qty_sj: (r) => Number(r.total_qty_sj || 0),
+      status_komparasi: (r) => r.status_komparasi || '',
     });
   }, [
     records,
@@ -2159,7 +2202,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
     destinationFilter,
     dateFromFilter,
     dateToFilter,
-    riwayatSortBy,
+    riwayatSortRules,
     getRecordIsoDate,
     isPengirimanTypeRecord,
     getRecordShippingStatus,
@@ -3652,6 +3695,38 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                   )}
                 </div>
 
+                {/* Desktop 2-Mode Switcher: Tabel vs Kartu */}
+                <div
+                  className="hidden sm:inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shrink-0"
+                  role="group"
+                  aria-label="Mode tampilan Riwayat SJ"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setRiwayatViewMode('table')}
+                    className={`h-8 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                      riwayatViewMode === 'table'
+                        ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Table2 className="w-3.5 h-3.5" />
+                    <span>Tabel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRiwayatViewMode('card')}
+                    className={`h-8 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                      riwayatViewMode === 'card'
+                        ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>Kartu</span>
+                  </button>
+                </div>
+
                 {/* Mobile Collapsible Filter Button */}
                 <button
                   type="button"
@@ -3765,23 +3840,40 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                   </div>
                 </div>
 
-                {/* Sort Asal / Tujuan / Tanggal + Reset */}
-                <div className="sm:col-span-2 lg:col-span-3 flex items-center gap-1.5">
-                  <div className="relative flex-1">
-                    <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <select
-                      aria-label="Urutkan Riwayat"
-                      value={riwayatSortBy}
-                      onChange={(e) => setRiwayatSortBy(e.target.value as any)}
-                      className="w-full h-10 sm:h-9 text-xs pl-8 pr-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 focus:outline-none focus:border-indigo-500 font-semibold"
+                {/* Multi-Sort + Reset */}
+                <div className="sm:col-span-2 lg:col-span-3 flex items-center gap-1.5 flex-wrap">
+                  <MultiSortPopover
+                    rules={riwayatSortRules}
+                    onChange={setRiwayatSortRules}
+                    fields={RIWAYAT_SORT_FIELDS}
+                    defaultRules={DEFAULT_RIWAYAT_SORT_RULES}
+                  />
+                  {/* Mobile 2-Mode Switcher inside Drawer */}
+                  <div className="sm:hidden inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setRiwayatViewMode('table')}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer ${
+                        riwayatViewMode === 'table'
+                          ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
                     >
-                      <option value="tanggal_desc">Urut: Tanggal Terbaru</option>
-                      <option value="tanggal_asc">Urut: Tanggal Terlama</option>
-                      <option value="asal_asc">Urut: Asal (A → Z)</option>
-                      <option value="asal_desc">Urut: Asal (Z → A)</option>
-                      <option value="tujuan_asc">Urut: Tujuan (A → Z)</option>
-                      <option value="tujuan_desc">Urut: Tujuan (Z → A)</option>
-                    </select>
+                      <Table2 className="w-3.5 h-3.5" />
+                      <span>Tabel</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRiwayatViewMode('card')}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer ${
+                        riwayatViewMode === 'card'
+                          ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <span>Kartu</span>
+                    </button>
                   </div>
                   {hasActiveRiwayatFilters && (
                     <button
@@ -4115,153 +4207,14 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                   </>
                 )}
               </div>
-            ) : (
-              <div className="space-y-2.5">
-                {filteredRecords.map((rec) => {
-                  const isExpanded = expandedRow === rec.id;
-                  const isEditing = editingRecordId === rec.id;
-                  const isPengirimanRec = isPengirimanTypeRecord(rec);
-                  const shipStatus = rec.status === 'selesai' && isPengirimanRec ? getRecordShippingStatus(rec) : null;
-                  const liveDispatchRep = shipStatus === 'dispatched' ? noSjReportMap.get(rec.no_sj.trim().toUpperCase()) : undefined;
-                  const itemsList = isEditing && editFormData ? editFormData.items : rec.items;
-
-                  return (
-                    <div
-                      key={rec.id}
-                      className={`bg-white dark:bg-[#131d31] rounded-2xl border transition-colors overflow-hidden shadow-xs ${
-                        selectedRecords.has(rec.id)
-                          ? 'border-indigo-400 dark:border-indigo-600 ring-1 ring-indigo-400/30'
-                          : 'border-slate-200 dark:border-slate-800'
-                      }`}
-                    >
-                      {/* CARD HEADER */}
-                      <div className="flex items-start gap-2.5 sm:gap-3 p-3.5 sm:px-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors">
-                        {(userIsAdmin || canAction) && (
-                          <label
-                            className="shrink-0 flex items-center justify-center p-1 -m-1 mt-0.5 cursor-pointer"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={selectedRecords.has(rec.id)}
-                              onChange={(e) => {
-                                const newSet = new Set(selectedRecords);
-                                if (e.target.checked) newSet.add(rec.id);
-                                else newSet.delete(rec.id);
-                                setSelectedRecords(newSet);
-                              }}
-                              className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-700 cursor-pointer"
-                            />
-                          </label>
-                        )}
-
-                        <div
-                          className="flex-1 min-w-0 cursor-pointer space-y-1.5"
-                          onClick={() => {
-                            if (!isEditing) setExpandedRow(isExpanded ? null : rec.id);
-                          }}
-                        >
-                          {/* Baris 1: No SJ + Max 2 Top Badges */}
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className={`w-2 h-2 rounded-full shrink-0 ${
-                                rec.status === 'pending'
-                                  ? 'bg-blue-500'
-                                  : rec.status_komparasi === 'COCOK'
-                                  ? 'bg-emerald-500'
-                                  : 'bg-rose-500'
-                              }`} />
-                              <span className="text-[15px] sm:text-sm font-black text-slate-900 dark:text-white font-mono truncate">
-                                {rec.no_sj}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center gap-1 shrink-0">
-                              {rec.tipe_import && (
-                                <span className={`inline-flex items-center justify-center text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                                  rec.tipe_import === 'Penerimaan'
-                                    ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
-                                    : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
-                                }`}>
-                                  {rec.tipe_import}
-                                </span>
-                              )}
-                              <StatusBadge status={rec.status_komparasi} />
-                              <span className="text-slate-400 pl-0.5">
-                                {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Baris 2: Rute Asal -> Tujuan + Qty Scan/SJ */}
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="text-[13px] font-bold text-slate-800 dark:text-slate-200 leading-snug line-clamp-2 min-w-0">
-                              {rec.source || 'Gudang'}
-                              <span className="mx-1.5 text-slate-400 dark:text-slate-600">→</span>
-                              {rec.destination || 'Outlet Tujuan'}
-                            </div>
-                            <div className="shrink-0 text-right">
-                              <div className="text-[13px] sm:text-xs font-extrabold text-slate-900 dark:text-white tabular-nums">
-                                {rec.total_qty_terima} / {rec.total_qty_sj} pcs
-                              </div>
-                              <div className="text-[11px] font-medium text-slate-400 tabular-nums">
-                                {rec.total_sku || rec.items?.length || 0} SKU
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Baris 3: Tanggal · Admin + Lifecycle Status Chips */}
-                          <div className="flex items-center justify-between gap-2 pt-0.5">
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 min-w-0">
-                              <span className="shrink-0 font-mono">{rec.tanggal_sj}</span>
-                              {rec.submitted_by && (
-                                <>
-                                  <span className="text-slate-300 dark:text-slate-600 shrink-0">·</span>
-                                  <span className="truncate">{rec.submitted_by}</span>
-                                </>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
-                              {rec.status === 'pending' && (
-                                <span className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                                  PENDING
-                                </span>
-                              )}
-                              {shipStatus === 'belum_jadwal' && (
-                                <span className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                                  Belum Jadwal
-                                </span>
-                              )}
-                              {shipStatus === 'dispatched' && (
-                                <span className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
-                                  Dispatched{liveDispatchRep ? ` · ${liveDispatchRep.total_koli} Koli` : ''}
-                                </span>
-                              )}
-                              {shipStatus === 'terkirim' && (
-                                <span className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                                  Terkirim
-                                </span>
-                              )}
-                              {shipStatus === 'batal_kirim' && (
-                                <span className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
-                                  Batal Kirim
-                                </span>
-                              )}
-                              {rec.sync_status === 'pending_sync' && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
-                                  <CloudOff className="w-2.5 h-2.5" />
-                                  Offline
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* EXPANDED DETAIL & ACTIONS */}
-                      {isExpanded && (
-                        <div className="border-t border-slate-100 dark:border-slate-800">
+            ) : (() => {
+              const renderExpandedRecordDetail = (rec: PengecekanSJRecord) => {
+                const isEditing = editingRecordId === rec.id;
+                const isPengirimanRec = isPengirimanTypeRecord(rec);
+                const shipStatus = rec.status === 'selesai' && isPengirimanRec ? getRecordShippingStatus(rec) : null;
+                const itemsList = isEditing && editFormData ? editFormData.items : rec.items;
+                return (
+                        <div className="border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-[#131d31]">
                           {/* MOBILE ACTION STRIP (1 PRIMARY + CLEAN 3-COLUMN BAR) */}
                           <div className="sm:hidden px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 space-y-2">
                             {isEditing ? (
@@ -4874,12 +4827,478 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                             </table>
                           </StickyTableScrollContainer>
                         </div>
-                      )}
+                );
+              };
+
+              const renderShipStatusBadge = (
+                rec: PengecekanSJRecord,
+                shipStatus: PengecekanSjShippingStatus | null,
+                liveDispatchRep?: PengirimanStoreReport
+              ) => (
+                <div className="inline-flex items-center gap-1 flex-wrap">
+                  {rec.status === 'pending' && (
+                    <span className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                      PENDING
+                    </span>
+                  )}
+                  {shipStatus === 'belum_jadwal' && (
+                    <span className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                      Belum Jadwal
+                    </span>
+                  )}
+                  {shipStatus === 'dispatched' && (
+                    <span className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                      Dispatched{liveDispatchRep ? ` · ${liveDispatchRep.total_koli} Koli` : ''}
+                    </span>
+                  )}
+                  {shipStatus === 'terkirim' && (
+                    <span className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                      Terkirim
+                    </span>
+                  )}
+                  {shipStatus === 'batal_kirim' && (
+                    <span className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                      Batal Kirim
+                    </span>
+                  )}
+                  {rec.status === 'selesai' && !shipStatus && (
+                    <span className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                      Selesai
+                    </span>
+                  )}
+                  {rec.sync_status === 'pending_sync' && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+                      <CloudOff className="w-2.5 h-2.5" />
+                      Offline
+                    </span>
+                  )}
+                </div>
+              );
+
+              const renderSortArrow = (field: RiwayatSortField) => {
+                const idx = riwayatSortRules.findIndex((r) => r.field === field);
+                if (idx < 0) return <ArrowUpDown className="w-3 h-3 text-slate-400 opacity-60 shrink-0" />;
+                const r = riwayatSortRules[idx];
+                return (
+                  <span className="inline-flex items-center gap-0.5 text-indigo-600 dark:text-indigo-400 shrink-0">
+                    {r.dir === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />}
+                    {riwayatSortRules.length > 1 && <span className="text-[9px] font-mono">{idx + 1}</span>}
+                  </span>
+                );
+              };
+
+              if (riwayatViewMode === 'table') {
+                const showCheckboxCol = userIsAdmin || canAction;
+                const totalCols = showCheckboxCol ? 12 : 11;
+                return (
+                  <>
+                    {/* DESKTOP EXECUTIVE TABLE */}
+                    <div className="hidden md:block bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs border-collapse">
+                          <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            <tr>
+                              {showCheckboxCol && (
+                                <th className="px-3 py-2.5 text-center w-10">
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedRecords.size > 0 && selectedRecords.size === filteredRecords.length}
+                                    onChange={(e) => {
+                                      if (e.target.checked) setSelectedRecords(new Set(filteredRecords.map((r) => r.id)));
+                                      else setSelectedRecords(new Set());
+                                    }}
+                                    className="w-4 h-4 rounded border-slate-300 text-indigo-600 cursor-pointer"
+                                    aria-label="Pilih semua baris"
+                                  />
+                                </th>
+                              )}
+                              <th className="px-3 py-2.5 text-left whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={(e) => toggleRiwayatHeaderSort('tanggal_sj', e.shiftKey)}
+                                  className="inline-flex items-center gap-1 hover:text-indigo-600 dark:hover:text-indigo-300 cursor-pointer"
+                                  title="Klik untuk urutkan (Shift+Klik multi-kolom)"
+                                >
+                                  <span>Tanggal SJ</span>
+                                  {renderSortArrow('tanggal_sj')}
+                                </button>
+                              </th>
+                              <th className="px-3 py-2.5 text-left whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={(e) => toggleRiwayatHeaderSort('no_sj', e.shiftKey)}
+                                  className="inline-flex items-center gap-1 hover:text-indigo-600 dark:hover:text-indigo-300 cursor-pointer"
+                                >
+                                  <span>No. Surat Jalan</span>
+                                  {renderSortArrow('no_sj')}
+                                </button>
+                              </th>
+                              <th className="px-3 py-2.5 text-left whitespace-nowrap">Tipe</th>
+                              <th className="px-3 py-2.5 text-left whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={(e) => toggleRiwayatHeaderSort('source', e.shiftKey)}
+                                  className="inline-flex items-center gap-1 hover:text-indigo-600 dark:hover:text-indigo-300 cursor-pointer"
+                                >
+                                  <span>Asal</span>
+                                  {renderSortArrow('source')}
+                                </button>
+                              </th>
+                              <th className="px-3 py-2.5 text-left whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={(e) => toggleRiwayatHeaderSort('destination', e.shiftKey)}
+                                  className="inline-flex items-center gap-1 hover:text-indigo-600 dark:hover:text-indigo-300 cursor-pointer"
+                                >
+                                  <span>Tujuan</span>
+                                  {renderSortArrow('destination')}
+                                </button>
+                              </th>
+                              <th className="px-3 py-2.5 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={(e) => toggleRiwayatHeaderSort('total_qty_sj', e.shiftKey)}
+                                  className="inline-flex items-center gap-1 hover:text-indigo-600 dark:hover:text-indigo-300 cursor-pointer ml-auto"
+                                >
+                                  <span>Qty (Scan/SJ)</span>
+                                  {renderSortArrow('total_qty_sj')}
+                                </button>
+                              </th>
+                              <th className="px-3 py-2.5 text-right whitespace-nowrap">SKU</th>
+                              <th className="px-3 py-2.5 text-center whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={(e) => toggleRiwayatHeaderSort('status_komparasi', e.shiftKey)}
+                                  className="inline-flex items-center gap-1 hover:text-indigo-600 dark:hover:text-indigo-300 cursor-pointer mx-auto"
+                                >
+                                  <span>Komparasi</span>
+                                  {renderSortArrow('status_komparasi')}
+                                </button>
+                              </th>
+                              <th className="px-3 py-2.5 text-left whitespace-nowrap">Status &amp; Kirim</th>
+                              <th className="px-3 py-2.5 text-left whitespace-nowrap">PIC</th>
+                              <th className="px-3 py-2.5 text-right whitespace-nowrap">Aksi</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {filteredRecords.map((rec) => {
+                              const isExpanded = expandedRow === rec.id;
+                              const isEditing = editingRecordId === rec.id;
+                              const isPengirimanRec = isPengirimanTypeRecord(rec);
+                              const shipStatus = rec.status === 'selesai' && isPengirimanRec ? getRecordShippingStatus(rec) : null;
+                              const liveDispatchRep = shipStatus === 'dispatched' ? noSjReportMap.get(rec.no_sj.trim().toUpperCase()) : undefined;
+                              return (
+                                <React.Fragment key={rec.id}>
+                                  <tr
+                                    onClick={() => {
+                                      if (!isEditing) setExpandedRow(isExpanded ? null : rec.id);
+                                    }}
+                                    className={`cursor-pointer transition-colors ${
+                                      selectedRecords.has(rec.id)
+                                        ? 'bg-indigo-50/60 dark:bg-indigo-950/30'
+                                        : isExpanded
+                                        ? 'bg-slate-50 dark:bg-slate-800/60'
+                                        : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
+                                    }`}
+                                  >
+                                    {showCheckboxCol && (
+                                      <td
+                                        className="px-3 py-2.5 text-center align-middle"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          checked={selectedRecords.has(rec.id)}
+                                          onChange={(e) => {
+                                            const newSet = new Set(selectedRecords);
+                                            if (e.target.checked) newSet.add(rec.id);
+                                            else newSet.delete(rec.id);
+                                            setSelectedRecords(newSet);
+                                          }}
+                                          className="w-4 h-4 rounded border-slate-300 text-indigo-600 cursor-pointer"
+                                        />
+                                      </td>
+                                    )}
+                                    <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap align-middle">
+                                      {rec.tanggal_sj}
+                                    </td>
+                                    <td className="px-3 py-2.5 align-middle whitespace-nowrap">
+                                      <div className="flex items-center gap-1.5">
+                                        <span
+                                          className={`w-2 h-2 rounded-full shrink-0 ${
+                                            rec.status === 'pending'
+                                              ? 'bg-blue-500'
+                                              : rec.status_komparasi === 'COCOK'
+                                              ? 'bg-emerald-500'
+                                              : 'bg-rose-500'
+                                          }`}
+                                        />
+                                        <span className="font-mono font-extrabold text-slate-900 dark:text-white">
+                                          {rec.no_sj}
+                                        </span>
+                                      </div>
+                                    </td>
+                                    <td className="px-3 py-2.5 whitespace-nowrap align-middle">
+                                      {rec.tipe_import ? (
+                                        <span
+                                          className={`inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                                            rec.tipe_import === 'Penerimaan'
+                                              ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
+                                              : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                                          }`}
+                                        >
+                                          {rec.tipe_import}
+                                        </span>
+                                      ) : (
+                                        '-'
+                                      )}
+                                    </td>
+                                    <td className="px-3 py-2.5 font-semibold text-slate-700 dark:text-slate-200 max-w-[160px] truncate align-middle" title={rec.source || 'Gudang'}>
+                                      {rec.source || 'Gudang'}
+                                    </td>
+                                    <td className="px-3 py-2.5 font-semibold text-slate-700 dark:text-slate-200 max-w-[180px] truncate align-middle" title={rec.destination || 'Outlet Tujuan'}>
+                                      {rec.destination || 'Outlet Tujuan'}
+                                    </td>
+                                    <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-900 dark:text-white tabular-nums whitespace-nowrap align-middle">
+                                      {rec.total_qty_terima} / {rec.total_qty_sj} pcs
+                                    </td>
+                                    <td className="px-3 py-2.5 text-right font-mono text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap align-middle">
+                                      {rec.total_sku || rec.items?.length || 0}
+                                    </td>
+                                    <td className="px-3 py-2.5 text-center whitespace-nowrap align-middle">
+                                      <StatusBadge status={rec.status_komparasi} />
+                                    </td>
+                                    <td className="px-3 py-2.5 whitespace-nowrap align-middle">
+                                      {renderShipStatusBadge(rec, shipStatus, liveDispatchRep)}
+                                    </td>
+                                    <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300 max-w-[120px] truncate align-middle" title={rec.submitted_by || '-'}>
+                                      {rec.submitted_by || '-'}
+                                    </td>
+                                    <td
+                                      className="px-3 py-2.5 text-right whitespace-nowrap align-middle"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <div className="inline-flex items-center gap-1">
+                                        {(userIsAdmin || canAction) &&
+                                          rec.status === 'selesai' &&
+                                          isPengirimanRec &&
+                                          (shipStatus === 'belum_jadwal' || shipStatus === 'batal_kirim') && (
+                                            <button
+                                              type="button"
+                                              disabled={isBulkShippingAction}
+                                              onClick={() => void handleSendRecordsToDispatched([rec])}
+                                              title="Kirim ke Dispatched"
+                                              className="px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                            >
+                                              <Truck className="w-3 h-3" />
+                                              <span>Dispatched</span>
+                                            </button>
+                                          )}
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (!isEditing) setExpandedRow(isExpanded ? null : rec.id);
+                                          }}
+                                          className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 cursor-pointer"
+                                          title={isExpanded ? 'Tutup rincian' : 'Lihat rincian & aksi'}
+                                        >
+                                          {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                        </button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                  {isExpanded && (
+                                    <tr>
+                                      <td colSpan={totalCols} className="p-0">
+                                        {renderExpandedRecordDetail(rec)}
+                                      </td>
+                                    </tr>
+                                  )}
+                                </React.Fragment>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    {/* MOBILE COMPACT TABLE LIST (ZERO HORIZONTAL SCROLL) */}
+                    <div className="md:hidden bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden shadow-xs">
+                      {filteredRecords.map((rec) => {
+                        const isExpanded = expandedRow === rec.id;
+                        const isEditing = editingRecordId === rec.id;
+                        const isPengirimanRec = isPengirimanTypeRecord(rec);
+                        const shipStatus = rec.status === 'selesai' && isPengirimanRec ? getRecordShippingStatus(rec) : null;
+                        const liveDispatchRep = shipStatus === 'dispatched' ? noSjReportMap.get(rec.no_sj.trim().toUpperCase()) : undefined;
+                        return (
+                          <div key={rec.id}>
+                            <div
+                              onClick={() => {
+                                if (!isEditing) setExpandedRow(isExpanded ? null : rec.id);
+                              }}
+                              className="px-3 py-2.5 flex items-start gap-2.5 cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
+                            >
+                              {showCheckboxCol && (
+                                <input
+                                  type="checkbox"
+                                  checked={selectedRecords.has(rec.id)}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onChange={(e) => {
+                                    const newSet = new Set(selectedRecords);
+                                    if (e.target.checked) newSet.add(rec.id);
+                                    else newSet.delete(rec.id);
+                                    setSelectedRecords(newSet);
+                                  }}
+                                  className="w-4 h-4 mt-0.5 rounded border-slate-300 text-indigo-600 cursor-pointer shrink-0"
+                                />
+                              )}
+                              <div className="flex-1 min-w-0 space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono text-xs font-black text-slate-900 dark:text-white truncate">
+                                    {rec.no_sj}
+                                  </span>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <StatusBadge status={rec.status_komparasi} />
+                                    {isExpanded ? <ChevronUp className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
+                                  </div>
+                                </div>
+                                <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate">
+                                  {rec.source || 'Gudang'} → {rec.destination || 'Outlet Tujuan'}
+                                </div>
+                                <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+                                  <span className="font-mono">{rec.tanggal_sj} · {rec.total_qty_terima}/{rec.total_qty_sj} pcs</span>
+                                  {renderShipStatusBadge(rec, shipStatus, liveDispatchRep)}
+                                </div>
+                              </div>
+                            </div>
+                            {isExpanded && renderExpandedRecordDetail(rec)}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                );
+              }
+
+              return (
+              <div className="space-y-2.5">
+                {filteredRecords.map((rec) => {
+                  const isExpanded = expandedRow === rec.id;
+                  const isEditing = editingRecordId === rec.id;
+                  const isPengirimanRec = isPengirimanTypeRecord(rec);
+                  const shipStatus = rec.status === 'selesai' && isPengirimanRec ? getRecordShippingStatus(rec) : null;
+                  const liveDispatchRep = shipStatus === 'dispatched' ? noSjReportMap.get(rec.no_sj.trim().toUpperCase()) : undefined;
+
+                  return (
+                    <div
+                      key={rec.id}
+                      className={`bg-white dark:bg-[#131d31] rounded-2xl border transition-colors overflow-hidden shadow-xs ${
+                        selectedRecords.has(rec.id)
+                          ? 'border-indigo-400 dark:border-indigo-600 ring-1 ring-indigo-400/30'
+                          : 'border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      {/* CARD HEADER */}
+                      <div className="flex items-start gap-2.5 sm:gap-3 p-3.5 sm:px-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors">
+                        {(userIsAdmin || canAction) && (
+                          <label
+                            className="shrink-0 flex items-center justify-center p-1 -m-1 mt-0.5 cursor-pointer"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedRecords.has(rec.id)}
+                              onChange={(e) => {
+                                const newSet = new Set(selectedRecords);
+                                if (e.target.checked) newSet.add(rec.id);
+                                else newSet.delete(rec.id);
+                                setSelectedRecords(newSet);
+                              }}
+                              className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-700 cursor-pointer"
+                            />
+                          </label>
+                        )}
+
+                        <div
+                          className="flex-1 min-w-0 cursor-pointer space-y-1.5"
+                          onClick={() => {
+                            if (!isEditing) setExpandedRow(isExpanded ? null : rec.id);
+                          }}
+                        >
+                          {/* Baris 1: No SJ + Max 2 Top Badges */}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className={`w-2 h-2 rounded-full shrink-0 ${
+                                rec.status === 'pending'
+                                  ? 'bg-blue-500'
+                                  : rec.status_komparasi === 'COCOK'
+                                  ? 'bg-emerald-500'
+                                  : 'bg-rose-500'
+                              }`} />
+                              <span className="text-[15px] sm:text-sm font-black text-slate-900 dark:text-white font-mono truncate">
+                                {rec.no_sj}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {rec.tipe_import && (
+                                <span className={`inline-flex items-center justify-center text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                                  rec.tipe_import === 'Penerimaan'
+                                    ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
+                                    : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                                }`}>
+                                  {rec.tipe_import}
+                                </span>
+                              )}
+                              <StatusBadge status={rec.status_komparasi} />
+                              <span className="text-slate-400 pl-0.5">
+                                {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Baris 2: Rute Asal -> Tujuan + Qty Scan/SJ */}
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="text-[13px] font-bold text-slate-800 dark:text-slate-200 leading-snug line-clamp-2 min-w-0">
+                              {rec.source || 'Gudang'}
+                              <span className="mx-1.5 text-slate-400 dark:text-slate-600">→</span>
+                              {rec.destination || 'Outlet Tujuan'}
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <div className="text-[13px] sm:text-xs font-extrabold text-slate-900 dark:text-white tabular-nums">
+                                {rec.total_qty_terima} / {rec.total_qty_sj} pcs
+                              </div>
+                              <div className="text-[11px] font-medium text-slate-400 tabular-nums">
+                                {rec.total_sku || rec.items?.length || 0} SKU
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Baris 3: Tanggal · Admin + Lifecycle Status Chips */}
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 min-w-0">
+                              <span className="shrink-0 font-mono">{rec.tanggal_sj}</span>
+                              {rec.submitted_by && (
+                                <>
+                                  <span className="text-slate-300 dark:text-slate-600 shrink-0">·</span>
+                                  <span className="truncate">{rec.submitted_by}</span>
+                                </>
+                              )}
+                            </div>
+
+                            {renderShipStatusBadge(rec, shipStatus, liveDispatchRep)}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* EXPANDED DETAIL & ACTIONS */}
+                      {isExpanded && renderExpandedRecordDetail(rec)}
                     </div>
                   );
                 })}
               </div>
-            )}
+              );
+            })()}
 
             {/* MOBILE STICKY BOTTOM SELECTION DOCK */}
             {(userIsAdmin || canAction) && selectedRecords.size > 0 && (

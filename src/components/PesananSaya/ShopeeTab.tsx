@@ -3506,11 +3506,6 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
           stockMap={stockMap}
           productCatalog={productCatalog}
           storePriority={setup.storePriority}
-          onOpenStorePrioritySetup={() => {
-            setShowStorePullModal(false);
-            setSetupModalInitialTab('store_alert');
-            setShowSetupModal(true);
-          }}
           onShowToast={onShowToast}
         />
       )}

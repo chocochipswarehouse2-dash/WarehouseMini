@@ -1,12 +1,11 @@
 {
-  "version": "v2.67.4",
-  "versionCode": 874,
-  "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v874-2237",
-  "releaseTitle": "WMS v2.67.4 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v2.68.0",
+  "versionCode": 880,
+  "buildDate": "7 Desember 2026",
+  "buildHash": "wms-261207-v880-0923",
+  "releaseTitle": "WMS v2.68.0 — Store Pull Wording v2, Tabel Multi-Filter & Scan Foto Pengiriman, dan Scan Packing Manual",
   "releaseNotes": [
-    "Memperbaiki pembacaan Tag Price TP (350000) agar tidak terbaca sebagai stok Tunjungan Plaza Surabaya",
-    "Menegakkan Tier-1 Urutan Prioritas Store serta menampilkan wording siap salin langsung di samping daftar item + tombol cepat Atur Urutan Store"
+    "Pembaruan wording tarik store (shortage-only, Instan Urgent/Same Day Medium), tabel kolom terpisah + multi-filter/sort di Penerimaan, Riwayat SJ, & Pengiriman Store, fitur Scan Foto Dokumen Pengiriman, serta mode Scan Manual di Stasiun Packing."
   ],
   "minSupportedVersion": "v2.0.0"
 }

@@ -47,6 +47,7 @@ import {
   sanitizeScanBarcodeInput,
   diagnoseWrongPackingScan,
   createOfflineEmergencyOrder,
+  createManualPackingSessionOrder,
   warmUniversalOfflineOrdersCache,
   lookupUniversalOrderByCode,
   validateOrderForPacking,
@@ -136,6 +137,12 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
   const [offlineMissCode, setOfflineMissCode] = useState<string | null>(null);
 
   // Active Station State (restored from draft if any)
+  const [stationMode, setStationMode] = useState<'order' | 'manual'>(() =>
+    initialDraft?.activeOrder?.manual_packing ? 'manual' : 'order'
+  );
+  const [manualRefCode, setManualRefCode] = useState('');
+  const [manualChannelLabel, setManualChannelLabel] = useState('Umum');
+  const [manualRecipient, setManualRecipient] = useState('');
   const [orderInput, setOrderInput] = useState('');
   const [skuInput, setSkuInput] = useState('');
   const [isLookingUpOrder, setIsLookingUpOrder] = useState(false);
@@ -367,12 +374,16 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
     setAmbiguousOrders(null);
     setOfflineMissCode(null);
     setLastSavedRecord(null);
+    const isManual = Boolean(order.manual_packing);
+    setStationMode(isManual ? 'manual' : 'order');
     playSuccessBeep();
     setFeedback({
       type: warningMsg ? 'warn' : 'ok',
       msg:
         warningMsg ||
-        `Pesanan ${order.order_no} (${order.source_label}) siap di-packing. Lanjutkan scan barcode SKU produk.`,
+        (isManual
+          ? `Mode Scan Manual aktif (${order.order_no}). Scan semua barang yang di-packing untuk pencatatan & timestamp.`
+          : `Pesanan ${order.order_no} (${order.source_label}) siap di-packing. Lanjutkan scan barcode SKU produk.`),
     });
   }, []);
 
@@ -467,10 +478,75 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
     [isLookingUpOrder, productCatalog, activateOrderForPacking]
   );
 
+  const handleStartManualSession = useCallback(
+    (overrideRef?: string) => {
+      const ord = createManualPackingSessionOrder({
+        refCode: overrideRef !== undefined ? overrideRef : manualRefCode,
+        trackingNo: overrideRef !== undefined ? overrideRef : manualRefCode,
+        channelLabel: manualChannelLabel,
+        recipientName: manualRecipient,
+      });
+      setManualRefCode('');
+      setManualRecipient('');
+      activateOrderForPacking(ord);
+    },
+    [manualRefCode, manualChannelLabel, manualRecipient, activateOrderForPacking]
+  );
+
   const handleScanSku = useCallback(
     (rawBarcode: string) => {
       if (!activeOrder) return;
       const nowIso = new Date().toISOString();
+
+      // Mode Scan Manual (tanpa komparasi pesanan — pendataan & timestamp packing bebas)
+      if (activeOrder.manual_packing) {
+        const clean = sanitizeScanBarcodeInput(rawBarcode).toUpperCase();
+        if (!clean) return;
+        const master = lookupProductBySku(clean, productCatalog);
+        const namaProduk = master.found ? master.nama_produk : `Produk Manual (${clean})`;
+        const sizeLabel = master.found ? master.size || '-' : '-';
+        const seq = scannedLogs.length + 1;
+        playSuccessBeep();
+        setExpectedItems((prev) => {
+          const idx = prev.findIndex((it) => it.sku.trim().toUpperCase() === clean);
+          if (idx >= 0) {
+            return prev.map((it, i) =>
+              i === idx ? { ...it, expected_qty: it.expected_qty + 1, scanned_qty: it.scanned_qty + 1 } : it
+            );
+          }
+          return [
+            ...prev,
+            {
+              sku: clean,
+              nama_produk: namaProduk,
+              size: sizeLabel,
+              expected_qty: 1,
+              scanned_qty: 1,
+              item_type: 'sale',
+              check_mode: 'scan',
+            },
+          ];
+        });
+        setScannedLogs((prev) => [
+          {
+            seq,
+            sku: clean,
+            raw_code: clean,
+            nama_produk: namaProduk,
+            size: sizeLabel,
+            scanned_at: nowIso,
+            result: 'ok',
+            master_registered: master.found,
+            note: 'Scan manual (dokumentasi & timestamp)',
+          },
+          ...prev,
+        ]);
+        setFeedback({
+          type: 'ok',
+          msg: `[${formatTimeId(nowIso)}] Terscan: ${namaProduk}${sizeLabel !== '-' ? ` (${sizeLabel})` : ''}`,
+        });
+        return;
+      }
 
       // Offline emergency order mode: accept valid Master Produk SKUs dynamically & still guard unregistered barcodes
       if (activeOrder.offline_emergency) {
@@ -626,6 +702,32 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
     const nowIso = new Date().toISOString();
     const target = expectedItems.find((it) => it.sku === sku);
     if (!target) return;
+
+    if (activeOrder?.manual_packing) {
+      const nextQty = Math.max(0, target.scanned_qty + delta);
+      if (nextQty === 0) {
+        setExpectedItems((prev) => prev.filter((it) => it.sku !== sku));
+      } else {
+        setExpectedItems((prev) =>
+          prev.map((it) => (it.sku === sku ? { ...it, expected_qty: nextQty, scanned_qty: nextQty } : it))
+        );
+      }
+      setScannedLogs((prev) => [
+        {
+          seq: prev.length + 1,
+          sku: target.sku,
+          raw_code: target.sku,
+          nama_produk: target.nama_produk,
+          size: target.size,
+          scanned_at: nowIso,
+          result: 'manual_adjust',
+          note: delta > 0 ? 'Tambah manual (+1)' : nextQty === 0 ? 'Hapus item manual' : 'Kurangi manual (-1)',
+        },
+        ...prev,
+      ]);
+      return;
+    }
+
     const nextQty = Math.max(0, Math.min(target.expected_qty, target.scanned_qty + delta));
     if (nextQty === target.scanned_qty) return;
 
@@ -734,7 +836,17 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
 
   const handleSavePacking = async (overrideStatus?: 'sesuai' | 'sebagian' | 'kendala') => {
     if (!activeOrder || isSavingPacking) return;
-    if (!overrideStatus && !activeOrder.offline_emergency && !scanProgress.isComplete) {
+    if (activeOrder.manual_packing) {
+      const hasAnyData =
+        expectedItems.length > 0 ||
+        photoUrls.length > 0 ||
+        pendingPhotos.length > 0 ||
+        packingNotes.trim().length > 0;
+      if (!hasAnyData) {
+        onShowToast('Scan minimal 1 SKU, ambil foto bukti, atau isi catatan sebelum menyimpan.', 'warning');
+        return;
+      }
+    } else if (!overrideStatus && !activeOrder.offline_emergency && !scanProgress.isComplete) {
       const confirmPartial = window.confirm(
         `Baru ${scanProgress.scanned} dari ${scanProgress.expected} pcs yang di-scan. Tetap simpan sebagai SEBAGIAN?`
       );
@@ -942,8 +1054,10 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
             <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800/70 bg-slate-50 dark:bg-slate-900/80 p-3">
               <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 mb-2">
                 {activeOrder
-                  ? `Mode Kamera Aktif: Scan Barcode SKU Produk untuk pesanan ${activeOrder.order_no}`
-                  : 'Mode Kamera Aktif: Scan Barcode Resi / No. Pesanan / Label Paket'}
+                  ? `Mode Kamera Aktif: Scan Barcode SKU Produk untuk ${activeOrder.order_no}`
+                  : stationMode === 'manual'
+                    ? 'Mode Kamera Aktif: Scan Barcode Resi / Referensi Paket untuk Mulai Scan Manual'
+                    : 'Mode Kamera Aktif: Scan Barcode Resi / No. Pesanan / Label Paket'}
               </div>
               <CameraScanner
                 id="universal-packing-cam-reader"
@@ -951,6 +1065,8 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                 onScan={(code) => {
                   if (activeOrder) {
                     handleScanSku(code);
+                  } else if (stationMode === 'manual') {
+                    handleStartManualSession(code);
                   } else {
                     handleLookupOrder(code);
                   }
@@ -1082,48 +1198,152 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
           {/* STEP 1 vs STEP 2 */}
           {!activeOrder ? (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-8 text-center space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center mx-auto">
-                <ScanBarcode className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
-              </div>
-              <div className="max-w-lg mx-auto">
-                <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
-                  1. Scan Resi / No. Pesanan / Label Paket
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Otomatis menarik daftar item & qty dari Shopee, TikTok/Tokopedia, Website, WooCommerce, IG Live, Manual/Alter, hingga Retur Barang.
-                </p>
+              {/* Mode Toggle: Scan Pesanan | Scan Manual */}
+              <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStationMode('order');
+                    setFeedback(null);
+                  }}
+                  className={`px-4 py-2 sm:py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                    stationMode === 'order'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Scan Pesanan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStationMode('manual');
+                    setFeedback(null);
+                  }}
+                  className={`px-4 py-2 sm:py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                    stationMode === 'manual'
+                      ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Scan Manual
+                </button>
               </div>
 
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const v = orderInput.trim();
-                  setOrderInput('');
-                  if (v) handleLookupOrder(v);
-                }}
-                className="max-w-xl mx-auto flex flex-col sm:flex-row gap-2"
-              >
-                <div className="relative flex-1">
-                  <ScanLine className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    ref={orderInputRef}
-                    type="text"
-                    value={orderInput}
-                    onChange={(e) => setOrderInput(e.target.value)}
-                    disabled={isLookingUpOrder}
-                    placeholder="Scan barcode resi atau no. pesanan lalu Enter..."
-                    className="w-full pl-10 pr-4 py-3 rounded-xl border-2 border-indigo-500/30 focus:border-indigo-600 bg-slate-50 dark:bg-slate-800 font-mono text-sm font-bold text-slate-900 dark:text-white focus:outline-none"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={isLookingUpOrder || !orderInput.trim()}
-                  className="px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-                >
-                  {isLookingUpOrder ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                  <span>Buka Pesanan</span>
-                </button>
-              </form>
+              {stationMode === 'order' ? (
+                <>
+                  <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center mx-auto">
+                    <ScanBarcode className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
+                  </div>
+                  <div className="max-w-lg mx-auto">
+                    <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+                      1. Scan Resi / No. Pesanan / Label Paket
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                      Otomatis menarik daftar item &amp; qty dari Shopee, TikTok/Tokopedia, Website, WooCommerce, IG Live, Manual/Alter, hingga Retur Barang.
+                    </p>
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const v = orderInput.trim();
+                      setOrderInput('');
+                      if (v) handleLookupOrder(v);
+                    }}
+                    className="max-w-xl mx-auto flex flex-col sm:flex-row gap-2"
+                  >
+                    <div className="relative flex-1">
+                      <ScanLine className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        ref={orderInputRef}
+                        type="text"
+                        value={orderInput}
+                        onChange={(e) => setOrderInput(e.target.value)}
+                        disabled={isLookingUpOrder}
+                        placeholder="Scan barcode resi atau no. pesanan lalu Enter..."
+                        className="w-full pl-10 pr-4 py-3 rounded-xl border-2 border-indigo-500/30 focus:border-indigo-600 bg-slate-50 dark:bg-slate-800 font-mono text-sm font-bold text-slate-900 dark:text-white focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isLookingUpOrder || !orderInput.trim()}
+                      className="px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                    >
+                      {isLookingUpOrder ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                      <span>Buka Pesanan</span>
+                    </button>
+                  </form>
+                </>
+              ) : (
+                <>
+                  <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center mx-auto">
+                    <PackageOpen className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
+                  </div>
+                  <div className="max-w-lg mx-auto">
+                    <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+                      Scan Manual (Pendataan &amp; Timestamp Packing)
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                      Catat semua item yang di-packing beserta waktu scan &amp; foto bukti tanpa harus mencocokkan dengan data pesanan tertentu.
+                    </p>
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleStartManualSession();
+                    }}
+                    className="max-w-xl mx-auto space-y-3 text-left"
+                  >
+                    <div className="flex flex-wrap items-center justify-center gap-1.5">
+                      {['Umum', 'Shopee', 'TikTok', 'Retur', 'Store', 'Kirim Manual'].map((chip) => (
+                        <button
+                          key={chip}
+                          type="button"
+                          onClick={() => setManualChannelLabel(chip)}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer transition-colors ${
+                            manualChannelLabel === chip
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {chip}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="relative">
+                        <ScanLine className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          ref={orderInputRef}
+                          type="text"
+                          value={manualRefCode}
+                          onChange={(e) => setManualRefCode(e.target.value)}
+                          placeholder="No. Resi / Referensi (opsional, Enter mulai)..."
+                          className="w-full pl-10 pr-3 py-2.5 rounded-xl border-2 border-indigo-500/30 focus:border-indigo-600 bg-slate-50 dark:bg-slate-800 font-mono text-xs font-bold text-slate-900 dark:text-white focus:outline-none"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        value={manualRecipient}
+                        onChange={(e) => setManualRecipient(e.target.value)}
+                        placeholder="Penerima / Keterangan paket (opsional)..."
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="w-full px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                    >
+                      <ScanBarcode className="w-4 h-4" />
+                      <span>Mulai Scan Manual</span>
+                    </button>
+                  </form>
+                </>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
@@ -1347,16 +1567,20 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                 <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col">
                   <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-wrap items-center justify-between gap-2">
                     <div className="font-extrabold text-sm text-slate-900 dark:text-white">
-                      2. Scan Produk & Komparasi Item Pesanan
+                      {activeOrder.manual_packing
+                        ? '2. Scan Produk & Catat Timestamp Packing (Scan Manual)'
+                        : '2. Scan Produk & Komparasi Item Pesanan'}
                     </div>
                     <div
                       className={`px-2.5 py-1 rounded-full text-xs font-extrabold tabular-nums ${
-                        scanProgress.isComplete
+                        activeOrder.manual_packing || scanProgress.isComplete
                           ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                           : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
                       }`}
                     >
-                      Progres: {scanProgress.scanned} / {scanProgress.expected} pcs
+                      {activeOrder.manual_packing
+                        ? `Total Terscan: ${scanProgress.scanned} pcs (${expectedItems.length} SKU)`
+                        : `Progres: ${scanProgress.scanned} / ${scanProgress.expected} pcs`}
                     </div>
                   </div>
 
@@ -1463,14 +1687,16 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                                   >
                                     {it.scanned_qty}
                                   </span>
-                                  <span className="text-slate-400"> / {it.expected_qty}</span>
+                                  {!activeOrder.manual_packing && (
+                                    <span className="text-slate-400"> / {it.expected_qty}</span>
+                                  )}
                                 </div>
                                 <button
                                   type="button"
                                   onClick={() => handleManualAdjustQty(it.sku, 1)}
-                                  disabled={it.scanned_qty >= it.expected_qty}
+                                  disabled={!activeOrder.manual_packing && it.scanned_qty >= it.expected_qty}
                                   className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 disabled:opacity-30 cursor-pointer"
-                                  title="Konfirmasi Manual +1 (bila label SKU rusak)"
+                                  title={activeOrder.manual_packing ? 'Tambah 1' : 'Konfirmasi Manual +1 (bila label SKU rusak)'}
                                 >
                                   <Plus className="w-3.5 h-3.5" />
                                 </button>
@@ -1484,15 +1710,21 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
 
                   {/* Footer Actions */}
                   <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleSavePacking('kendala')}
-                      disabled={isSavingPacking}
-                      className="px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 font-bold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <AlertTriangle className="w-4 h-4" />
-                      <span>Simpan sebagai Kendala</span>
-                    </button>
+                    {!activeOrder.manual_packing ? (
+                      <button
+                        type="button"
+                        onClick={() => handleSavePacking('kendala')}
+                        disabled={isSavingPacking}
+                        className="px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <AlertTriangle className="w-4 h-4" />
+                        <span>Simpan sebagai Kendala</span>
+                      </button>
+                    ) : (
+                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        Scan Manual: timestamp tiap scan &amp; durasi tercatat otomatis ke Rekap Packing.
+                      </span>
+                    )}
 
                     <button
                       type="button"
@@ -1502,9 +1734,11 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                     >
                       {isSavingPacking ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
                       <span>
-                        {scanProgress.isComplete
-                          ? 'Selesai & Simpan Packing'
-                          : `Simpan Packing (${scanProgress.scanned}/${scanProgress.expected})`}
+                        {activeOrder.manual_packing
+                          ? `Simpan Scan Manual (${scanProgress.scanned} pcs)`
+                          : scanProgress.isComplete
+                            ? 'Selesai & Simpan Packing'
+                            : `Simpan Packing (${scanProgress.scanned}/${scanProgress.expected})`}
                       </span>
                     </button>
                   </div>

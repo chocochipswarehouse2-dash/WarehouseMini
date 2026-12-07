@@ -3943,11 +3943,6 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
           stockMap={stockMap}
           productCatalog={productCatalog}
           storePriority={setup.storePriority}
-          onOpenStorePrioritySetup={() => {
-            setShowStorePullModal(false);
-            setSetupModalInitialTab('store_alert');
-            setShowSetupModal(true);
-          }}
           onShowToast={onShowToast}
         />
       )}

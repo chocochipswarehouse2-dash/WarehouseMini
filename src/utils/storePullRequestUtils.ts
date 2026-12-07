@@ -23,12 +23,17 @@ export interface StorePullOrderItemInput {
   item_type?: string;
 }
 
+export type StorePullUrgency = 'urgent' | 'medium' | 'normal';
+
 export interface StorePullOrderInput {
   id: string;
   orderNo: string;
   dailySeqNo: number | null;
   courierName: string;
   recipientName: string;
+  serviceTier?: string;
+  courierGroup?: string;
+  shipByDeadline?: string;
   items: StorePullOrderItemInput[];
 }
 
@@ -44,6 +49,10 @@ export interface StorePullLine {
   dailySeqNo: number | null;
   courierName: string;
   recipientName: string;
+  serviceTier: string;
+  courierGroup: string;
+  shipByDeadline: string;
+  urgencyLevel: StorePullUrgency;
   sku: string;
   namaProduk: string;
   size: string;
@@ -235,6 +244,70 @@ export function getAllStoreStocksForSku(
   return options;
 }
 
+const SHORT_MONTHS_ID = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+  'Jul', 'Agt', 'Sep', 'Okt', 'Nov', 'Des',
+];
+
+export function parseSlaDeadlineMs(raw?: string): number | null {
+  const s = String(raw || '').trim();
+  if (!s || s === '-' || s === '/') return null;
+
+  // DD/MM/YYYY HH:mm(:ss) atau DD-MM-YYYY HH:mm(:ss)
+  const dm = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:[,\s]+(\d{1,2})[:.](\d{2}))?/);
+  if (dm) {
+    const d = Number(dm[1]);
+    const m = Number(dm[2]) - 1;
+    const y = Number(dm[3]);
+    const hh = dm[4] ? Number(dm[4]) : 23;
+    const mm = dm[5] ? Number(dm[5]) : 59;
+    const dt = new Date(y, m, d, hh, mm, 0);
+    if (!Number.isNaN(dt.getTime())) return dt.getTime();
+  }
+
+  // DD MMM YYYY HH:mm (mis. "07 Des 2026 16:59")
+  const parsed = Date.parse(s);
+  if (!Number.isNaN(parsed)) return parsed;
+  return null;
+}
+
+export function formatSlaDeadlineShort(raw?: string): string {
+  const clean = String(raw || '').trim();
+  if (!clean || clean === '-' || clean === '/') return '';
+  const ms = parseSlaDeadlineMs(clean);
+  if (ms === null) return clean;
+  const d = new Date(ms);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mmm = SHORT_MONTHS_ID[d.getMonth()] || 'Jan';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${dd} ${mmm}, ${hh}.${mm}`;
+}
+
+export function classifyStorePullUrgency(
+  serviceTier?: string,
+  courierGroup?: string,
+  courierName?: string,
+  shipByDeadline?: string,
+  nowMs: number = Date.now()
+): StorePullUrgency {
+  const tier = String(serviceTier || '').trim().toLowerCase();
+  const grp = String(courierGroup || '').trim().toUpperCase();
+  const courier = String(courierName || '').trim().toLowerCase();
+
+  if (tier === 'instan' || grp === 'INSTAN' || /\binstan(t)?\b/.test(courier)) {
+    return 'urgent';
+  }
+  const slaMs = parseSlaDeadlineMs(shipByDeadline);
+  if (slaMs !== null && slaMs - nowMs <= 60 * 60 * 1000) {
+    return 'urgent';
+  }
+  if (tier === 'sameday' || grp === 'SAMEDAY' || /same\s*day/.test(courier)) {
+    return 'medium';
+  }
+  return 'normal';
+}
+
 export function adaptOnlineOrdersForStorePull(
   orders: Array<{
     id: string;
@@ -242,6 +315,9 @@ export function adaptOnlineOrdersForStorePull(
     daily_seq_no?: number | null;
     courier_name?: string;
     recipient_name?: string;
+    service_tier?: string;
+    courier_group?: string;
+    ship_by_deadline?: string;
     items: Array<{
       sku: string;
       nama_produk: string;
@@ -257,6 +333,9 @@ export function adaptOnlineOrdersForStorePull(
     dailySeqNo: o.daily_seq_no ?? null,
     courierName: o.courier_name || '-',
     recipientName: o.recipient_name || '-',
+    serviceTier: o.service_tier || '',
+    courierGroup: o.courier_group || '',
+    shipByDeadline: o.ship_by_deadline || '',
     items: (o.items || []).filter((it) => it.item_type !== 'packaging'),
   }));
 }
@@ -278,18 +357,30 @@ export function adaptIgLiveOrdersForStorePull(
     }>;
   }>
 ): StorePullOrderInput[] {
-  return orders.map((o) => ({
-    id: o.id,
-    orderNo: o.no_pesanan,
-    dailySeqNo: o.daily_seq_no ?? null,
-    courierName: [o.ekspedisi, o.layanan].filter(Boolean).join(' ').trim() || '-',
-    recipientName: o.nama_pembeli || (o.username_ig ? `@${o.username_ig.replace(/^@/, '')}` : '-'),
-    items: o.items || [],
-  }));
+  return orders.map((o) => {
+    const combinedCourier = [o.ekspedisi, o.layanan].filter(Boolean).join(' ').trim();
+    const lower = combinedCourier.toLowerCase();
+    const serviceTier = /\binstan(t)?\b/.test(lower)
+      ? 'instan'
+      : /same\s*day/.test(lower)
+      ? 'sameday'
+      : 'reguler';
+    return {
+      id: o.id,
+      orderNo: o.no_pesanan,
+      dailySeqNo: o.daily_seq_no ?? null,
+      courierName: combinedCourier || '-',
+      recipientName: o.nama_pembeli || (o.username_ig ? `@${o.username_ig.replace(/^@/, '')}` : '-'),
+      serviceTier,
+      courierGroup: serviceTier === 'instan' ? 'INSTAN' : serviceTier === 'sameday' ? 'SAMEDAY' : '',
+      shipByDeadline: '',
+      items: o.items || [],
+    };
+  });
 }
 
 /**
- * Evaluasi apakah 1 pesanan memiliki item dengan stok Warehouse = 0 (atau belum termuat -> false)
+ * Evaluasi apakah 1 pesanan memiliki item dengan kekurangan stok Warehouse (shortage > 0)
  * dan apakah tersedia stok di Store atau kosong total.
  */
 export function getOrderStorePullStatus(
@@ -309,8 +400,10 @@ export function getOrderStorePullStatus(
     if (!cleanSku || !stockMap.has(cleanSku)) continue;
 
     const avail = stockMap.get(cleanSku);
-    const whQty = Number(avail?.warehouseTotalQty ?? 0);
-    if (whQty > 0) continue;
+    const whQty = Math.max(0, Number(avail?.warehouseTotalQty ?? 0));
+    const orderedQty = Math.max(1, Number(it.qty) || 1);
+    const shortageQty = Math.max(0, orderedQty - whQty);
+    if (shortageQty <= 0) continue;
 
     zeroWhItemCount += 1;
     const storeOpts = getAllStoreStocksForSku(
@@ -339,19 +432,29 @@ export function extractStorePullLines(
   orders: StorePullOrderInput[],
   stockMap: Map<string, StorePullStockLike>,
   productCatalog: ProductItem[],
-  storePriority: string[] = []
+  storePriority: string[] = [],
+  nowMs: number = Date.now()
 ): StorePullLine[] {
   const lines: StorePullLine[] = [];
 
   for (const ord of orders) {
+    const urgencyLevel = classifyStorePullUrgency(
+      ord.serviceTier,
+      ord.courierGroup,
+      ord.courierName,
+      ord.shipByDeadline,
+      nowMs
+    );
     (ord.items || []).forEach((it, idx) => {
       if (it.item_type === 'packaging') return;
       const cleanSku = String(it.sku || '').trim().toUpperCase();
       if (!cleanSku || !stockMap.has(cleanSku)) return;
 
       const avail = stockMap.get(cleanSku);
-      const whQty = Number(avail?.warehouseTotalQty ?? 0);
-      if (whQty > 0) return;
+      const whQty = Math.max(0, Number(avail?.warehouseTotalQty ?? 0));
+      const orderedQty = Math.max(1, Number(it.qty) || 1);
+      const shortageQty = Math.max(0, orderedQty - whQty);
+      if (shortageQty <= 0) return;
 
       const lookup = lookupProductBySku(
         cleanSku,
@@ -365,7 +468,6 @@ export function extractStorePullLines(
         storePriority,
         avail?.storeStocks || []
       );
-      const qtyNeeded = Math.max(1, Number(it.qty) || 1);
 
       lines.push({
         key: `${ord.id}::${cleanSku}::${idx}`,
@@ -374,10 +476,14 @@ export function extractStorePullLines(
         dailySeqNo: ord.dailySeqNo ?? null,
         courierName: ord.courierName || '-',
         recipientName: ord.recipientName || '-',
+        serviceTier: ord.serviceTier || '',
+        courierGroup: ord.courierGroup || '',
+        shipByDeadline: ord.shipByDeadline || '',
+        urgencyLevel,
         sku: cleanSku,
         namaProduk: lookup.nama_produk || it.nama_produk || cleanSku,
         size: lookup.size || it.size || '-',
-        qtyNeeded,
+        qtyNeeded: shortageQty,
         warehouseQty: whQty,
         storeOptions,
         isOutOfStockAll: storeOptions.length === 0,
@@ -600,47 +706,136 @@ export function autoAssignOptimalStores(
   };
 }
 
-function formatSizeTag(size?: string): string {
+function formatShortSizeTag(size?: string): string {
   const clean = String(size || '').trim();
   if (!clean || clean === '-' || clean.toLowerCase() === 'default') return '';
-  if (/^size\s+/i.test(clean)) return ` (${clean})`;
-  return ` (Size ${clean})`;
+  return ` (${clean})`;
 }
 
 /**
  * Bangun teks permintaan ambil barang siap-kopas untuk 1 Store tertentu.
- * Setiap item wajib mencantumkan No. Pesanan terkait meskipun digabung dalam 1 pesan Store yang sama.
+ * - Mengelompokkan item yang dibutuhkan saja di bawah tiap No. Pesanan (Instant = Urgent, Same Day = Medium, SLA <= 1 jam = Urgent).
+ * - Seluruh item yang dikirim ke Store hanya mencakup qty kekurangan (shortage > 0).
  */
 export function generateStorePullWording(
   group: StorePullGroup,
-  channelLabel: string
+  channelLabel: string,
+  nowMs: number = Date.now()
 ): string {
   const headerChannel = channelLabel ? `pesanan ${channelLabel}` : 'pesanan online';
+
+  // Kelompokkan item per No. Pesanan
+  const orderMap = new Map<
+    string,
+    {
+      orderNo: string;
+      dailySeqNo: number | null;
+      courierName: string;
+      serviceTier: string;
+      courierGroup: string;
+      shipByDeadline: string;
+      urgencyLevel: StorePullUrgency;
+      items: StorePullLine[];
+    }
+  >();
+
+  for (const item of group.items) {
+    const u =
+      item.urgencyLevel ||
+      classifyStorePullUrgency(
+        item.serviceTier,
+        item.courierGroup,
+        item.courierName,
+        item.shipByDeadline,
+        nowMs
+      );
+    const existing = orderMap.get(item.orderNo);
+    if (existing) {
+      existing.items.push(item);
+      if (u === 'urgent') existing.urgencyLevel = 'urgent';
+      else if (u === 'medium' && existing.urgencyLevel === 'normal') existing.urgencyLevel = 'medium';
+    } else {
+      orderMap.set(item.orderNo, {
+        orderNo: item.orderNo,
+        dailySeqNo: item.dailySeqNo,
+        courierName: item.courierName,
+        serviceTier: item.serviceTier || '',
+        courierGroup: item.courierGroup || '',
+        shipByDeadline: item.shipByDeadline || '',
+        urgencyLevel: u,
+        items: [item],
+      });
+    }
+  }
+
+  const urgencyWeight = (u: StorePullUrgency) => (u === 'urgent' ? 0 : u === 'medium' ? 1 : 2);
+  const groupedOrders = Array.from(orderMap.values()).sort(
+    (a, b) => urgencyWeight(a.urgencyLevel) - urgencyWeight(b.urgencyLevel)
+  );
+
+  const urgentCount = groupedOrders.filter((o) => o.urgencyLevel === 'urgent').length;
+  const mediumCount = groupedOrders.filter((o) => o.urgencyLevel === 'medium').length;
+
   const lines: string[] = [
-    `Halo tim ${group.storeFullName} (${group.store}), mohon bantuannya siapkan & kirim stok untuk ${headerChannel} (${group.totalPcs} pcs · ${group.distinctOrders} pesanan):`,
+    `Halo Tim ${group.storeFullName} (${group.store}),`,
     '',
   ];
 
-  group.items.forEach((item, idx) => {
-    const seqSuffix = item.dailySeqNo ? ` (#${item.dailySeqNo})` : '';
-    const sizeText = formatSizeTag(item.size);
-    lines.push(`${idx + 1}. No. Pesanan: ${item.orderNo}${seqSuffix}`);
-    lines.push(
-      `   • ${item.namaProduk}${sizeText} — SKU: ${item.sku} × ${item.qtyNeeded} pcs`
-    );
-    if (idx < group.items.length - 1) lines.push('');
+  if (urgentCount > 0) {
+    lines.push('URGENT — Mohon dapat dikonfirmasi dan diproses segera.');
+  }
+
+  lines.push(
+    `Mohon bantuan untuk disiapkan dan dimutasikan dealpos ke Warehouse untuk kebutuhan pesanan ${headerChannel.replace(/^pesanan\s+/i, '')}:`
+  );
+  lines.push('');
+
+  groupedOrders.forEach((ord, idx) => {
+    const seqSuffix = ord.dailySeqNo ? ` (#${ord.dailySeqNo})` : '';
+    const isInstan =
+      ord.serviceTier.toLowerCase() === 'instan' ||
+      ord.courierGroup.toUpperCase() === 'INSTAN' ||
+      /\binstan(t)?\b/i.test(ord.courierName);
+    const levelSuffix =
+      ord.urgencyLevel === 'urgent'
+        ? isInstan
+          ? ' — INSTAN (URGENT)'
+          : ' — URGENT'
+        : ord.urgencyLevel === 'medium'
+        ? ' — SAME DAY (MEDIUM)'
+        : '';
+
+    lines.push(`${idx + 1}. No. Pesanan ${ord.orderNo}${seqSuffix}${levelSuffix}`);
+    const slaFormatted = formatSlaDeadlineShort(ord.shipByDeadline);
+    if (slaFormatted) {
+      lines.push(`SLA : ${slaFormatted}`);
+    }
+    for (const item of ord.items) {
+      const sizeText = formatShortSizeTag(item.size);
+      lines.push(`   • ${item.namaProduk}${sizeText} — ${item.sku} × ${item.qtyNeeded}`);
+    }
+    if (idx < groupedOrders.length - 1) lines.push('');
   });
 
+  const tagParts: string[] = [];
+  if (urgentCount > 0) tagParts.push(`${urgentCount} Urgent`);
+  if (mediumCount > 0) tagParts.push(`${mediumCount} Medium`);
+  const tagSuffix = tagParts.length > 0 ? ` (${tagParts.join(' · ')})` : '';
+
   lines.push('');
-  lines.push('Terima kasih.');
+  lines.push(`Total: ${group.totalPcs} pcs dari ${groupedOrders.length} pesanan${tagSuffix}.`);
+  lines.push(
+    'Mohon konfirmasinya agar dapat saya aturkan pengambilan produknya melalui gosend/grab ataupun kurir internal (OB). Terima kasih.'
+  );
   return lines.join('\n');
 }
 
 export function generateAllStoresPullWording(
   groups: StorePullGroup[],
-  channelLabel: string
+  channelLabel: string,
+  nowMs: number = Date.now()
 ): string {
   return groups
-    .map((g) => generateStorePullWording(g, channelLabel))
+    .map((g) => generateStorePullWording(g, channelLabel, nowMs))
     .join('\n\n━━━━━━━━━━━━━━━━━━━━\n\n');
 }

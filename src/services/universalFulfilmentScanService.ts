@@ -36,7 +36,8 @@ export type UniversalOrderSource =
   | 'ig_live'
   | 'manual_shipment'
   | 'alteration_repair'
-  | 'retur_barang';
+  | 'retur_barang'
+  | 'manual_packing';
 
 export interface UniversalOrderItem {
   sku: string;
@@ -69,6 +70,7 @@ export interface UniversalOrderRecord {
   items: UniversalOrderItem[];
   raw_online_order?: OnlineOrder;
   offline_emergency?: boolean;
+  manual_packing?: boolean;
 }
 
 export interface UniversalHandoverItem {
@@ -237,6 +239,7 @@ export const UNIVERSAL_SOURCE_LABELS: Record<UniversalOrderSource, string> = {
   manual_shipment: 'Manual Shipment',
   alteration_repair: 'Alteration & Repair',
   retur_barang: 'Retur Barang',
+  manual_packing: 'Scan Manual',
 };
 
 export const UNIVERSAL_PACKING_HANDOVER_SQL = `-- Jalankan di SQL Editor Supabase B (https://vxongwtxmhjixhzeoidp.supabase.co)
@@ -1111,6 +1114,42 @@ async function cacheLookupOrdersLocally(records: UniversalOrderRecord[]): Promis
     }
     await setLocalDbMeta(RECENT_ORDERS_IDB_KEY, Array.from(byUid.values()).slice(0, 500));
   } catch {}
+}
+
+export function createManualPackingSessionOrder(params?: {
+  refCode?: string;
+  trackingNo?: string;
+  channelLabel?: string;
+  recipientName?: string;
+}): UniversalOrderRecord {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(
+    now.getHours()
+  )}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const cleanRef = sanitizeScanBarcodeInput(params?.refCode || '').toUpperCase();
+  const cleanTracking = sanitizeScanBarcodeInput(params?.trackingNo || cleanRef).toUpperCase();
+  const cleanChannel = String(params?.channelLabel || '').trim();
+  const cleanRecipient = String(params?.recipientName || '').trim();
+  const orderNo = cleanRef || `PACK-MAN-${stamp}`;
+
+  return {
+    uid: `manual_packing:${orderNo}:${Date.now()}`,
+    source: 'manual_packing',
+    source_label: cleanChannel ? `Scan Manual · ${cleanChannel}` : 'Scan Manual',
+    raw_id: orderNo,
+    order_no: orderNo,
+    tracking_no: cleanTracking,
+    courier_name: cleanChannel || 'Dokumentasi Manual',
+    courier_group: 'MANUAL',
+    recipient_name: cleanRecipient || '-',
+    recipient_phone: '',
+    shipping_address: '',
+    current_status: 'manual',
+    status_label: 'SCAN MANUAL',
+    items: [],
+    manual_packing: true,
+  };
 }
 
 export function createOfflineEmergencyOrder(rawCode: string): UniversalOrderRecord {
@@ -2136,7 +2175,9 @@ export async function saveUniversalPackingRecord(params: {
 
   let computedStatus: 'sesuai' | 'sebagian' | 'kendala' = params.overrideStatus || 'sesuai';
   if (!params.overrideStatus) {
-    if (scannedQty >= expectedQty && expectedQty > 0) {
+    if (params.order.manual_packing) {
+      computedStatus = 'sesuai';
+    } else if (scannedQty >= expectedQty && expectedQty > 0) {
       computedStatus = 'sesuai';
     } else if (scannedQty > 0) {
       computedStatus = 'sebagian';
@@ -2314,7 +2355,8 @@ function buildPackingPreviewRecord(params: {
 
   let computedStatus: 'sesuai' | 'sebagian' | 'kendala' = params.overrideStatus || 'sesuai';
   if (!params.overrideStatus) {
-    if (scannedQty >= expectedQty && expectedQty > 0) computedStatus = 'sesuai';
+    if (params.order.manual_packing) computedStatus = 'sesuai';
+    else if (scannedQty >= expectedQty && expectedQty > 0) computedStatus = 'sesuai';
     else if (scannedQty > 0) computedStatus = 'sebagian';
     else computedStatus = 'kendala';
   }

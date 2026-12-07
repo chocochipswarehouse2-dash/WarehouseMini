@@ -2106,10 +2106,6 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
             stockMap={stockMap}
             productCatalog={productCatalog}
             storePriority={fulfilmentSetup.storePriority}
-            onOpenStorePrioritySetup={() => {
-              setShowStorePullModal(false);
-              setShowSetupModal(true);
-            }}
             onShowToast={onShowToast}
           />
         )}

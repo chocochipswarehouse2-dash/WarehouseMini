@@ -5,7 +5,6 @@ import {
   PackageX,
   RefreshCw,
   RotateCcw,
-  Settings2,
   Sparkles,
   Store,
   X,
@@ -30,7 +29,6 @@ interface OnlineStorePullModalProps {
   stockMap: Map<string, StorePullStockLike>;
   productCatalog: ProductItem[];
   storePriority?: string[];
-  onOpenStorePrioritySetup?: () => void;
   onShowToast?: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
@@ -69,7 +67,6 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
   stockMap,
   productCatalog,
   storePriority = [],
-  onOpenStorePrioritySetup,
   onShowToast,
 }) => {
   const hasSelectedOrders = Boolean(selectedOrderIds && selectedOrderIds.size > 0);
@@ -293,18 +290,6 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              {onOpenStorePrioritySetup && (
-                <button
-                  type="button"
-                  onClick={onOpenStorePrioritySetup}
-                  className="min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/70 inline-flex items-center gap-1.5"
-                  title="Atur urutan prioritas Store untuk ambil stok kosong"
-                >
-                  <Settings2 className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Atur Urutan Store</span>
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={handleResetAutoAssign}

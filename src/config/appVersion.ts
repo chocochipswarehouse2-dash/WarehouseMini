@@ -15,19 +15,30 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.67.4",
-  "versionCode": 874,
-  "buildDate": "6 Desember 2026",
-  "buildHash": "wms-261206-v874-2237",
-  "releaseTitle": "WMS v2.67.4 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v2.68.0",
+  "versionCode": 880,
+  "buildDate": "7 Desember 2026",
+  "buildHash": "wms-261207-v880-0923",
+  "releaseTitle": "WMS v2.68.0 — Store Pull Wording v2, Tabel Multi-Filter & Scan Foto Pengiriman, dan Scan Packing Manual",
   "releaseNotes": [
-    "Memperbaiki pembacaan Tag Price TP (350000) agar tidak terbaca sebagai stok Tunjungan Plaza Surabaya",
-    "Menegakkan Tier-1 Urutan Prioritas Store serta menampilkan wording siap salin langsung di samping daftar item + tombol cepat Atur Urutan Store"
+    "Pembaruan wording tarik store (shortage-only, Instan Urgent/Same Day Medium), tabel kolom terpisah + multi-filter/sort di Penerimaan, Riwayat SJ, & Pengiriman Store, fitur Scan Foto Dokumen Pengiriman, serta mode Scan Manual di Stasiun Packing."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.67.4",
+    "versionCode": 874,
+    "buildDate": "6 Desember 2026",
+    "buildHash": "wms-261206-v874-2237",
+    "releaseTitle": "WMS v2.67.4 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Memperbaiki pembacaan Tag Price TP (350000) agar tidak terbaca sebagai stok Tunjungan Plaza Surabaya",
+      "Menegakkan Tier-1 Urutan Prioritas Store serta menampilkan wording siap salin langsung di samping daftar item + tombol cepat Atur Urutan Store"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.67.3",
     "versionCode": 873,
@@ -106,18 +117,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.65.0 — Pemberian Lokasi 2x (Delta Update) & Re-Sync Lokasi Alternatif",
     "releaseNotes": [
       "Pemberian lokasi 2x (saat import + otomatis Delta Update tepat saat klik Kirim/Cetak Tugas Picking), serta fitur Re-Sync Delta khusus produk belum terpicking dengan deteksi Lokasi Alternatif (Lokasi 2) dan tombol 1-klik lanjut picking ke Lokasi 2 tanpa menyentuh item Picked."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.64.1",
-    "versionCode": 841,
-    "buildDate": "6 Desember 2026",
-    "buildHash": "wms-261206-v841-0925",
-    "releaseTitle": "WMS v2.64.1 — Perbaikan Identitas Store Reguler vs Bazaar",
-    "releaseNotes": [
-      "Perbaikan bug tanda outlet Living World Tangerang (chocolwt) agar tidak tertukar dengan Bazaar Living World Tangerang",
-      "Isolasi tegas pencocokan akun Store reguler vs outlet Bazaar lintas Pesanan, Permak, Dashboard, Pengiriman Store, dan Login"
     ],
     "minSupportedVersion": "v2.0.0"
   }

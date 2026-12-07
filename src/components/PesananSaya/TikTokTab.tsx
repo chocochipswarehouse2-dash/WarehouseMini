@@ -3644,11 +3644,6 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
           stockMap={stockMap}
           productCatalog={productCatalog}
           storePriority={setup.storePriority}
-          onOpenStorePrioritySetup={() => {
-            setShowStorePullModal(false);
-            setSetupModalInitialTab('store_alert');
-            setShowSetupModal(true);
-          }}
           onShowToast={onShowToast}
         />
       )}

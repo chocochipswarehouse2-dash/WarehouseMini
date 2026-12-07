@@ -95,6 +95,7 @@ const SOURCE_BADGE_CLASS: Record<UniversalOrderSource, string> = {
   manual_shipment: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800',
   alteration_repair: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800',
   retur_barang: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800',
+  manual_packing: 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
 };
 
 export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProps> = ({
