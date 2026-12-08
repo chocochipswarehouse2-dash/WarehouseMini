@@ -2,9 +2,7 @@ import {
   supabaseFetch,
   getAreaFromLokasi,
   normalizeLokasi,
-  invalidateStokFisikCache,
   fetchStockForSkus,
-  bumpCloudCacheEpoch,
 } from './supabase';
 import { resolveProductName, resolveProductDisplaySize } from '../utils/sortUtils';
 import type { EnrichedCatalogEntry } from './rackCapacityService';
@@ -682,10 +680,8 @@ export async function executeLocationRelocation(
       await supabaseFetch('log_produk', 'POST', chunk);
     }
 
-    // Refresh caches & notify all listeners across components
-    invalidateStokFisikCache();
-    await fetchStockForSkus(movedSkus).catch(() => {});
-    bumpCloudCacheEpoch('STOCK_RESET').catch(() => {});
+    // Refresh targeted SKUs in-place via delta (avoid global STOCK_RESET storm)
+    await fetchStockForSkus(movedSkus, { forceRefresh: true, emitStockDelta: true }).catch(() => {});
 
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('wms_inventory_updated'));
@@ -941,9 +937,7 @@ export async function executeBatchLocationRelocation(
       await supabaseFetch('log_produk', 'POST', chunk);
     }
 
-    invalidateStokFisikCache();
-    await fetchStockForSkus(Array.from(movedSkuSet)).catch(() => {});
-    bumpCloudCacheEpoch('STOCK_RESET').catch(() => {});
+    await fetchStockForSkus(Array.from(movedSkuSet), { forceRefresh: true, emitStockDelta: true }).catch(() => {});
 
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('wms_inventory_updated'));

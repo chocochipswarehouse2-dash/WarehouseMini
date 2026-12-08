@@ -185,7 +185,7 @@ export async function getAllProductsFromLocalDb(): Promise<ProductItem[]> {
   try {
     const db = await getLocalDb();
     return new Promise<ProductItem[]>((resolve, reject) => {
-      const transaction = db.transaction('products', 'readwrite');
+      const transaction = db.transaction('products', 'readonly');
       const store = transaction.objectStore('products');
       const request = store.getAll();
 
@@ -194,7 +194,8 @@ export async function getAllProductsFromLocalDb(): Promise<ProductItem[]> {
         const clean: ProductItem[] = [];
         const dirtyKeys: string[] = [];
 
-        for (const it of results) {
+        for (let i = 0; i < results.length; i++) {
+          const it = results[i];
           if (it && !isDummyProduct(it)) {
             const sku = String(it.k || (it as any).sku || '').trim().toUpperCase();
             if (sku && !sku.startsWith('#') && !sku.includes('#') && sku !== 'KOLI' && sku !== 'BOX') {
@@ -203,15 +204,20 @@ export async function getAllProductsFromLocalDb(): Promise<ProductItem[]> {
             }
           }
           if (it) {
-            dirtyKeys.push(String(it.k || (it as any).sku || (it as any).id || ''));
+            const dirtyKey = String(it.k || (it as any).sku || (it as any).id || '');
+            if (dirtyKey) dirtyKeys.push(dirtyKey);
           }
         }
 
-        // Clean dirty keys from local database
+        // Clean dirty keys asynchronously in a separate write transaction so reads never block
         if (dirtyKeys.length > 0) {
-          for (const k of dirtyKeys) {
-            if (k) try { store.delete(k); } catch {}
-          }
+          try {
+            const cleanTx = db.transaction('products', 'readwrite');
+            const cleanStore = cleanTx.objectStore('products');
+            for (let i = 0; i < dirtyKeys.length; i++) {
+              try { cleanStore.delete(dirtyKeys[i]); } catch {}
+            }
+          } catch {}
         }
 
         resolve(clean);
@@ -460,72 +466,113 @@ export async function saveInventoryStocksToLocalDb(stocks: StockRealtimeItem[]):
 
   try {
     const db = await getLocalDb();
-    return new Promise<void>((resolve, reject) => {
-      const storeNames = db.objectStoreNames.contains('meta')
-        ? ['inventory_stocks', 'meta']
-        : ['inventory_stocks'];
-      const transaction = db.transaction(storeNames, 'readwrite');
-      const store = transaction.objectStore('inventory_stocks');
-      store.clear();
 
-      // Deduplicate/merge by canonical (SKU, LOKASI) key before writing
-      const mergedMap = new Map<string, StockRealtimeItem & { _areas?: Set<string> }>();
-      for (let i = 0; i < stocks.length; i++) {
-        const item = stocks[i];
-        const cleanSku = String(item.sku || '').trim().toUpperCase();
-        const cleanLoc = String(item.lokasi || '').trim().toUpperCase();
-        if (!cleanSku || !cleanLoc || cleanLoc === '-') continue;
-        const qty = Number(item.sisa_stok) || 0;
-        if (qty === 0) continue;
+    // Deduplicate/merge by canonical (SKU, LOKASI) key before chunked writes
+    const mergedMap = new Map<string, StockRealtimeItem & { _areas?: Set<string> }>();
+    for (let i = 0; i < stocks.length; i++) {
+      const item = stocks[i];
+      const cleanSku = String(item.sku || '').trim().toUpperCase();
+      const cleanLoc = String(item.lokasi || '').trim().toUpperCase();
+      if (!cleanSku || !cleanLoc || cleanLoc === '-') continue;
+      const qty = Number(item.sisa_stok) || 0;
+      if (qty === 0) continue;
 
-        const recordId = `${cleanSku}_${cleanLoc}`;
-        const rawArea = String(item.area || '').trim();
-        const existing = mergedMap.get(recordId);
-        if (!existing) {
-          const areas = new Set<string>();
-          if (rawArea) areas.add(rawArea);
-          mergedMap.set(recordId, {
-            ...item,
-            id: recordId,
-            sku: cleanSku,
-            lokasi: cleanLoc,
-            area: getAreaFromLokasi(cleanLoc, item.area),
-            sisa_stok: qty,
-            _areas: areas,
-          });
-        } else {
-          // Only sum if the row comes from a genuinely distinct area group in stok_real_fisik;
-          // if it's a duplicate cache entry (same area / legacy indexed id), take the latest record without double-counting
-          if (rawArea && existing._areas && !existing._areas.has(rawArea)) {
-            existing._areas.add(rawArea);
-            existing.sisa_stok = (Number(existing.sisa_stok) || 0) + qty;
-          } else if (item.updated_at && (!existing.updated_at || item.updated_at >= existing.updated_at)) {
-            existing.sisa_stok = qty;
-            existing.updated_at = item.updated_at;
-          }
+      const recordId = `${cleanSku}_${cleanLoc}`;
+      const rawArea = String(item.area || '').trim();
+      const existing = mergedMap.get(recordId);
+      if (!existing) {
+        const areas = new Set<string>();
+        if (rawArea) areas.add(rawArea);
+        mergedMap.set(recordId, {
+          ...item,
+          id: recordId,
+          sku: cleanSku,
+          lokasi: cleanLoc,
+          area: getAreaFromLokasi(cleanLoc, item.area),
+          sisa_stok: qty,
+          _areas: areas,
+        });
+      } else {
+        // Only sum if the row comes from a genuinely distinct area group in stok_real_fisik;
+        // if it's a duplicate cache entry (same area / legacy indexed id), take the latest record without double-counting
+        if (rawArea && existing._areas && !existing._areas.has(rawArea)) {
+          existing._areas.add(rawArea);
+          existing.sisa_stok = (Number(existing.sisa_stok) || 0) + qty;
+        } else if (item.updated_at && (!existing.updated_at || item.updated_at >= existing.updated_at)) {
+          existing.sisa_stok = qty;
+          existing.updated_at = item.updated_at;
         }
       }
 
-      mergedMap.forEach((val) => {
-        const { _areas, ...cleanRecord } = val;
-        if ((Number(cleanRecord.sisa_stok) || 0) !== 0) {
-          store.put(cleanRecord);
-        }
-      });
+      if (i > 0 && i % 2500 === 0) {
+        await yieldToMain();
+      }
+    }
 
-      if (db.objectStoreNames.contains('meta')) {
-        const metaStore = transaction.objectStore('meta');
-        metaStore.put({
-          key: 'stocks_sync_meta',
-          lastSync: Date.now(),
-          count: mergedMap.size,
-          updatedAt: new Date().toISOString(),
+    const cleanRecords: StockRealtimeItem[] = [];
+    mergedMap.forEach((val) => {
+      const { _areas, ...cleanRecord } = val;
+      if ((Number(cleanRecord.sisa_stok) || 0) !== 0) {
+        cleanRecords.push(cleanRecord);
+      }
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      const clearTx = db.transaction('inventory_stocks', 'readwrite');
+      clearTx.objectStore('inventory_stocks').clear();
+      clearTx.oncomplete = () => resolve();
+      clearTx.onerror = () => reject(clearTx.error);
+    });
+    await yieldToMain();
+
+    const WRITE_CHUNK = 1500;
+    const hasMeta = db.objectStoreNames.contains('meta');
+    if (cleanRecords.length === 0) {
+      if (hasMeta) {
+        await new Promise<void>((resolve, reject) => {
+          const metaTx = db.transaction('meta', 'readwrite');
+          metaTx.objectStore('meta').put({
+            key: 'stocks_sync_meta',
+            lastSync: Date.now(),
+            count: 0,
+            updatedAt: new Date().toISOString(),
+          });
+          metaTx.oncomplete = () => resolve();
+          metaTx.onerror = () => reject(metaTx.error);
         });
       }
+      return;
+    }
 
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-    });
+    for (let offset = 0; offset < cleanRecords.length; offset += WRITE_CHUNK) {
+      const slice = cleanRecords.slice(offset, offset + WRITE_CHUNK);
+      const isLastChunk = offset + WRITE_CHUNK >= cleanRecords.length;
+      await new Promise<void>((resolve, reject) => {
+        const storeNames = isLastChunk && hasMeta ? ['inventory_stocks', 'meta'] : ['inventory_stocks'];
+        const transaction = db.transaction(storeNames, 'readwrite');
+        const store = transaction.objectStore('inventory_stocks');
+
+        for (let j = 0; j < slice.length; j++) {
+          store.put(slice[j]);
+        }
+
+        if (isLastChunk && hasMeta) {
+          transaction.objectStore('meta').put({
+            key: 'stocks_sync_meta',
+            lastSync: Date.now(),
+            count: cleanRecords.length,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error);
+      });
+
+      if (!isLastChunk) {
+        await yieldToMain();
+      }
+    }
   } catch (err) {
     console.warn('Failed to save inventory stocks in local db:', err);
   }
@@ -781,10 +828,13 @@ export async function replaceAllProductLocationsInLocalDb(
       }
     }
 
+    const changedProducts: ProductItem[] = [];
     for (let i = 0; i < existingProducts.length; i++) {
       const item = existingProducts[i];
       const sku = String(item.k || (item as any).sku || '').trim().toUpperCase();
       const skuLocMap = locMapBySku.get(sku);
+      let nextLocList: Array<{ lokasi: string; qty: number }> = [];
+      let nextLokasi = '';
       if (skuLocMap && skuLocMap.size > 0) {
         const sorted = Array.from(skuLocMap.values()).sort((a, b) => {
           const pA = getPickingPriority(a.lokasi, a.area);
@@ -793,18 +843,29 @@ export async function replaceAllProductLocationsInLocalDb(
           if (b.qty !== a.qty) return b.qty - a.qty;
           return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
         });
-        item.locList = sorted.map((l) => ({ lokasi: l.lokasi, qty: l.qty }));
-        item.lokasi = sorted.map((l) => l.lokasi).join(', ');
-      } else {
-        item.locList = [];
-        item.lokasi = '';
+        nextLocList = sorted.map((l) => ({ lokasi: l.lokasi, qty: l.qty }));
+        nextLokasi = sorted.map((l) => l.lokasi).join(', ');
+      }
+
+      const prevLokasi = String(item.lokasi || '');
+      const prevLocSig = Array.isArray(item.locList)
+        ? item.locList.map((l) => (typeof l === 'string' ? `${l}:0` : `${l.lokasi}:${l.qty ?? 0}`)).join('|')
+        : '';
+      const nextLocSig = nextLocList.map((l) => `${l.lokasi}:${l.qty}`).join('|');
+
+      if (prevLokasi !== nextLokasi || prevLocSig !== nextLocSig) {
+        item.locList = nextLocList;
+        item.lokasi = nextLokasi;
+        changedProducts.push(item);
       }
       if (i > 0 && i % 2500 === 0) {
         await yieldToMain();
       }
     }
 
-    await saveProductsToLocalDb(existingProducts, 'replace');
+    if (changedProducts.length > 0) {
+      await saveProductsToLocalDb(changedProducts, 'merge');
+    }
     if (!options?.skipSaveStocks) {
       await saveInventoryStocksToLocalDb(allActiveStocks);
     }

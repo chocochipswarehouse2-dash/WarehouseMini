@@ -8,18 +8,17 @@
  * - IndexedDB snapshot is written at most once every few seconds, never inside a React state updater.
  * - NEVER mutates stock on its own: this is a read-only mirror of stok_real_fisik (derived from log_produk).
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import type { StockRealtimeItem } from '../../types';
 import {
   fetchSupabaseStokFisikDirect,
   getMemoryStokFisikCache,
   syncSmartLowEgressCache,
 } from '../../services/supabase';
-import { getAllInventoryStocksFromLocalDb, saveInventoryStocksToLocalDb } from '../../services/localDb';
+import { getAllInventoryStocksFromLocalDb } from '../../services/localDb';
 import { globalRealtimeStore } from '../../services/store';
 
-const CATCHUP_STALE_MS = 15 * 1000;
-const SNAPSHOT_SAVE_DELAY_MS = 5000;
+const CATCHUP_STALE_MS = 45 * 1000;
 
 // ----------------------------------------------------------------
 // Module-level store
@@ -27,6 +26,7 @@ const SNAPSHOT_SAVE_DELAY_MS = 5000;
 const stockBySku = new Map<string, StockRealtimeItem[]>();
 let loadedAt = 0;
 let lastSyncedAtTs = 0;
+let lastAppliedMemRef: StockRealtimeItem[] | null = null;
 
 const skuKey = (s: unknown): string => String(s || '').trim().toUpperCase();
 const locKey = (l: unknown): string => String(l || '').trim().toUpperCase();
@@ -132,21 +132,18 @@ export function useInventoryStock(): UseInventoryStock {
   const [error, setError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<number>(() => lastSyncedAtTs);
   const loadingRef = useRef(false);
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const bump = useCallback(() => setVersion((v) => v + 1), []);
-
-  const markSyncedNow = useCallback((ts = Date.now()) => {
-    loadedAt = ts;
-    lastSyncedAtTs = ts;
-    setLastSyncedAt(ts);
+  const bump = useCallback(() => {
+    startTransition(() => {
+      setVersion((v) => v + 1);
+    });
   }, []);
 
-  const scheduleSnapshotSave = useCallback(() => {
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => {
-      saveTimerRef.current = null;
-      saveInventoryStocksToLocalDb(flattenStock()).catch(() => {});
-    }, SNAPSHOT_SAVE_DELAY_MS);
+  const markSyncedNow = useCallback((ts = Date.now(), forceUi = false) => {
+    loadedAt = ts;
+    if (forceUi || lastSyncedAtTs === 0 || Math.abs(ts - lastSyncedAtTs) >= 60_000) {
+      lastSyncedAtTs = ts;
+      setLastSyncedAt(ts);
+    }
   }, []);
 
   const reload = useCallback(
@@ -158,6 +155,7 @@ export function useInventoryStock(): UseInventoryStock {
         if (isStoreEmpty()) {
           const mem = getMemoryStokFisikCache();
           if (mem && mem.length > 0) {
+            lastAppliedMemRef = mem;
             replaceAll(mem);
             loadedAt = 0; // cache hydrate is not yet verified against server
             bump();
@@ -184,7 +182,7 @@ export function useInventoryStock(): UseInventoryStock {
           setPhase('syncing');
           setError(null);
           await syncSmartLowEgressCache().catch(() => {});
-          markSyncedNow();
+          markSyncedNow(Date.now(), false);
           setPhase('ready');
           return;
         }
@@ -194,15 +192,16 @@ export function useInventoryStock(): UseInventoryStock {
 
         const list = await fetchSupabaseStokFisikDirect(manual);
         if (list && list.length > 0) {
+          lastAppliedMemRef = getMemoryStokFisikCache() || list;
           replaceAll(list);
-          markSyncedNow();
+          markSyncedNow(Date.now(), true);
           bump();
           setPhase('ready');
         } else if (isStoreEmpty()) {
           setError('Data stok fisik tidak dapat dimuat dari Supabase. Silakan klik Muat Ulang.');
           setPhase('error');
         } else {
-          markSyncedNow();
+          markSyncedNow(Date.now(), false);
           setPhase('ready');
         }
       } catch (e: any) {
@@ -237,15 +236,15 @@ export function useInventoryStock(): UseInventoryStock {
       const stocks: StockRealtimeItem[] = Array.isArray(detail?.stocks) ? detail.stocks : [];
 
       applyDelta(cleanSkus, stocks);
-      markSyncedNow();
+      lastAppliedMemRef = getMemoryStokFisikCache();
+      markSyncedNow(Date.now(), true);
       bump();
       setPhase('ready');
-      scheduleSnapshotSave();
     };
 
     const handleSmartSyncCompleted = (ev: Event) => {
       const ts = Number((ev as CustomEvent)?.detail?.timestamp) || Date.now();
-      markSyncedNow(ts);
+      markSyncedNow(ts, false);
     };
 
     const handleCatalogOrLocationSoftUpdate = () => {
@@ -253,8 +252,13 @@ export function useInventoryStock(): UseInventoryStock {
       softTimer = setTimeout(() => {
         const mem = getMemoryStokFisikCache();
         if (mem && mem.length > 0) {
+          if (mem === lastAppliedMemRef) {
+            setPhase('ready');
+            return;
+          }
+          lastAppliedMemRef = mem;
           replaceAll(mem);
-          markSyncedNow();
+          markSyncedNow(Date.now(), true);
           bump();
           setPhase('ready');
         } else {
@@ -279,7 +283,6 @@ export function useInventoryStock(): UseInventoryStock {
     return () => {
       if (softTimer) clearTimeout(softTimer);
       if (hardTimer) clearTimeout(hardTimer);
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       window.removeEventListener('wms_sku_locations_patched', handleSkuLocationsPatched);
       window.removeEventListener('wms_smart_sync_completed', handleSmartSyncCompleted);
       window.removeEventListener('wms_full_locations_refreshed', handleCatalogOrLocationSoftUpdate);
@@ -287,7 +290,7 @@ export function useInventoryStock(): UseInventoryStock {
       window.removeEventListener('wms_inventory_updated', handleInventoryHardUpdate);
       window.removeEventListener('wms_stock_updated', handleInventoryHardUpdate);
     };
-  }, [bump, markSyncedNow, reload, scheduleSnapshotSave]);
+  }, [bump, markSyncedNow, reload]);
 
   // Fallback for bulk log_produk events without an individual SKU (per-SKU deltas flow via App.tsx -> wms_sku_locations_patched)
   useEffect(() => {

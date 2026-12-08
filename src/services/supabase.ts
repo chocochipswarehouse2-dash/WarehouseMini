@@ -3,6 +3,7 @@ import { uploadMultipleImagesToGdrive } from './gdriveUpload';
 import { getStoredGasEndpoint, getRecountAuditMap, saveRecountAuditRecord } from './settings';
 import {
   getAllProductsFromLocalDb,
+  getProductsCountFromLocalDb,
   saveProductsToLocalDb,
   saveInventoryStocksToLocalDb,
   getAllInventoryStocksFromLocalDb,
@@ -9820,7 +9821,7 @@ export async function syncSmartLowEgressCache(): Promise<SmartDeltaSyncResult> {
     try {
       // 1. Tiny ~250-byte watermark check (1 row from log_produk + 1 row from wms_system_docs + exact count of master_produk)
       const { url: supaUrl, key: supaKey } = getStoredSupabaseConfig();
-      const [latestLogRes, epochDocRes, masterCountRes, localProducts] = await Promise.allSettled([
+      const [latestLogRes, epochDocRes, masterCountRes, localCountRes] = await Promise.allSettled([
         supabaseFetch<Array<{ id: number; created_at: string }>>(
           'log_produk',
           'GET',
@@ -9841,7 +9842,7 @@ export async function syncSmartLowEgressCache(): Promise<SmartDeltaSyncResult> {
             Prefer: 'count=exact',
           },
         }),
-        getAllProductsFromLocalDb(),
+        getProductsCountFromLocalDb(),
       ]);
 
       const latestLogId =
@@ -9859,9 +9860,7 @@ export async function syncSmartLowEgressCache(): Promise<SmartDeltaSyncResult> {
         }
       }
       const localMasterCount =
-        localProducts.status === 'fulfilled' && Array.isArray(localProducts.value)
-          ? localProducts.value.length
-          : 0;
+        localCountRes.status === 'fulfilled' ? Number(localCountRes.value) || 0 : 0;
 
       let cloudStockResetEpoch = 0;
       let cloudMasterImportEpoch = 0;
@@ -9929,7 +9928,8 @@ export async function syncSmartLowEgressCache(): Promise<SmartDeltaSyncResult> {
         // Fetch ONLY active stok_real_fisik (skipping the 28,000 rows of master_produk -> saves >93% egress!)
         const activeStocks = await fetchSupabaseStokFisikDirect(true);
         if (activeStocks && activeStocks.length > 0) {
-          const updatedProducts = await replaceAllProductLocationsInLocalDb(activeStocks);
+          // `fetchSupabaseStokFisikDirect(true)` already saved `inventory_stocks`, so skip redundant full stock write
+          const updatedProducts = await replaceAllProductLocationsInLocalDb(activeStocks, { skipSaveStocks: true });
           if (updatedProducts && updatedProducts.length > 0) {
             memoryProductCache = updatedProducts;
             memoryProductLastFetch = Date.now();
@@ -10009,8 +10009,8 @@ export async function syncSmartLowEgressCache(): Promise<SmartDeltaSyncResult> {
                 .filter((it): it is ProductItem => !!(it && it.k));
               if (fresh.length > 0) {
                 const all =
-                  localProducts.status === 'fulfilled' && Array.isArray(localProducts.value) && localProducts.value.length > 0
-                    ? localProducts.value
+                  memoryProductCache && memoryProductCache.length > 0
+                    ? memoryProductCache
                     : await getAllProductsFromLocalDb().catch(() => [] as ProductItem[]);
                 const byKey = new Map<string, ProductItem>();
                 for (const it of all || []) byKey.set(String(it.k || '').toUpperCase(), it);

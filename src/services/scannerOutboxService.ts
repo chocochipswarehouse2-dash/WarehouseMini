@@ -13,7 +13,6 @@ import {
   supabaseFetch,
   fetchStockForLocations,
   fetchStockForSkus,
-  bumpCloudCacheEpoch,
   insertStockOpnameQueue,
   getAreaFromLokasi,
   generateUUID,
@@ -2340,11 +2339,9 @@ export async function syncAllPutawayOutboxBatches(): Promise<{
       }
 
       if (syncedBatches > 0) {
-        invalidateStokFisikCache();
         if (allMovedSkus.size > 0) {
-          await fetchStockForSkus(Array.from(allMovedSkus)).catch(() => {});
+          await fetchStockForSkus(Array.from(allMovedSkus), { forceRefresh: true, emitStockDelta: true }).catch(() => {});
         }
-        bumpCloudCacheEpoch('STOCK_RESET').catch(() => {});
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('wms_inventory_updated'));
           window.dispatchEvent(new CustomEvent('wms_stock_updated'));

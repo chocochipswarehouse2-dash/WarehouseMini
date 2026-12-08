@@ -4,6 +4,19 @@
 
 ---
 
+## v2.70.2 — 8 Desember 2026
+**Modul**: Hotfix Anti-Lag, Anti-Crash, & Anti-`STOCK_RESET` Storm Sinkronisasi Delta (`localDb.ts`, `supabase.ts`, `putawayService.ts`, `locationRelocationService.ts`, `scannerOutboxService.ts`, `useInventoryStock.ts`, `App.tsx`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`)
+- **Hentikan Deserialisasi 30.008 Produk per Tick Sync & Lock IndexedDB (`supabase.ts`, `localDb.ts`)**:
+  - Mengganti `getAllProductsFromLocalDb()` pada pengecekan awal `syncSmartLowEgressCache()` dengan `getProductsCountFromLocalDb()` (`store.count()`, ~0,2ms, nol deserialisasi).
+  - Mengubah `getAllProductsFromLocalDb()` menjadi transaksi `'readonly'`, membagi penulisan `saveInventoryStocksToLocalDb()` ke chunk 1.500 baris + `yieldToMain()`, dan membuat `replaceAllProductLocationsInLocalDb()` hanya menulis produk yang benar-benar berubah (`merge` diff-only) serta melewati penulisan ganda stok (`{ skipSaveStocks: true }`).
+- **Hentikan Global `STOCK_RESET` Storm saat Putaway, Relokasi, & Outbox (`putawayService.ts`, `locationRelocationService.ts`, `scannerOutboxService.ts`)**:
+  - Menghapus `bumpCloudCacheEpoch('STOCK_RESET')` & `invalidateStokFisikCache()` dari operasi rutin Putaway, Relokasi Rak, dan Outbox Scanner (kini cukup `fetchStockForSkus(..., { forceRefresh: true, emitStockDelta: true })` per-SKU karena `log_produk` sudah mendorong delta otomatis). `STOCK_RESET` dipertahankan khusus untuk Purge Lokasi & Undo SO.
+- **UI 60fps Saat Burst Scan WA & Halaman Kapasitas (`useInventoryStock.ts`, `App.tsx`)**:
+  - Menghapus penulisan ulang 7.086 baris IDB duplikat di `useInventoryStock.ts`, men-dedup `lastAppliedMemRef`, men-throttle update UI `lastSyncedAt` (60 detik), menaikkan `CATCHUP_STALE_MS` ke 45 detik, serta membungkus `bump()` dan pembaruan 30k `productDatabase` di `App.tsx` ke dalam `startTransition`.
+  - Menghapus `flushLogDeltas` 500ms di `App.tsx`, menggabungkan burst `log_produk` dalam jendela 3.000ms, dan menyesuaikan interval cek latar belakang menjadi 60 detik (tab focus) / 3 menit (aktif).
+
+---
+
 ## v2.70.1 — 8 Desember 2026
 **Modul**: Perbaikan Scan Packing Resi Kosong, Guard Anti-Salah-Masuk `Scan Manual`, & Dukungan Lazada (`UniversalPackingWorkspace.tsx`, `universalFulfilmentScanService.ts`, `onlineFulfilmentService.ts`)
 - **Tautkan Resi 1-Langkah via Scan No. Pesanan (`UniversalPackingWorkspace.tsx`, `universalFulfilmentScanService.ts`, `onlineFulfilmentService.ts`)**:

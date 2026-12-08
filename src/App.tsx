@@ -1932,67 +1932,71 @@ export default function App() {
         if (stockBySku.has(clean)) stockBySku.get(clean)!.push(r);
       });
 
-      setProductDatabase((prev) => {
-        if (!prev || prev.length === 0) return prev;
-        let mutated = false;
-        const next = prev.map((prod) => {
-          const clean = String(prod.k || (prod as any).sku || '').trim().toUpperCase();
-          if (!skuSet.has(clean)) return prod;
-          const rows = stockBySku.get(clean) || [];
-          const locMap = new Map<string, { lokasi: string; qty: number; area: string }>();
-          rows.forEach((r) => {
-            const loc = String(r.lokasi || '').trim().toUpperCase();
-            const qty = Number(r.sisa_stok) || 0;
-            const area = getAreaFromLokasi(loc, r.area);
-            if (loc && loc !== '-' && loc !== 'KOSONG' && qty > 0 && isWarehouseLocation(loc, area)) {
-              const prevLoc = locMap.get(loc);
-              if (prevLoc) prevLoc.qty += qty;
-              else locMap.set(loc, { lokasi: loc, qty, area });
+      startTransition(() => {
+        setProductDatabase((prev) => {
+          if (!prev || prev.length === 0) return prev;
+          let mutated = false;
+          const next = prev.map((prod) => {
+            const clean = String(prod.k || (prod as any).sku || '').trim().toUpperCase();
+            if (!skuSet.has(clean)) return prod;
+            const rows = stockBySku.get(clean) || [];
+            const locMap = new Map<string, { lokasi: string; qty: number; area: string }>();
+            rows.forEach((r) => {
+              const loc = String(r.lokasi || '').trim().toUpperCase();
+              const qty = Number(r.sisa_stok) || 0;
+              const area = getAreaFromLokasi(loc, r.area);
+              if (loc && loc !== '-' && loc !== 'KOSONG' && qty > 0 && isWarehouseLocation(loc, area)) {
+                const prevLoc = locMap.get(loc);
+                if (prevLoc) prevLoc.qty += qty;
+                else locMap.set(loc, { lokasi: loc, qty, area });
+              }
+            });
+            const sortedLocs = Array.from(locMap.values()).sort((a, b) => {
+              const pA = getPickingPriority(a.lokasi, a.area);
+              const pB = getPickingPriority(b.lokasi, b.area);
+              if (pA !== pB) return pA - pB;
+              if (b.qty !== a.qty) return b.qty - a.qty;
+              return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
+            });
+            const nextLocList = sortedLocs.map((l) => ({ lokasi: l.lokasi, qty: l.qty }));
+            const nextLokasi = sortedLocs.map((l) => l.lokasi).join(', ');
+            const prevLokasi = String(prod.lokasi || '');
+            const prevLocSig = Array.isArray(prod.locList)
+              ? prod.locList
+                  .map((l) => (typeof l === 'string' ? `${l}:0` : `${l.lokasi}:${l.qty ?? 0}`))
+                  .join('|')
+              : '';
+            const nextLocSig = nextLocList.map((l) => `${l.lokasi}:${l.qty}`).join('|');
+
+            if (prevLokasi === nextLokasi && prevLocSig === nextLocSig) {
+              return prod;
             }
-          });
-          const sortedLocs = Array.from(locMap.values()).sort((a, b) => {
-            const pA = getPickingPriority(a.lokasi, a.area);
-            const pB = getPickingPriority(b.lokasi, b.area);
-            if (pA !== pB) return pA - pB;
-            if (b.qty !== a.qty) return b.qty - a.qty;
-            return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
-          });
-          const nextLocList = sortedLocs.map((l) => ({ lokasi: l.lokasi, qty: l.qty }));
-          const nextLokasi = sortedLocs.map((l) => l.lokasi).join(', ');
-          const prevLokasi = String(prod.lokasi || '');
-          const prevLocSig = Array.isArray(prod.locList)
-            ? prod.locList
-                .map((l) => (typeof l === 'string' ? `${l}:0` : `${l.lokasi}:${l.qty ?? 0}`))
-                .join('|')
-            : '';
-          const nextLocSig = nextLocList.map((l) => `${l.lokasi}:${l.qty}`).join('|');
 
-          if (prevLokasi === nextLokasi && prevLocSig === nextLocSig) {
-            return prod;
-          }
-
-          mutated = true;
-          return {
-            ...prod,
-            locList: nextLocList,
-            lokasi: nextLokasi,
-          };
+            mutated = true;
+            return {
+              ...prod,
+              locList: nextLocList,
+              lokasi: nextLokasi,
+            };
+          });
+          return mutated ? next : prev;
         });
-        return mutated ? next : prev;
       });
     };
 
     const handleFullLocationsRefreshed = (ev: Event) => {
       const updatedProducts = (ev as CustomEvent)?.detail;
       if (Array.isArray(updatedProducts) && updatedProducts.length > 0) {
-        setProductDatabase(updatedProducts.filter((it: ProductItem) => !isDummyProduct(it)));
+        startTransition(() => {
+          setProductDatabase(updatedProducts.filter((it: ProductItem) => !isDummyProduct(it)));
+        });
       }
     };
 
     window.addEventListener('wms_sku_locations_patched', handleSkuPatched);
     window.addEventListener('wms_full_locations_refreshed', handleFullLocationsRefreshed);
 
-    // Periodic & Tab-Focus Low-Egress Watermark Check (every 90s when active + on tab focus throttled 30s)
+    // Periodic & Tab-Focus Low-Egress Watermark Check (every 3 min when active + on tab focus throttled 60s)
     let lastFocusCheck = 0;
     let focusCatchupTimer: ReturnType<typeof setTimeout> | null = null;
     const handleVisibilityChange = () => {
@@ -2007,7 +2011,7 @@ export default function App() {
         }, 400);
         return;
       }
-      if (Date.now() - lastFocusCheck > 30 * 1000) {
+      if (Date.now() - lastFocusCheck > 60 * 1000) {
         lastFocusCheck = Date.now();
         syncSmartLowEgressCache().catch(() => {});
       }
@@ -2018,7 +2022,7 @@ export default function App() {
       if (document.visibilityState === 'visible') {
         syncSmartLowEgressCache().catch(() => {});
       }
-    }, 90 * 1000);
+    }, 3 * 60 * 1000);
 
     return () => {
       window.removeEventListener('wms_sku_locations_patched', handleSkuPatched);
@@ -2082,14 +2086,12 @@ export default function App() {
 
     let debounceCatalogTimer: any = null;
     let pickingDebounceTimer: any = null;
-    let logDeltaFlushTimer: any = null;
     let stockDeltaTimer: ReturnType<typeof setTimeout> | null = null;
     let reconnectCatchupTimer: ReturnType<typeof setTimeout> | null = null;
     let hasSubscribedOnce = false;
     let pendingMaxLogId = 0;
     const pendingStockDeltaSkus = new Set<string>();
     let incomingPickingRows: Array<{ no_sj: string; tujuan?: string; nama_produk?: string; sku?: string }> = [];
-    const pendingLogDeltaMap = new Map<string, number>();
 
     const flushRealtimeStockDeltas = () => {
       stockDeltaTimer = null;
@@ -2111,32 +2113,6 @@ export default function App() {
           if (maxId > 0) advanceLastSeenLogId(maxId);
         })
         .catch(() => {});
-    };
-
-    const flushLogDeltas = () => {
-      logDeltaFlushTimer = null;
-      if (pendingLogDeltaMap.size === 0) return;
-      const deltas = new Map(pendingLogDeltaMap);
-      pendingLogDeltaMap.clear();
-
-      const changedForIdb: ProductItem[] = [];
-      setProductDatabase((prev) => {
-        if (!prev || prev.length === 0) return prev;
-        let mutated = false;
-        const next = prev.map((p) => {
-          const skuUpper = String(p.k || '').toUpperCase();
-          const delta = deltas.get(skuUpper);
-          if (delta === undefined || delta === 0 || typeof p.q !== 'number') return p;
-          mutated = true;
-          const updated = { ...p, q: Math.max(0, p.q + delta) };
-          changedForIdb.push(updated);
-          return updated;
-        });
-        return mutated ? next : prev;
-      });
-      if (changedForIdb.length > 0) {
-        bulkUpsertProductsInLocalDb(changedForIdb).catch(() => {});
-      }
     };
 
     try {
@@ -2164,7 +2140,7 @@ export default function App() {
                 if (document.hidden) {
                   pendingHiddenCatchupRef.current = true;
                 } else if (!stockDeltaTimer) {
-                  stockDeltaTimer = setTimeout(flushRealtimeStockDeltas, 1000);
+                  stockDeltaTimer = setTimeout(flushRealtimeStockDeltas, 3000);
                 }
               } else {
                 invalidateStokFisikCache();
@@ -2192,24 +2168,6 @@ export default function App() {
                 }
 
                 void processPickingSync(newLog).catch(console.error);
-
-                // Queue local state delta (batched so bulk relocations/deletes never clone 28k arrays per row)
-                if (newLog.sku && newLog.lokasi && newLog.qty) {
-                  const skuUpper = newLog.sku.toUpperCase();
-                  const qty = Number(newLog.qty) || 0;
-                  const signed =
-                    newLog.type === 'IN' || newLog.type === 'ADJ_IN'
-                      ? qty
-                      : newLog.type === 'OUT' || newLog.type === 'ADJ_OUT'
-                      ? -qty
-                      : 0;
-                  if (signed !== 0) {
-                    pendingLogDeltaMap.set(skuUpper, (pendingLogDeltaMap.get(skuUpper) || 0) + signed);
-                    if (!logDeltaFlushTimer) {
-                      logDeltaFlushTimer = setTimeout(flushLogDeltas, 500);
-                    }
-                  }
-                }
               }
               if (payload.eventType === 'INSERT') {
                 const newRow = payload.new as any;
@@ -2875,7 +2833,6 @@ export default function App() {
       return () => {
         if (debounceCatalogTimer) clearTimeout(debounceCatalogTimer);
         if (pickingDebounceTimer) clearTimeout(pickingDebounceTimer);
-        if (logDeltaFlushTimer) clearTimeout(logDeltaFlushTimer);
         if (stockDeltaTimer) clearTimeout(stockDeltaTimer);
         if (reconnectCatchupTimer) clearTimeout(reconnectCatchupTimer);
         globalRealtimeStore.setActiveChannel(null);

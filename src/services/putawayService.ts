@@ -4,9 +4,7 @@ import {
   getAreaFromLokasi,
   normalizeLokasi,
   generateUUID,
-  invalidateStokFisikCache,
   fetchStockForSkus,
-  bumpCloudCacheEpoch,
   parsePickerNamesList,
   mergePickerNamesWithLastActor,
   isSameOperatorIdentity,
@@ -1534,11 +1532,9 @@ export async function completePutawayTask(params: {
 
     const savedTask = await upsertPutawayTask(completedTask, false);
 
-    invalidateStokFisikCache();
     if (movedSkus.length > 0) {
-      await fetchStockForSkus(movedSkus).catch(() => {});
+      await fetchStockForSkus(movedSkus, { forceRefresh: true, emitStockDelta: true }).catch(() => {});
     }
-    bumpCloudCacheEpoch('STOCK_RESET').catch(() => {});
 
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('wms_inventory_updated'));
