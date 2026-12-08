@@ -1,13 +1,11 @@
 {
-  "version": "v2.70.2",
-  "versionCode": 902,
+  "version": "v2.70.3",
+  "versionCode": 903,
   "buildDate": "8 Desember 2026",
-  "buildHash": "wms-261208-v902-2034",
-  "releaseTitle": "WMS v2.70.2 — Hotfix Anti-Lag & Anti-Crash Sinkronisasi Delta",
+  "buildHash": "wms-261208-v903-2108",
+  "releaseTitle": "WMS v2.70.3 — Perbaikan Edit Riwayat Log Presensi",
   "releaseNotes": [
-    "Hentikan pembacaan 30.000 produk IndexedDB setiap tick sinkronisasi (ganti count 0,2ms)",
-    "Hentikan global STOCK_RESET storm saat Putaway/Relokasi & hapus rewrite 7.000 baris duplikat",
-    "Coalesce burst scan WA 3 detik + React startTransition agar UI tetap 60fps"
+    "Perbaikan edit Riwayat Log Presensi di PresensiView menggunakan updatePresensiRecord + Modal Edit responsif (support HH:mm:ss step=1, hapus jam/catatan, status lengkap, & sinkronisasi HrRekapView)"
   ],
   "minSupportedVersion": "v2.0.0"
 }

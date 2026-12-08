@@ -58,6 +58,9 @@ import {
   fetchPresensiToday,
   fetchPresensiRange,
   submitPresensiRecord,
+  updatePresensiRecord,
+  deletePresensiRecord,
+  calculateLatenessStatus,
   fetchRosterShiftList,
   fetchMasterShiftList,
   fetchKaryawanDirectory,
@@ -175,8 +178,9 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
   const [logRecords, setLogRecords] = useState<PresensiRecord[]>([]);
   const [logVisibleCount, setLogVisibleCount] = useState<number>(100);
   const [loadingLog, setLoadingLog] = useState<boolean>(false);
-  const [editingPresensiId, setEditingPresensiId] = useState<number | string | null>(null);
-  const [editPresensiData, setEditPresensiData] = useState<Partial<PresensiRecord>>({});
+  const [editingPresensi, setEditingPresensi] = useState<PresensiRecord | null>(null);
+  const [savingEditPresensi, setSavingEditPresensi] = useState<boolean>(false);
+  const [deletingPresensiId, setDeletingPresensiId] = useState<number | string | null>(null);
 
   // Filter & Search States for Log Presensi
   const [logSearchQuery, setLogSearchQuery] = useState<string>('');
@@ -598,7 +602,8 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
     isSuperadmin(session) ||
     session?.role === 'Super Admin' ||
     session?.role === 'Manager' ||
-    hasPermission(session, 'menu_hr_karyawan')
+    hasPermission(session, 'menu_hr_karyawan') ||
+    hasPermission(session, 'menu_hr_approval')
   );
 
   // Deteksi lokasi user
@@ -1057,6 +1062,201 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
       setSubmittingTukarShift(false);
     }
   };
+
+  const normalizeTimeForInput = (val?: string | null): string => {
+    const s = String(val || '').trim().replace(/\./g, ':');
+    return !s || s === '-' ? '' : s;
+  };
+
+  const handleOpenEditPresensi = (r: PresensiRecord) => {
+    if (r.id == null) return;
+    const resolvedName =
+      r.nama && r.nama.trim().toLowerCase() !== String(r.nik || '').trim().toLowerCase()
+        ? r.nama
+        : getUserPersonName(r.nik, r.nama || r.nik);
+    setEditingPresensi({
+      ...r,
+      nama: resolvedName,
+      shift: r.shift || 'Shift 1',
+      status: r.status || 'Hadir',
+      jam_masuk: normalizeTimeForInput(r.jam_masuk),
+      jam_pulang: normalizeTimeForInput(r.jam_pulang),
+      catatan: r.catatan || '',
+    });
+  };
+
+  const handleRecalcEditStatus = () => {
+    if (!editingPresensi) return;
+    const jamMasuk = normalizeTimeForInput(editingPresensi.jam_masuk);
+    if (!jamMasuk) {
+      onShowToast('Isi Jam Masuk terlebih dahulu sebelum menghitung status keterlambatan.', 'warning');
+      return;
+    }
+    const shiftStr = String(editingPresensi.shift || 'Shift 1').trim();
+    const sLower = shiftStr.toLowerCase();
+    const matchedMaster = shifts.find(
+      (s) => s.nama_shift.trim().toLowerCase() === sLower
+    );
+    let schedStart = matchedMaster?.jam_masuk ? normalizeTimeForInput(matchedMaster.jam_masuk) : '';
+    if (!schedStart) {
+      if (sLower.includes('3b')) schedStart = '11:00';
+      else if (sLower.includes('shift 2') || sLower === '2') schedStart = '09:00';
+      else if (sLower.includes('shift 3') || sLower === '3') schedStart = '12:00';
+      else schedStart = '08:00';
+    }
+    const calc = calculateLatenessStatus(jamMasuk, schedStart, 15);
+    const cleanedNote = String(editingPresensi.catatan || '')
+      .replace(/\s*\|\s*Terlambat \d+ mnt[^\n]*/gi, '')
+      .replace(/Terlambat \d+ mnt[^\n]*/gi, '')
+      .trim();
+    const updatedNote =
+      calc.status === 'Terlambat'
+        ? cleanedNote
+          ? `${cleanedNote} | Terlambat ${calc.minutesLate} mnt (${shiftStr})`
+          : `Terlambat ${calc.minutesLate} mnt (${shiftStr})`
+        : cleanedNote;
+    setEditingPresensi({
+      ...editingPresensi,
+      status: calc.status,
+      catatan: updatedNote,
+    });
+  };
+
+  const handleSaveEditPresensi = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!editingPresensi || editingPresensi.id == null) return;
+    setSavingEditPresensi(true);
+    try {
+      const payload: Partial<PresensiRecord> = {
+        shift: String(editingPresensi.shift || '').trim() || 'Shift 1',
+        status: String(editingPresensi.status || '').trim() || 'Hadir',
+        jam_masuk: editingPresensi.jam_masuk?.trim() || null,
+        jam_pulang: editingPresensi.jam_pulang?.trim() || null,
+        catatan: editingPresensi.catatan?.trim() || null,
+      };
+      const res = await updatePresensiRecord(editingPresensi.id, payload);
+      if (!res.success) {
+        throw new Error(res.error || 'Gagal memperbarui presensi');
+      }
+      const savedRow: PresensiRecord = {
+        ...(res.data || editingPresensi),
+        nama:
+          editingPresensi.nama ||
+          getUserPersonName(editingPresensi.nik, editingPresensi.nik),
+      };
+      setLogRecords((prev) =>
+        prev.map((row) => (row.id === editingPresensi.id ? savedRow : row))
+      );
+      if (
+        todayPresensi &&
+        (todayPresensi.id === editingPresensi.id ||
+          (todayPresensi.nik === editingPresensi.nik &&
+            todayPresensi.tanggal === todayIso))
+      ) {
+        setTodayPresensi(savedRow);
+      }
+      playSuccessBeep();
+      onShowToast('Log presensi berhasil diperbarui!', 'success');
+      setEditingPresensi(null);
+    } catch (err: any) {
+      playErrorBeep();
+      onShowToast(
+        `Gagal update presensi: ${err?.message || 'Error'}`,
+        'error'
+      );
+    } finally {
+      setSavingEditPresensi(false);
+    }
+  };
+
+  const handleDeleteLogPresensi = async (r: PresensiRecord) => {
+    if (r.id == null) return;
+    const displayName =
+      r.nama && r.nama.trim().toLowerCase() !== String(r.nik || '').trim().toLowerCase()
+        ? r.nama
+        : getUserPersonName(r.nik, r.nama || r.nik);
+    if (
+      !window.confirm(
+        `Hapus log presensi ${displayName} (${r.nik}) pada ${r.tanggal}? Tindakan ini tidak dapat dibatalkan.`
+      )
+    ) {
+      return;
+    }
+    setDeletingPresensiId(r.id);
+    try {
+      const res = await deletePresensiRecord(r.id);
+      if (!res.success) {
+        throw new Error(res.error || 'Gagal menghapus log presensi');
+      }
+      setLogRecords((prev) => prev.filter((row) => row.id !== r.id));
+      if (
+        todayPresensi &&
+        (todayPresensi.id === r.id ||
+          (todayPresensi.nik === r.nik && todayPresensi.tanggal === todayIso))
+      ) {
+        setTodayPresensi(null);
+      }
+      playSuccessBeep();
+      onShowToast(`Log presensi ${displayName} berhasil dihapus.`, 'success');
+    } catch (err: any) {
+      playErrorBeep();
+      onShowToast(
+        `Gagal menghapus log presensi: ${err?.message || 'Error'}`,
+        'error'
+      );
+    } finally {
+      setDeletingPresensiId(null);
+    }
+  };
+
+  const editShiftOptions = useMemo(() => {
+    const defaults = [
+      'Shift 1',
+      'Shift 2',
+      'Shift 3a',
+      'Shift 3b',
+      'Libur',
+      'Cuti',
+      'Izin',
+      'Sakit',
+    ];
+    const fromMaster = shifts.map((s) => s.nama_shift?.trim()).filter(Boolean) as string[];
+    const current = editingPresensi?.shift?.trim() ? [editingPresensi.shift.trim()] : [];
+    const seen = new Set<string>();
+    const combined: string[] = [];
+    for (const val of [...fromMaster, ...defaults, ...current]) {
+      const key = val.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        combined.push(val);
+      }
+    }
+    return combined;
+  }, [shifts, editingPresensi?.shift]);
+
+  const editStatusOptions = useMemo(() => {
+    const defaults = [
+      'Hadir',
+      'Tepat Waktu',
+      'Terlambat',
+      'Izin',
+      'Cuti',
+      'Sakit',
+      'Alpha',
+      'Libur',
+    ];
+    const current = editingPresensi?.status?.trim() ? [editingPresensi.status.trim()] : [];
+    const seen = new Set<string>();
+    const combined: string[] = [];
+    for (const val of [...defaults, ...current]) {
+      const key = val.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        combined.push(val);
+      }
+    }
+    return combined;
+  }, [editingPresensi?.status]);
 
   const canViewPresensi = userIsAdmin || hasPermission(session, 'menu_hr_presensi');
 
@@ -2073,143 +2273,79 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
                           ? r.nama
                           : getUserPersonName(r.nik, r.nama || r.nik)}
                       </td>
-                      {editingPresensiId === r.id ? (
-                        <>
-                          <td className="p-3">
-                            <select
-                              value={editPresensiData.shift || 'Shift 1'}
-                              onChange={(e) => setEditPresensiData({ ...editPresensiData, shift: e.target.value })}
-                              className="border p-1.5 rounded-lg text-xs bg-white dark:bg-slate-900"
-                            >
-                              <option value="Shift 1">Shift 1 (08:00 - 17:00)</option>
-                              <option value="Shift 2">Shift 2 (09:00 - 18:00)</option>
-                              <option value="Shift 3a">Shift 3a (12:00 - 21:00)</option>
-                              <option value="Shift 3b">Shift 3b (11:00 - 20:00)</option>
-                              <option value="Libur">Libur (Off)</option>
-                              <option value="Cuti">Cuti</option>
-                              <option value="Izin">Izin</option>
-                              <option value="Sakit">Sakit</option>
-                            </select>
-                          </td>
-                          <td className="p-3">
-                            <input
-                              type="time"
-                              value={editPresensiData.jam_masuk || ''}
-                              onChange={(e) => setEditPresensiData({ ...editPresensiData, jam_masuk: e.target.value })}
-                              className="border p-1.5 rounded-lg text-xs font-mono"
-                            />
-                          </td>
-                          <td className="p-3">
-                            <input
-                              type="time"
-                              value={editPresensiData.jam_pulang || ''}
-                              onChange={(e) => setEditPresensiData({ ...editPresensiData, jam_pulang: e.target.value })}
-                              className="border p-1.5 rounded-lg text-xs font-mono"
-                            />
-                          </td>
-                          <td className="p-3">
-                            <select
-                              value={editPresensiData.status || 'Hadir'}
-                              onChange={(e) => setEditPresensiData({ ...editPresensiData, status: e.target.value })}
-                              className="border p-1.5 rounded-lg text-xs"
-                            >
-                              <option value="Hadir">Hadir</option>
-                              <option value="Terlambat">Terlambat</option>
-                              <option value="Alpha">Alpha</option>
-                              <option value="Izin">Izin</option>
-                              <option value="Cuti">Cuti</option>
-                              <option value="Libur">Libur</option>
-                            </select>
-                          </td>
-                          <td className="p-3">
-                            <input
-                              type="text"
-                              value={editPresensiData.catatan || ''}
-                              onChange={(e) => setEditPresensiData({ ...editPresensiData, catatan: e.target.value })}
-                              placeholder="Catatan..."
-                              className="border p-1.5 rounded-lg text-xs w-40 bg-white dark:bg-slate-900"
-                            />
-                          </td>
-                          <td className="p-3 flex items-center gap-1.5">
-                            <button
-                              onClick={async () => {
-                                if (!editPresensiData.id) return;
-                                try {
-                                  await submitPresensiRecord(editPresensiData);
-                                  onShowToast('Presensi berhasil diperbarui', 'success');
-                                  setEditingPresensiId(null);
-                                  loadLogData();
-                                } catch (e: any) {
-                                  onShowToast(`Gagal update: ${e.message || 'Error'}`, 'error');
-                                }
-                              }}
-                              className="p-1 rounded bg-emerald-50 text-emerald-600 hover:bg-emerald-100"
-                            >
-                              <Save className="w-4 h-4" />
-                            </button>
-                            <button onClick={() => setEditingPresensiId(null)} className="p-1 rounded bg-slate-100 text-slate-400">
-                              <X className="w-4 h-4" />
-                            </button>
-                          </td>
-                        </>
-                      ) : (
-                        <>
-                          <td className="p-3">{r.shift}</td>
-                          <td className="p-3 font-mono font-bold">
-                            {evalRes.hasMasuk ? (
-                              <span className="text-emerald-600 dark:text-emerald-400">{r.jam_masuk}</span>
-                            ) : evalRes.isBolosTidakAbsenDatang ? (
-                              <span className="px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[10px] font-bold">
-                                Tidak Absen Datang
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">-</span>
-                            )}
-                          </td>
-                          <td className="p-3 font-mono">
-                            {evalRes.hasPulang ? (
-                              <span className="font-bold">{r.jam_pulang}</span>
-                            ) : evalRes.isBolosTidakAbsenPulang ? (
-                              <span
-                                className="px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[10px] font-bold"
-                                title="Karyawan melakukan tap masuk namun tidak melakukan absen pulang -> Ditandai Bolos (Tidak dihitung masuk kerja)"
-                              >
-                                Tidak Absen Pulang
-                              </span>
-                            ) : (
-                              <span className="text-slate-400">-</span>
-                            )}
-                          </td>
-                          <td className="p-3">
-                            <div className="flex flex-col items-start gap-0.5">
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${isBolosAudit
-                                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60'
-                                  : evalRes.isValidHadir && (r.status === 'Hadir' || r.status === 'Tepat Waktu')
-                                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                    : evalRes.isValidHadir && r.status === 'Terlambat'
-                                      ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
-                                      : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                                  }`}
-                              >
-                                {evalRes.auditStatusLabel}
-                              </span>
-                              {evalRes.isBolosTidakAbsenPulang && r.status && (
-                                <span className="text-[9px] text-slate-400">
-                                  Log awal: {r.status} (Tap Masuk {r.jam_masuk})
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="p-3 text-slate-500 dark:text-slate-400 max-w-xs truncate" title={r.catatan || ''}>
-                            {r.catatan || '-'}
-                          </td>
-                          {userIsAdmin && (
-                            <td className="p-3">
-                              <button onClick={() => { setEditingPresensiId(r.id || null); setEditPresensiData(r); }} className="text-blue-500 p-1 hover:bg-blue-50 rounded"><Edit2 className="w-4 h-4" /></button>
-                            </td>
+                      <td className="p-3">{r.shift}</td>
+                      <td className="p-3 font-mono font-bold">
+                        {evalRes.hasMasuk ? (
+                          <span className="text-emerald-600 dark:text-emerald-400">{r.jam_masuk}</span>
+                        ) : evalRes.isBolosTidakAbsenDatang ? (
+                          <span className="px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[10px] font-bold">
+                            Tidak Absen Datang
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">-</span>
+                        )}
+                      </td>
+                      <td className="p-3 font-mono">
+                        {evalRes.hasPulang ? (
+                          <span className="font-bold">{r.jam_pulang}</span>
+                        ) : evalRes.isBolosTidakAbsenPulang ? (
+                          <span
+                            className="px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[10px] font-bold"
+                            title="Karyawan melakukan tap masuk namun tidak melakukan absen pulang -> Ditandai Bolos (Tidak dihitung masuk kerja)"
+                          >
+                            Tidak Absen Pulang
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">-</span>
+                        )}
+                      </td>
+                      <td className="p-3">
+                        <div className="flex flex-col items-start gap-0.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${isBolosAudit
+                              ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60'
+                              : evalRes.isValidHadir && (r.status === 'Hadir' || r.status === 'Tepat Waktu')
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : evalRes.isValidHadir && r.status === 'Terlambat'
+                                  ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                                  : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                              }`}
+                          >
+                            {evalRes.auditStatusLabel}
+                          </span>
+                          {evalRes.isBolosTidakAbsenPulang && r.status && (
+                            <span className="text-[9px] text-slate-400">
+                              Log awal: {r.status} (Tap Masuk {r.jam_masuk})
+                            </span>
                           )}
-                        </>
+                        </div>
+                      </td>
+                      <td className="p-3 text-slate-500 dark:text-slate-400 max-w-xs truncate" title={r.catatan || ''}>
+                        {r.catatan || '-'}
+                      </td>
+                      {userIsAdmin && (
+                        <td className="p-3">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditPresensi(r)}
+                              disabled={r.id == null}
+                              title="Edit Log Presensi"
+                              className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/40 transition cursor-pointer disabled:opacity-40"
+                            >
+                              <Edit2 className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLogPresensi(r)}
+                              disabled={r.id == null || deletingPresensiId === r.id}
+                              title="Hapus Log Presensi"
+                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40 transition cursor-pointer disabled:opacity-40"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </td>
                       )}
                     </tr>
                   );
@@ -3274,6 +3410,198 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* ================= MODAL EDIT LOG PRESENSI (ADMIN) ================= */}
+      {editingPresensi && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <form
+            onSubmit={handleSaveEditPresensi}
+            className="bg-white dark:bg-[#131d31] rounded-t-3xl sm:rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4 max-h-[92vh] overflow-y-auto"
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                  <Edit2 className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-extrabold text-slate-900 dark:text-white text-sm sm:text-base truncate">
+                    Edit Log Presensi
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    <span className="font-bold text-slate-700 dark:text-slate-200">
+                      {editingPresensi.nama || editingPresensi.nik}
+                    </span>{' '}
+                    • <span className="font-mono">{editingPresensi.nik}</span> •{' '}
+                    <span className="font-mono">{editingPresensi.tanggal}</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !savingEditPresensi && setEditingPresensi(null)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-300 font-bold mb-1">
+                    Shift
+                  </label>
+                  <select
+                    value={editingPresensi.shift || 'Shift 1'}
+                    onChange={(e) =>
+                      setEditingPresensi({ ...editingPresensi, shift: e.target.value })
+                    }
+                    className="w-full px-3 py-2.5 sm:py-2 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    {editShiftOptions.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-slate-600 dark:text-slate-300 font-bold mb-1">
+                    Status Kehadiran
+                  </label>
+                  <select
+                    value={editingPresensi.status || 'Hadir'}
+                    onChange={(e) =>
+                      setEditingPresensi({ ...editingPresensi, status: e.target.value })
+                    }
+                    className="w-full px-3 py-2.5 sm:py-2 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    {editStatusOptions.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-slate-600 dark:text-slate-300 font-bold">
+                      Jam Masuk
+                    </label>
+                    {editingPresensi.jam_masuk && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingPresensi({ ...editingPresensi, jam_masuk: '' })
+                        }
+                        className="text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                      >
+                        Kosongkan
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="time"
+                    step="1"
+                    value={editingPresensi.jam_masuk || ''}
+                    onChange={(e) =>
+                      setEditingPresensi({
+                        ...editingPresensi,
+                        jam_masuk: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2.5 sm:py-2 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-slate-600 dark:text-slate-300 font-bold">
+                      Jam Pulang
+                    </label>
+                    {editingPresensi.jam_pulang && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingPresensi({ ...editingPresensi, jam_pulang: '' })
+                        }
+                        className="text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                      >
+                        Kosongkan
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="time"
+                    step="1"
+                    value={editingPresensi.jam_pulang || ''}
+                    onChange={(e) =>
+                      setEditingPresensi({
+                        ...editingPresensi,
+                        jam_pulang: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2.5 sm:py-2 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              </div>
+
+              {editingPresensi.jam_masuk && (
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Perbarui status telat otomatis sesuai jadwal shift &amp; toleransi 15 mnt?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleRecalcEditStatus}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-[11px] hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer shrink-0"
+                  >
+                    Hitung Status Telat
+                  </button>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-slate-600 dark:text-slate-300 font-bold mb-1">
+                  Catatan
+                </label>
+                <textarea
+                  value={editingPresensi.catatan || ''}
+                  onChange={(e) =>
+                    setEditingPresensi({ ...editingPresensi, catatan: e.target.value })
+                  }
+                  placeholder="Kosongkan jika tidak ada catatan..."
+                  rows={2}
+                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setEditingPresensi(null)}
+                disabled={savingEditPresensi}
+                className="px-4 py-2.5 sm:py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingEditPresensi}
+                className="flex items-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition cursor-pointer disabled:opacity-60"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingEditPresensi ? 'Menyimpan...' : 'Simpan Perubahan'}</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

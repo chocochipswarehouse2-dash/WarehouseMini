@@ -15,20 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.70.2",
-  "versionCode": 902,
+  "version": "v2.70.3",
+  "versionCode": 903,
   "buildDate": "8 Desember 2026",
-  "buildHash": "wms-261208-v902-2034",
-  "releaseTitle": "WMS v2.70.2 — Hotfix Anti-Lag & Anti-Crash Sinkronisasi Delta",
+  "buildHash": "wms-261208-v903-2108",
+  "releaseTitle": "WMS v2.70.3 — Perbaikan Edit Riwayat Log Presensi",
   "releaseNotes": [
-    "Hentikan pembacaan 30.000 produk IndexedDB setiap tick sinkronisasi (ganti count 0,2ms)",
-    "Hentikan global STOCK_RESET storm saat Putaway/Relokasi & hapus rewrite 7.000 baris duplikat",
-    "Coalesce burst scan WA 3 detik + React startTransition agar UI tetap 60fps"
+    "Perbaikan edit Riwayat Log Presensi di PresensiView menggunakan updatePresensiRecord + Modal Edit responsif (support HH:mm:ss step=1, hapus jam/catatan, status lengkap, & sinkronisasi HrRekapView)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.70.2",
+    "versionCode": 902,
+    "buildDate": "8 Desember 2026",
+    "buildHash": "wms-261208-v902-2034",
+    "releaseTitle": "WMS v2.70.2 — Hotfix Anti-Lag & Anti-Crash Sinkronisasi Delta",
+    "releaseNotes": [
+      "Hentikan pembacaan 30.000 produk IndexedDB setiap tick sinkronisasi (ganti count 0,2ms)",
+      "Hentikan global STOCK_RESET storm saat Putaway/Relokasi & hapus rewrite 7.000 baris duplikat",
+      "Coalesce burst scan WA 3 detik + React startTransition agar UI tetap 60fps"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.70.1",
     "versionCode": 901,
@@ -119,17 +130,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Grup WA khusus Picking Online (120363430508883535@g.us) & Blok F (6289651864089-1537358005@g.us)",
       "Anti false-positive Fonnte HTTP 200 status:false, Test Kirim & Kirim Ulang WA, serta whitelist Grup Blok F di GAS Webhook",
       "Perbaikan bug stok Store (BTS/CPJ/MKG) sempat hilang di user lain saat katalog terlambat termuat / pesanan baru masuk via Smart Sync (0 byte egress tambahan)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.68.0",
-    "versionCode": 880,
-    "buildDate": "7 Desember 2026",
-    "buildHash": "wms-261207-v880-0923",
-    "releaseTitle": "WMS v2.68.0 — Store Pull Wording v2, Tabel Multi-Filter & Scan Foto Pengiriman, dan Scan Packing Manual",
-    "releaseNotes": [
-      "Pembaruan wording tarik store (shortage-only, Instan Urgent/Same Day Medium), tabel kolom terpisah + multi-filter/sort di Penerimaan, Riwayat SJ, & Pengiriman Store, fitur Scan Foto Dokumen Pengiriman, serta mode Scan Manual di Stasiun Packing."
     ],
     "minSupportedVersion": "v2.0.0"
   }

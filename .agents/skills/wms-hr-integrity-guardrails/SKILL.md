@@ -48,7 +48,10 @@ Validasi harus dijalankan **ganda**: instan di UI (0 byte egress dari state memo
 ---
 
 ## 3. Aturan Integritas Presensi, KPI & Penggajian
-1. **Anti-Overwrite Tap Masuk Ganda (`submitPresensiRecord`)**: Tap masuk WMS kedua di hari yang sama (`Presensi Masuk via WMS` tanpa `jam_pulang`) **DILARANG menimpa `jam_masuk` & `catatan` tap pagi pertama**.
+1. **Anti-Overwrite Tap Masuk Ganda (`submitPresensiRecord`) vs Edit Manual Admin (`updatePresensiRecord`)**:
+   - Tap masuk WMS kedua di hari yang sama (`Presensi Masuk via WMS` tanpa `jam_pulang`) **DILARANG menimpa `jam_masuk` & `catatan` tap pagi pertama** (`submitPresensiRecord`).
+   - Edit manual Admin/HR di **Riwayat Log Presensi** (`PresensiView.tsx`, `HrRekapView.tsx`, `RosterShiftView.tsx`) **WAJIB memanggil `updatePresensiRecord(id, payload)`**, **BUKAN** `submitPresensiRecord` — karena `submitPresensiRecord` akan menimpa ulang `jam_masuk`/`catatan` lama (via `isDuplicateWmsCheckIn`), menolak penghapusan jam (`|| existing.jam_*`), dan menghitung ulang status telat secara paksa.
+   - `updatePresensiRecord` wajib menyaring kolom non-DB (seperti `nama`), menormalkan `""`/`"-"` -> `null` dan `.` -> `:`, serta memverifikasi baris hasil via `.select(...).maybeSingle()`. UI input waktu wajib memakai `<input type="time" step="1">` agar nilai `HH:mm:ss` valid saat diedit.
 2. **Toleransi Keterlambatan Ketat `<= 15` Menit**: Evaluasi telat wajib memakai jadwal **Roster aktual**; jika `selisih <= 15` menit maka menit terlambat **selalu `0`** meski kolom `status` lama berlabel `Terlambat`.
 3. **Siklus Gaji & Prorate Tidak Masuk Kerja**:
    - Cut-off gaji wajib **26 bulan lalu s/d 25 bulan berjalan** (kalender jadwal shift Roster tetap tanggal 1 s/d akhir bulan).

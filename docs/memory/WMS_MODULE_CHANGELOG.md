@@ -4,6 +4,17 @@
 
 ---
 
+## v2.70.3 — 8 Desember 2026
+**Modul**: Perbaikan Edit Riwayat Log Presensi (`PresensiView.tsx`, `HrRekapView.tsx`, `supabase.ts`, `.agents/skills/wms-hr-integrity-guardrails/SKILL.md`)
+- **Ganti Jalur Simpan Edit Log Presensi ke `updatePresensiRecord` (`PresensiView.tsx`, `supabase.ts`)**:
+  - Memperbaiki bug di tab **Riwayat Log Presensi** yang sebelumnya memanggil `submitPresensiRecord` (fungsi tap masuk/pulang mandiri) sehingga edit Admin selalu tertimpa kembali oleh nilai lama (`isDuplicateWmsCheckIn` & `|| existing.jam_*`), tidak bisa mengosongkan jam/catatan, dan menimpa `status`/`catatan` manual dengan kalkulasi telat otomatis.
+  - Memperketat `updatePresensiRecord(id, updates)` di `supabase.ts`: menyaring hanya kolom tabel `presensi` (membuang `nama`), menormalkan `""`/`"-"` menjadi `null` dan `.` menjadi `:`, serta memverifikasi pembaruan baris via `.select(...).maybeSingle()`.
+- **Modal Edit Presensi Responsif & Presisi `HH:mm:ss` (`PresensiView.tsx`, `HrRekapView.tsx`)**:
+  - Mengganti editor inline tabel 9 kolom menjadi **Modal Edit Log Presensi** yang nyaman di desktop & mobile, mendukung `<input type="time" step="1">` untuk format `HH:mm:ss`, tombol **Kosongkan** pada `jam_masuk`/`jam_pulang`, opsi **Shift** lengkap (`master_shift` + standar), **Status** lengkap (`Hadir`, `Tepat Waktu`, `Terlambat`, `Izin`, `Cuti`, `Sakit`, `Alpha`, `Libur`), tombol opsional **Hitung Status Telat** (toleransi 15 menit), serta tombol **Hapus Log** di tab Log Presensi dan penyelarasan hak `menu_hr_approval`.
+  - Menyelaraskan `HrRekapView.tsx` agar tombol Edit menormalkan `jam_masuk`/`jam_pulang`, menyertakan opsi `Cuti` & `Libur`, tombol **Kosongkan** jam, serta memperbarui state in-place tanpa egress ekstra.
+
+---
+
 ## v2.70.2 — 8 Desember 2026
 **Modul**: Hotfix Anti-Lag, Anti-Crash, & Anti-`STOCK_RESET` Storm Sinkronisasi Delta (`localDb.ts`, `supabase.ts`, `putawayService.ts`, `locationRelocationService.ts`, `scannerOutboxService.ts`, `useInventoryStock.ts`, `App.tsx`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`)
 - **Hentikan Deserialisasi 30.008 Produk per Tick Sync & Lock IndexedDB (`supabase.ts`, `localDb.ts`)**:

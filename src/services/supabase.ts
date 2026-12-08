@@ -11798,24 +11798,68 @@ export async function deleteKaryawanRecord(nik: string): Promise<{ success: bool
  * Fetch all presensi records for a date range (and optional NIK)
  */
 /**
- * Update a presensi record by ID
+ * Update a presensi record by ID (Admin manual edit: sanitizes non-DB columns, normalizes empty strings to null, verifies row update)
  */
 export async function updatePresensiRecord(
   id: string | number,
   updates: Partial<PresensiRecord>
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; data?: PresensiRecord; error?: string }> {
   try {
+    if (id === undefined || id === null || id === '') {
+      return { success: false, error: 'ID log presensi tidak valid' };
+    }
+
+    const patch: Record<string, any> = {};
+    const normalizeTimeVal = (val: string | null | undefined): string | null => {
+      if (val === null || val === undefined) return null;
+      const cleaned = String(val).trim().replace(/\./g, ':');
+      if (!cleaned || cleaned === '-') return null;
+      return cleaned;
+    };
+
+    if (updates.nik !== undefined) {
+      patch.nik = String(updates.nik || '').trim().toUpperCase();
+    }
+    if (updates.tanggal !== undefined) {
+      patch.tanggal = String(updates.tanggal || '').trim();
+    }
+    if (updates.shift !== undefined) {
+      patch.shift = String(updates.shift || '').trim() || 'Shift 1';
+    }
+    if (updates.status !== undefined) {
+      patch.status = String(updates.status || '').trim() || 'Hadir';
+    }
+    if (updates.jam_masuk !== undefined) {
+      patch.jam_masuk = normalizeTimeVal(updates.jam_masuk);
+    }
+    if (updates.jam_pulang !== undefined) {
+      patch.jam_pulang = normalizeTimeVal(updates.jam_pulang);
+    }
+    if (updates.catatan !== undefined) {
+      const cleanedNote = updates.catatan === null ? '' : String(updates.catatan).trim();
+      patch.catatan = cleanedNote ? cleanedNote : null;
+    }
+
+    if (Object.keys(patch).length === 0) {
+      return { success: false, error: 'Tidak ada perubahan untuk disimpan' };
+    }
+
     const sb = getSupabaseClient();
-    const { error } = await sb
+    const { data, error } = await sb
       .from('presensi')
-      .update(updates)
-      .eq('id', id);
+      .update(patch)
+      .eq('id', id)
+      .select('id,nik,tanggal,shift,status,jam_masuk,jam_pulang,catatan')
+      .maybeSingle();
 
     if (error) {
       console.error('Error updating presensi record:', error);
       return { success: false, error: error.message };
     }
-    return { success: true };
+    if (!data) {
+      return { success: false, error: 'Data presensi tidak ditemukan atau tidak terubah di database.' };
+    }
+    return { success: true, data: data as PresensiRecord };
   } catch (err: any) {
     console.error('updatePresensiRecord exception:', err);
     return { success: false, error: err?.message || 'Gagal mengubah log presensi' };

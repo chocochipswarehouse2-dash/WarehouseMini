@@ -419,15 +419,19 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
     setActionLoadingId(editingPresensi.id);
     try {
       const res = await updatePresensiRecord(editingPresensi.id, {
-        jam_masuk: editingPresensi.jam_masuk,
-        jam_pulang: editingPresensi.jam_pulang,
-        shift: editingPresensi.shift,
-        status: editingPresensi.status,
-        catatan: editingPresensi.catatan,
+        jam_masuk: editingPresensi.jam_masuk?.trim() || null,
+        jam_pulang: editingPresensi.jam_pulang?.trim() || null,
+        shift: String(editingPresensi.shift || '').trim() || 'Shift 1',
+        status: String(editingPresensi.status || '').trim() || 'Hadir',
+        catatan: editingPresensi.catatan?.trim() || null,
       });
       if (res.success) {
+        const updatedRow: PresensiRecord = {
+          ...(res.data || editingPresensi),
+          nama: editingPresensi.nama,
+        };
         setPresensiList((prev) =>
-          prev.map((p) => (p.id === editingPresensi.id ? { ...editingPresensi } : p))
+          prev.map((p) => (p.id === editingPresensi.id ? updatedRow : p))
         );
         playSuccessBeep();
         onShowToast('Log presensi berhasil diperbarui!', 'success');
@@ -2761,7 +2765,14 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
                           <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => setEditingPresensi(p)}
+                              onClick={() =>
+                                setEditingPresensi({
+                                  ...p,
+                                  jam_masuk: p.jam_masuk ? String(p.jam_masuk).trim().replace(/\./g, ':') : '',
+                                  jam_pulang: p.jam_pulang ? String(p.jam_pulang).trim().replace(/\./g, ':') : '',
+                                  catatan: p.catatan || '',
+                                })
+                              }
                               className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/40 transition cursor-pointer"
                               title="Edit Log Presensi"
                             >
@@ -3050,15 +3061,28 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
                     <option value="Tepat Waktu">Tepat Waktu</option>
                     <option value="Terlambat">Terlambat</option>
                     <option value="Izin">Izin</option>
+                    <option value="Cuti">Cuti</option>
                     <option value="Sakit">Sakit</option>
                     <option value="Alpha">Alpha</option>
+                    <option value="Libur">Libur</option>
                   </select>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-500 font-bold mb-1">Jam Masuk</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-slate-500 font-bold">Jam Masuk</label>
+                    {editingPresensi.jam_masuk && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingPresensi({ ...editingPresensi, jam_masuk: '' })}
+                        className="text-[10px] font-bold text-rose-500 hover:underline cursor-pointer"
+                      >
+                        Kosongkan
+                      </button>
+                    )}
+                  </div>
                   <input
                     type="time"
                     step="1"
@@ -3068,7 +3092,18 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-500 font-bold mb-1">Jam Pulang</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-slate-500 font-bold">Jam Pulang</label>
+                    {editingPresensi.jam_pulang && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingPresensi({ ...editingPresensi, jam_pulang: '' })}
+                        className="text-[10px] font-bold text-rose-500 hover:underline cursor-pointer"
+                      >
+                        Kosongkan
+                      </button>
+                    )}
+                  </div>
                   <input
                     type="time"
                     step="1"
