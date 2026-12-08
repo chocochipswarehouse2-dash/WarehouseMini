@@ -1,4 +1,4 @@
-import { getSystemDocs, saveSystemDoc, getAreaFromLokasi } from './supabase';
+import { getSystemDocs, saveSystemDoc, getAreaFromLokasi, registerDynamicRackZones } from './supabase';
 import {
   cleanProductName,
   inferCategoryFromProductName,
@@ -13,6 +13,73 @@ const LOCAL_STORAGE_KEY = 'wms_rack_capacity_config_v1';
 
 export type RackZoneColor = 'rose' | 'blue' | 'emerald' | 'amber' | 'purple' | 'cyan' | 'slate';
 
+export interface WarehouseBuilding {
+  id: string;
+  name: string;
+  shortName: string;
+  rukoCount: number;
+  widthMultiplier: number; // 1 = 4m (1 ruko), 2 = 8m (2 ruko gandeng)
+  floorsCount: number;
+  floorLabels: string[];
+  description?: string;
+  docKey: string;
+  storageKey: string;
+}
+
+export const DEFAULT_WAREHOUSE_BUILDINGS: WarehouseBuilding[] = [
+  {
+    id: 'gudang_1',
+    name: 'Gudang 1 — Ruko Warehouse',
+    shortName: 'Gudang 1 (Warehouse)',
+    rukoCount: 1,
+    widthMultiplier: 1,
+    floorsCount: 4,
+    floorLabels: [
+      'Lt.1 Studio & Jahit',
+      'Lt.2 Rak C & D',
+      'Lt.3 Rak A & B',
+      'Lt.4 Kolian (R/V/Z)',
+    ],
+    description: 'Ruko utama penyimpanan rak A–E & kolian R/V',
+    docKey: 'warehouse_3d_layout_v1',
+    storageKey: 'wms3d',
+  },
+  {
+    id: 'gudang_2_blok_f',
+    name: 'Gudang 2 — Ruko Blok F (Office)',
+    shortName: 'Gudang 2 (Blok F)',
+    rukoCount: 2,
+    widthMultiplier: 2,
+    floorsCount: 4,
+    floorLabels: [
+      'Lt.1 Blok F (Studio, Shopee, TikTok)',
+      'Lt.2 Office & Operasional',
+      'Lt.3 Ruang Kerja & Meeting',
+      'Lt.4 Arsip & Penyimpanan',
+    ],
+    description: '2× Ruko Blok F untuk Studio, Live Shopee/TikTok & Office',
+    docKey: 'warehouse_3d_layout_blok_f',
+    storageKey: 'wms3d_gudang_2_blok_f',
+  },
+  {
+    id: 'gudang_3_wh_new',
+    name: 'Gudang 3 — Ruko Warehouse NEW',
+    shortName: 'Gudang 3 (WH NEW)',
+    rukoCount: 1,
+    widthMultiplier: 1,
+    floorsCount: 4,
+    floorLabels: [
+      'Lt.1 Penerimaan & Operasional',
+      'Lt.2 Rak Lantai 2',
+      'Lt.3 Rak Lantai 3',
+      'Lt.4 Kolian / Cadangan',
+    ],
+    description: 'Ruko Warehouse NEW (4 lantai, prefix diatur via Setup)',
+    docKey: 'warehouse_3d_layout_wh_new',
+    storageKey: 'wms3d_gudang_3_wh_new',
+  },
+];
+
 export interface RackZoneRule {
   id: string;
   area: string;         // e.g. 'Warehouse', 'Koli', 'Blok F', 'Aksesoris', 'Transit', 'Perbaikan'
@@ -26,6 +93,18 @@ export interface RackZoneRule {
   defaultMaxCapacity: number; // e.g. 25, 40, 35, 50 (0 jika isUnlimitedCapacity)
   isUnlimitedCapacity?: boolean;
   color: RackZoneColor;
+  warehouseId?: string; // Target building ID (e.g. 'gudang_1', 'gudang_2_blok_f', 'gudang_3_wh_new')
+}
+
+export function getDefaultWarehouseIdForZone(
+  zone: Pick<RackZoneRule, 'area' | 'prefix' | 'staticLocations' | 'id'>
+): string {
+  const areaLower = String(zone.area || '').trim().toLowerCase();
+  const idLower = String(zone.id || '').trim().toLowerCase();
+  if (areaLower === 'blok f' || idLower.startsWith('zone_blok_f')) {
+    return 'gudang_2_blok_f';
+  }
+  return 'gudang_1';
 }
 
 export interface RackLocationOverride {
@@ -53,6 +132,7 @@ export interface RackCapacityConfig {
   version: number;
   updatedAt: string;
   updatedBy?: string;
+  buildings?: WarehouseBuilding[];
   zones: RackZoneRule[];
   overrides: Record<string, RackLocationOverride>;
   evacuationRule?: AbcdToKoliRuleConfig;
@@ -75,6 +155,7 @@ export type RackStatusLevel = 'EMPTY' | 'SAFE' | 'WARNING' | 'FULL' | 'OVERLOAD'
 export interface ComputedRackSlot {
   lokasi: string;
   area: string;
+  warehouseId?: string;
   zoneId: string;
   zoneName: string;
   category: string;
@@ -445,10 +526,19 @@ export const DEFAULT_RACK_ZONES: RackZoneRule[] = [
 ];
 
 export function getDefaultRackCapacityConfig(): RackCapacityConfig {
+  const defaultZones = DEFAULT_RACK_ZONES.map((z) => ({
+    ...z,
+    warehouseId: z.warehouseId || getDefaultWarehouseIdForZone(z),
+  }));
+  registerDynamicRackZones(defaultZones);
   return {
-    version: 9,
+    version: 10,
     updatedAt: new Date().toISOString(),
-    zones: DEFAULT_RACK_ZONES,
+    buildings: DEFAULT_WAREHOUSE_BUILDINGS.map((b) => ({
+      ...b,
+      floorLabels: [...b.floorLabels],
+    })),
+    zones: defaultZones,
     overrides: {},
     evacuationRule: { ...DEFAULT_ABCD_TO_KOLI_RULE },
     refillMaxPerSkuAbcd: 12,
@@ -629,11 +719,63 @@ export function normalizeAndMigrateRackConfig(raw: RackCapacityConfig): RackCapa
       }
     : { ...DEFAULT_ABCD_TO_KOLI_RULE };
 
+  const incomingBuildings = Array.isArray(raw.buildings) ? raw.buildings : [];
+  const mergedBuildings: WarehouseBuilding[] = [];
+  const seenBuildingIds = new Set<string>();
+
+  for (const b of incomingBuildings) {
+    if (!b || !b.id) continue;
+    const defMatch = DEFAULT_WAREHOUSE_BUILDINGS.find((db) => db.id === b.id);
+    const floorsCount = Math.max(1, Math.min(8, Number(b.floorsCount) || defMatch?.floorsCount || 4));
+    const fallbackLabels = defMatch?.floorLabels || [];
+    const incomingLabels = Array.isArray(b.floorLabels) ? b.floorLabels : [];
+    const normalizedLabels: string[] = [];
+    for (let i = 0; i < floorsCount; i++) {
+      normalizedLabels.push(String(incomingLabels[i] || fallbackLabels[i] || `Lantai ${i + 1}`).trim());
+    }
+    mergedBuildings.push({
+      id: String(b.id).trim(),
+      name: String(b.name || defMatch?.name || b.id).trim(),
+      shortName: String(b.shortName || defMatch?.shortName || b.name || b.id).trim(),
+      rukoCount: Math.max(1, Number(b.rukoCount) || defMatch?.rukoCount || 1),
+      widthMultiplier: Math.max(1, Math.min(4, Number(b.widthMultiplier) || defMatch?.widthMultiplier || 1)),
+      floorsCount,
+      floorLabels: normalizedLabels,
+      description: b.description !== undefined ? b.description : defMatch?.description,
+      docKey: String(b.docKey || defMatch?.docKey || `warehouse_3d_layout_${b.id}`).trim(),
+      storageKey: String(b.storageKey || defMatch?.storageKey || `wms3d_${b.id}`).trim(),
+    });
+    seenBuildingIds.add(String(b.id).trim());
+  }
+
+  for (const defB of DEFAULT_WAREHOUSE_BUILDINGS) {
+    if (!seenBuildingIds.has(defB.id)) {
+      mergedBuildings.push({
+        ...defB,
+        floorLabels: [...defB.floorLabels],
+      });
+      seenBuildingIds.add(defB.id);
+    }
+  }
+
+  const finalZones = upgradedZones.map((z) => {
+    const wh = z.warehouseId && seenBuildingIds.has(z.warehouseId)
+      ? z.warehouseId
+      : getDefaultWarehouseIdForZone(z);
+    return {
+      ...z,
+      warehouseId: wh,
+    };
+  });
+
+  registerDynamicRackZones(finalZones);
+
   return {
-    version: Math.max(9, raw.version || 9),
+    version: Math.max(10, raw.version || 10),
     updatedAt: raw.updatedAt || new Date().toISOString(),
     updatedBy: raw.updatedBy,
-    zones: upgradedZones,
+    buildings: mergedBuildings,
+    zones: finalZones,
     overrides: raw.overrides || {},
     evacuationRule: migratedEvac,
     refillMaxPerSkuAbcd: Math.max(1, Number(raw.refillMaxPerSkuAbcd) || 12),
@@ -675,9 +817,10 @@ export async function fetchRackCapacityConfig(): Promise<RackCapacityConfig> {
       const remote = JSON.parse(target.content) as RackCapacityConfig;
       if (remote && Array.isArray(remote.zones) && remote.zones.length > 0) {
         const merged = normalizeAndMigrateRackConfig({
-          version: remote.version || 5,
+          version: remote.version || 10,
           updatedAt: remote.updatedAt || target.updated_at || new Date().toISOString(),
           updatedBy: remote.updatedBy || target.updated_by,
+          buildings: remote.buildings,
           zones: remote.zones,
           overrides: remote.overrides || {},
           evacuationRule: remote.evacuationRule,
@@ -700,19 +843,24 @@ export async function persistRackCapacityConfig(
   config: RackCapacityConfig,
   updatedBy = 'Admin'
 ): Promise<RackCapacityConfig> {
-  const next: RackCapacityConfig = {
+  const normalized = normalizeAndMigrateRackConfig({
     ...config,
-    version: Math.max(5, config.version || 5),
+    version: Math.max(10, config.version || 10),
     updatedAt: new Date().toISOString(),
     updatedBy,
-  };
-  saveLocalRackCapacityConfig(next);
+  });
+  saveLocalRackCapacityConfig(normalized);
   await saveSystemDoc({
     section_id: RACK_CAPACITY_DOC_ID,
-    content: JSON.stringify(next),
+    content: JSON.stringify(normalized),
     updated_by: updatedBy,
   });
-  return next;
+  try {
+    window.dispatchEvent(new CustomEvent('wms_rack_capacity_config_updated', { detail: normalized }));
+  } catch {
+    // ignore dispatch errors outside browser
+  }
+  return normalized;
 }
 
 export function getRackStatusLevel(currentQty: number, maxCapacity: number, isUnlimited = false): RackStatusLevel {
@@ -1089,6 +1237,7 @@ export function computeAllRackSlots(
     {
       lokasi: string;
       area: string;
+      warehouseId: string;
       zoneId: string;
       zoneName: string;
       category: string;
@@ -1102,10 +1251,12 @@ export function computeAllRackSlots(
 
   for (const zone of config.zones) {
     const locs = expandZoneLocations(zone);
+    const zoneWhId = zone.warehouseId || getDefaultWarehouseIdForZone(zone);
     for (const loc of locs) {
       slotMetaMap.set(loc, {
         lokasi: loc,
         area: zone.area,
+        warehouseId: zoneWhId,
         zoneId: zone.id,
         zoneName: zone.zoneName,
         category: zone.category,
@@ -1141,6 +1292,11 @@ export function computeAllRackSlots(
       slotMetaMap.set(loc, {
         lokasi: loc,
         area: nextArea,
+        warehouseId: getDefaultWarehouseIdForZone({
+          id: inferred.zoneId,
+          area: nextArea,
+          prefix: loc,
+        }),
         zoneId: inferred.zoneId,
         zoneName: inferred.zoneName,
         category: ov.category?.trim() || inferred.category,
@@ -1160,6 +1316,11 @@ export function computeAllRackSlots(
       slotMetaMap.set(loc, {
         lokasi: loc,
         area: inferred.area,
+        warehouseId: getDefaultWarehouseIdForZone({
+          id: inferred.zoneId,
+          area: inferred.area,
+          prefix: loc,
+        }),
         zoneId: inferred.zoneId,
         zoneName: inferred.zoneName,
         category: inferred.category,
@@ -1192,6 +1353,7 @@ export function computeAllRackSlots(
     result.push({
       lokasi: loc,
       area: meta.area,
+      warehouseId: meta.warehouseId,
       zoneId: meta.zoneId,
       zoneName: meta.zoneName,
       category: meta.category,

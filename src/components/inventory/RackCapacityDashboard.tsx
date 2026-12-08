@@ -35,6 +35,7 @@ import {
   ClipboardList,
   Users,
   Map as MapIcon,
+  Building2,
 } from 'lucide-react';
 import type { StockRealtimeItem, UserSession, LogProdukItem, ProductItem, PutawayTask } from '../../types';
 import { supabaseFetch } from '../../services/supabase';
@@ -84,6 +85,9 @@ import {
   type SimulationMove,
   type RackStatusLevel,
   type EnrichedCatalogEntry,
+  type WarehouseBuilding,
+  DEFAULT_WAREHOUSE_BUILDINGS,
+  getDefaultWarehouseIdForZone,
   loadLocalRackCapacityConfig,
   fetchRackCapacityConfig,
   persistRackCapacityConfig,
@@ -121,7 +125,7 @@ interface RackCapacityDashboardProps {
 
 type ViewMode = 'GRID' | 'TABLE';
 type StatusFilter = 'ALL' | 'OVERLOAD' | 'WARNING_FULL' | 'SAFE' | 'EMPTY';
-type SetupTab = 'ZONES' | 'SINGLE_OVERRIDE' | 'ADD_ZONE' | 'BUFFER_RULES';
+type SetupTab = 'ZONES' | 'SINGLE_OVERRIDE' | 'ADD_ZONE' | 'BUFFER_RULES' | 'BUILDINGS';
 
 const COLOR_STYLES: Record<
   RackZoneColor,
@@ -313,15 +317,22 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   const [inlineEditCap, setInlineEditCap] = useState<number>(25);
 
   // Setup Modal State
+  const [selectedBuildingId, setSelectedBuildingId] = useState<string>('ALL');
   const [isSetupModalOpen, setIsSetupModalOpen] = useState(false);
   const [setupTab, setSetupTab] = useState<SetupTab>('ZONES');
   const [draftZones, setDraftZones] = useState<RackZoneRule[]>([]);
+  const [draftBuildings, setDraftBuildings] = useState<WarehouseBuilding[]>(() =>
+    DEFAULT_WAREHOUSE_BUILDINGS.map((b) => ({ ...b, floorLabels: [...b.floorLabels] }))
+  );
   const [singleOverrideLoc, setSingleOverrideLoc] = useState('');
   const [singleOverrideCap, setSingleOverrideCap] = useState<number>(25);
   const [singleOverrideCat, setSingleOverrideCat] = useState('');
   const [singleOverrideArea, setSingleOverrideArea] = useState('Warehouse');
 
   // New Zone Form State
+  const [newZoneWarehouseId, setNewZoneWarehouseId] = useState('gudang_3_wh_new');
+  const [newZoneMode, setNewZoneMode] = useState<'RANGE' | 'STATIC'>('RANGE');
+  const [newZoneStaticText, setNewZoneStaticText] = useState('');
   const [newZoneArea, setNewZoneArea] = useState('Warehouse');
   const [newZoneName, setNewZoneName] = useState('');
   const [newZonePrefix, setNewZonePrefix] = useState('');
@@ -331,6 +342,26 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   const [newZoneCat, setNewZoneCat] = useState('');
   const [newZoneCap, setNewZoneCap] = useState<number>(30);
   const [newZoneColor, setNewZoneColor] = useState<RackZoneColor>('blue');
+
+  // New Building Form State (Setup Tab: BUILDINGS)
+  const [newBldName, setNewBldName] = useState('');
+  const [newBldShortName, setNewBldShortName] = useState('');
+  const [newBldRukoCount, setNewBldRukoCount] = useState<number>(1);
+  const [newBldWidthMult, setNewBldWidthMult] = useState<1 | 2>(1);
+  const [newBldFloorsCount, setNewBldFloorsCount] = useState<number>(4);
+  const [newBldDesc, setNewBldDesc] = useState('');
+
+  const buildings = useMemo(
+    () =>
+      config.buildings && config.buildings.length > 0
+        ? config.buildings
+        : DEFAULT_WAREHOUSE_BUILDINGS,
+    [config.buildings]
+  );
+  const totalRukoCount = useMemo(
+    () => buildings.reduce((sum, b) => sum + (Number(b.rukoCount) || 1), 0),
+    [buildings]
+  );
 
   // Rekomendasi Pindah & Refill Rak State
   const [simulationMoves, setSimulationMoves] = useState<SimulationMove[]>([]);
@@ -487,10 +518,20 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         setIsPutawayCreateOpen(true);
       } else if (tool === 'recommendation') {
         setIsSimPanelOpen(true);
-      } else if (tool === 'setup' && canManageCapacityConfig) {
-        const normalized = normalizeAndMigrateRackConfig(config);
-        setDraftZones(normalized.zones.map((z) => ({ ...z })));
-        setIsSetupModalOpen(true);
+      } else if (tool === 'setup' || tool === 'setup_buildings' || tool === 'setup_zones') {
+        if (canManageCapacityConfig) {
+          const normalized = normalizeAndMigrateRackConfig(config);
+          setDraftZones(normalized.zones.map((z) => ({ ...z })));
+          setDraftBuildings(
+            (normalized.buildings || DEFAULT_WAREHOUSE_BUILDINGS).map((b) => ({
+              ...b,
+              floorLabels: [...b.floorLabels],
+            }))
+          );
+          if (tool === 'setup_buildings') setSetupTab('BUILDINGS');
+          else if (tool === 'setup_zones') setSetupTab('ZONES');
+          setIsSetupModalOpen(true);
+        }
       } else if (tool === 'multiselect' && canMultiSelectRacks) {
         setIsMultiSelectMode(true);
       }
@@ -1045,6 +1086,9 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         if (s.area.toUpperCase() !== selAreaUp) return false;
       }
 
+      if (selectedBuildingId !== 'ALL' && (s.warehouseId || 'gudang_1') !== selectedBuildingId) {
+        return false;
+      }
       if (selectedZoneId !== 'ALL' && s.zoneId !== selectedZoneId) return false;
       if (selectedCategory !== 'ALL' && s.category.toUpperCase() !== selectedCategory.toUpperCase()) {
         return false;
@@ -1069,6 +1113,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     });
   }, [
     allSlots,
+    selectedBuildingId,
     selectedArea,
     selectedZoneId,
     selectedCategory,
@@ -1339,9 +1384,16 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     }
   };
 
-  const handleOpenSetupModal = () => {
+  const handleOpenSetupModal = (initialSetupTab?: SetupTab) => {
     const normalized = normalizeAndMigrateRackConfig(config);
     setDraftZones(normalized.zones.map((z) => ({ ...z })));
+    setDraftBuildings(
+      (normalized.buildings || DEFAULT_WAREHOUSE_BUILDINGS).map((b) => ({
+        ...b,
+        floorLabels: [...b.floorLabels],
+      }))
+    );
+    if (initialSetupTab) setSetupTab(initialSetupTab);
     setIsSetupModalOpen(true);
   };
 
@@ -1350,6 +1402,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     try {
       const nextConfig: RackCapacityConfig = {
         ...config,
+        buildings: draftBuildings,
         zones: draftZones,
       };
       const saved = await persistRackCapacityConfig(
@@ -1358,12 +1411,73 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       );
       setConfig(saved);
       setIsSetupModalOpen(false);
-      onNotify?.('Konfigurasi kapasitas zona & rak berhasil diperbarui!', 'success');
+      onNotify?.('Konfigurasi gudang, penempatan prefix & kapasitas rak berhasil diperbarui!', 'success');
     } catch {
       onNotify?.('Konfigurasi disimpan di perangkat lokal.', 'warning');
     } finally {
       setIsSavingConfig(false);
     }
+  };
+
+  const handleSaveBuildingsConfig = async () => {
+    setIsSavingConfig(true);
+    try {
+      const nextConfig: RackCapacityConfig = {
+        ...config,
+        buildings: draftBuildings,
+        zones: draftZones,
+      };
+      const saved = await persistRackCapacityConfig(
+        nextConfig,
+        session?.name || session?.username || 'Admin'
+      );
+      setConfig(saved);
+      setIsSetupModalOpen(false);
+      onNotify?.('Daftar gedung/ruko & penempatan prefix berhasil disimpan!', 'success');
+    } catch {
+      onNotify?.('Pengaturan gedung disimpan di perangkat lokal.', 'warning');
+    } finally {
+      setIsSavingConfig(false);
+    }
+  };
+
+  const handleAddBuilding = () => {
+    const name = newBldName.trim();
+    if (!name) {
+      onNotify?.('Nama gedung / ruko wajib diisi.', 'warning');
+      return;
+    }
+    const shortName = newBldShortName.trim() || name;
+    const slug = name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 20);
+    const id = `gudang_${slug || Date.now()}_${Date.now().toString(36).slice(-4)}`;
+    const floorsCount = Math.max(1, Math.min(8, Number(newBldFloorsCount) || 4));
+    const widthMult = newBldWidthMult === 2 ? 2 : 1;
+    const newBld: WarehouseBuilding = {
+      id,
+      name,
+      shortName,
+      rukoCount: Math.max(1, Number(newBldRukoCount) || widthMult),
+      widthMultiplier: widthMult,
+      floorsCount,
+      floorLabels: Array.from({ length: floorsCount }, (_, i) => `Lantai ${i + 1}`),
+      description:
+        newBldDesc.trim() ||
+        `${Math.max(1, Number(newBldRukoCount) || 1)}× Ruko (${floorsCount} Lantai, lebar ${widthMult * 4}m)`,
+      docKey: `warehouse_3d_layout_${id}`,
+      storageKey: `wms3d_${id}`,
+    };
+    setDraftBuildings((prev) => [...prev, newBld]);
+    setNewBldName('');
+    setNewBldShortName('');
+    setNewBldDesc('');
+    setNewBldRukoCount(1);
+    setNewBldWidthMult(1);
+    setNewBldFloorsCount(4);
+    onNotify?.(`"${shortName}" ditambahkan ke daftar. Jangan lupa klik Simpan Pengaturan Gedung.`, 'info');
   };
 
   const handleSaveEvacuationRule = async (ruleToSave: AbcdToKoliRuleConfig) => {
@@ -1395,43 +1509,73 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   };
 
   const handleAddCustomZone = async () => {
-    const prefix = newZonePrefix.trim().toUpperCase();
     const category = newZoneCat.trim() || 'Umum';
-    const zoneName =
-      newZoneName.trim() ||
-      `Lokasi ${prefix} (${prefix}${String(newZoneStart).padStart(newZonePad, '0')} - ${prefix}${String(newZoneEnd).padStart(newZonePad, '0')})`;
+    const targetWh = newZoneWarehouseId || 'gudang_1';
+    let newRule: RackZoneRule;
 
-    if (!prefix) {
-      onNotify?.('Prefix kode rak (misal: E, F, R) wajib diisi.', 'warning');
-      return;
+    if (newZoneMode === 'STATIC') {
+      const staticLocs = newZoneStaticText
+        .split(/[,;\n]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      if (staticLocs.length === 0) {
+        onNotify?.('Isi minimal 1 kode lokasi statis (misal: OFFICE, STUDIO2).', 'warning');
+        return;
+      }
+      const primaryPrefix = staticLocs[0];
+      const zoneName = newZoneName.trim() || `${primaryPrefix}${staticLocs.length > 1 ? ` (+${staticLocs.length - 1})` : ''}`;
+      newRule = {
+        id: `zone_custom_${Date.now()}`,
+        area: newZoneArea.trim() || 'Warehouse',
+        zoneName,
+        prefix: primaryPrefix,
+        startNum: 0,
+        endNum: 0,
+        padLength: 0,
+        staticLocations: staticLocs,
+        category,
+        defaultMaxCapacity: Math.max(1, newZoneCap),
+        color: newZoneColor,
+        warehouseId: targetWh,
+      };
+    } else {
+      const prefix = newZonePrefix.trim().toUpperCase();
+      if (!prefix) {
+        onNotify?.('Prefix kode rak (misal: E, F, G, H) wajib diisi.', 'warning');
+        return;
+      }
+      const zoneName =
+        newZoneName.trim() ||
+        `Lokasi ${prefix} (${prefix}${String(newZoneStart).padStart(newZonePad, '0')} - ${prefix}${String(newZoneEnd).padStart(newZonePad, '0')})`;
+      newRule = {
+        id: `zone_custom_${Date.now()}`,
+        area: newZoneArea.trim() || 'Warehouse',
+        zoneName,
+        prefix,
+        startNum: Math.max(1, newZoneStart),
+        endNum: Math.max(newZoneStart, newZoneEnd),
+        padLength: Math.max(0, Math.min(4, newZonePad)),
+        category,
+        defaultMaxCapacity: Math.max(1, newZoneCap),
+        color: newZoneColor,
+        warehouseId: targetWh,
+      };
     }
-
-    const newRule: RackZoneRule = {
-      id: `zone_custom_${Date.now()}`,
-      area: newZoneArea.trim() || 'Warehouse',
-      zoneName,
-      prefix,
-      startNum: Math.max(1, newZoneStart),
-      endNum: Math.max(newZoneStart, newZoneEnd),
-      padLength: Math.max(0, Math.min(4, newZonePad)),
-      category,
-      defaultMaxCapacity: Math.max(1, newZoneCap),
-      color: newZoneColor,
-    };
 
     const nextZones = [...config.zones, newRule];
     setDraftZones(nextZones);
     setIsSavingConfig(true);
     try {
       const saved = await persistRackCapacityConfig(
-        { ...config, zones: nextZones },
+        { ...config, buildings: draftBuildings, zones: nextZones },
         session?.name || session?.username || 'Admin'
       );
       setConfig(saved);
       setNewZoneName('');
       setNewZonePrefix('');
+      setNewZoneStaticText('');
       setSetupTab('ZONES');
-      onNotify?.(`Zona baru "${zoneName}" berhasil ditambahkan!`, 'success');
+      onNotify?.(`Zona baru "${newRule.zoneName}" berhasil ditambahkan & ditempatkan!`, 'success');
     } finally {
       setIsSavingConfig(false);
     }
@@ -2046,7 +2190,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
             {canManageCapacityConfig && (
               <button
                 type="button"
-                onClick={handleOpenSetupModal}
+                onClick={() => handleOpenSetupModal()}
                 className="px-3 py-2 text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <Sliders className="w-3.5 h-3.5 text-slate-500 shrink-0" />
@@ -2091,6 +2235,46 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
               </div>
             )}
           </div>
+        </div>
+
+        {/* Multi-Gudang / Multi-Ruko Building Filter Strip */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          <button
+            type="button"
+            onClick={() => setSelectedBuildingId('ALL')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+              selectedBuildingId === 'ALL'
+                ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                : 'bg-slate-50 dark:bg-[#0E1420] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Building2 className="w-3.5 h-3.5" />
+            <span>Semua Gedung ({totalRukoCount} Ruko)</span>
+          </button>
+          {buildings.map((b) => {
+            const isAct = selectedBuildingId === b.id;
+            return (
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => setSelectedBuildingId(isAct ? 'ALL' : b.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+                  isAct
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60'
+                }`}
+              >
+                <span>{b.shortName}</span>
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                    isAct ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-900 text-slate-500'
+                  }`}
+                >
+                  {b.rukoCount} ruko
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* 5-Column Storage Area Segment Strip (Single click to filter area) */}
@@ -4756,15 +4940,15 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
               </button>
             </div>
 
-            {/* Modal Tabs (Responsive Grid 2x2 on Mobile, 4-Cols on Desktop - Bebas Tenggelam & Anti-Scrollbar) */}
+            {/* Modal Tabs (Responsive Grid 2 cols Mobile, 5-Cols Desktop) */}
             <div className="p-3 sm:px-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0E1420] shrink-0">
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
                 {[
                   {
                     id: 'ZONES' as const,
                     number: '1',
-                    title: 'Setup Zona Massal',
-                    subtitle: 'Zona A - D & Area',
+                    title: 'Setup Zona & Prefix',
+                    subtitle: 'Penempatan & Kapasitas',
                   },
                   {
                     id: 'SINGLE_OVERRIDE' as const,
@@ -4775,8 +4959,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   {
                     id: 'ADD_ZONE' as const,
                     number: '3',
-                    title: 'Tambah Area Baru',
-                    subtitle: 'Rentang Lokasi Baru',
+                    title: 'Tambah Prefix Baru',
+                    subtitle: 'Rentang / Lokasi Baru',
                   },
                   {
                     id: 'BUFFER_RULES' as const,
@@ -4784,6 +4968,12 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                     title: 'Buffer & Evakuasi',
                     subtitle: 'Aturan Refill Koli',
                     badge: 'REFILL',
+                  },
+                  {
+                    id: 'BUILDINGS' as const,
+                    number: '5',
+                    title: 'Gudang & Ruko',
+                    subtitle: `${draftBuildings.length} Gedung · ${draftBuildings.reduce((s, b) => s + (b.rukoCount || 1), 0)} Ruko`,
                   },
                 ].map((t) => {
                   const isActive = setupTab === t.id;
@@ -4860,7 +5050,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                     {draftZones.map((z, idx) => (
                       <div
                         key={z.id}
-                        className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0E1420] grid grid-cols-1 sm:grid-cols-6 gap-2.5 items-end"
+                        className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0E1420] grid grid-cols-1 sm:grid-cols-7 gap-2.5 items-end"
                       >
                         <div className="sm:col-span-2">
                           <label className="block text-[10px] font-bold text-slate-400 mb-1">
@@ -4876,6 +5066,26 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                             }}
                             className="w-full px-2.5 py-1.5 text-xs font-bold bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                           />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-400 mb-1">
+                            Penempatan Gudang
+                          </label>
+                          <select
+                            value={z.warehouseId || getDefaultWarehouseIdForZone(z)}
+                            onChange={(e) => {
+                              const next = [...draftZones];
+                              next[idx] = { ...z, warehouseId: e.target.value };
+                              setDraftZones(next);
+                            }}
+                            className="w-full px-2 py-1.5 text-xs font-semibold bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                          >
+                            {draftBuildings.map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.shortName}
+                              </option>
+                            ))}
+                          </select>
                         </div>
                         <div>
                           <label className="block text-[10px] font-bold text-slate-400 mb-1">
@@ -5157,10 +5367,52 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
 
               {setupTab === 'ADD_ZONE' && (
                 <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0E1420] border border-slate-200 dark:border-slate-800 space-y-4">
-                  <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    Tambah Area &amp; Rentang Lokasi Rak Baru
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                      Tambah Prefix &amp; Rentang Lokasi Rak Baru
+                    </div>
+                    <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 self-start">
+                      <button
+                        type="button"
+                        onClick={() => setNewZoneMode('RANGE')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          newZoneMode === 'RANGE'
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'
+                        }`}
+                      >
+                        Rentang Nomor (mis. G001–G100)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNewZoneMode('STATIC')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          newZoneMode === 'STATIC'
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'
+                        }`}
+                      >
+                        Lokasi Statis (mis. OFFICE)
+                      </button>
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                        Penempatan Gudang / Ruko
+                      </label>
+                      <select
+                        value={newZoneWarehouseId}
+                        onChange={(e) => setNewZoneWarehouseId(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-bold bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                      >
+                        {draftBuildings.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                     <div>
                       <label className="block text-[11px] font-bold text-slate-500 mb-1">
                         Nama Area Gudang
@@ -5181,7 +5433,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                         type="text"
                         value={newZoneName}
                         onChange={(e) => setNewZoneName(e.target.value)}
-                        placeholder="Contoh: Lokasi E (E001 - E050)"
+                        placeholder="Contoh: Rak WH New (G001 - G100)"
                         className="w-full px-3 py-2 text-xs bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                       />
                     </div>
@@ -5197,58 +5449,75 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                         className="w-full px-3 py-2 text-xs bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                       />
                     </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-500 mb-1">
-                        Prefix Kode Rak (Huruf)
-                      </label>
-                      <input
-                        type="text"
-                        value={newZonePrefix}
-                        onChange={(e) => setNewZonePrefix(e.target.value.toUpperCase())}
-                        placeholder="Contoh: E atau R"
-                        className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                      />
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <div>
+                    {newZoneMode === 'STATIC' ? (
+                      <div className="sm:col-span-2">
                         <label className="block text-[11px] font-bold text-slate-500 mb-1">
-                          No Awal
+                          Daftar Lokasi Statis (Pisahkan dengan koma)
                         </label>
-                        <NumberInput
-                          min={1}
-                          value={newZoneStart}
-                          selectOnFocus
-                          onValueChange={(val) => setNewZoneStart(Math.max(1, val))}
-                          className="w-full px-2.5 py-2 text-xs font-mono bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                        <input
+                          type="text"
+                          value={newZoneStaticText}
+                          onChange={(e) => setNewZoneStaticText(e.target.value.toUpperCase())}
+                          placeholder="Contoh: STUDIO2, OFFICE, SHOWROOM"
+                          className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                         />
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-500 mb-1">
-                          No Akhir
-                        </label>
-                        <NumberInput
-                          min={1}
-                          emptyFallback={50}
-                          value={newZoneEnd}
-                          selectOnFocus
-                          onValueChange={(val) => setNewZoneEnd(Math.max(1, val))}
-                          className="w-full px-2.5 py-2 text-xs font-mono bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-500 mb-1">
-                          Digit (001)
-                        </label>
-                        <NumberInput
-                          min={0}
-                          max={4}
-                          value={newZonePad}
-                          selectOnFocus
-                          onValueChange={(val) => setNewZonePad(val)}
-                          className="w-full px-2.5 py-2 text-xs font-mono bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                        />
-                      </div>
-                    </div>
+                    ) : (
+                      <>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                            Prefix Kode Rak (Huruf / Kode)
+                          </label>
+                          <input
+                            type="text"
+                            value={newZonePrefix}
+                            onChange={(e) => setNewZonePrefix(e.target.value.toUpperCase())}
+                            placeholder="Contoh: G, H, W2"
+                            className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                          />
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                              No Awal
+                            </label>
+                            <NumberInput
+                              min={1}
+                              value={newZoneStart}
+                              selectOnFocus
+                              onValueChange={(val) => setNewZoneStart(Math.max(1, val))}
+                              className="w-full px-2.5 py-2 text-xs font-mono bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                              No Akhir
+                            </label>
+                            <NumberInput
+                              min={1}
+                              emptyFallback={50}
+                              value={newZoneEnd}
+                              selectOnFocus
+                              onValueChange={(val) => setNewZoneEnd(Math.max(1, val))}
+                              className="w-full px-2.5 py-2 text-xs font-mono bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                              Digit (001)
+                            </label>
+                            <NumberInput
+                              min={0}
+                              max={4}
+                              value={newZonePad}
+                              selectOnFocus
+                              onValueChange={(val) => setNewZonePad(val)}
+                              className="w-full px-2.5 py-2 text-xs font-mono bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+                      </>
+                    )}
                     <div className="grid grid-cols-2 gap-2">
                       <div>
                         <label className="block text-[11px] font-bold text-slate-500 mb-1">
@@ -5295,6 +5564,17 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 </div>
               )}
 
+              {setupTab === 'BUILDINGS' && (
+                <button
+                  type="button"
+                  disabled={isSavingConfig}
+                  onClick={handleSaveBuildingsConfig}
+                  className="px-5 py-2 text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{isSavingConfig ? 'Menyimpan...' : 'Simpan Daftar Gedung & Ruko'}</span>
+                </button>
+              )}
               {setupTab === 'BUFFER_RULES' && (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
@@ -5554,6 +5834,257 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   </div>
                 </div>
               )}
+
+              {setupTab === 'BUILDINGS' && (
+                <div className="space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                    <div>
+                      <h4 className="text-sm font-black text-slate-900 dark:text-white">
+                        Daftar Gedung / Ruko &amp; Penempatan Prefix ({draftBuildings.length} Gedung ·{' '}
+                        {draftBuildings.reduce((sum, b) => sum + (Number(b.rukoCount) || 1), 0)} Ruko)
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Atur nama gedung, jumlah ruko, skala lebar denah (1× = 4m / 2× = 8m), label tiap lantai, serta tambah ruko baru. Penempatan prefix diatur di Tab 1 (Setup Zona &amp; Prefix).
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    {draftBuildings.map((b, bIdx) => {
+                      const assignedZones = draftZones.filter(
+                        (z) => (z.warehouseId || getDefaultWarehouseIdForZone(z)) === b.id
+                      );
+                      return (
+                        <div
+                          key={b.id}
+                          className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0E1420] space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <Building2 className="w-4 h-4 text-indigo-500 shrink-0" />
+                              <span className="text-xs font-black text-slate-900 dark:text-white">
+                                {b.name}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                                {b.rukoCount} ruko · {b.floorsCount} lt · lebar {b.widthMultiplier * 4}m
+                              </span>
+                            </div>
+                            {b.id !== 'gudang_1' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (
+                                    !window.confirm(
+                                      `Hapus gedung "${b.shortName}"? Zona yang tertaut akan dipindahkan ke Gudang 1.`
+                                    )
+                                  ) {
+                                    return;
+                                  }
+                                  setDraftBuildings((prev) => prev.filter((item) => item.id !== b.id));
+                                  setDraftZones((prev) =>
+                                    prev.map((z) =>
+                                      (z.warehouseId || getDefaultWarehouseIdForZone(z)) === b.id
+                                        ? { ...z, warehouseId: 'gudang_1' }
+                                        : z
+                                    )
+                                  );
+                                }}
+                                className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg cursor-pointer"
+                                title="Hapus gedung ini"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
+                            <div className="sm:col-span-2">
+                              <label className="block text-[10px] font-bold text-slate-400 mb-1">
+                                Nama Lengkap Gedung
+                              </label>
+                              <input
+                                type="text"
+                                value={b.name}
+                                onChange={(e) => {
+                                  const next = [...draftBuildings];
+                                  next[bIdx] = { ...b, name: e.target.value };
+                                  setDraftBuildings(next);
+                                }}
+                                className="w-full px-2.5 py-1.5 text-xs font-bold bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-400 mb-1">
+                                Nama Singkat Tab
+                              </label>
+                              <input
+                                type="text"
+                                value={b.shortName}
+                                onChange={(e) => {
+                                  const next = [...draftBuildings];
+                                  next[bIdx] = { ...b, shortName: e.target.value };
+                                  setDraftBuildings(next);
+                                }}
+                                className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                              />
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <div>
+                                <label className="block text-[10px] font-bold text-slate-400 mb-1">
+                                  Jml Ruko
+                                </label>
+                                <NumberInput
+                                  min={1}
+                                  max={10}
+                                  value={b.rukoCount}
+                                  onValueChange={(val) => {
+                                    const next = [...draftBuildings];
+                                    next[bIdx] = { ...b, rukoCount: Math.max(1, val) };
+                                    setDraftBuildings(next);
+                                  }}
+                                  className="w-full px-2 py-1.5 text-xs font-mono bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold text-slate-400 mb-1">
+                                  Skala Lebar
+                                </label>
+                                <select
+                                  value={b.widthMultiplier}
+                                  onChange={(e) => {
+                                    const next = [...draftBuildings];
+                                    next[bIdx] = {
+                                      ...b,
+                                      widthMultiplier: Number(e.target.value) >= 2 ? 2 : 1,
+                                    };
+                                    setDraftBuildings(next);
+                                  }}
+                                  className="w-full px-1.5 py-1.5 text-xs bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                                >
+                                  <option value={1}>1× Ruko (4m)</option>
+                                  <option value={2}>2× Ruko (8m)</option>
+                                </select>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Label Tiap Lantai */}
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {b.floorLabels.map((flLabel, flIdx) => (
+                              <div key={flIdx}>
+                                <label className="block text-[10px] font-bold text-slate-400 mb-1">
+                                  Label Lantai {flIdx + 1}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={flLabel}
+                                  onChange={(e) => {
+                                    const next = [...draftBuildings];
+                                    const updatedLabels = [...b.floorLabels];
+                                    updatedLabels[flIdx] = e.target.value;
+                                    next[bIdx] = { ...b, floorLabels: updatedLabels };
+                                    setDraftBuildings(next);
+                                  }}
+                                  className="w-full px-2.5 py-1 text-[11px] bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                                />
+                              </div>
+                            ))}
+                          </div>
+
+                          {/* Assigned Prefixes Preview */}
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+                            <span className="font-bold text-slate-500">Prefix Terpasang:</span>
+                            {assignedZones.length === 0 ? (
+                              <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                                Belum ada prefix — atur di Tab 1 (Setup Zona &amp; Prefix) atau Tab 3 (Tambah Prefix Baru).
+                              </span>
+                            ) : (
+                              assignedZones.map((az) => (
+                                <span
+                                  key={az.id}
+                                  className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono font-bold text-[10px] text-slate-700 dark:text-slate-200"
+                                >
+                                  {az.staticLocations?.length
+                                    ? az.staticLocations.join(', ')
+                                    : `${az.prefix} (${az.startNum}–${az.endNum})`}
+                                </span>
+                              ))
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Form Tambah Ruko / Gedung Baru */}
+                  <div className="p-4 rounded-xl border border-dashed border-indigo-300 dark:border-indigo-800 bg-indigo-50/40 dark:bg-indigo-950/20 space-y-3">
+                    <div className="text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
+                      + Tambah Gedung / Ruko Baru
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 items-end text-xs">
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                          Nama Gedung / Ruko
+                        </label>
+                        <input
+                          type="text"
+                          value={newBldName}
+                          onChange={(e) => setNewBldName(e.target.value)}
+                          placeholder="Contoh: Gudang 4 — Ruko Retur"
+                          className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                          Nama Singkat
+                        </label>
+                        <input
+                          type="text"
+                          value={newBldShortName}
+                          onChange={(e) => setNewBldShortName(e.target.value)}
+                          placeholder="Gudang 4"
+                          className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                            Ruko
+                          </label>
+                          <NumberInput
+                            min={1}
+                            max={10}
+                            value={newBldRukoCount}
+                            onValueChange={(v) => setNewBldRukoCount(Math.max(1, v))}
+                            className="w-full px-2 py-1.5 text-xs font-mono bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                            Lebar
+                          </label>
+                          <select
+                            value={newBldWidthMult}
+                            onChange={(e) => setNewBldWidthMult(Number(e.target.value) >= 2 ? 2 : 1)}
+                            className="w-full px-1.5 py-1.5 text-xs bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                          >
+                            <option value={1}>1× (4m)</option>
+                            <option value={2}>2× (8m)</option>
+                          </select>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddBuilding}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center gap-1 cursor-pointer h-[32px]"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Tambah Ruko</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Modal Footer */}
@@ -5574,6 +6105,17 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 >
                   <Save className="w-4 h-4" />
                   <span>{isSavingConfig ? 'Menyimpan...' : 'Simpan Semua Perubahan Zona'}</span>
+                </button>
+              )}
+              {setupTab === 'BUILDINGS' && (
+                <button
+                  type="button"
+                  disabled={isSavingConfig}
+                  onClick={handleSaveBuildingsConfig}
+                  className="px-5 py-2 text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{isSavingConfig ? 'Menyimpan...' : 'Simpan Daftar Gedung & Ruko'}</span>
                 </button>
               )}
               {setupTab === 'BUFFER_RULES' && (

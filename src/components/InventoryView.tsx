@@ -206,6 +206,25 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
   const [isMobileActionsOpen, setIsMobileActionsOpen] = useState(false);
   const [isMobileLocSheetOpen, setIsMobileLocSheetOpen] = useState(false);
   const [visual3DInitialView, setVisual3DInitialView] = useState<'2d' | '3d'>('3d');
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return true;
+    return window.matchMedia('(min-width: 768px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktopViewport(e.matches);
+    setIsDesktopViewport(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!isDesktopViewport && activeTab === 'visual_3d') {
+      setActiveTab(canViewCapacity ? 'capacity' : 'inventory');
+    }
+  }, [isDesktopViewport, activeTab, canViewCapacity]);
 
   const activeLocationMatcher = useMemo(
     () => compileLocationFilter(deferredLocationExpr, selectedBlocks),
@@ -729,15 +748,17 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
               });
             }
             if (canViewInventory) {
-              inventoryTabItems.push({
-                id: 'visual_3d',
-                label: '3D Visual Kapasitas',
-                shortLabel: 'Denah 3D',
-                desktopLabel: '3D Visual',
-                xlLabel: '3D Visual Kapasitas',
-                icon: Box,
-                buttonId: 'tab-inventory-3d-visual',
-              });
+              if (isDesktopViewport) {
+                inventoryTabItems.push({
+                  id: 'visual_3d',
+                  label: '3D Visual Kapasitas',
+                  shortLabel: 'Denah 3D',
+                  desktopLabel: '3D Visual',
+                  xlLabel: '3D Visual Kapasitas',
+                  icon: Box,
+                  buttonId: 'tab-inventory-3d-visual',
+                });
+              }
               inventoryTabItems.push({
                 id: 'inventory',
                 label: 'Data Inventory Produk',
@@ -879,10 +900,14 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
           session={session}
           onNotify={onNotify}
           onOpenPrintModal={handleOpenLokasiExport}
-          onOpenFloorplan2D={() => {
-            setVisual3DInitialView('2d');
-            setActiveTab('visual_3d');
-          }}
+          onOpenFloorplan2D={
+            isDesktopViewport
+              ? () => {
+                  setVisual3DInitialView('2d');
+                  setActiveTab('visual_3d');
+                }
+              : undefined
+          }
           onRefreshStock={handleManualRefresh}
           onRelocationSuccess={() => reload(true)}
           isRefreshingStock={isRefreshing || phase === 'syncing'}
@@ -890,13 +915,30 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
         />
       )}
 
-      {activeTab === 'visual_3d' && (
+      {activeTab === 'visual_3d' && isDesktopViewport && (
         <Warehouse3DVisualTab
           stockRows={flatStockSnapshot}
           productCatalog={productCatalog}
           session={session}
           onNotify={onNotify}
           onOpenPrintModal={handleOpenLokasiExport}
+          onOpenSetupModal={(initialSetupTab) => {
+            const toolName =
+              initialSetupTab === 'BUILDINGS'
+                ? 'setup_buildings'
+                : initialSetupTab === 'ZONES'
+                ? 'setup_zones'
+                : 'setup';
+            (window as any).__wms_pending_rack_tool = toolName;
+            setActiveTab('capacity');
+            setTimeout(() => {
+              window.dispatchEvent(
+                new CustomEvent('wms_rack_capacity_tool', {
+                  detail: { tool: toolName },
+                })
+              );
+            }, 60);
+          }}
           onRefreshStock={handleManualRefresh}
           isRefreshingStock={isRefreshing || phase === 'syncing'}
           initialViewMode={visual3DInitialView}

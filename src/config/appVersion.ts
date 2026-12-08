@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.70.3",
-  "versionCode": 903,
+  "version": "v2.71.0",
+  "versionCode": 910,
   "buildDate": "8 Desember 2026",
-  "buildHash": "wms-261208-v903-2108",
-  "releaseTitle": "WMS v2.70.3 — Perbaikan Edit Riwayat Log Presensi",
+  "buildHash": "wms-261208-v910-2150",
+  "releaseTitle": "WMS v2.71.0 — Multi-Gudang Visual 2D/3D (4 Ruko), Fullscreen Presentasi/Edit & Setup Prefix",
   "releaseNotes": [
-    "Perbaikan edit Riwayat Log Presensi di PresensiView menggunakan updatePresensiRecord + Modal Edit responsif (support HH:mm:ss step=1, hapus jam/catatan, status lengkap, & sinkronisasi HrRekapView)"
+    "Multi-gedung 4 ruko (Gudang 1 Warehouse, Gudang 2 Blok F 2x ruko + Office, Gudang 3 Warehouse NEW + tambah gedung), pengaturan penempatan prefix di Setup Kapasitas, True Browser Fullscreen mendukung mode Preview Only & Edit, serta menyembunyikan Visual 3D di tampilan mobile"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.70.3",
+    "versionCode": 903,
+    "buildDate": "8 Desember 2026",
+    "buildHash": "wms-261208-v903-2108",
+    "releaseTitle": "WMS v2.70.3 — Perbaikan Edit Riwayat Log Presensi",
+    "releaseNotes": [
+      "Perbaikan edit Riwayat Log Presensi di PresensiView menggunakan updatePresensiRecord + Modal Edit responsif (support HH:mm:ss step=1, hapus jam/catatan, status lengkap, & sinkronisasi HrRekapView)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.70.2",
     "versionCode": 902,
@@ -117,19 +128,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Rekap Cut-Off Harian PDF & Excel untuk pesanan yang sudah berpindah dari Siap Diproses (tanpa kolom lokasi picking)",
       "Mendukung 5 kanal lengkap: Shopee, TikTok & Tokopedia, Website, WooCommerce, dan Lazada (satuan maupun gabungan Semua Kanal)",
       "Akses cepat di header Pesanan Saya & menu Utilitas tab Marketplace dengan query on-demand hemat egress & isolasi role non-Store"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.68.1",
-    "versionCode": 881,
-    "buildDate": "7 Desember 2026",
-    "buildHash": "wms-261207-v881-1224",
-    "releaseTitle": "WMS v2.68.1 — Picking WA Grup Marketplace & Blok F + Perbaikan Stok Store Kosong",
-    "releaseNotes": [
-      "Grup WA khusus Picking Online (120363430508883535@g.us) & Blok F (6289651864089-1537358005@g.us)",
-      "Anti false-positive Fonnte HTTP 200 status:false, Test Kirim & Kirim Ulang WA, serta whitelist Grup Blok F di GAS Webhook",
-      "Perbaikan bug stok Store (BTS/CPJ/MKG) sempat hilang di user lain saat katalog terlambat termuat / pesanan baru masuk via Smart Sync (0 byte egress tambahan)"
     ],
     "minSupportedVersion": "v2.0.0"
   }

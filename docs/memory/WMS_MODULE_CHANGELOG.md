@@ -4,6 +4,21 @@
 
 ---
 
+## v2.71.0 — 8 Desember 2026
+**Modul**: Multi-Gudang Visual 2D/3D (4 Ruko), Fullscreen Presentasi/Edit, Setup Penempatan Prefix, & Mobile 3D Guard (`Warehouse3DVisualTab.tsx`, `Warehouse2DFloorplanEditor.tsx`, `RackCapacityDashboard.tsx`, `InventoryView.tsx`, `rackCapacityService.ts`, `supabase.ts`)
+- **Arsitektur Multi-Gudang 4 Ruko / 3 Gedung + Extensible (`rackCapacityService.ts`, `Warehouse3DVisualTab.tsx`, `Warehouse2DFloorplanEditor.tsx`)**:
+  - Mendukung 3 gedung default (total 4 ruko): **Gudang 1 — Ruko Warehouse** (`1 ruko`, 4 lt `16.6×4 / 15×4 / 15×4 / 12×4`, menjaga tata letak `warehouse_3d_layout_v1` tetap utuh), **Gudang 2 — Ruko Blok F (Office)** (`2× ruko`, 4 lt lebar `8m` dengan starter rak `STUDIO/SHOPEE/TIKTOK/IGLIVE` di Lt.1 & Office/Meeting di Lt.2), dan **Gudang 3 — Ruko Warehouse NEW** (`1 ruko`, 4 lt ukuran identik Ruko Warehouse).
+  - Menambahkan **Multi-Gudang Switcher Strip**, isolasi `docKey` (`wms_system_docs` ber-Watermark Gate ~150B per gedung) & `localStorage[storageKey]` per gedung di dalam iframe 3D (`ACTIVE_STORAGE_KEY`, `ACTIVE_BUILDING_ID`), serta `floorLabels`, `buildingName`, `buildingPrefixes` dinamis pada Denah 2D & HUD 3D.
+- **Pengaturan Gedung & Penempatan Prefix via Menu Setup (`RackCapacityDashboard.tsx`, `supabase.ts`)**:
+  - Menambahkan Tab **5. Gudang & Ruko** di Modal Setup Kapasitas untuk mengatur nama, jumlah ruko, skala lebar `1× (4m)` / `2× (8m)`, label tiap lantai, serta form **Tambah Gedung / Ruko Baru**.
+  - Menambahkan dropdown **Penempatan Gudang** pada setiap zona di Tab 1 & Tab 3 (mendukung rentang nomor maupun lokasi statis), strip filter gedung di Dashboard Kapasitas, tombol pintasan **Setup Gudang & Prefix** dari layar 2D/3D, dan **`registerDynamicRackZones`** di `supabase.ts` agar prefix baru langsung dikenali `getAreaFromLokasi` tanpa dianggap `Anomali`.
+- **True Native Browser Fullscreen — Mode `Preview Only` & `Mode Edit` (`Warehouse3DVisualTab.tsx`, `Warehouse2DFloorplanEditor.tsx`)**:
+  - Menggunakan Fullscreen API browser native (`requestFullscreen` + listener `fullscreenchange`) untuk tampilan presentasi penuh layar penuh yang sesungguhnya, mendukung perpindahan 1-klik antara **Preview Only** (drag/handle/edit terkunci di 3D & 2D `forceViewOnly`, inspeksi stok live tetap aktif) dan **Mode Edit** (panel perancang 3D / editor 2D aktif penuh + simpan ke server) tanpa keluar fullscreen.
+- **Sembunyikan Visual 3D di Tampilan Mobile (`InventoryView.tsx`)**:
+  - Tab **3D Visual**, tombol pintasan `Denah 2D`, dan mount `Warehouse3DVisualTab` hanya aktif pada viewport desktop (`>= 768px`) agar tampilan seluler tetap ringan, bersih, dan fokus pada **Dashboard Kapasitas**, **Stok Produk**, **Scanner**, dan **Log**.
+
+---
+
 ## v2.70.3 — 8 Desember 2026
 **Modul**: Perbaikan Edit Riwayat Log Presensi (`PresensiView.tsx`, `HrRekapView.tsx`, `supabase.ts`, `.agents/skills/wms-hr-integrity-guardrails/SKILL.md`)
 - **Ganti Jalur Simpan Edit Log Presensi ke `updatePresensiRecord` (`PresensiView.tsx`, `supabase.ts`)**:

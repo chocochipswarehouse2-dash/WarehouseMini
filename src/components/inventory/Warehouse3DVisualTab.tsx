@@ -26,6 +26,8 @@ import {
   Pause,
   Compass,
   Map as MapIcon,
+  Building2,
+  Sliders,
 } from 'lucide-react';
 import type { StockRealtimeItem, ProductItem, UserSession } from '../../types';
 import { cleanProductName, extractCleanSizeToken, extractSizeFromSku } from '../../utils/sortUtils';
@@ -33,9 +35,12 @@ import {
   loadLocalRackCapacityConfig,
   fetchRackCapacityConfig,
   computeAllRackSlots,
+  DEFAULT_WAREHOUSE_BUILDINGS,
+  getDefaultWarehouseIdForZone,
   type RackCapacityConfig,
   type ComputedRackSlot,
   type EnrichedCatalogEntry,
+  type WarehouseBuilding,
 } from '../../services/rackCapacityService';
 import { getSystemDocs, saveSystemDoc, fetchSupabaseWatermark } from '../../services/supabase';
 import {
@@ -53,6 +58,7 @@ export interface Warehouse3DVisualTabProps {
   session?: UserSession | null;
   onNotify?: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
   onOpenPrintModal?: (lokasi: string) => void;
+  onOpenSetupModal?: (initialTab?: 'ZONES' | 'BUILDINGS' | 'ADD_ZONE') => void;
   onRefreshStock?: () => void;
   isRefreshingStock?: boolean;
   initialViewMode?: '2d' | '3d';
@@ -222,6 +228,116 @@ const DEFAULT_WAREHOUSE_3D_SEED = {
   mg: true,
 };
 
+function buildDefaultSeedForBuilding(building: WarehouseBuilding): Warehouse3DLayoutState {
+  if (building.id === 'gudang_1') {
+    return JSON.parse(JSON.stringify(DEFAULT_WAREHOUSE_3D_SEED));
+  }
+
+  const widthMeters = (building.widthMultiplier || 1) * 4;
+  const floorsCount = Math.max(1, Math.min(8, building.floorsCount || 4));
+  const baseLengths = [16.6, 15, 15, 12];
+  const baseColors = ['#808040', '#d6cfc4', '#bdb8b0', '#bdb8b0'];
+
+  if (building.id === 'gudang_2_blok_f') {
+    const w = Math.max(8, widthMeters);
+    return {
+      floors: [
+        { L: 16.6, W: w, H: 4, fc: '#808040' },
+        { L: 15, W: w, H: 4, fc: '#d6cfc4', ox: -0.8, oz: 0 },
+        { L: 15, W: w, H: 4, fc: '#bdb8b0', ox: -0.8, oz: 0 },
+        { L: 12, W: w, H: 4, fc: '#bdb8b0' },
+      ],
+      objs: [
+        // Lantai 1: Pintu & Tangga + Area Studio, Shopee, TikTok, IGLive
+        { id: 1, type: 'door', floor: 0, x: -8.3, z: 0.6, rot: 90, y: 0, n: 'Pintu Utama Ruko A', w: 1.0, d: 0.12, h: 2.2, c: '#c0c0c0' },
+        { id: 2, type: 'door', floor: 0, x: -8.3, z: -2.2, rot: 90, y: 0, n: 'Pintu Utama Ruko B', w: 1.0, d: 0.12, h: 2.2, c: '#c0c0c0' },
+        { id: 3, type: 'stairs', floor: 0, x: 5.5, z: 2.6, rot: 0, y: 0, n: 'Tangga', w: 1.2, d: 2, h: 4, c: '#804040', mir: true },
+        { id: 4, type: 'shelf', floor: 0, x: -5.8, z: 2.8, rot: 0, y: 0, n: 'Rak Studio', w: 2.2, d: 0.6, h: 2.2, c: '#0ea5e9', lv: 5, tg: 'STUDIO', wmsCode: 'STUDIO' },
+        { id: 5, type: 'shelf', floor: 0, x: -2.6, z: 2.8, rot: 0, y: 0, n: 'Rak Shopee', w: 2.2, d: 0.6, h: 2.2, c: '#f59e0b', lv: 5, tg: 'SHOPEE', wmsCode: 'SHOPEE' },
+        { id: 6, type: 'shelf', floor: 0, x: 0.6, z: 2.8, rot: 0, y: 0, n: 'Rak TikTok', w: 2.2, d: 0.6, h: 2.2, c: '#a855f7', lv: 5, tg: 'TIKTOK', wmsCode: 'TIKTOK' },
+        { id: 7, type: 'shelf', floor: 0, x: 3.4, z: 2.8, rot: 0, y: 0, n: 'Rak IGLive', w: 1.8, d: 0.6, h: 2.2, c: '#ec4899', lv: 5, tg: 'IGLIVE', wmsCode: 'IGLIVE' },
+        { id: 8, type: 'table', floor: 0, x: -4.2, z: -1.6, rot: 0, y: 0, n: 'Meja Live Studio 1', w: 1.8, d: 0.8, h: 0.75, c: '#3e1ed7', tg: 'Live Studio 1' },
+        { id: 9, type: 'table', floor: 0, x: -1.4, z: -1.6, rot: 0, y: 0, n: 'Meja Live Studio 2', w: 1.8, d: 0.8, h: 0.75, c: '#3e1ed7', tg: 'Live Studio 2' },
+        { id: 10, type: 'table', floor: 0, x: 1.4, z: -1.6, rot: 0, y: 0, n: 'Meja Packing Blok F', w: 2.0, d: 0.9, h: 0.75, c: '#804040', tg: 'Packing Blok F' },
+        // Lantai 2: Office & Operasional
+        { id: 11, type: 'stairs', floor: 1, x: 5.0, z: 2.6, rot: 0, y: 0, n: 'Tangga', w: 1.2, d: 2, h: 4, c: '#804040', mir: true },
+        { id: 12, type: 'wall', floor: 1, x: -1.5, z: 0, rot: 90, y: 0, n: 'Partisi Office', w: 4.5, d: 0.12, h: 2.6, c: '#cbd5e1' },
+        { id: 13, type: 'table', floor: 1, x: -5.2, z: -2.0, rot: 0, y: 0, n: 'Meja Office 1', w: 1.6, d: 0.8, h: 0.75, c: '#475569', tg: 'Office Admin 1' },
+        { id: 14, type: 'chair', floor: 1, x: -5.2, z: -1.2, rot: 180, y: 0, n: 'Kursi Kantor', w: 0.6, d: 0.6, h: 0.95, c: '#1e293b' },
+        { id: 15, type: 'table', floor: 1, x: -3.2, z: -2.0, rot: 0, y: 0, n: 'Meja Office 2', w: 1.6, d: 0.8, h: 0.75, c: '#475569', tg: 'Office Admin 2' },
+        { id: 16, type: 'chair', floor: 1, x: -3.2, z: -1.2, rot: 180, y: 0, n: 'Kursi Kantor', w: 0.6, d: 0.6, h: 0.95, c: '#1e293b' },
+        { id: 17, type: 'table', floor: 1, x: -5.2, z: 1.8, rot: 0, y: 0, n: 'Meja CS / Konten 1', w: 1.6, d: 0.8, h: 0.75, c: '#475569', tg: 'CS & Konten 1' },
+        { id: 18, type: 'chair', floor: 1, x: -5.2, z: 2.6, rot: 180, y: 0, n: 'Kursi Kantor', w: 0.6, d: 0.6, h: 0.95, c: '#1e293b' },
+        { id: 19, type: 'table', floor: 1, x: 1.8, z: -1.4, rot: 0, y: 0, n: 'Meja Meeting Office', w: 2.8, d: 1.2, h: 0.75, c: '#78350f', tg: 'Ruang Meeting' },
+        // Lantai 3: Tangga menuju Lt.4
+        { id: 20, type: 'stairs', floor: 2, x: 5.0, z: 2.6, rot: 0, y: 0, n: 'Tangga', w: 1.2, d: 2, h: 4, c: '#804040', mir: true },
+      ],
+      cur: 0,
+      sel: null,
+      uid: 30,
+      all: false,
+      walls: true,
+      cl: true,
+      snap: 0.05,
+      ms: [],
+      gid: 10,
+      v2: 1,
+      th: 'dark',
+      mg: true,
+    };
+  }
+
+  // Gudang 3 (Warehouse NEW) atau Ruko Baru Lainnya — ukuran identik dengan Ruko Warehouse (atau widthMultiplier)
+  const floors = Array.from({ length: floorsCount }, (_, i) => ({
+    L: baseLengths[i] ?? 14,
+    W: widthMeters,
+    H: 4,
+    fc: baseColors[i] ?? '#bdb8b0',
+    ...(i === 1 || i === 2 ? { ox: -0.8, oz: 0 } : {}),
+  }));
+
+  const objs: Warehouse3DLayoutState['objs'] = [
+    { id: 1, type: 'door', floor: 0, x: -floors[0].L / 2 + 0.05, z: 0.5, rot: 90, y: 0, n: 'Pintu Masuk Utama', w: 0.95, d: 0.12, h: 2.1, c: '#c0c0c0' },
+    { id: 2, type: 'door', floor: 0, x: -floors[0].L / 2 + 0.05, z: -0.5, rot: 90, y: 0, n: 'Pintu Samping', w: 0.95, d: 0.12, h: 2.1, c: '#c0c0c0' },
+  ];
+
+  let nextId = 3;
+  for (let fl = 0; fl < Math.min(floorsCount - 1, 3); fl++) {
+    objs.push({
+      id: nextId++,
+      type: 'stairs',
+      floor: fl,
+      x: 2.1,
+      z: widthMeters >= 8 ? 2.4 : 1.0,
+      rot: 0,
+      y: 0,
+      n: 'Tangga',
+      w: 1.2,
+      d: 2,
+      h: 4,
+      c: '#804040',
+      mir: true,
+    });
+  }
+
+  return {
+    floors,
+    objs,
+    cur: 0,
+    sel: null,
+    uid: nextId + 5,
+    all: false,
+    walls: true,
+    cl: true,
+    snap: 0.05,
+    ms: [],
+    gid: 10,
+    v2: 1,
+    th: 'dark',
+    mg: true,
+  };
+}
+
 function buildWarehouse3DHtml(seedInput: any): string {
   const seedObj = typeof seedInput === 'string' ? JSON.parse(seedInput) : seedInput;
   const safeSeed = JSON.stringify(seedObj).replace(/</g, '\\u003c');
@@ -299,6 +415,7 @@ const TGS=['Meja QC','Meja Packing','Meja Jahit','Meja Photoshoot','Rak Storage'
 let WMS_SLOTS = {};
 let WMS_HEATMAP = false;
 let WMS_SHOW_RACK_TAGS = true;
+let WMS_READONLY_MODE = false;
 
 function expandWmsCodes(codeStr) {
   if (!codeStr) return [];
@@ -403,12 +520,14 @@ function getInitialSeed(){
 }
 const initSeed=getInitialSeed();
 let S=JSON.parse(JSON.stringify(initSeed));
+let ACTIVE_STORAGE_KEY='${LOCAL_STORAGE_3D_KEY}';
+let ACTIVE_BUILDING_ID='gudang_1';
 let j0=null;
 try{
-  const stored=localStorage.getItem('${LOCAL_STORAGE_3D_KEY}');
+  const stored=localStorage.getItem(ACTIVE_STORAGE_KEY);
   if(stored){
     const p=JSON.parse(stored);
-    if(p&&Array.isArray(p.floors)&&Array.isArray(p.objs)&&p.objs.length>=10){
+    if(p&&Array.isArray(p.floors)&&Array.isArray(p.objs)){
       j0=p;
     }
   }
@@ -419,8 +538,8 @@ S.sel=null;S.ms=[];S.gid=S.gid||1;if(!S.v2){S.snap=0.05;S.v2=1}S.th=S.th||'dark'
 const persist=()=>{
   try{
     const str = JSON.stringify(S);
-    localStorage.setItem('${LOCAL_STORAGE_3D_KEY}',str);
-    window.parent.postMessage({type:'WMS_3D_STATE_CHANGED',payload:str},'*');
+    localStorage.setItem(ACTIVE_STORAGE_KEY,str);
+    window.parent.postMessage({type:'WMS_3D_STATE_CHANGED',payload:str,buildingId:ACTIVE_BUILDING_ID},'*');
   }catch(e){}
 };
 let H=[],hi=-1,hT=0,hK=null;
@@ -593,7 +712,7 @@ function renderObjs(){inv();if(ssig()!==SSig)buildB();
   if(labelTxt&&S.tags!==false){const sp=tagSprite(labelTxt,labelCol);sp.userData.id=o.id;sp.position.set(o.x+fo(o.floor).x,elev(o.floor)+(+o.y||0)+(o.type==='zone'||o.type==='walkway'?.05:+o.h)+.3,o.z+fo(o.floor).z);TG.add(sp)}
   if(S.ms.includes(o.id)){const b=new T.BoxHelper(g,o.lk?0x888888:o.id===S.sel?0xff6a00:0x2f9bff);BHs.push(b);sc.add(b)}
  });
- sc.remove(HG);disp(HG);HG=new T.Group();sc.add(HG);if(S.ms.length===1){const o=cur();if(o&&!o.lk&&(S.all||o.floor<=S.cur)&&o.floor<S.floors.length)addHandles(o)}sc.remove(FH);disp(FH);FH=new T.Group();sc.add(FH);if(!S.ms.length&&S.fh!==false)addFH();sum();drawIC();notifySelectedToParent()}
+ sc.remove(HG);disp(HG);HG=new T.Group();sc.add(HG);if(!WMS_READONLY_MODE&&S.ms.length===1){const o=cur();if(o&&!o.lk&&(S.all||o.floor<=S.cur)&&o.floor<S.floors.length)addHandles(o)}sc.remove(FH);disp(FH);FH=new T.Group();sc.add(FH);if(!WMS_READONLY_MODE&&!S.ms.length&&S.fh!==false)addFH();sum();drawIC();notifySelectedToParent()}
 function notifySelectedToParent(){
   const o=S.ms.length===1?cur():null;
   if(!o){window.parent.postMessage({type:'WMS_3D_SELECT_OBJ',payload:null},'*');return;}
@@ -768,16 +887,18 @@ function surfDrag(e){const o=drag.it[0].o;setM(e);
 const ray=new T.Raycaster(),mv=new T.Vector2();let drag=null,dn=null,MM=false,rz=null;
 const setM=e=>{const r=cv.getBoundingClientRect();mv.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1);ray.setFromCamera(mv,cam)};
 cv.addEventListener('pointerdown',e=>{if(e.button!==0)return;setM(e);dn={x:e.clientX,y:e.clientY};
- const fh0=ray.intersectObjects(FH.children,false)[0];if(fh0&&fh0.object.userData.fh){startFloor(e,fh0.object.userData.fh);dn.hit=true;return}const hh=ray.intersectObjects(HG.children,false)[0];if(hh&&hh.object.userData.hd){const o=cur();if(o&&!o.lk){const pl=new T.Plane(new T.Vector3(0,1,0),-elev(o.floor)),p=new T.Vector3(),a=(+o.rot||0)*Math.PI/180;ray.ray.intersectPlane(pl,p);rz={o,hd:hh.object.userData.hd,pl,p0:p.clone(),y0:e.clientY,w0:o.w,d0:o.d,h0:+o.h,s0:+o.s2||3,x0:o.x,z0:o.z,cs:Math.cos(a),sn:Math.sin(a)};oc.enabled=false;dn.hit=true;return}}
+ if(!WMS_READONLY_MODE){
+  const fh0=ray.intersectObjects(FH.children,false)[0];if(fh0&&fh0.object.userData.fh){startFloor(e,fh0.object.userData.fh);dn.hit=true;return}const hh=ray.intersectObjects(HG.children,false)[0];if(hh&&hh.object.userData.hd){const o=cur();if(o&&!o.lk){const pl=new T.Plane(new T.Vector3(0,1,0),-elev(o.floor)),p=new T.Vector3(),a=(+o.rot||0)*Math.PI/180;ray.ray.intersectPlane(pl,p);rz={o,hd:hh.object.userData.hd,pl,p0:p.clone(),y0:e.clientY,w0:o.w,d0:o.d,h0:+o.h,s0:+o.s2||3,x0:o.x,z0:o.z,cs:Math.cos(a),sn:Math.sin(a)};oc.enabled=false;dn.hit=true;return}}
+ }
  const gs=OG.children.filter(g=>S.objs.find(o=>o.id===g.userData.id).floor===S.cur),hit=ray.intersectObjects(gs,true).filter(q=>!q.object.userData.np)[0];
- if(hit){let g=hit.object;while(!g.userData.id)g=g.parent;dn.hit=true;const id=g.userData.id,add=e.shiftKey||e.ctrlKey||e.metaKey||MM;if(add)select(id,true);else if(!S.ms.includes(id))select(id);const p=new T.Vector3(),pl=new T.Plane(new T.Vector3(0,1,0),-elev(S.cur));
-  if(!add&&S.ms.includes(id)&&ray.ray.intersectPlane(pl,p)){const it=S.objs.filter(o=>S.ms.includes(o.id)&&!o.lk).map(o=>({o,x:o.x,z:o.z}));if(!it.length){const el=$('gd');el.style.display='block';el.textContent='Aset terkunci. Buka kunci di panel Properti (atau tekan L) untuk memindah.';setTimeout(()=>{if(!drag)el.style.display='none'},1800);return}const rr=it.map(a=>bb(a.o)),bb0={x0:Math.min(...rr.map(r=>r.x0)),x1:Math.max(...rr.map(r=>r.x1)),z0:Math.min(...rr.map(r=>r.z0)),z1:Math.max(...rr.map(r=>r.z1))};drag={pl,p0:p.clone(),it,sf:it.length===1&&['koli','laptop','printer'].includes(it[0].o.type),bb:bb0,ot:S.objs.filter(o=>o.floor===S.cur&&o.type!=='zone'&&!S.ms.includes(o.id))};oc.enabled=false;HG.visible=false}}});
+ if(hit){let g=hit.object;while(!g.userData.id)g=g.parent;dn.hit=true;const id=g.userData.id,add=!WMS_READONLY_MODE&&(e.shiftKey||e.ctrlKey||e.metaKey||MM);if(add)select(id,true);else if(!S.ms.includes(id))select(id);const p=new T.Vector3(),pl=new T.Plane(new T.Vector3(0,1,0),-elev(S.cur));
+  if(!WMS_READONLY_MODE&&!add&&S.ms.includes(id)&&ray.ray.intersectPlane(pl,p)){const it=S.objs.filter(o=>S.ms.includes(o.id)&&!o.lk).map(o=>({o,x:o.x,z:o.z}));if(!it.length){const el=$('gd');el.style.display='block';el.textContent='Aset terkunci. Buka kunci di panel Properti (atau tekan L) untuk memindah.';setTimeout(()=>{if(!drag)el.style.display='none'},1800);return}const rr=it.map(a=>bb(a.o)),bb0={x0:Math.min(...rr.map(r=>r.x0)),x1:Math.max(...rr.map(r=>r.x1)),z0:Math.min(...rr.map(r=>r.z0)),z1:Math.max(...rr.map(r=>r.z1))};drag={pl,p0:p.clone(),it,sf:it.length===1&&['koli','laptop','printer'].includes(it[0].o.type),bb:bb0,ot:S.objs.filter(o=>o.floor===S.cur&&o.type!=='zone'&&!S.ms.includes(o.id))};oc.enabled=false;HG.visible=false}}});
 cv.addEventListener('pointermove',e=>{if(fz){doFloor(e);return}if(rz){doResize(e);return}if(!drag)return;dirty=1;if(drag.sf&&surfDrag(e))return;setM(e);const p=new T.Vector3();if(!ray.ray.intersectPlane(drag.pl,p))return;const q=S.snap,sn=v=>q?Math.round(v/q)*q:v;let dx=p.x-drag.p0.x,dz=p.z-drag.p0.z;const pr=drag.it.find(a=>a.o.id===S.sel)||drag.it[0];dx=sn(pr.x+dx)-pr.x;dz=sn(pr.z+dz)-pr.z;if(S.mg!==false&&!e.altKey&&drag.bb){const r=magnet(drag.bb,dx,dz,drag.ot,S.floors[S.cur]);dx=r.dx;dz=r.dz}else clearG();
  drag.it.forEach(a=>{const f=S.floors[a.o.floor];a.o.x=Math.max(-f.L/2-EXT,Math.min(f.L/2+EXT,a.x+dx));a.o.z=Math.max(-f.W/2-EXT,Math.min(f.W/2+EXT,a.z+dz));const g=OG.children.find(g=>g.userData.id===a.o.id);if(g){g.position.x=a.o.x+fo(a.o.floor).x;g.position.z=a.o.z+fo(a.o.floor).z}const sp=TG.children.find(s=>s.userData.id===a.o.id);if(sp){sp.position.x=a.o.x+fo(a.o.floor).x;sp.position.z=a.o.z+fo(a.o.floor).z}});
  BHs.forEach(b=>b.update())});
 addEventListener('pointerup',e=>{if(fz){endFloor();dn=null;return}if(rz){rz=null;oc.enabled=true;clearG();renderObjs();drawP();save();dn=null;return}if(drag){drag=null;oc.enabled=true;clearG();renderObjs();drawP();save()}else if(dn&&!dn.hit&&Math.hypot(e.clientX-dn.x,e.clientY-dn.y)<4&&e.target===cv&&S.ms.length){select(null)}dn=null});
 cv.addEventListener('dblclick',e=>{setM(e);const gs=OG.children.filter(g=>{const q=S.objs.find(o=>o.id===g.userData.id);return q&&q.floor===S.cur}),hit=ray.intersectObjects(gs,true).filter(q=>!q.object.userData.np)[0];if(!hit)return;let g=hit.object;while(g&&!g.userData.id)g=g.parent;if(g)setSel([g.userData.id])});
-addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;const k=e.key.toLowerCase(),m=e.ctrlKey||e.metaKey;if(m&&k==='z'){e.preventDefault();e.shiftKey?redo():undo()}else if(m&&k==='y'){e.preventDefault();redo()}else if(m&&k==='a'){e.preventDefault();selAll()}else if(m&&k==='g'){e.preventDefault();e.shiftKey?ungrp():mkgrp()}else if(m)return;else if(k.startsWith('arrow')){e.preventDefault();nudge(k,e)}else if(k==='delete'||k==='backspace')del();else if(k==='r')rot();else if(k==='l'){const a=S.objs.filter(o=>S.ms.includes(o.id));if(a.length)tgLock(!a.every(o=>o.lk))}else if(k==='h'){e.preventDefault();tgSide()}else if(k==='escape')select(null)});
+addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;const k=e.key.toLowerCase(),m=e.ctrlKey||e.metaKey;if(WMS_READONLY_MODE){if(k==='escape')select(null);return;}if(m&&k==='z'){e.preventDefault();e.shiftKey?redo():undo()}else if(m&&k==='y'){e.preventDefault();redo()}else if(m&&k==='a'){e.preventDefault();selAll()}else if(m&&k==='g'){e.preventDefault();e.shiftKey?ungrp():mkgrp()}else if(m)return;else if(k.startsWith('arrow')){e.preventDefault();nudge(k,e)}else if(k==='delete'||k==='backspace')del();else if(k==='r')rot();else if(k==='l'){const a=S.objs.filter(o=>S.ms.includes(o.id));if(a.length)tgLock(!a.every(o=>o.lk))}else if(k==='h'){e.preventDefault();tgSide()}else if(k==='escape')select(null)});
 const isDark=()=>S.th==='dark'||(S.th!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);
 function applyTheme(){inv();const r=document.documentElement;if(S.th==='light'||S.th==='dark')r.setAttribute('data-theme',S.th);else r.removeAttribute('data-theme');const d=isDark(),bg=d?0x0b1324:0xdde5ea;sc.background.set(bg);sc.fog.color.set(bg);gnd.material.color.set(d?0x161f30:0xb9c2a8);hemi.intensity=d?.5:.85;sun.intensity=d?.75:1.1;sun.color.set(d?0xcfd8ff:0xfff2de);R.toneMappingExposure=d?.95:1;$('bt').textContent='Tema: '+({auto:'Otomatis',light:'Terang',dark:'Gelap'})[S.th]}
 function openWmsLocModal(loc){
@@ -832,14 +953,33 @@ window.addEventListener('message',e=>{
   } else if(d.type==='WMS_SET_HEATMAP'){
     tgHeatmap(Boolean(d.payload));
   } else if(d.type==='WMS_SET_PRESENTATION_MODE'){
-    const isP = Boolean(d.payload);
+    const active = typeof d.payload === 'object' && d.payload !== null ? Boolean(d.payload.active) : Boolean(d.payload);
+    const mode = typeof d.payload === 'object' && d.payload && d.payload.mode ? String(d.payload.mode) : (active ? 'preview' : 'edit');
+    WMS_READONLY_MODE = Boolean(active && mode === 'preview');
     const side = $('side'), chips = $('chips'), cams = $('cams'), hint = $('hint'), bhm = $('bhm'), gd = $('gd');
-    if(side) side.style.display = isP ? 'none' : (sideVisible ? '' : 'none');
-    if(chips) chips.style.display = isP ? 'none' : '';
-    if(cams) cams.style.display = isP ? 'none' : '';
-    if(hint) hint.style.display = isP ? 'none' : '';
-    if(bhm) bhm.style.display = isP ? 'none' : '';
+    if(active && mode === 'preview'){
+      if(side) side.style.display = 'none';
+      if(chips) chips.style.display = 'none';
+      if(cams) cams.style.display = 'none';
+      if(hint) hint.style.display = 'none';
+      if(bhm) bhm.style.display = 'none';
+    } else if(active && mode === 'edit'){
+      sideVisible = true;
+      if(side) side.style.display = '';
+      if(chips) chips.style.display = '';
+      if(cams) cams.style.display = '';
+      if(hint) hint.style.display = '';
+      if(bhm) bhm.style.display = '';
+    } else {
+      if(side) side.style.display = sideVisible ? '' : 'none';
+      if(chips) chips.style.display = '';
+      if(cams) cams.style.display = '';
+      if(hint) hint.style.display = '';
+      if(bhm) bhm.style.display = '';
+    }
     if(gd) gd.style.display = 'none';
+    renderObjs();
+    drawFloors();
     rs();
   } else if(d.type==='WMS_SET_PANEL_VISIBILITY'){
     tgSide(Boolean(d.payload));
@@ -882,13 +1022,21 @@ window.addEventListener('message',e=>{
     note('✅ Seluruh rak 3D berhasil dipetakan ke kode rak Gudang WMS (A, B, C, D, R, V, Z, Studio)!');
   } else if(d.type==='WMS_LOAD_CLOUD_STATE'){
     try{
+      if(d.storageKey) ACTIVE_STORAGE_KEY = String(d.storageKey);
+      if(d.buildingId) ACTIVE_BUILDING_ID = String(d.buildingId);
       const parsed=typeof d.payload==='string'?JSON.parse(d.payload):d.payload;
       if(parsed && Array.isArray(parsed.floors) && Array.isArray(parsed.objs)){
         S=Object.assign(S,parsed);
-        if(!d.skipAutoMap) autoMapWmsCodesToObjs(S.objs);
+        S.floors=parsed.floors;
+        S.objs=parsed.objs;
+        if(!d.skipAutoMap && ACTIVE_BUILDING_ID==='gudang_1') autoMapWmsCodesToObjs(S.objs);
         S.sel=null;S.ms=[];
+        if(!S.floors.length) S.floors=[{L:15,W:4,H:4,fc:'#bdb8b0'}];
+        if(S.cur>=S.floors.length || S.cur<0) S.cur=0;
+        if(d.resetHistory){H=[];hi=-1;hK=null;pushH();}
         buildB();renderObjs();drawFloors();drawP();
-        localStorage.setItem('${LOCAL_STORAGE_3D_KEY}',JSON.stringify(S));
+        if(d.resetCamera) cm(0);
+        localStorage.setItem(ACTIVE_STORAGE_KEY,JSON.stringify(S));
       }
     }catch(err){}
   } else if(d.type==='WMS_REFRESH_VIEW'){
@@ -896,12 +1044,15 @@ window.addEventListener('message',e=>{
     inv();
   } else if(d.type==='WMS_RESET_SEED'){
     try{
-      const seed = getInitialSeed();
+      const seed = d.payload ? (typeof d.payload==='string'?JSON.parse(d.payload):d.payload) : getInitialSeed();
       S=Object.assign(S, JSON.parse(JSON.stringify(seed)));
-      autoMapWmsCodesToObjs(S.objs);
+      S.floors=seed.floors;
+      S.objs=seed.objs;
+      if(ACTIVE_BUILDING_ID==='gudang_1') autoMapWmsCodesToObjs(S.objs);
       S.sel=null;S.ms=[];
+      if(S.cur>=S.floors.length || S.cur<0) S.cur=0;
       buildB();renderObjs();drawFloors();drawP();save('reset');
-      note('Layout 3D dikembalikan ke rancangan awal gedung 4 lantai.');
+      note('Layout 3D dikembalikan ke rancangan awal.');
     }catch(err){}
   }
 });
@@ -922,6 +1073,7 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
   session,
   onNotify,
   onOpenPrintModal,
+  onOpenSetupModal,
   onRefreshStock,
   isRefreshingStock,
   initialViewMode,
@@ -930,26 +1082,66 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [viewMode, setViewMode] = useState<'3d' | '2d'>(initialViewMode || '2d');
   const [config, setConfig] = useState<RackCapacityConfig>(() => loadLocalRackCapacityConfig());
+  const buildings = useMemo(
+    () =>
+      config.buildings && config.buildings.length > 0
+        ? config.buildings
+        : DEFAULT_WAREHOUSE_BUILDINGS,
+    [config.buildings]
+  );
+  const totalRukoCount = useMemo(
+    () => buildings.reduce((sum, b) => sum + (Number(b.rukoCount) || 1), 0),
+    [buildings]
+  );
+  const [activeBuildingId, setActiveBuildingId] = useState<string>('gudang_1');
+  const activeBuilding = useMemo(
+    () => buildings.find((b) => b.id === activeBuildingId) || buildings[0] || DEFAULT_WAREHOUSE_BUILDINGS[0],
+    [buildings, activeBuildingId]
+  );
+  const activeBuildingIdRef = useRef<string>(activeBuilding.id);
+  const activeBuildingRef = useRef<WarehouseBuilding>(activeBuilding);
+  useEffect(() => {
+    activeBuildingIdRef.current = activeBuilding.id;
+    activeBuildingRef.current = activeBuilding;
+  }, [activeBuilding]);
+
   const [heatmapActive, setHeatmapActive] = useState(true);
   const [showTags, setShowTags] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenMode, setFullscreenMode] = useState<'preview' | 'edit'>('preview');
+  const isPresentation = isFullscreen && fullscreenMode === 'preview';
+  const enteredNativeFsRef = useRef(false);
   const [isSidePanelHidden, setIsSidePanelHidden] = useState(false);
-  const [isPresentation, setIsPresentation] = useState(false);
   const [isAutoRotate, setIsAutoRotate] = useState(false);
   const [activeFloor, setActiveFloor] = useState<'ALL' | number>('ALL');
   const [activeCameraPreset, setActiveCameraPreset] = useState<number>(0);
   const [isSavingCloud, setIsSavingCloud] = useState(false);
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const hasUnsavedChangesRef = useRef(false);
-  const hasCheckedCloudWatermarkRef = useRef(false);
+  const [unsavedByBuilding, setUnsavedByBuilding] = useState<Record<string, boolean>>({});
+  const unsavedByBuildingRef = useRef<Record<string, boolean>>({});
+  const hasUnsavedChanges = Boolean(unsavedByBuilding[activeBuilding.id]);
+  const checkedCloudBuildingsRef = useRef<Set<string>>(new Set());
   const [selectedRackInfo, setSelectedRackInfo] = useState<Selected3DRackInfo | null>(null);
-  const latest3DStateRef = useRef<string | null>(null);
+  const latestStateByBuildingRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
     if (initialViewMode) {
       setViewMode(initialViewMode);
     }
   }, [initialViewMode]);
+
+  const loadLocalLayoutForBuilding = useCallback((b: WarehouseBuilding): Warehouse3DLayoutState => {
+    try {
+      const stored = localStorage.getItem(b.storageKey);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed && Array.isArray(parsed.floors) && parsed.floors.length >= 1 && Array.isArray(parsed.objs)) {
+          return parsed;
+        }
+      }
+    } catch {}
+    return buildDefaultSeedForBuilding(b);
+  }, []);
+
   const [layoutState, setLayoutState] = useState<Warehouse3DLayoutState>(() => {
     try {
       const stored = localStorage.getItem(LOCAL_STORAGE_3D_KEY);
@@ -963,7 +1155,7 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
     return JSON.parse(JSON.stringify(DEFAULT_WAREHOUSE_3D_SEED));
   });
 
-  // Load latest rack capacity config from Supabase
+  // Load latest rack capacity config from Supabase & listen for live Setup saves
   useEffect(() => {
     let mounted = true;
     fetchRackCapacityConfig()
@@ -971,8 +1163,16 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
         if (mounted && remoteConfig) setConfig(remoteConfig);
       })
       .catch(() => {});
+    const onConfigUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<RackCapacityConfig>)?.detail;
+      if (mounted && detail) {
+        setConfig(detail);
+      }
+    };
+    window.addEventListener('wms_rack_capacity_config_updated', onConfigUpdated);
     return () => {
       mounted = false;
+      window.removeEventListener('wms_rack_capacity_config_updated', onConfigUpdated);
     };
   }, []);
 
@@ -1034,8 +1234,28 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
     return dict;
   }, [allRackSlots]);
 
-  // Overall capacity KPI summary
+  // Active building assigned zones & prefixes from Setup Kapasitas
+  const activeBuildingZones = useMemo(() => {
+    return (config.zones || []).filter(
+      (z) => (z.warehouseId || getDefaultWarehouseIdForZone(z)) === activeBuilding.id
+    );
+  }, [config.zones, activeBuilding.id]);
+
+  const activeBuildingPrefixes = useMemo(() => {
+    return activeBuildingZones.map((z) => {
+      if (z.staticLocations && z.staticLocations.length > 0) {
+        return z.staticLocations.join(', ');
+      }
+      return `${z.prefix}${String(z.startNum || 1).padStart(z.padLength || 0, '0')}–${z.prefix}${String(z.endNum || 1).padStart(z.padLength || 0, '0')}`;
+    });
+  }, [activeBuildingZones]);
+
+  // Building-scoped capacity KPI summary
   const summaryStats = useMemo(() => {
+    const targetSlots = allRackSlots.filter(
+      (s) => (s.warehouseId || 'gudang_1') === activeBuilding.id
+    );
+
     let totalCurrent = 0;
     let totalMax = 0;
     let safeCount = 0;
@@ -1043,8 +1263,8 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
     let fullOverloadCount = 0;
     let emptyCount = 0;
 
-    for (let i = 0; i < allRackSlots.length; i++) {
-      const s = allRackSlots[i];
+    for (let i = 0; i < targetSlots.length; i++) {
+      const s = targetSlots[i];
       totalCurrent += s.currentQty;
       totalMax += s.maxCapacity;
       if (s.status === 'OVERLOAD' || s.status === 'FULL') fullOverloadCount++;
@@ -1054,7 +1274,8 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
     }
     const overallPct = totalMax > 0 ? Math.round((totalCurrent / totalMax) * 100) : 0;
     return {
-      totalRacks: allRackSlots.length,
+      totalRacks: targetSlots.length,
+      totalAllRacks: allRackSlots.length,
       totalCurrent,
       totalMax,
       overallPct,
@@ -1063,7 +1284,7 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
       fullOverloadCount,
       emptyCount,
     };
-  }, [allRackSlots]);
+  }, [allRackSlots, activeBuilding.id]);
 
   const syncCapacityToIframe = useCallback(() => {
     const win = iframeRef.current?.contentWindow;
@@ -1082,6 +1303,77 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
     syncCapacityToIframe();
   }, [syncCapacityToIframe]);
 
+  const syncBuildingFromCloudIfNeeded = useCallback(async (b: WarehouseBuilding) => {
+    if (checkedCloudBuildingsRef.current.has(b.id)) return;
+    checkedCloudBuildingsRef.current.add(b.id);
+    try {
+      let hasValidLocal = false;
+      let localUpdatedAt = '';
+      try {
+        const stored = localStorage.getItem(b.storageKey);
+        localUpdatedAt = localStorage.getItem(`${b.storageKey}_updated_at`) || '';
+        if (stored) {
+          const parsedLocal = JSON.parse(stored);
+          if (parsedLocal && Array.isArray(parsedLocal.floors) && parsedLocal.floors.length >= 1 && Array.isArray(parsedLocal.objs)) {
+            hasValidLocal = true;
+          }
+        }
+      } catch {}
+
+      const wm = await fetchSupabaseWatermark(
+        'wms_system_docs',
+        'updated_at',
+        `section_id=eq.${b.docKey}`
+      );
+      if (!wm || wm.totalCount === 0) return;
+
+      const serverNewer = Boolean(
+        wm.latestMarker && (!localUpdatedAt || wm.latestMarker > localUpdatedAt)
+      );
+      if (hasValidLocal && !serverNewer) {
+        return;
+      }
+      if (unsavedByBuildingRef.current[b.id]) {
+        return;
+      }
+
+      const docs = await getSystemDocs(b.docKey);
+      const found = Array.isArray(docs) ? docs.find((d) => d.section_id === b.docKey) : null;
+      if (!found || !found.content) return;
+      const remoteLayout =
+        typeof found.content === 'string' ? JSON.parse(found.content) : found.content;
+      if (
+        remoteLayout &&
+        Array.isArray(remoteLayout.floors) &&
+        remoteLayout.floors.length >= 1 &&
+        Array.isArray(remoteLayout.objs)
+      ) {
+        const str = JSON.stringify(remoteLayout);
+        try {
+          latestStateByBuildingRef.current[b.id] = str;
+          localStorage.setItem(b.storageKey, str);
+          const marker = String(found.updated_at || wm.latestMarker || '');
+          if (marker) localStorage.setItem(`${b.storageKey}_updated_at`, marker);
+        } catch {}
+
+        if (activeBuildingIdRef.current === b.id) {
+          setLayoutState(remoteLayout);
+          iframeRef.current?.contentWindow?.postMessage(
+            {
+              type: 'WMS_LOAD_CLOUD_STATE',
+              payload: remoteLayout,
+              storageKey: b.storageKey,
+              buildingId: b.id,
+              skipAutoMap: b.id !== 'gudang_1',
+              resetHistory: true,
+            },
+            '*'
+          );
+        }
+      }
+    } catch {}
+  }, []);
+
   // Listen to messages from the 3D iframe
   useEffect(() => {
     const handleMessage = (e: MessageEvent) => {
@@ -1089,85 +1381,27 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
       if (!data || typeof data !== 'object') return;
 
       if (data.type === 'WMS_3D_READY') {
+        const curBld = activeBuildingRef.current;
         syncCapacityToIframe();
         iframeRef.current?.contentWindow?.postMessage(
           { type: 'WMS_SET_HEATMAP', payload: heatmapActive },
           '*'
         );
-        // Watermark Gate (~150B) before downloading full layout JSON from wms_system_docs
-        if (!hasCheckedCloudWatermarkRef.current) {
-          hasCheckedCloudWatermarkRef.current = true;
-          (async () => {
-            try {
-              let hasValidLocal = false;
-              let localUpdatedAt = '';
-              try {
-                const stored = localStorage.getItem(LOCAL_STORAGE_3D_KEY);
-                localUpdatedAt = localStorage.getItem(LOCAL_STORAGE_3D_UPDATED_AT_KEY) || '';
-                if (stored) {
-                  const parsedLocal = JSON.parse(stored);
-                  if (parsedLocal && Array.isArray(parsedLocal.objs) && parsedLocal.objs.length >= 1) {
-                    hasValidLocal = true;
-                  }
-                }
-              } catch {}
-
-              const wm = await fetchSupabaseWatermark(
-                'wms_system_docs',
-                'updated_at',
-                `section_id=eq.${WAREHOUSE_3D_DOC_KEY}`
-              );
-              if (!wm || wm.totalCount === 0) return;
-
-              const serverNewer = Boolean(
-                wm.latestMarker && (!localUpdatedAt || wm.latestMarker > localUpdatedAt)
-              );
-              if (hasValidLocal && !serverNewer) {
-                return; // Cache lokal sudah sinkron dengan server -> 0 byte full fetch
-              }
-              if (hasUnsavedChangesRef.current) {
-                return; // Jangan menimpa perubahan lokal yang belum disimpan
-              }
-
-              const docs = await getSystemDocs(WAREHOUSE_3D_DOC_KEY);
-              const found = Array.isArray(docs)
-                ? docs.find((d) => d.section_id === WAREHOUSE_3D_DOC_KEY)
-                : null;
-              if (!found || !found.content) return;
-              const remoteLayout =
-                typeof found.content === 'string' ? JSON.parse(found.content) : found.content;
-              if (
-                remoteLayout &&
-                Array.isArray(remoteLayout.floors) &&
-                Array.isArray(remoteLayout.objs) &&
-                remoteLayout.objs.length >= 1
-              ) {
-                setLayoutState(remoteLayout);
-                try {
-                  const str = JSON.stringify(remoteLayout);
-                  latest3DStateRef.current = str;
-                  localStorage.setItem(LOCAL_STORAGE_3D_KEY, str);
-                  const marker = String(found.updated_at || wm.latestMarker || '');
-                  if (marker) localStorage.setItem(LOCAL_STORAGE_3D_UPDATED_AT_KEY, marker);
-                } catch {}
-                iframeRef.current?.contentWindow?.postMessage(
-                  { type: 'WMS_LOAD_CLOUD_STATE', payload: remoteLayout, skipAutoMap: true },
-                  '*'
-                );
-              }
-            } catch {}
-          })();
-        }
+        syncBuildingFromCloudIfNeeded(curBld);
       } else if (data.type === 'WMS_3D_STATE_CHANGED') {
-        latest3DStateRef.current = data.payload;
-        hasUnsavedChangesRef.current = true;
-        setHasUnsavedChanges(true);
-        try {
-          const parsed = typeof data.payload === 'string' ? JSON.parse(data.payload) : data.payload;
-          if (parsed && Array.isArray(parsed.floors) && Array.isArray(parsed.objs)) {
-            setLayoutState(parsed);
-          }
-        } catch {}
+        const bId = String(data.buildingId || activeBuildingIdRef.current || 'gudang_1');
+        const payloadStr = typeof data.payload === 'string' ? data.payload : JSON.stringify(data.payload);
+        latestStateByBuildingRef.current[bId] = payloadStr;
+        unsavedByBuildingRef.current = { ...unsavedByBuildingRef.current, [bId]: true };
+        setUnsavedByBuilding((prev) => (prev[bId] ? prev : { ...prev, [bId]: true }));
+        if (bId === activeBuildingIdRef.current) {
+          try {
+            const parsed = typeof data.payload === 'string' ? JSON.parse(data.payload) : data.payload;
+            if (parsed && Array.isArray(parsed.floors) && Array.isArray(parsed.objs)) {
+              setLayoutState(parsed);
+            }
+          } catch {}
+        }
       } else if (data.type === 'WMS_PANEL_VISIBILITY_CHANGED') {
         setIsSidePanelHidden(!Boolean(data.payload));
       } else if (data.type === 'WMS_3D_HEATMAP_CHANGED') {
@@ -1202,7 +1436,45 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [syncCapacityToIframe, allRackSlots, onOpenPrintModal]);
+  }, [syncCapacityToIframe, syncBuildingFromCloudIfNeeded, allRackSlots, onOpenPrintModal, heatmapActive]);
+
+  const handleSelectBuilding = useCallback(
+    (nextId: string) => {
+      if (nextId === activeBuilding.id) return;
+      const target = buildings.find((b) => b.id === nextId);
+      if (!target) return;
+
+      try {
+        const curStr = latestStateByBuildingRef.current[activeBuilding.id] || JSON.stringify(layoutState);
+        localStorage.setItem(activeBuilding.storageKey, curStr);
+      } catch {}
+
+      const nextLayout = loadLocalLayoutForBuilding(target);
+      setActiveBuildingId(target.id);
+      setActiveFloor('ALL');
+      setSelectedRackInfo(null);
+      setLayoutState(nextLayout);
+      try {
+        latestStateByBuildingRef.current[target.id] = JSON.stringify(nextLayout);
+      } catch {}
+
+      iframeRef.current?.contentWindow?.postMessage(
+        {
+          type: 'WMS_LOAD_CLOUD_STATE',
+          payload: nextLayout,
+          storageKey: target.storageKey,
+          buildingId: target.id,
+          skipAutoMap: true,
+          resetHistory: true,
+          resetCamera: true,
+        },
+        '*'
+      );
+
+      syncBuildingFromCloudIfNeeded(target);
+    },
+    [activeBuilding, buildings, layoutState, loadLocalLayoutForBuilding, syncBuildingFromCloudIfNeeded]
+  );
 
   const handleToggleHeatmap = useCallback(() => {
     setHeatmapActive((prev) => {
@@ -1226,33 +1498,87 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
     });
   }, []);
 
-  const handleEnterPresentation = useCallback(() => {
-    setIsPresentation(true);
-    setIsAutoRotate(true);
+  const syncPresentationIframeMode = useCallback((active: boolean, mode: 'preview' | 'edit', autoRotateVal: boolean) => {
     setTimeout(() => {
       iframeRef.current?.contentWindow?.postMessage(
-        { type: 'WMS_SET_PRESENTATION_MODE', payload: true },
+        { type: 'WMS_SET_PRESENTATION_MODE', payload: { active, mode } },
         '*'
       );
       iframeRef.current?.contentWindow?.postMessage(
-        { type: 'WMS_SET_AUTO_ROTATE', payload: true },
+        { type: 'WMS_SET_AUTO_ROTATE', payload: autoRotateVal },
         '*'
       );
+      iframeRef.current?.contentWindow?.postMessage({ type: 'WMS_REFRESH_VIEW' }, '*');
     }, 60);
   }, []);
 
-  const handleExitPresentation = useCallback(() => {
-    setIsPresentation(false);
+  const enterNativeFullscreen = useCallback(
+    (mode: 'preview' | 'edit') => {
+      setIsFullscreen(true);
+      setFullscreenMode(mode);
+      const shouldRotate = mode === 'preview' && viewMode === '3d';
+      setIsAutoRotate(shouldRotate);
+      enteredNativeFsRef.current = false;
+      const el = containerRef.current;
+      if (el) {
+        try {
+          const req =
+            el.requestFullscreen ||
+            (el as any).webkitRequestFullscreen ||
+            (el as any).msRequestFullscreen;
+          if (typeof req === 'function') {
+            Promise.resolve(req.call(el)).catch(() => {});
+          }
+        } catch {}
+      }
+      syncPresentationIframeMode(true, mode, shouldRotate);
+    },
+    [viewMode, syncPresentationIframeMode]
+  );
+
+  const exitNativeFullscreen = useCallback(() => {
+    enteredNativeFsRef.current = false;
+    setIsFullscreen(false);
     setIsAutoRotate(false);
-    iframeRef.current?.contentWindow?.postMessage(
-      { type: 'WMS_SET_PRESENTATION_MODE', payload: false },
-      '*'
-    );
-    iframeRef.current?.contentWindow?.postMessage(
-      { type: 'WMS_SET_AUTO_ROTATE', payload: false },
-      '*'
-    );
-  }, []);
+    if (document.fullscreenElement) {
+      try {
+        document.exitFullscreen().catch(() => {});
+      } catch {}
+    }
+    syncPresentationIframeMode(false, 'edit', false);
+  }, [syncPresentationIframeMode]);
+
+  const switchFullscreenMode = useCallback(
+    (nextMode: 'preview' | 'edit') => {
+      setFullscreenMode(nextMode);
+      const shouldRotate = nextMode === 'preview' && viewMode === '3d';
+      setIsAutoRotate(shouldRotate);
+      syncPresentationIframeMode(true, nextMode, shouldRotate);
+    },
+    [viewMode, syncPresentationIframeMode]
+  );
+
+  // Sync React fullscreen state with browser OS ESC / fullscreenchange event
+  useEffect(() => {
+    const onFsChange = () => {
+      const fsEl =
+        document.fullscreenElement || (document as any).webkitFullscreenElement || null;
+      if (fsEl && containerRef.current && fsEl === containerRef.current) {
+        enteredNativeFsRef.current = true;
+      } else if (!fsEl && enteredNativeFsRef.current) {
+        enteredNativeFsRef.current = false;
+        setIsFullscreen(false);
+        setIsAutoRotate(false);
+        syncPresentationIframeMode(false, 'edit', false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
+  }, [syncPresentationIframeMode]);
 
   const handleToggleAutoRotate = useCallback(() => {
     setIsAutoRotate((prev) => {
@@ -1290,7 +1616,7 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
 
       if (e.key === 'Escape') {
         e.preventDefault();
-        handleExitPresentation();
+        exitNativeFullscreen();
       } else if (e.key === ' ' || e.code === 'Space') {
         e.preventDefault();
         handleToggleAutoRotate();
@@ -1320,7 +1646,7 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isPresentation, handleExitPresentation, handleToggleAutoRotate, handleToggleHeatmap, handleToggleTags, handleSelectFloor]);
+  }, [isPresentation, exitNativeFullscreen, handleToggleAutoRotate, handleToggleHeatmap, handleToggleTags, handleSelectFloor]);
 
   const handleToggleSidePanel = useCallback((forceVal?: boolean) => {
     if (typeof forceVal === 'boolean') {
@@ -1337,38 +1663,68 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
   }, []);
 
   const handleAutoMapRacks = () => {
+    if (activeBuilding.id !== 'gudang_1') {
+      if (onNotify) {
+        onNotify(
+          `Auto-Map standar A–D / R–Z khusus untuk ${buildings[0]?.shortName || 'Gudang 1'}. Untuk ${activeBuilding.shortName}, atur kode rak WMS langsung di properti rak 2D/3D sesuai prefix gedung ini.`,
+          'info'
+        );
+      }
+      return;
+    }
     iframeRef.current?.contentWindow?.postMessage({ type: 'WMS_AUTO_MAP_RACKS' }, '*');
     if (onNotify) {
       onNotify(
-        'Seluruh rak 3D berhasil dipetakan ke kode rak Gudang WMS (A, B, C, D, Koli R/V/Z, & Studio)!',
+        'Seluruh rak 3D Gudang 1 berhasil dipetakan ke kode rak Gudang WMS (A, B, C, D, Koli R/V/Z, & Studio)!',
         'success'
       );
     }
   };
 
   const handleResetDefaultLayout = () => {
-    const freshSeed: Warehouse3DLayoutState = JSON.parse(JSON.stringify(DEFAULT_WAREHOUSE_3D_SEED));
+    if (
+      !window.confirm(
+        `Kembalikan tata letak 2D & 3D khusus ${activeBuilding.shortName} ke desain awal?`
+      )
+    ) {
+      return;
+    }
+    const freshSeed: Warehouse3DLayoutState = buildDefaultSeedForBuilding(activeBuilding);
     setLayoutState(freshSeed);
-    latest3DStateRef.current = JSON.stringify(freshSeed);
-    hasUnsavedChangesRef.current = true;
-    setHasUnsavedChanges(true);
-    iframeRef.current?.contentWindow?.postMessage({ type: 'WMS_RESET_SEED' }, '*');
+    const str = JSON.stringify(freshSeed);
+    latestStateByBuildingRef.current[activeBuilding.id] = str;
+    try {
+      localStorage.setItem(activeBuilding.storageKey, str);
+    } catch {}
+    unsavedByBuildingRef.current = { ...unsavedByBuildingRef.current, [activeBuilding.id]: true };
+    setUnsavedByBuilding((prev) => ({ ...prev, [activeBuilding.id]: true }));
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: 'WMS_RESET_SEED', payload: freshSeed },
+      '*'
+    );
     if (onNotify) {
-      onNotify('Layout 2D & 3D dikembalikan ke tata letak gedung 4 lantai awal.', 'info');
+      onNotify(`Layout 2D & 3D ${activeBuilding.shortName} dikembalikan ke tata letak awal.`, 'info');
     }
   };
 
   const handleChange2DLayout = useCallback((nextLayout: Warehouse3DLayoutState) => {
+    const curBld = activeBuildingRef.current;
     setLayoutState(nextLayout);
-    hasUnsavedChangesRef.current = true;
-    setHasUnsavedChanges(true);
+    unsavedByBuildingRef.current = { ...unsavedByBuildingRef.current, [curBld.id]: true };
+    setUnsavedByBuilding((prev) => (prev[curBld.id] ? prev : { ...prev, [curBld.id]: true }));
     try {
       const str = JSON.stringify(nextLayout);
-      latest3DStateRef.current = str;
-      localStorage.setItem(LOCAL_STORAGE_3D_KEY, str);
+      latestStateByBuildingRef.current[curBld.id] = str;
+      localStorage.setItem(curBld.storageKey, str);
     } catch {}
     iframeRef.current?.contentWindow?.postMessage(
-      { type: 'WMS_LOAD_CLOUD_STATE', payload: nextLayout, skipAutoMap: true },
+      {
+        type: 'WMS_LOAD_CLOUD_STATE',
+        payload: nextLayout,
+        storageKey: curBld.storageKey,
+        buildingId: curBld.id,
+        skipAutoMap: true,
+      },
       '*'
     );
   }, []);
@@ -1383,17 +1739,18 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
   }, []);
 
   const handleSaveCloud = async () => {
+    const curBld = activeBuildingRef.current;
     setIsSavingCloud(true);
     try {
       const raw =
-        latest3DStateRef.current ||
-        localStorage.getItem(LOCAL_STORAGE_3D_KEY) ||
+        latestStateByBuildingRef.current[curBld.id] ||
+        localStorage.getItem(curBld.storageKey) ||
         layoutState ||
-        DEFAULT_WAREHOUSE_3D_SEED;
+        buildDefaultSeedForBuilding(curBld);
       const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
       const nowIso = new Date().toISOString();
       await saveSystemDoc({
-        section_id: WAREHOUSE_3D_DOC_KEY,
+        section_id: curBld.docKey,
         content: JSON.stringify({
           ...parsed,
           updatedAt: nowIso,
@@ -1403,12 +1760,12 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
         updated_by: session?.username || 'admin',
       });
       try {
-        localStorage.setItem(LOCAL_STORAGE_3D_UPDATED_AT_KEY, nowIso);
+        localStorage.setItem(`${curBld.storageKey}_updated_at`, nowIso);
       } catch {}
-      hasUnsavedChangesRef.current = false;
-      setHasUnsavedChanges(false);
+      unsavedByBuildingRef.current = { ...unsavedByBuildingRef.current, [curBld.id]: false };
+      setUnsavedByBuilding((prev) => ({ ...prev, [curBld.id]: false }));
       if (onNotify) {
-        onNotify('Tata letak Gudang 2D & 3D berhasil disimpan ke server!', 'success');
+        onNotify(`Tata letak ${curBld.shortName} berhasil disimpan ke server!`, 'success');
       }
     } catch (err: any) {
       if (onNotify) {
@@ -1425,21 +1782,21 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
     <div
       ref={containerRef}
       className={
-        isPresentation
-          ? 'fixed inset-0 z-[120] bg-slate-950 flex flex-col overflow-hidden select-none'
-          : isFullscreen
-          ? 'fixed inset-0 z-50 bg-slate-950 flex flex-col p-2 sm:p-3 space-y-2.5'
+        isFullscreen
+          ? fullscreenMode === 'preview'
+            ? 'fixed inset-0 z-[120] bg-slate-950 flex flex-col overflow-hidden select-none'
+            : 'fixed inset-0 z-[120] bg-slate-950 text-slate-100 flex flex-col overflow-hidden'
           : 'w-full space-y-3'
       }
     >
       {/* ========================================================
-          A. FULLSCREEN PRESENTATION MODE HUD OVERLAYS
+          A. TRUE FULLSCREEN MODE (PREVIEW ONLY & MODE EDIT)
           ======================================================== */}
-      {isPresentation ? (
+      {isFullscreen && fullscreenMode === 'preview' ? (
         <>
           {/* Top Floating Executive HUD */}
-          <div className="absolute top-3 left-3 right-3 z-30 pointer-events-none flex flex-wrap items-center justify-between gap-2.5">
-            {/* Left Brand Badge */}
+          <div className={`${viewMode === '2d' ? 'relative p-2.5 bg-slate-900 border-b border-slate-800 shrink-0' : 'absolute top-3 left-3 right-3 z-30 pointer-events-none'} flex flex-wrap items-center justify-between gap-2.5`}>
+            {/* Left Brand Badge + Building Switcher */}
             <div className="pointer-events-auto bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-2xl px-3.5 py-2 shadow-2xl flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shrink-0">
                 <Tv className="w-4 h-4" />
@@ -1447,194 +1804,192 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
               <div>
                 <div className="flex items-center gap-2">
                   <span className="font-extrabold text-xs sm:text-sm text-white tracking-wide">
-                    Presentasi 3D Gudang
+                    {activeBuilding.shortName}
                   </span>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
                     {summaryStats.totalRacks.toLocaleString('id-ID')} Rak
                   </span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
+                    Preview Only
+                  </span>
                 </div>
-                <p className="text-[10px] text-slate-400 hidden sm:block">
-                  Visualisasi Kapasitas &amp; Tur 360°
-                </p>
+                <div className="flex items-center gap-1 mt-0.5 flex-wrap">
+                  {buildings.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => handleSelectBuilding(b.id)}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer ${
+                        b.id === activeBuilding.id
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      }`}
+                    >
+                      {b.shortName}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
-            {/* Center Floor Switcher Tabs */}
-            <div className="pointer-events-auto bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-2xl p-1 shadow-2xl flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
-              <button
-                type="button"
-                onClick={() => handleSelectFloor('ALL')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                  activeFloor === 'ALL'
-                    ? 'bg-indigo-600 text-white shadow-md'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                }`}
-                title="Tampilkan seluruh gedung 4 lantai (Tekan 0)"
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span>Semua (4 Lt)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectFloor(0)}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                  activeFloor === 0
-                    ? 'bg-indigo-600 text-white shadow-md'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                }`}
-                title="Lantai 1: Studio & Jahit (Tekan 1)"
-              >
-                Lt.1 Studio
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectFloor(1)}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                  activeFloor === 1
-                    ? 'bg-indigo-600 text-white shadow-md'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                }`}
-                title="Lantai 2: Rak C & D (Tekan 2)"
-              >
-                Lt.2 Rak C &amp; D
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectFloor(2)}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                  activeFloor === 2
-                    ? 'bg-indigo-600 text-white shadow-md'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                }`}
-                title="Lantai 3: Section A (Dress) & B (Bottom) (Tekan 3)"
-              >
-                Lt.3 Rak A &amp; B
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectFloor(3)}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                  activeFloor === 3
-                    ? 'bg-indigo-600 text-white shadow-md'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                }`}
-                title="Lantai 4: Area Kolian R/V/Z (Tekan 4)"
-              >
-                Lt.4 Kolian
-              </button>
-            </div>
+            {/* Center Floor Switcher Tabs (in 3D preview) */}
+            {viewMode === '3d' && (
+              <div className="pointer-events-auto bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-2xl p-1 shadow-2xl flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
+                <button
+                  type="button"
+                  onClick={() => handleSelectFloor('ALL')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                    activeFloor === 'ALL'
+                      ? 'bg-indigo-600 text-white shadow-md'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                  }`}
+                  title="Tampilkan seluruh lantai (Tekan 0)"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Semua ({(layoutState.floors || []).length} Lt)</span>
+                </button>
+                {(layoutState.floors || []).map((_fl, flIdx) => (
+                  <button
+                    key={flIdx}
+                    type="button"
+                    onClick={() => handleSelectFloor(flIdx)}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                      activeFloor === flIdx
+                        ? 'bg-indigo-600 text-white shadow-md'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                    }`}
+                    title={`${activeBuilding.floorLabels[flIdx] || `Lantai ${flIdx + 1}`} (Tekan ${flIdx + 1})`}
+                  >
+                    {activeBuilding.floorLabels[flIdx] || `Lt.${flIdx + 1}`}
+                  </button>
+                ))}
+              </div>
+            )}
 
-            {/* Right Controls: Camera Presets, 360 Tour, Heatmap & Exit */}
-            <div className="pointer-events-auto flex items-center gap-1.5">
-              {/* Camera Presets */}
-              <div className="bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-2xl p-1 shadow-2xl hidden md:flex items-center gap-1">
+            {/* Right Controls */}
+            <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap">
+              {/* 3D / 2D Switch */}
+              <div className="bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-2xl p-1 shadow-2xl flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => handleSelectCameraPreset(0)}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    activeCameraPreset === 0
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                  onClick={() => handleSwitchViewMode('3d')}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                    viewMode === '3d' ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:text-white'
                   }`}
-                  title="Sudut Pandang Isometrik 3D"
                 >
-                  3D Iso
+                  3D
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleSelectCameraPreset(1)}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    activeCameraPreset === 1
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                  onClick={() => handleSwitchViewMode('2d')}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                    viewMode === '2d' ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:text-white'
                   }`}
-                  title="Tampak Denah Atas (2D Top View)"
                 >
-                  Tampak Atas
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectCameraPreset(2)}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    activeCameraPreset === 2
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                  }`}
-                  title="Sudut Pandang Fokus Depan"
-                >
-                  Fokus
+                  2D
                 </button>
               </div>
 
-              {/* 360° Auto-Rotate Tour Button */}
+              {viewMode === '3d' && (
+                <>
+                  {/* Camera Presets */}
+                  <div className="bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-2xl p-1 shadow-2xl hidden lg:flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectCameraPreset(0)}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        activeCameraPreset === 0
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                      }`}
+                    >
+                      3D Iso
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectCameraPreset(1)}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        activeCameraPreset === 1
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                      }`}
+                    >
+                      Tampak Atas
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectCameraPreset(2)}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        activeCameraPreset === 2
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                      }`}
+                    >
+                      Fokus
+                    </button>
+                  </div>
+
+                  {/* 360 Auto-Rotate */}
+                  <button
+                    type="button"
+                    onClick={handleToggleAutoRotate}
+                    className={`px-3 py-2 rounded-2xl text-xs font-bold backdrop-blur-md border flex items-center gap-1.5 transition-all cursor-pointer shadow-2xl ${
+                      isAutoRotate
+                        ? 'bg-amber-500/25 text-amber-300 border-amber-500/60 ring-2 ring-amber-500/30'
+                        : 'bg-slate-900/90 hover:bg-slate-800 text-slate-300 border-slate-700/80'
+                    }`}
+                  >
+                    {isAutoRotate ? <Pause className="w-3.5 h-3.5 text-amber-400 animate-pulse" /> : <Play className="w-3.5 h-3.5 text-slate-300" />}
+                    <span className="hidden sm:inline">{isAutoRotate ? 'Pause 360°' : 'Tur 360°'}</span>
+                  </button>
+
+                  {/* Heatmap Toggle */}
+                  <button
+                    type="button"
+                    onClick={handleToggleHeatmap}
+                    className={`px-3 py-2 rounded-2xl text-xs font-bold backdrop-blur-md border flex items-center gap-1.5 transition-all cursor-pointer shadow-2xl ${
+                      heatmapActive
+                        ? 'bg-indigo-600 text-white border-indigo-500 ring-2 ring-indigo-500/30'
+                        : 'bg-slate-900/90 hover:bg-slate-800 text-slate-300 border-slate-700/80'
+                    }`}
+                  >
+                    <Flame className={`w-3.5 h-3.5 ${heatmapActive ? 'text-amber-300' : 'text-slate-400'}`} />
+                    <span className="hidden sm:inline">Heatmap</span>
+                  </button>
+
+                  {/* Toggle Tags */}
+                  <button
+                    type="button"
+                    onClick={handleToggleTags}
+                    className={`px-3 py-2 rounded-2xl text-xs font-bold backdrop-blur-md border flex items-center gap-1.5 transition-all cursor-pointer shadow-2xl ${
+                      showTags
+                        ? 'bg-slate-900/90 hover:bg-slate-800 text-slate-200 border-slate-700/80'
+                        : 'bg-slate-900/60 text-slate-500 border-slate-800'
+                    }`}
+                  >
+                    {showTags ? <Eye className="w-3.5 h-3.5 text-indigo-400" /> : <EyeOff className="w-3.5 h-3.5 text-slate-500" />}
+                    <span className="hidden sm:inline">{showTags ? 'Marking: ON' : 'Marking: OFF'}</span>
+                  </button>
+                </>
+              )}
+
+              {/* Switch directly to Mode Edit in Fullscreen */}
               <button
                 type="button"
-                onClick={handleToggleAutoRotate}
-                className={`px-3 py-2 rounded-2xl text-xs font-bold backdrop-blur-md border flex items-center gap-1.5 transition-all cursor-pointer shadow-2xl ${
-                  isAutoRotate
-                    ? 'bg-amber-500/25 text-amber-300 border-amber-500/60 ring-2 ring-amber-500/30'
-                    : 'bg-slate-900/90 hover:bg-slate-800 text-slate-300 border-slate-700/80'
-                }`}
-                title="Mulai/Hentikan putaran kamera 360° otomatis mengitari gedung (Tekan Spasi)"
+                onClick={() => switchFullscreenMode('edit')}
+                className="px-3 py-2 rounded-2xl text-xs font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/50 backdrop-blur-md flex items-center gap-1.5 transition-all cursor-pointer shadow-2xl"
+                title="Beralih ke Mode Edit tata letak tanpa keluar Fullscreen"
               >
-                {isAutoRotate ? (
-                  <>
-                    <Pause className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-                    <span className="hidden sm:inline">Pause 360°</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3.5 h-3.5 text-slate-300" />
-                    <span className="hidden sm:inline">Tur 360°</span>
-                  </>
-                )}
+                <Sliders className="w-3.5 h-3.5" />
+                <span>Mode Edit</span>
               </button>
 
-              {/* Heatmap Toggle */}
+              {/* Exit Native Fullscreen */}
               <button
                 type="button"
-                onClick={handleToggleHeatmap}
-                className={`px-3 py-2 rounded-2xl text-xs font-bold backdrop-blur-md border flex items-center gap-1.5 transition-all cursor-pointer shadow-2xl ${
-                  heatmapActive
-                    ? 'bg-indigo-600 text-white border-indigo-500 ring-2 ring-indigo-500/30'
-                    : 'bg-slate-900/90 hover:bg-slate-800 text-slate-300 border-slate-700/80'
-                }`}
-                title="Tampilkan heatmap tingkat kepenuhan rak (Tekan H)"
-              >
-                <Flame className={`w-3.5 h-3.5 ${heatmapActive ? 'text-amber-300' : 'text-slate-400'}`} />
-                <span className="hidden sm:inline">Heatmap</span>
-              </button>
-
-              {/* Toggle Label / Marking Rak */}
-              <button
-                type="button"
-                onClick={handleToggleTags}
-                className={`px-3 py-2 rounded-2xl text-xs font-bold backdrop-blur-md border flex items-center gap-1.5 transition-all cursor-pointer shadow-2xl ${
-                  showTags
-                    ? 'bg-slate-900/90 hover:bg-slate-800 text-slate-200 border-slate-700/80'
-                    : 'bg-slate-900/60 text-slate-500 border-slate-800'
-                }`}
-                title="Sembunyikan/Tampilkan tulisan penanda & label kode rak di 3D (Tekan T)"
-              >
-                {showTags ? (
-                  <>
-                    <Eye className="w-3.5 h-3.5 text-indigo-400" />
-                    <span className="hidden sm:inline">Marking: ON</span>
-                  </>
-                ) : (
-                  <>
-                    <EyeOff className="w-3.5 h-3.5 text-slate-500" />
-                    <span className="hidden sm:inline">Marking: OFF</span>
-                  </>
-                )}
-              </button>
-
-              {/* Exit Presentation */}
-              <button
-                type="button"
-                onClick={handleExitPresentation}
+                onClick={exitNativeFullscreen}
                 className="px-3.5 py-2 rounded-2xl text-xs font-bold bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/50 backdrop-blur-md flex items-center gap-1.5 transition-all cursor-pointer shadow-2xl"
-                title="Keluar dari mode presentasi (Tekan ESC)"
+                title="Keluar dari Fullscreen (Tekan ESC)"
               >
                 <X className="w-4 h-4" />
                 <span className="hidden sm:inline">Keluar [ESC]</span>
@@ -1642,119 +1997,290 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
             </div>
           </div>
 
-          {/* Floating Selected Rack Live Inspector (if user clicks a rack during presentation) */}
-          {selectedRackInfo && selectedRackInfo.wmsCode && (
-            <div className="absolute right-4 bottom-18 sm:bottom-16 z-30 pointer-events-auto bg-slate-900/95 backdrop-blur-md border border-indigo-500/40 rounded-2xl p-3.5 shadow-2xl max-w-sm w-full text-xs space-y-2 animate-in fade-in">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="px-2 py-0.5 rounded-lg bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 font-mono font-extrabold text-xs shrink-0">
-                    📍 {selectedRackInfo.wmsCode}
-                  </span>
-                  <span className="font-bold text-white truncate">
-                    {selectedRackInfo.name}
-                  </span>
+          {viewMode === '2d' ? (
+            <div className="flex-1 min-h-0 overflow-auto p-3 bg-slate-100 dark:bg-slate-950">
+              <Warehouse2DFloorplanEditor
+                layout={layoutState}
+                rackSlotsMap={rackSlotsMap}
+                heatmapActive={heatmapActive}
+                onToggleHeatmap={handleToggleHeatmap}
+                onChangeLayout={handleChange2DLayout}
+                onOpenPrintModal={onOpenPrintModal}
+                onNotify={onNotify}
+                floorLabels={activeBuilding.floorLabels}
+                buildingName={activeBuilding.name}
+                buildingPrefixes={activeBuildingPrefixes}
+                forceViewOnly={true}
+              />
+            </div>
+          ) : (
+            <>
+              {/* Floating Selected Rack Live Inspector */}
+              {selectedRackInfo && selectedRackInfo.wmsCode && (
+                <div className="absolute right-4 bottom-18 sm:bottom-16 z-30 pointer-events-auto bg-slate-900/95 backdrop-blur-md border border-indigo-500/40 rounded-2xl p-3.5 shadow-2xl max-w-sm w-full text-xs space-y-2 animate-in fade-in">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="px-2 py-0.5 rounded-lg bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 font-mono font-extrabold text-xs shrink-0">
+                        📍 {selectedRackInfo.wmsCode}
+                      </span>
+                      <span className="font-bold text-white truncate">
+                        {selectedRackInfo.name}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedRackInfo(null)}
+                      className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-300">
+                    <span>Tingkat Kepenuhan:</span>
+                    <span className="font-mono font-bold text-indigo-400">
+                      {selectedRackInfo.totalCurrentQty} / {selectedRackInfo.totalMaxCapacity} pcs ({selectedRackInfo.fillPercent}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden border border-slate-700/60">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        selectedRackInfo.fillPercent >= 100
+                          ? 'bg-rose-500'
+                          : selectedRackInfo.fillPercent >= 80
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500'
+                      }`}
+                      style={{ width: `${Math.min(100, selectedRackInfo.fillPercent)}%` }}
+                    />
+                  </div>
+                  {selectedRackInfo.matchedSlots[0] && onOpenPrintModal && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenPrintModal(selectedRackInfo.matchedSlots[0].lokasi)}
+                      className="w-full mt-1 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>Detail &amp; Cetak Rak ({selectedRackInfo.matchedSlots[0].lokasi})</span>
+                    </button>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedRackInfo(null)}
-                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-                  title="Tutup inspektor"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between text-[11px] text-slate-300">
-                <span>Tingkat Kepenuhan:</span>
-                <span className="font-mono font-bold text-indigo-400">
-                  {selectedRackInfo.totalCurrentQty} / {selectedRackInfo.totalMaxCapacity} pcs ({selectedRackInfo.fillPercent}%)
-                </span>
-              </div>
-
-              <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden border border-slate-700/60">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    selectedRackInfo.fillPercent >= 100
-                      ? 'bg-rose-500'
-                      : selectedRackInfo.fillPercent >= 80
-                      ? 'bg-amber-500'
-                      : 'bg-emerald-500'
-                  }`}
-                  style={{ width: `${Math.min(100, selectedRackInfo.fillPercent)}%` }}
-                />
-              </div>
-
-              {selectedRackInfo.matchedSlots[0] && onOpenPrintModal && (
-                <button
-                  type="button"
-                  onClick={() => onOpenPrintModal(selectedRackInfo.matchedSlots[0].lokasi)}
-                  className="w-full mt-1 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Detail &amp; Cetak Rak ({selectedRackInfo.matchedSlots[0].lokasi})</span>
-                </button>
               )}
-            </div>
+
+              {/* Bottom Floating Executive KPI Strip & Shortcuts */}
+              <div className="absolute bottom-3 left-3 right-3 z-30 pointer-events-none flex flex-col sm:flex-row items-center justify-between gap-2.5">
+                <div className="pointer-events-auto bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-2xl px-4 py-2.5 shadow-2xl flex flex-wrap items-center gap-3.5 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-bold text-slate-400">Okupansi:</span>
+                    <span className="font-mono font-extrabold text-indigo-400 text-sm">
+                      {summaryStats.totalCurrent.toLocaleString('id-ID')} / {summaryStats.totalMax.toLocaleString('id-ID')} pcs ({summaryStats.overallPct}%)
+                    </span>
+                  </div>
+                  <div className="w-24 sm:w-36 h-2 rounded-full bg-slate-800 overflow-hidden border border-slate-700">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        summaryStats.overallPct >= 90
+                          ? 'bg-rose-500'
+                          : summaryStats.overallPct >= 75
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500'
+                      }`}
+                      style={{ width: `${Math.min(100, summaryStats.overallPct)}%` }}
+                    />
+                  </div>
+                  <span className="text-slate-700 hidden sm:inline">|</span>
+                  <div className="flex items-center gap-3 text-[11px]">
+                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-400">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
+                      Aman: <b className="font-mono">{summaryStats.safeCount}</b>
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-amber-400">
+                      <span className="w-2 h-2 rounded-full bg-amber-500 inline-block" />
+                      Hampir Penuh: <b className="font-mono">{summaryStats.warnCount}</b>
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold text-rose-400">
+                      <span className="w-2 h-2 rounded-full bg-rose-500 inline-block" />
+                      Overload: <b className="font-mono">{summaryStats.fullOverloadCount}</b>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pointer-events-auto hidden md:flex items-center gap-2 bg-slate-900/80 backdrop-blur-md border border-slate-800 rounded-xl px-3.5 py-2 text-[11px] text-slate-400 font-mono shadow-xl">
+                  <span>[Spasi] Tur 360°</span>
+                  <span className="text-slate-700">·</span>
+                  <span>[H] Heatmap</span>
+                  <span className="text-slate-700">·</span>
+                  <span>[T] Marking</span>
+                  <span className="text-slate-700">·</span>
+                  <span>[0-4] Lantai</span>
+                  <span className="text-slate-700">·</span>
+                  <span>[ESC] Keluar</span>
+                </div>
+              </div>
+            </>
           )}
-
-          {/* Bottom Floating Executive KPI Strip & Shortcuts */}
-          <div className="absolute bottom-3 left-3 right-3 z-30 pointer-events-none flex flex-col sm:flex-row items-center justify-between gap-2.5">
-            {/* KPI Live Capacity Meter */}
-            <div className="pointer-events-auto bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-2xl px-4 py-2.5 shadow-2xl flex flex-wrap items-center gap-3.5 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-bold text-slate-400">Okupansi Gudang:</span>
-                <span className="font-mono font-extrabold text-indigo-400 text-sm">
-                  {summaryStats.totalCurrent.toLocaleString('id-ID')} / {summaryStats.totalMax.toLocaleString('id-ID')} pcs ({summaryStats.overallPct}%)
-                </span>
-              </div>
-              <div className="w-24 sm:w-36 h-2 rounded-full bg-slate-800 overflow-hidden border border-slate-700">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    summaryStats.overallPct >= 90
-                      ? 'bg-rose-500'
-                      : summaryStats.overallPct >= 75
-                      ? 'bg-amber-500'
-                      : 'bg-emerald-500'
-                  }`}
-                  style={{ width: `${Math.min(100, summaryStats.overallPct)}%` }}
-                />
-              </div>
-              <span className="text-slate-700 hidden sm:inline">|</span>
-              <div className="flex items-center gap-3 text-[11px]">
-                <span className="inline-flex items-center gap-1 font-semibold text-emerald-400">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
-                  Aman: <b className="font-mono">{summaryStats.safeCount}</b>
-                </span>
-                <span className="inline-flex items-center gap-1 font-semibold text-amber-400">
-                  <span className="w-2 h-2 rounded-full bg-amber-500 inline-block" />
-                  Hampir Penuh: <b className="font-mono">{summaryStats.warnCount}</b>
-                </span>
-                <span className="inline-flex items-center gap-1 font-semibold text-rose-400">
-                  <span className="w-2 h-2 rounded-full bg-rose-500 inline-block" />
-                  Overload: <b className="font-mono">{summaryStats.fullOverloadCount}</b>
-                </span>
-              </div>
-            </div>
-
-            {/* Keyboard shortcut tips */}
-            <div className="pointer-events-auto hidden md:flex items-center gap-2 bg-slate-900/80 backdrop-blur-md border border-slate-800 rounded-xl px-3.5 py-2 text-[11px] text-slate-400 font-mono shadow-xl">
-              <span>[Spasi] Tur 360°</span>
-              <span className="text-slate-700">·</span>
-              <span>[H] Heatmap</span>
-              <span className="text-slate-700">·</span>
-              <span>[T] Marking</span>
-              <span className="text-slate-700">·</span>
-              <span>[0-4] Pilih Lantai</span>
-              <span className="text-slate-700">·</span>
-              <span>[ESC] Keluar</span>
-            </div>
-          </div>
         </>
+      ) : isFullscreen && fullscreenMode === 'edit' ? (
+        <div className="shrink-0 bg-slate-900 border-b border-slate-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 text-xs font-extrabold shrink-0">
+              <Sliders className="w-3.5 h-3.5" />
+              <span>Fullscreen Edit</span>
+            </span>
+            {buildings.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => handleSelectBuilding(b.id)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer shrink-0 ${
+                  b.id === activeBuilding.id
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-slate-800 text-slate-300 border-slate-700 hover:text-white'
+                }`}
+              >
+                {b.shortName}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-800 border border-slate-700">
+              <button
+                type="button"
+                onClick={() => handleSwitchViewMode('3d')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  viewMode === '3d' ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Visual 3D
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchViewMode('2d')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                  viewMode === '2d' ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Denah 2D
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => switchFullscreenMode('preview')}
+              className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-indigo-500/40 flex items-center gap-1.5 cursor-pointer"
+              title="Pindah ke mode Preview Only (Presentasi)"
+            >
+              <Presentation className="w-3.5 h-3.5" />
+              <span>Preview Only</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isSavingCloud}
+              onClick={handleSaveCloud}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <CloudUpload className={`w-3.5 h-3.5 ${isSavingCloud ? 'animate-bounce' : ''}`} />
+              <span>{isSavingCloud ? 'Menyimpan...' : hasUnsavedChanges ? 'Simpan Perubahan*' : 'Simpan ke Server'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={exitNativeFullscreen}
+              className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 flex items-center gap-1.5 cursor-pointer"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>Keluar</span>
+            </button>
+          </div>
+        </div>
       ) : (
         /* ========================================================
             B. STANDARD MODE: TOP CONTROL & LIVE CAPACITY BAR
             ======================================================== */
         <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-2xl p-3 shadow-xs space-y-2.5">
+          {/* Multi-Gudang / Multi-Ruko Switcher Strip */}
+          <div className="pb-2.5 border-b border-slate-100 dark:border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#0E1420] text-[11px] font-extrabold text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 shrink-0">
+                <Building2 className="w-3.5 h-3.5 text-indigo-500" />
+                <span>
+                  {buildings.length} Gedung · {totalRukoCount} Ruko
+                </span>
+              </span>
+              {buildings.map((b) => {
+                const isAct = b.id === activeBuilding.id;
+                const isUnsaved = Boolean(unsavedByBuilding[b.id]);
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => handleSelectBuilding(b.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                      isAct
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                        : 'bg-slate-50 dark:bg-[#0E1420] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>{b.shortName}</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                        isAct
+                          ? 'bg-white/20 text-white'
+                          : 'bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {b.rukoCount} ruko{b.widthMultiplier >= 2 ? ' (2×)' : ''}
+                    </span>
+                    {isUnsaved && (
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${isAct ? 'bg-amber-300' : 'bg-amber-500'}`}
+                        title="Ada perubahan belum disimpan ke server"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between lg:justify-end gap-2 flex-wrap">
+              {activeBuildingPrefixes.length > 0 ? (
+                <div className="flex items-center gap-1 flex-wrap text-[10px]">
+                  <span className="font-bold text-slate-400">Prefix Aktif:</span>
+                  {activeBuildingPrefixes.slice(0, 5).map((px, idx) => (
+                    <span
+                      key={idx}
+                      className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-mono font-bold"
+                    >
+                      {px}
+                    </span>
+                  ))}
+                  {activeBuildingPrefixes.length > 5 && (
+                    <span className="font-mono text-slate-400">
+                      +{activeBuildingPrefixes.length - 5}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                  Belum ada prefix ditempatkan di {activeBuilding.shortName}
+                </span>
+              )}
+
+              {onOpenSetupModal && (
+                <button
+                  type="button"
+                  onClick={() => onOpenSetupModal('BUILDINGS')}
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  title="Kelola daftar gudang/ruko dan atur penempatan prefix zona"
+                >
+                  <Sliders className="w-3.5 h-3.5 text-indigo-500" />
+                  <span>Setup Gudang &amp; Prefix</span>
+                </button>
+              )}
+            </div>
+          </div>
+
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
             {/* Title & Live Status */}
             <div className="flex items-start sm:items-center gap-2.5">
@@ -1764,18 +2290,17 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                    {viewMode === '2d'
-                      ? 'Denah 2D Gudang — Penamaan Area & Kode Lokasi'
-                      : 'Visualisasi 3D Layout & Kapasitas Gudang'}
+                    {activeBuilding.name}
                   </h2>
                   <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                    {summaryStats.totalRacks.toLocaleString('id-ID')} Rak Terdaftar
+                    {summaryStats.totalRacks.toLocaleString('id-ID')} Rak di Gedung Ini
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {viewMode === '2d'
-                    ? 'Pengaturan penamaan zona, area, dan kode lokasi rak gudang per lantai'
-                    : 'Pemantauan tingkat keterisian rak gudang secara visual per lantai'}
+                  {activeBuilding.description ||
+                    (viewMode === '2d'
+                      ? 'Pengaturan penamaan zona, area, dan kode lokasi rak gudang per lantai'
+                      : 'Pemantauan tingkat keterisian rak gudang secara visual per lantai')}
                 </p>
               </div>
             </div>
@@ -1812,15 +2337,15 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
 
               {viewMode === '3d' ? (
                 <>
-                  {/* PRIMARY SOLID BUTTON: Fullscreen 3D Presentation */}
+                  {/* PRIMARY SOLID BUTTON: True Fullscreen Preview Only */}
                   <button
                     type="button"
-                    onClick={handleEnterPresentation}
+                    onClick={() => enterNativeFullscreen('preview')}
                     className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
-                    title="Buka tampilan 3D dalam mode presentasi layar penuh interaktif"
+                    title="Masuk mode Fullscreen Presentasi (Preview Only)"
                   >
                     <Presentation className="w-3.5 h-3.5" />
-                    <span>Presentasi 3D</span>
+                    <span>Presentasi (Preview)</span>
                   </button>
 
                   <button
@@ -1944,19 +2469,19 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
 
               <button
                 type="button"
-                onClick={() => setIsFullscreen((prev) => !prev)}
+                onClick={() => (isFullscreen ? exitNativeFullscreen() : enterNativeFullscreen('edit'))}
                 className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
-                title={isFullscreen ? 'Keluar Layar Penuh' : 'Tampilan Layar Penuh'}
+                title={isFullscreen ? 'Keluar Layar Penuh' : 'Buka Mode Edit dalam Layar Penuh'}
               >
                 {isFullscreen ? (
                   <>
                     <Minimize2 className="w-3.5 h-3.5 text-rose-500" />
-                    <span>Tutup Fullscreen</span>
+                    <span>Keluar Fullscreen</span>
                   </>
                 ) : (
                   <>
                     <Maximize2 className="w-3.5 h-3.5 text-slate-500" />
-                    <span className="hidden sm:inline">Layar Penuh</span>
+                    <span className="hidden sm:inline">Fullscreen Edit</span>
                   </>
                 )}
               </button>
@@ -1994,7 +2519,7 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
             </div>
 
             <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-              Lt.1 Studio &amp; Jahit · Lt.2 Rak C &amp; D · Lt.3 Section A (Dress) &amp; B (Bottom) · Lt.4 Area Kolian (R/V/Z)
+              {(activeBuilding.floorLabels || []).join(' · ')}
             </div>
           </div>
         </div>
@@ -2086,15 +2611,20 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
           D. DENAH 2D FLOORPLAN & AREA/CODE SETUP WORKSPACE
           ======================================================== */}
       {!isPresentation && viewMode === '2d' && (
-        <Warehouse2DFloorplanEditor
-          layout={layoutState}
-          rackSlotsMap={rackSlotsMap}
-          heatmapActive={heatmapActive}
-          onToggleHeatmap={handleToggleHeatmap}
-          onChangeLayout={handleChange2DLayout}
-          onOpenPrintModal={onOpenPrintModal}
-          onNotify={onNotify}
-        />
+        <div className={isFullscreen ? 'flex-1 min-h-0 overflow-auto p-3 bg-slate-100 dark:bg-slate-950' : ''}>
+          <Warehouse2DFloorplanEditor
+            layout={layoutState}
+            rackSlotsMap={rackSlotsMap}
+            heatmapActive={heatmapActive}
+            onToggleHeatmap={handleToggleHeatmap}
+            onChangeLayout={handleChange2DLayout}
+            onOpenPrintModal={onOpenPrintModal}
+            onNotify={onNotify}
+            floorLabels={activeBuilding.floorLabels}
+            buildingName={activeBuilding.name}
+            buildingPrefixes={activeBuildingPrefixes}
+          />
+        </div>
       )}
 
       {/* ========================================================
@@ -2102,12 +2632,12 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
           ======================================================== */}
       <div
         className={`w-full overflow-hidden border shadow-sm bg-[#0f172a] relative ${
-          !isPresentation && viewMode === '2d' ? 'hidden' : ''
+          viewMode === '2d' ? 'hidden' : ''
         } ${
           isPresentation
             ? 'flex-1 min-h-0 border-0 rounded-none'
             : isFullscreen
-            ? 'flex-1 min-h-0 rounded-2xl border-slate-200 dark:border-slate-800'
+            ? 'flex-1 min-h-0 border-0 rounded-none'
             : 'h-[calc(100vh-220px)] min-h-[640px] rounded-2xl border-slate-200 dark:border-slate-800'
         }`}
       >

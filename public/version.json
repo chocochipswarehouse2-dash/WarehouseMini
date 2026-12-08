@@ -1,11 +1,11 @@
 {
-  "version": "v2.70.3",
-  "versionCode": 903,
+  "version": "v2.71.0",
+  "versionCode": 910,
   "buildDate": "8 Desember 2026",
-  "buildHash": "wms-261208-v903-2108",
-  "releaseTitle": "WMS v2.70.3 — Perbaikan Edit Riwayat Log Presensi",
+  "buildHash": "wms-261208-v910-2150",
+  "releaseTitle": "WMS v2.71.0 — Multi-Gudang Visual 2D/3D (4 Ruko), Fullscreen Presentasi/Edit & Setup Prefix",
   "releaseNotes": [
-    "Perbaikan edit Riwayat Log Presensi di PresensiView menggunakan updatePresensiRecord + Modal Edit responsif (support HH:mm:ss step=1, hapus jam/catatan, status lengkap, & sinkronisasi HrRekapView)"
+    "Multi-gedung 4 ruko (Gudang 1 Warehouse, Gudang 2 Blok F 2x ruko + Office, Gudang 3 Warehouse NEW + tambah gedung), pengaturan penempatan prefix di Setup Kapasitas, True Browser Fullscreen mendukung mode Preview Only & Edit, serta menyembunyikan Visual 3D di tampilan mobile"
   ],
   "minSupportedVersion": "v2.0.0"
 }

@@ -310,6 +310,38 @@ export function normalizeLokasi(lokasi: string): string {
   return trimmed;
 }
 
+export interface DynamicRackZonePattern {
+  area: string;
+  prefix?: string;
+  staticLocations?: string[];
+}
+
+let dynamicRackZonePatterns: DynamicRackZonePattern[] = [];
+
+/**
+ * Registers custom rack zone prefixes/static locations defined in Setup Kapasitas
+ * so getAreaFromLokasi recognizes new prefixes dynamically without flagging Anomali.
+ */
+export function registerDynamicRackZones(zones: DynamicRackZonePattern[] = []): void {
+  if (!Array.isArray(zones)) {
+    dynamicRackZonePatterns = [];
+    return;
+  }
+  const cleaned: DynamicRackZonePattern[] = [];
+  for (const z of zones) {
+    if (!z) continue;
+    const area = String(z.area || '').trim() || 'Warehouse';
+    const prefix = String(z.prefix || '').trim().toUpperCase();
+    const staticLocations = Array.isArray(z.staticLocations)
+      ? z.staticLocations.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)
+      : undefined;
+    if (prefix || (staticLocations && staticLocations.length > 0)) {
+      cleaned.push({ area, prefix: prefix || undefined, staticLocations });
+    }
+  }
+  dynamicRackZonePatterns = cleaned;
+}
+
 export function getAreaFromLokasi(lokasi: string, _area?: string): string {
   const raw = (lokasi || '').trim().toUpperCase();
   if (!raw) return 'Anomali';
@@ -339,6 +371,22 @@ export function getAreaFromLokasi(lokasi: string, _area?: string): string {
 
   // 6. Perbaikan: CC... (Cuci), PMK... (Permak), DF... (Defect), SORTIR (Sortir)
   if (l === 'SORTIR' || /^(CC|PMK|DF)-?\d*$/.test(l) || /^ST-?\d+$/.test(l) || l.includes('PERBAIKAN') || l.includes('CUCI') || l.includes('PERMAK') || l.includes('DEFECT') || l.includes('SORTIR')) return 'Perbaikan';
+
+  // 6B. Dynamic Custom Zones registered via Setup Kapasitas (e.g. Warehouse NEW / Gudang 3 prefixes)
+  if (l !== 'WAREHOUSE' && dynamicRackZonePatterns.length > 0) {
+    for (let i = 0; i < dynamicRackZonePatterns.length; i++) {
+      const pattern = dynamicRackZonePatterns[i];
+      if (pattern.staticLocations && pattern.staticLocations.includes(l)) {
+        return pattern.area || 'Warehouse';
+      }
+      if (pattern.prefix && l.startsWith(pattern.prefix)) {
+        const rest = l.slice(pattern.prefix.length);
+        if (/^-?\d{1,4}$/.test(rest)) {
+          return pattern.area || 'Warehouse';
+        }
+      }
+    }
+  }
 
   // 7. Any location string not fitting the above patterns (including literal "Warehouse", "-", etc.) MUST be flagged as an anomaly
   return 'Anomali';

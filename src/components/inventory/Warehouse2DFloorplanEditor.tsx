@@ -116,6 +116,10 @@ interface Warehouse2DFloorplanEditorProps {
   onChangeLayout: (nextLayout: Warehouse3DLayoutState) => void;
   onOpenPrintModal?: (lokasi: string) => void;
   onNotify?: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
+  floorLabels?: string[];
+  buildingName?: string;
+  buildingPrefixes?: string[];
+  forceViewOnly?: boolean;
 }
 
 type BlueprintStatusBucket = 'ALL' | 'OVER' | 'WARN' | 'NORMAL' | 'LOW';
@@ -146,6 +150,10 @@ const AREA_PRESETS = [
   'Area Live / Studio',
   'Shopee & TikTok',
   'IGLive',
+  'Office / Ruang Admin',
+  'Ruang Meeting',
+  'Studio Live / Konten',
+  'Area Warehouse NEW',
   'Zona Inbound',
   'Meja QC & Sortir',
   'Peti / Packing',
@@ -314,12 +322,26 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
   onChangeLayout,
   onOpenPrintModal,
   onNotify,
+  floorLabels,
+  buildingName,
+  buildingPrefixes,
+  forceViewOnly = false,
 }) => {
+  const getFloorLabel = useCallback(
+    (idx: number) => floorLabels?.[idx] || FLOOR_LABELS[idx] || `Lantai ${idx + 1}`,
+    [floorLabels]
+  );
+
   const [activeFloorIdx, setActiveFloorIdx] = useState<number>(() => {
     const cur = Number(layout.cur ?? 2);
     return cur >= 0 && cur < (layout.floors?.length || 1) ? cur : 0;
   });
   const [interactionMode, setInteractionMode] = useState<'VIEW' | 'EDIT'>('VIEW');
+  useEffect(() => {
+    if (forceViewOnly && interactionMode !== 'VIEW') {
+      setInteractionMode('VIEW');
+    }
+  }, [forceViewOnly, interactionMode]);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [rightTab, setRightTab] = useState<'INSPECTOR' | 'BULK_TABLE'>('INSPECTOR');
   const [zoom, setZoom] = useState<number>(1);
@@ -372,6 +394,16 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
       setActiveFloorIdx(Math.max(0, floorLen - 1));
     }
   }, [layout.floors?.length, activeFloorIdx]);
+
+  // Reset selection & pan when switching active building
+  useEffect(() => {
+    setSelectedIds([]);
+    setMobileSheetObjId(null);
+    setPan({ x: 0, z: 0 });
+    const cur = Number(layout.cur ?? 0);
+    const floorLen = layout.floors?.length || 1;
+    setActiveFloorIdx(cur >= 0 && cur < floorLen ? cur : 0);
+  }, [buildingName]);
 
   const currentFloor: WarehouseFloorSpec = useMemo(() => {
     return (
@@ -1524,7 +1556,7 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar whitespace-nowrap">
             {(layout.floors || []).map((fl, idx) => {
               const isAct = idx === activeFloorIdx;
-              const label = FLOOR_LABELS[idx] || `Lantai ${idx + 1}`;
+              const label = getFloorLabel(idx);
               return (
                 <button
                   key={idx}
@@ -1551,34 +1583,40 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
           </div>
 
           {/* Mode Toggle: Pantau Denah (Safe) vs Atur Tata Letak (Edit -> Auto-Sync 3D) */}
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#0E1420] rounded-xl border border-slate-200 dark:border-slate-800 shrink-0 self-start md:self-auto">
-            <button
-              type="button"
-              onClick={() => setInteractionMode('VIEW')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                interactionMode === 'VIEW'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-              title="Mode Pantau Aman: klik rak untuk lihat isi & seret untuk menggeser tampilan"
-            >
-              <Compass className="w-3.5 h-3.5 text-indigo-500" />
-              <span>Pantau Denah</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setInteractionMode('EDIT')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                interactionMode === 'EDIT'
-                  ? 'bg-indigo-600 text-white shadow-2xs'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-              title="Mode Editor Tata Letak: tambah/geser/putar rak & fasilitas (otomatis memperbarui 3D)"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-              <span>Atur Tata Letak</span>
-            </button>
-          </div>
+          {forceViewOnly ? (
+            <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 shrink-0 self-start md:self-auto">
+              Preview Only (Pantau)
+            </span>
+          ) : (
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#0E1420] rounded-xl border border-slate-200 dark:border-slate-800 shrink-0 self-start md:self-auto">
+              <button
+                type="button"
+                onClick={() => setInteractionMode('VIEW')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  interactionMode === 'VIEW'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+                title="Mode Pantau Aman: klik rak untuk lihat isi & seret untuk menggeser tampilan"
+              >
+                <Compass className="w-3.5 h-3.5 text-indigo-500" />
+                <span>Pantau Denah</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setInteractionMode('EDIT')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  interactionMode === 'EDIT'
+                    ? 'bg-indigo-600 text-white shadow-2xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+                title="Mode Editor Tata Letak: tambah/geser/putar rak & fasilitas (otomatis memperbarui 3D)"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Atur Tata Letak</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* ROW 2: Blueprint Search + Clickable Status Legend (Over / Hampir Penuh / Normal / Sangat Sedikit) */}
@@ -2447,8 +2485,16 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#0E1420] border border-slate-200 dark:border-slate-800 space-y-1.5">
                   <div className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
                     <MapIcon className="w-4 h-4 text-indigo-500" />
-                    <span>Denah {FLOOR_LABELS[activeFloorIdx] || `Lantai ${activeFloorIdx + 1}`}</span>
+                    <span>Denah {getFloorLabel(activeFloorIdx)}</span>
                   </div>
+                  {buildingName && (
+                    <div className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                      {buildingName}
+                      {buildingPrefixes && buildingPrefixes.length > 0
+                        ? ` · Prefix: ${buildingPrefixes.join(', ')}`
+                        : ''}
+                    </div>
+                  )}
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
                     {interactionMode === 'VIEW'
                       ? 'Klik rak pada denah untuk melihat keterisian & isi stok, atau aktifkan "Atur Tata Letak" untuk mengubah posisi rak & fasilitas (otomatis memperbarui tampilan 3D).'
