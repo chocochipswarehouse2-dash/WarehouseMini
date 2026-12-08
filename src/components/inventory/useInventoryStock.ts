@@ -13,15 +13,12 @@ import type { StockRealtimeItem } from '../../types';
 import {
   fetchSupabaseStokFisikDirect,
   getMemoryStokFisikCache,
-  supabaseFetch,
+  syncSmartLowEgressCache,
 } from '../../services/supabase';
 import { getAllInventoryStocksFromLocalDb, saveInventoryStocksToLocalDb } from '../../services/localDb';
 import { globalRealtimeStore } from '../../services/store';
 
-const STALE_MS = 30 * 1000;
-const DELTA_THROTTLE_MS = 800;
-const DELTA_CHUNK = 100;
-const DELTA_FULL_RELOAD_THRESHOLD = 300;
+const CATCHUP_STALE_MS = 15 * 1000;
 const SNAPSHOT_SAVE_DELAY_MS = 5000;
 
 // ----------------------------------------------------------------
@@ -29,6 +26,7 @@ const SNAPSHOT_SAVE_DELAY_MS = 5000;
 // ----------------------------------------------------------------
 const stockBySku = new Map<string, StockRealtimeItem[]>();
 let loadedAt = 0;
+let lastSyncedAtTs = 0;
 
 const skuKey = (s: unknown): string => String(s || '').trim().toUpperCase();
 const locKey = (l: unknown): string => String(l || '').trim().toUpperCase();
@@ -124,6 +122,7 @@ export interface UseInventoryStock {
   phase: InventoryLoadPhase;
   error: string | null;
   isEmpty: boolean;
+  lastSyncedAt: number;
   reload: (manual?: boolean) => Promise<void>;
 }
 
@@ -131,8 +130,24 @@ export function useInventoryStock(): UseInventoryStock {
   const [version, setVersion] = useState(0);
   const [phase, setPhase] = useState<InventoryLoadPhase>(() => (isStoreEmpty() ? 'loading' : 'ready'));
   const [error, setError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number>(() => lastSyncedAtTs);
   const loadingRef = useRef(false);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bump = useCallback(() => setVersion((v) => v + 1), []);
+
+  const markSyncedNow = useCallback((ts = Date.now()) => {
+    loadedAt = ts;
+    lastSyncedAtTs = ts;
+    setLastSyncedAt(ts);
+  }, []);
+
+  const scheduleSnapshotSave = useCallback(() => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      saveInventoryStocksToLocalDb(flattenStock()).catch(() => {});
+    }, SNAPSHOT_SAVE_DELAY_MS);
+  }, []);
 
   const reload = useCallback(
     async (manual = false): Promise<void> => {
@@ -144,7 +159,7 @@ export function useInventoryStock(): UseInventoryStock {
           const mem = getMemoryStokFisikCache();
           if (mem && mem.length > 0) {
             replaceAll(mem);
-            loadedAt = 0; // cache hydrate is not a fresh sync
+            loadedAt = 0; // cache hydrate is not yet verified against server
             bump();
           } else {
             try {
@@ -160,8 +175,16 @@ export function useInventoryStock(): UseInventoryStock {
           }
         }
 
-        // 2. Skip network if the data was synced very recently
-        if (!manual && !isStoreEmpty() && Date.now() - loadedAt < STALE_MS) {
+        // 2. Non-manual enter / re-enter: run lightweight ~250B delta catch-up instead of 1.2 MB full download
+        if (!manual && !isStoreEmpty()) {
+          if (Date.now() - loadedAt < CATCHUP_STALE_MS) {
+            setPhase('ready');
+            return;
+          }
+          setPhase('syncing');
+          setError(null);
+          await syncSmartLowEgressCache().catch(() => {});
+          markSyncedNow();
           setPhase('ready');
           return;
         }
@@ -172,12 +195,14 @@ export function useInventoryStock(): UseInventoryStock {
         const list = await fetchSupabaseStokFisikDirect(manual);
         if (list && list.length > 0) {
           replaceAll(list);
+          markSyncedNow();
           bump();
           setPhase('ready');
         } else if (isStoreEmpty()) {
           setError('Data stok fisik tidak dapat dimuat dari Supabase. Silakan klik Muat Ulang.');
           setPhase('error');
         } else {
+          markSyncedNow();
           setPhase('ready');
         }
       } catch (e: any) {
@@ -191,7 +216,7 @@ export function useInventoryStock(): UseInventoryStock {
         loadingRef.current = false;
       }
     },
-    [bump]
+    [bump, markSyncedNow]
   );
 
   // Initial load
@@ -199,15 +224,37 @@ export function useInventoryStock(): UseInventoryStock {
     reload(false);
   }, [reload]);
 
-  // Listen for catalog & location refresh events so InventoryView automatically updates without manual refresh
+  // Listen for delta SKU patches, catalog refreshes, and manual hard updates
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let softTimer: ReturnType<typeof setTimeout> | null = null;
+    let hardTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const handleSkuLocationsPatched = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail;
+      const rawSkus = Array.isArray(detail?.skus) ? detail.skus : [];
+      const cleanSkus = rawSkus.map((s: unknown) => skuKey(s)).filter(Boolean);
+      if (cleanSkus.length === 0) return;
+      const stocks: StockRealtimeItem[] = Array.isArray(detail?.stocks) ? detail.stocks : [];
+
+      applyDelta(cleanSkus, stocks);
+      markSyncedNow();
+      bump();
+      setPhase('ready');
+      scheduleSnapshotSave();
+    };
+
+    const handleSmartSyncCompleted = (ev: Event) => {
+      const ts = Number((ev as CustomEvent)?.detail?.timestamp) || Date.now();
+      markSyncedNow(ts);
+    };
+
     const handleCatalogOrLocationSoftUpdate = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
+      if (softTimer) clearTimeout(softTimer);
+      softTimer = setTimeout(() => {
         const mem = getMemoryStokFisikCache();
         if (mem && mem.length > 0) {
           replaceAll(mem);
+          markSyncedNow();
           bump();
           setPhase('ready');
         } else {
@@ -215,96 +262,52 @@ export function useInventoryStock(): UseInventoryStock {
         }
       }, 300);
     };
+
     const handleInventoryHardUpdate = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
+      if (hardTimer) clearTimeout(hardTimer);
+      hardTimer = setTimeout(() => {
         reload(true);
       }, 300);
     };
 
+    window.addEventListener('wms_sku_locations_patched', handleSkuLocationsPatched);
+    window.addEventListener('wms_smart_sync_completed', handleSmartSyncCompleted);
     window.addEventListener('wms_full_locations_refreshed', handleCatalogOrLocationSoftUpdate);
     window.addEventListener('wms_catalog_updated', handleCatalogOrLocationSoftUpdate);
     window.addEventListener('wms_inventory_updated', handleInventoryHardUpdate);
     window.addEventListener('wms_stock_updated', handleInventoryHardUpdate);
     return () => {
-      if (timer) clearTimeout(timer);
+      if (softTimer) clearTimeout(softTimer);
+      if (hardTimer) clearTimeout(hardTimer);
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      window.removeEventListener('wms_sku_locations_patched', handleSkuLocationsPatched);
+      window.removeEventListener('wms_smart_sync_completed', handleSmartSyncCompleted);
       window.removeEventListener('wms_full_locations_refreshed', handleCatalogOrLocationSoftUpdate);
       window.removeEventListener('wms_catalog_updated', handleCatalogOrLocationSoftUpdate);
       window.removeEventListener('wms_inventory_updated', handleInventoryHardUpdate);
       window.removeEventListener('wms_stock_updated', handleInventoryHardUpdate);
     };
-  }, [bump, reload]);
+  }, [bump, markSyncedNow, reload, scheduleSnapshotSave]);
 
-  // Realtime: batched per-SKU delta
+  // Fallback for bulk log_produk events without an individual SKU (per-SKU deltas flow via App.tsx -> wms_sku_locations_patched)
   useEffect(() => {
-    const pending = new Set<string>();
-    let needFull = false;
-    let deltaTimer: ReturnType<typeof setTimeout> | null = null;
-    let saveTimer: ReturnType<typeof setTimeout> | null = null;
-    let disposed = false;
-
-    const scheduleSnapshotSave = () => {
-      if (saveTimer) clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => {
-        saveTimer = null;
-        saveInventoryStocksToLocalDb(flattenStock()).catch(() => {});
-      }, SNAPSHOT_SAVE_DELAY_MS);
-    };
-
-    const flush = async () => {
-      deltaTimer = null;
-      if (disposed) return;
-
-      if (needFull || pending.size > DELTA_FULL_RELOAD_THRESHOLD) {
-        pending.clear();
-        needFull = false;
-        await reload(true);
-        return;
-      }
-
-      const skus = Array.from(pending);
-      pending.clear();
-      if (skus.length === 0) return;
-
-      try {
-        const merged: StockRealtimeItem[] = [];
-        for (let i = 0; i < skus.length; i += DELTA_CHUNK) {
-          const chunk = skus.slice(i, i + DELTA_CHUNK);
-          const skuParam = chunk.map((s) => `"${encodeURIComponent(s)}"`).join(',');
-          const rows = await supabaseFetch<StockRealtimeItem[]>(
-            'stok_real_fisik',
-            'GET',
-            null,
-            `sku=in.(${skuParam})&sisa_stok=neq.0&select=sku,nama_produk,size,lokasi,area,sisa_stok,updated_at`
-          );
-          if (!Array.isArray(rows)) throw new Error('Invalid delta response');
-          for (let j = 0; j < rows.length; j++) merged.push(rows[j]);
-        }
-        if (disposed) return;
-        applyDelta(skus, merged);
-        bump();
-        scheduleSnapshotSave();
-      } catch {
-        // A failed delta must NOT blank the SKU. Fall back to a full reload instead.
-        if (!disposed) await reload(true);
-      }
-    };
-
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
     const onLog = (payload: any) => {
       const sku = skuKey(payload?.new?.sku || payload?.old?.sku);
-      if (sku) pending.add(sku);
-      else needFull = true;
-      if (!deltaTimer) deltaTimer = setTimeout(flush, DELTA_THROTTLE_MS);
+      if (!sku) {
+        if (fallbackTimer) clearTimeout(fallbackTimer);
+        fallbackTimer = setTimeout(() => {
+          reload(true);
+        }, 1200);
+      }
     };
 
     const unsub = globalRealtimeStore.subscribe('log_produk', onLog);
     return () => {
-      disposed = true;
       unsub();
-      if (deltaTimer) clearTimeout(deltaTimer);
-      if (saveTimer) clearTimeout(saveTimer);
+      if (fallbackTimer) clearTimeout(fallbackTimer);
     };
-  }, [bump, reload]);
+  }, [reload]);
 
-  return { version, phase, error, isEmpty: isStoreEmpty(), reload };
+  return { version, phase, error, isEmpty: isStoreEmpty(), lastSyncedAt, reload };
 }

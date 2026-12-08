@@ -25,13 +25,17 @@ import {
 import { UserSession, ProductItem } from '../types';
 import { canAccessUpdateDatabase, isWarehouseAccountOnly } from '../services/permissions';
 import {
-  getStoredSupabaseConfig,
   fetchMasterProdukCount,
   deleteEntireMasterProduk,
   importMasterProdukBatch,
+  importMasterProdukDeltaBatch,
+  computeMasterProdukDeltaDiff,
+  syncSmartLowEgressCache,
   setBulkMasterImportActive,
+  WMS_CLIENT_INSTANCE_ID,
   MasterProdukRecord,
 } from '../services/supabase';
+import { getAllProductsFromLocalDb } from '../services/localDb';
 import { playSuccessBeep, playErrorBeep, vibrateDevice } from '../services/audio';
 import { globalRealtimeStore } from '../services/store';
 import { addNotificationToHub } from '../services/notificationHubService';
@@ -302,6 +306,23 @@ export const UpdateDatabaseModal: React.FC<UpdateDatabaseModalProps> = ({
   const [parseError, setParseError] = useState<string | null>(null);
 
   // Sync execution state
+  const [updateMode, setUpdateMode] = useState<'delta' | 'full_replace'>('delta');
+  const [diffPreview, setDiffPreview] = useState<{
+    changedCount: number;
+    addedCount: number;
+    updatedCount: number;
+    unchangedCount: number;
+    canUseDelta: boolean;
+  } | null>(null);
+  const [isComputingDiff, setIsComputingDiff] = useState<boolean>(false);
+  const [targetUploadTotal, setTargetUploadTotal] = useState<number>(0);
+  const [lastRunSummary, setLastRunSummary] = useState<{
+    mode: 'delta' | 'full_replace';
+    uploaded: number;
+    skipped: number;
+    added: number;
+    updated: number;
+  } | null>(null);
   const [isUpdating, setIsUpdating] = useState<boolean>(false);
   const [updateStep, setUpdateStep] = useState<
     'idle' | 'deleting' | 'uploading' | 'syncing' | 'completed' | 'failed'
@@ -470,7 +491,7 @@ export const UpdateDatabaseModal: React.FC<UpdateDatabaseModalProps> = ({
                 </span>
               </div>
               <div className="text-[11px] text-slate-400 truncate font-mono">
-                {uploadedCount.toLocaleString()} / {parsedItems.length.toLocaleString()} SKU • {elapsedSeconds}s
+                {uploadedCount.toLocaleString()} / {(targetUploadTotal || parsedItems.length).toLocaleString()} SKU • {elapsedSeconds}s
               </div>
             </div>
           </div>
@@ -731,6 +752,40 @@ export const UpdateDatabaseModal: React.FC<UpdateDatabaseModalProps> = ({
       setParsedHeaders(Array.from(allHeadersSet));
       setParsedItems(finalRecords);
       setDetectedOutlets(Array.from(detectedOutletNames));
+      setDiffPreview(null);
+      setLastRunSummary(null);
+
+      // Compute quick preview diff against local snapshot so admin sees how many SKUs changed
+      setIsComputingDiff(true);
+      try {
+        const localCatalog = await getAllProductsFromLocalDb().catch(() => [] as ProductItem[]);
+        const dbHasData = currentDbCount === null || currentDbCount > 0;
+        if (localCatalog.length >= 100 && dbHasData) {
+          const diff = await computeMasterProdukDeltaDiff(finalRecords, localCatalog);
+          setDiffPreview({
+            changedCount: diff.changedRecords.length,
+            addedCount: diff.addedCount,
+            updatedCount: diff.updatedCount,
+            unchangedCount: diff.unchangedCount,
+            canUseDelta: true,
+          });
+          setUpdateMode('delta');
+        } else {
+          setDiffPreview({
+            changedCount: finalRecords.length,
+            addedCount: finalRecords.length,
+            updatedCount: 0,
+            unchangedCount: 0,
+            canUseDelta: false,
+          });
+          setUpdateMode('full_replace');
+        }
+      } catch {
+        setDiffPreview(null);
+      } finally {
+        setIsComputingDiff(false);
+      }
+
       if (onNotify) {
         onNotify(`Berhasil memproses ${finalRecords.length.toLocaleString()} SKU unik dari ${files.length} file CSV! (${detectedOutletNames.size} cabang & outlet terdeteksi)`, 'success');
       }
@@ -743,48 +798,103 @@ export const UpdateDatabaseModal: React.FC<UpdateDatabaseModalProps> = ({
     }
   };
 
-  // Execute full wipe and replace in Supabase
+  // Execute delta or full-replace database update in Supabase
   const handleExecuteDatabaseUpdate = async () => {
     setIsConfirmDialogOpen(false);
     if (parsedItems.length === 0) return;
 
+    const useDeltaMode = updateMode === 'delta' && diffPreview?.canUseDelta !== false;
+
     setIsUpdating(true);
     setBulkMasterImportActive(true);
-    setUpdateStep('deleting');
     setProgressPct(0);
     setUploadedCount(0);
-    setStatusMessage('Menghapus seluruh database lama di Supabase...');
+    setTargetUploadTotal(parsedItems.length);
+    setLastRunSummary(null);
 
     try {
-      // Step 1: Wipe all old records from master_produk
-      const delResult = await deleteEntireMasterProduk();
-      if (!delResult.success && delResult.error) {
-        console.warn('Delete warning:', delResult.error);
-        // Continue if it was empty table
+      let totalUploaded = 0;
+      let skippedCount = 0;
+      let addedCount = 0;
+      let updatedCount = 0;
+
+      if (useDeltaMode) {
+        setUpdateStep('syncing');
+        setStatusMessage('Menyelaraskan data terbaru & menghitung perubahan SKU...');
+        await syncSmartLowEgressCache().catch(() => {});
+        const freshLocalCatalog = await getAllProductsFromLocalDb().catch(() => [] as ProductItem[]);
+
+        const diff = await computeMasterProdukDeltaDiff(parsedItems, freshLocalCatalog);
+        addedCount = diff.addedCount;
+        updatedCount = diff.updatedCount;
+        skippedCount = diff.unchangedCount;
+        setDiffPreview({
+          changedCount: diff.changedRecords.length,
+          addedCount: diff.addedCount,
+          updatedCount: diff.updatedCount,
+          unchangedCount: diff.unchangedCount,
+          canUseDelta: true,
+        });
+
+        if (diff.changedRecords.length === 0) {
+          setTargetUploadTotal(0);
+          setProgressPct(100);
+          setStatusMessage('Semua produk dan stok cabang sudah sama dengan database (0 SKU berubah).');
+        } else {
+          setUpdateStep('uploading');
+          setTargetUploadTotal(diff.changedRecords.length);
+          setStatusMessage(`Mengirim ${diff.changedRecords.length.toLocaleString()} SKU berubah (${diff.unchangedCount.toLocaleString()} SKU sama dilewati)...`);
+
+          const deltaRes = await importMasterProdukDeltaBatch(
+            diff.changedRecords,
+            parsedItems.length,
+            (uploaded, total, pct) => {
+              setUploadedCount(uploaded);
+              setProgressPct(pct);
+              setStatusMessage(`Memperbarui perubahan ke Supabase: ${uploaded.toLocaleString()} / ${total.toLocaleString()} SKU (${pct}%)...`);
+            }
+          );
+          if (!deltaRes.success) {
+            throw new Error(deltaRes.error || 'Gagal memperbarui perubahan produk ke Supabase');
+          }
+          totalUploaded = deltaRes.totalUploaded;
+        }
+      } else {
+        setUpdateStep('deleting');
+        setStatusMessage('Menghapus seluruh database lama di Supabase...');
+
+        // Step 1: Wipe all old records from master_produk
+        const delResult = await deleteEntireMasterProduk();
+        if (!delResult.success && delResult.error) {
+          console.warn('Delete warning:', delResult.error);
+        }
+
+        // Step 2: Upload new batch
+        setUpdateStep('uploading');
+        setTargetUploadTotal(parsedItems.length);
+        setStatusMessage(`Mengupload ${parsedItems.length.toLocaleString()} produk baru ke Supabase...`);
+
+        const uploadResult = await importMasterProdukBatch(parsedItems, (uploaded, total, pct) => {
+          setUploadedCount(uploaded);
+          setProgressPct(pct);
+          setStatusMessage(`Mengupload data ke Supabase: ${uploaded.toLocaleString()} / ${total.toLocaleString()} SKU (${pct}%)...`);
+        });
+
+        if (!uploadResult.success) {
+          throw new Error(uploadResult.error || 'Gagal mengupload master produk ke Supabase');
+        }
+        totalUploaded = uploadResult.totalUploaded;
+        addedCount = totalUploaded;
+
+        // Step 3: Refresh in-app catalog and local caches ONCE
+        setUpdateStep('syncing');
+        setStatusMessage('Memperbarui katalog dan cache lokal aplikasi...');
+        if (onRefreshCatalog) {
+          await onRefreshCatalog();
+        }
       }
 
-      // Step 2: Upload new batch
-      setUpdateStep('uploading');
-      setStatusMessage(`Mengupload ${parsedItems.length} produk baru ke Supabase...`);
-
-      const uploadResult = await importMasterProdukBatch(parsedItems, (uploaded, total, pct) => {
-        setUploadedCount(uploaded);
-        setProgressPct(pct);
-        setStatusMessage(`Mengupload data ke Supabase: ${uploaded.toLocaleString()} / ${total.toLocaleString()} SKU (${pct}%)...`);
-      });
-
-      if (!uploadResult.success) {
-        throw new Error(uploadResult.error || 'Gagal mengupload master produk ke Supabase');
-      }
-
-      // Step 3: Refresh in-app catalog and local caches ONCE
-      setUpdateStep('syncing');
-      setStatusMessage('Memperbarui katalog dan cache lokal aplikasi...');
-      if (onRefreshCatalog) {
-        await onRefreshCatalog();
-      }
-
-      // Step 3b: Optional auto dual-sync DealPOS Inventory to Supabase C (Analisa & Balancing)
+      // Optional auto dual-sync DealPOS Inventory to Supabase C (Analisa & Balancing)
       let extraAnalyticsNote = '';
       if (syncToAnalyticsC && selectedFiles.length > 0) {
         const analyticsRes = await syncInventoryCsvFilesToAnalytics(
@@ -798,12 +908,25 @@ export const UpdateDatabaseModal: React.FC<UpdateDatabaseModalProps> = ({
         setAnalyticsSyncNote('');
       }
 
-      // Step 4: Complete
+      // Complete
       setUpdateStep('completed');
       setProgressPct(100);
+      setLastRunSummary({
+        mode: useDeltaMode ? 'delta' : 'full_replace',
+        uploaded: totalUploaded,
+        skipped: skippedCount,
+        added: addedCount,
+        updated: updatedCount,
+      });
       setStatusMessage(
-        `Selesai! Database Supabase berhasil diperbarui (${uploadResult.totalUploaded.toLocaleString()} SKU).` +
-          (extraAnalyticsNote ? ` ${extraAnalyticsNote}` : '')
+        useDeltaMode
+          ? totalUploaded === 0
+            ? `Selesai! Semua ${parsedItems.length.toLocaleString()} SKU sudah sesuai (0 perubahan).` +
+              (extraAnalyticsNote ? ` ${extraAnalyticsNote}` : '')
+            : `Selesai! ${totalUploaded.toLocaleString()} SKU diperbarui (${skippedCount.toLocaleString()} SKU sama dilewati).` +
+              (extraAnalyticsNote ? ` ${extraAnalyticsNote}` : '')
+          : `Selesai! Database Supabase berhasil diperbarui penuh (${totalUploaded.toLocaleString()} SKU).` +
+              (extraAnalyticsNote ? ` ${extraAnalyticsNote}` : '')
       );
       setShowMinimizedResult(true);
       playSuccessBeep();
@@ -812,12 +935,20 @@ export const UpdateDatabaseModal: React.FC<UpdateDatabaseModalProps> = ({
       // Reload cloud count
       await loadDatabaseCount();
 
-      // Broadcast real-time catalog update event so all connected users/devices sync immediately
-      globalRealtimeStore.broadcastEvent('catalog_updated', {
-        timestamp: Date.now(),
-        updatedBy: session?.username || 'warehouse',
-        totalUploaded: uploadResult.totalUploaded,
-      }).catch(() => {});
+      // Broadcast real-time catalog update event so other active users pull delta promptly
+      if (!useDeltaMode || totalUploaded > 0) {
+        globalRealtimeStore
+          .broadcastEvent('catalog_updated', {
+            mode: useDeltaMode ? 'delta' : 'full_replace',
+            senderId: WMS_CLIENT_INSTANCE_ID,
+            timestamp: Date.now(),
+            updatedBy: session?.username || 'warehouse',
+            totalUploaded,
+            addedCount,
+            updatedCount,
+          })
+          .catch(() => {});
+      }
 
       if (onSuccess) {
         onSuccess();
@@ -825,7 +956,9 @@ export const UpdateDatabaseModal: React.FC<UpdateDatabaseModalProps> = ({
 
       sendWarehouseExclusiveNotification(
         '✅ Update Database Master Selesai',
-        `Berhasil memperbarui ${uploadResult.totalUploaded.toLocaleString()} SKU master produk & inventori cabang ke Supabase (${elapsedSecondsRef.current} detik).`,
+        useDeltaMode
+          ? `Pembaruan cepat selesai: ${totalUploaded.toLocaleString()} SKU diperbarui & ${skippedCount.toLocaleString()} SKU sama dilewati (${elapsedSecondsRef.current} detik).`
+          : `Berhasil memperbarui ${totalUploaded.toLocaleString()} SKU master produk & inventori cabang ke Supabase (${elapsedSecondsRef.current} detik).`,
         true
       );
     } catch (err: any) {
@@ -1231,9 +1364,67 @@ CREATE POLICY "Allow public all access" ON public.master_produk FOR ALL USING (t
                     Metode Update
                   </div>
                   <div className="text-xs font-black text-amber-800 dark:text-amber-200 mt-1">
-                    Wipe & Replace
+                    {updateMode === 'delta' && diffPreview?.canUseDelta !== false
+                      ? 'Update Cepat (Hanya Perubahan)'
+                      : 'Reset Penuh (Ganti Semua)'}
                   </div>
                 </div>
+              </div>
+
+              {/* Update Mode Selector (Delta Cepat vs Reset Penuh) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={diffPreview?.canUseDelta === false || isUpdating}
+                  onClick={() => setUpdateMode('delta')}
+                  className={`text-left p-3 rounded-xl border transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                    updateMode === 'delta' && diffPreview?.canUseDelta !== false
+                      ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 ring-1 ring-emerald-500/30'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/40 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                      Update Cepat (Hanya Perubahan)
+                    </span>
+                    <span className="px-1.5 py-0.5 text-[10px] font-bold bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 rounded">
+                      Disarankan
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
+                    {isComputingDiff ? (
+                      'Menghitung perbandingan SKU...'
+                    ) : diffPreview?.canUseDelta ? (
+                      <>
+                        Perkiraan: <b className="text-emerald-700 dark:text-emerald-300">+{diffPreview.addedCount.toLocaleString()}</b> baru ·{' '}
+                        <b className="text-indigo-700 dark:text-indigo-300">{diffPreview.updatedCount.toLocaleString()}</b> diubah ·{' '}
+                        <span>{diffPreview.unchangedCount.toLocaleString()} sama dilewati</span>
+                      </>
+                    ) : (
+                      'Tersedia setelah katalog lokal terisi.'
+                    )}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isUpdating}
+                  onClick={() => setUpdateMode('full_replace')}
+                  className={`text-left p-3 rounded-xl border transition-all cursor-pointer disabled:opacity-50 ${
+                    updateMode === 'full_replace' || diffPreview?.canUseDelta === false
+                      ? 'border-amber-500 bg-amber-50/70 dark:bg-amber-950/30 ring-1 ring-amber-500/30'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/40 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                      Reset Penuh (Hapus &amp; Ganti Semua)
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
+                    Menghapus seluruh tabel lama dan mengisi ulang {parsedItems.length.toLocaleString()} SKU. Gunakan hanya untuk bersih-bersih SKU lama.
+                  </p>
+                </button>
               </div>
 
               {/* Dual-Sync Toggle ke Supabase C (Analisa & Balancing) */}
@@ -1352,7 +1543,7 @@ CREATE POLICY "Allow public all access" ON public.master_produk FOR ALL USING (t
 
               <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono">
                 <span>{statusMessage}</span>
-                <span>{uploadedCount.toLocaleString()} / {parsedItems.length.toLocaleString()} SKU</span>
+                <span>{uploadedCount.toLocaleString()} / {(targetUploadTotal || parsedItems.length).toLocaleString()} SKU</span>
               </div>
             </div>
           )}
@@ -1366,7 +1557,11 @@ CREATE POLICY "Allow public all access" ON public.master_produk FOR ALL USING (t
                   Update Database Selesai!
                 </span>
                 <p>
-                  Database Supabase berhasil diperbarui secara penuh dengan {uploadedCount.toLocaleString()} SKU master produk beserta data inventori toko cabang. Seluruh modul aplikasi kini menggunakan database terbaru ini.
+                  {lastRunSummary?.mode === 'delta'
+                    ? lastRunSummary.uploaded === 0
+                      ? `Semua ${parsedItems.length.toLocaleString()} SKU sudah sama dengan database (0 perubahan dikirim).`
+                      : `Berhasil memperbarui ${lastRunSummary.uploaded.toLocaleString()} SKU (+${lastRunSummary.added.toLocaleString()} baru, ${lastRunSummary.updated.toLocaleString()} diubah) dan melewati ${lastRunSummary.skipped.toLocaleString()} SKU yang sama. Perangkat lain otomatis tersinkron.`
+                    : `Database Supabase berhasil diperbarui penuh dengan ${(lastRunSummary?.uploaded ?? uploadedCount).toLocaleString()} SKU master produk beserta data inventori toko cabang.`}
                 </p>
                 {analyticsSyncNote && (
                   <p className="font-semibold text-indigo-700 dark:text-indigo-300 pt-1">
@@ -1410,10 +1605,15 @@ CREATE POLICY "Allow public all access" ON public.master_produk FOR ALL USING (t
                 <Loader2 className="w-4 h-4 animate-spin" />
                 Memproses Update...
               </>
+            ) : updateMode === 'delta' && diffPreview?.canUseDelta !== false ? (
+              <>
+                <Database className="w-4 h-4" />
+                Update Perubahan ({(diffPreview ? diffPreview.changedCount : parsedItems.length).toLocaleString()} SKU)
+              </>
             ) : (
               <>
                 <Database className="w-4 h-4" />
-                Hapus & Update Database ({parsedItems.length.toLocaleString()} SKU)
+                Hapus &amp; Ganti Semua ({parsedItems.length.toLocaleString()} SKU)
               </>
             )}
           </button>
@@ -1430,10 +1630,21 @@ CREATE POLICY "Allow public all access" ON public.master_produk FOR ALL USING (t
 
             <div className="text-center space-y-2">
               <h3 className="text-base font-black text-slate-900 dark:text-white">
-                Konfirmasi Hapus & Ganti Database?
+                {updateMode === 'delta' && diffPreview?.canUseDelta !== false
+                  ? 'Konfirmasi Update Cepat (Hanya Perubahan)?'
+                  : 'Konfirmasi Hapus & Ganti Semua?'}
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Tindakan ini akan <b>menghapus seluruh database produk lama</b> dan mengupload <b>{parsedItems.length.toLocaleString()} SKU baru</b> ke Supabase.
+                {updateMode === 'delta' && diffPreview?.canUseDelta !== false ? (
+                  <>
+                    Sistem akan memeriksa ulang perubahan terbaru lalu hanya mengirim <b>SKU baru atau yang stok/datanya berubah</b> (perkiraan{' '}
+                    <b>{(diffPreview?.changedCount ?? parsedItems.length).toLocaleString()} SKU</b> dari {parsedItems.length.toLocaleString()} SKU).
+                  </>
+                ) : (
+                  <>
+                    Tindakan ini akan <b>menghapus seluruh database produk lama</b> dan mengupload <b>{parsedItems.length.toLocaleString()} SKU baru</b> ke Supabase.
+                  </>
+                )}
               </p>
             </div>
 
@@ -1454,7 +1665,7 @@ CREATE POLICY "Allow public all access" ON public.master_produk FOR ALL USING (t
                 onClick={handleExecuteDatabaseUpdate}
                 className="py-2.5 bg-primary-600 hover:bg-primary-500 text-white rounded-xl text-xs font-black shadow-lg shadow-primary-600/30 transition-all cursor-pointer"
               >
-                Ya, Hapus & Ganti
+                {updateMode === 'delta' && diffPreview?.canUseDelta !== false ? 'Ya, Update Perubahan' : 'Ya, Hapus & Ganti'}
               </button>
             </div>
           </div>

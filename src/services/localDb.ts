@@ -426,6 +426,32 @@ export async function deleteProductFromLocalDb(sku: string): Promise<void> {
 }
 
 /**
+ * Bulk delete products by SKU from Local Database in one transaction
+ */
+export async function deleteProductsFromLocalDb(skus: string[]): Promise<void> {
+  const cleanSkus = Array.from(
+    new Set((skus || []).map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))
+  );
+  if (cleanSkus.length === 0) return;
+
+  try {
+    const db = await getLocalDb();
+    return new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction('products', 'readwrite');
+      const store = transaction.objectStore('products');
+      for (let i = 0; i < cleanSkus.length; i++) {
+        store.delete(cleanSkus[i]);
+      }
+
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+    });
+  } catch (err) {
+    console.warn('Failed to bulk delete products from local db:', err);
+  }
+}
+
+/**
  * Save Inventory Stocks into Local Database
  * Uses deterministic key `${cleanSku}_${cleanLoc}` (without array index) so delta patches never create duplicate records.
  */

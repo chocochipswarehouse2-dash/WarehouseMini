@@ -62,6 +62,9 @@ export const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_tMgdx9b0XBAQei7WcKYvMg_
 // Minimalist projection for log_produk to slash egress bandwidth by >80% (omitting bulky raw_payload)
 export const LOG_PRODUK_SELECT_COLUMNS = 'id,type,invoice,sku,nama_produk,size,area,lokasi,qty,operator,keterangan,created_at';
 
+// Per-tab client identifier so Realtime broadcast senders can ignore their own echoes
+export const WMS_CLIENT_INSTANCE_ID = `wms-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
+
 // Empty baseline seed - no dummy items
 export const DEFAULT_SEED_PRODUCTS: ProductItem[] = [];
 
@@ -1290,7 +1293,7 @@ export function clearStockForSkusCache(): void {
  */
 export async function fetchStockForSkus(
   skus: string[],
-  options?: { forceRefresh?: boolean }
+  options?: { forceRefresh?: boolean; emitStockDelta?: boolean }
 ): Promise<StockRealtimeItem[]> {
   if (!skus || !skus.length) return [];
   const cleanSkus = Array.from(new Set(skus.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))).sort();
@@ -1350,23 +1353,22 @@ export async function fetchStockForSkus(
       }
     }
 
-    // Update in-memory cache AND self-heal IndexedDB ONLY when locations actually changed
+    // Update in-memory cache AND self-heal IndexedDB ONLY when locations or physical stock actually changed
     if (fetchedOnlineSkus.size > 0) {
-      if (memoryStokFisikCache && memoryStokFisikCache.length > 0) {
-        memoryStokFisikCache = [
-          ...memoryStokFisikCache.filter((r) => !fetchedOnlineSkus.has(String(r.sku || '').trim().toUpperCase())),
-          ...matchedItems.filter((r) => Number(r.sisa_stok) !== 0),
-        ];
-      }
+      const activeMatchedItems = matchedItems.filter((r) => (Number(r.sisa_stok) || 0) !== 0);
+      const physicalMutatedSkus = patchMemoryStokFisikCacheWithDiff(
+        Array.from(fetchedOnlineSkus),
+        activeMatchedItems
+      );
 
       const onlineSkuList = Array.from(fetchedOnlineSkus);
-      let changedSkuList: string[] = onlineSkuList;
+      let productMutatedSkus: string[] = [];
 
       // Update memoryProductCache in-place for fetchedOnlineSkus and detect real diffs
       if (memoryProductCache && memoryProductCache.length > 0) {
         const stockBySku = new Map<string, StockRealtimeItem[]>();
         onlineSkuList.forEach((s) => stockBySku.set(s, []));
-        matchedItems.forEach((r) => {
+        activeMatchedItems.forEach((r) => {
           const clean = String(r.sku || '').trim().toUpperCase();
           if (stockBySku.has(clean)) stockBySku.get(clean)!.push(r);
         });
@@ -1410,17 +1412,22 @@ export async function fetchStockForSkus(
             mutatedSkus.push(clean);
           }
         }
-        changedSkuList = mutatedSkus;
+        productMutatedSkus = mutatedSkus;
       }
 
+      const changedSet = new Set<string>([...productMutatedSkus, ...physicalMutatedSkus]);
+      if (options?.emitStockDelta) {
+        onlineSkuList.forEach((s) => changedSet.add(s));
+      }
+      const changedSkuList = Array.from(changedSet);
+
       if (changedSkuList.length > 0) {
-        const changedSet = new Set(changedSkuList);
-        const changedStocks = matchedItems.filter((r) => changedSet.has(String(r.sku || '').trim().toUpperCase()));
+        const changedStocks = activeMatchedItems.filter((r) => changedSet.has(String(r.sku || '').trim().toUpperCase()));
 
         // Self-heal IndexedDB (`products` & `inventory_stocks`) ONLY for changed SKUs
         patchProductStockLocationsInLocalDb(changedSkuList, changedStocks).catch(() => {});
 
-        // Notify App state ONLY when at least one SKU's locations actually changed
+        // Notify App state & Inventory/Capacity store ONLY when at least one SKU actually changed
         if (typeof window !== 'undefined') {
           try {
             window.dispatchEvent(
@@ -3241,6 +3248,81 @@ export function setMemoryStokFisikCache(data: StockRealtimeItem[]): void {
     memoryStokFisikCache = data;
     memoryStokFisikLastFetch = Date.now();
   }
+}
+
+export function advanceLastSeenLogId(logId: number): void {
+  const num = Number(logId);
+  if (!Number.isFinite(num) || num <= 0 || typeof localStorage === 'undefined') return;
+  try {
+    const prev = Number(localStorage.getItem('wms_last_seen_log_id') || '0');
+    if (num > prev) {
+      localStorage.setItem('wms_last_seen_log_id', String(num));
+    }
+  } catch {}
+}
+
+function buildPhysicalStockSignatureForSku(rows: StockRealtimeItem[]): string {
+  if (!rows || rows.length === 0) return '';
+  return rows
+    .filter((r) => (Number(r.sisa_stok) || 0) !== 0)
+    .map((r) => `${String(r.lokasi || '').trim().toUpperCase()}:${String(r.area || '').trim().toUpperCase()}:${Number(r.sisa_stok) || 0}`)
+    .sort()
+    .join('|');
+}
+
+function patchMemoryStokFisikCacheWithDiff(skus: string[], liveRows: StockRealtimeItem[]): string[] {
+  const cleanSkus = Array.from(new Set(skus.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)));
+  if (cleanSkus.length === 0) return [];
+  if (!memoryStokFisikCache) return [];
+
+  const targetSet = new Set(cleanSkus);
+  const oldBySku = new Map<string, StockRealtimeItem[]>();
+  const newBySku = new Map<string, StockRealtimeItem[]>();
+  cleanSkus.forEach((s) => {
+    oldBySku.set(s, []);
+    newBySku.set(s, []);
+  });
+
+  const keptRows: StockRealtimeItem[] = [];
+  for (let i = 0; i < memoryStokFisikCache.length; i++) {
+    const row = memoryStokFisikCache[i];
+    const key = String(row.sku || '').trim().toUpperCase();
+    if (targetSet.has(key)) {
+      oldBySku.get(key)!.push(row);
+    } else {
+      keptRows.push(row);
+    }
+  }
+
+  const incomingActive: StockRealtimeItem[] = [];
+  for (let i = 0; i < (liveRows || []).length; i++) {
+    const row = liveRows[i];
+    const key = String(row.sku || '').trim().toUpperCase();
+    if (!targetSet.has(key) || (Number(row.sisa_stok) || 0) === 0) continue;
+    newBySku.get(key)!.push(row);
+    incomingActive.push(row);
+  }
+
+  const mutatedSkus: string[] = [];
+  for (let i = 0; i < cleanSkus.length; i++) {
+    const sku = cleanSkus[i];
+    const prevSig = buildPhysicalStockSignatureForSku(oldBySku.get(sku) || []);
+    const nextSig = buildPhysicalStockSignatureForSku(newBySku.get(sku) || []);
+    if (prevSig !== nextSig) {
+      mutatedSkus.push(sku);
+    }
+  }
+
+  if (mutatedSkus.length > 0) {
+    memoryStokFisikCache = keptRows.concat(incomingActive);
+    memoryStokFisikLastFetch = Date.now();
+  }
+  return mutatedSkus;
+}
+
+export function patchMemoryStokFisikCacheForSkus(skus: string[], liveRows: StockRealtimeItem[]): boolean {
+  if (!memoryStokFisikCache) return true;
+  return patchMemoryStokFisikCacheWithDiff(skus, liveRows).length > 0;
 }
 
 export async function fetchSupabaseStokFisikDirect(forceRefresh = false): Promise<StockRealtimeItem[]> {
@@ -9249,22 +9331,144 @@ export function isBulkMasterImportActive(): boolean {
   return typeof window !== 'undefined' && Boolean((window as any).__wms_bulk_master_import_active);
 }
 
-/**
- * Import a full batch of Master Produk items into Supabase with chunked upsert & live progress reporting
- */
-export async function importMasterProdukBatch(
-  records: MasterProdukRecord[],
+const COMPACT_MASTER_SKIP_KEYS = new Set([
+  'b', 'd', 'cabang', 'total_stok',
+  'Gudang Utama', 'Barang Live', 'Sample Studio', 'Permak / Cuci', 'Barang Cacat',
+]);
+
+export function compactDealposChannels(raw: any): Record<string, number> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, number> = {};
+  const collect = (obj: any) => {
+    if (!obj || typeof obj !== 'object') return;
+    for (const [k, v] of Object.entries(obj)) {
+      if (COMPACT_MASTER_SKIP_KEYS.has(k) || (v !== null && typeof v === 'object')) continue;
+      const num = Number(v);
+      if (Number.isFinite(num) && num !== 0 && out[k] === undefined) {
+        out[k] = num;
+      }
+    }
+  };
+  collect(raw);
+  if (raw.d && typeof raw.d === 'object') collect(raw.d);
+  if (raw.b && typeof raw.b === 'object') collect(raw.b);
+  if (raw.cabang && typeof raw.cabang === 'object') collect(raw.cabang);
+  return out;
+}
+
+export function buildMasterRecordSignature(r: {
+  nama_produk?: string;
+  p?: string;
+  kategori?: string;
+  category?: string;
+  size?: string;
+  s?: string;
+  price?: number;
+  dealpos_channels?: any;
+}): string {
+  const cleanName = cleanProductName(String(r.nama_produk ?? r.p ?? '').trim());
+  const rawSize = String(r.size ?? r.s ?? '').trim();
+  const normSize = !rawSize || rawSize === '-' ? '' : rawSize;
+  const rawCat = String(r.kategori ?? r.category ?? '').trim();
+  const normCat = !rawCat ? 'Apparel' : rawCat;
+  const normPrice = Math.round(Number(r.price) || 0);
+  const compacted = compactDealposChannels(r.dealpos_channels);
+  const dpKeys = Object.keys(compacted).sort();
+  const normDp = dpKeys.map((k) => `${k}:${compacted[k]}`).join(',');
+  return `${cleanName}\u0001${normSize}\u0001${normCat}\u0001${normPrice}\u0001${normDp}`;
+}
+
+export async function computeMasterProdukDeltaDiff(
+  incomingRecords: MasterProdukRecord[],
+  existingCatalog: ProductItem[]
+): Promise<{
+  changedRecords: MasterProdukRecord[];
+  addedCount: number;
+  updatedCount: number;
+  unchangedCount: number;
+}> {
+  const existingMap = new Map<string, ProductItem>();
+  for (let i = 0; i < (existingCatalog || []).length; i++) {
+    const it = existingCatalog[i];
+    const key = String(it?.k || (it as any)?.sku || '').trim().toUpperCase();
+    if (key) existingMap.set(key, it);
+  }
+
+  const changedRecords: MasterProdukRecord[] = [];
+  let addedCount = 0;
+  let updatedCount = 0;
+  let unchangedCount = 0;
+
+  for (let i = 0; i < incomingRecords.length; i++) {
+    const rec = incomingRecords[i];
+    const skuKey = String(rec.sku || '').trim().toUpperCase();
+    if (!skuKey) continue;
+    const ex = existingMap.get(skuKey);
+    if (!ex) {
+      changedRecords.push(rec);
+      addedCount++;
+    } else {
+      const incomingSig = buildMasterRecordSignature({
+        nama_produk: rec.nama_produk,
+        kategori: rec.kategori,
+        size: rec.size,
+        price: rec.price,
+        dealpos_channels: rec.dealpos_channels,
+      });
+      const existingSig = buildMasterRecordSignature({
+        nama_produk: String(ex.p || (ex as any).nama_produk || ''),
+        kategori: String(ex.kategori || ex.category || ''),
+        size: String(ex.s || (ex as any).size || ''),
+        price: ex.price,
+        dealpos_channels: ex.dealpos_channels,
+      });
+      if (incomingSig !== existingSig) {
+        changedRecords.push(rec);
+        updatedCount++;
+      } else {
+        unchangedCount++;
+      }
+    }
+    if (i > 0 && i % 2500 === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  return { changedRecords, addedCount, updatedCount, unchangedCount };
+}
+
+function mergeMasterFieldsIntoProduct(existing: ProductItem | undefined, masterItem: ProductItem): ProductItem {
+  if (!existing) return masterItem;
+  return {
+    ...existing,
+    p: masterItem.p,
+    nama_produk: masterItem.p as any,
+    s: masterItem.s || '',
+    size: masterItem.s || '',
+    kategori: masterItem.kategori ?? existing.kategori,
+    category: masterItem.category ?? masterItem.kategori ?? existing.category,
+    price: masterItem.price ?? existing.price,
+    b: masterItem.b ?? existing.b,
+    d: masterItem.d ?? existing.d,
+    komparasi: masterItem.komparasi ?? existing.komparasi,
+    q: masterItem.q ?? existing.q,
+    dealpos_channels: masterItem.dealpos_channels ?? existing.dealpos_channels,
+  } as ProductItem;
+}
+
+async function uploadMasterProdukSlices(
+  rowsToUpload: Array<Record<string, any>>,
   onProgress?: (uploaded: number, total: number, pct: number) => void
-): Promise<{ success: boolean; totalUploaded: number; error?: string }> {
+): Promise<number> {
   const { url: supaUrl, key: supaKey } = getStoredSupabaseConfig();
-  const total = records.length;
-  if (total === 0) return { success: true, totalUploaded: 0 };
+  const total = rowsToUpload.length;
+  if (total === 0) return 0;
 
   // 200 rows per chunk prevents PostgreSQL statement timeout (57014) on large JSONB payloads
   const CHUNK_SIZE = 200;
   let uploaded = 0;
 
-  async function uploadSlice(slice: any[], fromIdx: number, attempt = 1): Promise<void> {
+  async function uploadSlice(slice: Record<string, any>[], fromIdx: number, attempt = 1): Promise<void> {
     try {
       const res = await fetch(`${supaUrl}/rest/v1/master_produk?on_conflict=sku`, {
         method: 'POST',
@@ -9279,7 +9483,13 @@ export async function importMasterProdukBatch(
 
       if (!res.ok) {
         const errText = await res.text();
-        
+
+        // Fallback if schema lacks updated_at column
+        if (res.status === 400 && errText.includes('updated_at') && slice.some((r) => 'updated_at' in r)) {
+          const stripped = slice.map(({ updated_at: _omit, ...rest }) => rest);
+          return uploadSlice(stripped, fromIdx, attempt);
+        }
+
         // If statement timeout (57014) or server 5xx error and chunk has > 40 items, auto-split in half!
         if ((errText.includes('57014') || errText.includes('timeout') || res.status >= 500) && slice.length > 40) {
           console.warn(`Timeout/error on batch (${fromIdx} - ${fromIdx + slice.length}), auto-splitting into smaller chunks...`);
@@ -9320,42 +9530,35 @@ export async function importMasterProdukBatch(
     }
   }
 
-  const COMPACT_SKIP_KEYS = new Set([
-    'b', 'd', 'cabang', 'total_stok',
-    'Gudang Utama', 'Barang Live', 'Sample Studio', 'Permak / Cuci', 'Barang Cacat',
-  ]);
-  const compactDealpos = (raw: any): Record<string, number> => {
-    if (!raw || typeof raw !== 'object') return {};
-    const out: Record<string, number> = {};
-    const collect = (obj: any) => {
-      if (!obj || typeof obj !== 'object') return;
-      for (const [k, v] of Object.entries(obj)) {
-        if (COMPACT_SKIP_KEYS.has(k) || (v !== null && typeof v === 'object')) continue;
-        const num = Number(v);
-        if (Number.isFinite(num) && num !== 0 && out[k] === undefined) {
-          out[k] = num;
-        }
-      }
-    };
-    collect(raw);
-    if (raw.d && typeof raw.d === 'object') collect(raw.d);
-    if (raw.b && typeof raw.b === 'object') collect(raw.b);
-    if (raw.cabang && typeof raw.cabang === 'object') collect(raw.cabang);
-    return out;
-  };
-
   for (let i = 0; i < total; i += CHUNK_SIZE) {
-    const chunk = records.slice(i, i + CHUNK_SIZE).map((r) => ({
-      sku: r.sku,
-      nama_produk: r.nama_produk,
-      kategori: r.kategori || '',
-      size: r.size || '',
-      price: typeof r.price === 'number' ? r.price : 0,
-      dealpos_channels: compactDealpos(r.dealpos_channels),
-    }));
-
-    await uploadSlice(chunk, i);
+    await uploadSlice(rowsToUpload.slice(i, i + CHUNK_SIZE), i);
   }
+
+  return uploaded;
+}
+
+/**
+ * Import a full batch of Master Produk items into Supabase with chunked upsert & live progress reporting
+ */
+export async function importMasterProdukBatch(
+  records: MasterProdukRecord[],
+  onProgress?: (uploaded: number, total: number, pct: number) => void
+): Promise<{ success: boolean; totalUploaded: number; error?: string }> {
+  const total = records.length;
+  if (total === 0) return { success: true, totalUploaded: 0 };
+
+  const batchIso = new Date().toISOString();
+  const payloadRows = records.map((r) => ({
+    sku: r.sku,
+    nama_produk: r.nama_produk,
+    kategori: r.kategori || '',
+    size: r.size || '',
+    price: typeof r.price === 'number' ? r.price : 0,
+    dealpos_channels: compactDealposChannels(r.dealpos_channels),
+    updated_at: batchIso,
+  }));
+
+  const uploaded = await uploadMasterProdukSlices(payloadRows, onProgress);
 
   // Clear local product caches so new dataset is freshly reloaded & notify all other laptops via cloud epoch
   try {
@@ -9365,10 +9568,83 @@ export async function importMasterProdukBatch(
     localStorage.removeItem('wms_product_cache');
     localStorage.removeItem('wms_cache_inventory_v38');
     localStorage.removeItem('wms_inventory_stock_cache');
-    await bumpCloudCacheEpoch('MASTER_IMPORT');
+    localStorage.setItem('wms_master_updated_watermark', batchIso);
+    await bumpCloudCacheEpoch('MASTER_IMPORT', { changedCount: uploaded, updatedAt: batchIso });
   } catch {}
 
   return { success: true, totalUploaded: uploaded };
+}
+
+/**
+ * Delta Upsert ONLY added/changed Master Produk records into Supabase,
+ * patch local IndexedDB + memoryProductCache in-place (preserving rack locations),
+ * and bump `MASTER_DELTA` epoch so all other clients pull only changed rows.
+ */
+export async function importMasterProdukDeltaBatch(
+  changedRecords: MasterProdukRecord[],
+  totalCatalogCount: number,
+  onProgress?: (uploaded: number, total: number, pct: number) => void
+): Promise<{ success: boolean; totalUploaded: number; updatedAt: string; error?: string }> {
+  const batchIso = new Date().toISOString();
+  if (!changedRecords || changedRecords.length === 0) {
+    return { success: true, totalUploaded: 0, updatedAt: batchIso };
+  }
+
+  const payloadRows = changedRecords.map((r) => ({
+    sku: r.sku,
+    nama_produk: r.nama_produk,
+    kategori: r.kategori || '',
+    size: r.size || '',
+    price: typeof r.price === 'number' ? r.price : 0,
+    dealpos_channels: compactDealposChannels(r.dealpos_channels),
+    updated_at: batchIso,
+  }));
+
+  const uploaded = await uploadMasterProdukSlices(payloadRows, onProgress);
+
+  try {
+    const existingLocal = await getAllProductsFromLocalDb().catch(() => [] as ProductItem[]);
+    const byKey = new Map<string, ProductItem>();
+    for (let i = 0; i < existingLocal.length; i++) {
+      const it = existingLocal[i];
+      const key = String(it?.k || (it as any)?.sku || '').trim().toUpperCase();
+      if (key) byKey.set(key, it);
+    }
+
+    const patched: ProductItem[] = [];
+    for (let i = 0; i < payloadRows.length; i++) {
+      const row = payloadRows[i];
+      const masterItem = extractProductFromRow(row);
+      if (!masterItem || !masterItem.k) continue;
+      const key = String(masterItem.k).trim().toUpperCase();
+      const merged = mergeMasterFieldsIntoProduct(byKey.get(key), masterItem);
+      patched.push(merged);
+      byKey.set(key, merged);
+    }
+
+    if (patched.length > 0) {
+      await saveProductsToLocalDb(patched, 'merge');
+      memoryProductCache = Array.from(byKey.values());
+      memoryProductLastFetch = Date.now();
+      setGlobalProductCatalog(memoryProductCache);
+    }
+
+    localStorage.setItem('wms_master_updated_watermark', batchIso);
+    localStorage.setItem('wms_master_synced_cloud_count', String(Math.max(totalCatalogCount || 0, byKey.size)));
+    const deltaEpochMs = Date.now();
+    localStorage.setItem('wms_last_master_delta_epoch', String(deltaEpochMs));
+
+    await bumpCloudCacheEpoch('MASTER_DELTA', { changedCount: uploaded, updatedAt: batchIso });
+
+    if (typeof window !== 'undefined' && memoryProductCache && memoryProductCache.length > 0) {
+      window.dispatchEvent(new CustomEvent('wms_full_locations_refreshed', { detail: memoryProductCache }));
+      window.dispatchEvent(new CustomEvent('wms_catalog_updated'));
+    }
+  } catch (err) {
+    console.warn('importMasterProdukDeltaBatch local merge warning:', err);
+  }
+
+  return { success: true, totalUploaded: uploaded, updatedAt: batchIso };
 }
 
 /**
@@ -9383,13 +9659,23 @@ export async function importMasterProdukBatch(
  * 4. If a Location Purge / Stock Reset occurred (`stockResetEpoch` changed): refreshes ONLY active
  *    `stok_real_fisik` (`sisa_stok != 0`) and updates `products` locations in IndexedDB WITHOUT
  *    re-downloading the 28,000 rows of `master_produk`!
- * 5. Only re-downloads `master_produk` if Superadmin explicitly ran "Import Master Produk CSV" (`masterImportEpoch`).
+ * 5. Master updates use `updated_at` paginated delta sync (up to 5,000 rows); full download runs only
+ *    if `masterImportEpoch` changed (Reset Penuh) or local catalog is empty/missing >5,000 SKUs.
  */
-export async function bumpCloudCacheEpoch(reason: 'STOCK_RESET' | 'MASTER_IMPORT'): Promise<void> {
+export async function bumpCloudCacheEpoch(
+  reason: 'STOCK_RESET' | 'MASTER_IMPORT' | 'MASTER_DELTA',
+  meta?: { changedCount?: number; updatedAt?: string }
+): Promise<void> {
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   try {
-    let currentObj = { stockResetEpoch: nowMs, masterImportEpoch: 0 };
+    let currentObj: {
+      stockResetEpoch: number;
+      masterImportEpoch: number;
+      masterDeltaEpoch?: number;
+      masterUpdatedAt?: string;
+      lastDeltaCount?: number;
+    } = { stockResetEpoch: 0, masterImportEpoch: 0, masterDeltaEpoch: 0 };
     try {
       const existing = await supabaseFetch<SystemDoc[]>(
         'wms_system_docs',
@@ -9403,6 +9689,9 @@ export async function bumpCloudCacheEpoch(reason: 'STOCK_RESET' | 'MASTER_IMPORT
           currentObj = {
             stockResetEpoch: Number(parsed.stockResetEpoch) || 0,
             masterImportEpoch: Number(parsed.masterImportEpoch) || 0,
+            masterDeltaEpoch: Number(parsed.masterDeltaEpoch) || 0,
+            masterUpdatedAt: parsed.masterUpdatedAt ? String(parsed.masterUpdatedAt) : undefined,
+            lastDeltaCount: Number(parsed.lastDeltaCount) || 0,
           };
         }
       }
@@ -9412,7 +9701,14 @@ export async function bumpCloudCacheEpoch(reason: 'STOCK_RESET' | 'MASTER_IMPORT
       currentObj.stockResetEpoch = nowMs;
     } else if (reason === 'MASTER_IMPORT') {
       currentObj.masterImportEpoch = nowMs;
+      currentObj.masterDeltaEpoch = nowMs;
       currentObj.stockResetEpoch = nowMs;
+      if (meta?.updatedAt) currentObj.masterUpdatedAt = meta.updatedAt;
+      if (meta?.changedCount !== undefined) currentObj.lastDeltaCount = meta.changedCount;
+    } else if (reason === 'MASTER_DELTA') {
+      currentObj.masterDeltaEpoch = nowMs;
+      currentObj.masterUpdatedAt = meta?.updatedAt || nowIso;
+      currentObj.lastDeltaCount = meta?.changedCount || 0;
     }
 
     await supabaseFetch(
@@ -9434,33 +9730,14 @@ export async function bumpCloudCacheEpoch(reason: 'STOCK_RESET' | 'MASTER_IMPORT
   }
 }
 
-let isSmartDeltaSyncRunning = false;
-
-export async function syncSmartLowEgressCache(): Promise<{
-  action: 'NONE' | 'DELTA_SKUS' | 'STOCK_LOCATIONS_REFRESH' | 'FULL_MASTER_REFRESH';
-  updatedSkusCount: number;
-}> {
-  if (isSmartDeltaSyncRunning) {
-    return { action: 'NONE', updatedSkusCount: 0 };
-  }
-  isSmartDeltaSyncRunning = true;
-
+export async function recordInitialSyncWatermarks(): Promise<void> {
+  if (typeof localStorage === 'undefined') return;
   try {
-    // 1. Tiny ~250-byte watermark check (1 row from log_produk + 1 row from wms_system_docs + exact count of master_produk)
     const { url: supaUrl, key: supaKey } = getStoredSupabaseConfig();
-    const [latestLogRes, epochDocRes, masterCountRes, localProducts] = await Promise.allSettled([
-      supabaseFetch<Array<{ id: number; created_at: string }>>(
-        'log_produk',
-        'GET',
-        null,
-        'select=id,created_at&order=id.desc&limit=1'
-      ),
-      supabaseFetch<SystemDoc[]>(
-        'wms_system_docs',
-        'GET',
-        null,
-        'section_id=eq.wms_cache_epoch&select=content,updated_at'
-      ),
+    const [latestLogRes, epochDocRes, topMasterRes, masterCountRes] = await Promise.allSettled([
+      supabaseFetch<Array<{ id: number }>>('log_produk', 'GET', null, 'select=id&order=id.desc&limit=1'),
+      supabaseFetch<SystemDoc[]>('wms_system_docs', 'GET', null, 'section_id=eq.wms_cache_epoch&select=content'),
+      supabaseFetch<Array<{ updated_at: string }>>('master_produk', 'GET', null, 'select=updated_at&order=updated_at.desc&limit=1'),
       fetch(`${supaUrl}/rest/v1/master_produk?select=sku&limit=1`, {
         method: 'GET',
         headers: {
@@ -9469,224 +9746,374 @@ export async function syncSmartLowEgressCache(): Promise<{
           Prefer: 'count=exact',
         },
       }),
-      getAllProductsFromLocalDb(),
     ]);
 
-    const latestLogId =
-      latestLogRes.status === 'fulfilled' && Array.isArray(latestLogRes.value) && latestLogRes.value[0]?.id
-        ? Number(latestLogRes.value[0].id)
-        : 0;
-
-    let cloudMasterCount = 0;
-    if (masterCountRes.status === 'fulfilled' && masterCountRes.value.ok) {
-      const contentRange = masterCountRes.value.headers.get('content-range') || '';
-      const totalPart = contentRange.split('/')[1];
-      const parsedTotal = Number(totalPart);
-      if (Number.isFinite(parsedTotal) && parsedTotal > 0) {
-        cloudMasterCount = parsedTotal;
-      }
+    if (latestLogRes.status === 'fulfilled' && Array.isArray(latestLogRes.value) && latestLogRes.value[0]?.id) {
+      advanceLastSeenLogId(Number(latestLogRes.value[0].id));
     }
-    const localMasterCount =
-      localProducts.status === 'fulfilled' && Array.isArray(localProducts.value)
-        ? localProducts.value.length
-        : 0;
 
-    let cloudStockResetEpoch = 0;
-    let cloudMasterImportEpoch = 0;
     if (epochDocRes.status === 'fulfilled' && Array.isArray(epochDocRes.value) && epochDocRes.value[0]?.content) {
       try {
         const parsed = JSON.parse(epochDocRes.value[0].content);
-        cloudStockResetEpoch = Number(parsed?.stockResetEpoch) || 0;
-        cloudMasterImportEpoch = Number(parsed?.masterImportEpoch) || 0;
+        if (Number(parsed?.stockResetEpoch) > 0) {
+          localStorage.setItem('wms_last_stock_reset_epoch', String(parsed.stockResetEpoch));
+        }
+        if (Number(parsed?.masterImportEpoch) > 0) {
+          localStorage.setItem('wms_last_master_import_epoch', String(parsed.masterImportEpoch));
+        }
+        if (Number(parsed?.masterDeltaEpoch) > 0) {
+          localStorage.setItem('wms_last_master_delta_epoch', String(parsed.masterDeltaEpoch));
+        }
       } catch {}
     }
 
-    const localLastLogId = Number(localStorage.getItem('wms_last_seen_log_id') || '0');
-    const localStockResetEpoch = Number(localStorage.getItem('wms_last_stock_reset_epoch') || '0');
-    const localMasterImportEpoch = Number(localStorage.getItem('wms_last_master_import_epoch') || '0');
-    const hasInitialLocationSync = localStorage.getItem('wms_loc_sync_v6_done') === 'true';
+    if (topMasterRes.status === 'fulfilled' && Array.isArray(topMasterRes.value) && topMasterRes.value[0]?.updated_at) {
+      localStorage.setItem('wms_master_updated_watermark', String(topMasterRes.value[0].updated_at));
+    }
 
-    // CASE 1: Superadmin imported a new Master Produk CSV OR local IndexedDB is incomplete/stale compared to cloud count
-    const lastSyncedCloudCount = Number(localStorage.getItem('wms_master_synced_cloud_count') || '0');
-    const lastMasterFullSyncAt = Number(localStorage.getItem('wms_master_last_full_sync_at') || '0');
-    const MASTER_FULL_SYNC_COOLDOWN_MS = 6 * 60 * 60 * 1000;
-    const isWithinMasterCooldown = lastMasterFullSyncAt > 0 && Date.now() - lastMasterFullSyncAt < MASTER_FULL_SYNC_COOLDOWN_MS;
-    const isLocalCatalogIncomplete =
-      cloudMasterCount > 0 &&
-      (localMasterCount === 0 ||
-        (cloudMasterCount - localMasterCount > 5 &&
-          (!isWithinMasterCooldown || (lastSyncedCloudCount > 0 && cloudMasterCount !== lastSyncedCloudCount))));
-    if ((cloudMasterImportEpoch > 0 && cloudMasterImportEpoch > localMasterImportEpoch) || isLocalCatalogIncomplete) {
-      const freshCatalog = await fetchMasterProductsFromSupabase(50000, true);
-      if (freshCatalog.length > 0) {
-        await saveProductsToLocalDb(freshCatalog, 'replace').catch(() => {});
+    if (masterCountRes.status === 'fulfilled' && masterCountRes.value.ok) {
+      const contentRange = masterCountRes.value.headers.get('content-range') || '';
+      const parsedTotal = Number(contentRange.split('/')[1]);
+      if (Number.isFinite(parsedTotal) && parsedTotal > 0) {
+        localStorage.setItem('wms_master_synced_cloud_count', String(parsedTotal));
       }
-      try {
-        if (cloudMasterImportEpoch > 0) localStorage.setItem('wms_last_master_import_epoch', String(cloudMasterImportEpoch));
-        localStorage.removeItem('wms_master_updated_watermark');
-        if (freshCatalog.length > 0) {
-          localStorage.setItem('wms_master_synced_cloud_count', String(cloudMasterCount || freshCatalog.length));
-          localStorage.setItem('wms_master_last_full_sync_at', String(Date.now()));
-        }
-        if (cloudStockResetEpoch > 0) localStorage.setItem('wms_last_stock_reset_epoch', String(cloudStockResetEpoch));
-        if (latestLogId > 0) localStorage.setItem('wms_last_seen_log_id', String(latestLogId));
-        localStorage.setItem('wms_loc_sync_v6_done', 'true');
-        if (typeof window !== 'undefined' && freshCatalog.length > 0) {
-          window.dispatchEvent(new CustomEvent('wms_full_locations_refreshed', { detail: freshCatalog }));
-          window.dispatchEvent(new CustomEvent('wms_catalog_updated'));
-        }
-      } catch {}
-      return { action: 'FULL_MASTER_REFRESH', updatedSkusCount: freshCatalog.length };
     }
 
-    // CASE 2: Stock Reset / Location Purge epoch changed OR laptop has never done v6 location sync OR >400 logs behind
-    const logGap = latestLogId > 0 && localLastLogId > 0 ? latestLogId - localLastLogId : 0;
-    const needsFullStockLocationRefresh =
-      !hasInitialLocationSync ||
-      (cloudStockResetEpoch > 0 && cloudStockResetEpoch > localStockResetEpoch) ||
-      logGap > 2000;
+    localStorage.setItem('wms_loc_sync_v6_done', 'true');
+  } catch (err) {
+    console.warn('recordInitialSyncWatermarks warning:', err);
+  }
+}
 
-    if (needsFullStockLocationRefresh) {
-      // Fetch ONLY active stok_real_fisik (skipping the 28,000 rows of master_produk -> saves >93% egress!)
-      const activeStocks = await fetchSupabaseStokFisikDirect(true);
-      if (activeStocks && activeStocks.length > 0) {
-        const updatedProducts = await replaceAllProductLocationsInLocalDb(activeStocks);
-        if (updatedProducts && updatedProducts.length > 0) {
-          memoryProductCache = updatedProducts;
-          memoryProductLastFetch = Date.now();
-          if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('wms_full_locations_refreshed', { detail: updatedProducts }));
-            window.dispatchEvent(new CustomEvent('wms_catalog_updated'));
-          }
-        }
-      }
-      try {
-        if (cloudStockResetEpoch > 0) localStorage.setItem('wms_last_stock_reset_epoch', String(cloudStockResetEpoch));
-        if (cloudMasterImportEpoch > 0) localStorage.setItem('wms_last_master_import_epoch', String(cloudMasterImportEpoch));
-        if (latestLogId > 0) localStorage.setItem('wms_last_seen_log_id', String(latestLogId));
-        localStorage.setItem('wms_loc_sync_v6_done', 'true');
-      } catch {}
-      return { action: 'STOCK_LOCATIONS_REFRESH', updatedSkusCount: activeStocks?.length || 0 };
-    }
+export type SmartDeltaSyncAction =
+  | 'NONE'
+  | 'DELTA_SKUS'
+  | 'DELTA_MASTER'
+  | 'DELTA_MASTER_AND_SKUS'
+  | 'STOCK_LOCATIONS_REFRESH'
+  | 'FULL_MASTER_REFRESH';
 
-    // CASE 2.5: DELTA MASTER PRODUK (watermark `master_produk.updated_at`).
-    // Perubahan nama/size di master hanya menarik baris yang berubah (bukan 29.880 baris).
+export interface SmartDeltaSyncResult {
+  action: SmartDeltaSyncAction;
+  updatedSkusCount: number;
+}
+
+let inflightSmartDeltaSync: Promise<SmartDeltaSyncResult> | null = null;
+
+function emitSmartSyncCompleted(result: SmartDeltaSyncResult): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent('wms_smart_sync_completed', {
+        detail: { ...result, timestamp: Date.now() },
+      })
+    );
+  } catch {}
+}
+
+export async function syncSmartLowEgressCache(): Promise<SmartDeltaSyncResult> {
+  if (inflightSmartDeltaSync) {
+    return inflightSmartDeltaSync;
+  }
+
+  inflightSmartDeltaSync = (async (): Promise<SmartDeltaSyncResult> => {
     try {
-      const wmKey = 'wms_master_updated_watermark';
-      const localWm = localStorage.getItem(wmKey) || '';
-      const topRes = await supabaseFetch<Array<{ updated_at: string }>>(
-        'master_produk',
-        'GET',
-        null,
-        'select=updated_at&order=updated_at.desc&limit=1'
-      );
-      const cloudWm = topRes && topRes[0]?.updated_at ? String(topRes[0].updated_at) : '';
-      if (cloudWm) {
-        if (!localWm) {
-          localStorage.setItem(wmKey, cloudWm);
-        } else if (cloudWm > localWm) {
-          const changedRows = await supabaseFetch<any[]>(
-            'master_produk',
-            'GET',
-            null,
-            `select=sku,nama_produk,kategori,size,price,dealpos_channels,updated_at&updated_at=gt.${encodeURIComponent(localWm)}&order=updated_at.asc&limit=1000`
-          );
-          // PostgREST caps single responses at 1,000 rows; if 1,000 rows returned, more than 1,000 rows changed -> run full master refresh so zero rows are missed
-          if (Array.isArray(changedRows) && changedRows.length >= 1000) {
-            const freshCatalog = await fetchMasterProductsFromSupabase(50000, true);
-            localStorage.setItem(wmKey, cloudWm);
-            if (typeof window !== 'undefined' && freshCatalog.length > 0) {
-              window.dispatchEvent(new CustomEvent('wms_full_locations_refreshed', { detail: freshCatalog }));
-              window.dispatchEvent(new CustomEvent('wms_catalog_updated'));
-            }
-          } else {
-            const fresh = (changedRows || [])
-              .map((r) => extractProductFromRow(r))
-              .filter((it): it is ProductItem => !!(it && it.k));
-            if (fresh.length > 0) {
-              const all = await getAllProductsFromLocalDb().catch(() => [] as ProductItem[]);
-              const byKey = new Map<string, ProductItem>();
-              for (const it of all || []) byKey.set(String(it.k || '').toUpperCase(), it);
-              const patched: ProductItem[] = [];
-              for (const m of fresh) {
-                const key = String(m.k).toUpperCase();
-                const ex = byKey.get(key);
-                // Master menimpa HANYA field master + channel DealPOS; lokasi/stok lokal (l, f, q) dipertahankan
-                const merged: ProductItem = ex
-                  ? {
-                      ...ex,
-                      p: m.p,
-                      nama_produk: m.p as any,
-                      s: m.s || '',
-                      size: m.s || '',
-                      kategori: m.kategori ?? ex.kategori,
-                      price: m.price ?? ex.price,
-                      b: m.b ?? ex.b,
-                      d: m.d ?? ex.d,
-                      dealpos_channels: m.dealpos_channels ?? ex.dealpos_channels,
-                    } as ProductItem
-                  : m;
-                patched.push(merged);
-                byKey.set(key, merged);
-              }
-              await saveProductsToLocalDb(patched, 'merge');
-              memoryProductCache = Array.from(byKey.values());
-              memoryProductLastFetch = Date.now();
-              setGlobalProductCatalog(memoryProductCache);
-              if (typeof window !== 'undefined') {
-                window.dispatchEvent(new CustomEvent('wms_full_locations_refreshed', { detail: memoryProductCache }));
-                window.dispatchEvent(new CustomEvent('wms_catalog_updated'));
-              }
-            }
-            localStorage.setItem(wmKey, cloudWm);
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('master delta sync warning:', err);
-    }
-    // CASE 3: Normal incremental warehouse mutations (`latestLogId > localLastLogId`)
-    if (latestLogId > 0 && latestLogId !== localLastLogId) {
-      if (localLastLogId > 0 && latestLogId > localLastLogId) {
-        // Query ONLY the SKU column for log rows added since `localLastLogId` (~1-3 KB egress!)
-        const deltaLogs = await supabaseFetch<Array<{ sku: string }>>(
+      // 1. Tiny ~250-byte watermark check (1 row from log_produk + 1 row from wms_system_docs + exact count of master_produk)
+      const { url: supaUrl, key: supaKey } = getStoredSupabaseConfig();
+      const [latestLogRes, epochDocRes, masterCountRes, localProducts] = await Promise.allSettled([
+        supabaseFetch<Array<{ id: number; created_at: string }>>(
           'log_produk',
           'GET',
           null,
-          `id=gt.${localLastLogId}&select=sku&order=id.asc&limit=2000`
-        );
-        const changedSkus = Array.from(
-          new Set(
-            (deltaLogs || [])
-              .map((r) => String(r.sku || '').trim().toUpperCase())
-              .filter((s) => s && !s.startsWith('#'))
-          )
-        );
-        if (changedSkus.length > 0) {
-          // `fetchStockForSkus` automatically queries live `stok_real_fisik` for these SKUs,
-          // patches IndexedDB (`products` & `inventory_stocks`), and notifies `App.tsx`!
-          await fetchStockForSkus(changedSkus);
+          'select=id,created_at&order=id.desc&limit=1'
+        ),
+        supabaseFetch<SystemDoc[]>(
+          'wms_system_docs',
+          'GET',
+          null,
+          'section_id=eq.wms_cache_epoch&select=content,updated_at'
+        ),
+        fetch(`${supaUrl}/rest/v1/master_produk?select=sku&limit=1`, {
+          method: 'GET',
+          headers: {
+            apikey: supaKey,
+            Authorization: 'Bearer ' + supaKey,
+            Prefer: 'count=exact',
+          },
+        }),
+        getAllProductsFromLocalDb(),
+      ]);
+
+      const latestLogId =
+        latestLogRes.status === 'fulfilled' && Array.isArray(latestLogRes.value) && latestLogRes.value[0]?.id
+          ? Number(latestLogRes.value[0].id)
+          : 0;
+
+      let cloudMasterCount = 0;
+      if (masterCountRes.status === 'fulfilled' && masterCountRes.value.ok) {
+        const contentRange = masterCountRes.value.headers.get('content-range') || '';
+        const totalPart = contentRange.split('/')[1];
+        const parsedTotal = Number(totalPart);
+        if (Number.isFinite(parsedTotal) && parsedTotal > 0) {
+          cloudMasterCount = parsedTotal;
         }
+      }
+      const localMasterCount =
+        localProducts.status === 'fulfilled' && Array.isArray(localProducts.value)
+          ? localProducts.value.length
+          : 0;
+
+      let cloudStockResetEpoch = 0;
+      let cloudMasterImportEpoch = 0;
+      let cloudMasterDeltaEpoch = 0;
+      if (epochDocRes.status === 'fulfilled' && Array.isArray(epochDocRes.value) && epochDocRes.value[0]?.content) {
         try {
-          localStorage.setItem('wms_last_seen_log_id', String(latestLogId));
-        } catch {}
-        return { action: 'DELTA_SKUS', updatedSkusCount: changedSkus.length };
-      } else {
-        // Initialize `wms_last_seen_log_id`
-        try {
-          localStorage.setItem('wms_last_seen_log_id', String(latestLogId));
+          const parsed = JSON.parse(epochDocRes.value[0].content);
+          cloudStockResetEpoch = Number(parsed?.stockResetEpoch) || 0;
+          cloudMasterImportEpoch = Number(parsed?.masterImportEpoch) || 0;
+          cloudMasterDeltaEpoch = Number(parsed?.masterDeltaEpoch) || 0;
         } catch {}
       }
-    }
 
-    // CASE 4: Nothing changed at all -> 0 KB extra egress!
-    return { action: 'NONE', updatedSkusCount: 0 };
-  } catch (err) {
-    console.warn('syncSmartLowEgressCache warning:', err);
-    return { action: 'NONE', updatedSkusCount: 0 };
-  } finally {
-    isSmartDeltaSyncRunning = false;
-  }
+      const localLastLogId = Number(localStorage.getItem('wms_last_seen_log_id') || '0');
+      const localStockResetEpoch = Number(localStorage.getItem('wms_last_stock_reset_epoch') || '0');
+      const localMasterImportEpoch = Number(localStorage.getItem('wms_last_master_import_epoch') || '0');
+      const hasInitialLocationSync = localStorage.getItem('wms_loc_sync_v6_done') === 'true';
+
+      // CASE 1: Full Master Refresh ONLY if local IndexedDB is empty, Superadmin triggered Reset Penuh (`masterImportEpoch`),
+      // or local catalog is severely incomplete (>5,000 SKUs behind cloud). Normal additions (<5,000) are handled by CASE 2.5 delta!
+      const isLocalCatalogIncomplete =
+        cloudMasterCount > 0 &&
+        (localMasterCount === 0 || cloudMasterCount - localMasterCount > 5000);
+      if ((cloudMasterImportEpoch > 0 && cloudMasterImportEpoch > localMasterImportEpoch) || isLocalCatalogIncomplete) {
+        const freshCatalog = await fetchMasterProductsFromSupabase(50000, true);
+        if (freshCatalog.length > 0) {
+          await saveProductsToLocalDb(freshCatalog, 'replace').catch(() => {});
+        }
+        try {
+          const topMasterRes = await supabaseFetch<Array<{ updated_at: string }>>(
+            'master_produk',
+            'GET',
+            null,
+            'select=updated_at&order=updated_at.desc&limit=1'
+          ).catch(() => []);
+          const cloudWm = topMasterRes && topMasterRes[0]?.updated_at ? String(topMasterRes[0].updated_at) : '';
+          if (cloudWm) localStorage.setItem('wms_master_updated_watermark', cloudWm);
+          if (cloudMasterImportEpoch > 0) localStorage.setItem('wms_last_master_import_epoch', String(cloudMasterImportEpoch));
+          if (cloudMasterDeltaEpoch > 0) localStorage.setItem('wms_last_master_delta_epoch', String(cloudMasterDeltaEpoch));
+          if (freshCatalog.length > 0) {
+            localStorage.setItem('wms_master_synced_cloud_count', String(cloudMasterCount || freshCatalog.length));
+            localStorage.setItem('wms_master_last_full_sync_at', String(Date.now()));
+          }
+          if (cloudStockResetEpoch > 0) localStorage.setItem('wms_last_stock_reset_epoch', String(cloudStockResetEpoch));
+          if (latestLogId > 0) advanceLastSeenLogId(latestLogId);
+          localStorage.setItem('wms_loc_sync_v6_done', 'true');
+          if (typeof window !== 'undefined' && freshCatalog.length > 0) {
+            window.dispatchEvent(new CustomEvent('wms_full_locations_refreshed', { detail: freshCatalog }));
+            window.dispatchEvent(new CustomEvent('wms_catalog_updated'));
+          }
+        } catch {}
+        const result: SmartDeltaSyncResult = { action: 'FULL_MASTER_REFRESH', updatedSkusCount: freshCatalog.length };
+        emitSmartSyncCompleted(result);
+        return result;
+      }
+
+      // CASE 2: Stock Reset / Location Purge epoch changed OR laptop has never done v6 location sync OR >2000 logs behind
+      const logGap = latestLogId > 0 && localLastLogId > 0 ? latestLogId - localLastLogId : 0;
+      const needsFullStockLocationRefresh =
+        !hasInitialLocationSync ||
+        (cloudStockResetEpoch > 0 && cloudStockResetEpoch > localStockResetEpoch) ||
+        logGap > 2000;
+
+      if (needsFullStockLocationRefresh) {
+        // Fetch ONLY active stok_real_fisik (skipping the 28,000 rows of master_produk -> saves >93% egress!)
+        const activeStocks = await fetchSupabaseStokFisikDirect(true);
+        if (activeStocks && activeStocks.length > 0) {
+          const updatedProducts = await replaceAllProductLocationsInLocalDb(activeStocks);
+          if (updatedProducts && updatedProducts.length > 0) {
+            memoryProductCache = updatedProducts;
+            memoryProductLastFetch = Date.now();
+            setGlobalProductCatalog(updatedProducts);
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('wms_full_locations_refreshed', { detail: updatedProducts }));
+              window.dispatchEvent(new CustomEvent('wms_catalog_updated'));
+            }
+          }
+        }
+        try {
+          if (cloudStockResetEpoch > 0) localStorage.setItem('wms_last_stock_reset_epoch', String(cloudStockResetEpoch));
+          if (cloudMasterImportEpoch > 0) localStorage.setItem('wms_last_master_import_epoch', String(cloudMasterImportEpoch));
+          if (latestLogId > 0) advanceLastSeenLogId(latestLogId);
+          localStorage.setItem('wms_loc_sync_v6_done', 'true');
+        } catch {}
+        const result: SmartDeltaSyncResult = { action: 'STOCK_LOCATIONS_REFRESH', updatedSkusCount: activeStocks?.length || 0 };
+        emitSmartSyncCompleted(result);
+        return result;
+      }
+
+      // CASE 2.5: PAGINATED DELTA MASTER PRODUK (watermark `master_produk.updated_at`).
+      // Pulls up to 5,000 changed/added rows deterministically (order=updated_at.asc,sku.asc) without full download!
+      let didMasterDelta = false;
+      let masterDeltaCount = 0;
+      try {
+        const wmKey = 'wms_master_updated_watermark';
+        const localWm = localStorage.getItem(wmKey) || '';
+        const topRes = await supabaseFetch<Array<{ updated_at: string }>>(
+          'master_produk',
+          'GET',
+          null,
+          'select=updated_at&order=updated_at.desc&limit=1'
+        );
+        const cloudWm = topRes && topRes[0]?.updated_at ? String(topRes[0].updated_at) : '';
+        if (cloudWm) {
+          if (!localWm) {
+            localStorage.setItem(wmKey, cloudWm);
+          } else if (cloudWm > localWm) {
+            const PAGE_SIZE = 1000;
+            const MAX_DELTA_PAGES = 5;
+            const allChangedRows: any[] = [];
+            let hitCap = false;
+
+            for (let page = 0; page < MAX_DELTA_PAGES; page++) {
+              const pageRows = await supabaseFetch<any[]>(
+                'master_produk',
+                'GET',
+                null,
+                `select=sku,nama_produk,kategori,size,price,dealpos_channels,updated_at&updated_at=gt.${encodeURIComponent(localWm)}&order=updated_at.asc,sku.asc&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`
+              );
+              if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+              for (let rIdx = 0; rIdx < pageRows.length; rIdx++) {
+                allChangedRows.push(pageRows[rIdx]);
+              }
+              if (pageRows.length < PAGE_SIZE) break;
+              if (page === MAX_DELTA_PAGES - 1) hitCap = true;
+            }
+
+            if (hitCap && allChangedRows.length >= PAGE_SIZE * MAX_DELTA_PAGES) {
+              const freshCatalog = await fetchMasterProductsFromSupabase(50000, true);
+              if (freshCatalog.length > 0) {
+                await saveProductsToLocalDb(freshCatalog, 'replace').catch(() => {});
+                localStorage.setItem(wmKey, cloudWm);
+                localStorage.setItem('wms_master_synced_cloud_count', String(cloudMasterCount || freshCatalog.length));
+                if (cloudMasterDeltaEpoch > 0) localStorage.setItem('wms_last_master_delta_epoch', String(cloudMasterDeltaEpoch));
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('wms_full_locations_refreshed', { detail: freshCatalog }));
+                  window.dispatchEvent(new CustomEvent('wms_catalog_updated'));
+                }
+                didMasterDelta = true;
+                masterDeltaCount = freshCatalog.length;
+              }
+            } else {
+              const fresh = allChangedRows
+                .map((r) => extractProductFromRow(r))
+                .filter((it): it is ProductItem => !!(it && it.k));
+              if (fresh.length > 0) {
+                const all =
+                  localProducts.status === 'fulfilled' && Array.isArray(localProducts.value) && localProducts.value.length > 0
+                    ? localProducts.value
+                    : await getAllProductsFromLocalDb().catch(() => [] as ProductItem[]);
+                const byKey = new Map<string, ProductItem>();
+                for (const it of all || []) byKey.set(String(it.k || '').toUpperCase(), it);
+                const patched: ProductItem[] = [];
+                for (const m of fresh) {
+                  const key = String(m.k).toUpperCase();
+                  const merged = mergeMasterFieldsIntoProduct(byKey.get(key), m);
+                  patched.push(merged);
+                  byKey.set(key, merged);
+                }
+                await saveProductsToLocalDb(patched, 'merge');
+                memoryProductCache = Array.from(byKey.values());
+                memoryProductLastFetch = Date.now();
+                setGlobalProductCatalog(memoryProductCache);
+                localStorage.setItem('wms_master_synced_cloud_count', String(cloudMasterCount || byKey.size));
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('wms_full_locations_refreshed', { detail: memoryProductCache }));
+                  window.dispatchEvent(new CustomEvent('wms_catalog_updated'));
+                }
+                didMasterDelta = true;
+                masterDeltaCount = patched.length;
+              }
+              localStorage.setItem(wmKey, cloudWm);
+              if (cloudMasterDeltaEpoch > 0) localStorage.setItem('wms_last_master_delta_epoch', String(cloudMasterDeltaEpoch));
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('master delta sync warning:', err);
+      }
+
+      // CASE 3: Normal incremental warehouse mutations (`latestLogId > localLastLogId`)
+      let didStockDelta = false;
+      let stockDeltaCount = 0;
+      if (latestLogId > 0 && latestLogId !== localLastLogId) {
+        if (localLastLogId > 0 && latestLogId > localLastLogId) {
+          // Paginate up to 2,000 log rows (2 x 1,000) so PostgREST's 1,000-row cap never drops mutations
+          let cursorId = localLastLogId;
+          let maxFetchedLogId = localLastLogId;
+          const skuSet = new Set<string>();
+          for (let page = 0; page < 2; page++) {
+            const deltaLogs = await supabaseFetch<Array<{ id?: number; sku: string }>>(
+              'log_produk',
+              'GET',
+              null,
+              `id=gt.${cursorId}&select=id,sku&order=id.asc&limit=1000`
+            );
+            if (!Array.isArray(deltaLogs) || deltaLogs.length === 0) break;
+            for (let j = 0; j < deltaLogs.length; j++) {
+              const row = deltaLogs[j];
+              const rowId = Number(row?.id || 0);
+              if (rowId > maxFetchedLogId) maxFetchedLogId = rowId;
+              const sku = String(row?.sku || '').trim().toUpperCase();
+              if (sku && !sku.startsWith('#')) skuSet.add(sku);
+            }
+            if (deltaLogs.length < 1000 || maxFetchedLogId <= cursorId) break;
+            cursorId = maxFetchedLogId;
+          }
+          const changedSkus = Array.from(skuSet);
+          if (changedSkus.length > 0) {
+            await fetchStockForSkus(changedSkus, { forceRefresh: true, emitStockDelta: true });
+            didStockDelta = true;
+            stockDeltaCount = changedSkus.length;
+          }
+          advanceLastSeenLogId(maxFetchedLogId || latestLogId);
+        } else {
+          // Initialize `wms_last_seen_log_id`
+          advanceLastSeenLogId(latestLogId);
+        }
+      }
+
+      if (didMasterDelta && didStockDelta) {
+        const result: SmartDeltaSyncResult = {
+          action: 'DELTA_MASTER_AND_SKUS',
+          updatedSkusCount: masterDeltaCount + stockDeltaCount,
+        };
+        emitSmartSyncCompleted(result);
+        return result;
+      }
+      if (didStockDelta) {
+        const result: SmartDeltaSyncResult = { action: 'DELTA_SKUS', updatedSkusCount: stockDeltaCount };
+        emitSmartSyncCompleted(result);
+        return result;
+      }
+      if (didMasterDelta) {
+        const result: SmartDeltaSyncResult = { action: 'DELTA_MASTER', updatedSkusCount: masterDeltaCount };
+        emitSmartSyncCompleted(result);
+        return result;
+      }
+
+      // CASE 4: Nothing changed at all -> 0 KB extra egress!
+      const noneResult: SmartDeltaSyncResult = { action: 'NONE', updatedSkusCount: 0 };
+      emitSmartSyncCompleted(noneResult);
+      return noneResult;
+    } catch (err) {
+      console.warn('syncSmartLowEgressCache warning:', err);
+      return { action: 'NONE', updatedSkusCount: 0 };
+    } finally {
+      inflightSmartDeltaSync = null;
+    }
+  })();
+
+  return inflightSmartDeltaSync;
 }
 
 // ============================================================================

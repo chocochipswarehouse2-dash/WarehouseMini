@@ -121,6 +121,7 @@ export interface RackCapacityMobileViewProps {
   onOpenSetupModal: () => void;
   onRefreshStock?: () => void;
   isRefreshingStock?: boolean;
+  lastSyncedAt?: number;
   // Multi-select
   isMultiSelectMode: boolean;
   selectedMultiLocs: Set<string>;
@@ -216,6 +217,7 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
   onOpenSetupModal,
   onRefreshStock,
   isRefreshingStock,
+  lastSyncedAt,
   isMultiSelectMode,
   selectedMultiLocs,
   selectedMultiStats,
@@ -411,6 +413,30 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
                 <span>{summaryStats.emptyCount} kosong</span>
                 <span aria-hidden="true">·</span>
                 <span>{summaryStats.totalRacks} rak</span>
+                {(isRefreshingStock || (lastSyncedAt && lastSyncedAt > 0)) && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={`inline-flex items-center gap-1 ${
+                        isRefreshingStock
+                          ? 'text-indigo-600 dark:text-indigo-400 font-semibold'
+                          : 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          isRefreshingStock ? 'bg-indigo-500 animate-pulse' : 'bg-emerald-500'
+                        }`}
+                      />
+                      {isRefreshingStock
+                        ? 'Sync...'
+                        : new Date(lastSyncedAt!).toLocaleTimeString('id-ID', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           </div>

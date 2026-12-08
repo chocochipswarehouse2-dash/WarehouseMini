@@ -153,8 +153,13 @@ import {
   invalidatePenerimaanProduksiCache,
   invalidateQcReportsCache,
   invalidateStokFisikCache,
+  clearStockForSkusCache,
+  fetchStockForSkus,
+  advanceLastSeenLogId,
+  recordInitialSyncWatermarks,
   syncPendingStockOpnameFromLogProduk,
   syncSmartLowEgressCache,
+  WMS_CLIENT_INSTANCE_ID,
   getPickingPriority,
   isWarehouseLocation,
 } from './services/supabase';
@@ -1875,9 +1880,7 @@ export default function App() {
       if (!hasLocalData || forceRefresh) {
         // Blocking fetch ONLY if local IndexedDB is empty or user explicitly clicked manual Force Refresh
         await fetchFromSupabase(forceRefresh);
-        try {
-          localStorage.setItem('wms_loc_sync_v6_done', 'true');
-        } catch {}
+        recordInitialSyncWatermarks().catch(() => {});
       } else {
         // Ultra-Low Egress Background Sync:
         // Never re-download 28,000 rows of `master_produk` unless `masterImportEpoch` changed!
@@ -1911,6 +1914,8 @@ export default function App() {
     },
     [handleSelectPage]
   );
+
+  const pendingHiddenCatchupRef = React.useRef<boolean>(false);
 
   // Listen for targeted SKU location patches & full location refreshes so `productDatabase` in memory stays 100% up-to-date
   useEffect(() => {
@@ -1987,10 +1992,22 @@ export default function App() {
     window.addEventListener('wms_sku_locations_patched', handleSkuPatched);
     window.addEventListener('wms_full_locations_refreshed', handleFullLocationsRefreshed);
 
-    // Periodic & Tab-Focus Low-Egress Watermark Check (every 5 minutes + on tab focus throttled 2 min)
+    // Periodic & Tab-Focus Low-Egress Watermark Check (every 90s when active + on tab focus throttled 30s)
     let lastFocusCheck = 0;
+    let focusCatchupTimer: ReturnType<typeof setTimeout> | null = null;
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastFocusCheck > 2 * 60 * 1000) {
+      if (document.visibilityState !== 'visible') return;
+      if (pendingHiddenCatchupRef.current) {
+        pendingHiddenCatchupRef.current = false;
+        lastFocusCheck = Date.now();
+        if (focusCatchupTimer) clearTimeout(focusCatchupTimer);
+        focusCatchupTimer = setTimeout(() => {
+          focusCatchupTimer = null;
+          syncSmartLowEgressCache().catch(() => {});
+        }, 400);
+        return;
+      }
+      if (Date.now() - lastFocusCheck > 30 * 1000) {
         lastFocusCheck = Date.now();
         syncSmartLowEgressCache().catch(() => {});
       }
@@ -2001,12 +2018,13 @@ export default function App() {
       if (document.visibilityState === 'visible') {
         syncSmartLowEgressCache().catch(() => {});
       }
-    }, 5 * 60 * 1000);
+    }, 90 * 1000);
 
     return () => {
       window.removeEventListener('wms_sku_locations_patched', handleSkuPatched);
       window.removeEventListener('wms_full_locations_refreshed', handleFullLocationsRefreshed);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (focusCatchupTimer) clearTimeout(focusCatchupTimer);
       clearInterval(deltaInterval);
     };
   }, []);
@@ -2065,8 +2083,35 @@ export default function App() {
     let debounceCatalogTimer: any = null;
     let pickingDebounceTimer: any = null;
     let logDeltaFlushTimer: any = null;
+    let stockDeltaTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectCatchupTimer: ReturnType<typeof setTimeout> | null = null;
+    let hasSubscribedOnce = false;
+    let pendingMaxLogId = 0;
+    const pendingStockDeltaSkus = new Set<string>();
     let incomingPickingRows: Array<{ no_sj: string; tujuan?: string; nama_produk?: string; sku?: string }> = [];
     const pendingLogDeltaMap = new Map<string, number>();
+
+    const flushRealtimeStockDeltas = () => {
+      stockDeltaTimer = null;
+      if (document.hidden) {
+        pendingHiddenCatchupRef.current = true;
+        return;
+      }
+      const skus = Array.from(pendingStockDeltaSkus);
+      const maxId = pendingMaxLogId;
+      pendingStockDeltaSkus.clear();
+      pendingMaxLogId = 0;
+      if (skus.length === 0) return;
+      if (skus.length > 250) {
+        syncSmartLowEgressCache().catch(() => {});
+        return;
+      }
+      fetchStockForSkus(skus, { forceRefresh: true, emitStockDelta: true })
+        .then(() => {
+          if (maxId > 0) advanceLastSeenLogId(maxId);
+        })
+        .catch(() => {});
+    };
 
     const flushLogDeltas = () => {
       logDeltaFlushTimer = null;
@@ -2109,7 +2154,26 @@ export default function App() {
             'postgres_changes',
             { event: '*', schema: 'public', table: 'log_produk' },
             (payload) => {
-              invalidateStokFisikCache();
+              const rowAny = (payload.new || payload.old) as any;
+              const eventSku = String(rowAny?.sku || '').trim().toUpperCase();
+              const eventLogId = Number((payload.new as any)?.id || 0);
+              if (eventSku && !eventSku.startsWith('#')) {
+                clearStockForSkusCache();
+                pendingStockDeltaSkus.add(eventSku);
+                if (eventLogId > pendingMaxLogId) pendingMaxLogId = eventLogId;
+                if (document.hidden) {
+                  pendingHiddenCatchupRef.current = true;
+                } else if (!stockDeltaTimer) {
+                  stockDeltaTimer = setTimeout(flushRealtimeStockDeltas, 1000);
+                }
+              } else {
+                invalidateStokFisikCache();
+                if (document.hidden) {
+                  pendingHiddenCatchupRef.current = true;
+                } else {
+                  syncSmartLowEgressCache().catch(() => {});
+                }
+              }
               if (payload.eventType === 'INSERT' && payload.new) {
                 const newLog = payload.new as { type?: string; sku?: string; lokasi?: string; qty?: number; invoice?: string };
 
@@ -2395,14 +2459,19 @@ export default function App() {
           'broadcast',
           { event: 'catalog_updated' },
           ({ payload }) => {
-            console.log('[REALTIME] Catalog updated broadcast received:', payload);
-            syncSmartLowEgressCache().then((res) => {
-              if (res.action === 'NONE') {
-                loadProducts(false);
-              }
-            }).catch(() => {
-              loadProducts(false);
-            });
+            if (payload?.senderId && payload.senderId === WMS_CLIENT_INSTANCE_ID) {
+              return;
+            }
+            if (document.hidden) {
+              pendingHiddenCatchupRef.current = true;
+              return;
+            }
+            if (debounceCatalogTimer) clearTimeout(debounceCatalogTimer);
+            const jitterMs = 1500 + Math.floor(Math.random() * 4500);
+            debounceCatalogTimer = setTimeout(() => {
+              debounceCatalogTimer = null;
+              syncSmartLowEgressCache().catch(() => {});
+            }, jitterMs);
           }
         )
         .on(
@@ -2788,6 +2857,18 @@ export default function App() {
           setIsRealtimeConnected(status === 'SUBSCRIBED');
           if (status === 'SUBSCRIBED') {
             globalRealtimeStore.setActiveChannel(channel);
+            if (hasSubscribedOnce) {
+              if (document.visibilityState === 'visible') {
+                if (reconnectCatchupTimer) clearTimeout(reconnectCatchupTimer);
+                reconnectCatchupTimer = setTimeout(() => {
+                  reconnectCatchupTimer = null;
+                  syncSmartLowEgressCache().catch(() => {});
+                }, 1500);
+              } else {
+                pendingHiddenCatchupRef.current = true;
+              }
+            }
+            hasSubscribedOnce = true;
           }
         });
 
@@ -2795,6 +2876,8 @@ export default function App() {
         if (debounceCatalogTimer) clearTimeout(debounceCatalogTimer);
         if (pickingDebounceTimer) clearTimeout(pickingDebounceTimer);
         if (logDeltaFlushTimer) clearTimeout(logDeltaFlushTimer);
+        if (stockDeltaTimer) clearTimeout(stockDeltaTimer);
+        if (reconnectCatchupTimer) clearTimeout(reconnectCatchupTimer);
         globalRealtimeStore.setActiveChannel(null);
         supabase.removeChannel(channel);
       };

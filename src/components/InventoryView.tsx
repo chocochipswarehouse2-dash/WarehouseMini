@@ -190,7 +190,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
   }, [scannerLayoutMode]);
 
   // 1. Stock store & realtime sync
-  const { version: stockVersion, phase, error: stockError, isEmpty, reload } = useInventoryStock();
+  const { version: stockVersion, phase, error: stockError, isEmpty, lastSyncedAt, reload } = useInventoryStock();
 
   // 2. Search, filters, and sort states
   const [searchQuery, setSearchQuery] = useState('');
@@ -886,6 +886,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
           onRefreshStock={handleManualRefresh}
           onRelocationSuccess={() => reload(true)}
           isRefreshingStock={isRefreshing || phase === 'syncing'}
+          lastSyncedAt={lastSyncedAt}
         />
       )}
 

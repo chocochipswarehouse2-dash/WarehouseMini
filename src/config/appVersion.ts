@@ -15,21 +15,34 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.69.3",
-  "versionCode": 893,
+  "version": "v2.70.0",
+  "versionCode": 900,
   "buildDate": "8 Desember 2026",
-  "buildHash": "wms-261208-v893-0925",
-  "releaseTitle": "WMS v2.69.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261208-v900-1152",
+  "releaseTitle": "WMS v2.70.0 — Auto-Sync Delta Stok & Update Database Hemat Egress",
   "releaseNotes": [
-    "Memisahkan kolom Ekspedisi dari No. Pesanan & Resi pada Lembar Ceklis Admin A4 (Shopee, TikTok, Website, WooCommerce, IG Live)",
-    "Menambahkan warna font berbeda untuk setiap ekspedisi (Instan, Same Day, JNE, SPX, J&T, SiCepat, AnterAja, dan ekspedisi lainnya)",
-    "Menambahkan jeda 1 baris tipis pemisah antar No. Pesanan agar mudah dicek",
-    "Memperbaiki margin halaman A4 (10mm 8mm) dan mengulang judul + header tabel otomatis di setiap halaman cetak"
+    "Perbaikan rak kosong basi di Kapasitas & Denah 3D via Unified Delta Store",
+    "Update Database Master kini memakai Delta Diff Upsert (hemat hingga 95% egress)",
+    "Catch-up otomatis saat reconnect, pindah tab, & indikator auto-sync"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.69.3",
+    "versionCode": 893,
+    "buildDate": "8 Desember 2026",
+    "buildHash": "wms-261208-v893-0925",
+    "releaseTitle": "WMS v2.69.3 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Memisahkan kolom Ekspedisi dari No. Pesanan & Resi pada Lembar Ceklis Admin A4 (Shopee, TikTok, Website, WooCommerce, IG Live)",
+      "Menambahkan warna font berbeda untuk setiap ekspedisi (Instan, Same Day, JNE, SPX, J&T, SiCepat, AnterAja, dan ekspedisi lainnya)",
+      "Menambahkan jeda 1 baris tipis pemisah antar No. Pesanan agar mudah dicek",
+      "Memperbaiki margin halaman A4 (10mm 8mm) dan mengulang judul + header tabel otomatis di setiap halaman cetak"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.69.2",
     "versionCode": 892,
@@ -112,18 +125,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "6 Desember 2026",
     "buildHash": "wms-261206-v873-1417",
     "releaseTitle": "WMS v2.67.3 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Memperbaiki pembacaan Tag Price TP (350000) agar tidak terbaca sebagai stok Tunjungan Plaza Surabaya",
-      "Menegakkan Tier-1 Urutan Prioritas Store serta menampilkan wording siap salin langsung di samping daftar item + tombol cepat Atur Urutan Store"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.67.2",
-    "versionCode": 872,
-    "buildDate": "6 Desember 2026",
-    "buildHash": "wms-261206-v872-1211",
-    "releaseTitle": "WMS v2.67.2 — Tampilan 2-Mode Tabel & Kartu Riwayat Penerimaan Barang",
     "releaseNotes": [
       "Memperbaiki pembacaan Tag Price TP (350000) agar tidak terbaca sebagai stok Tunjungan Plaza Surabaya",
       "Menegakkan Tier-1 Urutan Prioritas Store serta menampilkan wording siap salin langsung di samping daftar item + tombol cepat Atur Urutan Store"

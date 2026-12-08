@@ -4,6 +4,20 @@
 
 ---
 
+## v2.70.0 — 8 Desember 2026
+**Modul**: Auto-Sync Delta Stok Fisik & Update Database Master Hemat Egress (`supabase.ts`, `localDb.ts`, `useInventoryStock.ts`, `App.tsx`, `UpdateDatabaseModal.tsx`, `InventoryView.tsx`, `RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`)
+- **Perbaikan Sinkronisasi Halaman Kapasitas, Denah 2D/3D, & Inventory (`useInventoryStock.ts`, `supabase.ts`)**:
+  - Menghubungkan listener `wms_sku_locations_patched` ke `useInventoryStock` (`applyDelta`) sehingga perubahan rak dari delta sync (`R010`, putaway, `#IN`/`#OUT`, mutasi) langsung memperbarui Halaman Kapasitas & Denah 2D/3D secara real-time tanpa manual refresh, sekaligus menghapus query duplikat realtime `stok_real_fisik` saat `InventoryView` terbuka.
+  - Mengganti boolean `isSmartDeltaSyncRunning` dengan shared `inflightSmartDeltaSync`, menambah `patchMemoryStokFisikCacheForSkus` in-place (tanpa wipe 1,2 MB cache memori saat scan), serta menginisialisasi watermark (`recordInitialSyncWatermarks`) sesudah cold-start / Force Refresh agar mutasi 5 menit pertama tidak terlewat.
+- **Catch-Up Otomatis & Hemat Egress (`App.tsx`)**:
+  - Menyatukan debounced `log_produk` SKU delta flusher (1.000ms, skip & defer saat `document.hidden` lewat `pendingHiddenCatchupRef`), menambah catch-up otomatis saat WebSocket `SUBSCRIBED` reconnect, `visibilitychange` (cooldown 30s atau langsung jika ada mutasi tertunda saat tab tertutup), serta heartbeat ringan ~250B tiap 90 detik hanya saat tab aktif.
+- **Update Database Master Berbasis Delta Diff (`UpdateDatabaseModal.tsx`, `supabase.ts`)**:
+  - Menjadikan **Update Cepat (Hanya Perubahan)** sebagai mode default (opsi `Reset Penuh` tetap tersedia) melalui `computeMasterProdukDeltaDiff` + `importMasterProdukDeltaBatch` dengan `updated_at` eksplisit dan `bumpCloudCacheEpoch('MASTER_DELTA')`, ditambah paginasi delta hingga 5.000 baris (`order=updated_at.asc,sku.asc`) di `syncSmartLowEgressCache()` serta broadcast `catalog_updated` ber-jitter 1,5–6s (ditunda jika tab hidden, mengabaikan sender sendiri via `WMS_CLIENT_INSTANCE_ID`).
+- **Indikator Status Auto-Sync Pasif (`InventoryView.tsx`, `RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`)**:
+  - Menampilkan status `Auto-sync · HH:mm` / `Menyinkronkan...` di Halaman Kapasitas desktop & mobile.
+
+---
+
 ## v2.69.3 — 8 Desember 2026
 **Modul**: Optimasi Performa Global Desktop Browser & Mobile PWA — Anti-Patah2, Zero 1s Re-Render Storm, Isolasi Tab Mobile, & 0 Temuan Audit Performa (`OnlineDeadlineCountdown.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `ManualShipmentTab.tsx`, `PesananSayaView.tsx`, `App.tsx`, `MinimizedWorkspacesDock.tsx`, `OfflineProtectionBar.tsx`, `index.css`, 7 modal guarded + 10 file $O(1)$ lookup, `.agents/skills/wms-performance-anti-freeze/SKILL.md`)
 - **Isolasi Tick 1-Detik Marketplace (`OnlineDeadlineCountdown.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`)**:

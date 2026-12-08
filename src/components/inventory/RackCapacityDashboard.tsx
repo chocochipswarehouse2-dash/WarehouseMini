@@ -116,6 +116,7 @@ interface RackCapacityDashboardProps {
   onRefreshStock?: () => void;
   onRelocationSuccess?: () => void;
   isRefreshingStock?: boolean;
+  lastSyncedAt?: number;
 }
 
 type ViewMode = 'GRID' | 'TABLE';
@@ -278,6 +279,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   onRefreshStock,
   onRelocationSuccess,
   isRefreshingStock,
+  lastSyncedAt,
 }) => {
   const [config, setConfig] = useState<RackCapacityConfig>(() => loadLocalRackCapacityConfig());
   const [isSavingConfig, setIsSavingConfig] = useState(false);
@@ -2053,16 +2055,40 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
             )}
 
             {onRefreshStock && (
-              <button
-                type="button"
-                onClick={onRefreshStock}
-                disabled={isRefreshingStock}
-                className="px-3 py-2 text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                title="Sinkronkan data stok fisik terbaru dari database"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${isRefreshingStock ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline">Sinkron</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                {(isRefreshingStock || (lastSyncedAt && lastSyncedAt > 0)) && (
+                  <span
+                    className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold tabular-nums whitespace-nowrap ${
+                      isRefreshingStock
+                        ? 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800/70 text-indigo-700 dark:text-indigo-300'
+                        : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
+                    }`}
+                    title="Data rak otomatis diperbarui saat ada perubahan stok atau pindah lokasi"
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isRefreshingStock ? 'bg-indigo-500 animate-pulse' : 'bg-emerald-500'
+                      }`}
+                    />
+                    {isRefreshingStock
+                      ? 'Menyinkronkan...'
+                      : `Auto-sync · ${new Date(lastSyncedAt!).toLocaleTimeString('id-ID', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}`}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={onRefreshStock}
+                  disabled={isRefreshingStock}
+                  className="px-3 py-2 text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  title="Sinkronkan data stok fisik terbaru dari database"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${isRefreshingStock ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">Sinkron</span>
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -3406,6 +3432,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         onOpenSetupModal={handleOpenSetupModal}
         onRefreshStock={onRefreshStock}
         isRefreshingStock={isRefreshingStock}
+        lastSyncedAt={lastSyncedAt}
         isMultiSelectMode={isMultiSelectMode}
         selectedMultiLocs={selectedMultiLocs}
         selectedMultiStats={selectedMultiStats}

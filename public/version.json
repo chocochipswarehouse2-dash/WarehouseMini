@@ -1,14 +1,13 @@
 {
-  "version": "v2.69.3",
-  "versionCode": 893,
+  "version": "v2.70.0",
+  "versionCode": 900,
   "buildDate": "8 Desember 2026",
-  "buildHash": "wms-261208-v893-0925",
-  "releaseTitle": "WMS v2.69.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261208-v900-1152",
+  "releaseTitle": "WMS v2.70.0 — Auto-Sync Delta Stok & Update Database Hemat Egress",
   "releaseNotes": [
-    "Memisahkan kolom Ekspedisi dari No. Pesanan & Resi pada Lembar Ceklis Admin A4 (Shopee, TikTok, Website, WooCommerce, IG Live)",
-    "Menambahkan warna font berbeda untuk setiap ekspedisi (Instan, Same Day, JNE, SPX, J&T, SiCepat, AnterAja, dan ekspedisi lainnya)",
-    "Menambahkan jeda 1 baris tipis pemisah antar No. Pesanan agar mudah dicek",
-    "Memperbaiki margin halaman A4 (10mm 8mm) dan mengulang judul + header tabel otomatis di setiap halaman cetak"
+    "Perbaikan rak kosong basi di Kapasitas & Denah 3D via Unified Delta Store",
+    "Update Database Master kini memakai Delta Diff Upsert (hemat hingga 95% egress)",
+    "Catch-up otomatis saat reconnect, pindah tab, & indikator auto-sync"
   ],
   "minSupportedVersion": "v2.0.0"
 }
