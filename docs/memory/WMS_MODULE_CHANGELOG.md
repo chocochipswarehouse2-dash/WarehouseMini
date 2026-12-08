@@ -4,6 +4,23 @@
 
 ---
 
+## v2.69.3 — 8 Desember 2026
+**Modul**: Optimasi Performa Global Desktop Browser & Mobile PWA — Anti-Patah2, Zero 1s Re-Render Storm, Isolasi Tab Mobile, & 0 Temuan Audit Performa (`OnlineDeadlineCountdown.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `ManualShipmentTab.tsx`, `PesananSayaView.tsx`, `App.tsx`, `MinimizedWorkspacesDock.tsx`, `OfflineProtectionBar.tsx`, `index.css`, 7 modal guarded + 10 file $O(1)$ lookup, `.agents/skills/wms-performance-anti-freeze/SKILL.md`)
+- **Isolasi Tick 1-Detik Marketplace (`OnlineDeadlineCountdown.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`)**:
+  - Memindahkan countdown batas kirim ke komponen leaf `React.memo` **`OnlineDeadlineCountdown`** yang berbagi 1 modul timer `useSharedSecondClock` (jeda otomatis saat tab tidak aktif atau `document.visibilityState !== 'visible'`, dan memakai timer 30 detik bila sisa waktu `>= 6` jam).
+  - Menghapus `setInterval(..., 1000)` + ketergantungan `nowMs` pada `filteredOrdersBeforeStorePull` agar komponen 4.600–5.300 baris tidak ikut re-render tiap detik, sekaligus menambahkan `useDeferredValue(searchTerm)` di `ShopeeTab`, `TikTokTab`, `OnlineMarketplaceTab`, dan `ManualShipmentTab` agar input pencarian tetap responsif 60fps tanpa jeda ketikan, serta memoize `adaptedOrdersForStorePull` saat `showStorePullModal` tertutup.
+- **Isolasi Tab Mobile `< 1024px` & Stabilitas Root (`PesananSayaView.tsx`, `App.tsx`)**:
+  - Memastikan `PesananSayaView` hanya me-render **1 tab aktif** pada perangkat seluler (`< 1024px`) dan tetap mempertahankan Lazy Visited-Tab Keep-Alive hanya di Desktop (`>= 1024px`), membungkus perpindahan tab dalam `startTransition`, serta meneruskan `isTabActive={isPageVisible && isVisible}`.
+  - Me-memoize `allLiveChatSkus`, `allFloatingLiveChatSkus`, `handleRefreshCatalogForce`, dan `handleDashboardNavigate` di `App.tsx` untuk mencegah alokasi ulang 28.000+ SKU & re-render lintas modul Keep-Alive.
+- **Penghentian Thrashing Timer Root & Relaksasi GPU Mobile (`MinimizedWorkspacesDock.tsx`, `OfflineProtectionBar.tsx`, `index.css`)**:
+  - Menambahkan komparasi value-equality (`isSameDraftSummary`) sebelum `setState` pada `MinimizedWorkspacesDock`, menjeda interval saat `document.visibilityState !== 'visible'`, serta melonggarkan interval fallback menjadi 15s (`MinimizedWorkspacesDock`) & 20s (`OfflineProtectionBar`).
+  - Mematikan `backdrop-filter: blur(...)` viewport-luas pada `.wms-liquid-glass-bar`/`.wms-liquid-glass-orb` serta animasi `.wms-page-enter` pada layar mobile (`<= 767px`) untuk membebaskan beban kompositor PWA HP.
+- **0 Temuan `HIGH/CRITICAL` pada Audit Performa (`wms_perf_audit.cjs`: `highOrCritical` 23 → 0)**:
+  - Menambahkan guard `if (!isOpen)` di seluruh `useMemo` pra-return pada 7 modal (`NotificationHubModal`, `OnlineStorePullModal`, `BulkUpdateSjModal`, `PutawayCreateModal`, `PutawayPreviewModal`, `ProduksiShareModal`, `ChecklistPrintModal`).
+  - Mengganti seluruh 16 panggilan linear $O(28.000)$ `productCatalog.find(...)` menjadi lookup $O(1)$ `buildProductLookupMap(productCatalog)` (`WeakMap`-cached) / `fastFindCatalogProduct` di 10 file (`FulfillmentRefillModal`, `ImportStokModal`, `DistribusiPickingModal`, `DistribusiStoreTab`, `ManualShipmentTab`, `PickingTasksView`, `StockOpnameView`, `gasTarikanMD`, `scannerOutboxService`, `whatsapp`).
+
+---
+
 ## v2.69.2 — 7 Desember 2026
 **Modul**: Pembaruan Layout Cetak Lembar Ceklis Admin A4 & SJ Picking A4 (`OnlineChecklistA4PrintView.tsx`, `printSessionGuard.ts`, `index.css`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`, `.agents/skills/wms-print-receipt-documents/SKILL.md`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)
 - **Pemisahan Kolom Ekspedisi & Warna Font Khusus (`OnlineChecklistA4PrintView.tsx`, `printSessionGuard.ts`, `IGLiveTab.tsx`)**:

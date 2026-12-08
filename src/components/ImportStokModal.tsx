@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import { X, UploadCloud, AlertCircle, FileSpreadsheet, CheckCircle2, ChevronRight, Save } from 'lucide-react';
 import * as xlsx from 'xlsx';
 import { ProductItem } from '../types';
+import { buildProductLookupMap } from '../utils/productLookup';
 
 interface ImportStokModalProps {
   onClose: () => void;
@@ -60,7 +61,8 @@ export const ImportStokModal: React.FC<ImportStokModalProps> = ({
           return;
         }
 
-        // Validate and map rows
+        // Validate and map rows using O(1) catalog lookup
+        const catalogMap = buildProductLookupMap(productCatalog);
         const parsedRows: ImportRow[] = jsonData.map((row: any, index: number) => {
           const sku = (row['SKU'] || row['sku'] || row['Sku'] || '').toString().trim().toUpperCase();
           let tipeRaw = (row['TIPE'] || row['Tipe'] || row['tipe'] || '').toString().trim().toUpperCase();
@@ -90,7 +92,7 @@ export const ImportStokModal: React.FC<ImportStokModalProps> = ({
             isValid = false;
             errorMsg = errorMsg ? `${errorMsg}, SKU kosong` : 'SKU tidak boleh kosong';
           } else {
-            const product = productCatalog.find(p => p.k.toUpperCase() === sku);
+            const product = catalogMap.get(sku);
             if (!product) {
               isValid = false;
               errorMsg = errorMsg ? `${errorMsg}, SKU tidak ditemukan` : 'SKU tidak ada di Master Data';

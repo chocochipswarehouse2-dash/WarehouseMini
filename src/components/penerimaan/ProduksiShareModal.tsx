@@ -143,15 +143,17 @@ export const ProduksiShareModal: React.FC<ProduksiShareModalProps> = ({
 
   // Item terfilter kategori
   const kategoriItems = useMemo(() => {
+    if (!isOpen) return [];
     const isCMT = kategoriTab === 'CMT';
     return (dataList || []).filter((it) => {
       const kat = String(it.kategori || '').trim().toLowerCase();
       if (isCMT) return kat.includes('cmt') || kat.includes('lokal') || !kat;
       return kat.includes('kargo');
     });
-  }, [dataList, kategoriTab]);
+  }, [isOpen, dataList, kategoriTab]);
 
   const availableSjs = useMemo(() => {
+    if (!isOpen) return [];
     const map = new Map<string, { sj: string; date: string; pcs: number }>();
     kategoriItems.forEach((it) => {
       const sj = String(it.no_surat_jalan || '').trim().toUpperCase();
@@ -164,9 +166,10 @@ export const ProduksiShareModal: React.FC<ProduksiShareModalProps> = ({
       map.set(sj, cur);
     });
     return Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date));
-  }, [kategoriItems]);
+  }, [isOpen, kategoriItems]);
 
   const availableDates = useMemo(() => {
+    if (!isOpen) return [];
     const map = new Map<string, number>();
     kategoriItems.forEach((it) => {
       const d = (it.tanggal_penerimaan || '').trim();
@@ -176,7 +179,7 @@ export const ProduksiShareModal: React.FC<ProduksiShareModalProps> = ({
     return Array.from(map.entries())
       .map(([date, pcs]) => ({ date, pcs }))
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [kategoriItems]);
+  }, [isOpen, kategoriItems]);
 
   // Set default date/SJ pilihan saat berganti kategori jika belum terpilih
   useEffect(() => {
@@ -206,6 +209,19 @@ export const ProduksiShareModal: React.FC<ProduksiShareModalProps> = ({
 
   // Hitung blocks & metadata aktif
   const { activeBlocks, shareMeta } = useMemo(() => {
+    if (!isOpen) {
+      return {
+        activeBlocks: [] as MatrixProductBlock[],
+        shareMeta: {
+          kategoriTab,
+          scopeLabel: '',
+          tanggalLabel: '-',
+          sjList: [] as string[],
+          extraNote,
+          actorName,
+        },
+      };
+    }
     let blocks: MatrixProductBlock[] = [];
     let sjList: string[] = [];
     let dateStrings: string[] = [];
@@ -277,6 +293,7 @@ export const ProduksiShareModal: React.FC<ProduksiShareModalProps> = ({
       },
     };
   }, [
+    isOpen,
     scopeMode,
     initialBlocks,
     kategoriItems,
@@ -294,9 +311,18 @@ export const ProduksiShareModal: React.FC<ProduksiShareModalProps> = ({
     setWaMessageDraft(buildProduksiWaMessage(activeBlocks, shareMeta));
   }, [isOpen, activeBlocks, shareMeta, waDraftDirty]);
 
-  const emailPayload = useMemo(
-    () => buildProduksiEmailPayload(activeBlocks, shareMeta, settings),
-    [activeBlocks, shareMeta, settings]
+  const emailPayload = useMemo<ReturnType<typeof buildProduksiEmailPayload>>(
+    () =>
+      isOpen
+        ? buildProduksiEmailPayload(activeBlocks, shareMeta, settings)
+        : {
+            subject: '',
+            htmlBody: '',
+            emailHtmlBody: '',
+            inlineImageUrls: {},
+            excelFileName: '',
+          },
+    [isOpen, activeBlocks, shareMeta, settings]
   );
 
   useEffect(() => {

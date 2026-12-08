@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue } from 'react';
 import { NumberInput } from '../common/NumberInput';
 import {
   Package, PackageCheck, Search, Plus, Trash2, Send, RefreshCw, Printer, AlertTriangle, AlertCircle, Check, CheckCircle2, FileText, ChevronDown, QrCode, ShoppingBag, X, MapPin, Truck, History, Calendar, User, ArrowLeft, Copy, Clock, MessageCircle, MessageSquare, ExternalLink, Store, FileCheck, Layers, AlertOctagon, RotateCcw, Ban, SendHorizonal, Scissors, Sparkles, Camera, Image as ImageIcon, Upload, Eye, Loader2, Mail, Filter, Cog, Play, CheckSquare, Building2, LayoutGrid, Table, GitFork, ShieldAlert, HelpCircle, ArrowUpDown, MoreHorizontal
@@ -89,7 +89,7 @@ import {
   generateShortOrderId,
 } from '../../utils/transactionGenerator';
 import { getUserPersonName, formatOperatorWithPersonName } from '../../utils/userResolver';
-import { lookupProductBySku } from '../../utils/productLookup';
+import { buildProductLookupMap, lookupProductBySku } from '../../utils/productLookup';
 import { isCorruptedColorCodeSize, partialSearchMatch } from '../../utils/sortUtils';
 import { globalRealtimeStore } from '../../services/store';
 import { liveChatManager } from '../../services/liveChatService';
@@ -270,6 +270,7 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
   const [jasaKirimList, setJasaKirimList] = useState<string[]>([]);
   const [orders, setOrders] = useState<ManualShipmentOrder[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   
   // Tahap Utama Rekap Pesanan: 'baru' | 'diproses' | 'selesai' | 'batal' | 'semua'
   const [stageTab, setStageTab] = useState<'baru' | 'diproses' | 'selesai' | 'batal' | 'semua'>('semua');
@@ -1794,7 +1795,7 @@ _WMS Warehouse System_`;
     const cleanSku = (sku || '').trim().toUpperCase();
     if (!cleanSku) return;
 
-    let product = productCatalog.find(p => (p.k || (p as any).sku || '').toUpperCase() === cleanSku);
+    let product = buildProductLookupMap(productCatalog).get(cleanSku);
     if (!product) {
       // Live fallback lookup in Supabase if not present in local cache
       try {
@@ -5426,13 +5427,13 @@ _WMS Warehouse System_`;
     }
 
     // Search filter (multi-token partial search + #NoUrut exact match)
-    if (searchTerm.trim()) {
-      const q = searchTerm.toLowerCase().trim();
+    if (deferredSearchTerm.trim()) {
+      const q = deferredSearchTerm.toLowerCase().trim();
       const seqNumQuery = q.startsWith('#') ? Number(q.slice(1)) : NaN;
       result = result.filter(o =>
         (!isNaN(seqNumQuery) && seqNumQuery > 0 && Number(o.daily_seq_no) === seqNumQuery) ||
         partialSearchMatch(
-          searchTerm,
+          deferredSearchTerm,
           o.batch_id,
           o.picking_invoice,
           o.no_pesanan,
@@ -5543,7 +5544,7 @@ _WMS Warehouse System_`;
   }, [
     scopedOrders,
     stageTab,
-    searchTerm,
+    deferredSearchTerm,
     filterCourierGroup,
     filterResi,
     filterSeqDate,

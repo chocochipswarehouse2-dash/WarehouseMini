@@ -71,6 +71,28 @@ interface MinimizedWorkspacesDockProps {
   onNotify?: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
+function isSameDraftSummary(a: Record<string, any>, b: Record<string, any>): boolean {
+  if (a === b) return true;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i];
+    const va = a[k];
+    const vb = b[k];
+    if (va === vb) continue;
+    if (Array.isArray(va) && Array.isArray(vb)) {
+      if (va.length !== vb.length) return false;
+      for (let j = 0; j < va.length; j++) {
+        if (va[j] !== vb[j]) return false;
+      }
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
 export const MinimizedWorkspacesDock: React.FC<MinimizedWorkspacesDockProps> = ({
   isScannerOpen,
   isScannerMinimized,
@@ -114,10 +136,14 @@ export const MinimizedWorkspacesDock: React.FC<MinimizedWorkspacesDockProps> = (
     setRecountOutboxCount(getRecountOutboxBatches().length);
     setPickingOutboxCount(getPickingOutboxBatches().length);
     setPutawayOutboxCount(getPutawayOutboxBatches().length);
-    setProduksiDraft(getActiveProduksiInputDraftSummary());
-    setRecountDraft(getActiveRecountDraftSummary());
-    setPickingDraft(getActivePickingDraftSummary());
-    setPutawayDraft(getActivePutawayDraftSummary());
+    const nextProduksi = getActiveProduksiInputDraftSummary();
+    setProduksiDraft((prev) => (isSameDraftSummary(prev, nextProduksi) ? prev : nextProduksi));
+    const nextRecount = getActiveRecountDraftSummary();
+    setRecountDraft((prev) => (isSameDraftSummary(prev, nextRecount) ? prev : nextRecount));
+    const nextPicking = getActivePickingDraftSummary();
+    setPickingDraft((prev) => (isSameDraftSummary(prev, nextPicking) ? prev : nextPicking));
+    const nextPutaway = getActivePutawayDraftSummary();
+    setPutawayDraft((prev) => (isSameDraftSummary(prev, nextPutaway) ? prev : nextPutaway));
   }, []);
 
   useEffect(() => {
@@ -146,7 +172,10 @@ export const MinimizedWorkspacesDock: React.FC<MinimizedWorkspacesDockProps> = (
     window.addEventListener('wms_putaway_session_updated', handleAnyUpdate);
     window.addEventListener('storage', handleAnyUpdate);
 
-    const timer = setInterval(refreshDockState, 3000);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      refreshDockState();
+    }, 15000);
     return () => {
       clearInterval(timer);
       window.removeEventListener('online', handleOnline);

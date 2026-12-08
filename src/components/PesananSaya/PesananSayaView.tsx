@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, startTransition } from 'react';
 import { 
   Package, Store, ShoppingBag, 
   Globe, ShoppingCart, Tag, Radio, FileSpreadsheet 
@@ -18,6 +18,8 @@ interface PesananSayaViewProps {
   productCatalog: ProductItem[];
   onShowToast: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
   onRefreshCatalog?: () => Promise<void> | void;
+  isPageVisible?: boolean;
+  isDesktopViewport?: boolean;
 }
 
 type TabType = 'manual_shipment' | 'shopee' | 'iglive' | 'tiktok' | 'website' | 'woocommerce' | 'lazada';
@@ -39,11 +41,13 @@ interface TabConfig {
   permissionKey?: string;
 }
 
-export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
+export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
   session,
   productCatalog,
   onShowToast,
   onRefreshCatalog,
+  isPageVisible = true,
+  isDesktopViewport = true,
 }) => {
   const userIsAdmin = isSuperadmin(session);
   
@@ -73,19 +77,21 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
     return tabs.length > 0 ? tabs[0].id : 'manual_shipment';
   });
 
-  // Lazy Visited-Tab Keep-Alive: hanya mount tab yang sudah pernah dibuka, lalu pertahankan di memori
-  // agar pindah antar tab (Store <-> Shopee <-> Website <-> IG Live <-> TikTok <-> WooCommerce)
-  // tidak memuat ulang atau menarik ulang data/stok Supabase setiap kali berpindah.
+  // Lazy Visited-Tab Keep-Alive hanya di Desktop (>= 1024px); di HP (< 1024px) render 1 tab aktif saja agar RAM & CPU PWA ringan
   const [mountedTabs, setMountedTabs] = useState<Set<TabType>>(() => new Set([activeTab]));
 
   useEffect(() => {
     setMountedTabs((prev) => {
+      if (!isDesktopViewport) {
+        if (prev.size === 1 && prev.has(activeTab)) return prev;
+        return new Set([activeTab]);
+      }
       if (prev.has(activeTab)) return prev;
       const next = new Set(prev);
       next.add(activeTab);
       return next;
     });
-  }, [activeTab]);
+  }, [activeTab, isDesktopViewport]);
 
   useEffect(() => {
     const applyTarget = (detail: any) => {
@@ -161,7 +167,7 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
             ariaLabel="Kanal Pesanan"
             variant="pill"
             activeId={activeTab}
-            onChange={(id) => setActiveTab(id as TabType)}
+            onChange={(id) => startTransition(() => setActiveTab(id as TabType))}
             items={tabs.map((tab) => ({
               id: tab.id,
               label: tab.label,
@@ -209,7 +215,8 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
 
         {tabs.map((tab) => {
           const isVisible = activeTab === tab.id;
-          if (!mountedTabs.has(tab.id) && !isVisible) return null;
+          if (!isVisible && (!isDesktopViewport || !mountedTabs.has(tab.id))) return null;
+          const isTabActive = isPageVisible && isVisible;
           return (
             <div
               key={`${session?.username || 'anonymous'}:${tab.id}`}
@@ -222,7 +229,7 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
                   productCatalog={productCatalog}
                   onShowToast={onShowToast}
                   onRefreshCatalog={onRefreshCatalog}
-                  isTabActive={isVisible}
+                  isTabActive={isTabActive}
                 />
               )}
               {tab.id === 'shopee' && (
@@ -230,7 +237,7 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
                   session={session}
                   productCatalog={productCatalog}
                   onShowToast={onShowToast}
-                  isTabActive={isVisible}
+                  isTabActive={isTabActive}
                 />
               )}
               {tab.id === 'iglive' && (
@@ -238,7 +245,7 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
                   session={session}
                   productCatalog={productCatalog}
                   onShowToast={onShowToast}
-                  isTabActive={isVisible}
+                  isTabActive={isTabActive}
                 />
               )}
               {tab.id === 'website' && (
@@ -246,7 +253,7 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
                   session={session}
                   productCatalog={productCatalog}
                   onShowToast={onShowToast}
-                  isTabActive={isVisible}
+                  isTabActive={isTabActive}
                 />
               )}
               {tab.id === 'tiktok' && (
@@ -254,7 +261,7 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
                   session={session}
                   productCatalog={productCatalog}
                   onShowToast={onShowToast}
-                  isTabActive={isVisible}
+                  isTabActive={isTabActive}
                 />
               )}
               {tab.id === 'woocommerce' && (
@@ -262,7 +269,7 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
                   session={session}
                   productCatalog={productCatalog}
                   onShowToast={onShowToast}
-                  isTabActive={isVisible}
+                  isTabActive={isTabActive}
                 />
               )}
               {tab.id === 'lazada' && <div className="py-2">{renderDummyTab('Lazada')}</div>}
@@ -283,4 +290,4 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = ({
       )}
     </div>
   );
-};
+});

@@ -4005,9 +4005,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
       playErrorBeep();
       vibrateDevice([200, 100, 200, 100]);
 
-      const catProd =
-        fastFindCatalogProduct(barcode) ||
-        productCatalog.find((p) => p.k.toUpperCase().includes(barcode));
+      const catProd = fastFindCatalogProduct(barcode);
 
       const pickedLoc = effectiveLocation || catProd?.lokasi || '-';
 

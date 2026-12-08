@@ -10,7 +10,7 @@ import { createPickingSuratJalanSupabase, ensurePickingInvoiceForSjSupabase, fet
 import { getWhatsAppWebUrl, getFonnteConfig, sendFonnteMessage, generateRefillPickingGroupMessage } from '../../services/whatsapp';
 import { playSaveSuccessChime, playSuccessBeep } from '../../services/audio';
 import { cleanProductName, extractCleanSizeToken } from '../../utils/sortUtils';
-import { lookupProductBySku } from '../../utils/productLookup';
+import { buildProductLookupMap, lookupProductBySku } from '../../utils/productLookup';
 
 export type PickingTab = 'print' | 'whatsapp' | 'app';
 
@@ -250,9 +250,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
     }
 
     // 2. Fallback only while realtime data is still loading
-    const catMatch = productCatalog.find(
-      (p) => (p.k && p.k.trim().toUpperCase() === cleanSku) || ((p as any).sku && String((p as any).sku).trim().toUpperCase() === cleanSku)
-    );
+    const catMatch = buildProductLookupMap(productCatalog).get(cleanSku);
     if (catMatch) {
       if (Array.isArray(catMatch.locList)) {
         catMatch.locList.forEach((itemLoc) => {
@@ -358,25 +356,12 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
   const enrichedDraftGroups = useMemo<EnrichedDraftGroup[]>(() => {
     if (targetDrafts.length === 0) return [];
 
-    const catalogMap = new Map<string, ProductItem>();
-    productCatalog.forEach((p) => {
-      if (p.k) catalogMap.set(p.k.toUpperCase().trim(), p);
-      if ((p as any).sku) catalogMap.set(String((p as any).sku).toUpperCase().trim(), p);
-    });
+    const catalogMap = buildProductLookupMap(productCatalog);
 
     return targetDrafts.map((d) => {
       const items: EnrichedPickingItem[] = (d.items || []).map((it, idx) => {
         const cleanSku = it.sku.toUpperCase().trim();
-        const prod =
-          catalogMap.get(cleanSku) ||
-          productCatalog.find(
-            (p) =>
-              (p.k && p.k.toUpperCase().trim() === cleanSku) ||
-              ((p as any).sku && String((p as any).sku).toUpperCase().trim() === cleanSku)
-          ) ||
-          productCatalog.find(
-            (p) => p.k && p.k.replace(/\s+/g, '').toUpperCase() === cleanSku.replace(/\s+/g, '')
-          );
+        const prod = catalogMap.get(cleanSku);
 
         const lookup = lookupProductBySku(cleanSku, productCatalog, it.nama_produk, (it as any).size);
         let size = lookup.found ? (lookup.size || '-') : '-';

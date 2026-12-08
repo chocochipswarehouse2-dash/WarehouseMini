@@ -36,7 +36,7 @@ import {
   pushMasterRecountDeltaToGoogleSheet,
   MasterRecountDeltaItem
 } from './gasProduksiSync';
-import { lookupProductBySku } from '../utils/productLookup';
+import { buildProductLookupMap, lookupProductBySku } from '../utils/productLookup';
 import { cleanProductName, resolveProductDisplaySize } from '../utils/sortUtils';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 
@@ -486,6 +486,8 @@ async function syncBatchStockOpnameIdempotent(
         ...systemStockForLokasi.map((s) => String(s.sku || '').toUpperCase())
       ]);
 
+      const catalogMap = buildProductLookupMap(productCatalog);
+
       allSkus.forEach((rawSku) => {
         const sku = String(rawSku || '').trim().toUpperCase();
         if (!sku) return;
@@ -499,7 +501,7 @@ async function syncBatchStockOpnameIdempotent(
         if (selisih === 0) return;
 
         const master = lookupProductBySku(sku);
-        const pData = productCatalog.find((p) => String(p.k || '').toUpperCase() === sku);
+        const pData = catalogMap.get(sku);
         const officialName =
           master?.found && master.nama_produk
             ? master.nama_produk

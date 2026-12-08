@@ -153,6 +153,7 @@ export const BulkUpdateSjModal: React.FC<BulkUpdateSjModalProps> = ({
 
   // Build authoritative list of orders that have active Marketplace / Gudang items
   const allMarketplaceEntries = useMemo<MarketplaceOrderEntry[]>(() => {
+    if (!isOpen) return [];
     const entries: MarketplaceOrderEntry[] = [];
 
     for (const order of orders) {
@@ -211,21 +212,23 @@ export const BulkUpdateSjModal: React.FC<BulkUpdateSjModalProps> = ({
     }
 
     return entries;
-  }, [orders, productCatalog, getValidItemSjDealpos]);
+  }, [isOpen, orders, productCatalog, getValidItemSjDealpos]);
 
   // O(1) lookup map by no_pesanan
   const entryByOrderNo = useMemo(() => {
     const map = new Map<string, MarketplaceOrderEntry>();
+    if (!isOpen) return map;
     for (const e of allMarketplaceEntries) {
       if (e.order.no_pesanan) {
         map.set(e.order.no_pesanan, e);
       }
     }
     return map;
-  }, [allMarketplaceEntries]);
+  }, [isOpen, allMarketplaceEntries]);
 
   // Store filter options with pending SJ counts
   const storeFilterOptions = useMemo(() => {
+    if (!isOpen) return [];
     const countMap = new Map<string, { total: number; pending: number }>();
     for (const e of allMarketplaceEntries) {
       const store = (e.order.nama_pengirim || 'Tanpa Store').trim();
@@ -237,13 +240,14 @@ export const BulkUpdateSjModal: React.FC<BulkUpdateSjModalProps> = ({
     return Array.from(countMap.entries())
       .map(([name, counts]) => ({ name, ...counts }))
       .sort((a, b) => b.pending - a.pending || a.name.localeCompare(b.name));
-  }, [allMarketplaceEntries]);
+  }, [isOpen, allMarketplaceEntries]);
 
   // Pending SJ summary counts
   const pendingSummary = useMemo(() => {
     let orderCount = 0;
     let itemCount = 0;
     let totalPcs = 0;
+    if (!isOpen) return { orderCount, itemCount, totalPcs };
     for (const e of allMarketplaceEntries) {
       if (e.missingSjCount > 0) {
         orderCount++;
@@ -256,10 +260,11 @@ export const BulkUpdateSjModal: React.FC<BulkUpdateSjModalProps> = ({
       }
     }
     return { orderCount, itemCount, totalPcs };
-  }, [allMarketplaceEntries]);
+  }, [isOpen, allMarketplaceEntries]);
 
   // Filtered rows for Table/Card view
   const filteredEntries = useMemo(() => {
+    if (!isOpen) return [];
     const q = searchTerm.trim().toLowerCase();
     return allMarketplaceEntries.filter((e) => {
       if (filterMode === 'need_sj_only' && e.missingSjCount === 0) return false;
@@ -280,12 +285,13 @@ export const BulkUpdateSjModal: React.FC<BulkUpdateSjModalProps> = ({
       }
       return true;
     });
-  }, [allMarketplaceEntries, filterMode, filterStore, searchTerm]);
+  }, [isOpen, allMarketplaceEntries, filterMode, filterStore, searchTerm]);
 
   // Count valid changed entries & conflict entries (equal to Store POS transaction)
   const { changedEntriesCount, conflictOrderNos } = useMemo(() => {
     let count = 0;
     const conflicts = new Set<string>();
+    if (!isOpen) return { changedEntriesCount: count, conflictOrderNos: conflicts };
     Object.entries(tableSjInputs).forEach(([orderNo, rawVal]) => {
       const trimmed = rawVal.trim();
       if (!trimmed) return;
@@ -300,7 +306,7 @@ export const BulkUpdateSjModal: React.FC<BulkUpdateSjModalProps> = ({
       }
     });
     return { changedEntriesCount: count, conflictOrderNos: conflicts };
-  }, [tableSjInputs, entryByOrderNo]);
+  }, [isOpen, tableSjInputs, entryByOrderNo]);
 
   if (!isOpen) return null;
 

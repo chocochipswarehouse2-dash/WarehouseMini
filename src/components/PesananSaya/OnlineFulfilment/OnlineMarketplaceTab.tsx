@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue } from 'react';
 import { lookupProductBySku } from '../../../utils/productLookup';
 import {
   Upload,
@@ -11,7 +11,6 @@ import {
   ShieldAlert,
   AlertTriangle,
   CheckCircle2,
-  Clock,
   Package,
   Printer,
   History,
@@ -109,6 +108,10 @@ import { OnlineDeleteOrderConfirmModal } from './OnlineDeleteOrderConfirmModal';
 import { OnlinePickingObstaclesModal } from './OnlinePickingObstaclesModal';
 import { OnlineStorePullModal } from './OnlineStorePullModal';
 import { OnlineChecklistA4PrintView } from './OnlineChecklistA4PrintView';
+import {
+  OnlineDeadlineCountdown,
+  parseOnlineDeadlineMs,
+} from './OnlineDeadlineCountdown';
 import {
   adaptOnlineOrdersForStorePull,
   getOrderStorePullStatus,
@@ -278,48 +281,6 @@ const STATUS_BADGE_MAP: Record<string, { label: string; cls: string }> = {
   },
 };
 
-function parseDeadlineMs(deadlineStr: string): number | null {
-  const s = String(deadlineStr || '').trim();
-  if (!s) return null;
-  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/);
-  if (iso) {
-    const d = new Date(
-      Number(iso[1]),
-      Number(iso[2]) - 1,
-      Number(iso[3]),
-      Number(iso[4] || 23),
-      Number(iso[5] || 59),
-      Number(iso[6] || 0)
-    );
-    return Number.isNaN(d.getTime()) ? null : d.getTime();
-  }
-  const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
-  if (dmy) {
-    const d = new Date(
-      Number(dmy[3]),
-      Number(dmy[2]) - 1,
-      Number(dmy[1]),
-      Number(dmy[4] || 23),
-      Number(dmy[5] || 59),
-      0
-    );
-    return Number.isNaN(d.getTime()) ? null : d.getTime();
-  }
-  const parsed = Date.parse(s);
-  return Number.isNaN(parsed) ? null : parsed;
-}
-
-function formatDurationRealtime(absMs: number): string {
-  const totalSec = Math.max(0, Math.floor(absMs / 1000));
-  const days = Math.floor(totalSec / 86400);
-  const hours = Math.floor((totalSec % 86400) / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  if (days > 0) return `${days}h ${hours}j ${mins}m`;
-  if (hours < 6) return `${hours}j ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}d`;
-  return `${hours}j ${mins}m`;
-}
-
 function formatSeqDateShort(ymd: string): string {
   if (!ymd) return '';
   const parts = ymd.split('-');
@@ -331,7 +292,7 @@ function formatSeqDateShort(ymd: string): string {
 
 function formatShortTimestamp(raw?: string): string {
   if (!raw) return '-';
-  const ms = parseDeadlineMs(raw);
+  const ms = parseOnlineDeadlineMs(raw);
   if (ms === null) return raw;
   return new Date(ms).toLocaleString('id-ID', {
     day: '2-digit',
@@ -410,57 +371,6 @@ function getOrderPickingBadge(
   };
 }
 
-function getDeadlineCountdown(
-  deadlineStr: string,
-  serviceTier: OnlineOrder['service_tier'],
-  nowMs: number
-): { label: string; cls: string; exactText: string } {
-  const ms = parseDeadlineMs(deadlineStr);
-  if (ms === null) {
-    return {
-      label: deadlineStr || '-',
-      cls: 'text-slate-500 dark:text-slate-400',
-      exactText: deadlineStr || '-',
-    };
-  }
-  const d = new Date(ms);
-  const exactText = d.toLocaleString('id-ID', {
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-  const diffMs = ms - nowMs;
-  const diffMin = Math.floor(diffMs / 60000);
-  if (diffMs <= 0) {
-    return {
-      label: `Lewat ${formatDurationRealtime(diffMs)}`,
-      cls: 'bg-rose-600 text-white border-rose-600',
-      exactText,
-    };
-  }
-  const urgentThreshold = serviceTier === 'instan' || serviceTier === 'sameday' ? 120 : 240;
-  if (diffMin <= urgentThreshold) {
-    return {
-      label: `Sisa ${formatDurationRealtime(diffMs)}`,
-      cls: 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
-      exactText,
-    };
-  }
-  if (diffMin <= 360) {
-    return {
-      label: `Sisa ${formatDurationRealtime(diffMs)}`,
-      cls: 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700',
-      exactText,
-    };
-  }
-  return {
-    label: `Sisa ${formatDurationRealtime(diffMs)}`,
-    cls: 'bg-slate-50 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
-    exactText,
-  };
-}
-
 export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   marketplace,
   session,
@@ -505,13 +415,14 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   const [showObstaclesModal, setShowObstaclesModal] = useState(false);
   const [storePullFilter, setStorePullFilter] = useState<StorePullFilterMode>('ALL');
   const [showStorePullModal, setShowStorePullModal] = useState(false);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [clockTickMs, setClockTickMs] = useState<number>(() => Date.now());
 
   const [viewMode, setViewMode] = useState<ViewMode>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'card' : 'table'
   );
   const [activeTab, setActiveTab] = useState<StatusTabKey>('siap_diproses');
   const [searchTerm, setSearchTerm] = useState('');
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const [courierGroupFilter, setCourierGroupFilter] = useState<'ALL' | CourierGroup>('ALL');
   const [resiFilter, setResiFilter] = useState<ResiFilter>('ALL');
   const [deadlineFilter, setDeadlineFilter] = useState<DeadlineFilter>('ALL');
@@ -612,7 +523,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     };
   }, []);
 
-  // Realtime countdown: update tiap 1 detik pada tab aktif agar batas kirim Instan/Same Day akurat real-time
+  // Coarse 60s clock hanya untuk jeda impor & filter batas kirim; countdown baris diisolasi di <OnlineDeadlineCountdown />
   const isArchiveTab =
     activeTab === 'selesai' || activeTab === 'batal' || activeTab === 'pengembalian';
   const isPostWarehouseTab =
@@ -622,13 +533,19 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     activeTab === 'pengembalian';
   const showDeadlineCol = !isPostWarehouseTab;
   const showLokasiCol = !isPostWarehouseTab;
+  const hasLastImportJob = importJobs.length > 0;
 
   useEffect(() => {
     if (!isTabActive || showObstaclesModal) return;
-    setNowMs(Date.now());
-    const id = setInterval(() => setNowMs(Date.now()), isArchiveTab ? 30000 : 1000);
+    if (deadlineFilter === 'ALL' && !hasLastImportJob) return;
+    const syncClock = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      setClockTickMs(Date.now());
+    };
+    syncClock();
+    const id = setInterval(syncClock, 60000);
     return () => clearInterval(id);
-  }, [isArchiveTab, isTabActive, showObstaclesModal]);
+  }, [isTabActive, showObstaclesModal, deadlineFilter, hasLastImportJob]);
 
   const normalizedShortPickAlertsForModal = useMemo(
     () =>
@@ -934,9 +851,9 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   const lastJob = importJobs[0] || null;
   const minutesSinceLastImport = useMemo(() => {
     if (!lastJob?.created_at) return null;
-    const ms = nowMs - new Date(lastJob.created_at).getTime();
+    const ms = clockTickMs - new Date(lastJob.created_at).getTime();
     return Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 60000)) : null;
-  }, [lastJob, nowMs]);
+  }, [lastJob, clockTickMs]);
 
   const tabCounts = useMemo(() => {
     const counts: Record<StatusTabKey, number> = {
@@ -1021,8 +938,10 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     return map;
   }, [canViewPickingObstacles, orders, stockMap, productCatalog, setup.storePriority]);
 
+  const deadlineFilterClockMs = showDeadlineCol && deadlineFilter !== 'ALL' ? clockTickMs : 0;
+
   const filteredOrdersBeforeStorePull = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
+    const q = deferredSearchTerm.trim().toLowerCase();
 
     const list = orders.filter((o) => {
       if (activeTab === 'siap_diproses' && o.wms_status !== 'new') return false;
@@ -1048,10 +967,11 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       if (resiFilter === 'WITH_RESI' && !o.tracking_no) return false;
       if (resiFilter === 'NO_RESI' && Boolean(o.tracking_no)) return false;
       if (showDeadlineCol && deadlineFilter !== 'ALL') {
-        const dlMs = parseDeadlineMs(o.ship_by_deadline);
+        const dlMs = parseOnlineDeadlineMs(o.ship_by_deadline);
         if (dlMs === null) return false;
-        const diffMs = dlMs - nowMs;
-        const nowD = new Date(nowMs);
+        const refNow = deadlineFilterClockMs || Date.now();
+        const diffMs = dlMs - refNow;
+        const nowD = new Date(refNow);
         const startToday = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate()).getTime();
         const startTomorrow = startToday + 86400 * 1000;
         const startDayAfter = startTomorrow + 86400 * 1000;
@@ -1075,7 +995,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         const hit =
           (!isNaN(seqNum) && seqNum > 0 && o.daily_seq_no === seqNum) ||
           partialSearchMatch(
-            searchTerm,
+            deferredSearchTerm,
             o.order_no,
             o.tracking_no,
             o.batch_id,
@@ -1113,9 +1033,10 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     seqDateFilter,
     batchFilter,
     onlyUnmappedSku,
-    searchTerm,
+    deferredSearchTerm,
     setup,
-    nowMs,
+    showDeadlineCol,
+    deadlineFilterClockMs,
   ]);
 
   const tabStorePullCounts = useMemo(() => {
@@ -1160,6 +1081,11 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     filteredOrdersBeforeStorePull,
     orderStorePullStatusMap,
   ]);
+
+  const adaptedOrdersForStorePull = useMemo(
+    () => (showStorePullModal ? adaptOnlineOrdersForStorePull(filteredOrders) : []),
+    [showStorePullModal, filteredOrders]
+  );
 
   const displayedOrders =
     isArchiveTab && storageMode === 'table'
@@ -3122,7 +3048,6 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                         order.daily_seq_no ||
                         (activeTab === 'siap_diproses' ? seqEstimateMap.map.get(order.id) : undefined);
                       const isEstimatedSeq = !order.daily_seq_no && Boolean(displaySeq);
-                      const countdown = getDeadlineCountdown(order.ship_by_deadline, order.service_tier, nowMs);
                       const pickSummaryBadge = getOrderPickingBadge(order, pickingProgress);
                       const resiChange = getLatestResiChange(order);
                       const isExpanded = expandedOrderIds.has(order.id);
@@ -3272,17 +3197,12 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                                     {showDeadlineCol && (
                                       <td rowSpan={rowSpanCount} className="py-2.5 px-2 align-top border-r border-slate-200 dark:border-slate-700/80">
                                         {order.ship_by_deadline ? (
-                                          <div className="space-y-1">
-                                            <div className="text-[10px] font-mono text-slate-700 dark:text-slate-200 font-semibold">
-                                              {countdown.exactText}
-                                            </div>
-                                            <span
-                                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-bold border tabular-nums ${countdown.cls}`}
-                                            >
-                                              <Clock className="w-2.5 h-2.5 shrink-0" />
-                                              {countdown.label}
-                                            </span>
-                                          </div>
+                                          <OnlineDeadlineCountdown
+                                            deadlineStr={order.ship_by_deadline}
+                                            serviceTier={order.service_tier}
+                                            variant="table"
+                                            isActive={isTabActive}
+                                          />
                                         ) : (
                                           <div className="space-y-0.5 text-[10px] font-mono text-slate-600 dark:text-slate-300">
                                             <div className="text-[9px] font-sans uppercase tracking-wide text-slate-400">
@@ -3599,7 +3519,6 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                 const displaySeq =
                   order.daily_seq_no ||
                   (activeTab === 'siap_diproses' ? seqEstimateMap.map.get(order.id) : undefined);
-                const countdown = getDeadlineCountdown(order.ship_by_deadline, order.service_tier, nowMs);
                 const pickSummaryBadge = getOrderPickingBadge(order, pickingProgress);
                 const resiChange = getLatestResiChange(order);
 
@@ -3643,9 +3562,12 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                         )}
                         <span className="font-mono text-slate-500">{order.order_no}</span>
                         {showDeadlineCol && order.ship_by_deadline && (
-                          <span className={`px-1.5 py-0.2 rounded font-mono font-bold border tabular-nums ${countdown.cls}`}>
-                            {countdown.label}
-                          </span>
+                          <OnlineDeadlineCountdown
+                            deadlineStr={order.ship_by_deadline}
+                            serviceTier={order.service_tier}
+                            variant="compact"
+                            isActive={isTabActive}
+                          />
                         )}
                         {resiChange && (
                           <span className="px-1.5 py-0.2 rounded font-mono text-[9.5px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800">
@@ -3690,7 +3612,6 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
               const displaySeq =
                 order.daily_seq_no ||
                 (activeTab === 'siap_diproses' ? seqEstimateMap.map.get(order.id) : undefined);
-              const countdown = getDeadlineCountdown(order.ship_by_deadline, order.service_tier, nowMs);
               const pickSummaryBadge = getOrderPickingBadge(order, pickingProgress);
 
               return (
@@ -3818,9 +3739,12 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                       {showDeadlineCol ? (
                         <>
                           <div className="text-[10px] text-slate-400">Batas Kirim</div>
-                          <div className={`inline-block mt-0.5 px-1.5 py-0.2 rounded font-mono text-[10px] font-bold border tabular-nums ${countdown.cls}`}>
-                            {countdown.label}
-                          </div>
+                          <OnlineDeadlineCountdown
+                            deadlineStr={order.ship_by_deadline}
+                            serviceTier={order.service_tier}
+                            variant="card"
+                            isActive={isTabActive}
+                          />
                         </>
                       ) : activeTab === 'menunggu_pickup' ? (
                         <>
@@ -3998,7 +3922,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
           isOpen={showStorePullModal}
           onClose={() => setShowStorePullModal(false)}
           channelLabel={meta.label}
-          orders={adaptOnlineOrdersForStorePull(filteredOrders)}
+          orders={adaptedOrdersForStorePull}
           selectedOrderIds={selectedIds}
           stockMap={stockMap}
           productCatalog={productCatalog}

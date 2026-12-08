@@ -1123,6 +1123,14 @@ export default function App() {
   const [currentInvoice, setCurrentInvoice] = useState<string>('');
   const [keterangan, setKeterangan] = useState<string>('');
   const [productDatabase, setProductDatabase] = useState<ProductItem[]>([]);
+  const allLiveChatSkus = useMemo(
+    () => productDatabase.map((p) => p.k).filter(Boolean),
+    [productDatabase]
+  );
+  const allFloatingLiveChatSkus = useMemo(
+    () => productDatabase.slice(0, 600).map((p) => p.k).filter(Boolean),
+    [productDatabase]
+  );
   const [hasScannedSku, setHasScannedSku] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [showQuickTags, setShowQuickTags] = useState<boolean>(true);
@@ -1880,6 +1888,28 @@ export default function App() {
       }
     },
     [showToast]
+  );
+
+  const handleRefreshCatalogForce = useCallback(() => loadProducts(true), [loadProducts]);
+
+  const handleDashboardNavigate = useCallback(
+    (page: string, subTab?: string) => {
+      if (page === 'agenda' && subTab) setAgendaInitialTab(subTab as any);
+      if (page === 'loading_dock' && subTab) {
+        setLoadingDockInitialTab(subTab as any);
+        window.dispatchEvent(new CustomEvent('wms_open_loading_dock_tab', { detail: { tab: subTab } }));
+      }
+      if (page === 'inventory' && subTab) {
+        setInventoryInitialTab(subTab as any);
+        window.dispatchEvent(new CustomEvent('wms_open_inventory_tab', { detail: { tab: subTab } }));
+      }
+      if ((page === 'cetak_label' || page === 'cetak_barcode') && subTab) {
+        setCetakLabelInitialTab(subTab as any);
+        window.dispatchEvent(new CustomEvent('wms_open_cetak_label_tab', { detail: { tab: subTab } }));
+      }
+      handleSelectPage(page as any, subTab);
+    },
+    [handleSelectPage]
   );
 
   // Listen for targeted SKU location patches & full location refreshes so `productDatabase` in memory stays 100% up-to-date
@@ -5072,22 +5102,7 @@ export default function App() {
                         {pageKey === 'dashboard' && (
                           <DashboardView
                             session={session}
-                            onNavigate={(page, subTab) => {
-                              if (page === 'agenda' && subTab) setAgendaInitialTab(subTab as any);
-                              if (page === 'loading_dock' && subTab) {
-                                setLoadingDockInitialTab(subTab as any);
-                                window.dispatchEvent(new CustomEvent('wms_open_loading_dock_tab', { detail: { tab: subTab } }));
-                              }
-                              if (page === 'inventory' && subTab) {
-                                setInventoryInitialTab(subTab as any);
-                                window.dispatchEvent(new CustomEvent('wms_open_inventory_tab', { detail: { tab: subTab } }));
-                              }
-                              if ((page === 'cetak_label' || page === 'cetak_barcode') && subTab) {
-                                setCetakLabelInitialTab(subTab as any);
-                                window.dispatchEvent(new CustomEvent('wms_open_cetak_label_tab', { detail: { tab: subTab } }));
-                              }
-                              handleSelectPage(page as any, subTab);
-                            }}
+                            onNavigate={handleDashboardNavigate}
                             productCatalog={productDatabase}
                             currentLocations={activeLocations}
                             onShowToast={showToast}
@@ -5317,7 +5332,9 @@ export default function App() {
                             session={session}
                             productCatalog={productDatabase}
                             onShowToast={showToast}
-                            onRefreshCatalog={() => loadProducts(true)}
+                            onRefreshCatalog={handleRefreshCatalogForce}
+                            isPageVisible={isVisible}
+                            isDesktopViewport={isDesktopViewport}
                           />
                         )}
                         {pageKey === 'pusat_resolusi' && (
@@ -5346,7 +5363,7 @@ export default function App() {
                             onNotify={showToast}
                             mode="full"
                             initialRoomId={liveChatManager.getSnapshot().activeRoomId}
-                            allSkus={productDatabase.map((p) => p.k).filter(Boolean)}
+                            allSkus={allLiveChatSkus}
                             onQuickSearchContext={(tagLabel) => {
                               showToast(`Tag Referensi: ${tagLabel}`, 'info');
                             }}
@@ -5426,22 +5443,7 @@ export default function App() {
                   {companionPage === 'dashboard' && (
                     <DashboardView
                       session={session}
-                      onNavigate={(page, subTab) => {
-                        if (page === 'agenda' && subTab) setAgendaInitialTab(subTab as any);
-                        if (page === 'loading_dock' && subTab) {
-                          setLoadingDockInitialTab(subTab as any);
-                          window.dispatchEvent(new CustomEvent('wms_open_loading_dock_tab', { detail: { tab: subTab } }));
-                        }
-                        if (page === 'inventory' && subTab) {
-                          setInventoryInitialTab(subTab as any);
-                          window.dispatchEvent(new CustomEvent('wms_open_inventory_tab', { detail: { tab: subTab } }));
-                        }
-                        if ((page === 'cetak_label' || page === 'cetak_barcode') && subTab) {
-                          setCetakLabelInitialTab(subTab as any);
-                          window.dispatchEvent(new CustomEvent('wms_open_cetak_label_tab', { detail: { tab: subTab } }));
-                        }
-                        handleSelectPage(page as any, subTab);
-                      }}
+                      onNavigate={handleDashboardNavigate}
                       productCatalog={productDatabase}
                       currentLocations={activeLocations}
                       onShowToast={showToast}
@@ -5533,7 +5535,9 @@ export default function App() {
                       session={session}
                       productCatalog={productDatabase}
                       onShowToast={showToast}
-                      onRefreshCatalog={() => loadProducts(true)}
+                      onRefreshCatalog={handleRefreshCatalogForce}
+                      isPageVisible={true}
+                      isDesktopViewport={isDesktopViewport}
                     />
                   )}
                   {companionPage === 'pusat_resolusi' && (
@@ -5550,7 +5554,7 @@ export default function App() {
                       onNotify={showToast}
                       mode="floating"
                       initialRoomId={liveChatManager.getSnapshot().activeRoomId}
-                      allSkus={productDatabase.map((p) => p.k).filter(Boolean)}
+                      allSkus={allLiveChatSkus}
                       onQuickSearchContext={(tagLabel) => {
                         showToast(`Tag Referensi: ${tagLabel}`, 'info');
                       }}
@@ -5654,7 +5658,7 @@ export default function App() {
           onSelectPage={handleSelectPage}
           productCatalog={productDatabase}
           onNotify={showToast}
-          allSkus={productDatabase.slice(0, 600).map(p => p.k).filter(Boolean)}
+          allSkus={allFloatingLiveChatSkus}
           onQuickSearchContext={(tagLabel) => {
             showToast(`Tag Referensi: ${tagLabel}`, 'info');
           }}

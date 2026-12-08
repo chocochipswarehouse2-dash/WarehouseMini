@@ -3,7 +3,7 @@ import { supabaseFetch, supabaseFetchAllPages, fetchSupabaseWatermark } from './
 import { fetchWithDeltaSync } from './gasSync';
 import { saveSJDraftsToDb, loadSJDraftsFromDb, deleteSJDraftFromDb, getLocalDbMeta, setLocalDbMeta } from './localDb';
 import { resolveProductName, resolveProductDisplaySize, extractSizeFromSku, isRealSize, isCorruptedColorCodeSize } from '../utils/sortUtils';
-import { lookupProductBySku } from '../utils/productLookup';
+import { buildProductLookupMap, lookupProductBySku } from '../utils/productLookup';
 
 const CACHE_KEY_RECORDS = 'wms_cached_pengecekan_sj_records';
 const CACHE_KEY_LEGACY = 'wms_cached_tarikan_md';
@@ -564,13 +564,11 @@ export function buildPengecekanRecordFromDraft(
   const targetStatus: 'pending' | 'selesai' = options?.status || 'pending';
   const productCatalog = options?.productCatalog;
 
+  const catalogMap = buildProductLookupMap(productCatalog);
+
   const regularRows: PengecekanSJItem[] = (draft.items || []).map((item) => {
     const cleanSku = (item.sku || '').trim().toUpperCase();
-    const prod = productCatalog?.find(
-      (p) =>
-        (p.k && p.k.trim().toUpperCase() === cleanSku) ||
-        ((p as any).sku && String((p as any).sku).trim().toUpperCase() === cleanSku)
-    );
+    const prod = catalogMap.get(cleanSku);
     const resolvedSize = resolveProductDisplaySize(
       cleanSku,
       item.size,

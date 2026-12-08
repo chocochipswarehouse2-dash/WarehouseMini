@@ -36,6 +36,7 @@ import {
 import { ImportSoCsvModal } from './ImportSoCsvModal';
 import { hasPermission, isSuperadmin } from '../services/permissions';
 import { partialSearchMatch, cleanProductName, resolveProductName, resolveProductDisplaySize } from '../utils/sortUtils';
+import { buildProductLookupMap } from '../utils/productLookup';
 import { showGlobalLoading, hideGlobalLoading } from '../utils/globalLoading';
 import { getUserPersonName, formatOperatorWithPersonName } from '../utils/userResolver';
 
@@ -659,13 +660,14 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = React.memo(({
       'Alasan',
     ];
 
+    const catalogMap = buildProductLookupMap(productCatalog);
     const rows = filteredQueue.map((it) => [
       it.id || '',
       it.tanggal || '',
       `"${(it.invoice || '').replace(/"/g, '""')}"`,
       `"${(it.sesi_id || '').replace(/"/g, '""')}"`,
       `"${(it.sku || '').replace(/"/g, '""')}"`,
-      `"${((productCatalog?.find(p => p.k.toUpperCase() === it.sku.toUpperCase())?.p || it.nama_produk) || '').replace(/"/g, '""')}"`,
+      `"${((catalogMap.get(String(it.sku || '').trim().toUpperCase())?.p || it.nama_produk) || '').replace(/"/g, '""')}"`,
       `"${(it.size || '').replace(/"/g, '""')}"`,
       `"${(it.lokasi || '').replace(/"/g, '""')}"`,
       `"${(it.area || '').replace(/"/g, '""')}"`,

@@ -248,9 +248,13 @@ export const NotificationHubModal: React.FC<NotificationHubModalProps> = ({
     return subscribeNotificationHub(sync);
   }, [isOpen, username]);
 
-  const unreadCount = useMemo(() => items.filter((i) => !i.read).length, [items]);
+  const unreadCount = useMemo(
+    () => (isOpen ? items.filter((i) => !i.read).length : 0),
+    [isOpen, items]
+  );
 
   const allowedCategoryPills = useMemo(() => {
+    if (!isOpen) return [{ id: 'all', label: 'Semua Kategori' }];
     const session = getActiveSessionFromStorage();
     const allPills = [
       { id: 'all', label: 'Semua Kategori' },
@@ -269,12 +273,13 @@ export const NotificationHubModal: React.FC<NotificationHubModalProps> = ({
   }, [isOpen, username]);
 
   const filteredItems = useMemo(() => {
+    if (!isOpen) return [];
     return items.filter((item) => {
       if (filterTab === 'unread' && item.read) return false;
       if (selectedCategory !== 'all' && item.category !== selectedCategory) return false;
       return true;
     });
-  }, [items, filterTab, selectedCategory]);
+  }, [isOpen, items, filterTab, selectedCategory]);
 
   if (!isOpen) return null;
 

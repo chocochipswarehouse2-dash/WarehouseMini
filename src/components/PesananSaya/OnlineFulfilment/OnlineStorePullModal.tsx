@@ -18,6 +18,7 @@ import {
   StorePullLine,
   StorePullOrderInput,
   StorePullStockLike,
+  StorePullSummary,
 } from '../../../utils/storePullRequestUtils';
 
 interface OnlineStorePullModalProps {
@@ -88,43 +89,56 @@ export const OnlineStorePullModal: React.FC<OnlineStorePullModalProps> = ({
   }, [isOpen, selectedOrderIds]);
 
   const scopedOrders = useMemo(() => {
+    if (!isOpen) return [];
     if (scopeMode === 'selected' && selectedOrderIds && selectedOrderIds.size > 0) {
       return orders.filter((o) => selectedOrderIds.has(o.id));
     }
     return orders;
-  }, [orders, scopeMode, selectedOrderIds]);
+  }, [isOpen, orders, scopeMode, selectedOrderIds]);
 
   const rawLines = useMemo(
-    () => extractStorePullLines(scopedOrders, stockMap, productCatalog, storePriority),
-    [scopedOrders, stockMap, productCatalog, storePriority]
+    () => (isOpen ? extractStorePullLines(scopedOrders, stockMap, productCatalog, storePriority) : []),
+    [isOpen, scopedOrders, stockMap, productCatalog, storePriority]
   );
 
   const includedLines = useMemo(
-    () => rawLines.filter((l) => !excludedLineKeys.has(l.key)),
-    [rawLines, excludedLineKeys]
+    () => (isOpen ? rawLines.filter((l) => !excludedLineKeys.has(l.key)) : []),
+    [isOpen, rawLines, excludedLineKeys]
   );
 
-  const summary = useMemo(
-    () => autoAssignOptimalStores(includedLines, storePriority, manualOverrides),
-    [includedLines, storePriority, manualOverrides]
+  const summary = useMemo<StorePullSummary>(
+    () =>
+      isOpen
+        ? autoAssignOptimalStores(includedLines, storePriority, manualOverrides)
+        : {
+            totalAffectedOrders: 0,
+            needsStorePullOrderCount: 0,
+            outOfStockOrderCount: 0,
+            groups: [],
+            outOfStockLines: [],
+            unallocatedLines: [],
+          },
+    [isOpen, includedLines, storePriority, manualOverrides]
   );
 
   const assignedByKey = useMemo(() => {
     const map = new Map<string, StorePullLine>();
+    if (!isOpen) return map;
     for (const g of summary.groups) {
       for (const item of g.items) map.set(item.key, item);
     }
     return map;
-  }, [summary.groups]);
+  }, [isOpen, summary.groups]);
 
   const visibleGroups = useMemo(() => {
+    if (!isOpen) return [];
     if (activeStoreFilter === 'ALL') return summary.groups;
     return summary.groups.filter((g) => g.store === activeStoreFilter);
-  }, [summary.groups, activeStoreFilter]);
+  }, [isOpen, summary.groups, activeStoreFilter]);
 
   const excludedPullableLines = useMemo(
-    () => rawLines.filter((l) => excludedLineKeys.has(l.key) && !l.isOutOfStockAll),
-    [rawLines, excludedLineKeys]
+    () => (isOpen ? rawLines.filter((l) => excludedLineKeys.has(l.key) && !l.isOutOfStockAll) : []),
+    [isOpen, rawLines, excludedLineKeys]
   );
 
   if (!isOpen) return null;

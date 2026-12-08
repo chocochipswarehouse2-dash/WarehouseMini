@@ -46,7 +46,7 @@ import { fetchWithDeltaSync, clearDeltaSyncCache } from '../../services/gasSync'
 import { playSuccessBeep, playErrorBeep } from '../../services/audio';
 import { SuratJalanSelisihMessageParams, generateSuratJalanSelisihMessage, getWhatsAppWebUrl } from '../../services/whatsapp';
 import { formatProductNameWithSize, resolveProductName, resolveProductDisplaySize, cleanProductName, extractCleanSizeToken, isRealSize, isCorruptedColorCodeSize, partialSearchMatch } from '../../utils/sortUtils';
-import { lookupProductBySku } from '../../utils/productLookup';
+import { buildProductLookupMap, lookupProductBySku } from '../../utils/productLookup';
 import { isWarehouseLocation, shareShortageToPickingAppSupabase } from '../../services/supabase';
 import { DistribusiPickingModal } from './DistribusiPickingModal';
 import { MultiSelectDropsearch } from '../common/MultiSelectDropsearch';
@@ -621,12 +621,10 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
   // ---- COMPUTED STATS ACTIVE DRAFT ----
   const comparisonData = useMemo<TarikanMDScanResult[]>(() => {
     if (!activeDraft) return [];
+    const catalogMap = buildProductLookupMap(productCatalog);
     return activeDraft.items.map(item => {
       const cleanSku = (item.sku || '').trim().toUpperCase();
-      const prod = productCatalog?.find(
-        p => (p.k && p.k.trim().toUpperCase() === cleanSku) ||
-          (p.sku && String(p.sku).trim().toUpperCase() === cleanSku)
-      );
+      const prod = catalogMap.get(cleanSku);
 
       const resolvedSize = resolveProductDisplaySize(
         cleanSku,
@@ -971,10 +969,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
       }));
 
       if (nextQty > foundInSj.qty_sj) {
-        const masterProduct = productCatalog.find(
-          p => (p.k && p.k.toUpperCase() === cleanSku) ||
-            (p.sku && String(p.sku).toUpperCase() === cleanSku)
-        );
+        const masterProduct = buildProductLookupMap(productCatalog).get(cleanSku);
         const displayName = resolveProductName(cleanSku, foundInSj.nama_produk, masterProduct);
         playErrorBeep();
         onShowToast(
@@ -986,10 +981,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
       }
     } else {
       // TIDAK ADA DI SURAT JALAN -> Cari nama produk di master catalog
-      const masterProduct = productCatalog.find(
-        p => (p.k && p.k.toUpperCase() === cleanSku) ||
-          (p.sku && String(p.sku).toUpperCase() === cleanSku)
-      );
+      const masterProduct = buildProductLookupMap(productCatalog).get(cleanSku);
 
       const baseName = resolveProductName(cleanSku, undefined, masterProduct);
 

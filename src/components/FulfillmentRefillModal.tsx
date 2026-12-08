@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { ProductItem, PickingListItem, StockRealtimeItem } from '../types';
+import { buildProductLookupMap } from '../utils/productLookup';
 import { createPickingSuratJalanSupabase, ensurePickingInvoiceForSjSupabase, isWarehouseLocation, getPickingPriority, fetchStockForSkus } from '../services/supabase';
 import { generateRefillPickingGroupMessage, sendFonnteMessage, getFonnteConfig, getWhatsAppWebUrl } from '../services/whatsapp';
 
@@ -141,7 +142,7 @@ export const FulfillmentRefillModal: React.FC<FulfillmentRefillModalProps> = ({
       });
     }
 
-    const catMatch = productCatalog.find((p) => (p.k || '').trim().toUpperCase() === cleanSku);
+    const catMatch = buildProductLookupMap(productCatalog).get(cleanSku);
     if (catMatch && Array.isArray(catMatch.locList)) {
       catMatch.locList.forEach((itemLoc) => {
         if (typeof itemLoc === 'object' && itemLoc && itemLoc.lokasi) {
@@ -406,7 +407,7 @@ export const FulfillmentRefillModal: React.FC<FulfillmentRefillModalProps> = ({
           let lokasi = explicitLokasi || '-';
           if (lokasi === '-' && productCatalog && productCatalog.length > 0) {
             const cleanSku = sku.toUpperCase();
-            const matchedProduct = productCatalog.find((p) => (p.k || '').trim().toUpperCase() === cleanSku);
+            const matchedProduct = buildProductLookupMap(productCatalog).get(cleanSku);
             if (matchedProduct && matchedProduct.lokasi) {
               const parts = matchedProduct.lokasi
                 .split(/[,/;\n|]+/)
@@ -897,7 +898,7 @@ export const FulfillmentRefillModal: React.FC<FulfillmentRefillModalProps> = ({
       }
 
       if (productCatalog.length > 0) {
-        const found = productCatalog.find((p) => (p.k || '').trim().toUpperCase() === cleanSku);
+        const found = buildProductLookupMap(productCatalog).get(cleanSku);
         if (found) {
           next[index].nama_produk = found.p || found.n || '';
           next[index].size = found.s || '-';

@@ -24,6 +24,7 @@ import {
   createPutawayTask,
   broadcastPutawayRealtime,
   type LivePutawaySourceItem,
+  type GenerateLivePutawayRouteResult,
 } from '../../services/putawayService';
 import { saveActivePutawaySession } from '../../services/scannerOutboxService';
 import type { PutawayTask } from '../../types';
@@ -88,23 +89,32 @@ export const PutawayPreviewModal: React.FC<PutawayPreviewModalProps> = ({
   }, [isOpen, sourcesKey]);
 
   const hasTransitSource = useMemo(
-    () => sourceItems.some((it) => it.source_area.toUpperCase() === 'TRANSIT'),
-    [sourceItems]
+    () => (isOpen ? sourceItems.some((it) => it.source_area.toUpperCase() === 'TRANSIT') : false),
+    [isOpen, sourceItems]
   );
 
-  const routePreview = useMemo(
+  const routePreview = useMemo<GenerateLivePutawayRouteResult>(
     () =>
-      generateLivePutawayRoute({
-        sourceItems,
-        allSlots,
-        config,
-        activeTasks,
-        catalogMap,
-        enableKoliSplitForTransit: enableKoliSplit,
-        selectedKeys,
-        customQtyByKey,
-      }),
+      isOpen
+        ? generateLivePutawayRoute({
+            sourceItems,
+            allSlots,
+            config,
+            activeTasks,
+            catalogMap,
+            enableKoliSplitForTransit: enableKoliSplit,
+            selectedKeys,
+            customQtyByKey,
+          })
+        : {
+            items: [],
+            safeCapPercent: 90,
+            reservedRacksCount: 0,
+            splitToKoliPcs: 0,
+            unfittedAbcdPcs: 0,
+          },
     [
+      isOpen,
       sourceItems,
       allSlots,
       config,
@@ -117,6 +127,7 @@ export const PutawayPreviewModal: React.FC<PutawayPreviewModalProps> = ({
   );
 
   const groupedPreview = useMemo(() => {
+    if (!isOpen) return [];
     const groups = new Map<
       string,
       { destLoc: string; totalPcs: number; items: typeof routePreview.items }
@@ -132,11 +143,11 @@ export const PutawayPreviewModal: React.FC<PutawayPreviewModalProps> = ({
       g.totalPcs += item.qty_target;
     }
     return Array.from(groups.values());
-  }, [routePreview.items]);
+  }, [isOpen, routePreview.items]);
 
   const totalTargetPcs = useMemo(
-    () => routePreview.items.reduce((s, it) => s + (Number(it.qty_target) || 0), 0),
-    [routePreview.items]
+    () => (isOpen ? routePreview.items.reduce((s, it) => s + (Number(it.qty_target) || 0), 0) : 0),
+    [isOpen, routePreview.items]
   );
 
   if (!isOpen) return null;

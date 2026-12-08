@@ -123,20 +123,27 @@ export const OfflineProtectionBar: React.FC<OfflineProtectionBarProps> = ({ onNo
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     window.addEventListener('wms_scanner_outbox_updated', handleOutboxUpdated);
+    window.addEventListener('wms_recount_outbox_updated', handleOutboxUpdated);
     window.addEventListener('wms_picking_outbox_updated', handleOutboxUpdated);
+    window.addEventListener('wms_putaway_outbox_updated', handleOutboxUpdated);
     window.addEventListener('wms_penerimaan_produksi_updated', handleOutboxUpdated);
+    window.addEventListener('storage', handleOutboxUpdated);
 
-    // Periodically poll for pending offline items (e.g. every 5 seconds)
+    // Fallback polling 20 detik saat tab terlihat (seluruh perubahan lokal sudah dipicu via event instan)
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       checkPendingCounts();
-    }, 5000);
+    }, 20000);
 
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('wms_scanner_outbox_updated', handleOutboxUpdated);
+      window.removeEventListener('wms_recount_outbox_updated', handleOutboxUpdated);
       window.removeEventListener('wms_picking_outbox_updated', handleOutboxUpdated);
+      window.removeEventListener('wms_putaway_outbox_updated', handleOutboxUpdated);
       window.removeEventListener('wms_penerimaan_produksi_updated', handleOutboxUpdated);
+      window.removeEventListener('storage', handleOutboxUpdated);
       clearInterval(interval);
     };
   }, []);

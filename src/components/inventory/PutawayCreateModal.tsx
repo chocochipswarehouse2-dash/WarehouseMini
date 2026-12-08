@@ -41,6 +41,7 @@ export const PutawayCreateModal: React.FC<PutawayCreateModalProps> = ({
   // Map active putaway tasks per source location for status badges
   const activeTaskBySourceLoc = useMemo(() => {
     const map = new Map<string, { invoices: string[]; claimedQty: number }>();
+    if (!isOpen) return map;
     for (const task of activeTasks) {
       if (task.status !== 'AKTIF') continue;
       for (const item of task.items || []) {
@@ -67,9 +68,10 @@ export const PutawayCreateModal: React.FC<PutawayCreateModalProps> = ({
       }
     }
     return map;
-  }, [activeTasks]);
+  }, [isOpen, activeTasks]);
 
   const eligibleSlots = useMemo(() => {
+    if (!isOpen) return [];
     return allSlots
       .filter((slot) => isPutawayEligibleSource(slot.area, slot.lokasi) && slot.currentQty > 0)
       .sort((a, b) => {
@@ -78,11 +80,12 @@ export const PutawayCreateModal: React.FC<PutawayCreateModalProps> = ({
         if (aIsTransit !== bIsTransit) return aIsTransit ? -1 : 1;
         return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true, sensitivity: 'base' });
       });
-  }, [allSlots]);
+  }, [isOpen, allSlots]);
 
   const areaCounts = useMemo(() => {
     let transit = 0;
     let kolian = 0;
+    if (!isOpen) return { all: 0, transit, kolian };
     for (const slot of eligibleSlots) {
       const isTransit =
         slot.area.toUpperCase() === 'TRANSIT' || slot.lokasi.toUpperCase().startsWith('X');
@@ -90,9 +93,10 @@ export const PutawayCreateModal: React.FC<PutawayCreateModalProps> = ({
       else kolian += 1;
     }
     return { all: eligibleSlots.length, transit, kolian };
-  }, [eligibleSlots]);
+  }, [isOpen, eligibleSlots]);
 
   const filteredSlots = useMemo(() => {
+    if (!isOpen) return [];
     const q = searchQuery.trim();
     return eligibleSlots.filter((slot) => {
       const isTransit =
@@ -106,11 +110,12 @@ export const PutawayCreateModal: React.FC<PutawayCreateModalProps> = ({
         partialSearchMatch(q, slot.lokasi, slot.area, it.sku, it.nama_produk, it.size)
       );
     });
-  }, [eligibleSlots, areaFilter, searchQuery]);
+  }, [isOpen, eligibleSlots, areaFilter, searchQuery]);
 
   const selectedSummary = useMemo(() => {
     let totalPcs = 0;
     const locations: string[] = [];
+    if (!isOpen) return { locations, totalPcs };
     for (const slot of eligibleSlots) {
       if (selectedLocs.has(slot.lokasi)) {
         locations.push(slot.lokasi);
@@ -118,7 +123,7 @@ export const PutawayCreateModal: React.FC<PutawayCreateModalProps> = ({
       }
     }
     return { locations, totalPcs };
-  }, [eligibleSlots, selectedLocs]);
+  }, [isOpen, eligibleSlots, selectedLocs]);
 
   const allFilteredSelected =
     filteredSlots.length > 0 && filteredSlots.every((s) => selectedLocs.has(s.lokasi));

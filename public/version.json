@@ -1,9 +1,9 @@
 {
-  "version": "v2.69.2",
-  "versionCode": 892,
-  "buildDate": "7 Desember 2026",
-  "buildHash": "wms-261207-v892-2041",
-  "releaseTitle": "WMS v2.69.2 — Pembaruan Layout Cetak Lembar Ceklis A4 (Kolom Ekspedisi Berwarna, Jeda Pesanan & Header Berulang)",
+  "version": "v2.69.3",
+  "versionCode": 893,
+  "buildDate": "8 Desember 2026",
+  "buildHash": "wms-261208-v893-0925",
+  "releaseTitle": "WMS v2.69.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Memisahkan kolom Ekspedisi dari No. Pesanan & Resi pada Lembar Ceklis Admin A4 (Shopee, TikTok, Website, WooCommerce, IG Live)",
     "Menambahkan warna font berbeda untuk setiap ekspedisi (Instan, Same Day, JNE, SPX, J&T, SiCepat, AnterAja, dan ekspedisi lainnya)",

@@ -1,6 +1,6 @@
 import { PeminjamanRecord, ProductItem } from '../types';
 import { extractSizeFromSku, formatProductNameWithSize, resolveProductName, resolveProductDisplaySize, cleanProductName } from '../utils/sortUtils';
-import { lookupProductBySku } from '../utils/productLookup';
+import { buildProductLookupMap, lookupProductBySku } from '../utils/productLookup';
 import { getSettings, fetchWmsSettings } from './settings';
 
 export const DEFAULT_ONLINE_PICKING_WA_GROUP = '120363430508883535@g.us';
@@ -511,12 +511,11 @@ export function generateSuratJalanSelisihMessage(params: SuratJalanSelisihMessag
     return selisih > 0 || it.qty_scan > it.qty_sj || Boolean(it.is_unexpected);
   });
 
+  const catalogMap = buildProductLookupMap(productCatalog);
+
   const formatItemRow = (it: SuratJalanSelisihItemParam, idx: number, mode: 'kurang' | 'lebih') => {
     const cleanSku = (it.sku || '').trim().toUpperCase();
-    const prod = productCatalog.find(
-      p => (p.k && p.k.trim().toUpperCase() === cleanSku) ||
-           (p.sku && String(p.sku).trim().toUpperCase() === cleanSku)
-    );
+    const prod = catalogMap.get(cleanSku);
 
     const lokasi = it.lokasi || prod?.lokasi || (prod as any)?.location || 'Tidak diketahui';
     

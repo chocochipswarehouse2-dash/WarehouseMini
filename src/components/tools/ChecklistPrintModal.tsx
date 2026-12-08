@@ -28,6 +28,7 @@ export const ChecklistPrintModal: React.FC<ChecklistPrintModalProps> = ({
   selectedOutlets,
 }) => {
   const sections = useMemo(() => {
+    if (!isOpen) return [];
     return selectedOutlets
       .map((outlet) => {
         const items = (itemsByOutlet.get(outlet) || []).filter((it) => it.qty > 0);
@@ -35,7 +36,7 @@ export const ChecklistPrintModal: React.FC<ChecklistPrintModalProps> = ({
         return { outlet, items, totalPcs };
       })
       .filter((sec) => sec.items.length > 0);
-  }, [itemsByOutlet, selectedOutlets]);
+  }, [isOpen, itemsByOutlet, selectedOutlets]);
 
   if (!isOpen) return null;
 
