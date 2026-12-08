@@ -1,13 +1,13 @@
 {
-  "version": "v2.70.0",
-  "versionCode": 900,
+  "version": "v2.70.1",
+  "versionCode": 901,
   "buildDate": "8 Desember 2026",
-  "buildHash": "wms-261208-v900-1152",
-  "releaseTitle": "WMS v2.70.0 — Auto-Sync Delta Stok & Update Database Hemat Egress",
+  "buildHash": "wms-261208-v901-1819",
+  "releaseTitle": "WMS v2.70.1 — Perbaikan Scan Packing Resi Kosong & Guard Scan Manual",
   "releaseNotes": [
-    "Perbaikan rak kosong basi di Kapasitas & Denah 3D via Unified Delta Store",
-    "Update Database Master kini memakai Delta Diff Upsert (hemat hingga 95% egress)",
-    "Catch-up otomatis saat reconnect, pindah tab, & indikator auto-sync"
+    "Tautkan resi otomatis 1-langkah via scan No. Pesanan di layar Packing",
+    "Otomatis alihkan ke Scan Pesanan jika resi di Scan Manual sudah terdaftar",
+    "Auto-kembali ke Scan Pesanan seusai simpan Scan Manual + dukungan kanal Lazada"
   ],
   "minSupportedVersion": "v2.0.0"
 }

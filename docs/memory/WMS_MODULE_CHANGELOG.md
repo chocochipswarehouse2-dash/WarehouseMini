@@ -4,6 +4,20 @@
 
 ---
 
+## v2.70.1 — 8 Desember 2026
+**Modul**: Perbaikan Scan Packing Resi Kosong, Guard Anti-Salah-Masuk `Scan Manual`, & Dukungan Lazada (`UniversalPackingWorkspace.tsx`, `universalFulfilmentScanService.ts`, `onlineFulfilmentService.ts`)
+- **Tautkan Resi 1-Langkah via Scan No. Pesanan (`UniversalPackingWorkspace.tsx`, `universalFulfilmentScanService.ts`, `onlineFulfilmentService.ts`)**:
+  - Menangani kasus pesanan yang sudah masuk di Data Pesanan tetapi `tracking_no` masih kosong (akibat impor sebelum Atur Pengiriman di marketplace): saat scan resi tidak ditemukan dalam kondisi online, layar Packing langsung menampilkan input inline **"Tautkan resi ... ke No. Pesanan"** (`handleLinkMissingResiByOrderNo`).
+  - Menambahkan `attachTrackingNoToUniversalOrder` + surgical single-row `patchOnlineOrderTrackingNoDirect` (~200B, tanpa menimpa resi yang sudah ada) agar begitu No. Pesanan ditemukan, resi otomatis disimpan ke database dan sesi `Scan Pesanan` langsung terbuka.
+- **Guard Anti-Salah-Masuk `Scan Manual` & Auto-Kembali ke `Scan Pesanan`**:
+  - Saat operator memulai sesi di mode `Scan Manual` dengan resi/referensi, sistem memeriksa cepat apakah kode tersebut sudah terdaftar di data pesanan WMS; jika terdaftar, otomatis dialihkan ke mode `Scan Pesanan` agar status pesanan dan validasi SKU tetap berjalan normal.
+  - Seusai menyimpan transaksi `Scan Manual`, mode stasiun otomatis kembali ke `Scan Pesanan` sehingga paket berikutnya tidak tertahan di `Scan Manual`.
+- **Dukungan Kanal Lazada & Deteksi Resi `SPXID...C` (`universalFulfilmentScanService.ts`)**:
+  - Menambahkan `lazada` ke `UniversalOrderSource`, `UNIVERSAL_SOURCE_LABELS`, `isOnlineMarketplaceSource`, `searchOfflineCachedOrdersByCode`, dan `warmUniversalOfflineOrdersCache`.
+  - Memperbarui pola `looksLikeWaybill` pada `diagnoseWrongPackingScan` agar format resi alfanumerik (`SPXID...C`, `IN-2-...`, dll.) yang terscan di kolom SKU terdeteksi jelas sebagai barcode resi, bukan "SKU tidak terdaftar".
+
+---
+
 ## v2.70.0 — 8 Desember 2026
 **Modul**: Auto-Sync Delta Stok Fisik & Update Database Master Hemat Egress (`supabase.ts`, `localDb.ts`, `useInventoryStock.ts`, `App.tsx`, `UpdateDatabaseModal.tsx`, `InventoryView.tsx`, `RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`)
 - **Perbaikan Sinkronisasi Halaman Kapasitas, Denah 2D/3D, & Inventory (`useInventoryStock.ts`, `supabase.ts`)**:

@@ -50,6 +50,7 @@ import {
   createManualPackingSessionOrder,
   warmUniversalOfflineOrdersCache,
   lookupUniversalOrderByCode,
+  attachTrackingNoToUniversalOrder,
   validateOrderForPacking,
   findExistingPackingByCode,
   createInitialPackingItems,
@@ -144,6 +145,8 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
   const [manualChannelLabel, setManualChannelLabel] = useState('Umum');
   const [manualRecipient, setManualRecipient] = useState('');
   const [orderInput, setOrderInput] = useState('');
+  const [linkOrderInput, setLinkOrderInput] = useState('');
+  const [isLinkingOrder, setIsLinkingOrder] = useState(false);
   const [skuInput, setSkuInput] = useState('');
   const [isLookingUpOrder, setIsLookingUpOrder] = useState(false);
   const [isSavingPacking, setIsSavingPacking] = useState(false);
@@ -193,6 +196,7 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
   const [selectedDetail, setSelectedDetail] = useState<UniversalPackingRecord | null>(null);
 
   const orderInputRef = useRef<HTMLInputElement>(null);
+  const linkOrderInputRef = useRef<HTMLInputElement>(null);
   const skuInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraPhotoInputRef = useRef<HTMLInputElement>(null);
@@ -373,6 +377,7 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
     setDuplicateAlert(null);
     setAmbiguousOrders(null);
     setOfflineMissCode(null);
+    setLinkOrderInput('');
     setLastSavedRecord(null);
     const isManual = Boolean(order.manual_packing);
     setStationMode(isManual ? 'manual' : 'order');
@@ -405,12 +410,19 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
           playErrorBeep();
           const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
           setOfflineMissCode(clean);
+          setLinkOrderInput('');
           setFeedback({
             type: offlineNow ? 'warn' : 'err',
             msg: offlineNow
               ? `Mode Offline: "${clean}" belum ada di cache lokal. Anda dapat membuka Mode Scan Offline untuk merekam isi paket.`
-              : `Resi / No. Pesanan "${clean}" tidak ditemukan di semua data pesanan WMS.`,
+              : `Resi / No. Pesanan "${clean}" belum ditemukan di data pesanan WMS.`,
+            detail: offlineNow
+              ? undefined
+              : 'Jika pesanan ada di Data Pesanan tetapi No. Resinya masih kosong, scan/ketik No. Pesanan pada label di bawah untuk langsung membuka pesanan & menyimpan resi ini.',
           });
+          if (!offlineNow) {
+            setTimeout(() => linkOrderInputRef.current?.focus(), 80);
+          }
           return;
         }
 
@@ -479,10 +491,60 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
   );
 
   const handleStartManualSession = useCallback(
-    (overrideRef?: string) => {
+    async (overrideRef?: string, forceManual = false) => {
+      const rawRef = String(overrideRef !== undefined ? overrideRef : manualRefCode).trim();
+
+      // Guard Anti-Salah-Masuk Scan Manual: bila kode resi/order sudah terdaftar di WMS, otomatis buka di Scan Pesanan
+      if (!forceManual && rawRef.length >= 6 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        setIsLookingUpOrder(true);
+        try {
+          const { bestMatch, fromOfflineCache } = await lookupUniversalOrderByCode(rawRef, {
+            productCatalog,
+          });
+          if (bestMatch) {
+            setStationMode('order');
+            setManualRefCode('');
+            setManualRecipient('');
+
+            const check = validateOrderForPacking(bestMatch);
+            if (!check.allowed) {
+              playErrorBeep();
+              setFeedback({
+                type: 'err',
+                msg: check.reason || `Pesanan ${bestMatch.order_no} dibatalkan / On Hold.`,
+              });
+              return;
+            }
+
+            const existing = await findExistingPackingByCode(bestMatch.order_no, bestMatch.tracking_no);
+            if (existing) {
+              playErrorBeep();
+              setDuplicateAlert({ order: bestMatch, previous: existing });
+              setFeedback({
+                type: 'warn',
+                msg: `Perhatian: Pesanan ${bestMatch.order_no} sudah pernah di-packing pada ${formatDateTimeId(
+                  existing.completed_at
+                )} oleh ${existing.operator_name}.`,
+              });
+              return;
+            }
+
+            const warnText = `Kode "${rawRef}" sudah terdaftar di ${bestMatch.source_label} (${bestMatch.order_no}). Otomatis dibuka di mode Scan Pesanan.${
+              fromOfflineCache ? ' · Dimuat dari cache offline.' : check.warning ? ` · ${check.warning}` : ''
+            }`;
+            activateOrderForPacking(bestMatch, warnText);
+            return;
+          }
+        } catch {
+          // Lanjutkan ke sesi Scan Manual jika pengecekan gagal
+        } finally {
+          setIsLookingUpOrder(false);
+        }
+      }
+
       const ord = createManualPackingSessionOrder({
-        refCode: overrideRef !== undefined ? overrideRef : manualRefCode,
-        trackingNo: overrideRef !== undefined ? overrideRef : manualRefCode,
+        refCode: rawRef,
+        trackingNo: rawRef,
         channelLabel: manualChannelLabel,
         recipientName: manualRecipient,
       });
@@ -490,7 +552,83 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
       setManualRecipient('');
       activateOrderForPacking(ord);
     },
-    [manualRefCode, manualChannelLabel, manualRecipient, activateOrderForPacking]
+    [manualRefCode, manualChannelLabel, manualRecipient, productCatalog, activateOrderForPacking]
+  );
+
+  const handleLinkMissingResiByOrderNo = useCallback(
+    async (rawOrderNo: string) => {
+      const cleanOrderNo = String(rawOrderNo || '').trim();
+      const missingResi = String(offlineMissCode || '').trim();
+      if (!cleanOrderNo || !missingResi || isLinkingOrder) return;
+
+      setIsLinkingOrder(true);
+      setDuplicateAlert(null);
+      setAmbiguousOrders(null);
+      try {
+        const { bestMatch } = await lookupUniversalOrderByCode(cleanOrderNo, {
+          productCatalog,
+        });
+        if (!bestMatch) {
+          playErrorBeep();
+          setFeedback({
+            type: 'err',
+            msg: `No. Pesanan "${cleanOrderNo}" juga belum ditemukan di data pesanan WMS.`,
+            detail: `Pastikan file pesanan sudah diimpor atau gunakan tombol Lanjut Scan Manual untuk resi ${missingResi}.`,
+          });
+          return;
+        }
+
+        const check = validateOrderForPacking(bestMatch);
+        if (!check.allowed) {
+          playErrorBeep();
+          setFeedback({ type: 'err', msg: check.reason || `Pesanan ${bestMatch.order_no} dibatalkan / On Hold.` });
+          return;
+        }
+
+        const existing = await findExistingPackingByCode(
+          bestMatch.order_no,
+          bestMatch.tracking_no || missingResi
+        );
+        if (existing) {
+          playErrorBeep();
+          setDuplicateAlert({ order: bestMatch, previous: existing });
+          setFeedback({
+            type: 'warn',
+            msg: `Perhatian: Pesanan ${bestMatch.order_no} sudah pernah di-packing pada ${formatDateTimeId(
+              existing.completed_at
+            )} oleh ${existing.operator_name}.`,
+          });
+          return;
+        }
+
+        let targetOrder = bestMatch;
+        let linkMsg = '';
+        try {
+          const linkRes = await attachTrackingNoToUniversalOrder(bestMatch, missingResi, actorName);
+          targetOrder = linkRes.updatedOrder;
+          if (linkRes.saved) {
+            onShowToast(`Resi ${missingResi} berhasil ditautkan ke ${targetOrder.order_no}`, 'success');
+            linkMsg = `Resi ${missingResi} otomatis ditautkan ke pesanan ${targetOrder.order_no} (${targetOrder.source_label}). Lanjutkan scan barcode SKU produk.${
+              check.warning ? ` · ${check.warning}` : ''
+            }`;
+          } else if (linkRes.skippedReason === 'already_has_tracking') {
+            linkMsg = `Pesanan ${bestMatch.order_no} sudah memiliki resi ${bestMatch.tracking_no} (tidak ditimpa). Lanjutkan scan barcode SKU produk.`;
+          }
+        } catch (patchErr: any) {
+          linkMsg = `Pesanan ${bestMatch.order_no} ditemukan, namun resi gagal disimpan otomatis (${
+            patchErr?.message || 'gangguan jaringan'
+          }). Lanjutkan scan SKU.`;
+        }
+
+        activateOrderForPacking(targetOrder, linkMsg || check.warning);
+      } catch (err: any) {
+        playErrorBeep();
+        setFeedback({ type: 'err', msg: err?.message || 'Gagal menautkan resi ke nomor pesanan.' });
+      } finally {
+        setIsLinkingOrder(false);
+      }
+    },
+    [offlineMissCode, isLinkingOrder, productCatalog, actorName, onShowToast, activateOrderForPacking]
   );
 
   const handleScanSku = useCallback(
@@ -870,9 +1008,13 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
         overrideStatus,
       });
 
+      const wasManualSession = Boolean(activeOrder.manual_packing);
       playSuccessBeep();
       setLastSavedRecord(saved);
       setActiveOrder(null);
+      if (wasManualSession) {
+        setStationMode('order');
+      }
       setExpectedItems([]);
       setScannedLogs([]);
       setWrongScanCount(0);
@@ -1100,19 +1242,63 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                 </div>
               </div>
               {offlineMissCode && !activeOrder && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const ord = createOfflineEmergencyOrder(offlineMissCode);
-                    activateOrderForPacking(
-                      ord,
-                      `Mode Scan Offline aktif untuk "${ord.order_no}". Scan semua SKU fisik di paket; sistem akan mencocokkan ke pesanan asli saat kembali online.`
-                    );
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shrink-0 cursor-pointer"
-                >
-                  Buka Mode Scan Offline
-                </button>
+                typeof navigator !== 'undefined' && navigator.onLine === false ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ord = createOfflineEmergencyOrder(offlineMissCode);
+                      activateOrderForPacking(
+                        ord,
+                        `Mode Scan Offline aktif untuk "${ord.order_no}". Scan semua SKU fisik di paket; sistem akan mencocokkan ke pesanan asli saat kembali online.`
+                      );
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                  >
+                    Buka Mode Scan Offline
+                  </button>
+                ) : (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const v = linkOrderInput.trim();
+                      if (v) handleLinkMissingResiByOrderNo(v);
+                    }}
+                    className="w-full pt-2 mt-1 border-t border-rose-200/70 dark:border-rose-800/50 flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+                  >
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[11px] font-bold mb-1">
+                        Tautkan resi <span className="font-mono">{offlineMissCode}</span> ke No. Pesanan:
+                      </div>
+                      <input
+                        ref={linkOrderInputRef}
+                        type="text"
+                        value={linkOrderInput}
+                        onChange={(e) => setLinkOrderInput(e.target.value)}
+                        disabled={isLinkingOrder}
+                        placeholder="Scan / ketik No. Pesanan pada label..."
+                        className="w-full px-3 py-1.5 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 font-mono text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5 sm:self-end shrink-0">
+                      <button
+                        type="submit"
+                        disabled={isLinkingOrder || !linkOrderInput.trim()}
+                        className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                      >
+                        {isLinkingOrder ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                        <span>Cari &amp; Tautkan Resi</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleStartManualSession(offlineMissCode, true)}
+                        disabled={isLinkingOrder}
+                        className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold cursor-pointer"
+                      >
+                        Lanjut Scan Manual
+                      </button>
+                    </div>
+                  </form>
+                )
               )}
               {lastSavedRecord && (
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -1336,10 +1522,11 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
 
                     <button
                       type="submit"
-                      className="w-full px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                      disabled={isLookingUpOrder}
+                      className="w-full px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer shadow-xs"
                     >
-                      <ScanBarcode className="w-4 h-4" />
-                      <span>Mulai Scan Manual</span>
+                      {isLookingUpOrder ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanBarcode className="w-4 h-4" />}
+                      <span>{isLookingUpOrder ? 'Memeriksa Data Pesanan...' : 'Mulai Scan Manual'}</span>
                     </button>
                   </form>
                 </>

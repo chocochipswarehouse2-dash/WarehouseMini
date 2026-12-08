@@ -13,6 +13,7 @@ import {
   isFulfilmentMissingTableError,
   searchOnlineOrdersByTrackingOrOrderNo,
   patchOnlineOrdersStatusDirect,
+  patchOnlineOrderTrackingNoDirect,
   normalizeStrictTrackingKey,
   buildStrictTrackingFormatCandidates,
 } from './onlineFulfilmentService';
@@ -33,6 +34,7 @@ export type UniversalOrderSource =
   | 'tiktok'
   | 'website'
   | 'woocommerce'
+  | 'lazada'
   | 'ig_live'
   | 'manual_shipment'
   | 'alteration_repair'
@@ -235,6 +237,7 @@ export const UNIVERSAL_SOURCE_LABELS: Record<UniversalOrderSource, string> = {
   tiktok: 'TikTok/Tokopedia',
   website: 'Website',
   woocommerce: 'WooCommerce',
+  lazada: 'Lazada',
   ig_live: 'IG Live',
   manual_shipment: 'Manual Shipment',
   alteration_repair: 'Alteration & Repair',
@@ -367,8 +370,8 @@ export function sanitizeScanBarcodeInput(raw: string): string {
 
 export function isOnlineMarketplaceSource(
   src: UniversalOrderSource
-): src is 'shopee' | 'tiktok' | 'website' | 'woocommerce' {
-  return src === 'shopee' || src === 'tiktok' || src === 'website' || src === 'woocommerce';
+): src is 'shopee' | 'tiktok' | 'website' | 'woocommerce' | 'lazada' {
+  return src === 'shopee' || src === 'tiktok' || src === 'website' || src === 'woocommerce' || src === 'lazada';
 }
 
 function getOnlineStatusLabel(wmsStatus: string): string {
@@ -768,7 +771,10 @@ export function diagnoseWrongPackingScan(
     (actOrdUp && cleanCode === actOrdUp) ||
     (actTrkUp && cleanCode === actTrkUp) ||
     (actRefUp && cleanCode === actRefUp) ||
-    /^(SPX|JX|JP|TKP|ID|JN|CM|TJ|NL|00|01)\d{8,}$/.test(cleanCode) ||
+    /^SPXID[A-Z0-9]{8,}$/.test(cleanCode) ||
+    /^IN-\d-[A-Z0-9]{8,}$/.test(cleanCode) ||
+    (/^(SPX|JX|JP|JY|TKP|ID|JN|CM|TJ|NL|00|01)[A-Z0-9]{8,}$/.test(cleanCode) &&
+      (cleanCode.match(/\d/g) || []).length >= 6) ||
     /^\d{12,}$/.test(cleanCode);
 
   if (looksLikeWaybill) {
@@ -980,6 +986,7 @@ export async function searchOfflineCachedOrdersByCode(
       'wms_online_orders_b_idb_v2_tiktok',
       'wms_online_orders_b_idb_v2_website',
       'wms_online_orders_b_idb_v2_woocommerce',
+      'wms_online_orders_b_idb_v2_lazada',
     ];
     for (const k of onlineKeys) {
       const snap = await getLocalDbMeta<{ orders?: OnlineOrder[] }>(k).catch(() => null);
@@ -1058,6 +1065,7 @@ export async function searchOfflineCachedOrdersByCode(
           'wms_online_orders_b_idb_v2_tiktok',
           'wms_online_orders_b_idb_v2_website',
           'wms_online_orders_b_idb_v2_woocommerce',
+          'wms_online_orders_b_idb_v2_lazada',
         ];
         for (const k of onlineKeys) {
           const snap = await getLocalDbMeta<{ orders?: OnlineOrder[] }>(k).catch(() => null);
@@ -1188,11 +1196,12 @@ export async function warmUniversalOfflineOrdersCache(
     import('./igLiveService'),
   ]);
 
-  const [shopeeRes, tiktokRes, webRes, wooRes, manualRes, returRes, igRes] = await Promise.all([
+  const [shopeeRes, tiktokRes, webRes, wooRes, lazadaRes, manualRes, returRes, igRes] = await Promise.all([
     onlineMod.fetchOnlineOrders(false, 'shopee').catch(() => ({ orders: [] })),
     onlineMod.fetchOnlineOrders(false, 'tiktok').catch(() => ({ orders: [] })),
     onlineMod.fetchOnlineOrders(false, 'website').catch(() => ({ orders: [] })),
     onlineMod.fetchOnlineOrders(false, 'woocommerce').catch(() => ({ orders: [] })),
+    onlineMod.fetchOnlineOrders(false, 'lazada').catch(() => ({ orders: [] })),
     manualMod.fetchManualShipments(false).catch(() => [] as any[]),
     returMod.fetchReturOrders(false).catch(() => [] as any[]),
     igMod.fetchIgLiveOrdersFromSupabase(false).catch(() => [] as any[]),
@@ -1203,13 +1212,21 @@ export async function warmUniversalOfflineOrdersCache(
     tiktok: tiktokRes?.orders?.length || 0,
     website: webRes?.orders?.length || 0,
     woo: wooRes?.orders?.length || 0,
+    lazada: lazadaRes?.orders?.length || 0,
     manual: Array.isArray(manualRes) ? manualRes.length : 0,
     retur: Array.isArray(returRes) ? returRes.length : 0,
     ig: Array.isArray(igRes) ? igRes.length : 0,
   };
   const totalCachedOrders =
-    counts.shopee + counts.tiktok + counts.website + counts.woo + counts.manual + counts.retur + counts.ig;
-  const summary = `Siap offline: ${totalCachedOrders.toLocaleString('id-ID')} pesanan tersimpan lokal (Shopee ${counts.shopee}, TikTok ${counts.tiktok}, Web ${counts.website}, Woo ${counts.woo}, Manual ${counts.manual}, Retur ${counts.retur}, IG ${counts.ig}).`;
+    counts.shopee +
+    counts.tiktok +
+    counts.website +
+    counts.woo +
+    counts.lazada +
+    counts.manual +
+    counts.retur +
+    counts.ig;
+  const summary = `Siap offline: ${totalCachedOrders.toLocaleString('id-ID')} pesanan tersimpan lokal (Shopee ${counts.shopee}, TikTok ${counts.tiktok}, Web ${counts.website}, Woo ${counts.woo}, Lazada ${counts.lazada}, Manual ${counts.manual}, Retur ${counts.retur}, IG ${counts.ig}).`;
   return { totalCachedOrders, summary };
 }
 
@@ -1387,6 +1404,79 @@ export async function lookupUniversalOrderByCode(
     candidates,
     fromOfflineCache,
   };
+}
+
+/**
+ * Menautkan No. Resi ke pesanan yang ditemukan via No. Pesanan ketika `tracking_no` masih kosong,
+ * menggunakan surgical PATCH per sumber (~200B) tanpa menimpa resi yang sudah ada.
+ */
+export async function attachTrackingNoToUniversalOrder(
+  order: UniversalOrderRecord,
+  rawTrackingNo: string,
+  actor: string
+): Promise<{
+  updatedOrder: UniversalOrderRecord;
+  saved: boolean;
+  skippedReason?: 'empty' | 'already_has_tracking' | 'unsupported';
+}> {
+  const cleanResi = sanitizeScanBarcodeInput(rawTrackingNo).toUpperCase();
+  if (!cleanResi) {
+    return { updatedOrder: order, saved: false, skippedReason: 'empty' };
+  }
+
+  const existingResi = String(order.tracking_no || '').trim();
+  if (existingResi && existingResi !== '-') {
+    return { updatedOrder: order, saved: false, skippedReason: 'already_has_tracking' };
+  }
+
+  const nowIso = new Date().toISOString();
+  if (isOnlineMarketplaceSource(order.source)) {
+    await patchOnlineOrderTrackingNoDirect(order.raw_id, cleanResi, order.source, actor);
+  } else if (order.source === 'manual_shipment' || order.source === 'alteration_repair') {
+    await supabaseFetch(
+      'manual_shipment',
+      'PATCH',
+      { no_resi: cleanResi, updated_at: nowIso },
+      `no_pesanan=eq.${encodeURIComponent(order.order_no)}`
+    );
+    invalidateManualShipmentsCache(false);
+  } else if (order.source === 'retur_barang') {
+    await supabaseFetch(
+      'retur_barang',
+      'PATCH',
+      { no_resi: cleanResi, updated_at: nowIso },
+      `no_retur=eq.${encodeURIComponent(order.order_no)}`
+    );
+    invalidateReturOrdersCache(false);
+  } else if (order.source === 'ig_live') {
+    await supabaseFetch(
+      'ig_live_orders',
+      'PATCH',
+      { no_resi: cleanResi, updated_at: nowIso },
+      `no_pesanan=eq.${encodeURIComponent(order.order_no)}`
+    );
+    invalidateIgLiveOrdersCache(false);
+  } else {
+    return { updatedOrder: order, saved: false, skippedReason: 'unsupported' };
+  }
+
+  const updatedOrder: UniversalOrderRecord = {
+    ...order,
+    tracking_no: cleanResi,
+    ...(order.raw_online_order
+      ? {
+          raw_online_order: {
+            ...order.raw_online_order,
+            tracking_no: cleanResi,
+            urgent_resi_alert: false,
+            updated_at: nowIso,
+          },
+        }
+      : {}),
+  };
+
+  cacheLookupOrdersLocally([updatedOrder]).catch(() => {});
+  return { updatedOrder, saved: true };
 }
 
 export function validateOrderForHandover(

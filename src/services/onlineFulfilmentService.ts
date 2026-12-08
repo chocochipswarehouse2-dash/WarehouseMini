@@ -7089,6 +7089,94 @@ export async function patchOnlineOrdersStatusDirect(
   }
 }
 
+/**
+ * Surgical single-row PATCH untuk menautkan No. Resi ke pesanan online_orders
+ * yang sebelumnya terimpor tanpa resi (tracking_no kosong), tanpa full-row overwrite.
+ */
+export async function patchOnlineOrderTrackingNoDirect(
+  orderId: string,
+  trackingNo: string,
+  marketplace: OnlineMarketplace,
+  actor: string
+): Promise<void> {
+  const cleanId = String(orderId || '').trim();
+  const cleanResi = String(trackingNo || '').trim().toUpperCase();
+  if (!cleanId || !cleanResi) return;
+
+  const mp: OnlineMarketplace = marketplace || 'shopee';
+  const nowIso = new Date().toISOString();
+
+  if (tableModeKnown !== 'system_docs') {
+    try {
+      await fulfilmentSupabaseFetch(
+        'online_orders',
+        'PATCH',
+        { tracking_no: cleanResi, urgent_resi_alert: false, updated_at: nowIso },
+        `id=eq.${encodeURIComponent(cleanId)}`
+      );
+      tableModeKnown = 'table';
+
+      const prevCache = ordersMemoryCacheMap.get(mp);
+      const idbSnap = prevCache ? null : await readIdbOrdersSnapshot(mp);
+      const existingOrders = prevCache?.orders || idbSnap?.orders;
+      if (existingOrders && existingOrders.length > 0) {
+        const patchedOrders = existingOrders.map((o) =>
+          o.id === cleanId ? { ...o, tracking_no: cleanResi, urgent_resi_alert: false, updated_at: nowIso } : o
+        );
+        await writeIdbOrdersSnapshot(
+          patchedOrders,
+          prevCache?.watermark ?? idbSnap?.watermark ?? '',
+          prevCache?.count ?? idbSnap?.count,
+          prevCache?.archiveCounts ?? idbSnap?.archiveCounts,
+          mp
+        );
+      }
+      ordersMemoryCacheMap.delete(mp);
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('wms_online_orders_mutated', {
+            detail: { marketplaces: [mp], orderIds: [cleanId] },
+          })
+        );
+      }
+      return;
+    } catch (err) {
+      if (!isMissingTableError(err)) throw err;
+      tableModeKnown = 'system_docs';
+    }
+  }
+
+  try {
+    const docs = await getSystemDocs(DOCS_SECTION_ORDERS, true);
+    if (docs.length > 0 && docs[0].content) {
+      const parsed = JSON.parse(docs[0].content);
+      if (Array.isArray(parsed)) {
+        const updatedAll = (parsed as OnlineOrder[]).map((o) =>
+          o.id === cleanId ? { ...o, tracking_no: cleanResi, urgent_resi_alert: false, updated_at: nowIso } : o
+        );
+        await saveSystemDoc({
+          section_id: DOCS_SECTION_ORDERS,
+          content: JSON.stringify(updatedAll),
+          updated_by: actor || 'Admin',
+          updated_at: nowIso,
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('[onlineFulfilmentService] patchOnlineOrderTrackingNoDirect system_docs fallback error:', err);
+  }
+
+  ordersMemoryCacheMap.delete(mp);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('wms_online_orders_mutated', {
+        detail: { marketplaces: [mp], orderIds: [cleanId] },
+      })
+    );
+  }
+}
+
 export async function enrichWebsiteOrdersWithAddresses(
   addressMap: Map<string, WebsiteAddressEntry>,
   actor: string

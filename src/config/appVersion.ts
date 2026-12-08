@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.70.0",
-  "versionCode": 900,
+  "version": "v2.70.1",
+  "versionCode": 901,
   "buildDate": "8 Desember 2026",
-  "buildHash": "wms-261208-v900-1152",
-  "releaseTitle": "WMS v2.70.0 — Auto-Sync Delta Stok & Update Database Hemat Egress",
+  "buildHash": "wms-261208-v901-1819",
+  "releaseTitle": "WMS v2.70.1 — Perbaikan Scan Packing Resi Kosong & Guard Scan Manual",
   "releaseNotes": [
-    "Perbaikan rak kosong basi di Kapasitas & Denah 3D via Unified Delta Store",
-    "Update Database Master kini memakai Delta Diff Upsert (hemat hingga 95% egress)",
-    "Catch-up otomatis saat reconnect, pindah tab, & indikator auto-sync"
+    "Tautkan resi otomatis 1-langkah via scan No. Pesanan di layar Packing",
+    "Otomatis alihkan ke Scan Pesanan jika resi di Scan Manual sudah terdaftar",
+    "Auto-kembali ke Scan Pesanan seusai simpan Scan Manual + dukungan kanal Lazada"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.70.0",
+    "versionCode": 900,
+    "buildDate": "8 Desember 2026",
+    "buildHash": "wms-261208-v900-1152",
+    "releaseTitle": "WMS v2.70.0 — Auto-Sync Delta Stok & Update Database Hemat Egress",
+    "releaseNotes": [
+      "Perbaikan rak kosong basi di Kapasitas & Denah 3D via Unified Delta Store",
+      "Update Database Master kini memakai Delta Diff Upsert (hemat hingga 95% egress)",
+      "Catch-up otomatis saat reconnect, pindah tab, & indikator auto-sync"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.69.3",
     "versionCode": 893,
@@ -113,18 +126,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "6 Desember 2026",
     "buildHash": "wms-261206-v874-2237",
     "releaseTitle": "WMS v2.67.4 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Memperbaiki pembacaan Tag Price TP (350000) agar tidak terbaca sebagai stok Tunjungan Plaza Surabaya",
-      "Menegakkan Tier-1 Urutan Prioritas Store serta menampilkan wording siap salin langsung di samping daftar item + tombol cepat Atur Urutan Store"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.67.3",
-    "versionCode": 873,
-    "buildDate": "6 Desember 2026",
-    "buildHash": "wms-261206-v873-1417",
-    "releaseTitle": "WMS v2.67.3 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Memperbaiki pembacaan Tag Price TP (350000) agar tidak terbaca sebagai stok Tunjungan Plaza Surabaya",
       "Menegakkan Tier-1 Urutan Prioritas Store serta menampilkan wording siap salin langsung di samping daftar item + tombol cepat Atur Urutan Store"
