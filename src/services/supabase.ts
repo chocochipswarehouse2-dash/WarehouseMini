@@ -13170,8 +13170,8 @@ function comparePenerimaanProduksiItems(a: PenerimaanProduksiItem, b: Penerimaan
   return 0;
 }
 
-function saveLightweightPenerimaanToLocalStorage(list: PenerimaanProduksiItem[]): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+function saveLightweightPenerimaanToLocalStorage(list: PenerimaanProduksiItem[]): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
   const sorted = [...list].sort(comparePenerimaanProduksiItems);
   const stripBase64 = (arr: PenerimaanProduksiItem[]) =>
     arr.map((d) => {
@@ -13184,11 +13184,18 @@ function saveLightweightPenerimaanToLocalStorage(list: PenerimaanProduksiItem[])
     });
   try {
     // Strip bloated base64 data URIs from already-synced rows when saving to localStorage so JSON.parse/stringify stays fast
-    localStorage.setItem('wms_local_penerimaan_produksi', JSON.stringify(stripBase64(sorted.slice(0, 3000))));
+    localStorage.setItem('wms_local_penerimaan_produksi', JSON.stringify(stripBase64(sorted.slice(0, 10000))));
+    return sorted.length <= 10000;
   } catch {
     try {
-      localStorage.setItem('wms_local_penerimaan_produksi', JSON.stringify(stripBase64(sorted.slice(0, 1000))));
-    } catch {}
+      localStorage.setItem('wms_local_penerimaan_produksi', JSON.stringify(stripBase64(sorted.slice(0, 3000))));
+      return sorted.length <= 3000;
+    } catch {
+      try {
+        localStorage.setItem('wms_local_penerimaan_produksi', JSON.stringify(stripBase64(sorted.slice(0, 1000))));
+      } catch {}
+      return false;
+    }
   }
 }
 
@@ -13237,7 +13244,7 @@ export async function fetchPenerimaanProduksiFromSupabase(filters?: {
     return localData;
   }
 
-  if (!filters?.forceRefresh && !hasSpecificFilters && inflightPenerimaanProduksiPromise) {
+  if (!filters?.forceRefresh && !hasSpecificFilters && !filters?.limit && inflightPenerimaanProduksiPromise) {
     return inflightPenerimaanProduksiPromise;
   }
 
@@ -13245,7 +13252,7 @@ export async function fetchPenerimaanProduksiFromSupabase(filters?: {
     try {
       // Watermark gate (~150B) across page reloads / 5m SWR expiry when no specific filters
       let checkedWatermark: { latestMarker: string; totalCount: number } | null = null;
-      if (!filters?.forceRefresh && !hasSpecificFilters && localData.length > 0) {
+      if (!filters?.forceRefresh && !hasSpecificFilters && !filters?.limit && localData.length > 0) {
         try {
           const storedRaw = localStorage.getItem(LS_PENERIMAAN_WATERMARK_KEY);
           if (storedRaw) {
@@ -13255,7 +13262,8 @@ export async function fetchPenerimaanProduksiFromSupabase(filters?: {
               checkedWatermark &&
               checkedWatermark.totalCount >= 0 &&
               stored?.latestId === checkedWatermark.latestMarker &&
-              stored?.totalCount === checkedWatermark.totalCount
+              stored?.totalCount === checkedWatermark.totalCount &&
+              localData.length >= checkedWatermark.totalCount
             ) {
               memoryPenerimaanProduksiCache = localData;
               memoryPenerimaanProduksiLastFetch = Date.now();
@@ -13300,33 +13308,37 @@ export async function fetchPenerimaanProduksiFromSupabase(filters?: {
         if (!hasSpecificFilters && !filters?.limit) {
           memoryPenerimaanProduksiCache = merged;
           memoryPenerimaanProduksiLastFetch = Date.now();
+          const savedFullCache = saveLightweightPenerimaanToLocalStorage(localData);
           try {
-            let maxIdMarker = '';
-            let maxNumericId = -Infinity;
-            for (const row of remoteData) {
-              const rawId = row?.id;
-              if (rawId === undefined || rawId === null) continue;
-              const numId = Number(rawId);
-              if (Number.isFinite(numId)) {
-                if (numId > maxNumericId) {
-                  maxNumericId = numId;
-                  maxIdMarker = String(rawId);
+            if (savedFullCache) {
+              let maxIdMarker = '';
+              let maxNumericId = -Infinity;
+              for (const row of remoteData) {
+                const rawId = row?.id;
+                if (rawId === undefined || rawId === null) continue;
+                const numId = Number(rawId);
+                if (Number.isFinite(numId)) {
+                  if (numId > maxNumericId) {
+                    maxNumericId = numId;
+                    maxIdMarker = String(rawId);
+                  }
+                } else {
+                  const sId = String(rawId);
+                  if (!maxIdMarker || sId > maxIdMarker) maxIdMarker = sId;
                 }
-              } else {
-                const sId = String(rawId);
-                if (!maxIdMarker || sId > maxIdMarker) maxIdMarker = sId;
               }
+              localStorage.setItem(
+                LS_PENERIMAAN_WATERMARK_KEY,
+                JSON.stringify({
+                  latestId: checkedWatermark?.latestMarker || maxIdMarker,
+                  totalCount: remoteData.length,
+                })
+              );
+            } else {
+              localStorage.removeItem(LS_PENERIMAAN_WATERMARK_KEY);
             }
-            localStorage.setItem(
-              LS_PENERIMAAN_WATERMARK_KEY,
-              JSON.stringify({
-                latestId: checkedWatermark?.latestMarker || maxIdMarker,
-                totalCount: remoteData.length,
-              })
-            );
           } catch {}
         }
-        saveLightweightPenerimaanToLocalStorage(localData);
 
         // Apply keyword filter client-side if provided
         if (filters?.keyword && filters.keyword.trim()) {
@@ -13348,7 +13360,7 @@ export async function fetchPenerimaanProduksiFromSupabase(filters?: {
     return localData;
   };
 
-  if (!filters?.forceRefresh && !hasSpecificFilters) {
+  if (!filters?.forceRefresh && !hasSpecificFilters && !filters?.limit) {
     inflightPenerimaanProduksiPromise = runFetch().finally(() => {
       inflightPenerimaanProduksiPromise = null;
     });
