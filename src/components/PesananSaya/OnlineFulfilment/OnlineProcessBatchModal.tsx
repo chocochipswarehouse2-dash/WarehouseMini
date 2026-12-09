@@ -128,7 +128,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
   const channelSyncKey = `online:${marketplace}`;
   const [liveStockMap, setLiveStockMap] = useState<Map<string, SkuAvailabilityInfo>>(() => new Map(stockMap));
   const [lastStockSyncIso, setLastStockSyncIso] = useState<string | null>(
-    () => getChannelStockSyncTimestamp(channelSyncKey) || new Date().toISOString()
+    () => getChannelStockSyncTimestamp(channelSyncKey)
   );
   const [deltaSyncing, setDeltaSyncing] = useState<boolean>(false);
   const [deltaChanges, setDeltaChanges] = useState<StockDeltaChange[]>([]);
@@ -351,6 +351,8 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
       }
       if (res.changes.length > 0) {
         setDeltaChanges(res.changes);
+      }
+      if (res.changes.length > 0 || res.mutatedSkuCount > 0) {
         onStockMapUpdated?.(res.stockMap);
       }
       if (!silentIfNoChange) {

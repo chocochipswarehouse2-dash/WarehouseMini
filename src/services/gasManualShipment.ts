@@ -3413,8 +3413,10 @@ export async function fetchManualLiveAvailability(
   if (uniqueSkus.length === 0) return result;
 
   let stockRows: StockRealtimeItem[] = [];
+  let stockFetchSucceeded = false;
   try {
     stockRows = await fetchStockForSkus(uniqueSkus, { forceRefresh: options?.forceRefresh });
+    stockFetchSucceeded = true;
   } catch (err) {
     console.warn('[ManualShipment] Gagal memuat lokasi rak live (fail-safe):', err);
   }
@@ -3469,7 +3471,9 @@ export async function fetchManualLiveAvailability(
     });
   }
 
-  recordChannelStockSyncTimestamp('manual');
+  if (stockFetchSucceeded) {
+    recordChannelStockSyncTimestamp('manual');
+  }
   return result;
 }
 

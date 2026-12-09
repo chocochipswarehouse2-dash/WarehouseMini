@@ -1888,7 +1888,7 @@ export async function deltaSyncLiveStockForSkus<T extends PickableAvailabilityLi
             'log_produk',
             'GET',
             null,
-            `select=sku&sku=in.(${encIn})&timestamp=gt.${encSince}&limit=500`
+            `select=sku&sku=in.(${encIn})&created_at=gt.${encSince}&limit=500`
           ),
           supabaseFetch<Array<{ sku?: string }>>(
             'stok_real_fisik',
@@ -2000,6 +2000,15 @@ export async function deltaSyncLiveStockForSkus<T extends PickableAvailabilityLi
             changeType,
           });
         }
+      } else if (nextWhTotal > 0 || nextPrimary !== '-') {
+        changes.push({
+          sku,
+          prevPrimaryLokasi: '-',
+          nextPrimaryLokasi: nextPrimary,
+          prevQty: 0,
+          nextQty: nextWhTotal,
+          changeType: 'RESTOCKED',
+        });
       }
     }
   }

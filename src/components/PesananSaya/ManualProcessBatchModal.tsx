@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   X,
   Printer,
@@ -42,8 +42,16 @@ interface ManualProcessBatchModalProps {
   productCatalog: ProductItem[];
   actor: string;
   onClose: () => void;
-  onPrintChecklist: (plannedOrders: ManualPlannedOrderWithSeq[], seqDate: string) => void;
-  onPrintPickingSj: (blocks: ManualPlannedCourierBlock[], invoiceMap?: Map<string, string>) => void;
+  onPrintChecklist: (
+    plannedOrders: ManualPlannedOrderWithSeq[],
+    seqDate: string,
+    stockMapOverride?: Map<string, ManualSkuAvailabilityInfo>
+  ) => void;
+  onPrintPickingSj: (
+    blocks: ManualPlannedCourierBlock[],
+    invoiceMap?: Map<string, string>,
+    stockMapOverride?: Map<string, ManualSkuAvailabilityInfo>
+  ) => void;
   onCommitted: (updatedOrders: ManualShipmentOrder[]) => void;
   onStockMapUpdated?: (nextStockMap: Map<string, ManualSkuAvailabilityInfo>) => void;
   onShowToast: (msg: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
@@ -75,10 +83,35 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
     () => new Map(stockMap)
   );
   const [lastStockSyncIso, setLastStockSyncIso] = useState<string | null>(
-    () => getChannelStockSyncTimestamp('manual') || new Date().toISOString()
+    () => getChannelStockSyncTimestamp('manual')
   );
   const [deltaSyncing, setDeltaSyncing] = useState<boolean>(false);
   const [deltaChanges, setDeltaChanges] = useState<StockDeltaChange[]>([]);
+
+  useEffect(() => {
+    if (stockMap.size === 0) return;
+    setLiveStockMap((prev) => {
+      let changed = false;
+      const next = new Map(prev);
+      stockMap.forEach((val, key) => {
+        const cur = next.get(key);
+        if (
+          !cur ||
+          cur.primaryLokasi !== val.primaryLokasi ||
+          cur.warehouseTotalQty !== val.warehouseTotalQty ||
+          cur.locations.length !== val.locations.length
+        ) {
+          next.set(key, val);
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+    const latestIso = getChannelStockSyncTimestamp('manual');
+    if (latestIso) {
+      setLastStockSyncIso((prevIso) => (prevIso === latestIso ? prevIso : latestIso));
+    }
+  }, [stockMap]);
 
   const plan = useMemo(
     () => buildManualPlannedCourierBlocks(selectedOrders, allOrders, seqDate, productCatalog),
@@ -92,8 +125,16 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
         if (it.sku) s.add(String(it.sku).trim().toUpperCase());
       }
     }
+    for (const entry of plan.plannedOrders) {
+      for (const it of entry.order.items || []) {
+        if (it.item_status === 'sold_out' || it.item_status === 'cancelled') continue;
+        if (!isMarketplaceFulfillmentItem(it)) continue;
+        const clean = String(it.sku || '').trim().toUpperCase();
+        if (clean && clean !== 'NON-SKU' && clean !== 'ALTER-REPAIR') s.add(clean);
+      }
+    }
     return Array.from(s);
-  }, [plan.blocks]);
+  }, [plan.blocks, plan.plannedOrders]);
 
   const formatSyncTime = (iso?: string | null) => {
     if (!iso) return '-';
@@ -118,6 +159,8 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
       setLastStockSyncIso(res.checkedAtIso);
       if (res.changes.length > 0) {
         setDeltaChanges(res.changes);
+      }
+      if (res.changes.length > 0 || res.mutatedSkuCount > 0) {
         onStockMapUpdated?.(res.stockMap);
       }
       if (!silentIfNoChange) {
@@ -190,10 +233,12 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
     [plan.blocks]
   );
 
-  const handlePrintChecklistClick = () => {
-    setChecklistPrinted(true);
+  const handlePrintChecklistClick = async () => {
+    if (deltaSyncing || submitting) return;
     setShowUnprintedConfirm(false);
-    onPrintChecklist(plan.plannedOrders, seqDate);
+    const deltaRes = await runDeltaLocationSync(true);
+    setChecklistPrinted(true);
+    onPrintChecklist(plan.plannedOrders, seqDate, deltaRes.stockMap);
   };
 
   const handleCopyWaBlock = (block: ManualPlannedCourierBlock) => {
@@ -243,7 +288,7 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
       if (pickingChannel === 'print') {
         const blocksWithWarehouseItems = plan.blocks.filter((b) => b.pickingItems.length > 0);
         if (blocksWithWarehouseItems.length > 0) {
-          onPrintPickingSj(blocksWithWarehouseItems, invMap);
+          onPrintPickingSj(blocksWithWarehouseItems, invMap, freshStockMap);
         } else {
           onShowToast(
             'Batch berhasil diproses. Seluruh item pada batch ini berasal dari Store (tidak ada SJ Picking Rak Gudang).',
@@ -491,8 +536,9 @@ export const ManualProcessBatchModal: React.FC<ManualProcessBatchModalProps> = (
             </div>
             <button
               type="button"
-              onClick={handlePrintChecklistClick}
-              className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1.5"
+              disabled={deltaSyncing || submitting}
+              onClick={() => void handlePrintChecklistClick()}
+              className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1.5 disabled:opacity-50"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>{checklistPrinted ? 'Cetak Ulang Ceklis A4' : 'Cetak Lembar Ceklis A4'}</span>

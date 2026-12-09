@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.72.3",
-  "versionCode": 923,
+  "version": "v2.72.4",
+  "versionCode": 924,
   "buildDate": "9 Desember 2026",
-  "buildHash": "wms-261209-v923-0958",
-  "releaseTitle": "WMS v2.72.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261209-v924-2016",
+  "releaseTitle": "WMS v2.72.4 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
   ],
@@ -27,6 +27,17 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.72.3",
+    "versionCode": 923,
+    "buildDate": "9 Desember 2026",
+    "buildHash": "wms-261209-v923-0958",
+    "releaseTitle": "WMS v2.72.3 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.72.2",
     "versionCode": 922,
@@ -101,19 +112,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.70.3 — Perbaikan Edit Riwayat Log Presensi",
     "releaseNotes": [
       "Perbaikan edit Riwayat Log Presensi di PresensiView menggunakan updatePresensiRecord + Modal Edit responsif (support HH:mm:ss step=1, hapus jam/catatan, status lengkap, & sinkronisasi HrRekapView)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.70.2",
-    "versionCode": 902,
-    "buildDate": "8 Desember 2026",
-    "buildHash": "wms-261208-v902-2034",
-    "releaseTitle": "WMS v2.70.2 — Hotfix Anti-Lag & Anti-Crash Sinkronisasi Delta",
-    "releaseNotes": [
-      "Hentikan pembacaan 30.000 produk IndexedDB setiap tick sinkronisasi (ganti count 0,2ms)",
-      "Hentikan global STOCK_RESET storm saat Putaway/Relokasi & hapus rewrite 7.000 baris duplikat",
-      "Coalesce burst scan WA 3 detik + React startTransition agar UI tetap 60fps"
     ],
     "minSupportedVersion": "v2.0.0"
   }

@@ -1411,39 +1411,101 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                 <Package className="w-2.5 h-2.5 shrink-0" />
                                 <span className="truncate min-w-0">GUDANG / MKT</span>
                               </span>
-                              {order.status !== 'batal' && !isOrderSelesai(order) && (
-                                <>
-                                  <div className="min-w-0 max-w-full">
-                                    <span
-                                      title={
-                                        !lokasiLabel || lokasiLabel === '-' || lokasiLabel.toLowerCase().includes('belum ada rak')
-                                          ? `Belum Ada Rak${typeof whQty === 'number' ? ` (Stok ${whQty})` : ''}`
-                                          : `Rak ${lokasiLabel}${typeof whQty === 'number' ? ` (Stok ${whQty})` : ''}`
-                                      }
-                                      className={`inline-flex max-w-full min-w-0 items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
-                                        whQty === 0 || !lokasiLabel || lokasiLabel === '-' || lokasiLabel.toLowerCase().includes('belum ada rak')
-                                          ? 'bg-rose-50 text-rose-600 border-rose-300 dark:bg-rose-950/60 dark:text-rose-400 dark:border-rose-800'
-                                          : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
-                                      }`}
-                                    >
-                                      <MapPin className="w-2.5 h-2.5 shrink-0" />
-                                      <span className="truncate min-w-0">
-                                        {!lokasiLabel || lokasiLabel === '-' || lokasiLabel.toLowerCase().includes('belum ada rak')
-                                          ? 'Kosong'
-                                          : `Rak ${lokasiLabel}`}
-                                        {typeof whQty === 'number' ? ` [${whQty}]` : ''}
-                                      </span>
-                                    </span>
-                                  </div>
-                                  {(pickProg?.status === 'short' || whQty === 0) &&
-                                    avail?.storeStocks &&
-                                    avail.storeStocks.length > 0 && (
-                                      <div className="text-[9.5px] font-bold text-rose-600 dark:text-rose-400 mt-0.5 break-words leading-tight">
-                                        Store: {avail.storeStocks.map((s) => `${s.store}[${s.qty}]`).join(' · ')}
+                              {order.status !== 'batal' && !isOrderSelesai(order) && (() => {
+                                const showAdminPickingInfo = canViewPickingObstacles && !isStoreUser;
+                                const isStockEmptyOrNoRack =
+                                  whQty === 0 ||
+                                  !lokasiLabel ||
+                                  lokasiLabel === '-' ||
+                                  lokasiLabel.toLowerCase().includes('belum ada rak');
+                                const isProcessedPrintedZero =
+                                  showAdminPickingInfo &&
+                                  order.status === 'diproses' &&
+                                  Boolean(order.is_picking_printed) &&
+                                  isStockEmptyOrNoRack;
+                                const isPickedDone = showAdminPickingInfo && pickProg?.status === 'picked';
+                                const isPartialPicked =
+                                  showAdminPickingInfo &&
+                                  Boolean(pickProg && pickProg.pickedQty > 0 && pickProg.status !== 'picked');
+
+                                if (isPickedDone && pickProg) {
+                                  return (
+                                    <>
+                                      <div className="min-w-0 max-w-full">
+                                        <span
+                                          title={`Sudah di-picking (${pickProg.pickedQty}/${pickProg.requiredQty}). Sisa stok rak saat ini: ${
+                                            isStockEmptyOrNoRack ? 'Kosong' : `Rak ${lokasiLabel}`
+                                          }${typeof whQty === 'number' ? ` [${whQty}]` : ''}`}
+                                          className="inline-flex max-w-full min-w-0 items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold border bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
+                                        >
+                                          <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                                          <span className="truncate min-w-0">
+                                            ✓ Diambil ({pickProg.pickedQty}/{pickProg.requiredQty})
+                                          </span>
+                                        </span>
+                                      </div>
+                                      {typeof whQty === 'number' && whQty > 0 && !isStockEmptyOrNoRack && (
+                                        <div className="text-[9px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                                          Sisa: Rak {lokasiLabel} [{whQty}]
+                                        </div>
+                                      )}
+                                    </>
+                                  );
+                                }
+
+                                return (
+                                  <>
+                                    {isPartialPicked && pickProg && (
+                                      <div className="min-w-0 max-w-full">
+                                        <span className="inline-flex max-w-full min-w-0 items-center gap-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-bold border bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
+                                          <span className="truncate min-w-0">
+                                            Diambil {pickProg.pickedQty}/{pickProg.requiredQty}
+                                          </span>
+                                        </span>
                                       </div>
                                     )}
-                                </>
-                              )}
+                                    <div className="min-w-0 max-w-full">
+                                      <span
+                                        title={
+                                          isProcessedPrintedZero
+                                            ? 'Sisa stok rak saat ini 0. Jika barang sudah diambil/#OUT oleh picker, status ini normal.'
+                                            : !lokasiLabel || lokasiLabel === '-' || lokasiLabel.toLowerCase().includes('belum ada rak')
+                                              ? `Belum Ada Rak${typeof whQty === 'number' ? ` (Stok ${whQty})` : ''}`
+                                              : `Rak ${lokasiLabel}${typeof whQty === 'number' ? ` (Stok ${whQty})` : ''}`
+                                        }
+                                        className={`inline-flex max-w-full min-w-0 items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                                          isProcessedPrintedZero
+                                            ? 'bg-amber-50 text-amber-700 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
+                                            : isStockEmptyOrNoRack
+                                              ? 'bg-rose-50 text-rose-600 border-rose-300 dark:bg-rose-950/60 dark:text-rose-400 dark:border-rose-800'
+                                              : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
+                                        }`}
+                                      >
+                                        <MapPin className="w-2.5 h-2.5 shrink-0" />
+                                        <span className="truncate min-w-0">
+                                          {isProcessedPrintedZero ? (
+                                            'Stok 0 · Cek Pick'
+                                          ) : (
+                                            <>
+                                              {!lokasiLabel || lokasiLabel === '-' || lokasiLabel.toLowerCase().includes('belum ada rak')
+                                                ? 'Kosong'
+                                                : `Rak ${lokasiLabel}`}
+                                              {typeof whQty === 'number' ? ` [${whQty}]` : ''}
+                                            </>
+                                          )}
+                                        </span>
+                                      </span>
+                                    </div>
+                                    {(pickProg?.status === 'short' || whQty === 0) &&
+                                      avail?.storeStocks &&
+                                      avail.storeStocks.length > 0 && (
+                                        <div className="text-[9.5px] font-bold text-rose-600 dark:text-rose-400 mt-0.5 break-words leading-tight">
+                                          Store: {avail.storeStocks.map((s) => `${s.store}[${s.qty}]`).join(' · ')}
+                                        </div>
+                                      )}
+                                  </>
+                                );
+                              })()}
                             </div>
                           )}
                         </td>
@@ -1678,6 +1740,20 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                       ? avail.primaryLokasi
                       : it.lokasi || '-';
                   const whQty = avail?.warehouseTotalQty;
+                  const showAdminPickingInfo = canViewPickingObstacles && !isStoreUser;
+                  const orderKeyForPicking = String(order.no_pesanan || order.id || '').trim();
+                  const pickKey = `${orderKeyForPicking}::${idx}::${it.sku}`;
+                  const pickProg = !isStoreItem && showAdminPickingInfo ? pickingProgress.itemStatusMap.get(pickKey) : undefined;
+                  const isStockEmptyOrNoRack =
+                    whQty === 0 ||
+                    !lokasiLabel ||
+                    lokasiLabel === '-' ||
+                    lokasiLabel.toLowerCase().includes('belum ada rak');
+                  const isProcessedPrintedZero =
+                    showAdminPickingInfo &&
+                    order.status === 'diproses' &&
+                    Boolean(order.is_picking_printed) &&
+                    isStockEmptyOrNoRack;
                   const itemAlter = getItemAlterationSummary(order, it);
                   const alterText = itemAlter.combinedInstruction;
                   const cardItemPhotos =
@@ -1719,21 +1795,53 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                 <span>GUDANG/MKT</span>
                               </span>
                               {showLokasiColumn && order.status !== 'batal' && !isOrderSelesai(order) && (
-                                <span
-                                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold border ${
-                                    whQty === 0
-                                      ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
-                                      : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
-                                  }`}
-                                >
-                                  <MapPin className="w-2.5 h-2.5 shrink-0" />
-                                  <span>
-                                    {!lokasiLabel || lokasiLabel === '-' || lokasiLabel.toLowerCase().includes('belum ada rak')
-                                      ? 'Belum Ada Rak'
-                                      : `Rak ${lokasiLabel}`}
+                                showAdminPickingInfo && pickProg?.status === 'picked' && pickProg ? (
+                                  <span
+                                    title={`Sudah di-picking (${pickProg.pickedQty}/${pickProg.requiredQty}). Sisa stok rak saat ini: ${
+                                      isStockEmptyOrNoRack ? 'Kosong' : `Rak ${lokasiLabel}`
+                                    }${typeof whQty === 'number' ? ` [${whQty}]` : ''}`}
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold border bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
+                                  >
+                                    <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                                    <span>✓ Diambil ({pickProg.pickedQty}/{pickProg.requiredQty})</span>
                                   </span>
-                                  {typeof whQty === 'number' ? ` [${whQty}]` : ''}
-                                </span>
+                                ) : (
+                                  <>
+                                    {showAdminPickingInfo && pickProg && pickProg.pickedQty > 0 && pickProg.status !== 'picked' && (
+                                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold border bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
+                                        <span>Diambil {pickProg.pickedQty}/{pickProg.requiredQty}</span>
+                                      </span>
+                                    )}
+                                    <span
+                                      title={
+                                        isProcessedPrintedZero
+                                          ? 'Sisa stok rak saat ini 0. Jika barang sudah diambil/#OUT oleh picker, status ini normal.'
+                                          : undefined
+                                      }
+                                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold border ${
+                                        isProcessedPrintedZero
+                                          ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
+                                          : isStockEmptyOrNoRack
+                                            ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
+                                            : 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
+                                      }`}
+                                    >
+                                      <MapPin className="w-2.5 h-2.5 shrink-0" />
+                                      {isProcessedPrintedZero ? (
+                                        <span>Stok 0 · Cek Pick</span>
+                                      ) : (
+                                        <>
+                                          <span>
+                                            {!lokasiLabel || lokasiLabel === '-' || lokasiLabel.toLowerCase().includes('belum ada rak')
+                                              ? 'Belum Ada Rak'
+                                              : `Rak ${lokasiLabel}`}
+                                          </span>
+                                          {typeof whQty === 'number' ? ` [${whQty}]` : ''}
+                                        </>
+                                      )}
+                                    </span>
+                                  </>
+                                )
                               )}
                             </>
                           )}

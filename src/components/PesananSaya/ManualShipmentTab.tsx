@@ -845,6 +845,7 @@ _WMS Warehouse System_`;
     seqDate?: string;
     blocks?: ManualPlannedCourierBlock[];
     invoiceMap?: Map<string, string>;
+    stockMapOverride?: Map<string, ManualSkuAvailabilityInfo>;
     pickingInvoice?: string;
     pickingQrDataUrl?: string;
     pickingBatchGroups?: Array<{
@@ -890,6 +891,7 @@ _WMS Warehouse System_`;
   const ordersRef = useRef<ManualShipmentOrder[]>(orders);
   const productCatalogRef = useRef<ProductItem[]>(productCatalog);
   const hasFetchedInitialStockRef = useRef<boolean>(false);
+  const fetchedStockSkusRef = useRef<Set<string>>(new Set());
   const lastFetchedStockSigRef = useRef<string>('');
   const lastFetchedPickingSigRef = useRef<string>('');
 
@@ -925,24 +927,65 @@ _WMS Warehouse System_`;
     return Array.from(sjSet).sort().join('|');
   }, [orders]);
 
-  // Tahap A: Tarik lokasi rak stok live secara otomatis MAKSIMAL 1x saat daftar awal berhasil dimuat.
-  // Perubahan pesanan pasca impor/mutasi/proses batch TIDAK memicu auto-refetch lokasi rak.
+  // Tahap A: Tarik lokasi rak stok live saat awal, lalu delta-fetch HANYA untuk SKU baru yang belum pernah ditarik.
+  // Perubahan pesanan yang tidak menambah SKU baru memakai 0 byte egress tambahan.
   useEffect(() => {
     if (!activeStockSkuSig) {
       if (!hasFetchedInitialStockRef.current) {
         lastFetchedStockSigRef.current = '';
+        fetchedStockSkusRef.current.clear();
         setStockMap(new Map());
       }
       return;
     }
-    if (hasFetchedInitialStockRef.current) return;
-    hasFetchedInitialStockRef.current = true;
+
+    const currentSkus = activeStockSkuSig.split('|').filter(Boolean);
+    if (!hasFetchedInitialStockRef.current) {
+      hasFetchedInitialStockRef.current = true;
+      lastFetchedStockSigRef.current = activeStockSkuSig;
+      currentSkus.forEach((sku) => fetchedStockSkusRef.current.add(sku));
+
+      let isMounted = true;
+      fetchManualLiveAvailability(ordersRef.current, productCatalogRef.current)
+        .then((m) => {
+          if (isMounted) setStockMap(m);
+        })
+        .catch(() => {});
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    const missingSkus = currentSkus.filter((sku) => !fetchedStockSkusRef.current.has(sku));
+    if (missingSkus.length === 0) return;
+
     lastFetchedStockSigRef.current = activeStockSkuSig;
+    const missingSet = new Set(missingSkus);
+    missingSkus.forEach((sku) => fetchedStockSkusRef.current.add(sku));
+
+    const missingOnlyOrders: ManualShipmentOrder[] = [];
+    for (const ord of ordersRef.current) {
+      if (ord.status === 'dikirim' || ord.status === 'selesai' || ord.status === 'batal') continue;
+      const matchingItems = (ord.items || []).filter((it) => {
+        if (!isMarketplaceFulfillmentItem(it)) return false;
+        const clean = String(it.sku || '').trim().toUpperCase();
+        return Boolean(clean && missingSet.has(clean));
+      });
+      if (matchingItems.length > 0) {
+        missingOnlyOrders.push({ ...ord, items: matchingItems });
+      }
+    }
+    if (missingOnlyOrders.length === 0) return;
 
     let isMounted = true;
-    fetchManualLiveAvailability(ordersRef.current, productCatalogRef.current)
+    fetchManualLiveAvailability(missingOnlyOrders, productCatalogRef.current, { forceRefresh: true })
       .then((m) => {
-        if (isMounted) setStockMap(m);
+        if (!isMounted || m.size === 0) return;
+        setStockMap((prev) => {
+          const next = new Map(prev);
+          m.forEach((val, key) => next.set(key, val));
+          return next;
+        });
       })
       .catch(() => {});
     return () => {
@@ -1330,7 +1373,10 @@ _WMS Warehouse System_`;
       if (refreshLiveStock) {
         hasFetchedInitialStockRef.current = true;
         fetchManualLiveAvailability(reversed, productCatalogRef.current, { forceRefresh: true })
-          .then((m) => setStockMap(m))
+          .then((m) => {
+            m.forEach((_, k) => fetchedStockSkusRef.current.add(k));
+            setStockMap(m);
+          })
           .catch(() => {});
         if (canViewPickingObstacles) {
           fetchManualPickingProgress(reversed)
@@ -3428,12 +3474,37 @@ _WMS Warehouse System_`;
     try {
       const res = await restoreSoldItem(order.no_pesanan || (order as any).id, item.id, operatorName);
       if (res.success && res.updatedOrder) {
-        onShowToast('Status item berhasil dikembalikan ke Ready', 'success');
-        setOrders(prev => prev.map(o => o.no_pesanan === order.no_pesanan ? res.updatedOrder! : o));
+        const updated = res.updatedOrder;
+        setOrders(prev => prev.map(o => o.no_pesanan === order.no_pesanan ? updated : o));
         if (selectedOrderDetails?.no_pesanan === order.no_pesanan) {
-          setSelectedOrderDetails(res.updatedOrder);
+          setSelectedOrderDetails(updated);
         }
-        void notifySoldItemRestoredToChat(res.updatedOrder, item, operatorName);
+        try {
+          const cleanRestoredSku = String(item.sku || '').trim().toUpperCase();
+          if (cleanRestoredSku) fetchedStockSkusRef.current.add(cleanRestoredSku);
+          const freshSingleMap = await fetchManualLiveAvailability([updated], productCatalogRef.current, {
+            forceRefresh: true,
+          });
+          if (freshSingleMap.size > 0) {
+            freshSingleMap.forEach((_, k) => fetchedStockSkusRef.current.add(k));
+            setStockMap((prev) => {
+              const next = new Map(prev);
+              freshSingleMap.forEach((val, key) => next.set(key, val));
+              return next;
+            });
+          }
+        } catch (stockErr) {
+          console.warn('[ManualShipment] Gagal refresh stok live saat pulihkan item:', stockErr);
+        }
+        if (updated.batch_id) {
+          onShowToast(
+            `Status item dipulihkan ke Ready. Karena pesanan sudah masuk batch ${updated.batch_id}, cetak ulang Lembar Picking / pastikan picker mengambil barang ini.`,
+            'info'
+          );
+        } else {
+          onShowToast('Status item berhasil dikembalikan ke Ready', 'success');
+        }
+        void notifySoldItemRestoredToChat(updated, item, operatorName);
       } else {
         onShowToast(res.message || 'Gagal memulihkan status item', 'error');
       }
@@ -5663,20 +5734,47 @@ _WMS Warehouse System_`;
   };
 
   // Format Cetak A4 #1: Lembar Ceklis Admin A4 (Urut #1..#N per Kurir, mencakup Item Gudang + Item Store + Alterasi)
-  const handlePrintChecklistA4 = (
+  const handlePrintChecklistA4 = async (
     plannedOrders: ManualPlannedOrderWithSeq[],
-    seqDate: string
+    seqDate: string,
+    stockMapOverride?: Map<string, ManualSkuAvailabilityInfo>
   ) => {
     if (!plannedOrders || plannedOrders.length === 0) {
       onShowToast('Tidak ada pesanan untuk dicetak di Lembar Ceklis Admin A4.', 'warning');
       return;
     }
+
+    const effectiveStockMap = new Map<string, ManualSkuAvailabilityInfo>(stockMapOverride || stockMap);
+    if (!stockMapOverride) {
+      try {
+        const freshMap = await fetchManualLiveAvailability(
+          plannedOrders.map((p) => p.order),
+          productCatalogRef.current,
+          { forceRefresh: true }
+        );
+        if (freshMap.size > 0) {
+          freshMap.forEach((val, key) => {
+            effectiveStockMap.set(key, val);
+            fetchedStockSkusRef.current.add(key);
+          });
+          setStockMap((prev) => {
+            const next = new Map(prev);
+            freshMap.forEach((val, key) => next.set(key, val));
+            return next;
+          });
+        }
+      } catch (err) {
+        console.warn('[ManualShipmentTab] Gagal refresh lokasi live sebelum cetak Ceklis A4:', err);
+      }
+    }
+
     setPrintPayload({
       mode: 'CHECKLIST_A4',
       orders: plannedOrders.map((p) => p.order),
       plannedOrders,
       seqDate,
       qrMap: {},
+      stockMapOverride: effectiveStockMap,
       timestamp: Date.now(),
     });
     onShowToast(`Menyiapkan cetak Lembar Ceklis Admin A4 (${plannedOrders.length} pesanan)...`, 'info');
@@ -5686,7 +5784,8 @@ _WMS Warehouse System_`;
   const handlePrintPickingSjA4 = async (
     blocks: ManualPlannedCourierBlock[],
     invoiceMap?: Map<string, string>,
-    skipStockRefetch = false
+    skipStockRefetch = false,
+    stockMapOverride?: Map<string, ManualSkuAvailabilityInfo>
   ) => {
     const validBlocks = (blocks || []).filter((b) => b.pickingItems.length > 0);
     if (validBlocks.length === 0) {
@@ -5698,12 +5797,17 @@ _WMS Warehouse System_`;
     validBlocks.forEach((b) => {
       b.plannedOrders.forEach((p) => allOrdersInBlocks.push(p.order));
     });
-    if (!skipStockRefetch && allOrdersInBlocks.length > 0) {
+    const effectiveStockMap = new Map<string, ManualSkuAvailabilityInfo>(stockMapOverride || stockMap);
+    if (!skipStockRefetch && !stockMapOverride && allOrdersInBlocks.length > 0) {
       try {
         const freshMap = await fetchManualLiveAvailability(allOrdersInBlocks, productCatalogRef.current, {
           forceRefresh: true,
         });
         if (freshMap.size > 0) {
+          freshMap.forEach((val, key) => {
+            effectiveStockMap.set(key, val);
+            fetchedStockSkusRef.current.add(key);
+          });
           setStockMap((prev) => {
             const next = new Map(prev);
             freshMap.forEach((val, key) => next.set(key, val));
@@ -5740,6 +5844,7 @@ _WMS Warehouse System_`;
       blocks: validBlocks,
       invoiceMap,
       qrMap,
+      stockMapOverride: effectiveStockMap,
       timestamp: Date.now(),
     });
     onShowToast(`Menyiapkan cetak SJ Picking A4 ber-QR #OUT (${validBlocks.length} blok kurir)...`, 'success');
@@ -5770,7 +5875,7 @@ _WMS Warehouse System_`;
     }));
 
     if (mode === 'checklist') {
-      handlePrintChecklistA4(plannedOrders, seqDate);
+      await handlePrintChecklistA4(plannedOrders, seqDate);
       return;
     }
 
@@ -7420,6 +7525,7 @@ _WMS Warehouse System_`;
           ) : printPayload.mode === 'CHECKLIST_A4' ? (
             // Format A4 #1: LEMBAR CEKLIS PESANAN ADMIN (Urut #1..#N per Kurir, mencakup Item Gudang + Item Store + Alterasi)
             (() => {
+              const printStockMap = printPayload.stockMapOverride || stockMap;
               const plannedList = printPayload.plannedOrders || [];
               const seqDateStr = printPayload.seqDate || getManualDefaultSeqDate().recommendedDate;
               const todayStr = new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
@@ -7516,7 +7622,7 @@ _WMS Warehouse System_`;
                                     : '-';
                                 const isSold = item.item_status === 'sold_out' || item.item_status === 'cancelled';
                                 const isStore = isStoreFulfilledItem(order, item);
-                                const avail = stockMap.get(cleanSku);
+                                const avail = printStockMap.get(cleanSku);
 
                                 return (
                                   <tr key={`${order.no_pesanan}-${itemIdx}`} className={isSold ? 'opacity-50 line-through' : ''}>
@@ -7626,6 +7732,7 @@ _WMS Warehouse System_`;
             // Format A4 #2 (Opsional): SURAT JALAN (SJ) PICKING LIST GUDANG ber-QR #OUT [invoice_picking]
             // Hanya memuat item fulfillment Gudang/Marketplace yang diurutkan per Lokasi Rak Prioritas (A001 -> D100 -> Kolian -> Blok F)
             (printPayload.blocks || []).map((block, bIdx) => {
+              const printStockMap = printPayload.stockMapOverride || stockMap;
               const invCode =
                 printPayload.invoiceMap?.get(block.courierGroup) ||
                 printPayload.invoiceMap?.get(block.batchNoSj) ||
@@ -7636,7 +7743,7 @@ _WMS Warehouse System_`;
               const operatorName = session?.name || getUserPersonName(session?.username) || 'Admin Gudang';
               const sortedItems = sortManualPickingItemsByLocation(
                 block.pickingItems,
-                (it) => stockMap.get(it.sku)?.primaryLokasi || '-'
+                (it) => printStockMap.get(it.sku)?.primaryLokasi || '-'
               );
               const totalPcs = sortedItems.reduce((s, it) => s + it.qty_req, 0);
 
@@ -7715,7 +7822,7 @@ _WMS Warehouse System_`;
                     </thead>
                     <tbody>
                       {sortedItems.map((it, idx) => {
-                        const avail = stockMap.get(it.sku);
+                        const avail = printStockMap.get(it.sku);
                         const lokasiString =
                           avail && avail.locations.length > 0
                             ? avail.locations.map((l) => `${l.lokasi} [${l.qty}]`).join(', ')
@@ -8086,9 +8193,11 @@ _WMS Warehouse System_`;
           productCatalog={productCatalog}
           actor={session?.name || getUserPersonName(session?.username) || session?.username || 'Admin Gudang'}
           onShowToast={onShowToast}
-          onPrintChecklist={(plannedOrders, seqDate) => handlePrintChecklistA4(plannedOrders, seqDate)}
-          onPrintPickingSj={(blocks, invoiceMap) => {
-            void handlePrintPickingSjA4(blocks, invoiceMap, true);
+          onPrintChecklist={(plannedOrders, seqDate, freshMap) => {
+            void handlePrintChecklistA4(plannedOrders, seqDate, freshMap);
+          }}
+          onPrintPickingSj={(blocks, invoiceMap, freshMap) => {
+            void handlePrintPickingSjA4(blocks, invoiceMap, Boolean(freshMap), freshMap);
           }}
           onCommitted={async (committedOrders) => {
             setSelectedOrders(new Set());

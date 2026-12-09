@@ -4,6 +4,13 @@
 
 ---
 
+## v2.72.4 — 9 Desember 2026
+- **Perbaikan Sinkronisasi Lokasi Rak Live & Status Picking Manual Shipment (`pickingZoneAndAuditService.ts`, `gasManualShipment.ts`, `ManualProcessBatchModal.tsx`, `OnlineProcessBatchModal.tsx`, `ManualShipmentTab.tsx`, `RekapOrderViews.tsx`)**:
+  - **Fix Delta Probe `log_produk.created_at` & SKU Baru (`pickingZoneAndAuditService.ts`)**: Memperbaiki query probe `log_produk` dari `timestamp=gt...` (HTTP 400 `42703`) menjadi `created_at=gt...`, serta mencatat perubahan `RESTOCKED` ke `changes` ketika SKU baru (`!prev`) memiliki stok rak.
+  - **Akurasi Cursor Sync & Sinkronisasi Modal Batch (`gasManualShipment.ts`, `ManualProcessBatchModal.tsx`, `OnlineProcessBatchModal.tsx`)**: Menjaga `recordChannelStockSyncTimestamp('manual')` hanya saat `fetchStockForSkus` berhasil, menghapus fallback `|| new Date().toISOString()` pada `lastStockSyncIso`, menyinkronkan update async `stockMap` parent ke `liveStockMap`, menyertakan seluruh SKU item marketplace aktif di `batchSkus`, serta meneruskan `stockMapOverride` segar langsung ke `onPrintChecklist` & `onPrintPickingSj`.
+  - **Delta Missing-SKU, `stockMapOverride` Cetak, & Refresh Pulihkan Sold (`ManualShipmentTab.tsx`)**: Menambahkan `fetchedStockSkusRef` agar pesanan/SKU baru yang masuk belakangan hanya me-refetch SKU yang belum pernah ditarik (`0` byte egress jika tidak ada SKU baru), menambahkan `stockMapOverride` pada `printPayload` (Ceklis Admin A4, SJ Picking A4, & Cetak Ulang) supaya tidak terpengaruh race condition state, serta me-refresh stok live 1 SKU dan memberi info batch saat `Pulihkan` item `Sold Out`.
+  - **Penyempurnaan Indikator Lokasi (`RekapOrderViews.tsx`)**: Khusus Admin/Gudang (`canViewPickingObstacles && !isStoreUser`) pada mode Tabel & Kartu, menampilkan badge hijau **`✓ Diambil (X/Y)`**, **`Diambil X/Y`**, serta **`Stok 0 · Cek Pick`** (amber lembut) untuk pesanan `diproses` yang picking-nya sudah dicetak agar tidak membingungkan dengan badge merah `Kosong`.
+
 ## v2.72.3 — 9 Desember 2026
 - **Auto-Zoom NDC ~90%, Pencahayaan Studio Tajam & Dual-Angle Gedung HD (`Warehouse3DVisualTab.tsx`, `warehouseExportRenderer.ts`, `WarehouseExportHdModal.tsx`)**:
   - Menghapus kebocoran gizmo floor-resize (`FH`) & handle (`HG`) saat `WMS_EXPORT_STUDIO` aktif agar hasil render bersih tanpa ikon kotak ungu/lingkaran.
