@@ -4,6 +4,14 @@
 
 ---
 
+## v2.71.1 — 9 Desember 2026
+**Modul**: Kloning Struktur & Tata Letak Antar Gedung (`Warehouse3DVisualTab.tsx`, `WMS_FEATURE_REGISTRY.md`)
+- **Fitur Kloning Gedung 1-Klik (`Warehouse3DVisualTab.tsx`)**:
+  - Menambahkan tombol & modal **Kloning Gedung** (tersedia baik di toolbar standar maupun toolbar **Fullscreen Edit**) agar pengguna dapat menyalin desain dari gedung yang sudah ada (mis. **Gudang 1**) ke gedung aktif (mis. **Gudang 3 — Ruko Warehouse NEW**).
+  - Mendukung 2 mode kloning: **Struktur Gedung Saja (Rekomendasi)** yang menyalin dimensi seluruh lantai beserta properti permanen bangunan (`Pintu`, `Tangga`, `Kamar Mandi`, `Jendela`, `Ruangan`, plus opsi `Dinding Partisi`) dan mengosongkan rak/meja/koli agar langsung siap diisi layout baru; serta **Kloning Penuh Semua Aset (Tanpa Kode Rak WMS)** yang menghapus `wmsCode` otomatis untuk mencegah bentrok antar gedung, plus opsi menjaga skala lebar gedung tujuan jika lebar ruko berbeda (`1×` vs `2×`).
+
+---
+
 ## v2.71.0 — 8 Desember 2026
 **Modul**: Multi-Gudang Visual 2D/3D (4 Ruko), Fullscreen Presentasi/Edit, Setup Penempatan Prefix, & Mobile 3D Guard (`Warehouse3DVisualTab.tsx`, `Warehouse2DFloorplanEditor.tsx`, `RackCapacityDashboard.tsx`, `InventoryView.tsx`, `rackCapacityService.ts`, `supabase.ts`)
 - **Arsitektur Multi-Gudang 4 Ruko / 3 Gedung + Extensible (`rackCapacityService.ts`, `Warehouse3DVisualTab.tsx`, `Warehouse2DFloorplanEditor.tsx`)**:

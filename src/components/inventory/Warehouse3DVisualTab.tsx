@@ -28,6 +28,7 @@ import {
   Map as MapIcon,
   Building2,
   Sliders,
+  Copy,
 } from 'lucide-react';
 import type { StockRealtimeItem, ProductItem, UserSession } from '../../types';
 import { cleanProductName, extractCleanSizeToken, extractSizeFromSku } from '../../utils/sortUtils';
@@ -51,6 +52,7 @@ import {
 const WAREHOUSE_3D_DOC_KEY = 'warehouse_3d_layout_v1';
 const LOCAL_STORAGE_3D_KEY = 'wms3d';
 const LOCAL_STORAGE_3D_UPDATED_AT_KEY = 'wms3d_updated_at';
+const CORE_BUILDING_STRUCTURE_TYPES = new Set(['door', 'window', 'stairs', 'bath', 'room']);
 
 export interface Warehouse3DVisualTabProps {
   stockRows: StockRealtimeItem[];
@@ -1112,6 +1114,12 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
   const isPresentation = isFullscreen && fullscreenMode === 'preview';
   const enteredNativeFsRef = useRef(false);
   const [isSidePanelHidden, setIsSidePanelHidden] = useState(false);
+  const [isCloneModalOpen, setIsCloneModalOpen] = useState(false);
+  const [cloneSourceBuildingId, setCloneSourceBuildingId] = useState<string>('gudang_1');
+  const [cloneMode, setCloneMode] = useState<'STRUCTURE_ONLY' | 'FULL_NO_CODES'>('STRUCTURE_ONLY');
+  const [cloneIncludeWalls, setCloneIncludeWalls] = useState<boolean>(true);
+  const [cloneKeepTargetWidth, setCloneKeepTargetWidth] = useState<boolean>(false);
+  const [isCloning, setIsCloning] = useState<boolean>(false);
   const [isAutoRotate, setIsAutoRotate] = useState(false);
   const [activeFloor, setActiveFloor] = useState<'ALL' | number>('ALL');
   const [activeCameraPreset, setActiveCameraPreset] = useState<number>(0);
@@ -1681,6 +1689,147 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
     }
   };
 
+  const loadBestSourceLayoutForClone = useCallback(
+    async (sourceBld: WarehouseBuilding): Promise<Warehouse3DLayoutState> => {
+      const memStr = latestStateByBuildingRef.current[sourceBld.id];
+      if (memStr) {
+        try {
+          const parsed = JSON.parse(memStr);
+          if (parsed && Array.isArray(parsed.floors) && parsed.floors.length >= 1 && Array.isArray(parsed.objs)) {
+            return parsed;
+          }
+        } catch {}
+      }
+      try {
+        const stored = localStorage.getItem(sourceBld.storageKey);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && Array.isArray(parsed.floors) && parsed.floors.length >= 1 && Array.isArray(parsed.objs)) {
+            return parsed;
+          }
+        }
+      } catch {}
+      try {
+        const docs = await getSystemDocs(sourceBld.docKey);
+        const found = Array.isArray(docs) ? docs.find((d) => d.section_id === sourceBld.docKey) : null;
+        if (found?.content) {
+          const remote = typeof found.content === 'string' ? JSON.parse(found.content) : found.content;
+          if (remote && Array.isArray(remote.floors) && remote.floors.length >= 1 && Array.isArray(remote.objs)) {
+            try {
+              localStorage.setItem(sourceBld.storageKey, JSON.stringify(remote));
+            } catch {}
+            return remote;
+          }
+        }
+      } catch {}
+      return buildDefaultSeedForBuilding(sourceBld);
+    },
+    []
+  );
+
+  const handleOpenCloneModal = useCallback(() => {
+    const defaultSource =
+      activeBuilding.id !== 'gudang_1'
+        ? 'gudang_1'
+        : buildings.find((b) => b.id !== activeBuilding.id)?.id || 'gudang_1';
+    setCloneSourceBuildingId(defaultSource);
+    setCloneMode('STRUCTURE_ONLY');
+    setCloneIncludeWalls(true);
+    setCloneKeepTargetWidth(false);
+    setIsCloneModalOpen(true);
+  }, [activeBuilding.id, buildings]);
+
+  const handleExecuteCloneBuilding = useCallback(async () => {
+    const sourceBld = buildings.find((b) => b.id === cloneSourceBuildingId);
+    if (!sourceBld || sourceBld.id === activeBuilding.id) return;
+    setIsCloning(true);
+    try {
+      const sourceLayout = await loadBestSourceLayoutForClone(sourceBld);
+      const targetWidthMeters = (activeBuilding.widthMultiplier || 1) * 4;
+      const shouldKeepWidth =
+        cloneKeepTargetWidth && activeBuilding.widthMultiplier !== sourceBld.widthMultiplier;
+
+      const clonedFloors = (sourceLayout.floors || []).map((f) => ({
+        ...f,
+        ...(shouldKeepWidth ? { W: targetWidthMeters } : {}),
+      }));
+
+      const rawObjs = (sourceLayout.objs || []).filter((o) => {
+        if (cloneMode === 'FULL_NO_CODES') return true;
+        if (CORE_BUILDING_STRUCTURE_TYPES.has(o.type)) return true;
+        if (cloneIncludeWalls && o.type === 'wall') return true;
+        return false;
+      });
+
+      const clonedObjs = rawObjs.map((o, idx) => {
+        const copyObj = JSON.parse(JSON.stringify(o));
+        copyObj.id = idx + 1;
+        delete copyObj.wmsCode;
+        return copyObj;
+      });
+
+      const clonedLayout: Warehouse3DLayoutState = {
+        floors: clonedFloors,
+        objs: clonedObjs,
+        cur: 0,
+        sel: null,
+        uid: clonedObjs.length + 1,
+        all: false,
+        walls: sourceLayout.walls ?? true,
+        cl: sourceLayout.cl ?? true,
+        snap: sourceLayout.snap ?? 0.05,
+        ms: [],
+        gid: Math.max(1, ...clonedObjs.map((o) => Number(o.gid) || 0)) + 1,
+        v2: 1,
+        th: sourceLayout.th || 'dark',
+        mg: sourceLayout.mg ?? true,
+      };
+
+      const str = JSON.stringify(clonedLayout);
+      setLayoutState(clonedLayout);
+      setSelectedRackInfo(null);
+      setActiveFloor('ALL');
+      latestStateByBuildingRef.current[activeBuilding.id] = str;
+      try {
+        localStorage.setItem(activeBuilding.storageKey, str);
+      } catch {}
+      unsavedByBuildingRef.current = { ...unsavedByBuildingRef.current, [activeBuilding.id]: true };
+      setUnsavedByBuilding((prev) => ({ ...prev, [activeBuilding.id]: true }));
+
+      iframeRef.current?.contentWindow?.postMessage(
+        {
+          type: 'WMS_LOAD_CLOUD_STATE',
+          payload: clonedLayout,
+          storageKey: activeBuilding.storageKey,
+          buildingId: activeBuilding.id,
+          skipAutoMap: true,
+          resetHistory: true,
+          resetCamera: true,
+        },
+        '*'
+      );
+
+      setIsCloneModalOpen(false);
+      onNotify?.(
+        `Berhasil mengkloning ${clonedFloors.length} lantai & ${clonedObjs.length} aset ${cloneMode === 'STRUCTURE_ONLY' ? 'struktur permanen ' : ''}dari ${sourceBld.shortName} ke ${activeBuilding.shortName}. Silakan isi rak lalu klik "Simpan ke Server".`,
+        'success'
+      );
+    } catch (err: any) {
+      onNotify?.(err?.message || 'Gagal mengkloning tata letak gedung', 'error');
+    } finally {
+      setIsCloning(false);
+    }
+  }, [
+    buildings,
+    cloneSourceBuildingId,
+    activeBuilding,
+    cloneKeepTargetWidth,
+    cloneMode,
+    cloneIncludeWalls,
+    loadBestSourceLayoutForClone,
+    onNotify,
+  ]);
+
   const handleResetDefaultLayout = () => {
     if (
       !window.confirm(
@@ -2164,6 +2313,18 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
               </button>
             </div>
 
+            {buildings.length > 1 && (
+              <button
+                type="button"
+                onClick={handleOpenCloneModal}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center gap-1.5 cursor-pointer"
+                title={`Kloning struktur / tata letak dari gedung lain ke ${activeBuilding.shortName}`}
+              >
+                <Copy className="w-3.5 h-3.5 text-indigo-400" />
+                <span>Kloning Gedung</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => switchFullscreenMode('preview')}
@@ -2265,6 +2426,18 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
                 <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
                   Belum ada prefix ditempatkan di {activeBuilding.shortName}
                 </span>
+              )}
+
+              {buildings.length > 1 && (
+                <button
+                  type="button"
+                  onClick={handleOpenCloneModal}
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  title={`Salin struktur gedung (pintu, tangga, kamar mandi) atau tata letak penuh dari gedung lain ke ${activeBuilding.shortName}`}
+                >
+                  <Copy className="w-3.5 h-3.5 text-indigo-500" />
+                  <span>Kloning Gedung</span>
+                </button>
               )}
 
               {onOpenSetupModal && (
@@ -2649,6 +2822,159 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
           sandbox="allow-scripts allow-same-origin allow-downloads allow-popups"
         />
       </div>
+
+      {/* ========================================================
+          F. MODAL KLONING GEDUNG (STRUKTUR PERMANEN / PENUH)
+          ======================================================== */}
+      {isCloneModalOpen && (() => {
+        const sourceOptions = buildings.filter((b) => b.id !== activeBuilding.id);
+        const selectedSource =
+          sourceOptions.find((b) => b.id === cloneSourceBuildingId) || sourceOptions[0] || null;
+        const widthDiffers =
+          selectedSource && selectedSource.widthMultiplier !== activeBuilding.widthMultiplier;
+
+        return (
+          <div className="fixed inset-0 z-[140] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden text-slate-900 dark:text-slate-100">
+              <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                    <Copy className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold truncate">
+                      Kloning Gedung ke {activeBuilding.shortName}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      Salin ukuran lantai &amp; properti bangunan dari gedung lain
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => !isCloning && setIsCloneModalOpen(false)}
+                  className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-200 text-[11px] leading-relaxed">
+                  Denah saat ini di <b>{activeBuilding.name}</b> akan diganti dengan hasil kloning dari gedung sumber. Perubahan belum ditimpa ke server sampai Anda klik <b>Simpan ke Server</b>.
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Pilih Gedung Sumber Kloning
+                  </label>
+                  <select
+                    value={selectedSource?.id || ''}
+                    onChange={(e) => setCloneSourceBuildingId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                  >
+                    {sourceOptions.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} ({b.rukoCount} ruko · {b.floorsCount} lt · lebar {b.widthMultiplier * 4}m)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    Yang Akan Dikloning
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setCloneMode('STRUCTURE_ONLY')}
+                    className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                      cloneMode === 'STRUCTURE_ONLY'
+                        ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-500 ring-1 ring-indigo-500/30'
+                        : 'bg-slate-50 dark:bg-[#0E1420] border-slate-200 dark:border-slate-800 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-slate-900 dark:text-white">
+                        Struktur Gedung Saja (Rekomendasi)
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">
+                        Siap Diisi Rak Baru
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                      Menyalin ukuran seluruh lantai serta properti tetap: <b>Pintu, Tangga, Kamar Mandi, Jendela, Ruangan</b> (tanpa rak/meja/koli).
+                    </p>
+                  </button>
+
+                  {cloneMode === 'STRUCTURE_ONLY' && (
+                    <label className="flex items-center gap-2 pl-2 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={cloneIncludeWalls}
+                        onChange={(e) => setCloneIncludeWalls(e.target.checked)}
+                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>Sertakan dinding partisi dari gedung sumber</span>
+                    </label>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setCloneMode('FULL_NO_CODES')}
+                    className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                      cloneMode === 'FULL_NO_CODES'
+                        ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-500 ring-1 ring-indigo-500/30'
+                        : 'bg-slate-50 dark:bg-[#0E1420] border-slate-200 dark:border-slate-800 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="font-extrabold text-slate-900 dark:text-white">
+                      Kloning Penuh Semua Aset (Tanpa Kode Rak WMS)
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                      Menyalin struktur beserta seluruh posisi rak, meja &amp; kursi, tetapi kode rak WMS dikosongkan agar tidak bentrok dengan gedung sumber.
+                    </p>
+                  </button>
+                </div>
+
+                {widthDiffers && selectedSource && (
+                  <label className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-[#0E1420] border border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cloneKeepTargetWidth}
+                      onChange={(e) => setCloneKeepTargetWidth(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>
+                      Pertahankan lebar gedung tujuan ({activeBuilding.widthMultiplier * 4}m) alih-alih mengikuti lebar {selectedSource.shortName} ({selectedSource.widthMultiplier * 4}m)
+                    </span>
+                  </label>
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0E1420] flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsCloneModalOpen(false)}
+                  disabled={isCloning}
+                  className="px-4 py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExecuteCloneBuilding}
+                  disabled={isCloning || !selectedSource}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>{isCloning ? 'Mengkloning...' : `Terapkan Kloning ke ${activeBuilding.shortName}`}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

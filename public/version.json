@@ -1,11 +1,11 @@
 {
-  "version": "v2.71.0",
-  "versionCode": 910,
-  "buildDate": "8 Desember 2026",
-  "buildHash": "wms-261208-v910-2150",
-  "releaseTitle": "WMS v2.71.0 — Multi-Gudang Visual 2D/3D (4 Ruko), Fullscreen Presentasi/Edit & Setup Prefix",
+  "version": "v2.71.1",
+  "versionCode": 911,
+  "buildDate": "9 Desember 2026",
+  "buildHash": "wms-261209-v911-0722",
+  "releaseTitle": "WMS v2.71.1 — Kloning Struktur & Tata Letak Antar Gedung (2D/3D)",
   "releaseNotes": [
-    "Multi-gedung 4 ruko (Gudang 1 Warehouse, Gudang 2 Blok F 2x ruko + Office, Gudang 3 Warehouse NEW + tambah gedung), pengaturan penempatan prefix di Setup Kapasitas, True Browser Fullscreen mendukung mode Preview Only & Edit, serta menyembunyikan Visual 3D di tampilan mobile"
+    "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
   ],
   "minSupportedVersion": "v2.0.0"
 }

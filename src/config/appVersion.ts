@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.71.0",
-  "versionCode": 910,
-  "buildDate": "8 Desember 2026",
-  "buildHash": "wms-261208-v910-2150",
-  "releaseTitle": "WMS v2.71.0 — Multi-Gudang Visual 2D/3D (4 Ruko), Fullscreen Presentasi/Edit & Setup Prefix",
+  "version": "v2.71.1",
+  "versionCode": 911,
+  "buildDate": "9 Desember 2026",
+  "buildHash": "wms-261209-v911-0722",
+  "releaseTitle": "WMS v2.71.1 — Kloning Struktur & Tata Letak Antar Gedung (2D/3D)",
   "releaseNotes": [
-    "Multi-gedung 4 ruko (Gudang 1 Warehouse, Gudang 2 Blok F 2x ruko + Office, Gudang 3 Warehouse NEW + tambah gedung), pengaturan penempatan prefix di Setup Kapasitas, True Browser Fullscreen mendukung mode Preview Only & Edit, serta menyembunyikan Visual 3D di tampilan mobile"
+    "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.71.0",
+    "versionCode": 910,
+    "buildDate": "8 Desember 2026",
+    "buildHash": "wms-261208-v910-2150",
+    "releaseTitle": "WMS v2.71.0 — Multi-Gudang Visual 2D/3D (4 Ruko), Fullscreen Presentasi/Edit & Setup Prefix",
+    "releaseNotes": [
+      "Multi-gedung 4 ruko (Gudang 1 Warehouse, Gudang 2 Blok F 2x ruko + Office, Gudang 3 Warehouse NEW + tambah gedung), pengaturan penempatan prefix di Setup Kapasitas, True Browser Fullscreen mendukung mode Preview Only & Edit, serta menyembunyikan Visual 3D di tampilan mobile"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.70.3",
     "versionCode": 903,
@@ -115,19 +126,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Memperbaiki bug stok Store tidak muncul saat Cetak Lembar Ceklis A4 / SJ Picking / tabel ketika SKU belum di stockMap (fallback 0-egress ke Master Produk)",
       "Memperbaiki prioritas baca dealpos_channels atas cache b yang stale dan melengkapi merge b & d di syncSmartLowEgressCache()",
       "Menambahkan pembacaan flat dealpos_channels untuk Store non-prioritas sambil tetap memblokir Tag Price TP"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.69.0",
-    "versionCode": 890,
-    "buildDate": "7 Desember 2026",
-    "buildHash": "wms-261207-v890-1301",
-    "releaseTitle": "WMS v2.69.0 — Rekap Laporan Cut-Off Harian Pesanan Diproses (PDF & Excel)",
-    "releaseNotes": [
-      "Rekap Cut-Off Harian PDF & Excel untuk pesanan yang sudah berpindah dari Siap Diproses (tanpa kolom lokasi picking)",
-      "Mendukung 5 kanal lengkap: Shopee, TikTok & Tokopedia, Website, WooCommerce, dan Lazada (satuan maupun gabungan Semua Kanal)",
-      "Akses cepat di header Pesanan Saya & menu Utilitas tab Marketplace dengan query on-demand hemat egress & isolasi role non-Store"
     ],
     "minSupportedVersion": "v2.0.0"
   }
