@@ -50,6 +50,7 @@ export const RESOLUTION_MAP: Record<ExportResolutionKey, { width: number; height
 
 const STORAGE_TYPES = new Set(['shelf', 'rack', 'koli', 'sewrack', 'shoerack']);
 const ARCH_TYPES = new Set(['wall', 'door', 'window', 'stairs', 'room', 'bath', 'walkway', 'packing_area']);
+const SILENT_ACCESSORY_TYPES = new Set(['laptop', 'printer', 'chair']);
 
 const DEFAULT_COLOR_BY_TYPE: Record<string, string> = {
   shelf: '#c9a26b',
@@ -204,25 +205,84 @@ function strokeRoundRect(
   ctx.stroke();
 }
 
-function drawOutlinedText(
+interface BlueprintTextOpts {
+  weight?: number;
+  family?: string;
+  fill?: string;
+  outline?: string;
+  outlinePx?: number;
+  angleRad?: number;
+  align?: CanvasTextAlign;
+  baseline?: CanvasTextBaseline;
+}
+
+/**
+ * Renders Canvas 2D text in real CSS/device pixels while inside a meter-scaled blueprint transform.
+ * Avoids Chromium dropping sub-1px world-space fonts (e.g. `0.18px`) and strictly fits within `maxMeterWidth`.
+ */
+function drawBlueprintText(
   ctx: CanvasRenderingContext2D,
-  text: string,
-  x: number,
-  y: number,
-  fillStyle: string,
-  outlineStyle = 'rgba(255,255,255,0.92)',
-  outlinePx = 3
+  scale: number,
+  rawText: string,
+  mx: number,
+  my: number,
+  meterFontSize: number,
+  maxMeterWidth: number,
+  opts: BlueprintTextOpts = {}
 ) {
+  const txt = String(rawText || '').trim();
+  if (!txt || scale <= 0) return;
+  const weight = opts.weight ?? 800;
+  const family = opts.family ?? 'system-ui, -apple-system, sans-serif';
+  const fill = opts.fill ?? '#0f172a';
+  const outline = opts.outline ?? 'rgba(255,255,255,0.92)';
+  const outlinePx = opts.outlinePx ?? 3;
+  const maxPx = Math.max(14, maxMeterWidth * scale);
+
+  ctx.save();
+  ctx.translate(mx, my);
+  if (opts.angleRad) ctx.rotate(opts.angleRad);
+  ctx.scale(1 / scale, 1 / scale);
+
+  let fontPx = Math.max(9.5, Math.min(28, Math.round(meterFontSize * scale * 10) / 10));
+  ctx.font = `${weight} ${fontPx}px ${family}`;
+  let measured = ctx.measureText(txt).width;
+
+  if (measured > maxPx && fontPx > 9) {
+    fontPx = Math.max(8.5, Math.floor((fontPx * (maxPx / measured)) * 10) / 10);
+    ctx.font = `${weight} ${fontPx}px ${family}`;
+    measured = ctx.measureText(txt).width;
+  }
+
+  let fitted = txt;
+  if (measured > maxPx) {
+    let lo = 1;
+    let hi = txt.length - 1;
+    let best = '';
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const cand = `${txt.slice(0, mid)}…`;
+      if (ctx.measureText(cand).width <= maxPx) {
+        best = cand;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    fitted = best || txt.slice(0, 2);
+  }
+
+  ctx.textAlign = opts.align ?? 'center';
+  ctx.textBaseline = opts.baseline ?? 'middle';
   if (outlinePx > 0) {
-    ctx.save();
     ctx.lineJoin = 'round';
     ctx.lineWidth = outlinePx;
-    ctx.strokeStyle = outlineStyle;
-    ctx.strokeText(text, x, y);
-    ctx.restore();
+    ctx.strokeStyle = outline;
+    ctx.strokeText(fitted, 0, 0, maxPx);
   }
-  ctx.fillStyle = fillStyle;
-  ctx.fillText(text, x, y);
+  ctx.fillStyle = fill;
+  ctx.fillText(fitted, 0, 0, maxPx);
+  ctx.restore();
 }
 
 /**
@@ -287,12 +347,23 @@ export function renderFloor2DToCanvas(
     ctx.stroke();
   }
 
-  // Axis dimension badge on top perimeter
-  ctx.font = `700 ${Math.max(0.22, Math.min(0.32, px(12)))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'bottom';
-  ctx.fillStyle = '#64748b';
-  ctx.fillText(`${L.toFixed(1)} m × ${W.toFixed(1)} m`, 0, -W / 2 - 0.2);
+  // Axis dimension badge on top perimeter (pixel-space text)
+  drawBlueprintText(
+    ctx,
+    scale,
+    `${L.toFixed(1)} m × ${W.toFixed(1)} m`,
+    0,
+    -W / 2 - 0.16,
+    0.26,
+    L,
+    {
+      weight: 700,
+      family: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+      fill: '#64748b',
+      outlinePx: 0,
+      baseline: 'bottom',
+    }
+  );
 
   // Sort objects into CAD z-order layers matching Warehouse2DFloorplanEditor
   const zones: WarehouseObjItem[] = [];
@@ -342,13 +413,27 @@ export function renderFloor2DToCanvas(
       strokeRoundRect(ctx, -w / 2, -d / 2, w, d, 0.08);
       ctx.restore();
       if (showLabels) {
-        ctx.save();
-        ctx.rotate(-rotRad);
-        ctx.font = `700 ${Math.min(0.22, d * 0.28)}px system-ui, -apple-system, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        drawOutlinedText(ctx, o.tg || o.n || 'Walkway', 0, 0, '#475569', 'rgba(255,255,255,0.85)', px(3));
-        ctx.restore();
+        const isRot90 = Math.abs((Number(o.rot) || 0) % 180) === 90;
+        const effW = isRot90 ? d : w;
+        const effH = isRot90 ? w : d;
+        const lbl = o.tg || o.n || 'Walkway';
+        const vert = effH > effW * 1.35 && lbl.length > 4;
+        drawBlueprintText(
+          ctx,
+          scale,
+          lbl,
+          0,
+          0,
+          Math.min(0.22, (vert ? effW : effH) * 0.34),
+          (vert ? effH : effW) * 0.9,
+          {
+            weight: 700,
+            fill: '#475569',
+            outline: 'rgba(255,255,255,0.88)',
+            outlinePx: 2.5,
+            angleRad: vert ? -rotRad - Math.PI / 2 : -rotRad,
+          }
+        );
       }
       ctx.restore();
       return;
@@ -376,13 +461,13 @@ export function renderFloor2DToCanvas(
       strokeRoundRect(ctx, w * 0.14, -d * 0.22, boxW, boxH, 0.03);
 
       if (showLabels) {
-        ctx.save();
-        ctx.rotate(-rotRad);
-        ctx.font = `800 0.18px system-ui, -apple-system, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        drawOutlinedText(ctx, o.tg || o.n || 'Peti / Packing', 0, 0.02, '#1e293b', 'rgba(255,255,255,0.9)', px(3.5));
-        ctx.restore();
+        const isRot90 = Math.abs((Number(o.rot) || 0) % 180) === 90;
+        const effW = isRot90 ? d : w;
+        drawBlueprintText(ctx, scale, o.tg || o.n || 'Peti / Packing', 0, 0.02, 0.18, effW * 0.88, {
+          fill: '#1e293b',
+          outlinePx: 3,
+          angleRad: -rotRad,
+        });
       }
       ctx.restore();
       return;
@@ -398,13 +483,25 @@ export function renderFloor2DToCanvas(
       fillRoundRect(ctx, -w * 0.32, -d * 0.26, w * 0.22, d * 0.18, 0.02);
       fillRoundRect(ctx, w * 0.1, -d * 0.26, w * 0.22, d * 0.18, 0.02);
       if (showLabels) {
-        ctx.save();
-        ctx.rotate(-rotRad);
-        ctx.font = `800 0.17px system-ui, -apple-system, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        drawOutlinedText(ctx, o.tg || o.n || 'Meja QC', 0, 0.04, '#0f172a', 'rgba(255,255,255,0.9)', px(3.5));
-        ctx.restore();
+        const isRot90 = Math.abs((Number(o.rot) || 0) % 180) === 90;
+        const effW = isRot90 ? d : w;
+        const effH = isRot90 ? w : d;
+        const lbl = o.tg || o.n || 'Meja QC';
+        const vert = effH > effW * 1.35 && lbl.length > 4;
+        drawBlueprintText(
+          ctx,
+          scale,
+          lbl,
+          0,
+          0.03,
+          Math.min(0.17, (vert ? effW : effH) * 0.34),
+          (vert ? effH : effW) * 0.88,
+          {
+            fill: '#0f172a',
+            outlinePx: 3,
+            angleRad: vert ? -rotRad - Math.PI / 2 : -rotRad,
+          }
+        );
       }
       ctx.restore();
       return;
@@ -436,13 +533,13 @@ export function renderFloor2DToCanvas(
       ctx.lineTo(0.12, -d * 0.18);
       ctx.stroke();
       if (showLabels) {
-        ctx.save();
-        ctx.rotate(-rotRad);
-        ctx.font = `800 0.16px system-ui, -apple-system, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        drawOutlinedText(ctx, o.tg || 'Tangga', 0, 0.02, '#0f172a', 'rgba(255,255,255,0.92)', px(3.5));
-        ctx.restore();
+        const isRot90 = Math.abs((Number(o.rot) || 0) % 180) === 90;
+        const effW = isRot90 ? d : w;
+        drawBlueprintText(ctx, scale, o.tg || 'Tangga', 0, 0.02, 0.16, effW * 0.88, {
+          fill: '#0f172a',
+          outlinePx: 3,
+          angleRad: -rotRad,
+        });
       }
       ctx.restore();
       return;
@@ -513,10 +610,10 @@ export function renderFloor2DToCanvas(
       if (showLabels) {
         ctx.save();
         ctx.rotate(-rotRad);
-        ctx.font = `800 0.18px system-ui, -apple-system, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        drawOutlinedText(ctx, o.tg || o.n || 'Ruangan', 0, -d / 2 + 0.24, '#334155', 'rgba(255,255,255,0.9)', px(3.5));
+        drawBlueprintText(ctx, scale, o.tg || o.n || 'Ruangan', 0, -d / 2 + 0.24, 0.18, w * 0.88, {
+          fill: '#334155',
+          outlinePx: 3,
+        });
         ctx.restore();
       }
       ctx.restore();
@@ -545,10 +642,10 @@ export function renderFloor2DToCanvas(
       if (showLabels) {
         ctx.save();
         ctx.rotate(-rotRad);
-        ctx.font = `800 0.16px system-ui, -apple-system, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        drawOutlinedText(ctx, o.tg || o.n || 'Kamar Mandi', 0, d * 0.22, '#0369a1', 'rgba(255,255,255,0.92)', px(3));
+        drawBlueprintText(ctx, scale, o.tg || o.n || 'Kamar Mandi', 0, d * 0.22, 0.16, w * 0.88, {
+          fill: '#0369a1',
+          outlinePx: 3,
+        });
         ctx.restore();
       }
       ctx.restore();
@@ -571,43 +668,74 @@ export function renderFloor2DToCanvas(
         const isRot90 = Math.abs((Number(o.rot) || 0) % 180) === 90;
         const effW = isRot90 ? d : w;
         const effH = isRot90 ? w : d;
-        const codeFont = Math.min(0.18, Math.max(0.095, effW * 0.19));
-        const pctFont = Math.min(0.135, Math.max(0.08, effW * 0.135));
-        const barW = Math.max(0.26, effW * 0.78);
-        const barH = Math.max(0.05, Math.min(0.08, effH * 0.14));
-        const fillRatio = stats ? Math.min(1, Math.max(0, stats.pct / 100)) : 0;
+        const vert = !stats && effH > effW * 1.35 && labelCode.length > 4;
 
-        ctx.save();
-        ctx.rotate(-rotRad);
-        ctx.font = `900 ${codeFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const shownCode = labelCode.length > 10 ? `${labelCode.slice(0, 9)}…` : labelCode;
-        drawOutlinedText(
-          ctx,
-          shownCode,
-          0,
-          stats ? -effH * 0.17 : 0,
-          '#0f172a',
-          'rgba(255,255,255,0.9)',
-          px(2.5)
-        );
-        if (stats) {
-          ctx.font = `800 ${pctFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-          ctx.fillStyle = stats.bucket === 'OVER' ? '#be123c' : '#334155';
-          ctx.fillText(
-            stats.bucket === 'OVER' ? `${stats.curQty}/${stats.maxCap}` : `${stats.pct}%`,
+        if (vert) {
+          drawBlueprintText(
+            ctx,
+            scale,
+            labelCode,
             0,
-            effH * 0.03
+            0,
+            Math.min(0.17, effW * 0.34),
+            effH * 0.86,
+            {
+              weight: 900,
+              family: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+              fill: '#0f172a',
+              outlinePx: 2.5,
+              angleRad: -rotRad - Math.PI / 2,
+            }
           );
-          ctx.fillStyle = '#e2e8f0';
-          fillRoundRect(ctx, -barW / 2, effH * 0.19, barW, barH, barH / 2);
-          if (fillRatio > 0) {
-            ctx.fillStyle = stats.barHex;
-            fillRoundRect(ctx, -barW / 2, effH * 0.19, Math.max(barH, barW * fillRatio), barH, barH / 2);
+        } else {
+          const codeFont = Math.min(0.17, Math.max(0.09, effW * 0.2));
+          const pctFont = Math.min(0.13, Math.max(0.08, effW * 0.14));
+          const barW = Math.max(0.24, effW * 0.78);
+          const barH = Math.max(0.05, Math.min(0.08, effH * 0.14));
+          const fillRatio = stats ? Math.min(1, Math.max(0, stats.pct / 100)) : 0;
+
+          ctx.save();
+          ctx.rotate(-rotRad);
+          drawBlueprintText(
+            ctx,
+            scale,
+            labelCode,
+            0,
+            stats ? -effH * 0.19 : 0,
+            codeFont,
+            effW * 0.88,
+            {
+              weight: 900,
+              family: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+              fill: '#0f172a',
+              outlinePx: 2.5,
+            }
+          );
+          if (stats) {
+            drawBlueprintText(
+              ctx,
+              scale,
+              stats.bucket === 'OVER' ? `${stats.curQty}/${stats.maxCap}` : `${stats.pct}%`,
+              0,
+              effH * 0.03,
+              pctFont,
+              effW * 0.88,
+              {
+                weight: 800,
+                family: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                fill: stats.bucket === 'OVER' ? '#be123c' : '#334155',
+                outlinePx: 0,
+              }
+            );
+            ctx.fillStyle = '#e2e8f0';
+            fillRoundRect(ctx, -barW / 2, effH * 0.19, barW, barH, barH / 2);
+            if (fillRatio > 0) {
+              ctx.fillStyle = stats.barHex;
+              fillRoundRect(ctx, -barW / 2, effH * 0.19, Math.max(barH, barW * fillRatio), barH, barH / 2);
+            }
           }
+          ctx.restore();
         }
-        ctx.restore();
       }
       ctx.restore();
       return;
@@ -618,7 +746,7 @@ export function renderFloor2DToCanvas(
     const baseColor = isZone ? o.tc || o.c || '#3b82f6' : o.c || defCol;
 
     ctx.save();
-    ctx.globalAlpha = isZone ? 0.14 : 0.6;
+    ctx.globalAlpha = isZone ? 0.14 : 0.62;
     ctx.fillStyle = baseColor;
     fillRoundRect(ctx, -w / 2, -d / 2, w, d, isZone ? 0.09 : 0.04);
     ctx.restore();
@@ -630,18 +758,34 @@ export function renderFloor2DToCanvas(
     strokeRoundRect(ctx, -w / 2, -d / 2, w, d, isZone ? 0.09 : 0.04);
     ctx.restore();
 
-    if (showLabels) {
+    // Clean minimalist CAD silhouette details for chair/laptop/printer
+    if (o.type === 'chair') {
+      ctx.fillStyle = '#1e293b';
+      fillRoundRect(ctx, -w * 0.38, d * 0.24, w * 0.76, Math.max(0.06, d * 0.18), 0.03);
+    } else if (o.type === 'laptop') {
+      ctx.fillStyle = '#334155';
+      fillRoundRect(ctx, -w * 0.36, -d * 0.32, w * 0.72, d * 0.24, 0.015);
+    } else if (o.type === 'printer') {
+      ctx.fillStyle = '#ffffff';
+      fillRoundRect(ctx, -w * 0.3, d * 0.18, w * 0.6, d * 0.22, 0.015);
+    }
+
+    const isElevatedAccessory = Number(o.y || 0) > 0.15;
+    if (showLabels && !SILENT_ACCESSORY_TYPES.has(o.type) && !isElevatedAccessory) {
       const lbl = o.wmsCode || o.tg || o.n || TYPE_SHORT_LABEL[o.type] || '';
       if (lbl) {
-        ctx.save();
-        ctx.rotate(-rotRad);
-        const fSz = isZone ? 0.22 : Math.max(0.11, Math.min(0.16, Math.max(w, d) * 0.22));
-        ctx.font = `800 ${fSz}px system-ui, -apple-system, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const trimmed = lbl.length > 18 ? `${lbl.slice(0, 17)}…` : lbl;
-        drawOutlinedText(ctx, trimmed, 0, 0.02, '#1e293b', 'rgba(255,255,255,0.9)', px(3));
-        ctx.restore();
+        const isRot90 = Math.abs((Number(o.rot) || 0) % 180) === 90;
+        const effW = isRot90 ? d : w;
+        const effH = isRot90 ? w : d;
+        const vert = !isZone && effH > effW * 1.35 && lbl.length > 4;
+        const availSpan = isZone ? effW * 0.92 : (vert ? effH : effW) * 0.88;
+        const fSz = isZone ? 0.22 : Math.max(0.1, Math.min(0.16, (vert ? effW : effH) * 0.36));
+        drawBlueprintText(ctx, scale, lbl, 0, 0, fSz, availSpan, {
+          fill: '#1e293b',
+          outline: 'rgba(255,255,255,0.92)',
+          outlinePx: 3,
+          angleRad: vert ? -rotRad - Math.PI / 2 : -rotRad,
+        });
       }
     }
 
@@ -798,6 +942,7 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
     ctx.fillStyle = '#4f46e5';
     fillRoundRect(ctx, pad + 18 * s, pad + 20 * s, 8 * s, headerH - 40 * s, 4 * s);
 
+    const maxLeftW = Math.round((width - pad * 2) * 0.62);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillStyle = '#0f172a';
@@ -805,7 +950,8 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
     ctx.fillText(
       `${opts.buildingName} — ${opts.floorLabel}`,
       pad + 42 * s,
-      pad + headerH * 0.36
+      pad + headerH * 0.36,
+      maxLeftW
     );
 
     const specText = opts.isAllFloors
@@ -828,7 +974,7 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
 
     ctx.fillStyle = '#475569';
     ctx.font = `600 ${Math.round(16 * s)}px system-ui, -apple-system, sans-serif`;
-    ctx.fillText(`${specText}   ·   ${modeTitle}`, pad + 42 * s, pad + headerH * 0.7);
+    ctx.fillText(`${specText}   ·   ${modeTitle}`, pad + 42 * s, pad + headerH * 0.7, maxLeftW);
 
     const nowStr = new Date().toLocaleString('id-ID', {
       day: '2-digit',
@@ -904,6 +1050,8 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
   ) => {
     const img = await loadImage(dataUrl);
     ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.beginPath();
     ctx.roundRect(rect.x, rect.y, rect.width, rect.height, (compact ? 10 : 12) * s);
     ctx.clip();
@@ -1163,7 +1311,7 @@ export async function downloadAssetsAsPdf(assets: GeneratedFloorAsset[], pdfFile
   });
   assets.forEach((asset, idx) => {
     if (idx > 0) pdf.addPage([297, 167], 'landscape');
-    pdf.addImage(asset.dataUrl, 'PNG', 0, 0, 297, 167, undefined, 'FAST');
+    pdf.addImage(asset.dataUrl, 'PNG', 0, 0, 297, 167, undefined, 'MEDIUM');
   });
   pdf.save(pdfFileName.endsWith('.pdf') ? pdfFileName : `${pdfFileName}.pdf`);
 }

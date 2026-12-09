@@ -1,9 +1,9 @@
 {
-  "version": "v2.72.1",
-  "versionCode": 921,
+  "version": "v2.72.2",
+  "versionCode": 922,
   "buildDate": "9 Desember 2026",
-  "buildHash": "wms-261209-v921-0911",
-  "releaseTitle": "WMS v2.72.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261209-v922-0930",
+  "releaseTitle": "WMS v2.72.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
   ],

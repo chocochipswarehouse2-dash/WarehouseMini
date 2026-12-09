@@ -273,6 +273,29 @@ const QUICK_COLOR_SWATCHES = [
 
 const STORAGE_TYPES = new Set(['shelf', 'rack', 'koli', 'sewrack', 'shoerack']);
 const ARCH_TYPES = new Set(['wall', 'door', 'window', 'stairs', 'room', 'bath', 'walkway', 'packing_area']);
+const SILENT_ACCESSORY_TYPES = new Set(['laptop', 'printer', 'chair']);
+
+function fitSvgLabel(
+  raw: string,
+  availSpanM: number,
+  desiredFontM: number
+): { text: string; fontSize: number } {
+  const txt = String(raw || '').trim();
+  if (!txt) return { text: '', fontSize: desiredFontM };
+  const safeSpan = Math.max(0.2, availSpanM);
+  let fSize = desiredFontM;
+  const charRatio = 0.62;
+  const estWidth = txt.length * fSize * charRatio;
+  if (estWidth > safeSpan) {
+    fSize = Math.max(0.085, Math.min(desiredFontM, safeSpan / (txt.length * charRatio)));
+  }
+  const maxChars = Math.max(2, Math.floor(safeSpan / (fSize * charRatio)));
+  if (txt.length <= maxChars) return { text: txt, fontSize: Number(fSize.toFixed(3)) };
+  return {
+    text: `${txt.slice(0, Math.max(1, maxChars - 1))}…`,
+    fontSize: Number(fSize.toFixed(3)),
+  };
+}
 
 const TYPE_LABEL_MAP: Record<string, string> = {
   shelf: 'Rak Bertingkat',
@@ -1711,11 +1734,19 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
       const isRotated90 = Math.abs(rotDeg % 180) === 90;
       const effW = isRotated90 ? d : w;
       const effH = isRotated90 ? w : d;
-      const barW = Math.max(0.28, effW * 0.78);
+      const barW = Math.max(0.24, effW * 0.78);
       const barH = Math.max(0.055, Math.min(0.085, effH * 0.14));
       const fillRatio = stats ? Math.min(1, Math.max(0, stats.pct / 100)) : 0;
-      const codeFontSize = Math.min(0.18, Math.max(0.1, effW * 0.19));
-      const pctFontSize = Math.min(0.14, Math.max(0.085, effW * 0.14));
+      const vertRack = !stats && effH > effW * 1.35 && labelCode.length > 4;
+      const codeFontSize = vertRack ? Math.min(0.17, effW * 0.34) : Math.min(0.17, Math.max(0.09, effW * 0.19));
+      const fittedCode = fitSvgLabel(labelCode, (vertRack ? effH : effW) * 0.86, codeFontSize);
+      const pctFontSize = Math.min(0.13, Math.max(0.08, effW * 0.14));
+      const pctLabelStr = stats
+        ? stats.bucket === 'OVER'
+          ? `${stats.curQty}/${stats.maxCap}`
+          : `${stats.pct}%`
+        : '';
+      const fittedPct = pctLabelStr ? fitSvgLabel(pctLabelStr, effW * 0.88, pctFontSize) : null;
 
       return (
         <g
@@ -1763,37 +1794,35 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
             />
           )}
 
-          {/* Upright Rack Label + Percentage + Progress Bar */}
+          {/* Upright or Vertical-Fit Rack Label + Percentage + Progress Bar */}
           {showLabels && (
-            <g transform={`rotate(${-rotDeg})`} className="pointer-events-none select-none">
+            <g transform={`rotate(${vertRack ? -rotDeg - 90 : -rotDeg})`} className="pointer-events-none select-none">
               <text
                 x={0}
-                y={stats ? -effH * 0.22 : 0.03}
+                y={stats ? -effH * 0.22 : 0.01}
                 textAnchor="middle"
                 dominantBaseline="middle"
-                fontSize={codeFontSize}
+                fontSize={fittedCode.fontSize}
                 fontWeight={800}
                 fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                 fill={useBlueprintCard && stats ? stats.textHex : '#0f172a'}
               >
-                {labelCode.length > 10 ? `${labelCode.slice(0, 9)}…` : labelCode}
+                {fittedCode.text}
               </text>
 
-              {stats && (
+              {stats && fittedPct && (
                 <>
                   <text
                     x={0}
                     y={0.02}
                     textAnchor="middle"
                     dominantBaseline="middle"
-                    fontSize={pctFontSize}
+                    fontSize={fittedPct.fontSize}
                     fontWeight={800}
                     fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                     fill={stats.bucket === 'OVER' ? '#be123c' : '#334155'}
                   >
-                    {stats.bucket === 'OVER'
-                      ? `${stats.curQty}/${stats.maxCap} OVER`
-                      : `${stats.pct}%`}
+                    {fittedPct.text}
                   </text>
 
                   {/* Embedded Horizontal Progress Bar */}
@@ -1850,6 +1879,17 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
     const labelText = o.wmsCode || o.tg || o.n || TYPE_LABEL_MAP[o.type] || '';
     const hitW = Math.max(w, 0.55);
     const hitD = Math.max(d, 0.55);
+    const isElevatedAccessory = Number(o.y || 0) > 0.15;
+    const suppressLabel = (SILENT_ACCESSORY_TYPES.has(o.type) || isElevatedAccessory) && !isSelected;
+    const isRot90 = Math.abs(rotDeg % 180) === 90;
+    const effW = isRot90 ? d : w;
+    const effH = isRot90 ? w : d;
+    const vertFurn = !isZone && effH > effW * 1.35 && labelText.length > 4;
+    const fittedFurn = fitSvgLabel(
+      labelText,
+      isZone ? effW * 0.92 : (vertFurn ? effH : effW) * 0.88,
+      isZone ? 0.22 : Math.max(0.1, Math.min(0.16, (vertFurn ? effW : effH) * 0.34))
+    );
 
     return (
       <g
@@ -1874,20 +1914,51 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
           strokeWidth={isSelected ? 0.055 : 0.025}
           strokeDasharray={isZone ? '0.14 0.08' : undefined}
         />
-        {showLabels && labelText && (
-          <g transform={`rotate(${-rotDeg})`} className="pointer-events-none select-none">
+        {/* Clean minimalist CAD silhouettes for small accessories */}
+        {o.type === 'chair' && (
+          <rect
+            x={-w * 0.38}
+            y={d * 0.24}
+            width={w * 0.76}
+            height={Math.max(0.06, d * 0.18)}
+            rx={0.025}
+            fill="#1e293b"
+          />
+        )}
+        {o.type === 'laptop' && (
+          <rect
+            x={-w * 0.36}
+            y={-d * 0.32}
+            width={w * 0.72}
+            height={d * 0.24}
+            rx={0.015}
+            fill="#334155"
+          />
+        )}
+        {o.type === 'printer' && (
+          <rect
+            x={-w * 0.3}
+            y={d * 0.18}
+            width={w * 0.6}
+            height={d * 0.22}
+            rx={0.015}
+            fill="#ffffff"
+          />
+        )}
+        {showLabels && !suppressLabel && fittedFurn.text && (
+          <g transform={`rotate(${vertFurn ? -rotDeg - 90 : -rotDeg})`} className="pointer-events-none select-none">
             <text
               x={0}
-              y={0.02}
+              y={0.01}
               textAnchor="middle"
               dominantBaseline="middle"
-              fontSize={isZone ? 0.22 : Math.max(0.11, Math.min(0.16, Math.max(w, d) * 0.22))}
+              fontSize={fittedFurn.fontSize}
               fontWeight={800}
-              fill={isZone ? '#1e293b' : '#1e293b'}
+              fill="#1e293b"
               className="dark:fill-slate-100"
-              style={{ paintOrder: 'stroke', stroke: 'rgba(255,255,255,0.88)', strokeWidth: 0.04 }}
+              style={{ paintOrder: 'stroke', stroke: 'rgba(255,255,255,0.9)', strokeWidth: 0.04 }}
             >
-              {labelText.length > 18 ? `${labelText.slice(0, 17)}…` : labelText}
+              {fittedFurn.text}
             </text>
           </g>
         )}

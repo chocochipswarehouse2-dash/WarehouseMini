@@ -573,7 +573,7 @@ function floorTex(f){const ty=f.ft||'keramik',col=f.fc||'#bdb8b0',k=ty+col;
   for(let i=0;i<3500&&ty!=='epoxy';i++){x.fillStyle=\`rgba(\${Math.random()<.5?'0,0,0':'255,255,255'},\${Math.random()*.07})\`;x.fillRect(Math.random()*256,Math.random()*256,2,2)}
   if(ty==='kayu'){x.strokeStyle='rgba(0,0,0,.4)';x.lineWidth=2;for(let i=0;i<4;i++){for(let j=0;j<12;j++){x.fillStyle='rgba(0,0,0,.06)';x.fillRect(Math.random()*256,i*64+Math.random()*64,40+Math.random()*120,1.5)}x.strokeRect(0,i*64,256,64);x.beginPath();x.moveTo((i*97)%256,i*64);x.lineTo((i*97)%256,i*64+64);x.stroke()}}
   else{x.strokeStyle=ty==='keramik'?'rgba(70,64,58,.6)':ty==='beton'?'rgba(0,0,0,.2)':'rgba(0,0,0,0)';x.lineWidth=ty==='keramik'?3:2;x.strokeRect(1,1,254,254)}
-  const t0=new T.CanvasTexture(c);t0.wrapS=t0.wrapT=T.RepeatWrapping;t0.anisotropy=8;TC[k]=t0}
+  const t0=new T.CanvasTexture(c);t0.wrapS=t0.wrapT=T.RepeatWrapping;t0.anisotropy=Math.min(16,R.capabilities&&R.capabilities.getMaxAnisotropy?R.capabilities.getMaxAnisotropy():8);TC[k]=t0}
  const t=TC[k].clone(),s=Math.max(.1,f.fs||.6);t.needsUpdate=true;t.repeat.set(f.L/s,f.W/s);return t}
 const fo=i=>{const f=S.floors[i];return{x:f?(+f.ox||0):0,z:f?(+f.oz||0):0}};
 let SSig='';
@@ -736,16 +736,16 @@ function mk(o){
   bx(g,w*.8,.012,d*.22,'#dcdcdc',0,h*.18,d/2+d*.05);bx(g,w*.7,.003,d*.2,'#ffffff',0,h*.18+.012,d/2+d*.05)}
  else if(t==='koli'){koliNorm(o);const tot=o.nx*o.nz*o.ny,lite=tot>60;for(let i=0;i<o.ny;i++)for(let k=0;k<o.nz;k++)for(let j=0;j<o.nx;j++)koliBox(g,-o.w/2+(j+.5)*o.kw,i*o.kh,-o.d/2+(k+.5)*o.kd,o.kw,o.kh,o.kd,o,o.id+i+j+k,c,lite)}
  else if(t==='walkway'){const cw=512,chh=Math.max(128,Math.min(512,Math.round(512*d/Math.max(.4,w)))),cn=document.createElement('canvas');cn.width=cw;cn.height=chh;const x=cn.getContext('2d');x.fillStyle='rgba(226,232,240,.55)';x.fillRect(0,0,cw,chh);x.strokeStyle='#94a3b8';x.lineWidth=8;x.setLineDash([22,16]);x.strokeRect(6,6,cw-12,chh-12);x.setLineDash([]);x.fillStyle='#334155';x.font='bold 34px system-ui';x.textAlign='center';x.textBaseline='middle';x.fillText(o.tg||o.n||'Walkway',cw/2,chh/2,cw-36);
-  const p=new T.Mesh(new T.PlaneGeometry(w,d),new T.MeshBasicMaterial({map:new T.CanvasTexture(cn),transparent:true,side:T.DoubleSide}));p.rotation.x=-Math.PI/2;p.position.y=.018;g.add(p)}
+  const txW=new T.CanvasTexture(cn);txW.anisotropy=Math.min(16,R.capabilities&&R.capabilities.getMaxAnisotropy?R.capabilities.getMaxAnisotropy():8);const p=new T.Mesh(new T.PlaneGeometry(w,d),new T.MeshBasicMaterial({map:txW,transparent:true,side:T.DoubleSide}));p.rotation.x=-Math.PI/2;p.position.y=.018;g.add(p)}
  else if(t==='qc_desk'){const th=Math.max(.65,Math.min(.9,h||.78));bx(g,w,.045,d,'#e2e8f0',0,th-.045,0,{roughness:.5});[-1,1].forEach(a=>[-1,1].forEach(b=>bx(g,.05,th-.045,.05,'#475569',a*(w/2-.06),0,b*(d/2-.06),{metalness:.4})));
   const monN=w>=1.8?2:1;for(let m=0;m<monN;m++){const mx=monN===2?(m===0?-w*.24:w*.24):0;bx(g,.42,.26,.025,'#1e293b',mx,th+.08,-d*.15,{roughness:.3});bx(g,.05,.08,.05,'#475569',mx,th,-d*.15);bx(g,.22,.015,.1,'#334155',mx,th,d*.1)}
   const chN=w>=1.6?2:1;for(let ci=0;ci<chN;ci++){const cx=chN===2?(ci===0?-w*.24:w*.24):0;bx(g,.38,.06,.38,'#334155',cx,.42,d/2+.22);bx(g,.05,.42,.05,'#475569',cx,0,d/2+.22);bx(g,.36,.38,.05,'#1e293b',cx,.48,d/2+.39)}}
  else if(t==='packing_area'){const cw=512,chh=Math.max(128,Math.min(512,Math.round(512*d/Math.max(.5,w)))),cn=document.createElement('canvas');cn.width=cw;cn.height=chh;const x=cn.getContext('2d');x.fillStyle='rgba(203,213,225,.42)';x.fillRect(0,0,cw,chh);x.strokeStyle='#64748b';x.lineWidth=10;x.setLineDash([24,14]);x.strokeRect(8,8,cw-16,chh-16);
-  const p=new T.Mesh(new T.PlaneGeometry(w,d),new T.MeshBasicMaterial({map:new T.CanvasTexture(cn),transparent:true,side:T.DoubleSide}));p.rotation.x=-Math.PI/2;p.position.y=.018;g.add(p);
+  const txP=new T.CanvasTexture(cn);txP.anisotropy=Math.min(16,R.capabilities&&R.capabilities.getMaxAnisotropy?R.capabilities.getMaxAnisotropy():8);const p=new T.Mesh(new T.PlaneGeometry(w,d),new T.MeshBasicMaterial({map:txP,transparent:true,side:T.DoubleSide}));p.rotation.x=-Math.PI/2;p.position.y=.018;g.add(p);
   const tw=Math.min(w*.55,1.5),td=Math.min(d*.45,.75),th=.76;bx(g,tw,.04,td,'#b08b5a',-w*.18,th-.04,0);[-1,1].forEach(a=>[-1,1].forEach(b=>bx(g,.045,th-.04,.045,'#475569',-w*.18+a*(tw/2-.05),0,b*(td/2-.05))));
   bx(g,.42,.38,.36,'#c8a46a',w*.25,0,-d*.15,{roughness:.85});bx(g,.38,.34,.34,'#c19c60',w*.25,.38,-d*.15,{roughness:.85});bx(g,.4,.36,.36,'#cfae74',w*.22,0,d*.22,{roughness:.85})}
  else if(t==='zone'){const cw=512,chh=Math.max(128,Math.min(1024,Math.round(512*d/w))),cn=document.createElement('canvas');cn.width=cw;cn.height=chh;const x=cn.getContext('2d');x.globalAlpha=.5;x.fillStyle=c;x.fillRect(0,0,cw,chh);x.globalAlpha=1;x.strokeStyle=c;x.lineWidth=8;x.strokeRect(4,4,cw-8,chh-8);x.fillStyle='#111';x.font='bold 44px system-ui';x.textAlign='center';x.textBaseline='middle';x.fillText(o.n,cw/2,chh/2,cw-30);
-  const p=new T.Mesh(new T.PlaneGeometry(w,d),new T.MeshBasicMaterial({map:new T.CanvasTexture(cn),transparent:true,side:T.DoubleSide}));p.rotation.x=-Math.PI/2;p.position.y=.015;g.add(p)}
+  const txZ=new T.CanvasTexture(cn);txZ.anisotropy=Math.min(16,R.capabilities&&R.capabilities.getMaxAnisotropy?R.capabilities.getMaxAnisotropy():8);const p=new T.Mesh(new T.PlaneGeometry(w,d),new T.MeshBasicMaterial({map:txZ,transparent:true,side:T.DoubleSide}));p.rotation.x=-Math.PI/2;p.position.y=.015;g.add(p)}
  if(o.kl&&t!=='shelf'&&KS.includes(t))koliFill(g,o,0,0);flush(g);if(o.lk&&!WMS_EXPORT_STUDIO){const k=new T.Mesh(new T.SphereGeometry(.07,10,8),new T.MeshBasicMaterial({color:0xf5a623}));k.position.set(0,(o.type==='zone'||o.type==='walkway'?.2:+o.h)+.15,0);g.add(k)}
  g.position.set(o.x+fo(o.floor).x,elev(o.floor)+(+o.y||0),o.z+fo(o.floor).z);g.rotation.y=o.rot*Math.PI/180;if(o.mir)g.scale.x=-1;g.userData.id=o.id;return g}
 function tagSprite(txt,col){const cn=document.createElement('canvas'),x=cn.getContext('2d'),F0='bold 42px system-ui,sans-serif';x.font=F0;const W=Math.ceil(Math.min(920,x.measureText(txt).width)+56),H=94;cn.width=W;cn.height=H;x.font=F0;x.fillStyle='rgba(15,23,42,.92)';x.strokeStyle=col;x.lineWidth=6;const r=22;x.beginPath();x.moveTo(r+3,3);x.arcTo(W-3,3,W-3,H-3,r);x.arcTo(W-3,H-3,3,H-3,r);x.arcTo(3,H-3,3,3,r);x.arcTo(3,3,W-3,3,r);x.closePath();x.fill();x.stroke();x.fillStyle='#f8fafc';x.textAlign='center';x.textBaseline='middle';x.fillText(txt,W/2,H/2+2,W-40);const sp=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(cn),depthTest:false,transparent:true}));sp.scale.set(.34*W/H,.34,1);sp.renderOrder=8;return sp}
@@ -1125,7 +1125,9 @@ window.addEventListener('message',e=>{
       const prevCamPos = cam.position.clone();
       const prevTarget = oc.target.clone();
       const prevFov = cam.fov;
+      const prevNear = cam.near;
       const prevMaxPolar = oc.maxPolarAngle;
+      const prevDamping = oc.enableDamping;
       const prevAutoRot = oc.autoRotate;
       const prevHeatmap = WMS_HEATMAP;
       const prevShowTags = WMS_SHOW_RACK_TAGS;
@@ -1134,6 +1136,7 @@ window.addEventListener('message',e=>{
       const prevSunPos = sun.position.clone();
       const prevSunTarget = sun.target.position.clone();
       const prevSunShadow = { left: sun.shadow.camera.left, right: sun.shadow.camera.right, top: sun.shadow.camera.top, bottom: sun.shadow.camera.bottom };
+      const prevFog = sc.fog;
       const prevFogNear = sc.fog ? sc.fog.near : 90;
       const prevFogFar = sc.fog ? sc.fog.far : 220;
 
@@ -1182,6 +1185,7 @@ window.addEventListener('message',e=>{
 
       try {
         oc.autoRotate = false;
+        oc.enableDamping = false;
         oc.maxPolarAngle = Math.PI * 0.72;
         S.sel = null;
         S.ms = [];
@@ -1199,11 +1203,7 @@ window.addEventListener('message',e=>{
           gnd.visible = false;
           studioFill.visible = true;
           sc.background.set(0xf4f6fa);
-          if (sc.fog) {
-            sc.fog.color.set(0xf4f6fa);
-            sc.fog.near = 65;
-            sc.fog.far = 210;
-          }
+          sc.fog = null;
           hemi.intensity = 0.96;
           sun.intensity = 1.18;
           sun.color.set(0xfff8ee);
@@ -1211,11 +1211,13 @@ window.addEventListener('message',e=>{
         }
 
         const images = {};
+        const maxGlBuf = Math.min(3840, (R.capabilities && R.capabilities.maxTextureSize) || 3840);
         for(let i = 0; i < shotList.length; i++){
           const shot = shotList[i];
           const sw = Math.max(480, Math.min(3840, Number(shot.width) || 1920));
           const sh = Math.max(320, Math.min(2160, Number(shot.height) || 1080));
-          R.setPixelRatio(1);
+          const ssRatio = Math.max(1, Math.min(2, maxGlBuf / Math.max(sw, sh)));
+          R.setPixelRatio(ssRatio);
           R.setSize(sw, sh, false);
           cam.aspect = sw / sh;
           await new Promise(r => setTimeout(r, 20));
@@ -1293,14 +1295,25 @@ window.addEventListener('message',e=>{
             } else if(angle === 'iso_back'){
               fitBoxCam(bxMin, bxMax, new T.Vector3(-0.62, 0.56, -0.78), 32, 0.90);
             } else if(angle === 'interior'){
+              cam.near = 0.08;
               cam.fov = 52;
               cam.updateProjectionMatrix();
+              const solidObjs = S.objs.filter(o => o.floor === flIdx && o.type !== 'zone' && o.type !== 'walkway');
+              const countBlockers = (px0, pz0) => solidObjs.filter(o => Math.hypot(o.x - px0, o.z - pz0) < 1.25).length;
               if (f.L >= f.W) {
-                cam.position.set(fx.x - f.L * 0.44, y + Math.min(2.25, f.H * 0.62), fx.z + f.W * 0.16);
-                oc.target.set(fx.x + f.L * 0.25, y + Math.min(1.1, f.H * 0.34), fx.z - f.W * 0.05);
+                const negX = -f.L * 0.42;
+                const posX = f.L * 0.42;
+                const camX = countBlockers(negX, 0) <= countBlockers(posX, 0) ? negX : posX;
+                const lookX = camX < 0 ? f.L * 0.25 : -f.L * 0.25;
+                cam.position.set(fx.x + camX, y + Math.min(2.2, f.H * 0.62), fx.z);
+                oc.target.set(fx.x + lookX, y + Math.min(1.1, f.H * 0.34), fx.z);
               } else {
-                cam.position.set(fx.x + f.L * 0.16, y + Math.min(2.25, f.H * 0.62), fx.z - f.W * 0.44);
-                oc.target.set(fx.x - f.L * 0.05, y + Math.min(1.1, f.H * 0.34), fx.z + f.W * 0.25);
+                const negZ = -f.W * 0.42;
+                const posZ = f.W * 0.42;
+                const camZ = countBlockers(0, negZ) <= countBlockers(0, posZ) ? negZ : posZ;
+                const lookZ = camZ < 0 ? f.W * 0.25 : -f.W * 0.25;
+                cam.position.set(fx.x, y + Math.min(2.2, f.H * 0.62), fx.z + camZ);
+                oc.target.set(fx.x, y + Math.min(1.1, f.H * 0.34), fx.z + lookZ);
               }
               const spanI = Math.max(f.L, f.W, 6) * 0.9;
               sun.shadow.camera.left = -spanI; sun.shadow.camera.right = spanI;
@@ -1328,13 +1341,16 @@ window.addEventListener('message',e=>{
         interiorGlow.intensity = 0;
         gnd.visible = true;
         studioFill.visible = false;
+        sc.fog = prevFog;
         if (sc.fog) {
           sc.fog.near = prevFogNear;
           sc.fog.far = prevFogFar;
         }
+        cam.near = prevNear;
         cam.fov = prevFov;
         cam.updateProjectionMatrix();
         oc.maxPolarAngle = prevMaxPolar;
+        oc.enableDamping = prevDamping;
         sun.position.copy(prevSunPos);
         sun.target.position.copy(prevSunTarget);
         sun.shadow.camera.left = prevSunShadow.left;

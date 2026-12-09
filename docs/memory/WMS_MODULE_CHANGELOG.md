@@ -4,6 +4,18 @@
 
 ---
 
+## v2.72.2 — 9 Desember 2026
+**Modul**: Perbaikan Teks Hilang di Export 2D, Teks Bertumpuk di Denah 2D, & Ketajaman SSAA Capture 3D (`warehouseExportRenderer.ts`, `Warehouse2DFloorplanEditor.tsx`, `Warehouse3DVisualTab.tsx`, `WMS_FEATURE_REGISTRY.md`)
+- **Perbaikan Teks Hilang di Export Blueprint 2D & Overflow Header (`warehouseExportRenderer.ts`)**:
+  - Memperbaiki bug kanvas 2D yang menyebabkan label hilang total karena ukuran font meter sub-piksel (`0.18px`) terbuang oleh Chromium di dalam `ctx.scale(scale, scale)`: seluruh teks di `renderFloor2DToCanvas` kini memakai helper `drawBlueprintText` dalam piksel layar nyata (`1 / scale`, minimal `9.5px`), serta membatasi lebar judul header (`maxWidth`) agar tidak bertabrakan dengan indikator okupansi.
+- **Anti-Tumpuk Teks Denah 2D & Export 2D (`Warehouse2DFloorplanEditor.tsx`, `warehouseExportRenderer.ts`)**:
+  - Menyembunyikan label mengambang pada aksesori kecil (`laptop`, `printer`, `chair`) maupun objek bertumpuk di atas meja (`y > 0.15`, kecuali saat diseleksi di editor) serta menggambar siluet CAD minimalis sebagai penggantinya.
+  - Merotasi label `-90°` secara otomatis pada rak/objek memanjang vertikal (`effH > effW * 1.35`) dan menerapkan `fitSvgLabel` / pemotongan presisi dalam `0.88 × span` agar teks tidak lagi tumpah menabrak rak di sebelahnya.
+- **Render 3D Studio 2× Supersampling Anti-Blur (`Warehouse3DVisualTab.tsx`, `warehouseExportRenderer.ts`)**:
+  - Mengaktifkan **2× WebGL Supersampling (SSAA)** (hingga buffer `3840px`), menonaktifkan *fog* & *damping* saat capture studio, memasang `maxAnisotropy` pada tekstur lantai/zona/walkway, memilih ujung lorong interior yang bebas objek dengan `cam.near = 0.08`, serta memakai `imageSmoothingQuality = 'high'` dan kompresi PDF `'MEDIUM'` agar hasil gambar 3D sangat tajam.
+
+---
+
 ## v2.72.1 — 9 Desember 2026
 **Modul**: Upgrade Render Studio Multi-Sudut & Auto-Framing Export Gambar HD (`Warehouse3DVisualTab.tsx`, `warehouseExportRenderer.ts`, `WarehouseExportHdModal.tsx`, `WMS_FEATURE_REGISTRY.md`)
 - **Potret 3 Sudut Ruangan 3D per Lantai & Auto-Framing Ketat (`Warehouse3DVisualTab.tsx`, `warehouseExportRenderer.ts`)**:

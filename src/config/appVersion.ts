@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.72.1",
-  "versionCode": 921,
+  "version": "v2.72.2",
+  "versionCode": 922,
   "buildDate": "9 Desember 2026",
-  "buildHash": "wms-261209-v921-0911",
-  "releaseTitle": "WMS v2.72.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261209-v922-0930",
+  "releaseTitle": "WMS v2.72.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
   ],
@@ -27,6 +27,17 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.72.1",
+    "versionCode": 921,
+    "buildDate": "9 Desember 2026",
+    "buildHash": "wms-261209-v921-0911",
+    "releaseTitle": "WMS v2.72.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.72.0",
     "versionCode": 920,
@@ -105,19 +116,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Tautkan resi otomatis 1-langkah via scan No. Pesanan di layar Packing",
       "Otomatis alihkan ke Scan Pesanan jika resi di Scan Manual sudah terdaftar",
       "Auto-kembali ke Scan Pesanan seusai simpan Scan Manual + dukungan kanal Lazada"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.70.0",
-    "versionCode": 900,
-    "buildDate": "8 Desember 2026",
-    "buildHash": "wms-261208-v900-1152",
-    "releaseTitle": "WMS v2.70.0 — Auto-Sync Delta Stok & Update Database Hemat Egress",
-    "releaseNotes": [
-      "Perbaikan rak kosong basi di Kapasitas & Denah 3D via Unified Delta Store",
-      "Update Database Master kini memakai Delta Diff Upsert (hemat hingga 95% egress)",
-      "Catch-up otomatis saat reconnect, pindah tab, & indikator auto-sync"
     ],
     "minSupportedVersion": "v2.0.0"
   }
