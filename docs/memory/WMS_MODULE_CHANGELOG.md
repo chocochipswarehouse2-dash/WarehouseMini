@@ -4,6 +4,13 @@
 
 ---
 
+## v2.72.3 — 9 Desember 2026
+- **Auto-Zoom NDC ~90%, Pencahayaan Studio Tajam & Dual-Angle Gedung HD (`Warehouse3DVisualTab.tsx`, `warehouseExportRenderer.ts`, `WarehouseExportHdModal.tsx`)**:
+  - Menghapus kebocoran gizmo floor-resize (`FH`) & handle (`HG`) saat `WMS_EXPORT_STUDIO` aktif agar hasil render bersih tanpa ikon kotak ungu/lingkaran.
+  - Mengganti dinding kaca 4 sisi buram pada mode `whole_building` dengan dinding cutaway plaster (`whole_front`/`whole_back`) serta menyeimbangkan pencahayaan studio (`hemi = 0.52`, `sun = 0.95`, `studioFill = 0.24`, `toneMappingExposure = 0.96`, `interiorGlow = 0.24`) agar objek tajam dan tidak memutih/washed-out.
+  - Mengganti `fitBoxCam` dengan auto-zoom screen-space NDC 8-iterasi (~90% isi bingkai) dan sudut cutaway lebar untuk ruko memanjang (`L > W * 1.6`).
+  - Memperketat margin kanvas HD (`pad = 18*s`, `headerH = 82*s`, `footerH = 48*s`, `gap = 14*s`), mengubah caption panel 3D menjadi badge mengambang pojok (`drawOverlayBadge`), dan menambahkan export **Dual-Angle Tampak Keseluruhan Gedung Depan & Belakang** (`WHOLE_HALF` + `WHOLE_DUAL_3D`).
+
 ## v2.72.2 — 9 Desember 2026
 **Modul**: Perbaikan Teks Hilang di Export 2D, Teks Bertumpuk di Denah 2D, & Ketajaman SSAA Capture 3D (`warehouseExportRenderer.ts`, `Warehouse2DFloorplanEditor.tsx`, `Warehouse3DVisualTab.tsx`, `WMS_FEATURE_REGISTRY.md`)
 - **Perbaikan Teks Hilang di Export Blueprint 2D & Overflow Header (`warehouseExportRenderer.ts`)**:

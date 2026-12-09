@@ -595,9 +595,24 @@ function buildB(){if(fz)dirty=1;else inv();SSig=ssig();
    plinth.position.set(fo(i).x,e-.19,fo(i).z);plinth.receiveShadow=true;BG.add(plinth);
    if(S.walls){
     const fx0=fo(i).x,fz0=fo(i).z;
-    if(WMS_EXPORT_WALL_MODE==='whole_building'){
-     const wm=new T.MeshStandardMaterial({color:0xf1f5f9,transparent:true,opacity:.24,roughness:.9,depthWrite:false,side:T.DoubleSide});
-     [[f.L,.16,0,-f.W/2],[f.L,.16,0,f.W/2],[.16,f.W,-f.L/2,0],[.16,f.W,f.L/2,0]].forEach(a=>{const gm=new T.BoxGeometry(a[0],f.H,a[1]),m=new T.Mesh(gm,wm);m.position.set(a[2]+fx0,e+f.H/2,a[3]+fz0);BG.add(m);const l=new T.LineSegments(new T.EdgesGeometry(gm),new T.LineBasicMaterial({color:0x94a3b8}));l.position.copy(m.position);BG.add(l)});
+    if(WMS_EXPORT_WALL_MODE==='whole_front'||WMS_EXPORT_WALL_MODE==='whole_back'||WMS_EXPORT_WALL_MODE==='whole_building'){
+     const wallMatW=new T.MeshStandardMaterial({color:0xf3f1ec,roughness:.92});
+     const rimMatW=new T.MeshStandardMaterial({color:0xcbd5e1,roughness:.75});
+     const isWBack=WMS_EXPORT_WALL_MODE==='whole_back';
+     const wSides=[
+      {w:f.L+.2,d:.14,x:0,z:-f.W/2,full:!isWBack},
+      {w:f.L+.2,d:.14,x:0,z:f.W/2,full:isWBack},
+      {w:.14,d:f.W+.2,x:-f.L/2,z:0,full:!isWBack},
+      {w:.14,d:f.W+.2,x:f.L/2,z:0,full:isWBack}
+     ];
+     wSides.forEach(sd=>{
+      const wh=sd.full?f.H:.15;
+      const m=new T.Mesh(new T.BoxGeometry(sd.w,wh,sd.d),sd.full?wallMatW:rimMatW);
+      m.position.set(sd.x+fx0,e+wh/2,sd.z+fz0);
+      if(sd.full)m.castShadow=true;
+      m.receiveShadow=true;
+      BG.add(m);
+     });
     } else {
      const wallMat=new T.MeshStandardMaterial({color:0xf3f1ec,roughness:.92});
      const curbMat=new T.MeshStandardMaterial({color:0xcbd5e1,roughness:.75});
@@ -762,7 +777,7 @@ function renderObjs(){inv();if(ssig()!==SSig)buildB();
   if(labelTxt&&S.tags!==false){const sp=tagSprite(labelTxt,labelCol);sp.userData.id=o.id;sp.position.set(o.x+fo(o.floor).x,elev(o.floor)+(+o.y||0)+(o.type==='zone'||o.type==='walkway'?.05:+o.h)+.3,o.z+fo(o.floor).z);TG.add(sp)}
   if(S.ms.includes(o.id)){const b=new T.BoxHelper(g,o.lk?0x888888:o.id===S.sel?0xff6a00:0x2f9bff);BHs.push(b);sc.add(b)}
  });
- sc.remove(HG);disp(HG);HG=new T.Group();sc.add(HG);if(!WMS_READONLY_MODE&&S.ms.length===1){const o=cur();if(o&&!o.lk&&(S.all||o.floor<=S.cur)&&o.floor<S.floors.length)addHandles(o)}sc.remove(FH);disp(FH);FH=new T.Group();sc.add(FH);if(!WMS_READONLY_MODE&&!S.ms.length&&S.fh!==false)addFH();sum();drawIC();notifySelectedToParent()}
+ sc.remove(HG);disp(HG);HG=new T.Group();sc.add(HG);if(!WMS_READONLY_MODE&&!WMS_EXPORT_STUDIO&&S.ms.length===1){const o=cur();if(o&&!o.lk&&(S.all||o.floor<=S.cur)&&o.floor<S.floors.length)addHandles(o)}sc.remove(FH);disp(FH);FH=new T.Group();sc.add(FH);if(!WMS_READONLY_MODE&&!WMS_EXPORT_STUDIO&&!S.ms.length&&S.fh!==false)addFH();sum();drawIC();notifySelectedToParent()}
 function notifySelectedToParent(){
   const o=S.ms.length===1?cur():null;
   if(!o){window.parent.postMessage({type:'WMS_3D_SELECT_OBJ',payload:null},'*');return;}
@@ -1133,6 +1148,12 @@ window.addEventListener('message',e=>{
       const prevShowTags = WMS_SHOW_RACK_TAGS;
       const prevSTags = S.tags;
       const prevPixelRatio = R.getPixelRatio();
+      const prevHemiGround = hemi.groundColor.clone();
+      const prevHemiInt = hemi.intensity;
+      const prevSunInt = sun.intensity;
+      const prevSunColor = sun.color.clone();
+      const prevStudioFillInt = studioFill.intensity;
+      const prevExposure = R.toneMappingExposure;
       const prevSunPos = sun.position.clone();
       const prevSunTarget = sun.target.position.clone();
       const prevSunShadow = { left: sun.shadow.camera.left, right: sun.shadow.camera.right, top: sun.shadow.camera.top, bottom: sun.shadow.camera.bottom };
@@ -1150,29 +1171,53 @@ window.addEventListener('message',e=>{
         const upWorld = Math.abs(dir.y) > 0.96 ? new T.Vector3(0, 0, -1) : new T.Vector3(0, 1, 0);
         const right = new T.Vector3().crossVectors(upWorld, dir).normalize();
         const camUp = new T.Vector3().crossVectors(dir, right).normalize();
-        const fovRad = (fovDeg * Math.PI) / 180;
-        const tanV = Math.tan(fovRad / 2);
-        const tanH = tanV * Math.max(0.4, cam.aspect || 1.77);
-        let reqDist = 2;
+
+        cam.fov = fovDeg;
+        cam.near = 0.2;
+        cam.updateProjectionMatrix();
+
+        const corners = [];
         const xs = [bxMin.x, bxMax.x], ys = [bxMin.y, bxMax.y], zs = [bxMin.z, bxMax.z];
         for (let ix = 0; ix < 2; ix++) {
           for (let iy = 0; iy < 2; iy++) {
             for (let iz = 0; iz < 2; iz++) {
-              const v = new T.Vector3(xs[ix] - C.x, ys[iy] - C.y, zs[iz] - C.z);
-              const rx = Math.abs(v.dot(right));
-              const ry = Math.abs(v.dot(camUp));
-              const rz = v.dot(dir);
-              const dH = rx / (tanH * margin) + rz;
-              const dV = ry / (tanV * margin) + rz;
-              if (dH > reqDist) reqDist = dH;
-              if (dV > reqDist) reqDist = dV;
+              corners.push(new T.Vector3(xs[ix], ys[iy], zs[iz]));
             }
           }
         }
-        cam.fov = fovDeg;
-        cam.updateProjectionMatrix();
+
+        const diag = Math.hypot(bxMax.x - bxMin.x, bxMax.y - bxMin.y, bxMax.z - bxMin.z);
+        let dist = Math.max(4, diag * 1.5);
+        const targetX = Math.min(0.95, Math.max(0.75, margin + 0.03));
+        const targetY = Math.min(0.93, Math.max(0.75, margin));
+
+        for (let iter = 0; iter < 8; iter++) {
+          cam.position.copy(C).addScaledVector(dir, dist);
+          cam.lookAt(C);
+          cam.updateMatrixWorld(true);
+          let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+          for (let k = 0; k < 8; k++) {
+            const p = corners[k].clone().project(cam);
+            if (p.x < minX) minX = p.x;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.y > maxY) maxY = p.y;
+          }
+          const spanX = Math.max(0.05, (maxX - minX) / 2);
+          const spanY = Math.max(0.05, (maxY - minY) / 2);
+          const midX = (minX + maxX) / 2;
+          const midY = (minY + maxY) / 2;
+          const fovRad = (fovDeg * Math.PI) / 180;
+          const halfH = Math.tan(fovRad / 2) * dist;
+          const halfW = halfH * Math.max(0.4, cam.aspect || 1.77);
+          C.addScaledVector(right, midX * halfW * 0.65);
+          C.addScaledVector(camUp, midY * halfH * 0.65);
+          const scaleNeed = Math.max(spanX / targetX, spanY / targetY);
+          dist = Math.max(2.5, dist * scaleNeed);
+        }
+
         oc.target.copy(C);
-        cam.position.copy(C).addScaledVector(dir, reqDist);
+        cam.position.copy(C).addScaledVector(dir, dist);
         const span = Math.max(bxMax.x - bxMin.x, bxMax.z - bxMin.z, bxMax.y - bxMin.y, 6) * 0.95;
         sun.shadow.camera.left = -span;
         sun.shadow.camera.right = span;
@@ -1201,13 +1246,15 @@ window.addEventListener('message',e=>{
         if (studioMode) {
           WMS_EXPORT_STUDIO = true;
           gnd.visible = false;
+          studioFill.intensity = 0.24;
           studioFill.visible = true;
-          sc.background.set(0xf4f6fa);
+          sc.background.set(0xf1f5f9);
           sc.fog = null;
-          hemi.intensity = 0.96;
-          sun.intensity = 1.18;
-          sun.color.set(0xfff8ee);
-          R.toneMappingExposure = 1.06;
+          hemi.intensity = 0.52;
+          hemi.groundColor.set(0x64748b);
+          sun.intensity = 0.95;
+          sun.color.set(0xfff5e6);
+          R.toneMappingExposure = 0.96;
         }
 
         const images = {};
@@ -1227,8 +1274,12 @@ window.addEventListener('message',e=>{
             S.all = true;
             S.cur = Math.max(0, S.floors.length - 1);
             WMS_EXPORT_ISOLATE_FLOOR = false;
-            WMS_EXPORT_WALL_MODE = studioMode ? 'whole_building' : 'default';
+            WMS_EXPORT_WALL_MODE = !studioMode ? 'default' : (angle === 'iso_back' ? 'whole_back' : 'whole_front');
             interiorGlow.intensity = 0;
+            if (studioMode) {
+              hemi.intensity = 0.52;
+              sun.intensity = 0.95;
+            }
             buildB();
             renderObjs();
             const totalH = elev(S.floors.length);
@@ -1241,19 +1292,27 @@ window.addEventListener('message',e=>{
               oc.target.copy(prevTarget);
             } else if(angle === 'top'){
               fitBoxCam(
-                { x: -maxL / 2 - 0.3, y: 0, z: -maxW / 2 - 0.3 },
-                { x: maxL / 2 + 0.3, y: totalH, z: maxW / 2 + 0.3 },
+                { x: -maxL / 2 - 0.15, y: 0, z: -maxW / 2 - 0.15 },
+                { x: maxL / 2 + 0.15, y: totalH, z: maxW / 2 + 0.15 },
                 new T.Vector3(0, 0.998, 0.06),
-                34,
+                32,
+                0.90
+              );
+            } else if(angle === 'iso_back'){
+              fitBoxCam(
+                { x: -maxL / 2 - 0.15, y: -0.1, z: -maxW / 2 - 0.15 },
+                { x: maxL / 2 + 0.15, y: totalH + 0.1, z: maxW / 2 + 0.15 },
+                new T.Vector3(-0.46, 0.34, -0.84),
+                30,
                 0.90
               );
             } else {
               fitBoxCam(
-                { x: -maxL / 2 - 0.4, y: -0.2, z: -maxW / 2 - 0.4 },
-                { x: maxL / 2 + 0.4, y: totalH + 0.3, z: maxW / 2 + 0.4 },
-                new T.Vector3(0.68, 0.46, 0.80),
-                34,
-                0.89
+                { x: -maxL / 2 - 0.15, y: -0.1, z: -maxW / 2 - 0.15 },
+                { x: maxL / 2 + 0.15, y: totalH + 0.1, z: maxW / 2 + 0.15 },
+                new T.Vector3(0.46, 0.34, 0.84),
+                30,
+                0.90
               );
             }
           } else {
@@ -1270,19 +1329,26 @@ window.addEventListener('message',e=>{
             } else if (angle === 'iso_back') {
               WMS_EXPORT_WALL_MODE = 'cutaway_back_left';
               interiorGlow.intensity = 0;
+              hemi.intensity = 0.52;
+              sun.intensity = 0.95;
             } else if (angle === 'interior') {
               WMS_EXPORT_WALL_MODE = 'interior';
-              interiorGlow.intensity = 0.65;
+              interiorGlow.intensity = 0.24;
               interiorGlow.position.set(fx.x, y + Math.max(2.2, f.H * 0.72), fx.z);
+              hemi.intensity = 0.58;
+              sun.intensity = 0.72;
             } else {
               WMS_EXPORT_WALL_MODE = 'cutaway_front_right';
               interiorGlow.intensity = 0;
+              hemi.intensity = 0.52;
+              sun.intensity = 0.95;
             }
             buildB();
             renderObjs();
 
-            const bxMin = { x: fx.x - f.L / 2 - 0.2, y: y - 0.15, z: fx.z - f.W / 2 - 0.2 };
-            const bxMax = { x: fx.x + f.L / 2 + 0.2, y: y + Math.min(f.H, 3.2), z: fx.z + f.W / 2 + 0.2 };
+            const bxMin = { x: fx.x - f.L / 2 - 0.1, y: y - 0.1, z: fx.z - f.W / 2 - 0.1 };
+            const bxMax = { x: fx.x + f.L / 2 + 0.1, y: y + Math.min(f.H, 2.95), z: fx.z + f.W / 2 + 0.1 };
+            const wideRuko = f.L > f.W * 1.6;
 
             if(angle === 'current'){
               const dy = y - elev(prevCur);
@@ -1291,9 +1357,10 @@ window.addEventListener('message',e=>{
               oc.target.set(prevTarget.x, prevTarget.y + dy, prevTarget.z);
               cam.position.set(prevCamPos.x, prevCamPos.y + dy, prevCamPos.z);
             } else if(angle === 'top'){
-              fitBoxCam(bxMin, bxMax, new T.Vector3(0, 0.998, 0.06), 34, 0.90);
+              fitBoxCam(bxMin, bxMax, new T.Vector3(0, 0.998, 0.06), 30, 0.91);
             } else if(angle === 'iso_back'){
-              fitBoxCam(bxMin, bxMax, new T.Vector3(-0.62, 0.56, -0.78), 32, 0.90);
+              const backDir = wideRuko ? new T.Vector3(-0.28, 0.48, -0.88) : new T.Vector3(-0.55, 0.52, -0.78);
+              fitBoxCam(bxMin, bxMax, backDir, 30, 0.90);
             } else if(angle === 'interior'){
               cam.near = 0.08;
               cam.fov = 52;
@@ -1322,7 +1389,8 @@ window.addEventListener('message',e=>{
               sun.target.position.set(fx.x, y, fx.z);
               sun.position.set(fx.x + 6, y + f.H + 14, fx.z + 6);
             } else {
-              fitBoxCam(bxMin, bxMax, new T.Vector3(0.62, 0.56, 0.78), 32, 0.90);
+              const frontDir = wideRuko ? new T.Vector3(0.28, 0.48, 0.88) : new T.Vector3(0.55, 0.52, 0.78);
+              fitBoxCam(bxMin, bxMax, frontDir, 30, 0.90);
             }
           }
           oc.update();
@@ -1340,7 +1408,13 @@ window.addEventListener('message',e=>{
         WMS_EXPORT_WALL_MODE = 'default';
         interiorGlow.intensity = 0;
         gnd.visible = true;
+        studioFill.intensity = prevStudioFillInt;
         studioFill.visible = false;
+        hemi.groundColor.copy(prevHemiGround);
+        hemi.intensity = prevHemiInt;
+        sun.intensity = prevSunInt;
+        sun.color.copy(prevSunColor);
+        R.toneMappingExposure = prevExposure;
         sc.fog = prevFog;
         if (sc.fog) {
           sc.fog.near = prevFogNear;

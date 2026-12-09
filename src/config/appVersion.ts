@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.72.2",
-  "versionCode": 922,
+  "version": "v2.72.3",
+  "versionCode": 923,
   "buildDate": "9 Desember 2026",
-  "buildHash": "wms-261209-v922-0930",
-  "releaseTitle": "WMS v2.72.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261209-v923-0958",
+  "releaseTitle": "WMS v2.72.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
   ],
@@ -27,6 +27,17 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.72.2",
+    "versionCode": 922,
+    "buildDate": "9 Desember 2026",
+    "buildHash": "wms-261209-v922-0930",
+    "releaseTitle": "WMS v2.72.2 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.72.1",
     "versionCode": 921,
@@ -103,19 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Hentikan pembacaan 30.000 produk IndexedDB setiap tick sinkronisasi (ganti count 0,2ms)",
       "Hentikan global STOCK_RESET storm saat Putaway/Relokasi & hapus rewrite 7.000 baris duplikat",
       "Coalesce burst scan WA 3 detik + React startTransition agar UI tetap 60fps"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.70.1",
-    "versionCode": 901,
-    "buildDate": "8 Desember 2026",
-    "buildHash": "wms-261208-v901-1819",
-    "releaseTitle": "WMS v2.70.1 — Perbaikan Scan Packing Resi Kosong & Guard Scan Manual",
-    "releaseNotes": [
-      "Tautkan resi otomatis 1-langkah via scan No. Pesanan di layar Packing",
-      "Otomatis alihkan ke Scan Pesanan jika resi di Scan Manual sudah terdaftar",
-      "Auto-kembali ke Scan Pesanan seusai simpan Scan Manual + dukungan kanal Lazada"
     ],
     "minSupportedVersion": "v2.0.0"
   }

@@ -37,7 +37,7 @@ export interface GeneratedFloorAsset {
   title: string;
   subtitle: string;
   floorIdx: number | 'ALL';
-  kind: 'BOARD_2D_3X3D' | 'GALLERY_3X3D' | 'COMBINED' | '2D' | '3D';
+  kind: 'BOARD_2D_3X3D' | 'GALLERY_3X3D' | 'WHOLE_DUAL_3D' | 'COMBINED' | '2D' | '3D';
   dataUrl: string;
   width: number;
   height: number;
@@ -299,8 +299,8 @@ export function renderFloor2DToCanvas(
 ) {
   const L = Math.max(4, Number(floorSpec.L) || 15);
   const W = Math.max(3, Number(floorSpec.W) || 4);
-  const viewW = L + 1.8;
-  const viewH = W + 1.6;
+  const viewW = L + 0.85;
+  const viewH = W + 1.0;
   const scale = Math.min(rect.width / viewW, rect.height / viewH);
   const cx = rect.x + rect.width / 2;
   const cy = rect.y + rect.height / 2;
@@ -832,36 +832,38 @@ function drawCoverImage(
 
 export function getSlotPixelSizeForMode(
   resolution: ExportResolutionKey,
-  slot: 'FULL_3D' | 'HALF_3D' | 'QUAD_3D' | 'GALLERY_HERO' | 'GALLERY_SIDE',
+  slot: 'FULL_3D' | 'HALF_3D' | 'WHOLE_HALF' | 'QUAD_3D' | 'GALLERY_HERO' | 'GALLERY_SIDE',
   includeHeaderFooter = true
 ): { width: number; height: number } {
   const { width, height } = RESOLUTION_MAP[resolution];
   const s = width / 1920;
-  const pad = Math.round(32 * s);
-  const headerH = includeHeaderFooter ? Math.round(108 * s) : 0;
-  const footerH = includeHeaderFooter ? Math.round(64 * s) : 0;
-  const gap = Math.round(24 * s);
+  const pad = Math.round(18 * s);
+  const headerH = includeHeaderFooter ? Math.round(82 * s) : 0;
+  const footerH = includeHeaderFooter ? Math.round(48 * s) : 0;
+  const gap = Math.round(14 * s);
   const stageW = width - pad * 2;
   const stageH = height - pad * 2 - (headerH > 0 ? headerH + gap : 0) - (footerH > 0 ? footerH + gap : 0);
 
-  let rawW = stageW - Math.round(24 * s);
-  let rawH = stageH - Math.round(52 * s);
+  let rawW = stageW - Math.round(8 * s);
+  let rawH = stageH - Math.round(8 * s);
   if (slot === 'HALF_3D') {
-    rawW = Math.round(stageW * 0.53 - gap / 2) - Math.round(24 * s);
+    rawW = Math.round(stageW * 0.54 - gap / 2) - Math.round(8 * s);
+  } else if (slot === 'WHOLE_HALF') {
+    rawW = Math.round((stageW - gap) / 2) - Math.round(8 * s);
   } else if (slot === 'QUAD_3D') {
-    const innerGap = Math.round(18 * s);
-    rawW = Math.round((stageW - innerGap) / 2) - Math.round(20 * s);
-    rawH = Math.round((stageH - innerGap) / 2) - Math.round(48 * s);
+    const innerGap = Math.round(12 * s);
+    rawW = Math.round((stageW - innerGap) / 2) - Math.round(8 * s);
+    rawH = Math.round((stageH - innerGap) / 2) - Math.round(8 * s);
   } else if (slot === 'GALLERY_HERO') {
-    const innerGap = Math.round(18 * s);
-    rawW = Math.round(stageW * 0.58 - innerGap / 2) - Math.round(24 * s);
+    const innerGap = Math.round(12 * s);
+    rawW = Math.round(stageW * 0.58 - innerGap / 2) - Math.round(8 * s);
   } else if (slot === 'GALLERY_SIDE') {
-    const innerGap = Math.round(18 * s);
-    rawW = Math.round(stageW * 0.42 - innerGap / 2) - Math.round(20 * s);
-    rawH = Math.round((stageH - innerGap) / 2) - Math.round(48 * s);
+    const innerGap = Math.round(12 * s);
+    rawW = Math.round(stageW * 0.42 - innerGap / 2) - Math.round(8 * s);
+    rawH = Math.round((stageH - innerGap) / 2) - Math.round(8 * s);
   }
 
-  // Ensure crisp resolution (min 1280px wide for small quadrants while keeping exact slot ratio)
+  // Ensure crisp resolution matching exact full-bleed panel aspect ratio
   const minTargetW = resolution === 'QHD' ? 1600 : 1280;
   const boost = rawW < minTargetW ? minTargetW / rawW : 1;
   return {
@@ -871,7 +873,7 @@ export function getSlotPixelSizeForMode(
 }
 
 export interface ComposeHdExportOptions {
-  kind: 'BOARD_2D_3X3D' | 'GALLERY_3X3D' | 'COMBINED' | '2D' | '3D';
+  kind: 'BOARD_2D_3X3D' | 'GALLERY_3X3D' | 'WHOLE_DUAL_3D' | 'COMBINED' | '2D' | '3D';
   resolution: ExportResolutionKey;
   buildingName: string;
   floorLabel: string;
@@ -909,10 +911,10 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
   ctx.fillStyle = '#eef2f6';
   ctx.fillRect(0, 0, width, height);
 
-  const pad = Math.round(32 * s);
-  const headerH = opts.includeHeaderFooter ? Math.round(108 * s) : 0;
-  const footerH = opts.includeHeaderFooter ? Math.round(64 * s) : 0;
-  const gap = Math.round(24 * s);
+  const pad = Math.round(18 * s);
+  const headerH = opts.includeHeaderFooter ? Math.round(82 * s) : 0;
+  const footerH = opts.includeHeaderFooter ? Math.round(48 * s) : 0;
+  const gap = Math.round(14 * s);
 
   // Compute floor stats summary from mapped racks
   let totalRacks = 0;
@@ -934,22 +936,22 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
 
   if (opts.includeHeaderFooter) {
     ctx.fillStyle = '#ffffff';
-    fillRoundRect(ctx, pad, pad, width - pad * 2, headerH, 18 * s);
+    fillRoundRect(ctx, pad, pad, width - pad * 2, headerH, 16 * s);
     ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = Math.max(1.5, 1.5 * s);
-    strokeRoundRect(ctx, pad, pad, width - pad * 2, headerH, 18 * s);
+    strokeRoundRect(ctx, pad, pad, width - pad * 2, headerH, 16 * s);
 
     ctx.fillStyle = '#4f46e5';
-    fillRoundRect(ctx, pad + 18 * s, pad + 20 * s, 8 * s, headerH - 40 * s, 4 * s);
+    fillRoundRect(ctx, pad + 16 * s, pad + 14 * s, 7 * s, headerH - 28 * s, 3.5 * s);
 
-    const maxLeftW = Math.round((width - pad * 2) * 0.62);
+    const maxLeftW = Math.round((width - pad * 2) * 0.64);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillStyle = '#0f172a';
-    ctx.font = `900 ${Math.round(28 * s)}px system-ui, -apple-system, Segoe UI, sans-serif`;
+    ctx.font = `900 ${Math.round(25 * s)}px system-ui, -apple-system, Segoe UI, sans-serif`;
     ctx.fillText(
       `${opts.buildingName} — ${opts.floorLabel}`,
-      pad + 42 * s,
+      pad + 36 * s,
       pad + headerH * 0.36,
       maxLeftW
     );
@@ -966,6 +968,8 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
         ? 'Presentasi Denah 2D + 3 Sudut 3D'
         : opts.kind === 'GALLERY_3X3D'
         ? 'Kolase 3 Sudut Visual 3D'
+        : opts.kind === 'WHOLE_DUAL_3D'
+        ? 'Visual 3D Keseluruhan Gedung (Depan & Belakang)'
         : opts.kind === 'COMBINED'
         ? 'Denah 2D + Visual 3D'
         : opts.kind === '2D'
@@ -973,8 +977,8 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
         : opts.custom3DBadgeTitle || 'Visualisasi 3D Studio';
 
     ctx.fillStyle = '#475569';
-    ctx.font = `600 ${Math.round(16 * s)}px system-ui, -apple-system, sans-serif`;
-    ctx.fillText(`${specText}   ·   ${modeTitle}`, pad + 42 * s, pad + headerH * 0.7, maxLeftW);
+    ctx.font = `600 ${Math.round(14.5 * s)}px system-ui, -apple-system, sans-serif`;
+    ctx.fillText(`${specText}   ·   ${modeTitle}`, pad + 36 * s, pad + headerH * 0.72, maxLeftW);
 
     const nowStr = new Date().toLocaleString('id-ID', {
       day: '2-digit',
@@ -985,22 +989,48 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
     });
     ctx.textAlign = 'right';
     ctx.fillStyle = '#64748b';
-    ctx.font = `600 ${Math.round(14 * s)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.fillText(`Diambil: ${nowStr}`, width - pad - 24 * s, pad + headerH * 0.72);
+    ctx.font = `600 ${Math.round(13 * s)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(`Diambil: ${nowStr}`, width - pad - 20 * s, pad + headerH * 0.72);
 
     const occLabel =
       totalMaxCap > 0
         ? `Okupansi: ${totalCurQty.toLocaleString('id-ID')} / ${totalMaxCap.toLocaleString('id-ID')} pcs (${occPct}%)`
         : `${totalRacks} Rak · ${opts.floorObjs.length} Aset`;
     ctx.fillStyle = totalMaxCap > 0 && occPct >= 100 ? '#be123c' : '#4338ca';
-    ctx.font = `800 ${Math.round(18 * s)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.fillText(occLabel, width - pad - 24 * s, pad + headerH * 0.35);
+    ctx.font = `800 ${Math.round(17 * s)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(occLabel, width - pad - 20 * s, pad + headerH * 0.35);
   }
 
   const stageTop = pad + (headerH > 0 ? headerH + gap : 0);
   const stageBottom = height - pad - (footerH > 0 ? footerH + gap : 0);
   const stageH = Math.max(200, stageBottom - stageTop);
   const stageW = width - pad * 2;
+
+  const drawOverlayBadge = (
+    x: number,
+    y: number,
+    maxW: number,
+    badgeTitle: string,
+    darkPill = false,
+    compact = false
+  ) => {
+    const padX = Math.round((compact ? 10 : 12) * s);
+    const padTop = Math.round((compact ? 10 : 12) * s);
+    const badgeH = Math.round((compact ? 26 : 30) * s);
+    ctx.save();
+    ctx.font = `800 ${Math.round((compact ? 11.5 : 12.5) * s)}px system-ui, -apple-system, sans-serif`;
+    const badgeW = Math.min(maxW - padX * 2, Math.round(ctx.measureText(badgeTitle).width + 22 * s));
+    ctx.fillStyle = darkPill ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.9)';
+    fillRoundRect(ctx, x + padX, y + padTop, badgeW, badgeH, 8 * s);
+    ctx.strokeStyle = darkPill ? '#475569' : '#cbd5e1';
+    ctx.lineWidth = Math.max(1, s);
+    strokeRoundRect(ctx, x + padX, y + padTop, badgeW, badgeH, 8 * s);
+    ctx.fillStyle = darkPill ? '#f8fafc' : '#1e293b';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badgeTitle, x + padX + 11 * s, y + padTop + badgeH / 2);
+    ctx.restore();
+  };
 
   const drawPanelFrame = (
     x: number,
@@ -1011,40 +1041,44 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
     is3DPanel = false,
     compact = false
   ) => {
-    const bgHex = is3DPanel ? (isStudio ? '#f4f6fa' : '#0f172a') : '#ffffff';
+    const bgHex = is3DPanel ? (isStudio ? '#f1f5f9' : '#0f172a') : '#ffffff';
     ctx.fillStyle = bgHex;
-    fillRoundRect(ctx, x, y, w, h, (compact ? 16 : 20) * s);
+    fillRoundRect(ctx, x, y, w, h, (compact ? 14 : 18) * s);
     ctx.strokeStyle = is3DPanel && !isStudio ? '#334155' : '#cbd5e1';
     ctx.lineWidth = Math.max(1.5, 1.5 * s);
-    strokeRoundRect(ctx, x, y, w, h, (compact ? 16 : 20) * s);
+    strokeRoundRect(ctx, x, y, w, h, (compact ? 14 : 18) * s);
+
+    if (is3DPanel) {
+      const m = Math.round(4 * s);
+      return {
+        x: x + m,
+        y: y + m,
+        width: w - m * 2,
+        height: h - m * 2,
+        outerX: x,
+        outerY: y,
+        outerW: w,
+        badgeTitle,
+      };
+    }
 
     const padX = Math.round((compact ? 10 : 14) * s);
-    const padTop = Math.round((compact ? 10 : 12) * s);
-    const badgeH = Math.round((compact ? 28 : 32) * s);
-    const inner = {
+    const topBand = Math.round((compact ? 38 : 44) * s);
+    drawOverlayBadge(x, y, w, badgeTitle, false, compact);
+    return {
       x: x + padX,
-      y: y + padTop + badgeH + Math.round(8 * s),
+      y: y + topBand,
       width: w - padX * 2,
-      height: h - padTop - badgeH - Math.round((compact ? 18 : 22) * s),
+      height: h - topBand - Math.round((compact ? 8 : 12) * s),
+      outerX: x,
+      outerY: y,
+      outerW: w,
+      badgeTitle,
     };
-
-    ctx.fillStyle = is3DPanel && !isStudio ? 'rgba(15, 23, 42, 0.88)' : 'rgba(241, 245, 249, 0.96)';
-    ctx.font = `800 ${Math.round((compact ? 12 : 13) * s)}px system-ui, -apple-system, sans-serif`;
-    const badgeW = Math.min(w - padX * 2, Math.round(ctx.measureText(badgeTitle).width + 26 * s));
-    fillRoundRect(ctx, x + padX, y + padTop, badgeW, badgeH, 9 * s);
-    ctx.strokeStyle = is3DPanel && !isStudio ? '#475569' : '#cbd5e1';
-    ctx.lineWidth = Math.max(1, s);
-    strokeRoundRect(ctx, x + padX, y + padTop, badgeW, badgeH, 9 * s);
-    ctx.fillStyle = is3DPanel && !isStudio ? '#e2e8f0' : '#1e293b';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(badgeTitle, x + padX + 13 * s, y + padTop + badgeH / 2);
-
-    return inner;
   };
 
   const render3DSlot = async (
-    rect: { x: number; y: number; width: number; height: number },
+    panel: { x: number; y: number; width: number; height: number; outerX: number; outerY: number; outerW: number; badgeTitle: string },
     dataUrl: string,
     compact = false
   ) => {
@@ -1053,14 +1087,15 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.beginPath();
-    ctx.roundRect(rect.x, rect.y, rect.width, rect.height, (compact ? 10 : 12) * s);
+    ctx.roundRect(panel.x, panel.y, panel.width, panel.height, (compact ? 11 : 14) * s);
     ctx.clip();
-    drawCoverImage(ctx, img, rect);
+    drawCoverImage(ctx, img, panel);
     ctx.restore();
+    drawOverlayBadge(panel.outerX, panel.outerY, panel.outerW, panel.badgeTitle, !isStudio, compact);
   };
 
   if (opts.kind === 'BOARD_2D_3X3D' && opts.floorSpec) {
-    const innerGap = Math.round(18 * s);
+    const innerGap = Math.round(12 * s);
     const cellW = Math.round((stageW - innerGap) / 2);
     const cellH = Math.round((stageH - innerGap) / 2);
     const x2 = pad + cellW + innerGap;
@@ -1091,7 +1126,7 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
       await render3DSlot(r3, shots.interior, true);
     }
   } else if (opts.kind === 'GALLERY_3X3D') {
-    const innerGap = Math.round(18 * s);
+    const innerGap = Math.round(12 * s);
     const heroW = Math.round(stageW * 0.58 - innerGap / 2);
     const sideX = pad + heroW + innerGap;
     const sideW = stageW - heroW - innerGap;
@@ -1118,8 +1153,20 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
       );
       await render3DSlot(rBot, shots.interior, true);
     }
+  } else if (opts.kind === 'WHOLE_DUAL_3D') {
+    const halfW = Math.round((stageW - gap) / 2);
+    const rightX = pad + halfW + gap;
+    const shots = opts.shots3DByAngle || {};
+    if (shots.iso_front) {
+      const pL = drawPanelFrame(pad, stageTop, halfW, stageH, 'TAMPAK DEPAN · KESELURUHAN GEDUNG', true, false);
+      await render3DSlot(pL, shots.iso_front, false);
+    }
+    if (shots.iso_back) {
+      const pR = drawPanelFrame(rightX, stageTop, stageW - halfW - gap, stageH, 'TAMPAK BELAKANG · KESELURUHAN GEDUNG', true, false);
+      await render3DSlot(pR, shots.iso_back, false);
+    }
   } else if (opts.kind === 'COMBINED' && opts.floorSpec && opts.image3DDataUrl) {
-    const leftW = Math.round(stageW * 0.47 - gap / 2);
+    const leftW = Math.round(stageW * 0.46 - gap / 2);
     const rightX = pad + leftW + gap;
     const rightW = stageW - leftW - gap;
 
@@ -1165,10 +1212,10 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
   if (opts.includeHeaderFooter) {
     const footY = height - pad - footerH;
     ctx.fillStyle = '#ffffff';
-    fillRoundRect(ctx, pad, footY, width - pad * 2, footerH, 16 * s);
+    fillRoundRect(ctx, pad, footY, width - pad * 2, footerH, 14 * s);
     ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = Math.max(1.5, 1.5 * s);
-    strokeRoundRect(ctx, pad, footY, width - pad * 2, footerH, 16 * s);
+    strokeRoundRect(ctx, pad, footY, width - pad * 2, footerH, 14 * s);
 
     const legendItems = [
       { label: 'Over (≥100%)', color: '#ef4444' },
@@ -1176,28 +1223,28 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
       { label: 'Normal (<80%)', color: '#10b981' },
       { label: 'Kosong (<10%)', color: '#94a3b8' },
     ];
-    let lx = pad + 26 * s;
+    let lx = pad + 22 * s;
     const ly = footY + footerH / 2;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
-    ctx.font = `700 ${Math.round(14 * s)}px system-ui, -apple-system, sans-serif`;
+    ctx.font = `700 ${Math.round(13.5 * s)}px system-ui, -apple-system, sans-serif`;
 
     for (const item of legendItems) {
       ctx.fillStyle = item.color;
       ctx.beginPath();
-      ctx.arc(lx, ly, 7 * s, 0, Math.PI * 2);
+      ctx.arc(lx, ly, 6.5 * s, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#334155';
-      ctx.fillText(item.label, lx + 16 * s, ly);
-      lx += ctx.measureText(item.label).width + 44 * s;
+      ctx.fillText(item.label, lx + 14 * s, ly);
+      lx += ctx.measureText(item.label).width + 38 * s;
     }
 
     ctx.textAlign = 'right';
     ctx.fillStyle = '#64748b';
-    ctx.font = `700 ${Math.round(14 * s)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.font = `700 ${Math.round(13.5 * s)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillText(
       `${totalRacks} Rak · ${totalZones} Zona · ${opts.floorObjs.length} Total Aset   |   Chocochips Warehouse WMS`,
-      width - pad - 24 * s,
+      width - pad - 20 * s,
       ly
     );
   }

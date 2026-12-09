@@ -207,13 +207,20 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
         }
 
         if (includeWholeBuilding3D) {
-          const fullSz = getSlotPixelSizeForMode(resolution, 'FULL_3D', includeHeaderFooter);
+          const wholeSz = getSlotPixelSizeForMode(resolution, 'WHOLE_HALF', includeHeaderFooter);
           shots.push({
             key: 'ALL:iso_front',
             floor: 'ALL',
-            angle: layoutMode === 'COMBINED_2D_1X3D' && singleAngle === 'top' ? 'top' : 'iso_front',
-            width: fullSz.width,
-            height: fullSz.height,
+            angle: 'iso_front',
+            width: wholeSz.width,
+            height: wholeSz.height,
+          });
+          shots.push({
+            key: 'ALL:iso_back',
+            floor: 'ALL',
+            angle: 'iso_back',
+            width: wholeSz.width,
+            height: wholeSz.height,
           });
         }
 
@@ -415,7 +422,7 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
       if (needs3D && includeWholeBuilding3D && capturedShots['ALL:iso_front']) {
         setProgressText('Menyusun Tampak Keseluruhan Gedung 3D...');
         const urlAll = await composeHdExportSheet({
-          kind: '3D',
+          kind: 'WHOLE_DUAL_3D',
           resolution,
           buildingName,
           floorLabel: 'Tampak Keseluruhan Gedung',
@@ -423,8 +430,10 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
           rackSlotsMap,
           heatmapActive: includeHeatmap,
           showLabels2D: true,
-          image3DDataUrl: capturedShots['ALL:iso_front'],
-          custom3DBadgeTitle: 'VISUAL 3D · TAMPAK KESELURUHAN GEDUNG',
+          shots3DByAngle: {
+            iso_front: capturedShots['ALL:iso_front'],
+            iso_back: capturedShots['ALL:iso_back'] || capturedShots['ALL:iso_front'],
+          },
           studioMode,
           includeHeaderFooter,
           isAllFloors: true,
@@ -433,10 +442,10 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
         results.push({
           id: '3d-ALL',
           fileName: `${safeBuilding}-keseluruhan-gedung-3d.png`,
-          title: 'Keseluruhan Gedung — Visual 3D',
+          title: 'Keseluruhan Gedung — Visual 3D (Depan & Belakang)',
           subtitle: `${floors.length} Lantai · ${width}×${height}`,
           floorIdx: 'ALL',
-          kind: '3D',
+          kind: 'WHOLE_DUAL_3D',
           dataUrl: urlAll,
           width,
           height,
