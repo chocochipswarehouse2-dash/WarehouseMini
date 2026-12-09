@@ -4,6 +4,17 @@
 
 ---
 
+## v2.72.0 — 9 Desember 2026
+**Modul**: Export Gambar HD Denah 2D & Visual 3D per Lantai untuk Share (`WarehouseExportHdModal.tsx`, `warehouseExportRenderer.ts`, `Warehouse3DVisualTab.tsx`, `WMS_FEATURE_REGISTRY.md`)
+- **Bridge Render 3D HD per Lantai (`Warehouse3DVisualTab.tsx`)**:
+  - Mengaktifkan `preserveDrawingBuffer: true` pada `THREE.WebGLRenderer` dan menambahkan protokol `WMS_CAPTURE_3D_FLOORS` untuk merender setiap lantai terpilih (plus opsi **Tampak Keseluruhan Gedung**) pada resolusi **Full HD (`1920×1080`)** atau **Ultra HD 2K (`2560×1440`)** secara otomatis dengan sudut kamera **Isometrik**, **Tampak Dekat**, **Tampak Atas 3D**, atau **Kamera Saat Ini**, menyembunyikan gizmo edit sementara lalu mengembalikan posisi kamera dan lantai semula tanpa merusak tata letak.
+- **Renderer Kanvas 2D Blueprint & Komposisi Share HD (`warehouseExportRenderer.ts`)**:
+  - Merender blueprint CAD Denah 2D beresolusi tinggi per lantai lengkap dengan seluruh 22 jenis aset, kode lokasi WMS, progres okupansi rak, heatmap kapasitas, serta opsi penyusunan **Kombinasi 2D + 3D** (panel 2D & 3D berdampingan), **Terpisah 2D & 3D**, **Visual 3D Saja**, atau **Denah 2D Saja** lengkap dengan judul gedung/lantai, okupansi, timestamp, dan legenda kapasitas.
+- **Modal Export & Paket Share Praktis (`WarehouseExportHdModal.tsx`)**:
+  - Tombol **Export Gambar HD** tersedia di toolbar standar, Fullscreen Edit, dan HUD Presentasi; mendukung pratinjau pembesaran gambar, **Salin Gambar ke Clipboard** (langsung `Ctrl+V` ke WhatsApp Web), **Share Native**, unduh **PNG satu per satu**, paket **`.ZIP` (`jszip`)**, atau **1 file PDF presentasi multi-halaman 16:9 (`jspdf`)**.
+
+---
+
 ## v2.71.2 — 9 Desember 2026
 **Modul**: Paritas Lengkap Denah 2D dengan Versi 3D (`Warehouse2DFloorplanEditor.tsx`, `Warehouse3DVisualTab.tsx`, `WMS_FEATURE_REGISTRY.md`)
 - **Katalog 22 Aset Lengkap Setara 3D (`Warehouse2DFloorplanEditor.tsx`)**:

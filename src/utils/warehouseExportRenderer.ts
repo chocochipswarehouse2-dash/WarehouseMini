@@ -1,0 +1,1026 @@
+import {
+  expandWmsCodes2D,
+  RackSlotSummary,
+  WarehouseFloorSpec,
+  WarehouseObjItem,
+} from '../components/inventory/Warehouse2DFloorplanEditor';
+
+export type ExportImageLayoutMode = 'COMBINED' | 'SEPARATE' | '3D_ONLY' | '2D_ONLY';
+export type ExportResolutionKey = 'FHD' | 'QHD';
+export type ExportCameraPreset = 'isometric' | 'closeup' | 'top' | 'current';
+
+export interface GeneratedFloorAsset {
+  id: string;
+  fileName: string;
+  title: string;
+  subtitle: string;
+  floorIdx: number | 'ALL';
+  kind: 'COMBINED' | '2D' | '3D';
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+export const RESOLUTION_MAP: Record<ExportResolutionKey, { width: number; height: number; label: string }> = {
+  QHD: { width: 2560, height: 1440, label: 'Ultra HD 2K (2560×1440)' },
+  FHD: { width: 1920, height: 1080, label: 'Full HD (1920×1080)' },
+};
+
+const STORAGE_TYPES = new Set(['shelf', 'rack', 'koli', 'sewrack', 'shoerack']);
+const ARCH_TYPES = new Set(['wall', 'door', 'window', 'stairs', 'room', 'bath', 'walkway', 'packing_area']);
+
+const DEFAULT_COLOR_BY_TYPE: Record<string, string> = {
+  shelf: '#c9a26b',
+  rack: '#8d939a',
+  koli: '#0ea5e9',
+  shoerack: '#8a6a4a',
+  sewrack: '#d9d2c5',
+  zone: '#3b82f6',
+  qc_desk: '#64748b',
+  packing_area: '#94a3b8',
+  table: '#a9774b',
+  chair: '#2f3a4a',
+  bench: '#6d4c2f',
+  laptop: '#9aa3ad',
+  printer: '#cbd5e1',
+  sewing: '#cfd6dc',
+  serger: '#8aa0b4',
+  walkway: '#cbd5e1',
+  wall: '#334155',
+  door: '#7a5230',
+  window: '#0284c7',
+  stairs: '#94a3b8',
+  room: '#e2e8f0',
+  bath: '#bae6fd',
+};
+
+const TYPE_SHORT_LABEL: Record<string, string> = {
+  shelf: 'Rak',
+  rack: 'Rak',
+  koli: 'Koli',
+  shoerack: 'Sepatu',
+  sewrack: 'Jahit',
+  zone: 'Zona',
+  qc_desk: 'Meja QC',
+  packing_area: 'Packing',
+  table: 'Meja',
+  chair: 'Kursi',
+  bench: 'Bangku',
+  laptop: 'Laptop',
+  printer: 'Printer',
+  sewing: 'Jahit',
+  serger: 'Obras',
+  walkway: 'Walkway',
+  wall: 'Dinding',
+  door: 'Pintu',
+  window: 'Jendela',
+  stairs: 'Tangga',
+  room: 'Ruangan',
+  bath: 'KM',
+};
+
+export interface FloorObjStats {
+  codes: string[];
+  curQty: number;
+  maxCap: number;
+  pct: number;
+  bucket: 'OVER' | 'WARN' | 'NORMAL' | 'LOW';
+  barHex: string;
+  softBgHex: string;
+  strokeHex: string;
+}
+
+export function computeFloorObjStats(
+  o: WarehouseObjItem,
+  rackSlotsMap: Record<string, RackSlotSummary>
+): FloorObjStats | null {
+  const codes = expandWmsCodes2D(o.wmsCode);
+  if (codes.length === 0) return null;
+
+  let curQty = 0;
+  let maxCap = 0;
+  for (const code of codes) {
+    const sl = rackSlotsMap[code];
+    curQty += sl ? Number(sl.currentQty || 0) : 0;
+    maxCap += sl ? Number(sl.maxCapacity || 25) : 25;
+  }
+
+  const pct = maxCap > 0 ? Math.round((curQty / maxCap) * 100) : 0;
+  if (pct >= 100) {
+    return {
+      codes,
+      curQty,
+      maxCap,
+      pct,
+      bucket: 'OVER',
+      barHex: '#ef4444',
+      softBgHex: '#fee2e2',
+      strokeHex: '#dc2626',
+    };
+  }
+  if (pct >= 80) {
+    return {
+      codes,
+      curQty,
+      maxCap,
+      pct,
+      bucket: 'WARN',
+      barHex: '#f59e0b',
+      softBgHex: '#fef3c7',
+      strokeHex: '#d97706',
+    };
+  }
+  if (pct >= 10 || curQty > 0) {
+    return {
+      codes,
+      curQty,
+      maxCap,
+      pct,
+      bucket: 'NORMAL',
+      barHex: '#10b981',
+      softBgHex: '#d1fae5',
+      strokeHex: '#059669',
+    };
+  }
+  return {
+    codes,
+    curQty,
+    maxCap,
+    pct: 0,
+    bucket: 'LOW',
+    barHex: '#94a3b8',
+    softBgHex: '#f1f5f9',
+    strokeHex: '#64748b',
+  };
+}
+
+function fillRoundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const rr = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, rr);
+  ctx.fill();
+}
+
+function strokeRoundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const rr = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, rr);
+  ctx.stroke();
+}
+
+function drawOutlinedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  fillStyle: string,
+  outlineStyle = 'rgba(255,255,255,0.92)',
+  outlinePx = 3
+) {
+  if (outlinePx > 0) {
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = outlinePx;
+    ctx.strokeStyle = outlineStyle;
+    ctx.strokeText(text, x, y);
+    ctx.restore();
+  }
+  ctx.fillStyle = fillStyle;
+  ctx.fillText(text, x, y);
+}
+
+/**
+ * Renders top-down architectural CAD blueprint for a single floor into an arbitrary canvas rect.
+ */
+export function renderFloor2DToCanvas(
+  ctx: CanvasRenderingContext2D,
+  rect: { x: number; y: number; width: number; height: number },
+  floorSpec: WarehouseFloorSpec,
+  floorObjs: WarehouseObjItem[],
+  rackSlotsMap: Record<string, RackSlotSummary>,
+  heatmapActive: boolean,
+  showLabels: boolean
+) {
+  const L = Math.max(4, Number(floorSpec.L) || 15);
+  const W = Math.max(3, Number(floorSpec.W) || 4);
+  const viewW = L + 1.8;
+  const viewH = W + 1.6;
+  const scale = Math.min(rect.width / viewW, rect.height / viewH);
+  const cx = rect.x + rect.width / 2;
+  const cy = rect.y + rect.height / 2;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(rect.x, rect.y, rect.width, rect.height);
+  ctx.clip();
+
+  // Translate so (0,0) meter floor origin sits cleanly in center of rect
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+
+  const px = (pixels: number) => pixels / scale;
+
+  // Outer perimeter slab + wall shadow
+  ctx.fillStyle = 'rgba(51, 65, 85, 0.14)';
+  fillRoundRect(ctx, -L / 2 - 0.12, -W / 2 - 0.12, L + 0.24, W + 0.24, 0.12);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = px(2.5);
+  strokeRoundRect(ctx, -L / 2 - 0.12, -W / 2 - 0.12, L + 0.24, W + 0.24, 0.12);
+
+  // Inner floor slab
+  ctx.fillStyle = '#ffffff';
+  fillRoundRect(ctx, -L / 2, -W / 2, L, W, 0.04);
+
+  // 1m grid lines + meter coordinate ticks
+  const halfL = Math.ceil(L / 2);
+  const halfW = Math.ceil(W / 2);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = px(1);
+  for (let gx = -halfL; gx <= halfL; gx++) {
+    if (gx < -L / 2 || gx > L / 2) continue;
+    ctx.beginPath();
+    ctx.moveTo(gx, -W / 2);
+    ctx.lineTo(gx, W / 2);
+    ctx.stroke();
+  }
+  for (let gz = -halfW; gz <= halfW; gz++) {
+    if (gz < -W / 2 || gz > W / 2) continue;
+    ctx.beginPath();
+    ctx.moveTo(-L / 2, gz);
+    ctx.lineTo(L / 2, gz);
+    ctx.stroke();
+  }
+
+  // Axis dimension badge on top perimeter
+  ctx.font = `700 ${Math.max(0.22, Math.min(0.32, px(12)))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.fillStyle = '#64748b';
+  ctx.fillText(`${L.toFixed(1)} m × ${W.toFixed(1)} m`, 0, -W / 2 - 0.2);
+
+  // Sort objects into CAD z-order layers matching Warehouse2DFloorplanEditor
+  const zones: WarehouseObjItem[] = [];
+  const archBase: WarehouseObjItem[] = [];
+  const archTop: WarehouseObjItem[] = [];
+  const furniture: WarehouseObjItem[] = [];
+  const storage: WarehouseObjItem[] = [];
+
+  for (const o of floorObjs) {
+    if (o.type === 'zone') zones.push(o);
+    else if (ARCH_TYPES.has(o.type)) {
+      if (o.type === 'room' || o.type === 'bath' || o.type === 'walkway' || o.type === 'packing_area') {
+        archBase.push(o);
+      } else {
+        archTop.push(o);
+      }
+    } else if (STORAGE_TYPES.has(o.type)) {
+      storage.push(o);
+    } else {
+      furniture.push(o);
+    }
+  }
+  archBase.sort((a, b) => {
+    const rank = (t: string) => (t === 'room' || t === 'bath' ? 0 : 1);
+    return rank(a.type) - rank(b.type);
+  });
+
+  const drawObj = (o: WarehouseObjItem) => {
+    const rotRad = -((Number(o.rot) || 0) * Math.PI) / 180;
+    const w = Math.max(0.15, Number(o.w) || 0.5);
+    const d = Math.max(0.12, Number(o.d) || 0.4);
+    const isStorage = STORAGE_TYPES.has(o.type);
+    const isZone = o.type === 'zone';
+    const stats = isStorage || isZone ? computeFloorObjStats(o, rackSlotsMap) : null;
+
+    ctx.save();
+    ctx.translate(o.x, o.z);
+    ctx.rotate(rotRad);
+
+    if (o.type === 'walkway') {
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.58)';
+      fillRoundRect(ctx, -w / 2, -d / 2, w, d, 0.08);
+      ctx.save();
+      ctx.setLineDash([0.18, 0.12]);
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = px(1.5);
+      strokeRoundRect(ctx, -w / 2, -d / 2, w, d, 0.08);
+      ctx.restore();
+      if (showLabels) {
+        ctx.save();
+        ctx.rotate(-rotRad);
+        ctx.font = `700 ${Math.min(0.22, d * 0.28)}px system-ui, -apple-system, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        drawOutlinedText(ctx, o.tg || o.n || 'Walkway', 0, 0, '#475569', 'rgba(255,255,255,0.85)', px(3));
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (o.type === 'packing_area') {
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
+      fillRoundRect(ctx, -w / 2, -d / 2, w, d, 0.08);
+      ctx.save();
+      ctx.setLineDash([0.16, 0.1]);
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = px(1.5);
+      strokeRoundRect(ctx, -w / 2, -d / 2, w, d, 0.08);
+      ctx.restore();
+
+      ctx.fillStyle = '#cbd5e1';
+      fillRoundRect(ctx, -w * 0.36, -d * 0.24, w * 0.42, d * 0.48, 0.04);
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = px(1);
+      strokeRoundRect(ctx, -w * 0.36, -d * 0.24, w * 0.42, d * 0.48, 0.04);
+      ctx.fillStyle = '#e2e8f0';
+      const boxW = Math.min(0.4, w * 0.22);
+      const boxH = Math.min(0.38, d * 0.44);
+      fillRoundRect(ctx, w * 0.14, -d * 0.22, boxW, boxH, 0.03);
+      strokeRoundRect(ctx, w * 0.14, -d * 0.22, boxW, boxH, 0.03);
+
+      if (showLabels) {
+        ctx.save();
+        ctx.rotate(-rotRad);
+        ctx.font = `800 0.18px system-ui, -apple-system, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        drawOutlinedText(ctx, o.tg || o.n || 'Peti / Packing', 0, 0.02, '#1e293b', 'rgba(255,255,255,0.9)', px(3.5));
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (o.type === 'qc_desk') {
+      ctx.fillStyle = '#e2e8f0';
+      fillRoundRect(ctx, -w / 2, -d / 2, w, d, 0.05);
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = px(1.6);
+      strokeRoundRect(ctx, -w / 2, -d / 2, w, d, 0.05);
+      ctx.fillStyle = '#334155';
+      fillRoundRect(ctx, -w * 0.32, -d * 0.26, w * 0.22, d * 0.18, 0.02);
+      fillRoundRect(ctx, w * 0.1, -d * 0.26, w * 0.22, d * 0.18, 0.02);
+      if (showLabels) {
+        ctx.save();
+        ctx.rotate(-rotRad);
+        ctx.font = `800 0.17px system-ui, -apple-system, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        drawOutlinedText(ctx, o.tg || o.n || 'Meja QC', 0, 0.04, '#0f172a', 'rgba(255,255,255,0.9)', px(3.5));
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (o.type === 'stairs') {
+      const steps = Math.max(4, Math.min(10, Math.round(d / 0.28)));
+      ctx.fillStyle = '#f1f5f9';
+      fillRoundRect(ctx, -w / 2, -d / 2, w, d, 0.04);
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = px(1.5);
+      strokeRoundRect(ctx, -w / 2, -d / 2, w, d, 0.04);
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = px(1);
+      for (let idx = 0; idx < steps - 1; idx++) {
+        const sy = -d / 2 + ((idx + 1) * d) / steps;
+        ctx.beginPath();
+        ctx.moveTo(-w / 2 + 0.04, sy);
+        ctx.lineTo(w / 2 - 0.04, sy);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = px(1.5);
+      ctx.beginPath();
+      ctx.moveTo(0, d * 0.3);
+      ctx.lineTo(0, -d * 0.3);
+      ctx.moveTo(-0.12, -d * 0.18);
+      ctx.lineTo(0, -d * 0.3);
+      ctx.lineTo(0.12, -d * 0.18);
+      ctx.stroke();
+      if (showLabels) {
+        ctx.save();
+        ctx.rotate(-rotRad);
+        ctx.font = `800 0.16px system-ui, -apple-system, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        drawOutlinedText(ctx, o.tg || 'Tangga', 0, 0.02, '#0f172a', 'rgba(255,255,255,0.92)', px(3.5));
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (o.type === 'door') {
+      const rArc = Math.min(w, 0.9);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-w / 2, -d / 2, w, d);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = px(1.5);
+      ctx.strokeRect(-w / 2, -d / 2, w, d);
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = px(1.8);
+      ctx.beginPath();
+      ctx.moveTo(-w / 2, 0);
+      ctx.lineTo(-w / 2, rArc);
+      ctx.stroke();
+      ctx.save();
+      ctx.setLineDash([0.08, 0.06]);
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = px(1.1);
+      ctx.beginPath();
+      ctx.arc(-w / 2, 0, rArc, 0, Math.PI / 2);
+      ctx.stroke();
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
+
+    if (o.type === 'wall') {
+      ctx.fillStyle = '#334155';
+      fillRoundRect(ctx, -w / 2, -d / 2, w, d, 0.02);
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = px(1.2);
+      strokeRoundRect(ctx, -w / 2, -d / 2, w, d, 0.02);
+      ctx.restore();
+      return;
+    }
+
+    if (o.type === 'window') {
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(-w / 2, -d / 2, w, d);
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = px(1.5);
+      ctx.strokeRect(-w / 2, -d / 2, w, d);
+      ctx.strokeStyle = '#0369a1';
+      ctx.lineWidth = px(1);
+      ctx.beginPath();
+      ctx.moveTo(-w / 2, -d * 0.16);
+      ctx.lineTo(w / 2, -d * 0.16);
+      ctx.moveTo(-w / 2, d * 0.16);
+      ctx.lineTo(w / 2, d * 0.16);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    if (o.type === 'room') {
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = o.c || '#e2e8f0';
+      fillRoundRect(ctx, -w / 2, -d / 2, w, d, 0.05);
+      ctx.restore();
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = px(2);
+      strokeRoundRect(ctx, -w / 2, -d / 2, w, d, 0.05);
+      if (showLabels) {
+        ctx.save();
+        ctx.rotate(-rotRad);
+        ctx.font = `800 0.18px system-ui, -apple-system, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        drawOutlinedText(ctx, o.tg || o.n || 'Ruangan', 0, -d / 2 + 0.24, '#334155', 'rgba(255,255,255,0.9)', px(3.5));
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (o.type === 'bath') {
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.5)';
+      fillRoundRect(ctx, -w / 2, -d / 2, w, d, 0.05);
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = px(1.8);
+      strokeRoundRect(ctx, -w / 2, -d / 2, w, d, 0.05);
+      // Sink circle
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#0369a1';
+      ctx.lineWidth = px(1);
+      ctx.beginPath();
+      ctx.arc(-w * 0.24, -d * 0.22, Math.min(0.2, Math.min(w, d) * 0.14), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Toilet ellipse
+      ctx.beginPath();
+      ctx.ellipse(w * 0.22, -d * 0.2, Math.min(0.18, w * 0.1), Math.min(0.24, d * 0.14), 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (showLabels) {
+        ctx.save();
+        ctx.rotate(-rotRad);
+        ctx.font = `800 0.16px system-ui, -apple-system, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        drawOutlinedText(ctx, o.tg || o.n || 'Kamar Mandi', 0, d * 0.22, '#0369a1', 'rgba(255,255,255,0.92)', px(3));
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
+
+    if (isStorage) {
+      const useHeat = heatmapActive && Boolean(stats);
+      const cardFill = useHeat && stats ? stats.softBgHex : o.wmsCode ? '#ffffff' : '#f1f5f9';
+      const cardStroke = useHeat && stats ? stats.strokeHex : o.wmsCode ? '#475569' : '#94a3b8';
+
+      ctx.fillStyle = cardFill;
+      fillRoundRect(ctx, -w / 2, -d / 2, w, d, 0.06);
+      ctx.strokeStyle = cardStroke;
+      ctx.lineWidth = px(1.8);
+      strokeRoundRect(ctx, -w / 2, -d / 2, w, d, 0.06);
+
+      if (showLabels) {
+        const labelCode = o.wmsCode || o.tg || `#${o.id}`;
+        const isRot90 = Math.abs((Number(o.rot) || 0) % 180) === 90;
+        const effW = isRot90 ? d : w;
+        const effH = isRot90 ? w : d;
+        const codeFont = Math.min(0.18, Math.max(0.095, effW * 0.19));
+        const pctFont = Math.min(0.135, Math.max(0.08, effW * 0.135));
+        const barW = Math.max(0.26, effW * 0.78);
+        const barH = Math.max(0.05, Math.min(0.08, effH * 0.14));
+        const fillRatio = stats ? Math.min(1, Math.max(0, stats.pct / 100)) : 0;
+
+        ctx.save();
+        ctx.rotate(-rotRad);
+        ctx.font = `900 ${codeFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const shownCode = labelCode.length > 10 ? `${labelCode.slice(0, 9)}…` : labelCode;
+        drawOutlinedText(
+          ctx,
+          shownCode,
+          0,
+          stats ? -effH * 0.17 : 0,
+          '#0f172a',
+          'rgba(255,255,255,0.9)',
+          px(2.5)
+        );
+        if (stats) {
+          ctx.font = `800 ${pctFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          ctx.fillStyle = stats.bucket === 'OVER' ? '#be123c' : '#334155';
+          ctx.fillText(
+            stats.bucket === 'OVER' ? `${stats.curQty}/${stats.maxCap}` : `${stats.pct}%`,
+            0,
+            effH * 0.03
+          );
+          ctx.fillStyle = '#e2e8f0';
+          fillRoundRect(ctx, -barW / 2, effH * 0.19, barW, barH, barH / 2);
+          if (fillRatio > 0) {
+            ctx.fillStyle = stats.barHex;
+            fillRoundRect(ctx, -barW / 2, effH * 0.19, Math.max(barH, barW * fillRatio), barH, barH / 2);
+          }
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Zone or general furniture/office objects (table, chair, bench, laptop, printer, sewing, serger)
+    const defCol = DEFAULT_COLOR_BY_TYPE[o.type] || '#94a3b8';
+    const baseColor = isZone ? o.tc || o.c || '#3b82f6' : o.c || defCol;
+
+    ctx.save();
+    ctx.globalAlpha = isZone ? 0.14 : 0.6;
+    ctx.fillStyle = baseColor;
+    fillRoundRect(ctx, -w / 2, -d / 2, w, d, isZone ? 0.09 : 0.04);
+    ctx.restore();
+
+    ctx.save();
+    if (isZone) ctx.setLineDash([0.14, 0.08]);
+    ctx.strokeStyle = isZone ? o.tc || o.c || '#3b82f6' : '#475569';
+    ctx.lineWidth = px(isZone ? 1.8 : 1.4);
+    strokeRoundRect(ctx, -w / 2, -d / 2, w, d, isZone ? 0.09 : 0.04);
+    ctx.restore();
+
+    if (showLabels) {
+      const lbl = o.wmsCode || o.tg || o.n || TYPE_SHORT_LABEL[o.type] || '';
+      if (lbl) {
+        ctx.save();
+        ctx.rotate(-rotRad);
+        const fSz = isZone ? 0.22 : Math.max(0.11, Math.min(0.16, Math.max(w, d) * 0.22));
+        ctx.font = `800 ${fSz}px system-ui, -apple-system, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const trimmed = lbl.length > 18 ? `${lbl.slice(0, 17)}…` : lbl;
+        drawOutlinedText(ctx, trimmed, 0, 0.02, '#1e293b', 'rgba(255,255,255,0.9)', px(3));
+        ctx.restore();
+      }
+    }
+
+    ctx.restore();
+  };
+
+  for (const o of zones) drawObj(o);
+  for (const o of archBase) drawObj(o);
+  for (const o of archTop) drawObj(o);
+  for (const o of furniture) drawObj(o);
+  for (const o of storage) drawObj(o);
+
+  ctx.restore();
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Gagal memuat gambar 3D hasil render.'));
+    img.src = src;
+  });
+}
+
+function drawContainedImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  rect: { x: number; y: number; width: number; height: number }
+) {
+  if (!img.width || !img.height) return;
+  const imgRatio = img.width / img.height;
+  const boxRatio = rect.width / rect.height;
+  let drawW = rect.width;
+  let drawH = rect.height;
+  if (imgRatio > boxRatio) {
+    drawH = drawW / imgRatio;
+  } else {
+    drawW = drawH * imgRatio;
+  }
+  const dx = rect.x + (rect.width - drawW) / 2;
+  const dy = rect.y + (rect.height - drawH) / 2;
+  ctx.drawImage(img, dx, dy, drawW, drawH);
+}
+
+export interface ComposeHdExportOptions {
+  kind: 'COMBINED' | '2D' | '3D';
+  resolution: ExportResolutionKey;
+  buildingName: string;
+  floorLabel: string;
+  floorSpec?: WarehouseFloorSpec;
+  floorObjs: WarehouseObjItem[];
+  rackSlotsMap: Record<string, RackSlotSummary>;
+  heatmapActive: boolean;
+  showLabels: boolean;
+  image3DDataUrl?: string;
+  includeHeaderFooter: boolean;
+  isAllFloors?: boolean;
+  totalFloorsCount?: number;
+}
+
+/**
+ * Generates a crisp 1920x1080 (Full HD) or 2560x1440 (2K QHD) presentation PNG for sharing.
+ */
+export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promise<string> {
+  const { width, height } = RESOLUTION_MAP[opts.resolution];
+  const s = width / 1920; // Scale relative to 1080p baseline
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Browser tidak mendukung pembuatan kanvas gambar.');
+  }
+
+  // Background surface
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillRect(0, 0, width, height);
+
+  const pad = Math.round(32 * s);
+  const headerH = opts.includeHeaderFooter ? Math.round(108 * s) : 0;
+  const footerH = opts.includeHeaderFooter ? Math.round(64 * s) : 0;
+  const gap = Math.round(24 * s);
+
+  // Compute floor stats summary from mapped racks
+  let totalRacks = 0;
+  let totalZones = 0;
+  let totalCurQty = 0;
+  let totalMaxCap = 0;
+  for (const o of opts.floorObjs) {
+    if (o.type === 'zone') totalZones++;
+    else if (STORAGE_TYPES.has(o.type)) {
+      totalRacks++;
+      const st = computeFloorObjStats(o, opts.rackSlotsMap);
+      if (st) {
+        totalCurQty += st.curQty;
+        totalMaxCap += st.maxCap;
+      }
+    }
+  }
+  const occPct = totalMaxCap > 0 ? Math.round((totalCurQty / totalMaxCap) * 100) : 0;
+
+  if (opts.includeHeaderFooter) {
+    // Top Header Bar
+    ctx.fillStyle = '#ffffff';
+    fillRoundRect(ctx, pad, pad, width - pad * 2, headerH, 18 * s);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = Math.max(1.5, 1.5 * s);
+    strokeRoundRect(ctx, pad, pad, width - pad * 2, headerH, 18 * s);
+
+    // Accent strip
+    ctx.fillStyle = '#4f46e5';
+    fillRoundRect(ctx, pad + 18 * s, pad + 20 * s, 8 * s, headerH - 40 * s, 4 * s);
+
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `900 ${Math.round(28 * s)}px system-ui, -apple-system, Segoe UI, sans-serif`;
+    ctx.fillText(
+      `${opts.buildingName} — ${opts.floorLabel}`,
+      pad + 42 * s,
+      pad + headerH * 0.36
+    );
+
+    const specText = opts.isAllFloors
+      ? `Tampak Keseluruhan Gedung · ${opts.totalFloorsCount || 1} Lantai`
+      : opts.floorSpec
+      ? `Dimensi ${opts.floorSpec.L}m × ${opts.floorSpec.W}m (Tinggi ${opts.floorSpec.H}m · Luas ${(
+          opts.floorSpec.L * opts.floorSpec.W
+        ).toFixed(0)} m²)`
+      : opts.floorLabel;
+    const modeTitle =
+      opts.kind === 'COMBINED'
+        ? 'Denah 2D + Visual 3D'
+        : opts.kind === '2D'
+        ? 'Denah Blueprint 2D'
+        : 'Visualisasi 3D';
+
+    ctx.fillStyle = '#475569';
+    ctx.font = `600 ${Math.round(16 * s)}px system-ui, -apple-system, sans-serif`;
+    ctx.fillText(`${specText}   ·   Format: ${modeTitle}`, pad + 42 * s, pad + headerH * 0.7);
+
+    // Right Occupancy Pill + Timestamp
+    const nowStr = new Date().toLocaleString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#64748b';
+    ctx.font = `600 ${Math.round(14 * s)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(`Diambil: ${nowStr}`, width - pad - 24 * s, pad + headerH * 0.72);
+
+    const occLabel =
+      totalMaxCap > 0
+        ? `Okupansi: ${totalCurQty.toLocaleString('id-ID')} / ${totalMaxCap.toLocaleString('id-ID')} pcs (${occPct}%)`
+        : `${totalRacks} Rak · ${opts.floorObjs.length} Aset`;
+    ctx.fillStyle = totalMaxCap > 0 && occPct >= 100 ? '#be123c' : '#4338ca';
+    ctx.font = `800 ${Math.round(18 * s)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(occLabel, width - pad - 24 * s, pad + headerH * 0.35);
+  }
+
+  const stageTop = pad + (headerH > 0 ? headerH + gap : 0);
+  const stageBottom = height - pad - (footerH > 0 ? footerH + gap : 0);
+  const stageH = Math.max(200, stageBottom - stageTop);
+  const stageW = width - pad * 2;
+
+  const drawPanelFrame = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    badgeTitle: string,
+    darkBg = false
+  ) => {
+    ctx.fillStyle = darkBg ? '#0f172a' : '#ffffff';
+    fillRoundRect(ctx, x, y, w, h, 20 * s);
+    ctx.strokeStyle = darkBg ? '#334155' : '#cbd5e1';
+    ctx.lineWidth = Math.max(1.5, 1.5 * s);
+    strokeRoundRect(ctx, x, y, w, h, 20 * s);
+
+    // Subtle card caption pill
+    const badgeH = Math.round(34 * s);
+    ctx.fillStyle = darkBg ? 'rgba(15, 23, 42, 0.85)' : 'rgba(241, 245, 249, 0.95)';
+    const badgeW = Math.round((badgeTitle.length * 9.5 + 34) * s);
+    fillRoundRect(ctx, x + 18 * s, y + 16 * s, badgeW, badgeH, 10 * s);
+    ctx.strokeStyle = darkBg ? '#475569' : '#cbd5e1';
+    ctx.lineWidth = Math.max(1, s);
+    strokeRoundRect(ctx, x + 18 * s, y + 16 * s, badgeW, badgeH, 10 * s);
+    ctx.fillStyle = darkBg ? '#e2e8f0' : '#334155';
+    ctx.font = `800 ${Math.round(13 * s)}px system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badgeTitle, x + 32 * s, y + 16 * s + badgeH / 2);
+
+    return {
+      x: x + Math.round(18 * s),
+      y: y + badgeH + Math.round(28 * s),
+      width: w - Math.round(36 * s),
+      height: h - badgeH - Math.round(46 * s),
+    };
+  };
+
+  if (opts.kind === 'COMBINED' && opts.floorSpec && opts.image3DDataUrl) {
+    const leftW = Math.round(stageW * 0.47 - gap / 2);
+    const rightX = pad + leftW + gap;
+    const rightW = stageW - leftW - gap;
+
+    const inner2D = drawPanelFrame(pad, stageTop, leftW, stageH, 'DENAH 2D · TAMPAK ATAS');
+    renderFloor2DToCanvas(
+      ctx,
+      inner2D,
+      opts.floorSpec,
+      opts.floorObjs,
+      opts.rackSlotsMap,
+      opts.heatmapActive,
+      opts.showLabels
+    );
+
+    const inner3D = drawPanelFrame(rightX, stageTop, rightW, stageH, 'VISUAL 3D · PERSPEKTIF', true);
+    const img3D = await loadImage(opts.image3DDataUrl);
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(inner3D.x, inner3D.y, inner3D.width, inner3D.height, 12 * s);
+    ctx.clip();
+    drawContainedImage(ctx, img3D, inner3D);
+    ctx.restore();
+  } else if (opts.kind === '2D' && opts.floorSpec) {
+    const inner2D = drawPanelFrame(pad, stageTop, stageW, stageH, 'DENAH 2D · TAMPAK ATAS');
+    renderFloor2DToCanvas(
+      ctx,
+      inner2D,
+      opts.floorSpec,
+      opts.floorObjs,
+      opts.rackSlotsMap,
+      opts.heatmapActive,
+      opts.showLabels
+    );
+  } else if (opts.kind === '3D' && opts.image3DDataUrl) {
+    const badge = opts.isAllFloors ? 'VISUAL 3D · TAMPAK KESELURUHAN GEDUNG' : 'VISUAL 3D · PERSPEKTIF';
+    const inner3D = drawPanelFrame(pad, stageTop, stageW, stageH, badge, true);
+    const img3D = await loadImage(opts.image3DDataUrl);
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(inner3D.x, inner3D.y, inner3D.width, inner3D.height, 12 * s);
+    ctx.clip();
+    drawContainedImage(ctx, img3D, inner3D);
+    ctx.restore();
+  }
+
+  if (opts.includeHeaderFooter) {
+    const footY = height - pad - footerH;
+    ctx.fillStyle = '#ffffff';
+    fillRoundRect(ctx, pad, footY, width - pad * 2, footerH, 16 * s);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = Math.max(1.5, 1.5 * s);
+    strokeRoundRect(ctx, pad, footY, width - pad * 2, footerH, 16 * s);
+
+    const legendItems = [
+      { label: 'Over (≥100%)', color: '#ef4444' },
+      { label: 'Hampir Penuh (80–99%)', color: '#f59e0b' },
+      { label: 'Normal (<80%)', color: '#10b981' },
+      { label: 'Kosong (<10%)', color: '#94a3b8' },
+    ];
+    let lx = pad + 26 * s;
+    const ly = footY + footerH / 2;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.font = `700 ${Math.round(14 * s)}px system-ui, -apple-system, sans-serif`;
+
+    for (const item of legendItems) {
+      ctx.fillStyle = item.color;
+      ctx.beginPath();
+      ctx.arc(lx, ly, 7 * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#334155';
+      ctx.fillText(item.label, lx + 16 * s, ly);
+      lx += ctx.measureText(item.label).width + 44 * s;
+    }
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#64748b';
+    ctx.font = `700 ${Math.round(14 * s)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(
+      `${totalRacks} Rak · ${totalZones} Zona · ${opts.floorObjs.length} Total Aset   |   Chocochips Warehouse WMS`,
+      width - pad - 24 * s,
+      ly
+    );
+  }
+
+  return canvas.toDataURL('image/png');
+}
+
+export function sanitizeExportFileName(str: string): string {
+  return String(str || 'gudang')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60) || 'gudang';
+}
+
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const parts = dataUrl.split(',');
+  const header = parts[0] || '';
+  const body = parts[1] || '';
+  const mimeMatch = header.match(/data:([^;]+);base64/);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+  const binStr = atob(body);
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
+export function downloadSinglePng(dataUrl: string, fileName: string) {
+  const blob = dataUrlToBlob(dataUrl);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName.endsWith('.png') ? fileName : `${fileName}.png`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+export async function copyDataUrlToClipboard(dataUrl: string): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard || typeof ClipboardItem === 'undefined') {
+    return false;
+  }
+  try {
+    const blob = dataUrlToBlob(dataUrl);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function shareSingleImageNative(
+  dataUrl: string,
+  fileName: string,
+  title: string
+): Promise<boolean> {
+  if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+    return false;
+  }
+  try {
+    const blob = dataUrlToBlob(dataUrl);
+    const file = new File([blob], fileName, { type: 'image/png' });
+    if (typeof navigator.canShare === 'function' && !navigator.canShare({ files: [file] })) {
+      return false;
+    }
+    await navigator.share({ files: [file], title });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function downloadAssetsIndividually(assets: GeneratedFloorAsset[]) {
+  for (let i = 0; i < assets.length; i++) {
+    downloadSinglePng(assets[i].dataUrl, assets[i].fileName);
+    if (i < assets.length - 1) {
+      await new Promise((r) => setTimeout(r, 260));
+    }
+  }
+}
+
+export async function downloadAssetsAsZip(assets: GeneratedFloorAsset[], zipFileName: string) {
+  const JSZip = (await import('jszip')).default;
+  const zip = new JSZip();
+  for (const asset of assets) {
+    const base64 = asset.dataUrl.split(',')[1] || '';
+    zip.file(asset.fileName, base64, { base64: true });
+  }
+  const content = await zip.generateAsync({ type: 'blob' });
+  const url = URL.createObjectURL(content);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = zipFileName.endsWith('.zip') ? zipFileName : `${zipFileName}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+export async function downloadAssetsAsPdf(assets: GeneratedFloorAsset[], pdfFileName: string) {
+  const { jsPDF } = await import('jspdf');
+  // 16:9 widescreen format (297mm x 167.0625mm) matching FHD & QHD aspect ratio cleanly
+  const pdf = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: [297, 167],
+    compress: true,
+  });
+  assets.forEach((asset, idx) => {
+    if (idx > 0) pdf.addPage([297, 167], 'landscape');
+    pdf.addImage(asset.dataUrl, 'PNG', 0, 0, 297, 167, undefined, 'FAST');
+  });
+  pdf.save(pdfFileName.endsWith('.pdf') ? pdfFileName : `${pdfFileName}.pdf`);
+}

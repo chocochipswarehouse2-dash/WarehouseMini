@@ -29,6 +29,7 @@ import {
   Building2,
   Sliders,
   Copy,
+  ImageDown,
 } from 'lucide-react';
 import type { StockRealtimeItem, ProductItem, UserSession } from '../../types';
 import { cleanProductName, extractCleanSizeToken, extractSizeFromSku } from '../../utils/sortUtils';
@@ -48,6 +49,8 @@ import {
   Warehouse2DFloorplanEditor,
   type Warehouse3DLayoutState,
 } from './Warehouse2DFloorplanEditor';
+import { WarehouseExportHdModal } from './WarehouseExportHdModal';
+import type { ExportCameraPreset } from '../../utils/warehouseExportRenderer';
 
 const WAREHOUSE_3D_DOC_KEY = 'warehouse_3d_layout_v1';
 const LOCAL_STORAGE_3D_KEY = 'wms3d';
@@ -553,7 +556,7 @@ function undo(){if(hi>0){hi--;hK=null;applyH(H[hi])}}
 function redo(){if(hi<H.length-1){hi++;hK=null;applyH(H[hi])}}
 const elev=i=>S.floors.slice(0,i).reduce((a,f)=>a+f.H,0),cur=()=>S.objs.find(o=>o.id===S.sel);
 // scene
-const cv=$('cv'),R=new T.WebGLRenderer({canvas:cv,antialias:true});R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;R.shadowMap.autoUpdate=false;R.toneMapping=T.ACESFilmicToneMapping;R.outputEncoding=T.sRGBEncoding;R.setPixelRatio(Math.min(devicePixelRatio,1.5));
+const cv=$('cv'),R=new T.WebGLRenderer({canvas:cv,antialias:true,preserveDrawingBuffer:true});R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;R.shadowMap.autoUpdate=false;R.toneMapping=T.ACESFilmicToneMapping;R.outputEncoding=T.sRGBEncoding;R.setPixelRatio(Math.min(devicePixelRatio,1.5));
 const sc=new T.Scene();sc.background=new T.Color(0xdde5ea);sc.fog=new T.Fog(0xdde5ea,90,220);
 const cam=new T.PerspectiveCamera(50,1,.1,500),oc=new T.OrbitControls(cam,cv);oc.maxPolarAngle=Math.PI*.495;oc.enableDamping=true;let dirty=1;const inv=()=>{dirty=1;R.shadowMap.needsUpdate=true};oc.addEventListener('change',()=>{dirty=1});
 const hemi=new T.HemisphereLight(0xffffff,0x998f80,.85);sc.add(hemi);
@@ -1056,11 +1059,132 @@ window.addEventListener('message',e=>{
       buildB();renderObjs();drawFloors();drawP();save('reset');
       note('Layout 3D dikembalikan ke rancangan awal.');
     }catch(err){}
+  } else if(d.type==='WMS_CAPTURE_3D_FLOORS'){
+    (async () => {
+      const requestId = d.requestId;
+      const targets = Array.isArray(d.floors) ? d.floors : [S.cur];
+      const w = Math.max(640, Math.min(3840, Number(d.width) || 1920));
+      const h = Math.max(360, Math.min(2160, Number(d.height) || 1080));
+      const preset = d.cameraPreset || 'isometric';
+      const prevCur = S.cur;
+      const prevAll = Boolean(S.all);
+      const prevSel = S.sel;
+      const prevMs = Array.isArray(S.ms) ? S.ms.slice() : [];
+      const prevCamPos = cam.position.clone();
+      const prevTarget = oc.target.clone();
+      const prevAutoRot = oc.autoRotate;
+      const prevHeatmap = WMS_HEATMAP;
+      const prevShowTags = WMS_SHOW_RACK_TAGS;
+      const prevSTags = S.tags;
+      const prevPixelRatio = R.getPixelRatio();
+
+      try {
+        oc.autoRotate = false;
+        S.sel = null;
+        S.ms = [];
+        BHs.forEach(b => { b.visible = false; });
+        FH.visible = false;
+        HG.visible = false;
+        if(GG) GG.visible = false;
+
+        WMS_HEATMAP = Boolean(d.includeHeatmap);
+        WMS_SHOW_RACK_TAGS = Boolean(d.showTags);
+        S.tags = Boolean(d.showTags);
+
+        R.setPixelRatio(1);
+        R.setSize(w, h, false);
+        cam.aspect = w / h;
+        cam.updateProjectionMatrix();
+
+        const images = {};
+        for(let i = 0; i < targets.length; i++){
+          const flTarget = targets[i];
+          await new Promise(r => setTimeout(r, 20));
+          if(flTarget === 'ALL'){
+            S.all = true;
+            S.cur = Math.max(0, S.floors.length - 1);
+            buildB();
+            renderObjs();
+            const totalH = elev(S.floors.length);
+            const maxL = Math.max(...S.floors.map(fl => +fl.L || 15));
+            const maxW = Math.max(...S.floors.map(fl => +fl.W || 4));
+            const maxDim = Math.max(maxL, maxW * 1.15, totalH * 1.1);
+            if(preset === 'current'){
+              cam.position.copy(prevCamPos);
+              oc.target.copy(prevTarget);
+            } else if(preset === 'top'){
+              oc.target.set(0, totalH * 0.45, 0);
+              cam.position.set(0, totalH + maxDim * 1.25, 0.01);
+            } else {
+              oc.target.set(0, totalH * 0.45, 0);
+              const mul = preset === 'closeup' ? 0.65 : 0.92;
+              cam.position.set(maxDim * mul, totalH * 0.52 + maxDim * 0.62, maxDim * 1.02);
+            }
+          } else {
+            const flIdx = Math.max(0, Math.min(S.floors.length - 1, Number(flTarget) || 0));
+            S.all = false;
+            S.cur = flIdx;
+            buildB();
+            renderObjs();
+            const f = S.floors[flIdx];
+            const fx = fo(flIdx);
+            const y = elev(flIdx);
+            const fitDim = Math.max(f.L * 0.88, f.W * 1.25);
+            if(preset === 'current'){
+              const dy = y - elev(prevCur);
+              oc.target.set(prevTarget.x, prevTarget.y + dy, prevTarget.z);
+              cam.position.set(prevCamPos.x, prevCamPos.y + dy, prevCamPos.z);
+            } else if(preset === 'top'){
+              oc.target.set(fx.x, y + 0.5, fx.z);
+              const topDist = Math.max(f.L / (cam.aspect * 1.02), f.W * 1.25, 8);
+              cam.position.set(fx.x, y + topDist * 1.05, fx.z + 0.01);
+            } else if(preset === 'closeup'){
+              oc.target.set(fx.x, y + 1.5, fx.z);
+              cam.position.set(fx.x + fitDim * 0.52, y + fitDim * 0.44, fx.z + fitDim * 0.58);
+            } else {
+              oc.target.set(fx.x, y + 1.4, fx.z);
+              cam.position.set(fx.x + fitDim * 0.82, y + fitDim * 0.68, fx.z + fitDim * 0.96);
+            }
+          }
+          oc.update();
+          R.shadowMap.needsUpdate = true;
+          R.render(sc, cam);
+          images[String(flTarget)] = cv.toDataURL('image/png');
+          window.parent.postMessage({ type: 'WMS_3D_CAPTURE_PROGRESS', requestId, done: i + 1, total: targets.length }, '*');
+        }
+        window.parent.postMessage({ type: 'WMS_3D_CAPTURE_RESULT', requestId, images }, '*');
+      } catch (err) {
+        window.parent.postMessage({ type: 'WMS_3D_CAPTURE_ERROR', requestId, message: err && err.message ? err.message : 'Gagal render WebGL 3D.' }, '*');
+      } finally {
+        S.cur = prevCur;
+        S.all = prevAll;
+        S.sel = prevSel;
+        S.ms = prevMs;
+        WMS_HEATMAP = prevHeatmap;
+        WMS_SHOW_RACK_TAGS = prevShowTags;
+        S.tags = prevSTags;
+        oc.autoRotate = prevAutoRot;
+        cam.position.copy(prevCamPos);
+        oc.target.copy(prevTarget);
+        BHs.forEach(b => { b.visible = true; });
+        FH.visible = true;
+        HG.visible = true;
+        if(GG) GG.visible = true;
+        R.setPixelRatio(prevPixelRatio);
+        rs();
+        buildB();
+        renderObjs();
+        drawFloors();
+        drawP();
+        oc.update();
+        R.render(sc, cam);
+      }
+    })();
   }
 });
 
 try{matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(S.th==='auto')applyTheme()})}catch(e){}
-function rs(){inv();const v=$('view');R.setSize(v.clientWidth,v.clientHeight,false);cam.aspect=v.clientWidth/v.clientHeight;cam.updateProjectionMatrix()}
+function rs(){const v=$('view');if(!v||!v.clientWidth||!v.clientHeight)return;inv();R.setSize(v.clientWidth,v.clientHeight,false);cam.aspect=v.clientWidth/v.clientHeight;cam.updateProjectionMatrix()}
 new ResizeObserver(rs).observe($('view'));
 drawFloors();buildB();renderObjs();drawP();rs();cm(0);pushH();applyTheme();
 window.parent.postMessage({type:'WMS_3D_READY'},'*');
@@ -1130,6 +1254,17 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
   const checkedCloudBuildingsRef = useRef<Set<string>>(new Set());
   const [selectedRackInfo, setSelectedRackInfo] = useState<Selected3DRackInfo | null>(null);
   const latestStateByBuildingRef = useRef<Record<string, string>>({});
+  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
+  const pending3DCaptureRef = useRef<
+    Map<
+      string,
+      {
+        resolve: (imgs: Record<string, string>) => void;
+        reject: (err: Error) => void;
+        onProgress?: (done: number, total: number) => void;
+      }
+    >
+  >(new Map());
 
   useEffect(() => {
     if (initialViewMode) {
@@ -1439,6 +1574,23 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
           totalMaxCapacity: p.maxCap || 0,
           fillPercent: p.pct || 0,
         });
+      } else if (data.type === 'WMS_3D_CAPTURE_PROGRESS') {
+        const pending = pending3DCaptureRef.current.get(String(data.requestId));
+        pending?.onProgress?.(Number(data.done || 0), Number(data.total || 0));
+      } else if (data.type === 'WMS_3D_CAPTURE_RESULT') {
+        const key = String(data.requestId);
+        const pending = pending3DCaptureRef.current.get(key);
+        if (pending) {
+          pending3DCaptureRef.current.delete(key);
+          pending.resolve((data.images || {}) as Record<string, string>);
+        }
+      } else if (data.type === 'WMS_3D_CAPTURE_ERROR') {
+        const key = String(data.requestId);
+        const pending = pending3DCaptureRef.current.get(key);
+        if (pending) {
+          pending3DCaptureRef.current.delete(key);
+          pending.reject(new Error(String(data.message || 'Gagal merender gambar 3D HD.')));
+        }
       }
     };
 
@@ -1688,6 +1840,60 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
       );
     }
   };
+
+  const handleCapture3DFloors = useCallback(
+    (req: {
+      floors: Array<number | 'ALL'>;
+      width: number;
+      height: number;
+      cameraPreset: ExportCameraPreset;
+      includeHeatmap: boolean;
+      showTags: boolean;
+      onProgress?: (done: number, total: number) => void;
+    }): Promise<Record<string, string>> => {
+      return new Promise((resolve, reject) => {
+        const win = iframeRef.current?.contentWindow;
+        if (!win) {
+          reject(new Error('Kanvas 3D belum siap. Tunggu sebentar lalu coba lagi.'));
+          return;
+        }
+        const requestId = `exp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const timer = setTimeout(() => {
+          if (pending3DCaptureRef.current.has(requestId)) {
+            pending3DCaptureRef.current.delete(requestId);
+            reject(new Error('Waktu render gambar 3D HD habis (timeout).'));
+          }
+        }, 45000);
+
+        pending3DCaptureRef.current.set(requestId, {
+          resolve: (imgs) => {
+            clearTimeout(timer);
+            resolve(imgs);
+          },
+          reject: (err) => {
+            clearTimeout(timer);
+            reject(err);
+          },
+          onProgress: req.onProgress,
+        });
+
+        win.postMessage(
+          {
+            type: 'WMS_CAPTURE_3D_FLOORS',
+            requestId,
+            floors: req.floors,
+            width: req.width,
+            height: req.height,
+            cameraPreset: req.cameraPreset,
+            includeHeatmap: req.includeHeatmap,
+            showTags: req.showTags,
+          },
+          '*'
+        );
+      });
+    },
+    []
+  );
 
   const loadBestSourceLayoutForClone = useCallback(
     async (sourceBld: WarehouseBuilding): Promise<Warehouse3DLayoutState> => {
@@ -2122,6 +2328,17 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
                 </>
               )}
 
+              {/* Export Gambar HD (inside Presentation HUD) */}
+              <button
+                type="button"
+                onClick={() => setIsExportModalOpen(true)}
+                className="px-3 py-2 rounded-2xl text-xs font-bold bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-slate-700/80 backdrop-blur-md flex items-center gap-1.5 transition-all cursor-pointer shadow-2xl"
+                title="Export Gambar HD Denah 2D & Visual 3D per Lantai untuk dibagikan"
+              >
+                <ImageDown className="w-3.5 h-3.5 text-indigo-400" />
+                <span className="hidden sm:inline">Export HD</span>
+              </button>
+
               {/* Switch directly to Mode Edit in Fullscreen */}
               <button
                 type="button"
@@ -2327,6 +2544,16 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
 
             <button
               type="button"
+              onClick={() => setIsExportModalOpen(true)}
+              className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 flex items-center gap-1.5 cursor-pointer"
+              title="Export gambar HD per lantai (Denah 2D, 3D, atau Kombinasi)"
+            >
+              <ImageDown className="w-3.5 h-3.5 text-indigo-400" />
+              <span>Export Gambar HD</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => switchFullscreenMode('preview')}
               className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-indigo-500/40 flex items-center gap-1.5 cursor-pointer"
               title="Pindah ke mode Preview Only (Presentasi)"
@@ -2439,6 +2666,16 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
                   <span>Kloning Gedung</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => setIsExportModalOpen(true)}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                title="Export gambar HD per lantai (Denah 2D, Visual 3D, atau Kombinasi) untuk dibagikan"
+              >
+                <ImageDown className="w-3.5 h-3.5 text-indigo-500" />
+                <span>Export Gambar HD</span>
+              </button>
 
               {onOpenSetupModal && (
                 <button
@@ -2977,6 +3214,22 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
           </div>
         );
       })()}
+      {/* ========================================================
+          G. EXPORT GAMBAR HD PER LANTAI MODAL (RENDERED INSIDE FULLSCREEN REF)
+          ======================================================== */}
+      <WarehouseExportHdModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        buildingName={activeBuilding.name}
+        floorLabels={activeBuilding.floorLabels || []}
+        layout={layoutState}
+        rackSlotsMap={rackSlotsMap}
+        defaultHeatmap={heatmapActive}
+        defaultShowTags={showTags}
+        activeFloor={activeFloor}
+        onCapture3DFloors={handleCapture3DFloors}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

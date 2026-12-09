@@ -1,0 +1,874 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  X,
+  ImageDown,
+  Download,
+  Copy,
+  Share2,
+  FileArchive,
+  FileText,
+  Layers,
+  Check,
+  Maximize2,
+  Camera,
+  Loader2,
+  Sparkles,
+} from 'lucide-react';
+import {
+  RackSlotSummary,
+  Warehouse3DLayoutState,
+} from './Warehouse2DFloorplanEditor';
+import {
+  composeHdExportSheet,
+  copyDataUrlToClipboard,
+  downloadAssetsAsPdf,
+  downloadAssetsAsZip,
+  downloadAssetsIndividually,
+  downloadSinglePng,
+  ExportCameraPreset,
+  ExportImageLayoutMode,
+  ExportResolutionKey,
+  GeneratedFloorAsset,
+  RESOLUTION_MAP,
+  sanitizeExportFileName,
+  shareSingleImageNative,
+} from '../../utils/warehouseExportRenderer';
+
+export interface WarehouseExportHdModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  buildingName: string;
+  floorLabels: string[];
+  layout: Warehouse3DLayoutState;
+  rackSlotsMap: Record<string, RackSlotSummary>;
+  defaultHeatmap: boolean;
+  defaultShowTags: boolean;
+  activeFloor: number | 'ALL';
+  onCapture3DFloors: (req: {
+    floors: Array<number | 'ALL'>;
+    width: number;
+    height: number;
+    cameraPreset: ExportCameraPreset;
+    includeHeatmap: boolean;
+    showTags: boolean;
+    onProgress?: (done: number, total: number) => void;
+  }) => Promise<Record<string, string>>;
+  onNotify?: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
+}
+
+const LAYOUT_MODE_OPTIONS: ReadonlyArray<{
+  id: ExportImageLayoutMode;
+  title: string;
+  desc: string;
+  badge?: string;
+}> = [
+  {
+    id: 'COMBINED',
+    title: 'Kombinasi 2D + 3D',
+    desc: '1 gambar HD berisi Denah 2D & Visual 3D berdampingan',
+    badge: 'Rekomendasi Share',
+  },
+  {
+    id: 'SEPARATE',
+    title: 'Terpisah 2D & 3D',
+    desc: 'Hasilkan 2 file gambar terpisah per lantai (2D + 3D)',
+  },
+  {
+    id: '3D_ONLY',
+    title: 'Visual 3D Saja',
+    desc: 'Render gambar 3D HD per lantai dari kamera gedung',
+  },
+  {
+    id: '2D_ONLY',
+    title: 'Denah 2D Saja',
+    desc: 'Render blueprint denah 2D HD lengkap dengan kode & kapasitas',
+  },
+];
+
+export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
+  isOpen,
+  onClose,
+  buildingName,
+  floorLabels,
+  layout,
+  rackSlotsMap,
+  defaultHeatmap,
+  defaultShowTags,
+  activeFloor,
+  onCapture3DFloors,
+  onNotify,
+}) => {
+  const floors = layout.floors || [];
+  const [layoutMode, setLayoutMode] = useState<ExportImageLayoutMode>('COMBINED');
+  const [resolution, setResolution] = useState<ExportResolutionKey>('QHD');
+  const [cameraPreset, setCameraPreset] = useState<ExportCameraPreset>('isometric');
+  const [includeHeatmap, setIncludeHeatmap] = useState<boolean>(defaultHeatmap);
+  const [includeTags, setIncludeTags] = useState<boolean>(defaultShowTags);
+  const [includeHeaderFooter, setIncludeHeaderFooter] = useState<boolean>(true);
+  const [selectedFloorIdxs, setSelectedFloorIdxs] = useState<number[]>(() =>
+    floors.map((_, idx) => idx)
+  );
+  const [includeWholeBuilding3D, setIncludeWholeBuilding3D] = useState<boolean>(false);
+
+  const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [progressText, setProgressText] = useState<string>('');
+  const [generatedAssets, setGeneratedAssets] = useState<GeneratedFloorAsset[]>([]);
+  const [zoomedAsset, setZoomedAsset] = useState<GeneratedFloorAsset | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [isPackingBatch, setIsPackingBatch] = useState<'ZIP' | 'PDF' | null>(null);
+
+  const canNativeShare = useMemo(
+    () => typeof navigator !== 'undefined' && typeof navigator.share === 'function',
+    []
+  );
+
+  // Sync floor defaults each time modal opens
+  useEffect(() => {
+    if (!isOpen) return;
+    setIncludeHeatmap(defaultHeatmap);
+    setIncludeTags(defaultShowTags);
+    setSelectedFloorIdxs((layout.floors || []).map((_, idx) => idx));
+    setIncludeWholeBuilding3D(activeFloor === 'ALL');
+    setGeneratedAssets([]);
+    setZoomedAsset(null);
+    setProgressText('');
+  }, [isOpen, buildingName]);
+
+  if (!isOpen) return null;
+
+  const getFloorLabel = (idx: number) =>
+    floorLabels[idx] || `Lantai ${idx + 1}`;
+
+  const needs3D = layoutMode !== '2D_ONLY';
+  const sortedFloors = [...selectedFloorIdxs].sort((a, b) => a - b);
+
+  const toggleFloor = (idx: number) => {
+    setSelectedFloorIdxs((prev) =>
+      prev.includes(idx) ? prev.filter((x) => x !== idx) : [...prev, idx].sort((a, b) => a - b)
+    );
+  };
+
+  const handleSelectAllFloors = () => {
+    setSelectedFloorIdxs(floors.map((_, idx) => idx));
+  };
+
+  const handleSelectActiveFloor = () => {
+    if (typeof activeFloor === 'number' && activeFloor >= 0 && activeFloor < floors.length) {
+      setSelectedFloorIdxs([activeFloor]);
+    } else if (floors.length > 0) {
+      setSelectedFloorIdxs([0]);
+    }
+  };
+
+  const expectedCount =
+    (layoutMode === 'SEPARATE' ? sortedFloors.length * 2 : sortedFloors.length) +
+    (needs3D && includeWholeBuilding3D ? 1 : 0);
+
+  const handleGenerate = async () => {
+    if (sortedFloors.length === 0 && !(needs3D && includeWholeBuilding3D)) {
+      onNotify?.('Pilih minimal 1 lantai untuk di-export.', 'warning');
+      return;
+    }
+
+    setIsGenerating(true);
+    setGeneratedAssets([]);
+    try {
+      const { width, height } = RESOLUTION_MAP[resolution];
+      const safeBuilding = sanitizeExportFileName(buildingName);
+      const objs = layout.objs || [];
+
+      let captured3DMap: Record<string, string> = {};
+      if (needs3D) {
+        const targets: Array<number | 'ALL'> = [...sortedFloors];
+        if (includeWholeBuilding3D) targets.push('ALL');
+        setProgressText(`Menyiapkan render 3D (${targets.length} sudut)...`);
+        captured3DMap = await onCapture3DFloors({
+          floors: targets,
+          width,
+          height,
+          cameraPreset,
+          includeHeatmap,
+          showTags: includeTags,
+          onProgress: (done, total) => {
+            setProgressText(`Merender gambar 3D HD (${done}/${total})...`);
+          },
+        });
+      }
+
+      const results: GeneratedFloorAsset[] = [];
+      for (let i = 0; i < sortedFloors.length; i++) {
+        const flIdx = sortedFloors[i];
+        const flSpec = floors[flIdx];
+        const flLabel = getFloorLabel(flIdx);
+        const flObjs = objs.filter((o) => o.floor === flIdx);
+        const safeFl = sanitizeExportFileName(`lt${flIdx + 1}-${flLabel}`);
+        const img3D = captured3DMap[String(flIdx)];
+
+        setProgressText(`Menyusun lembar HD ${flLabel} (${i + 1}/${sortedFloors.length})...`);
+
+        if (layoutMode === 'COMBINED') {
+          const dataUrl = await composeHdExportSheet({
+            kind: 'COMBINED',
+            resolution,
+            buildingName,
+            floorLabel: flLabel,
+            floorSpec: flSpec,
+            floorObjs: flObjs,
+            rackSlotsMap,
+            heatmapActive: includeHeatmap,
+            showLabels: includeTags,
+            image3DDataUrl: img3D,
+            includeHeaderFooter,
+          });
+          results.push({
+            id: `comb-${flIdx}`,
+            fileName: `${safeBuilding}-${safeFl}-2d-3d.png`,
+            title: `${flLabel} (2D + 3D)`,
+            subtitle: `${flSpec ? `${flSpec.L}×${flSpec.W}m` : ''} · ${width}×${height}`,
+            floorIdx: flIdx,
+            kind: 'COMBINED',
+            dataUrl,
+            width,
+            height,
+          });
+        } else if (layoutMode === 'SEPARATE') {
+          const url2D = await composeHdExportSheet({
+            kind: '2D',
+            resolution,
+            buildingName,
+            floorLabel: flLabel,
+            floorSpec: flSpec,
+            floorObjs: flObjs,
+            rackSlotsMap,
+            heatmapActive: includeHeatmap,
+            showLabels: includeTags,
+            includeHeaderFooter,
+          });
+          results.push({
+            id: `2d-${flIdx}`,
+            fileName: `${safeBuilding}-${safeFl}-denah-2d.png`,
+            title: `${flLabel} — Denah 2D`,
+            subtitle: `${flSpec ? `${flSpec.L}×${flSpec.W}m` : ''} · ${width}×${height}`,
+            floorIdx: flIdx,
+            kind: '2D',
+            dataUrl: url2D,
+            width,
+            height,
+          });
+
+          const url3D = await composeHdExportSheet({
+            kind: '3D',
+            resolution,
+            buildingName,
+            floorLabel: flLabel,
+            floorSpec: flSpec,
+            floorObjs: flObjs,
+            rackSlotsMap,
+            heatmapActive: includeHeatmap,
+            showLabels: includeTags,
+            image3DDataUrl: img3D,
+            includeHeaderFooter,
+          });
+          results.push({
+            id: `3d-${flIdx}`,
+            fileName: `${safeBuilding}-${safeFl}-visual-3d.png`,
+            title: `${flLabel} — Visual 3D`,
+            subtitle: `${flSpec ? `${flSpec.L}×${flSpec.W}m` : ''} · ${width}×${height}`,
+            floorIdx: flIdx,
+            kind: '3D',
+            dataUrl: url3D,
+            width,
+            height,
+          });
+        } else if (layoutMode === '3D_ONLY') {
+          const url3D = await composeHdExportSheet({
+            kind: '3D',
+            resolution,
+            buildingName,
+            floorLabel: flLabel,
+            floorSpec: flSpec,
+            floorObjs: flObjs,
+            rackSlotsMap,
+            heatmapActive: includeHeatmap,
+            showLabels: includeTags,
+            image3DDataUrl: img3D,
+            includeHeaderFooter,
+          });
+          results.push({
+            id: `3d-${flIdx}`,
+            fileName: `${safeBuilding}-${safeFl}-visual-3d.png`,
+            title: `${flLabel} — Visual 3D`,
+            subtitle: `${flSpec ? `${flSpec.L}×${flSpec.W}m` : ''} · ${width}×${height}`,
+            floorIdx: flIdx,
+            kind: '3D',
+            dataUrl: url3D,
+            width,
+            height,
+          });
+        } else if (layoutMode === '2D_ONLY') {
+          const url2D = await composeHdExportSheet({
+            kind: '2D',
+            resolution,
+            buildingName,
+            floorLabel: flLabel,
+            floorSpec: flSpec,
+            floorObjs: flObjs,
+            rackSlotsMap,
+            heatmapActive: includeHeatmap,
+            showLabels: includeTags,
+            includeHeaderFooter,
+          });
+          results.push({
+            id: `2d-${flIdx}`,
+            fileName: `${safeBuilding}-${safeFl}-denah-2d.png`,
+            title: `${flLabel} — Denah 2D`,
+            subtitle: `${flSpec ? `${flSpec.L}×${flSpec.W}m` : ''} · ${width}×${height}`,
+            floorIdx: flIdx,
+            kind: '2D',
+            dataUrl: url2D,
+            width,
+            height,
+          });
+        }
+      }
+
+      if (needs3D && includeWholeBuilding3D && captured3DMap['ALL']) {
+        setProgressText('Menyusun Tampak Keseluruhan Gedung 3D...');
+        const urlAll = await composeHdExportSheet({
+          kind: '3D',
+          resolution,
+          buildingName,
+          floorLabel: 'Tampak Keseluruhan Gedung',
+          floorObjs: objs,
+          rackSlotsMap,
+          heatmapActive: includeHeatmap,
+          showLabels: includeTags,
+          image3DDataUrl: captured3DMap['ALL'],
+          includeHeaderFooter,
+          isAllFloors: true,
+          totalFloorsCount: floors.length,
+        });
+        results.push({
+          id: '3d-ALL',
+          fileName: `${safeBuilding}-keseluruhan-gedung-3d.png`,
+          title: 'Keseluruhan Gedung — Visual 3D',
+          subtitle: `${floors.length} Lantai · ${width}×${height}`,
+          floorIdx: 'ALL',
+          kind: '3D',
+          dataUrl: urlAll,
+          width,
+          height,
+        });
+      }
+
+      setGeneratedAssets(results);
+      setProgressText('');
+      onNotify?.(`${results.length} gambar HD berhasil dibuat dan siap diunduh / dibagikan.`, 'success');
+    } catch (err: any) {
+      setProgressText('');
+      onNotify?.(err?.message || 'Gagal merender gambar HD.', 'error');
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleCopy = async (asset: GeneratedFloorAsset) => {
+    const ok = await copyDataUrlToClipboard(asset.dataUrl);
+    if (ok) {
+      setCopiedId(asset.id);
+      setTimeout(() => setCopiedId((prev) => (prev === asset.id ? null : prev)), 2000);
+      onNotify?.(`Gambar "${asset.title}" disalin ke clipboard. Langsung Ctrl+V di WhatsApp / Chat!`, 'success');
+    } else {
+      onNotify?.('Clipboard gambar tidak didukung browser ini. Gunakan tombol Unduh PNG.', 'warning');
+    }
+  };
+
+  const handleNativeShare = async (asset: GeneratedFloorAsset) => {
+    const ok = await shareSingleImageNative(
+      asset.dataUrl,
+      asset.fileName,
+      `${buildingName} — ${asset.title}`
+    );
+    if (!ok) {
+      onNotify?.('Menu Share langsung tidak tersedia di browser ini. Gunakan Unduh atau Salin Gambar.', 'info');
+    }
+  };
+
+  const handleDownloadZip = async () => {
+    if (generatedAssets.length === 0) return;
+    setIsPackingBatch('ZIP');
+    try {
+      const zipName = `${sanitizeExportFileName(buildingName)}-denah-hd.zip`;
+      await downloadAssetsAsZip(generatedAssets, zipName);
+      onNotify?.(`Paket ZIP (${generatedAssets.length} gambar HD) berhasil diunduh.`, 'success');
+    } catch (err: any) {
+      onNotify?.(err?.message || 'Gagal membuat file ZIP.', 'error');
+    } finally {
+      setIsPackingBatch(null);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    if (generatedAssets.length === 0) return;
+    setIsPackingBatch('PDF');
+    try {
+      const pdfName = `${sanitizeExportFileName(buildingName)}-denah-hd.pdf`;
+      await downloadAssetsAsPdf(generatedAssets, pdfName);
+      onNotify?.(`PDF Presentasi (${generatedAssets.length} halaman HD) berhasil diunduh.`, 'success');
+    } catch (err: any) {
+      onNotify?.(err?.message || 'Gagal membuat file PDF.', 'error');
+    } finally {
+      setIsPackingBatch(null);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[140] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Export Gambar HD Denah 2D & 3D"
+    >
+      <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden text-slate-900 dark:text-slate-100">
+        {/* Modal Header */}
+        <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+              <ImageDown className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-extrabold truncate">
+                Export Gambar HD per Lantai — {buildingName}
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                Render gambar Denah 2D &amp; Visual 3D resolusi tinggi (Full HD / 2K) untuk langsung dibagikan
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isGenerating}
+            onClick={onClose}
+            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-40"
+            aria-label="Tutup modal export"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+          {/* 1. Format & Floor Configuration */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {/* Left: Layout Mode & Options */}
+            <div className="lg:col-span-7 space-y-4">
+              <div>
+                <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                  1. Format Gambar per Lantai
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {LAYOUT_MODE_OPTIONS.map((opt) => {
+                    const active = layoutMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={isGenerating}
+                        onClick={() => setLayoutMode(opt.id)}
+                        className={`text-left p-2.5 rounded-xl border transition-colors cursor-pointer disabled:opacity-50 ${
+                          active
+                            ? 'bg-indigo-50/80 dark:bg-indigo-950/40 border-indigo-500 ring-1 ring-indigo-500/30'
+                            : 'bg-slate-50/70 dark:bg-[#0E1420] border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                            {opt.title}
+                          </span>
+                          {opt.badge && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-indigo-600 text-white shrink-0">
+                              {opt.badge}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                          {opt.desc}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Resolution & Camera Controls */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#0E1420] border border-slate-200 dark:border-slate-800">
+                <label className="space-y-1">
+                  <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    Resolusi Gambar
+                  </span>
+                  <select
+                    disabled={isGenerating}
+                    value={resolution}
+                    onChange={(e) => setResolution(e.target.value as ExportResolutionKey)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold text-slate-900 dark:text-white cursor-pointer"
+                  >
+                    <option value="QHD">{RESOLUTION_MAP.QHD.label}</option>
+                    <option value="FHD">{RESOLUTION_MAP.FHD.label}</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                    <Camera className="w-3 h-3 text-indigo-500" />
+                    <span>Sudut Kamera 3D</span>
+                  </span>
+                  <select
+                    disabled={isGenerating || !needs3D}
+                    value={cameraPreset}
+                    onChange={(e) => setCameraPreset(e.target.value as ExportCameraPreset)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white cursor-pointer disabled:opacity-50"
+                  >
+                    <option value="isometric">Isometrik Otomatis (Rekomendasi)</option>
+                    <option value="closeup">Tampak Dekat</option>
+                    <option value="top">Tampak Atas 3D</option>
+                    <option value="current">Posisi Kamera Saat Ini</option>
+                  </select>
+                </label>
+
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={isGenerating}
+                    checked={includeHeatmap}
+                    onChange={(e) => setIncludeHeatmap(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>Tampilkan Heatmap Kapasitas</span>
+                </label>
+
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={isGenerating}
+                    checked={includeTags}
+                    onChange={(e) => setIncludeTags(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>Tampilkan Kode Rak &amp; Label</span>
+                </label>
+
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={isGenerating}
+                    checked={includeHeaderFooter}
+                    onChange={(e) => setIncludeHeaderFooter(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>Sertakan Judul, Tanggal &amp; Legenda</span>
+                </label>
+              </div>
+            </div>
+
+            {/* Right: Floor Selection + Generate CTA */}
+            <div className="lg:col-span-5 flex flex-col justify-between gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-[#0E1420] border border-slate-200 dark:border-slate-800">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                    <Layers className="w-3.5 h-3.5 text-indigo-500" />
+                    <span>2. Pilih Lantai ({sortedFloors.length}/{floors.length})</span>
+                  </span>
+                  <div className="flex items-center gap-1 text-[11px]">
+                    <button
+                      type="button"
+                      disabled={isGenerating}
+                      onClick={handleSelectAllFloors}
+                      className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-slate-600 dark:text-slate-300 hover:border-indigo-400 cursor-pointer"
+                    >
+                      Semua
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isGenerating}
+                      onClick={handleSelectActiveFloor}
+                      className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-slate-600 dark:text-slate-300 hover:border-indigo-400 cursor-pointer"
+                    >
+                      Lantai Aktif
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-1.5 max-h-44 overflow-y-auto pr-0.5">
+                  {floors.map((fl, idx) => {
+                    const checked = selectedFloorIdxs.includes(idx);
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        disabled={isGenerating}
+                        onClick={() => toggleFloor(idx)}
+                        className={`w-full px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                          checked
+                            ? 'bg-white dark:bg-slate-900 border-indigo-400 dark:border-indigo-600 text-slate-900 dark:text-white'
+                            : 'bg-slate-100/60 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                              checked
+                                ? 'bg-indigo-600 border-indigo-600 text-white'
+                                : 'border-slate-300 dark:border-slate-600'
+                            }`}
+                          >
+                            {checked && <Check className="w-3 h-3" />}
+                          </span>
+                          <span className="text-xs font-bold truncate">{getFloorLabel(idx)}</span>
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                          {fl.L}×{fl.W}m
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {needs3D && floors.length > 1 && (
+                  <label className="pt-1 flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={isGenerating}
+                      checked={includeWholeBuilding3D}
+                      onChange={(e) => setIncludeWholeBuilding3D(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>+ Tambahkan 1 gambar Tampak Keseluruhan Gedung (3D)</span>
+                  </label>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>Total file gambar dihasilkan:</span>
+                  <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                    {expectedCount} file PNG HD
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={isGenerating || expectedCount === 0}
+                  onClick={handleGenerate}
+                  className="w-full py-2.5 px-4 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shadow-sm transition-colors"
+                >
+                  {isGenerating ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>{progressText || 'Memproses Gambar HD...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4" />
+                      <span>
+                        {generatedAssets.length > 0 ? 'Render Ulang Gambar HD' : 'Generate Gambar HD'}
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Generated Preview & Share Results */}
+          {generatedAssets.length > 0 && (
+            <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                    Hasil Gambar HD Siap Share ({generatedAssets.length})
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Klik pratinjau untuk memperbesar, atau gunakan <b>Salin</b> untuk langsung paste (Ctrl+V) ke WhatsApp Web.
+                  </p>
+                </div>
+
+                {/* Batch Action Bar */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {generatedAssets.length === 1 ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => downloadSinglePng(generatedAssets[0].dataUrl, generatedAssets[0].fileName)}
+                        className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Unduh PNG HD</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(generatedAssets[0])}
+                        className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5 text-indigo-500" />
+                        <span>{copiedId === generatedAssets[0].id ? 'Tersalin!' : 'Salin Gambar'}</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={Boolean(isPackingBatch)}
+                        onClick={handleDownloadZip}
+                        className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-2xs"
+                      >
+                        <FileArchive className="w-3.5 h-3.5" />
+                        <span>{isPackingBatch === 'ZIP' ? 'Mengemas ZIP...' : 'Unduh Semua (.ZIP)'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(isPackingBatch)}
+                        onClick={handleDownloadPdf}
+                        className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        title="Gabungkan semua halaman menjadi 1 file PDF HD untuk dikirim ke WhatsApp"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-indigo-500" />
+                        <span>{isPackingBatch === 'PDF' ? 'Menyusun PDF...' : 'Unduh 1 PDF'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => downloadAssetsIndividually(generatedAssets)}
+                        className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Unduh Satu-satu</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Thumbnail Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {generatedAssets.map((asset) => (
+                  <div
+                    key={asset.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E1420] overflow-hidden flex flex-col"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setZoomedAsset(asset)}
+                      className="relative group aspect-video bg-slate-200 dark:bg-slate-900 overflow-hidden cursor-pointer"
+                      title="Klik untuk memperbesar gambar HD"
+                    >
+                      <img
+                        src={asset.dataUrl}
+                        alt={asset.title}
+                        className="w-full h-full object-contain"
+                      />
+                      <span className="absolute right-2 bottom-2 px-2 py-1 rounded-lg bg-slate-900/75 text-white text-[10px] font-bold opacity-0 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1">
+                        <Maximize2 className="w-3 h-3" />
+                        <span>Perbesar</span>
+                      </span>
+                    </button>
+
+                    <div className="p-2.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                          {asset.title}
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-500 truncate">
+                          {asset.subtitle}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => downloadSinglePng(asset.dataUrl, asset.fileName)}
+                          className="p-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                          title="Unduh PNG HD"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(asset)}
+                          className="p-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                          title="Salin ke Clipboard"
+                        >
+                          {copiedId === asset.id ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-500" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        {canNativeShare && (
+                          <button
+                            type="button"
+                            onClick={() => handleNativeShare(asset)}
+                            className="p-1.5 rounded-lg bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                            title="Bagikan langsung"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Fullscreen Thumbnail Inspector Overlay */}
+      {zoomedAsset && (
+        <div
+          className="fixed inset-0 z-[150] bg-slate-950/90 p-4 sm:p-8 flex flex-col items-center justify-center gap-3"
+          onClick={() => setZoomedAsset(null)}
+        >
+          <div
+            className="w-full max-w-6xl flex items-center justify-between gap-3 text-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="min-w-0">
+              <div className="text-sm font-extrabold truncate">{zoomedAsset.title}</div>
+              <div className="text-xs font-mono text-slate-300">{zoomedAsset.fileName}</div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => downloadSinglePng(zoomedAsset.dataUrl, zoomedAsset.fileName)}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Unduh PNG</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCopy(zoomedAsset)}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>{copiedId === zoomedAsset.id ? 'Tersalin!' : 'Salin'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomedAsset(null)}
+                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
+                aria-label="Tutup pratinjau"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+          <img
+            src={zoomedAsset.dataUrl}
+            alt={zoomedAsset.title}
+            className="max-w-full max-h-[82vh] rounded-xl shadow-2xl border border-slate-700 object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      )}
+    </div>
+  );
+};

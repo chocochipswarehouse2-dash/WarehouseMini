@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.71.2",
-  "versionCode": 912,
+  "version": "v2.72.0",
+  "versionCode": 920,
   "buildDate": "9 Desember 2026",
-  "buildHash": "wms-261209-v912-0812",
-  "releaseTitle": "WMS v2.71.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261209-v920-0828",
+  "releaseTitle": "WMS v2.72.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
   ],
@@ -27,6 +27,17 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.71.2",
+    "versionCode": 912,
+    "buildDate": "9 Desember 2026",
+    "buildHash": "wms-261209-v912-0812",
+    "releaseTitle": "WMS v2.71.2 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.71.1",
     "versionCode": 911,
@@ -105,20 +116,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "8 Desember 2026",
     "buildHash": "wms-261208-v893-0925",
     "releaseTitle": "WMS v2.69.3 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Memisahkan kolom Ekspedisi dari No. Pesanan & Resi pada Lembar Ceklis Admin A4 (Shopee, TikTok, Website, WooCommerce, IG Live)",
-      "Menambahkan warna font berbeda untuk setiap ekspedisi (Instan, Same Day, JNE, SPX, J&T, SiCepat, AnterAja, dan ekspedisi lainnya)",
-      "Menambahkan jeda 1 baris tipis pemisah antar No. Pesanan agar mudah dicek",
-      "Memperbaiki margin halaman A4 (10mm 8mm) dan mengulang judul + header tabel otomatis di setiap halaman cetak"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.69.2",
-    "versionCode": 892,
-    "buildDate": "7 Desember 2026",
-    "buildHash": "wms-261207-v892-2041",
-    "releaseTitle": "WMS v2.69.2 — Pembaruan Layout Cetak Lembar Ceklis A4 (Kolom Ekspedisi Berwarna, Jeda Pesanan & Header Berulang)",
     "releaseNotes": [
       "Memisahkan kolom Ekspedisi dari No. Pesanan & Resi pada Lembar Ceklis Admin A4 (Shopee, TikTok, Website, WooCommerce, IG Live)",
       "Menambahkan warna font berbeda untuk setiap ekspedisi (Instan, Same Day, JNE, SPX, J&T, SiCepat, AnterAja, dan ekspedisi lainnya)",
