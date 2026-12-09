@@ -29,11 +29,11 @@ import {
   Pencil,
   Compass,
   Maximize2,
-  Package,
-  Footprints,
-  Monitor,
-  DoorOpen,
-  Square,
+  Minus,
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
 } from 'lucide-react';
 
 export interface WarehouseFloorSpec {
@@ -120,19 +120,117 @@ interface Warehouse2DFloorplanEditorProps {
   buildingName?: string;
   buildingPrefixes?: string[];
   forceViewOnly?: boolean;
+  defaultEditMode?: boolean;
 }
 
 type BlueprintStatusBucket = 'ALL' | 'OVER' | 'WARN' | 'NORMAL' | 'LOW';
 type AddableObjType =
   | 'zone'
   | 'shelf'
+  | 'rack'
   | 'koli'
+  | 'shoerack'
+  | 'sewrack'
   | 'walkway'
   | 'qc_desk'
   | 'packing_area'
+  | 'table'
+  | 'chair'
+  | 'bench'
+  | 'laptop'
+  | 'printer'
+  | 'sewing'
+  | 'serger'
   | 'wall'
   | 'door'
-  | 'stairs';
+  | 'window'
+  | 'stairs'
+  | 'room'
+  | 'bath';
+
+const THREE_D_OBJ_DEFAULTS: Record<AddableObjType, Partial<WarehouseObjItem> & { n: string; w: number; d: number; h: number; c: string }> = {
+  shelf: { n: 'Rak Bertingkat', tg: '', w: 1.2, d: 0.5, h: 2.2, c: '#c9a26b', lv: 5, wmsCode: '' },
+  rack: { n: 'Rak Gantung', tg: '', w: 1.8, d: 0.6, h: 1.7, c: '#8d939a', wmsCode: '' },
+  koli: { n: 'Koli Baju', tg: '', w: 0.9, d: 1.2, h: 1.2, c: '#0ea5e9', kw: 0.3, kd: 0.4, kh: 0.3, nx: 3, nz: 3, ny: 4, wmsCode: '' },
+  shoerack: { n: 'Rak Sepatu/Sandal', tg: '', w: 1.0, d: 0.3, h: 1.0, c: '#8a6a4a', lv: 4, wmsCode: '' },
+  sewrack: { n: 'Rak Alat Jahit', tg: '', w: 1.2, d: 0.4, h: 1.8, c: '#d9d2c5', lv: 5, wmsCode: '' },
+  zone: { n: 'Zona QC', tg: 'Zona Baru', w: 4.0, d: 3.0, h: 0.02, c: '#3b82f6', tc: '#3b82f6', wmsCode: '' },
+  qc_desk: { n: 'Meja QC & Sortir', tg: 'Meja QC & Sortir', w: 2.2, d: 0.85, h: 0.78, c: '#64748b' },
+  packing_area: { n: 'Area Peti / Packing', tg: 'Area Peti / Packing', w: 2.6, d: 1.8, h: 0.8, c: '#94a3b8' },
+  table: { n: 'Meja', tg: '', w: 1.6, d: 0.8, h: 0.75, c: '#a9774b' },
+  chair: { n: 'Kursi Kantor', tg: '', w: 0.6, d: 0.6, h: 0.95, c: '#2f3a4a' },
+  bench: { n: 'Bangku', tg: '', w: 1.4, d: 0.4, h: 0.45, c: '#6d4c2f' },
+  laptop: { n: 'Laptop', tg: '', w: 0.34, d: 0.24, h: 0.22, c: '#9aa3ad' },
+  printer: { n: 'Printer', tg: '', w: 0.45, d: 0.38, h: 0.25, c: '#f0f0f0' },
+  sewing: { n: 'Mesin Jahit', tg: '', w: 1.05, d: 0.55, h: 1.15, c: '#cfd6dc' },
+  serger: { n: 'Mesin Obras', tg: '', w: 1.05, d: 0.55, h: 1.4, c: '#8aa0b4' },
+  walkway: { n: 'Akses Jalan / Walkway', tg: 'Akses Jalan / Walkway', w: 4.0, d: 1.1, h: 0.02, c: '#cbd5e1' },
+  wall: { n: 'Dinding Partisi', tg: '', w: 3.0, d: 0.12, h: 2.6, c: '#e8e4dc' },
+  door: { n: 'Pintu', tg: 'Pintu', w: 0.9, d: 0.12, h: 2.1, c: '#7a5230' },
+  window: { n: 'Jendela', tg: 'Jendela', w: 1.5, d: 0.12, h: 1.2, c: '#3d3d3d', y: 1 },
+  stairs: { n: 'Tangga L', tg: 'Tangga', w: 1.2, d: 3.5, h: 4.0, c: '#b9b2a6', s2: 3, hl: 1 },
+  room: { n: 'Ruangan Tambahan', tg: 'Ruangan', w: 4.0, d: 3.0, h: 2.8, c: '#cfd2d4' },
+  bath: { n: 'Kamar Mandi', tg: 'Kamar Mandi', w: 2.5, d: 2.5, h: 2.8, c: '#cfd2d4' },
+};
+
+const FURNITURE_OFFICE_TYPES = new Set([
+  'qc_desk',
+  'packing_area',
+  'table',
+  'chair',
+  'bench',
+  'laptop',
+  'printer',
+  'sewing',
+  'serger',
+]);
+
+const PALETTE_CATEGORIES: ReadonlyArray<{
+  id: 'STORAGE' | 'OFFICE' | 'BUILDING';
+  label: string;
+  items: ReadonlyArray<{ type: AddableObjType; label: string }>;
+}> = [
+  {
+    id: 'STORAGE',
+    label: 'Rak & Penyimpanan',
+    items: [
+      { type: 'shelf', label: 'Rak Bertingkat' },
+      { type: 'rack', label: 'Rak Gantung' },
+      { type: 'koli', label: 'Koli Baju' },
+      { type: 'shoerack', label: 'Rak Sepatu' },
+      { type: 'sewrack', label: 'Rak Alat Jahit' },
+      { type: 'zone', label: 'Area / Zona' },
+    ],
+  },
+  {
+    id: 'OFFICE',
+    label: 'Office & Operasional',
+    items: [
+      { type: 'qc_desk', label: 'Meja QC' },
+      { type: 'packing_area', label: 'Peti / Packing' },
+      { type: 'table', label: 'Meja' },
+      { type: 'chair', label: 'Kursi Kantor' },
+      { type: 'bench', label: 'Bangku' },
+      { type: 'laptop', label: 'Laptop' },
+      { type: 'printer', label: 'Printer' },
+      { type: 'sewing', label: 'Mesin Jahit' },
+      { type: 'serger', label: 'Mesin Obras' },
+    ],
+  },
+  {
+    id: 'BUILDING',
+    label: 'Struktur Gedung',
+    items: [
+      { type: 'walkway', label: 'Walkway' },
+      { type: 'wall', label: 'Dinding' },
+      { type: 'door', label: 'Pintu' },
+      { type: 'window', label: 'Jendela' },
+      { type: 'stairs', label: 'Tangga' },
+      { type: 'room', label: 'Ruangan' },
+      { type: 'bath', label: 'Kamar Mandi' },
+    ],
+  },
+];
 
 const FLOOR_LABELS: Record<number, string> = {
   0: 'Lt.1 Studio & Jahit',
@@ -326,6 +424,7 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
   buildingName,
   buildingPrefixes,
   forceViewOnly = false,
+  defaultEditMode = false,
 }) => {
   const getFloorLabel = useCallback(
     (idx: number) => floorLabels?.[idx] || FLOOR_LABELS[idx] || `Lantai ${idx + 1}`,
@@ -336,12 +435,19 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
     const cur = Number(layout.cur ?? 2);
     return cur >= 0 && cur < (layout.floors?.length || 1) ? cur : 0;
   });
-  const [interactionMode, setInteractionMode] = useState<'VIEW' | 'EDIT'>('VIEW');
+  const [interactionMode, setInteractionMode] = useState<'VIEW' | 'EDIT'>(() =>
+    forceViewOnly ? 'VIEW' : defaultEditMode ? 'EDIT' : 'VIEW'
+  );
   useEffect(() => {
-    if (forceViewOnly && interactionMode !== 'VIEW') {
+    if (forceViewOnly) {
       setInteractionMode('VIEW');
+    } else if (defaultEditMode) {
+      setInteractionMode('EDIT');
     }
-  }, [forceViewOnly, interactionMode]);
+  }, [forceViewOnly, defaultEditMode]);
+  const [paletteCategory, setPaletteCategory] = useState<'STORAGE' | 'OFFICE' | 'BUILDING'>('STORAGE');
+  const [showFloorSpecPanel, setShowFloorSpecPanel] = useState<boolean>(false);
+  const [quickAddType, setQuickAddType] = useState<AddableObjType>('shelf');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [rightTab, setRightTab] = useState<'INSPECTOR' | 'BULK_TABLE'>('INSPECTOR');
   const [zoom, setZoom] = useState<number>(1);
@@ -352,7 +458,7 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
   const [canvasSearch, setCanvasSearch] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<BlueprintStatusBucket>('ALL');
   const [bulkSearch, setBulkSearch] = useState<string>('');
-  const [bulkFilter, setBulkFilter] = useState<'ALL' | 'RACKS' | 'ZONES' | 'UNMAPPED'>('ALL');
+  const [bulkFilter, setBulkFilter] = useState<'ALL' | 'RACKS' | 'ZONES' | 'ARCH' | 'UNMAPPED'>('ALL');
   const [mobileSheetObjId, setMobileSheetObjId] = useState<number | null>(null);
 
   // Bulk sequential numbering form (for multi-selected racks)
@@ -504,6 +610,9 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
       else if (STORAGE_TYPES.has(o.type)) storage.push(o);
       else furniture.push(o);
     }
+    const archRank = (t: string) =>
+      t === 'room' || t === 'bath' ? 0 : t === 'walkway' || t === 'packing_area' ? 1 : 2;
+    arch.sort((a, b) => archRank(a.type) - archRank(b.type));
     return { zones, arch, furniture, storage };
   }, [floorObjs]);
 
@@ -590,95 +699,15 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
 
   const handleAddObject = useCallback(
     (type: AddableObjType) => {
+      if (forceViewOnly) {
+        onNotify?.('Mode Preview Only aktif. Masuk ke Fullscreen Edit untuk menambah aset.', 'info');
+        return;
+      }
       const nextUid = Math.max(
         Number(layout.uid || 1),
         ...(layout.objs || []).map((o) => o.id + 1)
       );
-      const defaults: Record<AddableObjType, Partial<WarehouseObjItem>> = {
-        zone: {
-          n: 'Area Baru',
-          tg: 'Zona Baru',
-          w: 3.2,
-          d: 1.6,
-          h: 0.02,
-          c: '#4f46e5',
-          tc: '#4f46e5',
-          wmsCode: '',
-        },
-        shelf: {
-          n: 'Rak Bertingkat',
-          tg: '',
-          w: 1.2,
-          d: 0.55,
-          h: 2.2,
-          c: '#c9a26b',
-          lv: 5,
-          wmsCode: '',
-        },
-        koli: {
-          n: 'Koli Baju',
-          tg: '',
-          w: 0.9,
-          d: 1.2,
-          h: 1.2,
-          c: '#0ea5e9',
-          kw: 0.3,
-          kd: 0.4,
-          kh: 0.3,
-          nx: 3,
-          nz: 3,
-          ny: 4,
-          wmsCode: '',
-        },
-        walkway: {
-          n: 'Akses Jalan / Walkway',
-          tg: 'Akses Jalan / Walkway',
-          w: 4.5,
-          d: 1.0,
-          h: 0.02,
-          c: '#cbd5e1',
-        },
-        qc_desk: {
-          n: 'Meja QC & Sortir / Admin',
-          tg: 'Meja QC & Sortir',
-          w: 2.2,
-          d: 0.85,
-          h: 0.78,
-          c: '#64748b',
-        },
-        packing_area: {
-          n: 'Peti / Packing',
-          tg: 'Peti / Packing',
-          w: 2.6,
-          d: 1.6,
-          h: 0.8,
-          c: '#94a3b8',
-        },
-        wall: {
-          n: 'Dinding Partisi',
-          tg: '',
-          w: 3.0,
-          d: 0.14,
-          h: 2.6,
-          c: '#475569',
-        },
-        door: {
-          n: 'Pintu Utama',
-          tg: 'Pintu Utama',
-          w: 0.95,
-          d: 0.14,
-          h: 2.1,
-          c: '#7a5230',
-        },
-        stairs: {
-          n: 'Tangga',
-          tg: 'Tangga',
-          w: 1.2,
-          d: 2.2,
-          h: 4.0,
-          c: '#94a3b8',
-        },
-      };
+      const def = THREE_D_OBJ_DEFAULTS[type];
       const offsetCount = floorObjs.filter((o) => o.type === type).length % 5;
       const newObj: WarehouseObjItem = {
         id: nextUid,
@@ -687,70 +716,101 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
         x: Number((pan.x + (offsetCount - 2) * 0.5).toFixed(2)),
         z: Number(pan.z.toFixed(2)),
         rot: 0,
-        y: 0,
-        ...(defaults[type] as any),
+        y: Number(def.y || 0),
+        ...def,
       };
       setInteractionMode('EDIT');
+      if (FURNITURE_OFFICE_TYPES.has(type) && !showFurniture) {
+        setShowFurniture(true);
+      }
       updateObjects((objs) => [...objs, newObj], { uid: nextUid + 1, cur: activeFloorIdx });
       setSelectedIds([newObj.id]);
       setRightTab('INSPECTOR');
       onNotify?.(
-        `Menambahkan ${TYPE_LABEL_MAP[type] || type} di Lantai ${activeFloorIdx + 1} (otomatis sinkron ke 3D).`,
+        `Menambahkan ${TYPE_LABEL_MAP[type] || def.n || type} di ${getFloorLabel(activeFloorIdx)} (otomatis sinkron ke 3D).`,
         'success'
       );
     },
-    [layout.uid, layout.objs, floorObjs, activeFloorIdx, pan.x, pan.z, updateObjects, onNotify]
+    [
+      forceViewOnly,
+      layout.uid,
+      layout.objs,
+      floorObjs,
+      activeFloorIdx,
+      pan.x,
+      pan.z,
+      showFurniture,
+      updateObjects,
+      getFloorLabel,
+      onNotify,
+    ]
   );
 
-  const handleDuplicateSelected = useCallback(() => {
-    if (selectedIds.length === 0) return;
-    let nextUid = Math.max(
-      Number(layout.uid || 1),
-      ...(layout.objs || []).map((o) => o.id + 1)
-    );
-    const created: WarehouseObjItem[] = [];
-    for (const id of selectedIds) {
-      const src = objById.get(id);
-      if (!src) continue;
-      const clone: WarehouseObjItem = {
-        ...src,
-        id: nextUid++,
-        x: Number((src.x + 0.5).toFixed(3)),
-        z: Number((src.z + 0.5).toFixed(3)),
-      };
-      delete clone.lk;
-      delete clone.gid;
-      created.push(clone);
-    }
-    if (created.length > 0) {
-      updateObjects((objs) => [...objs, ...created], { uid: nextUid });
-      setSelectedIds(created.map((c) => c.id));
-    }
-  }, [selectedIds, layout.uid, layout.objs, objById, updateObjects]);
+  const duplicateObjsByIds = useCallback(
+    (ids: number[]) => {
+      if (ids.length === 0) return;
+      let nextUid = Math.max(
+        Number(layout.uid || 1),
+        ...(layout.objs || []).map((o) => o.id + 1)
+      );
+      const created: WarehouseObjItem[] = [];
+      for (const id of ids) {
+        const src = objById.get(id);
+        if (!src) continue;
+        const clone: WarehouseObjItem = {
+          ...src,
+          id: nextUid++,
+          x: Number((src.x + 0.5).toFixed(3)),
+          z: Number((src.z + 0.5).toFixed(3)),
+        };
+        delete clone.lk;
+        delete clone.gid;
+        created.push(clone);
+      }
+      if (created.length > 0) {
+        updateObjects((objs) => [...objs, ...created], { uid: nextUid });
+        setSelectedIds(created.map((c) => c.id));
+        onNotify?.(`${created.length} aset berhasil diduplikasi.`, 'success');
+      }
+    },
+    [layout.uid, layout.objs, objById, updateObjects, onNotify]
+  );
 
-  const handleRotateSelected = useCallback(() => {
-    const selectedSet = new Set(selectedIds);
-    updateObjects((objs) =>
-      objs.map((o) =>
-        selectedSet.has(o.id) && !o.lk
-          ? { ...o, rot: ((Number(o.rot) || 0) + 90) % 360 }
-          : o
-      )
-    );
-  }, [selectedIds, updateObjects]);
+  const rotateObjsByIds = useCallback(
+    (ids: number[], degDelta = 90) => {
+      if (ids.length === 0) return;
+      const targetSet = new Set(ids);
+      const unlocked = ids.filter((id) => {
+        const o = objById.get(id);
+        return o && !o.lk;
+      });
+      if (unlocked.length === 0) {
+        onNotify?.('Aset terkunci. Buka kunci terlebih dahulu untuk memutar.', 'warning');
+        return;
+      }
+      updateObjects((objs) =>
+        objs.map((o) =>
+          targetSet.has(o.id) && !o.lk
+            ? { ...o, rot: (((Number(o.rot) || 0) + degDelta) % 360 + 360) % 360 }
+            : o
+        )
+      );
+    },
+    [objById, updateObjects, onNotify]
+  );
 
-  const handleToggleLockSelected = useCallback(
-    (forceLock?: boolean) => {
-      const selectedSet = new Set(selectedIds);
-      const selectedList = selectedIds
+  const toggleLockObjsByIds = useCallback(
+    (ids: number[], forceLock?: boolean) => {
+      const targetList = ids
         .map((id) => objById.get(id))
         .filter((x): x is WarehouseObjItem => Boolean(x));
-      if (selectedList.length === 0) return;
+      if (targetList.length === 0) return;
+      const targetSet = new Set(ids);
       const shouldLock =
-        typeof forceLock === 'boolean' ? forceLock : !selectedList.every((o) => Boolean(o.lk));
+        typeof forceLock === 'boolean' ? forceLock : !targetList.every((o) => Boolean(o.lk));
       updateObjects((objs) =>
         objs.map((o) => {
-          if (!selectedSet.has(o.id)) return o;
+          if (!targetSet.has(o.id)) return o;
           if (shouldLock) return { ...o, lk: 1 };
           const copy = { ...o };
           delete copy.lk;
@@ -758,22 +818,160 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
         })
       );
     },
-    [selectedIds, objById, updateObjects]
+    [objById, updateObjects]
   );
 
-  const handleDeleteSelected = useCallback(() => {
-    const selectedSet = new Set(selectedIds);
-    const deletable = selectedIds.filter((id) => {
-      const o = objById.get(id);
-      return o && !o.lk;
+  const deleteObjsByIds = useCallback(
+    (ids: number[]) => {
+      if (ids.length === 0) return;
+      const targetSet = new Set(ids);
+      const deletable = ids.filter((id) => {
+        const o = objById.get(id);
+        return o && !o.lk;
+      });
+      if (deletable.length === 0) {
+        onNotify?.('Aset terkunci. Buka kunci terlebih dahulu untuk menghapus.', 'warning');
+        return;
+      }
+      updateObjects((objs) => objs.filter((o) => !(targetSet.has(o.id) && !o.lk)));
+      setSelectedIds((prev) => prev.filter((id) => !deletable.includes(id)));
+    },
+    [objById, updateObjects, onNotify]
+  );
+
+  const nudgeObjsByIds = useCallback(
+    (ids: number[], dx: number, dz: number) => {
+      if (ids.length === 0) return;
+      const unlocked = ids.filter((id) => {
+        const o = objById.get(id);
+        return o && !o.lk;
+      });
+      if (unlocked.length === 0) {
+        onNotify?.('Aset terkunci. Buka kunci terlebih dahulu untuk menggeser posisi.', 'warning');
+        return;
+      }
+      const unlockedSet = new Set(unlocked);
+      const fl = layout.floors?.[activeFloorIdx] || { L: 15, W: 4 };
+      const maxLimX = (fl.L || 15) / 2 + 2;
+      const maxLimZ = (fl.W || 4) / 2 + 2;
+      updateObjects((objs) =>
+        objs.map((o) => {
+          if (!unlockedSet.has(o.id)) return o;
+          const nx = Math.max(-maxLimX, Math.min(maxLimX, Number((o.x + dx).toFixed(3))));
+          const nz = Math.max(-maxLimZ, Math.min(maxLimZ, Number((o.z + dz).toFixed(3))));
+          return { ...o, x: nx, z: nz };
+        })
+      );
+    },
+    [objById, layout.floors, activeFloorIdx, updateObjects, onNotify]
+  );
+
+  const handleDuplicateSelected = useCallback(
+    () => duplicateObjsByIds(selectedIds),
+    [duplicateObjsByIds, selectedIds]
+  );
+  const handleRotateSelected = useCallback(
+    () => rotateObjsByIds(selectedIds, 90),
+    [rotateObjsByIds, selectedIds]
+  );
+  const handleToggleLockSelected = useCallback(
+    (forceLock?: boolean) => toggleLockObjsByIds(selectedIds, forceLock),
+    [toggleLockObjsByIds, selectedIds]
+  );
+  const handleDeleteSelected = useCallback(
+    () => deleteObjsByIds(selectedIds),
+    [deleteObjsByIds, selectedIds]
+  );
+
+  const handleUpdateCurrentFloorDim = useCallback(
+    (field: 'L' | 'W' | 'H', value: number) => {
+      const limits: Record<'L' | 'W' | 'H', [number, number]> = {
+        L: [4, 80],
+        W: [3, 60],
+        H: [2, 12],
+      };
+      const [minV, maxV] = limits[field];
+      const clamped = Math.max(minV, Math.min(maxV, Number(value) || minV));
+      const nextFloors = (layout.floors || []).map((fl, idx) =>
+        idx === activeFloorIdx ? { ...fl, [field]: clamped } : fl
+      );
+      onChangeLayout({ ...layout, floors: nextFloors });
+    },
+    [layout, activeFloorIdx, onChangeLayout]
+  );
+
+  const handleToggleLockFloor = useCallback(() => {
+    const curFl = layout.floors?.[activeFloorIdx];
+    const shouldLock = !curFl?.lk;
+    const nextFloors = (layout.floors || []).map((fl, idx) => {
+      if (idx !== activeFloorIdx) return fl;
+      if (shouldLock) return { ...fl, lk: 1 };
+      const copy = { ...fl };
+      delete copy.lk;
+      return copy;
     });
-    if (deletable.length === 0) {
-      onNotify?.('Aset terkunci. Buka kunci terlebih dahulu untuk menghapus.', 'warning');
+    const nextObjs = (layout.objs || []).map((o) => {
+      if (o.floor !== activeFloorIdx) return o;
+      if (shouldLock) return { ...o, lk: 1 };
+      const copy = { ...o };
+      delete copy.lk;
+      return copy;
+    });
+    onChangeLayout({ ...layout, floors: nextFloors, objs: nextObjs });
+    onNotify?.(
+      `${getFloorLabel(activeFloorIdx)} dan semua aset di dalamnya ${shouldLock ? 'dikunci' : 'dibuka kuncinya'}.`,
+      'info'
+    );
+  }, [layout, activeFloorIdx, onChangeLayout, getFloorLabel, onNotify]);
+
+  const handleAddFloor = useCallback(() => {
+    const base = layout.floors?.[activeFloorIdx] || { L: 15, W: 4, H: 4, fc: '#bdb8b0' };
+    const nextFloor: WarehouseFloorSpec = {
+      L: base.L,
+      W: base.W,
+      H: base.H,
+      fc: base.fc || '#bdb8b0',
+    };
+    const nextFloors = [...(layout.floors || []), nextFloor];
+    const nextIdx = nextFloors.length - 1;
+    onChangeLayout({ ...layout, floors: nextFloors, cur: nextIdx });
+    setActiveFloorIdx(nextIdx);
+    setSelectedIds([]);
+    onNotify?.(`Menambahkan ${getFloorLabel(nextIdx)} (${nextFloor.L}×${nextFloor.W}m).`, 'success');
+  }, [layout, activeFloorIdx, onChangeLayout, getFloorLabel, onNotify]);
+
+  const handleRemoveLastFloor = useCallback(() => {
+    const floors = layout.floors || [];
+    if (floors.length <= 1) {
+      onNotify?.('Minimal harus ada 1 lantai di dalam gedung.', 'warning');
       return;
     }
-    updateObjects((objs) => objs.filter((o) => !(selectedSet.has(o.id) && !o.lk)));
-    setSelectedIds((prev) => prev.filter((id) => !deletable.includes(id)));
-  }, [selectedIds, objById, updateObjects, onNotify]);
+    const lastIdx = floors.length - 1;
+    const hasObjsOnLast = (layout.objs || []).some((o) => o.floor === lastIdx);
+    if (hasObjsOnLast) {
+      onNotify?.(
+        `Pindahkan atau hapus dulu aset di ${getFloorLabel(lastIdx)} sebelum menghapus lantainya.`,
+        'warning'
+      );
+      return;
+    }
+    const nextFloors = floors.slice(0, lastIdx);
+    const nextActive = Math.min(activeFloorIdx, nextFloors.length - 1);
+    onChangeLayout({ ...layout, floors: nextFloors, cur: nextActive });
+    setActiveFloorIdx(nextActive);
+    setSelectedIds([]);
+    onNotify?.(`${getFloorLabel(lastIdx)} berhasil dihapus.`, 'info');
+  }, [layout, activeFloorIdx, onChangeLayout, getFloorLabel, onNotify]);
+
+  const handleMoveObjToFloor = useCallback(
+    (objId: number, targetFloor: number) => {
+      if (targetFloor === activeFloorIdx) return;
+      updateObjects((objs) => objs.map((o) => (o.id === objId ? { ...o, floor: targetFloor } : o)));
+      setSelectedIds((prev) => prev.filter((id) => id !== objId));
+      onNotify?.(`Aset #${objId} dipindahkan ke ${getFloorLabel(targetFloor)}.`, 'success');
+    },
+    [activeFloorIdx, updateObjects, getFloorLabel, onNotify]
+  );
 
   const handleApplySequentialCodes = useCallback(() => {
     if (selectedIds.length === 0) return;
@@ -871,7 +1069,7 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
         moved: false,
       };
       try {
-        (e.currentTarget as Element).setPointerCapture(e.pointerId);
+        svgRef.current?.setPointerCapture(e.pointerId);
       } catch {}
     },
     [clientToMeters, pan.x, pan.z]
@@ -909,7 +1107,10 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
         .map((id) => objById.get(id))
         .filter((o): o is WarehouseObjItem => Boolean(o && !o.lk));
 
-      if (draggableItems.length === 0) return;
+      if (draggableItems.length === 0) {
+        onNotify?.('Aset terkunci. Klik tombol Buka Kunci di panel kanan untuk menggesernya.', 'warning');
+        return;
+      }
 
       const m = clientToMeters(e.clientX, e.clientY);
       dragStateRef.current = {
@@ -923,10 +1124,10 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
         items: draggableItems.map((it) => ({ id: it.id, startX: it.x, startZ: it.z })),
       };
       try {
-        (e.currentTarget as Element).setPointerCapture(e.pointerId);
+        svgRef.current?.setPointerCapture(e.pointerId);
       } catch {}
     },
-    [interactionMode, selectedIds, objById, clientToMeters]
+    [interactionMode, selectedIds, objById, clientToMeters, onNotify]
   );
 
   const handleSvgPointerMove = useCallback(
@@ -987,19 +1188,68 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
     setPan({ x: 0, z: 0 });
   }, []);
 
-  // Bulk list for Right Tab 2
+  // Keyboard shortcuts for EDIT mode (Arrows = nudge, R = rotate 90°, L = lock/unlock, Delete/Backspace = delete)
+  useEffect(() => {
+    if (interactionMode !== 'EDIT' || forceViewOnly || selectedIds.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName || '';
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      const step = e.shiftKey ? 0.05 : snapStep > 0 ? snapStep : 0.1;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        nudgeObjsByIds(selectedIds, -step, 0);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        nudgeObjsByIds(selectedIds, step, 0);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        nudgeObjsByIds(selectedIds, 0, -step);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        nudgeObjsByIds(selectedIds, 0, step);
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        handleRotateSelected();
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        handleToggleLockSelected();
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        handleDeleteSelected();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    interactionMode,
+    forceViewOnly,
+    selectedIds,
+    snapStep,
+    nudgeObjsByIds,
+    handleRotateSelected,
+    handleToggleLockSelected,
+    handleDeleteSelected,
+  ]);
+
+  // Bulk list for Right Tab 2 (includes ALL assets: racks, zones, office & building structures)
   const bulkFilteredObjs = useMemo(() => {
     const q = bulkSearch.trim().toUpperCase();
     return floorObjs
       .filter((o) => {
-        if (ARCH_TYPES.has(o.type) && o.type !== 'room' && o.type !== 'packing_area' && o.type !== 'walkway') {
-          return false;
-        }
         if (bulkFilter === 'RACKS' && !STORAGE_TYPES.has(o.type)) return false;
         if (bulkFilter === 'ZONES' && o.type !== 'zone') return false;
+        if (bulkFilter === 'ARCH' && (STORAGE_TYPES.has(o.type) || o.type === 'zone')) return false;
         if (bulkFilter === 'UNMAPPED' && !(STORAGE_TYPES.has(o.type) && !o.wmsCode)) return false;
         if (q) {
-          const hay = `${o.wmsCode || ''} ${o.tg || ''} ${o.n || ''} ${o.type}`.toUpperCase();
+          const hay = `${o.wmsCode || ''} ${o.tg || ''} ${o.n || ''} ${TYPE_LABEL_MAP[o.type] || ''} ${o.type}`.toUpperCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -1330,6 +1580,113 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
       );
     }
 
+    if (o.type === 'window') {
+      return (
+        <g
+          key={o.id}
+          transform={`translate(${o.x}, ${o.z}) rotate(${rotDeg})`}
+          opacity={dimOpacity}
+          onPointerDown={(e) => handlePointerDownObj(e, o)}
+          className={cursorClass}
+        >
+          <rect
+            x={-w / 2}
+            y={-d / 2}
+            width={w}
+            height={d}
+            fill="#e0f2fe"
+            stroke={isSelected ? '#4f46e5' : '#0284c7'}
+            strokeWidth={isSelected ? 0.05 : 0.03}
+          />
+          <line x1={-w / 2} y1={-d * 0.16} x2={w / 2} y2={-d * 0.16} stroke="#0369a1" strokeWidth={0.02} />
+          <line x1={-w / 2} y1={d * 0.16} x2={w / 2} y2={d * 0.16} stroke="#0369a1" strokeWidth={0.02} />
+        </g>
+      );
+    }
+
+    if (o.type === 'room') {
+      return (
+        <g
+          key={o.id}
+          transform={`translate(${o.x}, ${o.z}) rotate(${rotDeg})`}
+          opacity={dimOpacity}
+          onPointerDown={(e) => handlePointerDownObj(e, o)}
+          className={cursorClass}
+        >
+          <rect
+            x={-w / 2}
+            y={-d / 2}
+            width={w}
+            height={d}
+            rx={0.05}
+            fill={o.c || '#e2e8f0'}
+            fillOpacity={0.22}
+            stroke={isSelected ? '#4f46e5' : '#475569'}
+            strokeWidth={isSelected ? 0.06 : 0.04}
+          />
+          {showLabels && (
+            <g transform={`rotate(${-rotDeg})`} className="pointer-events-none select-none">
+              <text
+                x={0}
+                y={-d / 2 + 0.24}
+                textAnchor="middle"
+                dominantBaseline="middle"
+                fontSize={0.18}
+                fontWeight={800}
+                fill="#334155"
+                style={{ paintOrder: 'stroke', stroke: 'rgba(255,255,255,0.9)', strokeWidth: 0.04 }}
+              >
+                {o.tg || o.n || 'Ruangan'}
+              </text>
+            </g>
+          )}
+        </g>
+      );
+    }
+
+    if (o.type === 'bath') {
+      return (
+        <g
+          key={o.id}
+          transform={`translate(${o.x}, ${o.z}) rotate(${rotDeg})`}
+          opacity={dimOpacity}
+          onPointerDown={(e) => handlePointerDownObj(e, o)}
+          className={cursorClass}
+        >
+          <rect
+            x={-w / 2}
+            y={-d / 2}
+            width={w}
+            height={d}
+            rx={0.05}
+            fill="#e0f2fe"
+            fillOpacity={0.45}
+            stroke={isSelected ? '#4f46e5' : '#0284c7'}
+            strokeWidth={isSelected ? 0.06 : 0.035}
+          />
+          {/* Top-down sink & toilet icons */}
+          <circle cx={-w * 0.24} cy={-d * 0.22} r={Math.min(0.2, Math.min(w, d) * 0.14)} fill="#ffffff" stroke="#0369a1" strokeWidth={0.02} />
+          <ellipse cx={w * 0.22} cy={-d * 0.2} rx={Math.min(0.18, w * 0.1)} ry={Math.min(0.24, d * 0.14)} fill="#ffffff" stroke="#0369a1" strokeWidth={0.02} />
+          {showLabels && (
+            <g transform={`rotate(${-rotDeg})`} className="pointer-events-none select-none">
+              <text
+                x={0}
+                y={d * 0.22}
+                textAnchor="middle"
+                dominantBaseline="middle"
+                fontSize={0.16}
+                fontWeight={800}
+                fill="#0369a1"
+                style={{ paintOrder: 'stroke', stroke: 'rgba(255,255,255,0.9)', strokeWidth: 0.035 }}
+              >
+                {o.tg || o.n || 'Kamar Mandi'}
+              </text>
+            </g>
+          )}
+        </g>
+      );
+    }
+
     // 2. STORAGE RACKS & KOLI — BLUEPRINT ARCHITECTURAL CARD WITH EMBEDDED PROGRESS BAR
     if (isStorage) {
       const useBlueprintCard = heatmapActive && Boolean(stats);
@@ -1485,11 +1842,14 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
       );
     }
 
-    // 3. AREA / ZONES & OTHER FURNITURE
-    const fillColor = isZone ? o.tc || o.c || '#3b82f6' : o.c || '#94a3b8';
-    const fillOpacity = isZone ? (isSelected ? 0.24 : 0.12) : 0.42;
-    const strokeColor = isSelected ? '#4f46e5' : isZone ? o.tc || o.c || '#3b82f6' : '#64748b';
-    const labelText = o.wmsCode || o.tg || (isZone ? o.n : '');
+    // 3. AREA / ZONES & OTHER FURNITURE (table, chair, bench, laptop, printer, sewing, serger, etc.)
+    const defSpec = (THREE_D_OBJ_DEFAULTS as Record<string, { c?: string }>)[o.type];
+    const fillColor = isZone ? o.tc || o.c || '#3b82f6' : o.c || defSpec?.c || '#94a3b8';
+    const fillOpacity = isZone ? (isSelected ? 0.24 : 0.12) : 0.58;
+    const strokeColor = isSelected ? '#4f46e5' : isZone ? o.tc || o.c || '#3b82f6' : '#475569';
+    const labelText = o.wmsCode || o.tg || o.n || TYPE_LABEL_MAP[o.type] || '';
+    const hitW = Math.max(w, 0.55);
+    const hitD = Math.max(d, 0.55);
 
     return (
       <g
@@ -1499,16 +1859,19 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
         onPointerDown={(e) => handlePointerDownObj(e, o)}
         className={cursorClass}
       >
+        {(hitW > w || hitD > d) && (
+          <rect x={-hitW / 2} y={-hitD / 2} width={hitW} height={hitD} fill="transparent" />
+        )}
         <rect
           x={-w / 2}
           y={-d / 2}
           width={w}
           height={d}
-          rx={isZone ? 0.09 : 0.03}
+          rx={isZone ? 0.09 : 0.04}
           fill={fillColor}
           fillOpacity={fillOpacity}
           stroke={strokeColor}
-          strokeWidth={isSelected ? 0.05 : 0.025}
+          strokeWidth={isSelected ? 0.055 : 0.025}
           strokeDasharray={isZone ? '0.14 0.08' : undefined}
         />
         {showLabels && labelText && (
@@ -1518,11 +1881,11 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
               y={0.02}
               textAnchor="middle"
               dominantBaseline="middle"
-              fontSize={isZone ? 0.22 : 0.14}
+              fontSize={isZone ? 0.22 : Math.max(0.11, Math.min(0.16, Math.max(w, d) * 0.22))}
               fontWeight={800}
-              fill={isZone ? '#1e293b' : '#334155'}
+              fill={isZone ? '#1e293b' : '#1e293b'}
               className="dark:fill-slate-100"
-              style={{ paintOrder: 'stroke', stroke: 'rgba(255,255,255,0.85)', strokeWidth: 0.04 }}
+              style={{ paintOrder: 'stroke', stroke: 'rgba(255,255,255,0.88)', strokeWidth: 0.04 }}
             >
               {labelText.length > 18 ? `${labelText.slice(0, 17)}…` : labelText}
             </text>
@@ -1680,53 +2043,155 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
           </div>
         </div>
 
-        {/* ROW 3 (EDIT MODE): Complete Architectural & Rack Palette -> Auto-Sync 3D */}
+        {/* ROW 3 (EDIT MODE): Full 3D-Parity Categorized Asset Palette + Floor Controls */}
         {interactionMode === 'EDIT' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/25 border border-indigo-200/80 dark:border-indigo-900/60">
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap">
-              <span className="text-[11px] font-extrabold text-indigo-800 dark:text-indigo-300 mr-1 shrink-0">
-                Tambah ke Denah:
-              </span>
-              {(
-                [
-                  { type: 'shelf', label: 'Rak', icon: Package },
-                  { type: 'koli', label: 'Koli', icon: Layers },
-                  { type: 'zone', label: 'Area / Zona', icon: Tag },
-                  { type: 'walkway', label: 'Walkway', icon: Footprints },
-                  { type: 'qc_desk', label: 'Meja QC', icon: Monitor },
-                  { type: 'packing_area', label: 'Peti / Packing', icon: Square },
-                  { type: 'wall', label: 'Dinding', icon: Plus },
-                  { type: 'door', label: 'Pintu', icon: DoorOpen },
-                  { type: 'stairs', label: 'Tangga', icon: Plus },
-                ] as const
-              ).map(({ type, label, icon: Icon }) => (
+          <div className="space-y-2 p-2.5 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/25 border border-indigo-200/80 dark:border-indigo-900/60">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* Category Tabs */}
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar whitespace-nowrap">
+                <span className="text-[11px] font-extrabold text-indigo-800 dark:text-indigo-300 mr-1 shrink-0">
+                  Katalog Aset:
+                </span>
+                {PALETTE_CATEGORIES.map((cat) => {
+                  const isAct = paletteCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setPaletteCategory(cat.id)}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer shrink-0 ${
+                        isAct
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                          : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-indigo-50 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {cat.label} ({cat.items.length})
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Floor Lock, Floor Size & Snap Controls */}
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 <button
-                  key={type}
                   type="button"
-                  onClick={() => handleAddObject(type)}
-                  className="px-2 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1 cursor-pointer shrink-0 shadow-2xs"
+                  onClick={handleToggleLockFloor}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1 cursor-pointer ${
+                    currentFloor.lk
+                      ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                  title="Kunci atau buka kunci seluruh aset di lantai ini"
                 >
-                  <Icon className="w-3 h-3 text-indigo-500" />
-                  <span>{label}</span>
+                  {currentFloor.lk ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                  <span>{currentFloor.lk ? 'Buka Lantai' : 'Kunci Lantai'}</span>
                 </button>
-              ))}
+
+                <button
+                  type="button"
+                  onClick={() => setShowFloorSpecPanel((v) => !v)}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold border inline-flex items-center gap-1 cursor-pointer ${
+                    showFloorSpecPanel
+                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900'
+                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <Sliders className="w-3 h-3" />
+                  <span>Ukuran &amp; Lantai</span>
+                </button>
+
+                <label className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 shrink-0">
+                  <Grid className="w-3 h-3 text-slate-400" />
+                  <span>Snap:</span>
+                  <select
+                    value={snapStep}
+                    onChange={(e) => setSnapStep(Number(e.target.value))}
+                    className="bg-transparent font-mono font-bold text-slate-900 dark:text-white focus:outline-none cursor-pointer"
+                  >
+                    <option value={0}>Bebas</option>
+                    <option value={0.05}>5 cm</option>
+                    <option value={0.1}>10 cm</option>
+                    <option value={0.25}>25 cm</option>
+                    <option value={0.5}>50 cm</option>
+                  </select>
+                </label>
+              </div>
             </div>
 
-            <label className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 shrink-0">
-              <Grid className="w-3 h-3 text-slate-400" />
-              <span>Snap:</span>
-              <select
-                value={snapStep}
-                onChange={(e) => setSnapStep(Number(e.target.value))}
-                className="bg-transparent font-mono font-bold text-slate-900 dark:text-white focus:outline-none cursor-pointer"
-              >
-                <option value={0}>Bebas</option>
-                <option value={0.05}>5 cm</option>
-                <option value={0.1}>10 cm</option>
-                <option value={0.25}>25 cm</option>
-                <option value={0.5}>50 cm</option>
-              </select>
-            </label>
+            {/* Active Category Asset Buttons (all 22 3D assets) */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(PALETTE_CATEGORIES.find((c) => c.id === paletteCategory)?.items || []).map(
+                ({ type, label }) => (
+                  <button
+                    key={type}
+                    type="button"
+                    onClick={() => handleAddObject(type)}
+                    className="px-2 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-1 cursor-pointer shrink-0 shadow-2xs"
+                    title={`Tambah ${label} ke ${getFloorLabel(activeFloorIdx)} (Auto-Sync 3D)`}
+                  >
+                    <Plus className="w-3 h-3 text-indigo-500" />
+                    <span>{label}</span>
+                  </button>
+                )
+              )}
+            </div>
+
+            {/* Collapsible Floor Dimension & Floor Count Editor (3D Parity) */}
+            {showFloorSpecPanel && (
+              <div className="pt-2 border-t border-indigo-200/70 dark:border-indigo-900/50 flex flex-wrap items-end justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    <span>Panjang (m):</span>
+                    <NumberInput
+                      step={0.5}
+                      allowDecimal
+                      value={currentFloor.L}
+                      onValueChange={(val) => handleUpdateCurrentFloorDim('L', val)}
+                      className="w-16 px-2 py-1 text-xs font-mono rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    <span>Lebar (m):</span>
+                    <NumberInput
+                      step={0.5}
+                      allowDecimal
+                      value={currentFloor.W}
+                      onValueChange={(val) => handleUpdateCurrentFloorDim('W', val)}
+                      className="w-16 px-2 py-1 text-xs font-mono rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    <span>Tinggi Plafon (m):</span>
+                    <NumberInput
+                      step={0.2}
+                      allowDecimal
+                      value={currentFloor.H}
+                      onValueChange={(val) => handleUpdateCurrentFloorDim('H', val)}
+                      className="w-16 px-2 py-1 text-xs font-mono rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                    />
+                  </label>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleAddFloor}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3 text-indigo-500" />
+                    <span>Tambah Lantai</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRemoveLastFloor}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-800 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900/60 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center gap-1 cursor-pointer"
+                    title="Hapus lantai paling atas (kosongkan dulu aset di lantai tersebut)"
+                  >
+                    <Minus className="w-3 h-3" />
+                    <span>Hapus Lantai Terakhir</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1790,11 +2255,13 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
           <div className="absolute top-2.5 left-2.5 z-10 pointer-events-none">
             <div className="px-3 py-1 rounded-lg bg-white/92 dark:bg-slate-900/90 border border-slate-200/90 dark:border-slate-700/80 shadow-2xs backdrop-blur-xs">
               <div className="text-[11px] font-black tracking-wide text-slate-800 dark:text-slate-100 uppercase">
-                DENAH {FLOOR_LABELS[activeFloorIdx] || `LANTAI ${activeFloorIdx + 1}`} — CHOCOCHIPS WAREHOUSE
+                DENAH {getFloorLabel(activeFloorIdx)} — {buildingName || 'CHOCOCHIPS WAREHOUSE'}
               </div>
               <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
                 {currentFloor.L}m × {currentFloor.W}m · Mode:{' '}
-                {interactionMode === 'VIEW' ? 'Pantau (Seret utk Geser)' : 'Edit Tata Letak (Auto-Sync 3D)'}
+                {interactionMode === 'VIEW'
+                  ? 'Pantau (Seret utk Geser)'
+                  : 'Edit Tata Letak (Panah Keyboard / Seret · Sync 3D)'}
               </div>
             </div>
           </div>
@@ -1816,6 +2283,7 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
             }}
             onPointerMove={handleSvgPointerMove}
             onPointerUp={handleSvgPointerUp}
+            onPointerCancel={handleSvgPointerUp}
           >
             {/* Outer Background Hit Target */}
             <rect
@@ -2476,6 +2944,54 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
                         );
                       })}
                     </div>
+
+                    {/* Quick Nudge & Move to Floor */}
+                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                          Geser Cepat ({snapStep > 0 ? `${snapStep}m` : '0.1m'})
+                        </span>
+                        <div className="inline-flex items-center gap-1">
+                          {(
+                            [
+                              { dx: -(snapStep || 0.1), dz: 0, icon: ArrowLeft, title: 'Geser Kiri' },
+                              { dx: 0, dz: -(snapStep || 0.1), icon: ArrowUp, title: 'Geser Atas' },
+                              { dx: 0, dz: snapStep || 0.1, icon: ArrowDown, title: 'Geser Bawah' },
+                              { dx: snapStep || 0.1, dz: 0, icon: ArrowRight, title: 'Geser Kanan' },
+                            ] as const
+                          ).map(({ dx, dz, icon: DirIcon, title }, i) => (
+                            <button
+                              key={i}
+                              type="button"
+                              onClick={() => nudgeObjsByIds([primarySelectedObj.id], dx, dz)}
+                              className="p-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                              title={title}
+                            >
+                              <DirIcon className="w-3.5 h-3.5" />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {(layout.floors || []).length > 1 && (
+                        <label className="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                          <span>Pindah Lantai:</span>
+                          <select
+                            value={primarySelectedObj.floor}
+                            onChange={(e) =>
+                              handleMoveObjToFloor(primarySelectedObj.id, Number(e.target.value))
+                            }
+                            className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-[#0E1420] border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white cursor-pointer"
+                          >
+                            {(layout.floors || []).map((_, idx) => (
+                              <option key={idx} value={idx}>
+                                {getFloorLabel(idx)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                    </div>
                   </>
                 )}
               </div>
@@ -2575,15 +3091,43 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
             )}
           </div>
         ) : (
-          /* TAB 2: BULK INLINE TABLE FOR RAPID AREA & CODE SETUP */
-          <div className="flex-1 flex flex-col gap-2 min-h-0 max-h-[600px]">
+          /* TAB 2: BULK INLINE TABLE FOR RAPID AREA, MOVE & CODE SETUP */
+          <div className="flex-1 flex flex-col gap-2 min-h-0 max-h-[640px]">
+            {!forceViewOnly && (
+              <div className="flex items-center gap-1.5 p-1.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-900/60">
+                <select
+                  value={quickAddType}
+                  onChange={(e) => setQuickAddType(e.target.value as AddableObjType)}
+                  className="flex-1 min-w-0 px-2 py-1 text-[11px] font-bold rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 cursor-pointer"
+                >
+                  {PALETTE_CATEGORIES.map((cat) => (
+                    <optgroup key={cat.id} label={cat.label}>
+                      {cat.items.map((it) => (
+                        <option key={it.type} value={it.type}>
+                          {it.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => handleAddObject(quickAddType)}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-600 hover:bg-indigo-500 text-white inline-flex items-center gap-1 cursor-pointer shrink-0 shadow-2xs"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Tambah</span>
+                </button>
+              </div>
+            )}
+
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={bulkSearch}
                 onChange={(e) => setBulkSearch(e.target.value)}
-                placeholder="Cari nama area / kode rak..."
+                placeholder="Cari nama area / kode rak / fasilitas..."
                 className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#0E1420] border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
               />
             </div>
@@ -2594,6 +3138,7 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
                   { id: 'ALL', label: 'Semua' },
                   { id: 'RACKS', label: 'Rak & Koli' },
                   { id: 'ZONES', label: 'Area / Zona' },
+                  { id: 'ARCH', label: 'Struktur & Office' },
                   { id: 'UNMAPPED', label: 'Belum Berkode' },
                 ] as const
               ).map((f) => (
@@ -2621,6 +3166,7 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
                 bulkFilteredObjs.map((o) => {
                   const isSel = selectedIds.includes(o.id);
                   const st = objStatsMap.get(o.id) || null;
+                  const step = snapStep > 0 ? snapStep : 0.1;
                   return (
                     <div
                       key={o.id}
@@ -2644,35 +3190,121 @@ export const Warehouse2DFloorplanEditor: React.FC<Warehouse2DFloorplanEditorProp
                           <span>
                             {TYPE_LABEL_MAP[o.type] || o.type} #{o.id}
                           </span>
+                          {Boolean(o.lk) && <Lock className="w-2.5 h-2.5 text-amber-500 shrink-0" />}
                         </button>
-                        {st && (
-                          <span
-                            className="text-[10px] font-mono font-bold shrink-0"
-                            style={{ color: st.barHex }}
-                          >
-                            {st.curQty}/{st.maxCap} ({st.pct}%)
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[10px] font-mono text-slate-400">
+                            ({o.x.toFixed(1)}, {o.z.toFixed(1)})
                           </span>
-                        )}
+                          {st && (
+                            <span
+                              className="text-[10px] font-mono font-bold shrink-0"
+                              style={{ color: st.barHex }}
+                            >
+                              {st.curQty}/{st.maxCap} ({st.pct}%)
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-2 gap-1.5">
                         <input
                           type="text"
                           value={o.tg || ''}
+                          disabled={forceViewOnly}
                           onChange={(e) => handlePatchObj(o.id, { tg: e.target.value })}
-                          placeholder="Label Area"
-                          className="px-2 py-1 text-[11px] rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                          placeholder="Label Area / Nama"
+                          className="px-2 py-1 text-[11px] rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white disabled:opacity-60"
                         />
                         <input
                           type="text"
                           value={o.wmsCode || ''}
+                          disabled={forceViewOnly}
                           onChange={(e) =>
                             handlePatchObj(o.id, { wmsCode: e.target.value.toUpperCase() })
                           }
                           placeholder="Kode WMS (A001-A005)"
-                          className="px-2 py-1 text-[11px] font-mono font-bold rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                          className="px-2 py-1 text-[11px] font-mono font-bold rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white disabled:opacity-60"
                         />
                       </div>
+
+                      {!forceViewOnly && (
+                        <div className="flex items-center justify-between gap-1 pt-0.5 border-t border-slate-200/60 dark:border-slate-800/80">
+                          <div className="inline-flex items-center gap-0.5">
+                            {(
+                              [
+                                { dx: -step, dz: 0, icon: ArrowLeft, title: `Geser Kiri (-${step}m)` },
+                                { dx: 0, dz: -step, icon: ArrowUp, title: `Geser Atas (-${step}m)` },
+                                { dx: 0, dz: step, icon: ArrowDown, title: `Geser Bawah (+${step}m)` },
+                                { dx: step, dz: 0, icon: ArrowRight, title: `Geser Kanan (+${step}m)` },
+                              ] as const
+                            ).map(({ dx, dz, icon: DirIcon, title }, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => {
+                                  setInteractionMode('EDIT');
+                                  nudgeObjsByIds([o.id], dx, dz);
+                                }}
+                                className="p-1 rounded bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                                title={title}
+                              >
+                                <DirIcon className="w-3 h-3" />
+                              </button>
+                            ))}
+                          </div>
+                          <div className="inline-flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInteractionMode('EDIT');
+                                rotateObjsByIds([o.id], 90);
+                              }}
+                              className="p-1 rounded bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                              title="Putar 90°"
+                            >
+                              <RotateCw className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInteractionMode('EDIT');
+                                toggleLockObjsByIds([o.id]);
+                              }}
+                              className={`p-1 rounded border cursor-pointer ${
+                                o.lk
+                                  ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-300 border-amber-300 dark:border-amber-700'
+                                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                              }`}
+                              title={o.lk ? 'Buka Kunci' : 'Kunci Posisi'}
+                            >
+                              {o.lk ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInteractionMode('EDIT');
+                                duplicateObjsByIds([o.id]);
+                              }}
+                              className="p-1 rounded bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                              title="Duplikat Aset"
+                            >
+                              <Copy className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInteractionMode('EDIT');
+                                deleteObjsByIds([o.id]);
+                              }}
+                              className="p-1 rounded bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                              title="Hapus Aset"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })

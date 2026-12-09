@@ -2796,6 +2796,8 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
             floorLabels={activeBuilding.floorLabels}
             buildingName={activeBuilding.name}
             buildingPrefixes={activeBuildingPrefixes}
+            forceViewOnly={isPresentation}
+            defaultEditMode={isFullscreen && fullscreenMode === 'edit'}
           />
         </div>
       )}

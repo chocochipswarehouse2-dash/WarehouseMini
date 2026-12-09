@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.71.1",
-  "versionCode": 911,
+  "version": "v2.71.2",
+  "versionCode": 912,
   "buildDate": "9 Desember 2026",
-  "buildHash": "wms-261209-v911-0722",
-  "releaseTitle": "WMS v2.71.1 — Kloning Struktur & Tata Letak Antar Gedung (2D/3D)",
+  "buildHash": "wms-261209-v912-0812",
+  "releaseTitle": "WMS v2.71.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
   ],
@@ -27,6 +27,17 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.71.1",
+    "versionCode": 911,
+    "buildDate": "9 Desember 2026",
+    "buildHash": "wms-261209-v911-0722",
+    "releaseTitle": "WMS v2.71.1 — Kloning Struktur & Tata Letak Antar Gedung (2D/3D)",
+    "releaseNotes": [
+      "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.71.0",
     "versionCode": 910,
@@ -113,19 +124,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Menambahkan warna font berbeda untuk setiap ekspedisi (Instan, Same Day, JNE, SPX, J&T, SiCepat, AnterAja, dan ekspedisi lainnya)",
       "Menambahkan jeda 1 baris tipis pemisah antar No. Pesanan agar mudah dicek",
       "Memperbaiki margin halaman A4 (10mm 8mm) dan mengulang judul + header tabel otomatis di setiap halaman cetak"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.69.1",
-    "versionCode": 891,
-    "buildDate": "7 Desember 2026",
-    "buildHash": "wms-261207-v891-1826",
-    "releaseTitle": "WMS v2.69.1 — Perbaikan Stok Store Tidak Muncul di Lembar Ceklis A4 & Stale Delta Cache",
-    "releaseNotes": [
-      "Memperbaiki bug stok Store tidak muncul saat Cetak Lembar Ceklis A4 / SJ Picking / tabel ketika SKU belum di stockMap (fallback 0-egress ke Master Produk)",
-      "Memperbaiki prioritas baca dealpos_channels atas cache b yang stale dan melengkapi merge b & d di syncSmartLowEgressCache()",
-      "Menambahkan pembacaan flat dealpos_channels untuk Store non-prioritas sambil tetap memblokir Tag Price TP"
     ],
     "minSupportedVersion": "v2.0.0"
   }

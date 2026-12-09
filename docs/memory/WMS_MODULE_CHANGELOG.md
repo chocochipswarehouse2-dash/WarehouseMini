@@ -4,6 +4,18 @@
 
 ---
 
+## v2.71.2 — 9 Desember 2026
+**Modul**: Paritas Lengkap Denah 2D dengan Versi 3D (`Warehouse2DFloorplanEditor.tsx`, `Warehouse3DVisualTab.tsx`, `WMS_FEATURE_REGISTRY.md`)
+- **Katalog 22 Aset Lengkap Setara 3D (`Warehouse2DFloorplanEditor.tsx`)**:
+  - Memperluas palet Denah 2D dari 9 jenis menjadi seluruh **22 jenis aset 3D** dalam 3 kategori (**Rak & Penyimpanan**: `Rak Bertingkat`, `Rak Gantung`, `Koli Baju`, `Rak Sepatu`, `Rak Alat Jahit`, `Area / Zona`; **Office & Operasional**: `Meja QC`, `Peti / Packing`, `Meja`, `Kursi Kantor`, `Bangku`, `Laptop`, `Printer`, `Mesin Jahit`, `Mesin Obras`; **Struktur Gedung**: `Walkway`, `Dinding`, `Pintu`, `Jendela`, `Tangga`, `Ruangan`, `Kamar Mandi`) dengan dimensi dan properti bawaan 1:1 terhadap `3D`.
+  - Menambahkan rendering CAD 2D untuk `window`, `room`, `bath` serta area sentuh minimum (`0,55m`) untuk aset berukuran kecil (`laptop`, `printer`, `chair`), plus otomatis menyalakan `Furnitur: ON` saat menambahkan furnitur/office dan menampilkan nama gedung dinamis pada banner kanvas (`buildingName`).
+- **Perbaikan Drag, Pintasan Keyboard, Kontrol Lantai, & `Daftar & Massal` (`Warehouse2DFloorplanEditor.tsx`, `Warehouse3DVisualTab.tsx`)**:
+  - Memperbaiki *pointer capture* (`svgRef.current` + `onPointerCancel`) saat menyeret aset di kanvas, memberi notifikasi jelas jika aset sedang terkunci, menyalakan **`defaultEditMode`** otomatis di Denah 2D saat membuka **Fullscreen Edit** (serta mengunci `forceViewOnly` saat Presentasi), dan menambahkan pintasan keyboard (`Arrow` untuk geser, `R` putar 90°, `L` kunci/buka, `Delete`/`Backspace` hapus).
+  - Menambahkan panel **Ukuran & Lantai** (edit `L/W/H`, `Tambah Lantai`, `Hapus Lantai Terakhir`), **Kunci / Buka Lantai**, tombol **Geser Cepat** + dropdown **Pindah Lantai** di Inspector.
+  - Menghapus penyembunyian `door`/`wall`/`window`/`stairs`/`bath` di tab **Daftar & Massal**, menambahkan filter **Struktur & Office**, kontrol **+ Tambah Aset** langsung di atas daftar, dan tombol aksi cepat (**Geser `← ↑ ↓ →`**, **Putar 90°**, **Kunci/Buka**, **Duplikat**, **Hapus**) di setiap kartu daftar.
+
+---
+
 ## v2.71.1 — 9 Desember 2026
 **Modul**: Kloning Struktur & Tata Letak Antar Gedung (`Warehouse3DVisualTab.tsx`, `WMS_FEATURE_REGISTRY.md`)
 - **Fitur Kloning Gedung 1-Klik (`Warehouse3DVisualTab.tsx`)**:
