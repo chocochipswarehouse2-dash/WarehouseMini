@@ -19,16 +19,19 @@ import {
   Warehouse3DLayoutState,
 } from './Warehouse2DFloorplanEditor';
 import {
+  ANGLE_LABEL_MAP,
+  Capture3DShotRequest,
   composeHdExportSheet,
   copyDataUrlToClipboard,
   downloadAssetsAsPdf,
   downloadAssetsAsZip,
   downloadAssetsIndividually,
   downloadSinglePng,
-  ExportCameraPreset,
+  Export3DAngleKey,
   ExportImageLayoutMode,
   ExportResolutionKey,
   GeneratedFloorAsset,
+  getSlotPixelSizeForMode,
   RESOLUTION_MAP,
   sanitizeExportFileName,
   shareSingleImageNative,
@@ -45,16 +48,16 @@ export interface WarehouseExportHdModalProps {
   defaultShowTags: boolean;
   activeFloor: number | 'ALL';
   onCapture3DFloors: (req: {
-    floors: Array<number | 'ALL'>;
-    width: number;
-    height: number;
-    cameraPreset: ExportCameraPreset;
+    shots: Capture3DShotRequest[];
+    studioMode: boolean;
     includeHeatmap: boolean;
     showTags: boolean;
     onProgress?: (done: number, total: number) => void;
   }) => Promise<Record<string, string>>;
   onNotify?: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
 }
+
+const THREE_STUDIO_ANGLES: Export3DAngleKey[] = ['iso_front', 'iso_back', 'interior'];
 
 const LAYOUT_MODE_OPTIONS: ReadonlyArray<{
   id: ExportImageLayoutMode;
@@ -63,25 +66,30 @@ const LAYOUT_MODE_OPTIONS: ReadonlyArray<{
   badge?: string;
 }> = [
   {
-    id: 'COMBINED',
-    title: 'Kombinasi 2D + 3D',
-    desc: '1 gambar HD berisi Denah 2D & Visual 3D berdampingan',
+    id: 'BOARD_2D_3X3D',
+    title: 'Presentasi 2D + 3 Sudut 3D',
+    desc: 'Grid 2×2: Denah 2D + Isometrik Depan, Belakang & Perspektif Interior',
     badge: 'Rekomendasi Share',
   },
   {
-    id: 'SEPARATE',
-    title: 'Terpisah 2D & 3D',
-    desc: 'Hasilkan 2 file gambar terpisah per lantai (2D + 3D)',
+    id: 'GALLERY_3X3D',
+    title: 'Kolase 3 Sudut 3D Studio',
+    desc: '1 lembar HD memotret ruangan dari 3 sudut berbeda per lantai',
   },
   {
-    id: '3D_ONLY',
-    title: 'Visual 3D Saja',
-    desc: 'Render gambar 3D HD per lantai dari kamera gedung',
+    id: 'SEPARATE_2D_3X3D',
+    title: 'Terpisah: 1 Denah 2D + 3 Foto 3D',
+    desc: '4 file PNG HD penuh per lantai (nyaman untuk swipe di WhatsApp)',
+  },
+  {
+    id: 'COMBINED_2D_1X3D',
+    title: 'Kombinasi 2D + 1 Sudut 3D',
+    desc: '1 lembar HD berdampingan Denah 2D & 1 sudut kamera pilihan',
   },
   {
     id: '2D_ONLY',
     title: 'Denah 2D Saja',
-    desc: 'Render blueprint denah 2D HD lengkap dengan kode & kapasitas',
+    desc: 'Blueprint Denah 2D HD lengkap dengan kode rak & okupansi',
   },
 ];
 
@@ -93,17 +101,17 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
   layout,
   rackSlotsMap,
   defaultHeatmap,
-  defaultShowTags,
   activeFloor,
   onCapture3DFloors,
   onNotify,
 }) => {
   const floors = layout.floors || [];
-  const [layoutMode, setLayoutMode] = useState<ExportImageLayoutMode>('COMBINED');
+  const [layoutMode, setLayoutMode] = useState<ExportImageLayoutMode>('BOARD_2D_3X3D');
   const [resolution, setResolution] = useState<ExportResolutionKey>('QHD');
-  const [cameraPreset, setCameraPreset] = useState<ExportCameraPreset>('isometric');
+  const [singleAngle, setSingleAngle] = useState<Export3DAngleKey>('iso_front');
+  const [studioMode, setStudioMode] = useState<boolean>(true);
   const [includeHeatmap, setIncludeHeatmap] = useState<boolean>(defaultHeatmap);
-  const [includeTags, setIncludeTags] = useState<boolean>(defaultShowTags);
+  const [include3DTags, setInclude3DTags] = useState<boolean>(false);
   const [includeHeaderFooter, setIncludeHeaderFooter] = useState<boolean>(true);
   const [selectedFloorIdxs, setSelectedFloorIdxs] = useState<number[]>(() =>
     floors.map((_, idx) => idx)
@@ -122,11 +130,10 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
     []
   );
 
-  // Sync floor defaults each time modal opens
+  // Sync defaults when modal opens
   useEffect(() => {
     if (!isOpen) return;
     setIncludeHeatmap(defaultHeatmap);
-    setIncludeTags(defaultShowTags);
     setSelectedFloorIdxs((layout.floors || []).map((_, idx) => idx));
     setIncludeWholeBuilding3D(activeFloor === 'ALL');
     setGeneratedAssets([]);
@@ -136,9 +143,7 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
 
   if (!isOpen) return null;
 
-  const getFloorLabel = (idx: number) =>
-    floorLabels[idx] || `Lantai ${idx + 1}`;
-
+  const getFloorLabel = (idx: number) => floorLabels[idx] || `Lantai ${idx + 1}`;
   const needs3D = layoutMode !== '2D_ONLY';
   const sortedFloors = [...selectedFloorIdxs].sort((a, b) => a - b);
 
@@ -148,9 +153,7 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
     );
   };
 
-  const handleSelectAllFloors = () => {
-    setSelectedFloorIdxs(floors.map((_, idx) => idx));
-  };
+  const handleSelectAllFloors = () => setSelectedFloorIdxs(floors.map((_, idx) => idx));
 
   const handleSelectActiveFloor = () => {
     if (typeof activeFloor === 'number' && activeFloor >= 0 && activeFloor < floors.length) {
@@ -160,9 +163,9 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
     }
   };
 
+  const filesPerFloor = layoutMode === 'SEPARATE_2D_3X3D' ? 4 : 1;
   const expectedCount =
-    (layoutMode === 'SEPARATE' ? sortedFloors.length * 2 : sortedFloors.length) +
-    (needs3D && includeWholeBuilding3D ? 1 : 0);
+    sortedFloors.length * filesPerFloor + (needs3D && includeWholeBuilding3D ? 1 : 0);
 
   const handleGenerate = async () => {
     if (sortedFloors.length === 0 && !(needs3D && includeWholeBuilding3D)) {
@@ -177,22 +180,55 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
       const safeBuilding = sanitizeExportFileName(buildingName);
       const objs = layout.objs || [];
 
-      let captured3DMap: Record<string, string> = {};
+      let capturedShots: Record<string, string> = {};
       if (needs3D) {
-        const targets: Array<number | 'ALL'> = [...sortedFloors];
-        if (includeWholeBuilding3D) targets.push('ALL');
-        setProgressText(`Menyiapkan render 3D (${targets.length} sudut)...`);
-        captured3DMap = await onCapture3DFloors({
-          floors: targets,
-          width,
-          height,
-          cameraPreset,
-          includeHeatmap,
-          showTags: includeTags,
-          onProgress: (done, total) => {
-            setProgressText(`Merender gambar 3D HD (${done}/${total})...`);
-          },
-        });
+        const shots: Capture3DShotRequest[] = [];
+        for (const flIdx of sortedFloors) {
+          if (layoutMode === 'BOARD_2D_3X3D') {
+            const sz = getSlotPixelSizeForMode(resolution, 'QUAD_3D', includeHeaderFooter);
+            for (const ang of THREE_STUDIO_ANGLES) {
+              shots.push({ key: `${flIdx}:${ang}`, floor: flIdx, angle: ang, width: sz.width, height: sz.height });
+            }
+          } else if (layoutMode === 'GALLERY_3X3D') {
+            const heroSz = getSlotPixelSizeForMode(resolution, 'GALLERY_HERO', includeHeaderFooter);
+            const sideSz = getSlotPixelSizeForMode(resolution, 'GALLERY_SIDE', includeHeaderFooter);
+            shots.push({ key: `${flIdx}:iso_front`, floor: flIdx, angle: 'iso_front', width: heroSz.width, height: heroSz.height });
+            shots.push({ key: `${flIdx}:iso_back`, floor: flIdx, angle: 'iso_back', width: sideSz.width, height: sideSz.height });
+            shots.push({ key: `${flIdx}:interior`, floor: flIdx, angle: 'interior', width: sideSz.width, height: sideSz.height });
+          } else if (layoutMode === 'SEPARATE_2D_3X3D') {
+            const fullSz = getSlotPixelSizeForMode(resolution, 'FULL_3D', includeHeaderFooter);
+            for (const ang of THREE_STUDIO_ANGLES) {
+              shots.push({ key: `${flIdx}:${ang}`, floor: flIdx, angle: ang, width: fullSz.width, height: fullSz.height });
+            }
+          } else if (layoutMode === 'COMBINED_2D_1X3D') {
+            const halfSz = getSlotPixelSizeForMode(resolution, 'HALF_3D', includeHeaderFooter);
+            shots.push({ key: `${flIdx}:${singleAngle}`, floor: flIdx, angle: singleAngle, width: halfSz.width, height: halfSz.height });
+          }
+        }
+
+        if (includeWholeBuilding3D) {
+          const fullSz = getSlotPixelSizeForMode(resolution, 'FULL_3D', includeHeaderFooter);
+          shots.push({
+            key: 'ALL:iso_front',
+            floor: 'ALL',
+            angle: layoutMode === 'COMBINED_2D_1X3D' && singleAngle === 'top' ? 'top' : 'iso_front',
+            width: fullSz.width,
+            height: fullSz.height,
+          });
+        }
+
+        if (shots.length > 0) {
+          setProgressText(`Menyiapkan studio 3D (${shots.length} potret sudut)...`);
+          capturedShots = await onCapture3DFloors({
+            shots,
+            studioMode,
+            includeHeatmap,
+            showTags: include3DTags,
+            onProgress: (done, total) => {
+              setProgressText(`Memotret sudut ruang 3D (${done}/${total})...`);
+            },
+          });
+        }
       }
 
       const results: GeneratedFloorAsset[] = [];
@@ -202,13 +238,12 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
         const flLabel = getFloorLabel(flIdx);
         const flObjs = objs.filter((o) => o.floor === flIdx);
         const safeFl = sanitizeExportFileName(`lt${flIdx + 1}-${flLabel}`);
-        const img3D = captured3DMap[String(flIdx)];
 
         setProgressText(`Menyusun lembar HD ${flLabel} (${i + 1}/${sortedFloors.length})...`);
 
-        if (layoutMode === 'COMBINED') {
+        if (layoutMode === 'BOARD_2D_3X3D') {
           const dataUrl = await composeHdExportSheet({
-            kind: 'COMBINED',
+            kind: 'BOARD_2D_3X3D',
             resolution,
             buildingName,
             floorLabel: flLabel,
@@ -216,22 +251,57 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
             floorObjs: flObjs,
             rackSlotsMap,
             heatmapActive: includeHeatmap,
-            showLabels: includeTags,
-            image3DDataUrl: img3D,
+            showLabels2D: true,
+            shots3DByAngle: {
+              iso_front: capturedShots[`${flIdx}:iso_front`],
+              iso_back: capturedShots[`${flIdx}:iso_back`],
+              interior: capturedShots[`${flIdx}:interior`],
+            },
+            studioMode,
             includeHeaderFooter,
           });
           results.push({
-            id: `comb-${flIdx}`,
-            fileName: `${safeBuilding}-${safeFl}-2d-3d.png`,
-            title: `${flLabel} (2D + 3D)`,
+            id: `board-${flIdx}`,
+            fileName: `${safeBuilding}-${safeFl}-2d-3sudut3d.png`,
+            title: `${flLabel} (2D + 3 Sudut 3D)`,
             subtitle: `${flSpec ? `${flSpec.L}×${flSpec.W}m` : ''} · ${width}×${height}`,
             floorIdx: flIdx,
-            kind: 'COMBINED',
+            kind: 'BOARD_2D_3X3D',
             dataUrl,
             width,
             height,
           });
-        } else if (layoutMode === 'SEPARATE') {
+        } else if (layoutMode === 'GALLERY_3X3D') {
+          const dataUrl = await composeHdExportSheet({
+            kind: 'GALLERY_3X3D',
+            resolution,
+            buildingName,
+            floorLabel: flLabel,
+            floorSpec: flSpec,
+            floorObjs: flObjs,
+            rackSlotsMap,
+            heatmapActive: includeHeatmap,
+            showLabels2D: true,
+            shots3DByAngle: {
+              iso_front: capturedShots[`${flIdx}:iso_front`],
+              iso_back: capturedShots[`${flIdx}:iso_back`],
+              interior: capturedShots[`${flIdx}:interior`],
+            },
+            studioMode,
+            includeHeaderFooter,
+          });
+          results.push({
+            id: `gal-${flIdx}`,
+            fileName: `${safeBuilding}-${safeFl}-3sudut-3d.png`,
+            title: `${flLabel} — 3 Sudut 3D`,
+            subtitle: `${flSpec ? `${flSpec.L}×${flSpec.W}m` : ''} · ${width}×${height}`,
+            floorIdx: flIdx,
+            kind: 'GALLERY_3X3D',
+            dataUrl,
+            width,
+            height,
+          });
+        } else if (layoutMode === 'SEPARATE_2D_3X3D') {
           const url2D = await composeHdExportSheet({
             kind: '2D',
             resolution,
@@ -241,12 +311,13 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
             floorObjs: flObjs,
             rackSlotsMap,
             heatmapActive: includeHeatmap,
-            showLabels: includeTags,
+            showLabels2D: true,
+            studioMode,
             includeHeaderFooter,
           });
           results.push({
             id: `2d-${flIdx}`,
-            fileName: `${safeBuilding}-${safeFl}-denah-2d.png`,
+            fileName: `${safeBuilding}-${safeFl}-1-denah-2d.png`,
             title: `${flLabel} — Denah 2D`,
             subtitle: `${flSpec ? `${flSpec.L}×${flSpec.W}m` : ''} · ${width}×${height}`,
             floorIdx: flIdx,
@@ -256,8 +327,39 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
             height,
           });
 
-          const url3D = await composeHdExportSheet({
-            kind: '3D',
+          for (let aIdx = 0; aIdx < THREE_STUDIO_ANGLES.length; aIdx++) {
+            const ang = THREE_STUDIO_ANGLES[aIdx];
+            const angSlug = ang === 'iso_front' ? '2-3d-depan' : ang === 'iso_back' ? '3-3d-belakang' : '4-3d-interior';
+            const url3D = await composeHdExportSheet({
+              kind: '3D',
+              resolution,
+              buildingName,
+              floorLabel: flLabel,
+              floorSpec: flSpec,
+              floorObjs: flObjs,
+              rackSlotsMap,
+              heatmapActive: includeHeatmap,
+              showLabels2D: true,
+              image3DDataUrl: capturedShots[`${flIdx}:${ang}`],
+              custom3DBadgeTitle: `VISUAL 3D · ${ANGLE_LABEL_MAP[ang].toUpperCase()}`,
+              studioMode,
+              includeHeaderFooter,
+            });
+            results.push({
+              id: `3d-${flIdx}-${ang}`,
+              fileName: `${safeBuilding}-${safeFl}-${angSlug}.png`,
+              title: `${flLabel} — ${ANGLE_LABEL_MAP[ang]}`,
+              subtitle: `${flSpec ? `${flSpec.L}×${flSpec.W}m` : ''} · ${width}×${height}`,
+              floorIdx: flIdx,
+              kind: '3D',
+              dataUrl: url3D,
+              width,
+              height,
+            });
+          }
+        } else if (layoutMode === 'COMBINED_2D_1X3D') {
+          const dataUrl = await composeHdExportSheet({
+            kind: 'COMBINED',
             resolution,
             buildingName,
             floorLabel: flLabel,
@@ -265,43 +367,20 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
             floorObjs: flObjs,
             rackSlotsMap,
             heatmapActive: includeHeatmap,
-            showLabels: includeTags,
-            image3DDataUrl: img3D,
+            showLabels2D: true,
+            image3DDataUrl: capturedShots[`${flIdx}:${singleAngle}`],
+            custom3DBadgeTitle: `VISUAL 3D · ${ANGLE_LABEL_MAP[singleAngle].toUpperCase()}`,
+            studioMode,
             includeHeaderFooter,
           });
           results.push({
-            id: `3d-${flIdx}`,
-            fileName: `${safeBuilding}-${safeFl}-visual-3d.png`,
-            title: `${flLabel} — Visual 3D`,
+            id: `comb-${flIdx}`,
+            fileName: `${safeBuilding}-${safeFl}-2d-3d.png`,
+            title: `${flLabel} (2D + ${ANGLE_LABEL_MAP[singleAngle]})`,
             subtitle: `${flSpec ? `${flSpec.L}×${flSpec.W}m` : ''} · ${width}×${height}`,
             floorIdx: flIdx,
-            kind: '3D',
-            dataUrl: url3D,
-            width,
-            height,
-          });
-        } else if (layoutMode === '3D_ONLY') {
-          const url3D = await composeHdExportSheet({
-            kind: '3D',
-            resolution,
-            buildingName,
-            floorLabel: flLabel,
-            floorSpec: flSpec,
-            floorObjs: flObjs,
-            rackSlotsMap,
-            heatmapActive: includeHeatmap,
-            showLabels: includeTags,
-            image3DDataUrl: img3D,
-            includeHeaderFooter,
-          });
-          results.push({
-            id: `3d-${flIdx}`,
-            fileName: `${safeBuilding}-${safeFl}-visual-3d.png`,
-            title: `${flLabel} — Visual 3D`,
-            subtitle: `${flSpec ? `${flSpec.L}×${flSpec.W}m` : ''} · ${width}×${height}`,
-            floorIdx: flIdx,
-            kind: '3D',
-            dataUrl: url3D,
+            kind: 'COMBINED',
+            dataUrl,
             width,
             height,
           });
@@ -315,7 +394,8 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
             floorObjs: flObjs,
             rackSlotsMap,
             heatmapActive: includeHeatmap,
-            showLabels: includeTags,
+            showLabels2D: true,
+            studioMode,
             includeHeaderFooter,
           });
           results.push({
@@ -332,7 +412,7 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
         }
       }
 
-      if (needs3D && includeWholeBuilding3D && captured3DMap['ALL']) {
+      if (needs3D && includeWholeBuilding3D && capturedShots['ALL:iso_front']) {
         setProgressText('Menyusun Tampak Keseluruhan Gedung 3D...');
         const urlAll = await composeHdExportSheet({
           kind: '3D',
@@ -342,8 +422,10 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
           floorObjs: objs,
           rackSlotsMap,
           heatmapActive: includeHeatmap,
-          showLabels: includeTags,
-          image3DDataUrl: captured3DMap['ALL'],
+          showLabels2D: true,
+          image3DDataUrl: capturedShots['ALL:iso_front'],
+          custom3DBadgeTitle: 'VISUAL 3D · TAMPAK KESELURUHAN GEDUNG',
+          studioMode,
           includeHeaderFooter,
           isAllFloors: true,
           totalFloorsCount: floors.length,
@@ -363,7 +445,7 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
 
       setGeneratedAssets(results);
       setProgressText('');
-      onNotify?.(`${results.length} gambar HD berhasil dibuat dan siap diunduh / dibagikan.`, 'success');
+      onNotify?.(`${results.length} gambar HD studio berhasil dibuat dan siap dibagikan.`, 'success');
     } catch (err: any) {
       setProgressText('');
       onNotify?.(err?.message || 'Gagal merender gambar HD.', 'error');
@@ -438,10 +520,10 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-extrabold truncate">
-                Export Gambar HD per Lantai — {buildingName}
+                Export Studio HD per Lantai — {buildingName}
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                Render gambar Denah 2D &amp; Visual 3D resolusi tinggi (Full HD / 2K) untuk langsung dibagikan
+                Potret ruang 3D studio dari 3 sudut berbeda (Depan, Belakang, Interior) + Denah Blueprint 2D
               </p>
             </div>
           </div>
@@ -458,9 +540,8 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
-          {/* 1. Format & Floor Configuration */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Left: Layout Mode & Options */}
+            {/* Left: Layout Mode & Studio Options */}
             <div className="lg:col-span-7 space-y-4">
               <div>
                 <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
@@ -500,11 +581,11 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
                 </div>
               </div>
 
-              {/* Resolution & Camera Controls */}
+              {/* Studio Quality & Angle Options */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#0E1420] border border-slate-200 dark:border-slate-800">
                 <label className="space-y-1">
                   <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                    Resolusi Gambar
+                    Resolusi Output
                   </span>
                   <select
                     disabled={isGenerating}
@@ -517,22 +598,48 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
                   </select>
                 </label>
 
-                <label className="space-y-1">
-                  <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1">
-                    <Camera className="w-3 h-3 text-indigo-500" />
-                    <span>Sudut Kamera 3D</span>
-                  </span>
-                  <select
+                {layoutMode === 'COMBINED_2D_1X3D' ? (
+                  <label className="space-y-1">
+                    <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                      <Camera className="w-3 h-3 text-indigo-500" />
+                      <span>Sudut Kamera 3D</span>
+                    </span>
+                    <select
+                      disabled={isGenerating}
+                      value={singleAngle}
+                      onChange={(e) => setSingleAngle(e.target.value as Export3DAngleKey)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white cursor-pointer"
+                    >
+                      <option value="iso_front">{ANGLE_LABEL_MAP.iso_front}</option>
+                      <option value="iso_back">{ANGLE_LABEL_MAP.iso_back}</option>
+                      <option value="interior">{ANGLE_LABEL_MAP.interior}</option>
+                      <option value="top">{ANGLE_LABEL_MAP.top}</option>
+                      <option value="current">{ANGLE_LABEL_MAP.current}</option>
+                    </select>
+                  </label>
+                ) : needs3D ? (
+                  <div className="flex flex-col justify-center">
+                    <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                      <Camera className="w-3 h-3 text-indigo-500" />
+                      <span>3 Sudut Otomatis per Lantai</span>
+                    </span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Isometrik Depan + Belakang 180° + Interior Ruang
+                    </span>
+                  </div>
+                ) : (
+                  <div />
+                )}
+
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
                     disabled={isGenerating || !needs3D}
-                    value={cameraPreset}
-                    onChange={(e) => setCameraPreset(e.target.value as ExportCameraPreset)}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white cursor-pointer disabled:opacity-50"
-                  >
-                    <option value="isometric">Isometrik Otomatis (Rekomendasi)</option>
-                    <option value="closeup">Tampak Dekat</option>
-                    <option value="top">Tampak Atas 3D</option>
-                    <option value="current">Posisi Kamera Saat Ini</option>
-                  </select>
+                    checked={studioMode}
+                    onChange={(e) => setStudioMode(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>Gaya Studio Arsitektur Bersih</span>
                 </label>
 
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
@@ -549,12 +656,12 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
                   <input
                     type="checkbox"
-                    disabled={isGenerating}
-                    checked={includeTags}
-                    onChange={(e) => setIncludeTags(e.target.checked)}
+                    disabled={isGenerating || !needs3D}
+                    checked={include3DTags}
+                    onChange={(e) => setInclude3DTags(e.target.checked)}
                     className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                   />
-                  <span>Tampilkan Kode Rak &amp; Label</span>
+                  <span>Tag Melayang di 3D (2D selalu tampil)</span>
                 </label>
 
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
@@ -678,7 +785,7 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
             </div>
           </div>
 
-          {/* 2. Generated Preview & Share Results */}
+          {/* Generated Preview & Share Results */}
           {generatedAssets.length > 0 && (
             <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -691,7 +798,6 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
                   </p>
                 </div>
 
-                {/* Batch Action Bar */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   {generatedAssets.length === 1 ? (
                     <>
@@ -746,7 +852,6 @@ export const WarehouseExportHdModal: React.FC<WarehouseExportHdModalProps> = ({
                 </div>
               </div>
 
-              {/* Thumbnail Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {generatedAssets.map((asset) => (
                   <div

@@ -4,6 +4,16 @@
 
 ---
 
+## v2.72.1 — 9 Desember 2026
+**Modul**: Upgrade Render Studio Multi-Sudut & Auto-Framing Export Gambar HD (`Warehouse3DVisualTab.tsx`, `warehouseExportRenderer.ts`, `WarehouseExportHdModal.tsx`, `WMS_FEATURE_REGISTRY.md`)
+- **Potret 3 Sudut Ruangan 3D per Lantai & Auto-Framing Ketat (`Warehouse3DVisualTab.tsx`, `warehouseExportRenderer.ts`)**:
+  - Memperbaiki framing kamera export dengan kalkulasi proyeksi *bounding-box* (`fitBoxCam` pada FOV telefoto arsitektural `32°` dengan margin `90%`) serta merender tiap slot pada rasio aspek persis kontainernya (`getSlotPixelSizeForMode` + `drawCoverImage`) sehingga hasil 3D tampil dekat, tajam, dan mengisi bingkai tanpa bar hitam.
+  - Menambahkan potret otomatis **3 sudut ruang berbeda per lantai**: **Sudut 1 (Isometrik Depan-Kanan)**, **Sudut 2 (Isometrik Belakang-Kiri 180°)**, dan **Sudut 3 (Perspektif Interior di Dalam Ruangan)** pada format **Presentasi 2D + 3 Sudut 3D (Grid 2×2)**, **Kolase 3 Sudut 3D Studio**, maupun **Terpisah 4 File per Lantai**.
+- **Mode Studio Arsitektur Bersih Anti-Screenshot (`Warehouse3DVisualTab.tsx`, `WarehouseExportHdModal.tsx`)**:
+  - Menambahkan toggle **Gaya Studio Arsitektur Bersih** (aktif default) saat export: mengganti backdrop ke studio netral `#f4f6fa`, menyembunyikan grid lantai editor (`GridHelper`), dataran rumput luas (`gnd`), serta titik kunci oranye; mengisolasi lantai aktif secara bersih dengan plinth & dinding cutaway matte plaster (atau ruangan tertutup + plafon + cahaya interior di Sudut 3); mengetatkan area bayangan `sun.shadow.camera`; serta memisahkan opsi **Tag Melayang di 3D** (nonaktif default agar render 3D bersih seperti foto katalog, sementara Denah 2D selalu menampilkan kode rak lengkap).
+
+---
+
 ## v2.72.0 — 9 Desember 2026
 **Modul**: Export Gambar HD Denah 2D & Visual 3D per Lantai untuk Share (`WarehouseExportHdModal.tsx`, `warehouseExportRenderer.ts`, `Warehouse3DVisualTab.tsx`, `WMS_FEATURE_REGISTRY.md`)
 - **Bridge Render 3D HD per Lantai (`Warehouse3DVisualTab.tsx`)**:

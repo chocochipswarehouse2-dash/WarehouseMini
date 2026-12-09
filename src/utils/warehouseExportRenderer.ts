@@ -5,9 +5,31 @@ import {
   WarehouseObjItem,
 } from '../components/inventory/Warehouse2DFloorplanEditor';
 
-export type ExportImageLayoutMode = 'COMBINED' | 'SEPARATE' | '3D_ONLY' | '2D_ONLY';
+export type Export3DAngleKey = 'iso_front' | 'iso_back' | 'interior' | 'top' | 'current';
+export type ExportImageLayoutMode =
+  | 'BOARD_2D_3X3D'
+  | 'GALLERY_3X3D'
+  | 'SEPARATE_2D_3X3D'
+  | 'COMBINED_2D_1X3D'
+  | '2D_ONLY';
 export type ExportResolutionKey = 'FHD' | 'QHD';
-export type ExportCameraPreset = 'isometric' | 'closeup' | 'top' | 'current';
+export type ExportCameraPreset = Export3DAngleKey;
+
+export interface Capture3DShotRequest {
+  key: string;
+  floor: number | 'ALL';
+  angle: Export3DAngleKey;
+  width: number;
+  height: number;
+}
+
+export const ANGLE_LABEL_MAP: Record<Export3DAngleKey, string> = {
+  iso_front: 'Sudut 1 · Isometrik Depan',
+  iso_back: 'Sudut 2 · Isometrik Belakang',
+  interior: 'Sudut 3 · Perspektif Interior',
+  top: 'Tampak Atas 3D',
+  current: 'Kamera Saat Ini',
+};
 
 export interface GeneratedFloorAsset {
   id: string;
@@ -15,7 +37,7 @@ export interface GeneratedFloorAsset {
   title: string;
   subtitle: string;
   floorIdx: number | 'ALL';
-  kind: 'COMBINED' | '2D' | '3D';
+  kind: 'BOARD_2D_3X3D' | 'GALLERY_3X3D' | 'COMBINED' | '2D' | '3D';
   dataUrl: string;
   width: number;
   height: number;
@@ -644,7 +666,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
-function drawContainedImage(
+function drawCoverImage(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
   rect: { x: number; y: number; width: number; height: number }
@@ -654,7 +676,7 @@ function drawContainedImage(
   const boxRatio = rect.width / rect.height;
   let drawW = rect.width;
   let drawH = rect.height;
-  if (imgRatio > boxRatio) {
+  if (imgRatio < boxRatio) {
     drawH = drawW / imgRatio;
   } else {
     drawW = drawH * imgRatio;
@@ -664,8 +686,48 @@ function drawContainedImage(
   ctx.drawImage(img, dx, dy, drawW, drawH);
 }
 
+export function getSlotPixelSizeForMode(
+  resolution: ExportResolutionKey,
+  slot: 'FULL_3D' | 'HALF_3D' | 'QUAD_3D' | 'GALLERY_HERO' | 'GALLERY_SIDE',
+  includeHeaderFooter = true
+): { width: number; height: number } {
+  const { width, height } = RESOLUTION_MAP[resolution];
+  const s = width / 1920;
+  const pad = Math.round(32 * s);
+  const headerH = includeHeaderFooter ? Math.round(108 * s) : 0;
+  const footerH = includeHeaderFooter ? Math.round(64 * s) : 0;
+  const gap = Math.round(24 * s);
+  const stageW = width - pad * 2;
+  const stageH = height - pad * 2 - (headerH > 0 ? headerH + gap : 0) - (footerH > 0 ? footerH + gap : 0);
+
+  let rawW = stageW - Math.round(24 * s);
+  let rawH = stageH - Math.round(52 * s);
+  if (slot === 'HALF_3D') {
+    rawW = Math.round(stageW * 0.53 - gap / 2) - Math.round(24 * s);
+  } else if (slot === 'QUAD_3D') {
+    const innerGap = Math.round(18 * s);
+    rawW = Math.round((stageW - innerGap) / 2) - Math.round(20 * s);
+    rawH = Math.round((stageH - innerGap) / 2) - Math.round(48 * s);
+  } else if (slot === 'GALLERY_HERO') {
+    const innerGap = Math.round(18 * s);
+    rawW = Math.round(stageW * 0.58 - innerGap / 2) - Math.round(24 * s);
+  } else if (slot === 'GALLERY_SIDE') {
+    const innerGap = Math.round(18 * s);
+    rawW = Math.round(stageW * 0.42 - innerGap / 2) - Math.round(20 * s);
+    rawH = Math.round((stageH - innerGap) / 2) - Math.round(48 * s);
+  }
+
+  // Ensure crisp resolution (min 1280px wide for small quadrants while keeping exact slot ratio)
+  const minTargetW = resolution === 'QHD' ? 1600 : 1280;
+  const boost = rawW < minTargetW ? minTargetW / rawW : 1;
+  return {
+    width: Math.max(640, Math.round((rawW * boost) / 2) * 2),
+    height: Math.max(360, Math.round((rawH * boost) / 2) * 2),
+  };
+}
+
 export interface ComposeHdExportOptions {
-  kind: 'COMBINED' | '2D' | '3D';
+  kind: 'BOARD_2D_3X3D' | 'GALLERY_3X3D' | 'COMBINED' | '2D' | '3D';
   resolution: ExportResolutionKey;
   buildingName: string;
   floorLabel: string;
@@ -673,15 +735,18 @@ export interface ComposeHdExportOptions {
   floorObjs: WarehouseObjItem[];
   rackSlotsMap: Record<string, RackSlotSummary>;
   heatmapActive: boolean;
-  showLabels: boolean;
+  showLabels2D: boolean;
   image3DDataUrl?: string;
+  shots3DByAngle?: Partial<Record<Export3DAngleKey, string>>;
+  custom3DBadgeTitle?: string;
+  studioMode?: boolean;
   includeHeaderFooter: boolean;
   isAllFloors?: boolean;
   totalFloorsCount?: number;
 }
 
 /**
- * Generates a crisp 1920x1080 (Full HD) or 2560x1440 (2K QHD) presentation PNG for sharing.
+ * Generates a crisp 1920x1080 (Full HD) or 2560x1440 (2K QHD) architectural sheet for sharing.
  */
 export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promise<string> {
   const { width, height } = RESOLUTION_MAP[opts.resolution];
@@ -694,8 +759,10 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
     throw new Error('Browser tidak mendukung pembuatan kanvas gambar.');
   }
 
-  // Background surface
-  ctx.fillStyle = '#f1f5f9';
+  const isStudio = opts.studioMode !== false;
+
+  // Clean architectural studio backdrop
+  ctx.fillStyle = '#eef2f6';
   ctx.fillRect(0, 0, width, height);
 
   const pad = Math.round(32 * s);
@@ -722,14 +789,12 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
   const occPct = totalMaxCap > 0 ? Math.round((totalCurQty / totalMaxCap) * 100) : 0;
 
   if (opts.includeHeaderFooter) {
-    // Top Header Bar
     ctx.fillStyle = '#ffffff';
     fillRoundRect(ctx, pad, pad, width - pad * 2, headerH, 18 * s);
     ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = Math.max(1.5, 1.5 * s);
     strokeRoundRect(ctx, pad, pad, width - pad * 2, headerH, 18 * s);
 
-    // Accent strip
     ctx.fillStyle = '#4f46e5';
     fillRoundRect(ctx, pad + 18 * s, pad + 20 * s, 8 * s, headerH - 40 * s, 4 * s);
 
@@ -751,17 +816,20 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
         ).toFixed(0)} m²)`
       : opts.floorLabel;
     const modeTitle =
-      opts.kind === 'COMBINED'
+      opts.kind === 'BOARD_2D_3X3D'
+        ? 'Presentasi Denah 2D + 3 Sudut 3D'
+        : opts.kind === 'GALLERY_3X3D'
+        ? 'Kolase 3 Sudut Visual 3D'
+        : opts.kind === 'COMBINED'
         ? 'Denah 2D + Visual 3D'
         : opts.kind === '2D'
         ? 'Denah Blueprint 2D'
-        : 'Visualisasi 3D';
+        : opts.custom3DBadgeTitle || 'Visualisasi 3D Studio';
 
     ctx.fillStyle = '#475569';
     ctx.font = `600 ${Math.round(16 * s)}px system-ui, -apple-system, sans-serif`;
-    ctx.fillText(`${specText}   ·   Format: ${modeTitle}`, pad + 42 * s, pad + headerH * 0.7);
+    ctx.fillText(`${specText}   ·   ${modeTitle}`, pad + 42 * s, pad + headerH * 0.7);
 
-    // Right Occupancy Pill + Timestamp
     const nowStr = new Date().toLocaleString('id-ID', {
       day: '2-digit',
       month: 'short',
@@ -794,42 +862,120 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
     w: number,
     h: number,
     badgeTitle: string,
-    darkBg = false
+    is3DPanel = false,
+    compact = false
   ) => {
-    ctx.fillStyle = darkBg ? '#0f172a' : '#ffffff';
-    fillRoundRect(ctx, x, y, w, h, 20 * s);
-    ctx.strokeStyle = darkBg ? '#334155' : '#cbd5e1';
+    const bgHex = is3DPanel ? (isStudio ? '#f4f6fa' : '#0f172a') : '#ffffff';
+    ctx.fillStyle = bgHex;
+    fillRoundRect(ctx, x, y, w, h, (compact ? 16 : 20) * s);
+    ctx.strokeStyle = is3DPanel && !isStudio ? '#334155' : '#cbd5e1';
     ctx.lineWidth = Math.max(1.5, 1.5 * s);
-    strokeRoundRect(ctx, x, y, w, h, 20 * s);
+    strokeRoundRect(ctx, x, y, w, h, (compact ? 16 : 20) * s);
 
-    // Subtle card caption pill
-    const badgeH = Math.round(34 * s);
-    ctx.fillStyle = darkBg ? 'rgba(15, 23, 42, 0.85)' : 'rgba(241, 245, 249, 0.95)';
-    const badgeW = Math.round((badgeTitle.length * 9.5 + 34) * s);
-    fillRoundRect(ctx, x + 18 * s, y + 16 * s, badgeW, badgeH, 10 * s);
-    ctx.strokeStyle = darkBg ? '#475569' : '#cbd5e1';
+    const padX = Math.round((compact ? 10 : 14) * s);
+    const padTop = Math.round((compact ? 10 : 12) * s);
+    const badgeH = Math.round((compact ? 28 : 32) * s);
+    const inner = {
+      x: x + padX,
+      y: y + padTop + badgeH + Math.round(8 * s),
+      width: w - padX * 2,
+      height: h - padTop - badgeH - Math.round((compact ? 18 : 22) * s),
+    };
+
+    ctx.fillStyle = is3DPanel && !isStudio ? 'rgba(15, 23, 42, 0.88)' : 'rgba(241, 245, 249, 0.96)';
+    ctx.font = `800 ${Math.round((compact ? 12 : 13) * s)}px system-ui, -apple-system, sans-serif`;
+    const badgeW = Math.min(w - padX * 2, Math.round(ctx.measureText(badgeTitle).width + 26 * s));
+    fillRoundRect(ctx, x + padX, y + padTop, badgeW, badgeH, 9 * s);
+    ctx.strokeStyle = is3DPanel && !isStudio ? '#475569' : '#cbd5e1';
     ctx.lineWidth = Math.max(1, s);
-    strokeRoundRect(ctx, x + 18 * s, y + 16 * s, badgeW, badgeH, 10 * s);
-    ctx.fillStyle = darkBg ? '#e2e8f0' : '#334155';
-    ctx.font = `800 ${Math.round(13 * s)}px system-ui, -apple-system, sans-serif`;
+    strokeRoundRect(ctx, x + padX, y + padTop, badgeW, badgeH, 9 * s);
+    ctx.fillStyle = is3DPanel && !isStudio ? '#e2e8f0' : '#1e293b';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(badgeTitle, x + 32 * s, y + 16 * s + badgeH / 2);
+    ctx.fillText(badgeTitle, x + padX + 13 * s, y + padTop + badgeH / 2);
 
-    return {
-      x: x + Math.round(18 * s),
-      y: y + badgeH + Math.round(28 * s),
-      width: w - Math.round(36 * s),
-      height: h - badgeH - Math.round(46 * s),
-    };
+    return inner;
   };
 
-  if (opts.kind === 'COMBINED' && opts.floorSpec && opts.image3DDataUrl) {
+  const render3DSlot = async (
+    rect: { x: number; y: number; width: number; height: number },
+    dataUrl: string,
+    compact = false
+  ) => {
+    const img = await loadImage(dataUrl);
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(rect.x, rect.y, rect.width, rect.height, (compact ? 10 : 12) * s);
+    ctx.clip();
+    drawCoverImage(ctx, img, rect);
+    ctx.restore();
+  };
+
+  if (opts.kind === 'BOARD_2D_3X3D' && opts.floorSpec) {
+    const innerGap = Math.round(18 * s);
+    const cellW = Math.round((stageW - innerGap) / 2);
+    const cellH = Math.round((stageH - innerGap) / 2);
+    const x2 = pad + cellW + innerGap;
+    const y2 = stageTop + cellH + innerGap;
+
+    const r2D = drawPanelFrame(pad, stageTop, cellW, cellH, 'DENAH 2D · TAMPAK ATAS', false, true);
+    renderFloor2DToCanvas(
+      ctx,
+      r2D,
+      opts.floorSpec,
+      opts.floorObjs,
+      opts.rackSlotsMap,
+      opts.heatmapActive,
+      opts.showLabels2D
+    );
+
+    const shots = opts.shots3DByAngle || {};
+    if (shots.iso_front) {
+      const r1 = drawPanelFrame(x2, stageTop, cellW, cellH, '3D · SUDUT 1 (ISOMETRIK DEPAN)', true, true);
+      await render3DSlot(r1, shots.iso_front, true);
+    }
+    if (shots.iso_back) {
+      const r2 = drawPanelFrame(pad, y2, cellW, cellH, '3D · SUDUT 2 (ISOMETRIK BELAKANG)', true, true);
+      await render3DSlot(r2, shots.iso_back, true);
+    }
+    if (shots.interior) {
+      const r3 = drawPanelFrame(x2, y2, cellW, cellH, '3D · SUDUT 3 (PERSPEKTIF INTERIOR)', true, true);
+      await render3DSlot(r3, shots.interior, true);
+    }
+  } else if (opts.kind === 'GALLERY_3X3D') {
+    const innerGap = Math.round(18 * s);
+    const heroW = Math.round(stageW * 0.58 - innerGap / 2);
+    const sideX = pad + heroW + innerGap;
+    const sideW = stageW - heroW - innerGap;
+    const sideH = Math.round((stageH - innerGap) / 2);
+    const shots = opts.shots3DByAngle || {};
+
+    if (shots.iso_front) {
+      const rHero = drawPanelFrame(pad, stageTop, heroW, stageH, 'SUDUT 1 · ISOMETRIK DEPAN', true, false);
+      await render3DSlot(rHero, shots.iso_front, false);
+    }
+    if (shots.iso_back) {
+      const rTop = drawPanelFrame(sideX, stageTop, sideW, sideH, 'SUDUT 2 · ISOMETRIK BELAKANG', true, true);
+      await render3DSlot(rTop, shots.iso_back, true);
+    }
+    if (shots.interior) {
+      const rBot = drawPanelFrame(
+        sideX,
+        stageTop + sideH + innerGap,
+        sideW,
+        sideH,
+        'SUDUT 3 · PERSPEKTIF INTERIOR',
+        true,
+        true
+      );
+      await render3DSlot(rBot, shots.interior, true);
+    }
+  } else if (opts.kind === 'COMBINED' && opts.floorSpec && opts.image3DDataUrl) {
     const leftW = Math.round(stageW * 0.47 - gap / 2);
     const rightX = pad + leftW + gap;
     const rightW = stageW - leftW - gap;
 
-    const inner2D = drawPanelFrame(pad, stageTop, leftW, stageH, 'DENAH 2D · TAMPAK ATAS');
+    const inner2D = drawPanelFrame(pad, stageTop, leftW, stageH, 'DENAH 2D · TAMPAK ATAS', false);
     renderFloor2DToCanvas(
       ctx,
       inner2D,
@@ -837,19 +983,20 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
       opts.floorObjs,
       opts.rackSlotsMap,
       opts.heatmapActive,
-      opts.showLabels
+      opts.showLabels2D
     );
 
-    const inner3D = drawPanelFrame(rightX, stageTop, rightW, stageH, 'VISUAL 3D · PERSPEKTIF', true);
-    const img3D = await loadImage(opts.image3DDataUrl);
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(inner3D.x, inner3D.y, inner3D.width, inner3D.height, 12 * s);
-    ctx.clip();
-    drawContainedImage(ctx, img3D, inner3D);
-    ctx.restore();
+    const inner3D = drawPanelFrame(
+      rightX,
+      stageTop,
+      rightW,
+      stageH,
+      opts.custom3DBadgeTitle || 'VISUAL 3D · PERSPEKTIF',
+      true
+    );
+    await render3DSlot(inner3D, opts.image3DDataUrl);
   } else if (opts.kind === '2D' && opts.floorSpec) {
-    const inner2D = drawPanelFrame(pad, stageTop, stageW, stageH, 'DENAH 2D · TAMPAK ATAS');
+    const inner2D = drawPanelFrame(pad, stageTop, stageW, stageH, 'DENAH 2D · TAMPAK ATAS', false);
     renderFloor2DToCanvas(
       ctx,
       inner2D,
@@ -857,18 +1004,14 @@ export async function composeHdExportSheet(opts: ComposeHdExportOptions): Promis
       opts.floorObjs,
       opts.rackSlotsMap,
       opts.heatmapActive,
-      opts.showLabels
+      opts.showLabels2D
     );
   } else if (opts.kind === '3D' && opts.image3DDataUrl) {
-    const badge = opts.isAllFloors ? 'VISUAL 3D · TAMPAK KESELURUHAN GEDUNG' : 'VISUAL 3D · PERSPEKTIF';
+    const badge =
+      opts.custom3DBadgeTitle ||
+      (opts.isAllFloors ? 'VISUAL 3D · TAMPAK KESELURUHAN GEDUNG' : 'VISUAL 3D · PERSPEKTIF');
     const inner3D = drawPanelFrame(pad, stageTop, stageW, stageH, badge, true);
-    const img3D = await loadImage(opts.image3DDataUrl);
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(inner3D.x, inner3D.y, inner3D.width, inner3D.height, 12 * s);
-    ctx.clip();
-    drawContainedImage(ctx, img3D, inner3D);
-    ctx.restore();
+    await render3DSlot(inner3D, opts.image3DDataUrl);
   }
 
   if (opts.includeHeaderFooter) {

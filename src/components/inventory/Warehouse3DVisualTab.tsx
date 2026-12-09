@@ -50,7 +50,7 @@ import {
   type Warehouse3DLayoutState,
 } from './Warehouse2DFloorplanEditor';
 import { WarehouseExportHdModal } from './WarehouseExportHdModal';
-import type { ExportCameraPreset } from '../../utils/warehouseExportRenderer';
+import type { Capture3DShotRequest } from '../../utils/warehouseExportRenderer';
 
 const WAREHOUSE_3D_DOC_KEY = 'warehouse_3d_layout_v1';
 const LOCAL_STORAGE_3D_KEY = 'wms3d';
@@ -560,7 +560,10 @@ const cv=$('cv'),R=new T.WebGLRenderer({canvas:cv,antialias:true,preserveDrawing
 const sc=new T.Scene();sc.background=new T.Color(0xdde5ea);sc.fog=new T.Fog(0xdde5ea,90,220);
 const cam=new T.PerspectiveCamera(50,1,.1,500),oc=new T.OrbitControls(cam,cv);oc.maxPolarAngle=Math.PI*.495;oc.enableDamping=true;let dirty=1;const inv=()=>{dirty=1;R.shadowMap.needsUpdate=true};oc.addEventListener('change',()=>{dirty=1});
 const hemi=new T.HemisphereLight(0xffffff,0x998f80,.85);sc.add(hemi);
-const sun=new T.DirectionalLight(0xfff2de,1.1);sun.position.set(25,45,20);sun.castShadow=true;const msz=matchMedia('(pointer:coarse)').matches?1024:2048;sun.shadow.mapSize.set(msz,msz);const shc=sun.shadow.camera;shc.left=shc.bottom=-40;shc.right=shc.top=40;shc.far=150;sun.shadow.bias=-.0005;sc.add(sun);
+const sun=new T.DirectionalLight(0xfff2de,1.1);sun.position.set(25,45,20);sun.castShadow=true;const msz=matchMedia('(pointer:coarse)').matches?1024:2048;sun.shadow.mapSize.set(msz,msz);const shc=sun.shadow.camera;shc.left=shc.bottom=-40;shc.right=shc.top=40;shc.far=150;sun.shadow.bias=-.0005;sc.add(sun);sc.add(sun.target);
+const studioFill=new T.DirectionalLight(0xdbeafe,.55);studioFill.position.set(-22,26,-18);studioFill.visible=false;sc.add(studioFill);
+const interiorGlow=new T.PointLight(0xfffbeb,0,48);sc.add(interiorGlow);
+let WMS_EXPORT_STUDIO=false,WMS_EXPORT_ISOLATE_FLOOR=false,WMS_EXPORT_WALL_MODE='default';
 const gnd=new T.Mesh(new T.PlaneGeometry(600,600),new T.MeshStandardMaterial({color:0xb9c2a8,roughness:1}));gnd.rotation.x=-Math.PI/2;gnd.position.y=-.25;gnd.receiveShadow=true;sc.add(gnd);
 let BG=new T.Group(),OG=new T.Group(),BH=null,BHs=[],TG=new T.Group(),HG=new T.Group(),FH=new T.Group();sc.add(TG,HG,FH);sc.add(BG,OG);
 const disp=g=>g.traverse(o=>{o.geometry&&o.geometry.dispose();if(o.material){const m=o.material;if(m.map)m.map.dispose();m.dispose&&m.dispose()}});
@@ -582,11 +585,51 @@ function slabGeo(f,i){const sh=new T.Shape();sh.moveTo(-f.L/2,-f.W/2);sh.lineTo(
  const g=new T.ExtrudeGeometry(sh,{depth:.2,bevelEnabled:false});g.rotateX(Math.PI/2);return g}
 function buildB(){if(fz)dirty=1;else inv();SSig=ssig();
  sc.remove(BG);disp(BG);BG=new T.Group();sc.add(BG);
- S.floors.forEach((f,i)=>{if(!S.all&&i>S.cur)return;const e=elev(i),t=floorTex(f);
+ S.floors.forEach((f,i)=>{
+  if(WMS_EXPORT_STUDIO&&WMS_EXPORT_ISOLATE_FLOOR&&!S.all){if(i!==S.cur)return;}
+  else if(!S.all&&i>S.cur)return;
+  const e=elev(i),t=floorTex(f);
   const sl=new T.Mesh(slabGeo(f,i),new T.MeshStandardMaterial({map:t,roughness:FR[f.ft||'keramik']}));t.repeat.set(1/Math.max(.1,f.fs||.6),1/Math.max(.1,f.fs||.6));sl.position.set(fo(i).x,e,fo(i).z);sl.receiveShadow=sl.castShadow=true;BG.add(sl);
-  if(S.walls){const wm=new T.MeshStandardMaterial({color:0xf2efe9,transparent:true,opacity:i===S.cur?.16:.32,roughness:.9,depthWrite:false,side:T.DoubleSide});
+  if(WMS_EXPORT_STUDIO){
+   const plinth=new T.Mesh(new T.BoxGeometry(f.L+.24,.18,f.W+.24),new T.MeshStandardMaterial({color:0xdbe2ea,roughness:.85}));
+   plinth.position.set(fo(i).x,e-.19,fo(i).z);plinth.receiveShadow=true;BG.add(plinth);
+   if(S.walls){
+    const fx0=fo(i).x,fz0=fo(i).z;
+    if(WMS_EXPORT_WALL_MODE==='whole_building'){
+     const wm=new T.MeshStandardMaterial({color:0xf1f5f9,transparent:true,opacity:.24,roughness:.9,depthWrite:false,side:T.DoubleSide});
+     [[f.L,.16,0,-f.W/2],[f.L,.16,0,f.W/2],[.16,f.W,-f.L/2,0],[.16,f.W,f.L/2,0]].forEach(a=>{const gm=new T.BoxGeometry(a[0],f.H,a[1]),m=new T.Mesh(gm,wm);m.position.set(a[2]+fx0,e+f.H/2,a[3]+fz0);BG.add(m);const l=new T.LineSegments(new T.EdgesGeometry(gm),new T.LineBasicMaterial({color:0x94a3b8}));l.position.copy(m.position);BG.add(l)});
+    } else {
+     const wallMat=new T.MeshStandardMaterial({color:0xf3f1ec,roughness:.92});
+     const curbMat=new T.MeshStandardMaterial({color:0xcbd5e1,roughness:.75});
+     const isCutFR=WMS_EXPORT_WALL_MODE==='cutaway_front_right';
+     const isCutBL=WMS_EXPORT_WALL_MODE==='cutaway_back_left';
+     const isInt=WMS_EXPORT_WALL_MODE==='interior';
+     const sides=[
+      {w:f.L+.2,d:.14,x:0,z:-f.W/2,full:isInt||isCutFR||(!isCutBL)},
+      {w:f.L+.2,d:.14,x:0,z:f.W/2,full:isInt||isCutBL},
+      {w:.14,d:f.W+.2,x:-f.L/2,z:0,full:isInt||isCutFR||(!isCutBL)},
+      {w:.14,d:f.W+.2,x:f.L/2,z:0,full:isInt||isCutBL}
+     ];
+     sides.forEach(sd=>{
+      const wh=sd.full?f.H:.22;
+      const m=new T.Mesh(new T.BoxGeometry(sd.w,wh,sd.d),sd.full?wallMat:curbMat);
+      m.position.set(sd.x+fx0,e+wh/2,sd.z+fz0);
+      if(sd.full&&!isInt)m.castShadow=true;
+      m.receiveShadow=true;
+      BG.add(m);
+     });
+     if(isInt){
+      const ceil=new T.Mesh(new T.BoxGeometry(f.L+.24,.12,f.W+.24),new T.MeshStandardMaterial({color:0xf8fafc,roughness:.95}));
+      ceil.position.set(fx0,e+f.H+.06,fz0);
+      BG.add(ceil);
+     }
+    }
+   }
+  } else if(S.walls){const wm=new T.MeshStandardMaterial({color:0xf2efe9,transparent:true,opacity:i===S.cur?.16:.32,roughness:.9,depthWrite:false,side:T.DoubleSide});
    [[f.L,.2,0,-f.W/2],[f.L,.2,0,f.W/2],[.2,f.W,-f.L/2,0],[.2,f.W,f.L/2,0]].forEach(a=>{const gm=new T.BoxGeometry(a[0],f.H,a[1]),m=new T.Mesh(gm,wm);m.position.set(a[2]+fo(i).x,e+f.H/2,a[3]+fo(i).z);BG.add(m);const l=new T.LineSegments(new T.EdgesGeometry(gm),new T.LineBasicMaterial({color:0x6b6358}));l.position.copy(m.position);BG.add(l)})}});
- const f=S.floors[S.cur],gr=new T.GridHelper(Math.max(f.L,f.W),Math.max(f.L,f.W),0x555555,0x999999);gr.material.transparent=true;gr.material.opacity=.25;gr.position.set(fo(S.cur).x,elev(S.cur)+.01,fo(S.cur).z);BG.add(gr);
+ if(!WMS_EXPORT_STUDIO){
+  const f=S.floors[S.cur],gr=new T.GridHelper(Math.max(f.L,f.W),Math.max(f.L,f.W),0x555555,0x999999);gr.material.transparent=true;gr.material.opacity=.25;gr.position.set(fo(S.cur).x,elev(S.cur)+.01,fo(S.cur).z);BG.add(gr);
+ }
 }
 // aset
 const PAL=['#e8b4b8','#f4e4d4','#9fb8d6','#c8d5b9','#f2d16b','#d9a5c7','#4a4a4a','#fafafa','#c2574f','#7ba7a5'];
@@ -703,13 +746,15 @@ function mk(o){
   bx(g,.42,.38,.36,'#c8a46a',w*.25,0,-d*.15,{roughness:.85});bx(g,.38,.34,.34,'#c19c60',w*.25,.38,-d*.15,{roughness:.85});bx(g,.4,.36,.36,'#cfae74',w*.22,0,d*.22,{roughness:.85})}
  else if(t==='zone'){const cw=512,chh=Math.max(128,Math.min(1024,Math.round(512*d/w))),cn=document.createElement('canvas');cn.width=cw;cn.height=chh;const x=cn.getContext('2d');x.globalAlpha=.5;x.fillStyle=c;x.fillRect(0,0,cw,chh);x.globalAlpha=1;x.strokeStyle=c;x.lineWidth=8;x.strokeRect(4,4,cw-8,chh-8);x.fillStyle='#111';x.font='bold 44px system-ui';x.textAlign='center';x.textBaseline='middle';x.fillText(o.n,cw/2,chh/2,cw-30);
   const p=new T.Mesh(new T.PlaneGeometry(w,d),new T.MeshBasicMaterial({map:new T.CanvasTexture(cn),transparent:true,side:T.DoubleSide}));p.rotation.x=-Math.PI/2;p.position.y=.015;g.add(p)}
- if(o.kl&&t!=='shelf'&&KS.includes(t))koliFill(g,o,0,0);flush(g);if(o.lk){const k=new T.Mesh(new T.SphereGeometry(.07,10,8),new T.MeshBasicMaterial({color:0xf5a623}));k.position.set(0,(o.type==='zone'||o.type==='walkway'?.2:+o.h)+.15,0);g.add(k)}
+ if(o.kl&&t!=='shelf'&&KS.includes(t))koliFill(g,o,0,0);flush(g);if(o.lk&&!WMS_EXPORT_STUDIO){const k=new T.Mesh(new T.SphereGeometry(.07,10,8),new T.MeshBasicMaterial({color:0xf5a623}));k.position.set(0,(o.type==='zone'||o.type==='walkway'?.2:+o.h)+.15,0);g.add(k)}
  g.position.set(o.x+fo(o.floor).x,elev(o.floor)+(+o.y||0),o.z+fo(o.floor).z);g.rotation.y=o.rot*Math.PI/180;if(o.mir)g.scale.x=-1;g.userData.id=o.id;return g}
 function tagSprite(txt,col){const cn=document.createElement('canvas'),x=cn.getContext('2d'),F0='bold 42px system-ui,sans-serif';x.font=F0;const W=Math.ceil(Math.min(920,x.measureText(txt).width)+56),H=94;cn.width=W;cn.height=H;x.font=F0;x.fillStyle='rgba(15,23,42,.92)';x.strokeStyle=col;x.lineWidth=6;const r=22;x.beginPath();x.moveTo(r+3,3);x.arcTo(W-3,3,W-3,H-3,r);x.arcTo(W-3,H-3,3,H-3,r);x.arcTo(3,H-3,3,3,r);x.arcTo(3,3,W-3,3,r);x.closePath();x.fill();x.stroke();x.fillStyle='#f8fafc';x.textAlign='center';x.textBaseline='middle';x.fillText(txt,W/2,H/2+2,W-40);const sp=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(cn),depthTest:false,transparent:true}));sp.scale.set(.34*W/H,.34,1);sp.renderOrder=8;return sp}
 function renderObjs(){inv();if(ssig()!==SSig)buildB();
  sc.remove(OG);disp(OG);BHs.forEach(b=>{sc.remove(b);b.geometry.dispose();b.material.dispose()});BHs=[];OG=new T.Group();sc.add(OG);sc.remove(TG);disp(TG);TG=new T.Group();sc.add(TG);
  S.objs.forEach(o=>{
-  if(!S.all&&o.floor>S.cur||o.floor>=S.floors.length)return;
+  if(o.floor>=S.floors.length)return;
+  if(WMS_EXPORT_STUDIO&&WMS_EXPORT_ISOLATE_FLOOR&&!S.all){if(o.floor!==S.cur)return;}
+  else if(!S.all&&o.floor>S.cur)return;
   const g=mk(o);OG.add(g);
   const ws = getObjWmsStats(o);
   const labelTxt = o.tg ? o.tg : (WMS_SHOW_RACK_TAGS && ws && (o.floor===S.cur || S.all) ? \`\${ws.code} (\${ws.pct}%)\` : '');
@@ -1062,24 +1107,82 @@ window.addEventListener('message',e=>{
   } else if(d.type==='WMS_CAPTURE_3D_FLOORS'){
     (async () => {
       const requestId = d.requestId;
-      const targets = Array.isArray(d.floors) ? d.floors : [S.cur];
-      const w = Math.max(640, Math.min(3840, Number(d.width) || 1920));
-      const h = Math.max(360, Math.min(2160, Number(d.height) || 1080));
-      const preset = d.cameraPreset || 'isometric';
+      const studioMode = d.studioMode !== false;
+      const shotList = Array.isArray(d.shots) && d.shots.length > 0
+        ? d.shots
+        : (Array.isArray(d.floors) ? d.floors : [S.cur]).map(fl => ({
+            key: String(fl),
+            floor: fl,
+            angle: d.cameraPreset === 'closeup' ? 'iso_front' : (d.cameraPreset || 'iso_front'),
+            width: Number(d.width) || 1920,
+            height: Number(d.height) || 1080
+          }));
+
       const prevCur = S.cur;
       const prevAll = Boolean(S.all);
       const prevSel = S.sel;
       const prevMs = Array.isArray(S.ms) ? S.ms.slice() : [];
       const prevCamPos = cam.position.clone();
       const prevTarget = oc.target.clone();
+      const prevFov = cam.fov;
+      const prevMaxPolar = oc.maxPolarAngle;
       const prevAutoRot = oc.autoRotate;
       const prevHeatmap = WMS_HEATMAP;
       const prevShowTags = WMS_SHOW_RACK_TAGS;
       const prevSTags = S.tags;
       const prevPixelRatio = R.getPixelRatio();
+      const prevSunPos = sun.position.clone();
+      const prevSunTarget = sun.target.position.clone();
+      const prevSunShadow = { left: sun.shadow.camera.left, right: sun.shadow.camera.right, top: sun.shadow.camera.top, bottom: sun.shadow.camera.bottom };
+      const prevFogNear = sc.fog ? sc.fog.near : 90;
+      const prevFogFar = sc.fog ? sc.fog.far : 220;
+
+      const fitBoxCam = (bxMin, bxMax, dirVec, fovDeg, margin) => {
+        const C = new T.Vector3(
+          (bxMin.x + bxMax.x) / 2,
+          (bxMin.y + bxMax.y) / 2,
+          (bxMin.z + bxMax.z) / 2
+        );
+        const dir = dirVec.clone().normalize();
+        const upWorld = Math.abs(dir.y) > 0.96 ? new T.Vector3(0, 0, -1) : new T.Vector3(0, 1, 0);
+        const right = new T.Vector3().crossVectors(upWorld, dir).normalize();
+        const camUp = new T.Vector3().crossVectors(dir, right).normalize();
+        const fovRad = (fovDeg * Math.PI) / 180;
+        const tanV = Math.tan(fovRad / 2);
+        const tanH = tanV * Math.max(0.4, cam.aspect || 1.77);
+        let reqDist = 2;
+        const xs = [bxMin.x, bxMax.x], ys = [bxMin.y, bxMax.y], zs = [bxMin.z, bxMax.z];
+        for (let ix = 0; ix < 2; ix++) {
+          for (let iy = 0; iy < 2; iy++) {
+            for (let iz = 0; iz < 2; iz++) {
+              const v = new T.Vector3(xs[ix] - C.x, ys[iy] - C.y, zs[iz] - C.z);
+              const rx = Math.abs(v.dot(right));
+              const ry = Math.abs(v.dot(camUp));
+              const rz = v.dot(dir);
+              const dH = rx / (tanH * margin) + rz;
+              const dV = ry / (tanV * margin) + rz;
+              if (dH > reqDist) reqDist = dH;
+              if (dV > reqDist) reqDist = dV;
+            }
+          }
+        }
+        cam.fov = fovDeg;
+        cam.updateProjectionMatrix();
+        oc.target.copy(C);
+        cam.position.copy(C).addScaledVector(dir, reqDist);
+        const span = Math.max(bxMax.x - bxMin.x, bxMax.z - bxMin.z, bxMax.y - bxMin.y, 6) * 0.95;
+        sun.shadow.camera.left = -span;
+        sun.shadow.camera.right = span;
+        sun.shadow.camera.top = span;
+        sun.shadow.camera.bottom = -span;
+        sun.shadow.camera.updateProjectionMatrix();
+        sun.target.position.copy(C);
+        sun.position.set(C.x + dir.x * span * 1.4 + 6, C.y + span * 1.9, C.z + dir.z * span * 1.4 + 4);
+      };
 
       try {
         oc.autoRotate = false;
+        oc.maxPolarAngle = Math.PI * 0.72;
         S.sel = null;
         S.ms = [];
         BHs.forEach(b => { b.visible = false; });
@@ -1091,71 +1194,156 @@ window.addEventListener('message',e=>{
         WMS_SHOW_RACK_TAGS = Boolean(d.showTags);
         S.tags = Boolean(d.showTags);
 
-        R.setPixelRatio(1);
-        R.setSize(w, h, false);
-        cam.aspect = w / h;
-        cam.updateProjectionMatrix();
+        if (studioMode) {
+          WMS_EXPORT_STUDIO = true;
+          gnd.visible = false;
+          studioFill.visible = true;
+          sc.background.set(0xf4f6fa);
+          if (sc.fog) {
+            sc.fog.color.set(0xf4f6fa);
+            sc.fog.near = 65;
+            sc.fog.far = 210;
+          }
+          hemi.intensity = 0.96;
+          sun.intensity = 1.18;
+          sun.color.set(0xfff8ee);
+          R.toneMappingExposure = 1.06;
+        }
 
         const images = {};
-        for(let i = 0; i < targets.length; i++){
-          const flTarget = targets[i];
+        for(let i = 0; i < shotList.length; i++){
+          const shot = shotList[i];
+          const sw = Math.max(480, Math.min(3840, Number(shot.width) || 1920));
+          const sh = Math.max(320, Math.min(2160, Number(shot.height) || 1080));
+          R.setPixelRatio(1);
+          R.setSize(sw, sh, false);
+          cam.aspect = sw / sh;
           await new Promise(r => setTimeout(r, 20));
-          if(flTarget === 'ALL'){
+
+          const angle = shot.angle || 'iso_front';
+          if(shot.floor === 'ALL'){
             S.all = true;
             S.cur = Math.max(0, S.floors.length - 1);
+            WMS_EXPORT_ISOLATE_FLOOR = false;
+            WMS_EXPORT_WALL_MODE = studioMode ? 'whole_building' : 'default';
+            interiorGlow.intensity = 0;
             buildB();
             renderObjs();
             const totalH = elev(S.floors.length);
             const maxL = Math.max(...S.floors.map(fl => +fl.L || 15));
             const maxW = Math.max(...S.floors.map(fl => +fl.W || 4));
-            const maxDim = Math.max(maxL, maxW * 1.15, totalH * 1.1);
-            if(preset === 'current'){
+            if(angle === 'current'){
+              cam.fov = prevFov;
+              cam.updateProjectionMatrix();
               cam.position.copy(prevCamPos);
               oc.target.copy(prevTarget);
-            } else if(preset === 'top'){
-              oc.target.set(0, totalH * 0.45, 0);
-              cam.position.set(0, totalH + maxDim * 1.25, 0.01);
+            } else if(angle === 'top'){
+              fitBoxCam(
+                { x: -maxL / 2 - 0.3, y: 0, z: -maxW / 2 - 0.3 },
+                { x: maxL / 2 + 0.3, y: totalH, z: maxW / 2 + 0.3 },
+                new T.Vector3(0, 0.998, 0.06),
+                34,
+                0.90
+              );
             } else {
-              oc.target.set(0, totalH * 0.45, 0);
-              const mul = preset === 'closeup' ? 0.65 : 0.92;
-              cam.position.set(maxDim * mul, totalH * 0.52 + maxDim * 0.62, maxDim * 1.02);
+              fitBoxCam(
+                { x: -maxL / 2 - 0.4, y: -0.2, z: -maxW / 2 - 0.4 },
+                { x: maxL / 2 + 0.4, y: totalH + 0.3, z: maxW / 2 + 0.4 },
+                new T.Vector3(0.68, 0.46, 0.80),
+                34,
+                0.89
+              );
             }
           } else {
-            const flIdx = Math.max(0, Math.min(S.floors.length - 1, Number(flTarget) || 0));
-            S.all = false;
-            S.cur = flIdx;
-            buildB();
-            renderObjs();
+            const flIdx = Math.max(0, Math.min(S.floors.length - 1, Number(shot.floor) || 0));
             const f = S.floors[flIdx];
             const fx = fo(flIdx);
             const y = elev(flIdx);
-            const fitDim = Math.max(f.L * 0.88, f.W * 1.25);
-            if(preset === 'current'){
+            S.all = false;
+            S.cur = flIdx;
+            WMS_EXPORT_ISOLATE_FLOOR = studioMode;
+            if (!studioMode) {
+              WMS_EXPORT_WALL_MODE = 'default';
+              interiorGlow.intensity = 0;
+            } else if (angle === 'iso_back') {
+              WMS_EXPORT_WALL_MODE = 'cutaway_back_left';
+              interiorGlow.intensity = 0;
+            } else if (angle === 'interior') {
+              WMS_EXPORT_WALL_MODE = 'interior';
+              interiorGlow.intensity = 0.65;
+              interiorGlow.position.set(fx.x, y + Math.max(2.2, f.H * 0.72), fx.z);
+            } else {
+              WMS_EXPORT_WALL_MODE = 'cutaway_front_right';
+              interiorGlow.intensity = 0;
+            }
+            buildB();
+            renderObjs();
+
+            const bxMin = { x: fx.x - f.L / 2 - 0.2, y: y - 0.15, z: fx.z - f.W / 2 - 0.2 };
+            const bxMax = { x: fx.x + f.L / 2 + 0.2, y: y + Math.min(f.H, 3.2), z: fx.z + f.W / 2 + 0.2 };
+
+            if(angle === 'current'){
               const dy = y - elev(prevCur);
+              cam.fov = prevFov;
+              cam.updateProjectionMatrix();
               oc.target.set(prevTarget.x, prevTarget.y + dy, prevTarget.z);
               cam.position.set(prevCamPos.x, prevCamPos.y + dy, prevCamPos.z);
-            } else if(preset === 'top'){
-              oc.target.set(fx.x, y + 0.5, fx.z);
-              const topDist = Math.max(f.L / (cam.aspect * 1.02), f.W * 1.25, 8);
-              cam.position.set(fx.x, y + topDist * 1.05, fx.z + 0.01);
-            } else if(preset === 'closeup'){
-              oc.target.set(fx.x, y + 1.5, fx.z);
-              cam.position.set(fx.x + fitDim * 0.52, y + fitDim * 0.44, fx.z + fitDim * 0.58);
+            } else if(angle === 'top'){
+              fitBoxCam(bxMin, bxMax, new T.Vector3(0, 0.998, 0.06), 34, 0.90);
+            } else if(angle === 'iso_back'){
+              fitBoxCam(bxMin, bxMax, new T.Vector3(-0.62, 0.56, -0.78), 32, 0.90);
+            } else if(angle === 'interior'){
+              cam.fov = 52;
+              cam.updateProjectionMatrix();
+              if (f.L >= f.W) {
+                cam.position.set(fx.x - f.L * 0.44, y + Math.min(2.25, f.H * 0.62), fx.z + f.W * 0.16);
+                oc.target.set(fx.x + f.L * 0.25, y + Math.min(1.1, f.H * 0.34), fx.z - f.W * 0.05);
+              } else {
+                cam.position.set(fx.x + f.L * 0.16, y + Math.min(2.25, f.H * 0.62), fx.z - f.W * 0.44);
+                oc.target.set(fx.x - f.L * 0.05, y + Math.min(1.1, f.H * 0.34), fx.z + f.W * 0.25);
+              }
+              const spanI = Math.max(f.L, f.W, 6) * 0.9;
+              sun.shadow.camera.left = -spanI; sun.shadow.camera.right = spanI;
+              sun.shadow.camera.top = spanI; sun.shadow.camera.bottom = -spanI;
+              sun.shadow.camera.updateProjectionMatrix();
+              sun.target.position.set(fx.x, y, fx.z);
+              sun.position.set(fx.x + 6, y + f.H + 14, fx.z + 6);
             } else {
-              oc.target.set(fx.x, y + 1.4, fx.z);
-              cam.position.set(fx.x + fitDim * 0.82, y + fitDim * 0.68, fx.z + fitDim * 0.96);
+              fitBoxCam(bxMin, bxMax, new T.Vector3(0.62, 0.56, 0.78), 32, 0.90);
             }
           }
           oc.update();
           R.shadowMap.needsUpdate = true;
           R.render(sc, cam);
-          images[String(flTarget)] = cv.toDataURL('image/png');
-          window.parent.postMessage({ type: 'WMS_3D_CAPTURE_PROGRESS', requestId, done: i + 1, total: targets.length }, '*');
+          images[String(shot.key)] = cv.toDataURL('image/png');
+          window.parent.postMessage({ type: 'WMS_3D_CAPTURE_PROGRESS', requestId, done: i + 1, total: shotList.length }, '*');
         }
         window.parent.postMessage({ type: 'WMS_3D_CAPTURE_RESULT', requestId, images }, '*');
       } catch (err) {
         window.parent.postMessage({ type: 'WMS_3D_CAPTURE_ERROR', requestId, message: err && err.message ? err.message : 'Gagal render WebGL 3D.' }, '*');
       } finally {
+        WMS_EXPORT_STUDIO = false;
+        WMS_EXPORT_ISOLATE_FLOOR = false;
+        WMS_EXPORT_WALL_MODE = 'default';
+        interiorGlow.intensity = 0;
+        gnd.visible = true;
+        studioFill.visible = false;
+        if (sc.fog) {
+          sc.fog.near = prevFogNear;
+          sc.fog.far = prevFogFar;
+        }
+        cam.fov = prevFov;
+        cam.updateProjectionMatrix();
+        oc.maxPolarAngle = prevMaxPolar;
+        sun.position.copy(prevSunPos);
+        sun.target.position.copy(prevSunTarget);
+        sun.shadow.camera.left = prevSunShadow.left;
+        sun.shadow.camera.right = prevSunShadow.right;
+        sun.shadow.camera.top = prevSunShadow.top;
+        sun.shadow.camera.bottom = prevSunShadow.bottom;
+        sun.shadow.camera.updateProjectionMatrix();
+        applyTheme();
+
         S.cur = prevCur;
         S.all = prevAll;
         S.sel = prevSel;
@@ -1843,10 +2031,8 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
 
   const handleCapture3DFloors = useCallback(
     (req: {
-      floors: Array<number | 'ALL'>;
-      width: number;
-      height: number;
-      cameraPreset: ExportCameraPreset;
+      shots: Capture3DShotRequest[];
+      studioMode: boolean;
       includeHeatmap: boolean;
       showTags: boolean;
       onProgress?: (done: number, total: number) => void;
@@ -1863,7 +2049,7 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
             pending3DCaptureRef.current.delete(requestId);
             reject(new Error('Waktu render gambar 3D HD habis (timeout).'));
           }
-        }, 45000);
+        }, 60000);
 
         pending3DCaptureRef.current.set(requestId, {
           resolve: (imgs) => {
@@ -1881,10 +2067,8 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
           {
             type: 'WMS_CAPTURE_3D_FLOORS',
             requestId,
-            floors: req.floors,
-            width: req.width,
-            height: req.height,
-            cameraPreset: req.cameraPreset,
+            shots: req.shots,
+            studioMode: req.studioMode,
             includeHeatmap: req.includeHeatmap,
             showTags: req.showTags,
           },
