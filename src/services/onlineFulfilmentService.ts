@@ -6251,31 +6251,28 @@ export async function fetchPickingRowsForOnlineBatches(batchIds: string[]): Prom
  * (menangkap Kurang/Short Pick, Lebih/Over Pick, Salah Ambil/Wrong SKU, & Menunggu Blok F),
  * sekaligus catch-up rekonsiliasi scan WA jika ada invoice aktif yang sudah discan `#OUT`.
  */
+export function isOnlineOrderFulfilledForPicking(status?: OnlineWmsStatus | string | null): boolean {
+  return status === 'packed' || status === 'ready_pickup' || status === 'handed_over';
+}
+
 export async function fetchOnlinePickingProgressWithAudit(
   processingOrders: OnlineOrder[]
 ): Promise<OnlinePickingProgressResult> {
-  const batchIds = processingOrders.map((o) => o.batch_id).filter(Boolean);
+  // Hanya batch yang masih memiliki minimal 1 pesanan aktif belum packing/kirim yang perlu ditarik ke Supabase (0-egress utk batch yg sudah beres semua)
+  const unfulfilledOrders = processingOrders.filter(
+    (o) =>
+      !isOnlineOrderFulfilledForPicking(o.wms_status) &&
+      o.wms_status !== 'cancelled' &&
+      o.wms_status !== 'returned'
+  );
+  const batchIds = Array.from(new Set(unfulfilledOrders.map((o) => o.batch_id).filter(Boolean)));
   if (batchIds.length === 0) {
-    return {
-      itemStatusMap: new Map(),
-      batchMetaMap: new Map(),
-      blokFBatchMetaMap: new Map(),
-      shortPickAlerts: [],
-      overPickAlerts: [],
-      wrongSkuAlerts: [],
-    };
+    return computeOrderPickingProgress(processingOrders, [], undefined);
   }
 
   let pickingRows = await fetchPickingRowsForOnlineBatches(batchIds);
   if (pickingRows.length === 0) {
-    return {
-      itemStatusMap: new Map(),
-      batchMetaMap: new Map(),
-      blokFBatchMetaMap: new Map(),
-      shortPickAlerts: [],
-      overPickAlerts: [],
-      wrongSkuAlerts: [],
-    };
+    return computeOrderPickingProgress(processingOrders, [], undefined);
   }
 
   let audit = await fetchPickingLogAuditForPickingRows(pickingRows);
@@ -6315,12 +6312,27 @@ export function computeOrderPickingProgress(
     { blokFSj: string; invoicePicking: string; isCompleted: boolean; totalReq: number; totalPicked: number }
   >();
   const shortPickAlerts: ShortPickAlertEntry[] = [];
-  const overPickAlerts: OverPickAlertEntry[] = logAudit?.overPickAlerts || [];
-  const wrongSkuAlerts: WrongSkuAlertEntry[] = logAudit?.wrongSkuAlerts || [];
 
-  if (!pickingRows.length) {
-    return { itemStatusMap, batchMetaMap, blokFBatchMetaMap, shortPickAlerts, overPickAlerts, wrongSkuAlerts };
+  // Batch yang masih memiliki minimal 1 pesanan belum packing/terkirim/selesai
+  const activeUnfulfilledBatchIds = new Set<string>();
+  for (const o of processingOrders) {
+    if (
+      !isOnlineOrderFulfilledForPicking(o.wms_status) &&
+      o.wms_status !== 'cancelled' &&
+      o.wms_status !== 'returned' &&
+      o.batch_id
+    ) {
+      activeUnfulfilledBatchIds.add(getParentBatchSjCode(o.batch_id));
+    }
   }
+
+  // Auto-resolve hambatan Over-Pick & Wrong-SKU bila seluruh pesanan di batch tersebut sudah Packing / Menunggu Pickup / Terkirim / Selesai
+  const overPickAlerts: OverPickAlertEntry[] = (logAudit?.overPickAlerts || []).filter((al) =>
+    activeUnfulfilledBatchIds.has(getParentBatchSjCode(al.parentBatchId || al.batchNoSj))
+  );
+  const wrongSkuAlerts: WrongSkuAlertEntry[] = (logAudit?.wrongSkuAlerts || []).filter((al) =>
+    activeUnfulfilledBatchIds.has(getParentBatchSjCode(al.parentBatchId || al.batchNoSj))
+  );
 
   // Kelompokkan picking_list per batch induk (menggabungkan `<batch_id>` Warehouse + `<batch_id>-BF` Blok F)
   const whRowsByParent = new Map<string, PickingListItem[]>();
@@ -6434,8 +6446,13 @@ export function computeOrderPickingProgress(
     }
   }
 
-  // Alokasi FIFO adil mengikuti nomor urut harian
+  // Alokasi FIFO adil: pesanan yang SUDAH Packing / Menunggu Pickup / Terkirim / Selesai
+  // mengonsumsi pool qty terpicking lebih dulu agar pesanan belum packing tidak false-green,
+  // sekaligus otomatis ditandai Picked Lengkap & bebas hambatan Short Pick.
   const sortedOrders = [...processingOrders].sort((a, b) => {
+    const fa = isOnlineOrderFulfilledForPicking(a.wms_status) ? 0 : 1;
+    const fb = isOnlineOrderFulfilledForPicking(b.wms_status) ? 0 : 1;
+    if (fa !== fb) return fa - fb;
     const sa = a.daily_seq_no ?? Number.MAX_SAFE_INTEGER;
     const sb = b.daily_seq_no ?? Number.MAX_SAFE_INTEGER;
     if (sa !== sb) return sa - sb;
@@ -6443,6 +6460,8 @@ export function computeOrderPickingProgress(
   });
 
   for (const order of sortedOrders) {
+    const isOrderFulfilled = isOnlineOrderFulfilledForPicking(order.wms_status);
+    const isOrderCanceledOrReturned = order.wms_status === 'cancelled' || order.wms_status === 'returned';
     const batchKey = getParentBatchSjCode(order.batch_id);
     const hasTrackedBatch = Boolean(batchKey && allRowsByParent.has(batchKey));
 
@@ -6458,19 +6477,29 @@ export function computeOrderPickingProgress(
         return;
       }
 
-      if (!hasTrackedBatch) {
+      const sku = String(item.sku || '').trim().toUpperCase();
+      const pool = hasTrackedBatch ? remainingByBatchSku.get(`${batchKey}::${sku}`) : undefined;
+
+      // Auto-Picked & Auto-Resolve hambatan untuk pesanan yang sudah Packing / Menunggu Pickup / Terkirim / Selesai
+      if (isOrderFulfilled) {
+        if (pool && pool.remainingPicked > 0) {
+          const consumed = Math.min(item.qty, pool.remainingPicked);
+          pool.remainingPicked = Math.max(0, pool.remainingPicked - consumed);
+        }
         itemStatusMap.set(itemMapKey, {
-          status: 'untracked',
-          pickedQty: 0,
+          status: 'picked',
+          pickedQty: item.qty,
           requiredQty: item.qty,
           shortQty: 0,
+          invoicePicking: pool?.invoicePicking || pool?.blokFInvoicePicking,
+          blokFInvoicePicking: pool?.blokFInvoicePicking || undefined,
+          pickerName: pool?.pickerName,
+          lokasiPicked: pool?.lokasiPicked,
         });
         return;
       }
 
-      const sku = String(item.sku || '').trim().toUpperCase();
-      const pool = remainingByBatchSku.get(`${batchKey}::${sku}`);
-      if (!pool) {
+      if (isOrderCanceledOrReturned || !hasTrackedBatch || !pool) {
         itemStatusMap.set(itemMapKey, {
           status: 'untracked',
           pickedQty: 0,

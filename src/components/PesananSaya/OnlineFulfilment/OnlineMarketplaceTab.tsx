@@ -314,6 +314,12 @@ function getOrderPickingBadge(
   ) {
     return null;
   }
+  if (order.wms_status === 'packed' || order.wms_status === 'ready_pickup') {
+    return {
+      label: '✓ Picked Lengkap',
+      cls: 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700',
+    };
+  }
   let tracked = 0;
   let picked = 0;
   let waiting = 0;

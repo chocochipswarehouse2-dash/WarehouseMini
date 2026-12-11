@@ -4300,7 +4300,22 @@ export async function fetchManualPickingProgress(
     }
   }
 
+  const isManualOrderFulfilled = (ord: ManualShipmentOrder): boolean =>
+    ord.status === 'dikirim' ||
+    ord.status === 'selesai' ||
+    String(ord.notes_paket || '').includes('[SERAH_KURIR:');
+
+  const activeUnfulfilledSjSet = new Set<string>();
+  for (const ord of orders) {
+    if (isManualOrderFulfilled(ord) || ord.status === 'batal') continue;
+    if (ord.batch_id) activeUnfulfilledSjSet.add(getParentBatchSjCode(ord.batch_id));
+    if (ord.no_pesanan) activeUnfulfilledSjSet.add(getParentBatchSjCode(ord.no_pesanan));
+  }
+
   const sortedOrders = [...orders].sort((a, b) => {
+    const fa = isManualOrderFulfilled(a) ? 0 : 1;
+    const fb = isManualOrderFulfilled(b) ? 0 : 1;
+    if (fa !== fb) return fa - fb;
     const sa = a.daily_seq_no ?? Number.MAX_SAFE_INTEGER;
     const sb = b.daily_seq_no ?? Number.MAX_SAFE_INTEGER;
     if (sa !== sb) return sa - sb;
@@ -4308,6 +4323,8 @@ export async function fetchManualPickingProgress(
   });
 
   for (const order of sortedOrders) {
+    const isOrderFulfilled = isManualOrderFulfilled(order);
+    const isOrderCancelled = order.status === 'batal';
     const orderKey = String(order.no_pesanan || order.id || '').trim();
     const batchSj = getParentBatchSjCode(String(order.batch_id || '').trim().toUpperCase());
     const singleSj = getParentBatchSjCode(String(order.no_pesanan || '').trim().toUpperCase());
@@ -4343,19 +4360,34 @@ export async function fetchManualPickingProgress(
       hasWarehouseItem = true;
       orderReqTotal += qty;
 
-      if (!activeSj) {
+      const sku = String(item.sku || '').trim().toUpperCase();
+      const pool = activeSj ? remainingBySjSku.get(`${activeSj}::${sku}`) : undefined;
+
+      // Auto-Picked & Auto-Resolve hambatan bila pesanan Manual Shipment sudah Dikirim / Selesai / Serah Kurir
+      if (isOrderFulfilled) {
+        hasTrackedWarehouseItem = true;
+        if (pool) {
+          if (pool.invoicePicking) orderInvoicePicking = pool.invoicePicking;
+          if (pool.remainingPicked > 0) {
+            const consumed = Math.min(qty, pool.remainingPicked);
+            pool.remainingPicked = Math.max(0, pool.remainingPicked - consumed);
+          }
+        }
+        orderPickedTotal += qty;
         itemStatusMap.set(itemMapKey, {
-          status: 'untracked',
-          pickedQty: 0,
+          status: 'picked',
+          pickedQty: qty,
           requiredQty: qty,
           shortQty: 0,
+          invoicePicking: pool?.invoicePicking,
+          blokFInvoicePicking: pool?.blokFInvoicePicking || undefined,
+          pickerName: pool?.pickerName,
+          lokasiPicked: pool?.lokasiPicked,
         });
         return;
       }
 
-      const sku = String(item.sku || '').trim().toUpperCase();
-      const pool = remainingBySjSku.get(`${activeSj}::${sku}`);
-      if (!pool) {
+      if (isOrderCancelled || !activeSj || !pool) {
         itemStatusMap.set(itemMapKey, {
           status: 'untracked',
           pickedQty: 0,
@@ -4491,10 +4523,17 @@ export async function fetchManualPickingProgress(
     }
   }
 
+  const activeOverPickAlerts = audit.overPickAlerts.filter((al) =>
+    activeUnfulfilledSjSet.has(getParentBatchSjCode(al.parentBatchId || al.batchNoSj))
+  );
+  const activeWrongSkuAlerts = audit.wrongSkuAlerts.filter((al) =>
+    activeUnfulfilledSjSet.has(getParentBatchSjCode(al.parentBatchId || al.batchNoSj))
+  );
+
   const hasAnyAlert =
     shortPickAlerts.length > 0 ||
-    audit.overPickAlerts.length > 0 ||
-    audit.wrongSkuAlerts.length > 0;
+    activeOverPickAlerts.length > 0 ||
+    activeWrongSkuAlerts.length > 0;
   const obstacleResolutions = hasAnyAlert
     ? await fetchPickingObstacleResolutionsMap(false).catch(() => ({}))
     : {};
@@ -4505,8 +4544,8 @@ export async function fetchManualPickingProgress(
     batchMetaMap,
     blokFBatchMetaMap,
     shortPickAlerts,
-    overPickAlerts: audit.overPickAlerts,
-    wrongSkuAlerts: audit.wrongSkuAlerts,
+    overPickAlerts: activeOverPickAlerts,
+    wrongSkuAlerts: activeWrongSkuAlerts,
     obstacleResolutions,
   };
 }
