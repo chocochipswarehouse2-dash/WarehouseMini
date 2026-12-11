@@ -1526,10 +1526,32 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
   const [activeFloor, setActiveFloor] = useState<'ALL' | number>('ALL');
   const [activeCameraPreset, setActiveCameraPreset] = useState<number>(0);
   const [isSavingCloud, setIsSavingCloud] = useState(false);
-  const [unsavedByBuilding, setUnsavedByBuilding] = useState<Record<string, boolean>>({});
-  const unsavedByBuildingRef = useRef<Record<string, boolean>>({});
+  const [unsavedByBuilding, setUnsavedByBuilding] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    try {
+      const bList =
+        loadLocalRackCapacityConfig().buildings || DEFAULT_WAREHOUSE_BUILDINGS;
+      for (const b of bList) {
+        if (localStorage.getItem(`${b.storageKey}_dirty`) === '1') {
+          initial[b.id] = true;
+        }
+      }
+    } catch {}
+    return initial;
+  });
+  const unsavedByBuildingRef = useRef<Record<string, boolean>>(unsavedByBuilding);
   const hasUnsavedChanges = Boolean(unsavedByBuilding[activeBuilding.id]);
   const checkedCloudBuildingsRef = useRef<Set<string>>(new Set());
+  const autoSaveTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const inFlightSaveRef = useRef<Record<string, boolean>>({});
+  const buildingsRef = useRef<WarehouseBuilding[]>(buildings);
+  useEffect(() => {
+    buildingsRef.current = buildings;
+  }, [buildings]);
+  const onNotifyRef = useRef(onNotify);
+  useEffect(() => {
+    onNotifyRef.current = onNotify;
+  }, [onNotify]);
   const [selectedRackInfo, setSelectedRackInfo] = useState<Selected3DRackInfo | null>(null);
   const latestStateByBuildingRef = useRef<Record<string, string>>({});
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
@@ -1575,6 +1597,10 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
     } catch {}
     return JSON.parse(JSON.stringify(DEFAULT_WAREHOUSE_3D_SEED));
   });
+  const layoutStateRef = useRef<Warehouse3DLayoutState>(layoutState);
+  useEffect(() => {
+    layoutStateRef.current = layoutState;
+  }, [layoutState]);
 
   // Load latest rack capacity config from Supabase & listen for live Setup saves
   useEffect(() => {
@@ -1724,75 +1750,220 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
     syncCapacityToIframe();
   }, [syncCapacityToIframe]);
 
-  const syncBuildingFromCloudIfNeeded = useCallback(async (b: WarehouseBuilding) => {
-    if (checkedCloudBuildingsRef.current.has(b.id)) return;
-    checkedCloudBuildingsRef.current.add(b.id);
-    try {
-      let hasValidLocal = false;
-      let localUpdatedAt = '';
+  const saveBuildingToCloud = useCallback(
+    async (
+      targetBld: WarehouseBuilding,
+      opts?: { silent?: boolean; rawOverride?: string | Warehouse3DLayoutState }
+    ): Promise<boolean> => {
+      if (inFlightSaveRef.current[targetBld.id]) return false;
+      inFlightSaveRef.current[targetBld.id] = true;
+      if (autoSaveTimersRef.current[targetBld.id]) {
+        clearTimeout(autoSaveTimersRef.current[targetBld.id]);
+        delete autoSaveTimersRef.current[targetBld.id];
+      }
+      const isCurrentActive = activeBuildingIdRef.current === targetBld.id;
+      if (isCurrentActive) setIsSavingCloud(true);
       try {
-        const stored = localStorage.getItem(b.storageKey);
-        localUpdatedAt = localStorage.getItem(`${b.storageKey}_updated_at`) || '';
-        if (stored) {
-          const parsedLocal = JSON.parse(stored);
-          if (parsedLocal && Array.isArray(parsedLocal.floors) && parsedLocal.floors.length >= 1 && Array.isArray(parsedLocal.objs)) {
-            hasValidLocal = true;
+        const raw =
+          opts?.rawOverride ??
+          latestStateByBuildingRef.current[targetBld.id] ??
+          localStorage.getItem(targetBld.storageKey) ??
+          (isCurrentActive ? layoutStateRef.current : buildDefaultSeedForBuilding(targetBld));
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!parsed || !Array.isArray(parsed.floors) || !Array.isArray(parsed.objs)) {
+          return false;
+        }
+        const nowIso = new Date().toISOString();
+        const updatedBy = session?.username || 'admin';
+        await saveSystemDoc({
+          section_id: targetBld.docKey,
+          content: JSON.stringify({
+            ...parsed,
+            updatedAt: nowIso,
+            updatedBy,
+          }),
+          updated_at: nowIso,
+          updated_by: updatedBy,
+        });
+        try {
+          localStorage.setItem(`${targetBld.storageKey}_updated_at`, nowIso);
+          localStorage.removeItem(`${targetBld.storageKey}_dirty`);
+        } catch {}
+        unsavedByBuildingRef.current = { ...unsavedByBuildingRef.current, [targetBld.id]: false };
+        setUnsavedByBuilding((prev) => (prev[targetBld.id] ? { ...prev, [targetBld.id]: false } : prev));
+        if (!opts?.silent && onNotifyRef.current) {
+          onNotifyRef.current(`Tata letak ${targetBld.shortName} berhasil disimpan ke server!`, 'success');
+        }
+        return true;
+      } catch (err: any) {
+        if (!opts?.silent && onNotifyRef.current) {
+          onNotifyRef.current(err?.message || 'Gagal menyimpan tata letak ke server', 'error');
+        }
+        return false;
+      } finally {
+        inFlightSaveRef.current[targetBld.id] = false;
+        if (activeBuildingIdRef.current === targetBld.id) setIsSavingCloud(false);
+      }
+    },
+    [session?.username]
+  );
+
+  const saveBuildingToCloudRef = useRef(saveBuildingToCloud);
+  useEffect(() => {
+    saveBuildingToCloudRef.current = saveBuildingToCloud;
+  }, [saveBuildingToCloud]);
+
+  const markBuildingDirtyAndScheduleAutoSave = useCallback(
+    (targetBld: WarehouseBuilding, payloadStr: string) => {
+      latestStateByBuildingRef.current[targetBld.id] = payloadStr;
+      try {
+        localStorage.setItem(targetBld.storageKey, payloadStr);
+        localStorage.setItem(`${targetBld.storageKey}_dirty`, '1');
+      } catch {}
+      unsavedByBuildingRef.current = { ...unsavedByBuildingRef.current, [targetBld.id]: true };
+      setUnsavedByBuilding((prev) => (prev[targetBld.id] ? prev : { ...prev, [targetBld.id]: true }));
+
+      if (autoSaveTimersRef.current[targetBld.id]) {
+        clearTimeout(autoSaveTimersRef.current[targetBld.id]);
+      }
+      autoSaveTimersRef.current[targetBld.id] = setTimeout(() => {
+        delete autoSaveTimersRef.current[targetBld.id];
+        if (!unsavedByBuildingRef.current[targetBld.id]) return;
+        saveBuildingToCloudRef.current(targetBld, { silent: true }).catch(() => {});
+      }, 2500);
+    },
+    []
+  );
+
+  const syncBuildingFromCloudIfNeeded = useCallback(
+    async (b: WarehouseBuilding) => {
+      if (checkedCloudBuildingsRef.current.has(b.id)) return;
+      checkedCloudBuildingsRef.current.add(b.id);
+      try {
+        let hasValidLocal = false;
+        let parsedLocal: Warehouse3DLayoutState | null = null;
+        let localUpdatedAt = '';
+        let isLocalDirty = false;
+        try {
+          const stored = localStorage.getItem(b.storageKey);
+          localUpdatedAt = localStorage.getItem(`${b.storageKey}_updated_at`) || '';
+          isLocalDirty = localStorage.getItem(`${b.storageKey}_dirty`) === '1';
+          if (stored) {
+            const p = JSON.parse(stored);
+            if (p && Array.isArray(p.floors) && p.floors.length >= 1 && Array.isArray(p.objs)) {
+              hasValidLocal = true;
+              parsedLocal = p;
+            }
+          }
+        } catch {}
+
+        const wm = await fetchSupabaseWatermark(
+          'wms_system_docs',
+          'updated_at',
+          `section_id=eq.${b.docKey}`
+        );
+        if (!wm) return;
+
+        // Jika belum pernah tersimpan di Supabase (0 baris), tetapi perangkat ini sudah punya data lokal yang dimodifikasi/dirty,
+        // otomatis sinkronkan ke Supabase agar tersedia di semua perangkat.
+        if (wm.totalCount === 0) {
+          if (hasValidLocal && parsedLocal) {
+            let differsFromDefault = isLocalDirty;
+            if (!differsFromDefault) {
+              try {
+                const defSeed = buildDefaultSeedForBuilding(b);
+                differsFromDefault =
+                  JSON.stringify({ floors: parsedLocal.floors, objs: parsedLocal.objs }) !==
+                  JSON.stringify({ floors: defSeed.floors, objs: defSeed.objs });
+              } catch {
+                differsFromDefault = false;
+              }
+            }
+            if (differsFromDefault) {
+              const ok = await saveBuildingToCloudRef.current(b, { silent: true, rawOverride: parsedLocal });
+              if (ok && onNotifyRef.current) {
+                onNotifyRef.current(`Data lokal ${b.shortName} otomatis disinkronkan ke server Supabase.`, 'info');
+              }
+            }
+          }
+          return;
+        }
+
+        const serverNewer = Boolean(
+          wm.latestMarker && (!localUpdatedAt || wm.latestMarker > localUpdatedAt)
+        );
+
+        // Jika ada perubahan lokal yang belum sempat tersimpan (mis. ditutup saat offline/sebelum debounce), dorong ke server
+        if ((isLocalDirty || unsavedByBuildingRef.current[b.id]) && hasValidLocal && parsedLocal) {
+          if (!serverNewer) {
+            await saveBuildingToCloudRef.current(b, { silent: true, rawOverride: parsedLocal });
+          }
+          return;
+        }
+
+        if (hasValidLocal && !serverNewer) {
+          return;
+        }
+
+        const docs = await getSystemDocs(b.docKey);
+        const found = Array.isArray(docs) ? docs.find((d) => d.section_id === b.docKey) : null;
+        if (!found || !found.content) return;
+        const remoteLayout =
+          typeof found.content === 'string' ? JSON.parse(found.content) : found.content;
+        if (
+          remoteLayout &&
+          Array.isArray(remoteLayout.floors) &&
+          remoteLayout.floors.length >= 1 &&
+          Array.isArray(remoteLayout.objs)
+        ) {
+          const str = JSON.stringify(remoteLayout);
+          try {
+            latestStateByBuildingRef.current[b.id] = str;
+            localStorage.setItem(b.storageKey, str);
+            localStorage.removeItem(`${b.storageKey}_dirty`);
+            const marker = String(found.updated_at || wm.latestMarker || '');
+            if (marker) localStorage.setItem(`${b.storageKey}_updated_at`, marker);
+          } catch {}
+
+          if (activeBuildingIdRef.current === b.id) {
+            setLayoutState(remoteLayout);
+            iframeRef.current?.contentWindow?.postMessage(
+              {
+                type: 'WMS_LOAD_CLOUD_STATE',
+                payload: remoteLayout,
+                storageKey: b.storageKey,
+                buildingId: b.id,
+                skipAutoMap: b.id !== 'gudang_1',
+                resetHistory: true,
+              },
+              '*'
+            );
           }
         }
       } catch {}
+    },
+    []
+  );
 
-      const wm = await fetchSupabaseWatermark(
-        'wms_system_docs',
-        'updated_at',
-        `section_id=eq.${b.docKey}`
-      );
-      if (!wm || wm.totalCount === 0) return;
+  // Pastikan sinkronisasi cloud tetap berjalan saat mount di mode Denah 2D (tanpa menunggu iframe 3D tersembunyi)
+  useEffect(() => {
+    syncBuildingFromCloudIfNeeded(activeBuilding);
+  }, [activeBuilding, syncBuildingFromCloudIfNeeded]);
 
-      const serverNewer = Boolean(
-        wm.latestMarker && (!localUpdatedAt || wm.latestMarker > localUpdatedAt)
-      );
-      if (hasValidLocal && !serverNewer) {
-        return;
-      }
-      if (unsavedByBuildingRef.current[b.id]) {
-        return;
-      }
-
-      const docs = await getSystemDocs(b.docKey);
-      const found = Array.isArray(docs) ? docs.find((d) => d.section_id === b.docKey) : null;
-      if (!found || !found.content) return;
-      const remoteLayout =
-        typeof found.content === 'string' ? JSON.parse(found.content) : found.content;
-      if (
-        remoteLayout &&
-        Array.isArray(remoteLayout.floors) &&
-        remoteLayout.floors.length >= 1 &&
-        Array.isArray(remoteLayout.objs)
-      ) {
-        const str = JSON.stringify(remoteLayout);
-        try {
-          latestStateByBuildingRef.current[b.id] = str;
-          localStorage.setItem(b.storageKey, str);
-          const marker = String(found.updated_at || wm.latestMarker || '');
-          if (marker) localStorage.setItem(`${b.storageKey}_updated_at`, marker);
-        } catch {}
-
-        if (activeBuildingIdRef.current === b.id) {
-          setLayoutState(remoteLayout);
-          iframeRef.current?.contentWindow?.postMessage(
-            {
-              type: 'WMS_LOAD_CLOUD_STATE',
-              payload: remoteLayout,
-              storageKey: b.storageKey,
-              buildingId: b.id,
-              skipAutoMap: b.id !== 'gudang_1',
-              resetHistory: true,
-            },
-            '*'
-          );
+  // Flush pending auto-save timers ONLY on actual component unmount
+  useEffect(() => {
+    return () => {
+      Object.entries(autoSaveTimersRef.current).forEach(([bId, timer]) => {
+        clearTimeout(timer);
+        delete autoSaveTimersRef.current[bId];
+        if (unsavedByBuildingRef.current[bId]) {
+          const target = buildingsRef.current.find((item) => item.id === bId);
+          if (target) {
+            saveBuildingToCloudRef.current(target, { silent: true }).catch(() => {});
+          }
         }
-      }
-    } catch {}
+      });
+    };
   }, []);
 
   // Listen to messages from the 3D iframe
@@ -1811,10 +1982,9 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
         syncBuildingFromCloudIfNeeded(curBld);
       } else if (data.type === 'WMS_3D_STATE_CHANGED') {
         const bId = String(data.buildingId || activeBuildingIdRef.current || 'gudang_1');
+        const targetBld = buildings.find((item) => item.id === bId) || activeBuildingRef.current;
         const payloadStr = typeof data.payload === 'string' ? data.payload : JSON.stringify(data.payload);
-        latestStateByBuildingRef.current[bId] = payloadStr;
-        unsavedByBuildingRef.current = { ...unsavedByBuildingRef.current, [bId]: true };
-        setUnsavedByBuilding((prev) => (prev[bId] ? prev : { ...prev, [bId]: true }));
+        markBuildingDirtyAndScheduleAutoSave(targetBld, payloadStr);
         if (bId === activeBuildingIdRef.current) {
           try {
             const parsed = typeof data.payload === 'string' ? JSON.parse(data.payload) : data.payload;
@@ -1874,7 +2044,7 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [syncCapacityToIframe, syncBuildingFromCloudIfNeeded, allRackSlots, onOpenPrintModal, heatmapActive]);
+  }, [syncCapacityToIframe, syncBuildingFromCloudIfNeeded, markBuildingDirtyAndScheduleAutoSave, buildings, allRackSlots, onOpenPrintModal, heatmapActive]);
 
   const handleSelectBuilding = useCallback(
     (nextId: string) => {
@@ -1882,10 +2052,13 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
       const target = buildings.find((b) => b.id === nextId);
       if (!target) return;
 
-      try {
+      if (unsavedByBuildingRef.current[activeBuilding.id]) {
         const curStr = latestStateByBuildingRef.current[activeBuilding.id] || JSON.stringify(layoutState);
-        localStorage.setItem(activeBuilding.storageKey, curStr);
-      } catch {}
+        try {
+          localStorage.setItem(activeBuilding.storageKey, curStr);
+        } catch {}
+        saveBuildingToCloud(activeBuilding, { silent: true, rawOverride: curStr }).catch(() => {});
+      }
 
       const nextLayout = loadLocalLayoutForBuilding(target);
       setActiveBuildingId(target.id);
@@ -1911,7 +2084,7 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
 
       syncBuildingFromCloudIfNeeded(target);
     },
-    [activeBuilding, buildings, layoutState, loadLocalLayoutForBuilding, syncBuildingFromCloudIfNeeded]
+    [activeBuilding, buildings, layoutState, loadLocalLayoutForBuilding, saveBuildingToCloud, syncBuildingFromCloudIfNeeded]
   );
 
   const handleToggleHeatmap = useCallback(() => {
@@ -2269,12 +2442,7 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
       setLayoutState(clonedLayout);
       setSelectedRackInfo(null);
       setActiveFloor('ALL');
-      latestStateByBuildingRef.current[activeBuilding.id] = str;
-      try {
-        localStorage.setItem(activeBuilding.storageKey, str);
-      } catch {}
-      unsavedByBuildingRef.current = { ...unsavedByBuildingRef.current, [activeBuilding.id]: true };
-      setUnsavedByBuilding((prev) => ({ ...prev, [activeBuilding.id]: true }));
+      markBuildingDirtyAndScheduleAutoSave(activeBuilding, str);
 
       iframeRef.current?.contentWindow?.postMessage(
         {
@@ -2291,7 +2459,7 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
 
       setIsCloneModalOpen(false);
       onNotify?.(
-        `Berhasil mengkloning ${clonedFloors.length} lantai & ${clonedObjs.length} aset ${cloneMode === 'STRUCTURE_ONLY' ? 'struktur permanen ' : ''}dari ${sourceBld.shortName} ke ${activeBuilding.shortName}. Silakan isi rak lalu klik "Simpan ke Server".`,
+        `Berhasil mengkloning ${clonedFloors.length} lantai & ${clonedObjs.length} aset ${cloneMode === 'STRUCTURE_ONLY' ? 'struktur permanen ' : ''}dari ${sourceBld.shortName} ke ${activeBuilding.shortName}. Otomatis disimpan ke server.`,
         'success'
       );
     } catch (err: any) {
@@ -2307,6 +2475,7 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
     cloneMode,
     cloneIncludeWalls,
     loadBestSourceLayoutForClone,
+    markBuildingDirtyAndScheduleAutoSave,
     onNotify,
   ]);
 
@@ -2321,12 +2490,7 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
     const freshSeed: Warehouse3DLayoutState = buildDefaultSeedForBuilding(activeBuilding);
     setLayoutState(freshSeed);
     const str = JSON.stringify(freshSeed);
-    latestStateByBuildingRef.current[activeBuilding.id] = str;
-    try {
-      localStorage.setItem(activeBuilding.storageKey, str);
-    } catch {}
-    unsavedByBuildingRef.current = { ...unsavedByBuildingRef.current, [activeBuilding.id]: true };
-    setUnsavedByBuilding((prev) => ({ ...prev, [activeBuilding.id]: true }));
+    markBuildingDirtyAndScheduleAutoSave(activeBuilding, str);
     iframeRef.current?.contentWindow?.postMessage(
       { type: 'WMS_RESET_SEED', payload: freshSeed },
       '*'
@@ -2336,27 +2500,27 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
     }
   };
 
-  const handleChange2DLayout = useCallback((nextLayout: Warehouse3DLayoutState) => {
-    const curBld = activeBuildingRef.current;
-    setLayoutState(nextLayout);
-    unsavedByBuildingRef.current = { ...unsavedByBuildingRef.current, [curBld.id]: true };
-    setUnsavedByBuilding((prev) => (prev[curBld.id] ? prev : { ...prev, [curBld.id]: true }));
-    try {
-      const str = JSON.stringify(nextLayout);
-      latestStateByBuildingRef.current[curBld.id] = str;
-      localStorage.setItem(curBld.storageKey, str);
-    } catch {}
-    iframeRef.current?.contentWindow?.postMessage(
-      {
-        type: 'WMS_LOAD_CLOUD_STATE',
-        payload: nextLayout,
-        storageKey: curBld.storageKey,
-        buildingId: curBld.id,
-        skipAutoMap: true,
-      },
-      '*'
-    );
-  }, []);
+  const handleChange2DLayout = useCallback(
+    (nextLayout: Warehouse3DLayoutState) => {
+      const curBld = activeBuildingRef.current;
+      setLayoutState(nextLayout);
+      try {
+        const str = JSON.stringify(nextLayout);
+        markBuildingDirtyAndScheduleAutoSave(curBld, str);
+      } catch {}
+      iframeRef.current?.contentWindow?.postMessage(
+        {
+          type: 'WMS_LOAD_CLOUD_STATE',
+          payload: nextLayout,
+          storageKey: curBld.storageKey,
+          buildingId: curBld.id,
+          skipAutoMap: true,
+        },
+        '*'
+      );
+    },
+    [markBuildingDirtyAndScheduleAutoSave]
+  );
 
   const handleSwitchViewMode = useCallback((mode: '3d' | '2d') => {
     setViewMode(mode);
@@ -2368,41 +2532,7 @@ export const Warehouse3DVisualTab: React.FC<Warehouse3DVisualTabProps> = ({
   }, []);
 
   const handleSaveCloud = async () => {
-    const curBld = activeBuildingRef.current;
-    setIsSavingCloud(true);
-    try {
-      const raw =
-        latestStateByBuildingRef.current[curBld.id] ||
-        localStorage.getItem(curBld.storageKey) ||
-        layoutState ||
-        buildDefaultSeedForBuilding(curBld);
-      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      const nowIso = new Date().toISOString();
-      await saveSystemDoc({
-        section_id: curBld.docKey,
-        content: JSON.stringify({
-          ...parsed,
-          updatedAt: nowIso,
-          updatedBy: session?.username || 'admin',
-        }),
-        updated_at: nowIso,
-        updated_by: session?.username || 'admin',
-      });
-      try {
-        localStorage.setItem(`${curBld.storageKey}_updated_at`, nowIso);
-      } catch {}
-      unsavedByBuildingRef.current = { ...unsavedByBuildingRef.current, [curBld.id]: false };
-      setUnsavedByBuilding((prev) => ({ ...prev, [curBld.id]: false }));
-      if (onNotify) {
-        onNotify(`Tata letak ${curBld.shortName} berhasil disimpan ke server!`, 'success');
-      }
-    } catch (err: any) {
-      if (onNotify) {
-        onNotify(err?.message || 'Gagal menyimpan tata letak ke server', 'error');
-      }
-    } finally {
-      setIsSavingCloud(false);
-    }
+    await saveBuildingToCloud(activeBuildingRef.current, { silent: false });
   };
 
   const srcDocHtml = useMemo(() => buildWarehouse3DHtml(DEFAULT_WAREHOUSE_3D_SEED), []);
