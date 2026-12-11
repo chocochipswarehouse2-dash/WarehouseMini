@@ -1042,7 +1042,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
         {/* Footer */}
         <div className="px-4 sm:px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:pb-3.5">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-            Setelah dikirim, pesanan masuk <b>Sedang Diproses</b> (khusus <b>Instan / Same Day</b> yang sudah punya resi langsung ke <b>Menunggu Pickup/Drop</b>).
+            Setelah dikirim, semua pesanan masuk <b>Sedang Diproses</b>. Lanjutkan <b>Scan Packing CCTV</b> untuk pindah ke <b>Menunggu Pickup/Drop</b>.
           </div>
           <div className="flex items-center gap-2">
             <button

@@ -1028,6 +1028,15 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
 
       await refreshOutbox();
 
+      const isOnlineAdvancedToReadyPickup =
+        !queuedOffline &&
+        saved.status === 'sesuai' &&
+        (activeOrder.source === 'shopee' ||
+          activeOrder.source === 'tiktok' ||
+          activeOrder.source === 'website' ||
+          activeOrder.source === 'woocommerce') &&
+        (activeOrder.current_status === 'processing' || activeOrder.current_status === 'packed');
+
       if (queuedOffline) {
         setFeedback({
           type: 'warn',
@@ -1037,9 +1046,16 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
       } else {
         setFeedback({
           type: saved.status === 'sesuai' ? 'ok' : 'warn',
-          msg: `Tersimpan: ${saved.packing_no} (${saved.order_no} · ${saved.scanned_qty}/${saved.expected_qty} pcs · ${formatDurationSec(saved.duration_sec)}) oleh ${saved.operator_name}.`,
+          msg:
+            `Tersimpan: ${saved.packing_no} (${saved.order_no} · ${saved.scanned_qty}/${saved.expected_qty} pcs · ${formatDurationSec(saved.duration_sec)}) oleh ${saved.operator_name}.` +
+            (isOnlineAdvancedToReadyPickup ? ' Pesanan otomatis dipindahkan ke Menunggu Pickup/Drop.' : ''),
         });
-        onShowToast(`Rekam packing ${saved.packing_no} tersimpan`, 'success');
+        onShowToast(
+          isOnlineAdvancedToReadyPickup
+            ? `Rekam packing ${saved.packing_no} tersimpan · Pesanan pindah ke Menunggu Pickup/Drop`
+            : `Rekam packing ${saved.packing_no} tersimpan`,
+          'success'
+        );
       }
       if (subTab === 'rekap') loadRekapRecords(false);
     } catch (err: any) {

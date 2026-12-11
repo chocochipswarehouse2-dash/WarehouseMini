@@ -1146,9 +1146,10 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
       setOrders(shopeeOrders);
       setShowHandoverModal(false);
       setSelectedIds(new Set());
-      setActiveTab('menunggu_pickup');
+      setActiveTab('selesai');
       playSuccessBeep();
       refreshLiveAvailabilityAndPicking(shopeeOrders, setup, { forceStock: false });
+      loadAll(false);
       const handoverNo = `SJ-KRR-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${String(Math.floor(Math.random() * 900) + 100)}`;
       triggerPrint({
         type: 'handover_sj',
@@ -1158,7 +1159,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
         actor: actorName,
       });
       onShowToast(
-        `${scannedOrders.length} paket dipindahkan ke Menunggu Pickup/Drop & mencetak Tanda Terima`,
+        `${scannedOrders.length} paket dipindahkan ke Selesai & mencetak Tanda Terima`,
         'success'
       );
     } catch (err: any) {
@@ -2581,11 +2582,15 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                 </>
               )}
 
-              {activeTab === 'sedang_diproses' && (
+              {(activeTab === 'menunggu_pickup' || activeTab === 'sedang_diproses') && (
                 <button
                   type="button"
                   onClick={() => setShowHandoverModal(true)}
-                  className="py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-xs flex items-center gap-1.5"
+                  className={
+                    activeTab === 'menunggu_pickup'
+                      ? 'py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-xs flex items-center gap-1.5'
+                      : 'py-1.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1.5'
+                  }
                 >
                   <ScanBarcode className="w-3.5 h-3.5" />
                   Scan Serah Terima Kurir
@@ -3434,9 +3439,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             setOrders(shopeeOrders);
             setSelectedIds(new Set());
             setProcessModalOrders(null);
-            const hasProcessing = shopeeOrders.some((o) => o.wms_status === 'processing');
-            const hasReadyPickup = shopeeOrders.some((o) => o.wms_status === 'ready_pickup');
-            setActiveTab(hasProcessing ? 'sedang_diproses' : hasReadyPickup ? 'menunggu_pickup' : 'sedang_diproses');
+            setActiveTab('sedang_diproses');
             playSuccessBeep();
             refreshLiveAvailabilityAndPicking(shopeeOrders, setup, { forceStock: false });
 
@@ -3472,7 +3475,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
             setSelectedIds(new Set());
             loadAll(false);
             if (saved.items.some((it) => it.source_type === 'shopee')) {
-              setActiveTab('menunggu_pickup');
+              setActiveTab('selesai');
             }
           }}
           onClose={() => !processingAction && setShowHandoverModal(false)}

@@ -1513,10 +1513,16 @@ export function validateOrderForHandover(
       reason: `Pesanan ${order.order_no} (${order.source_label}) sudah tercatat Selesai / Diserahkan.`,
     };
   }
-  if (st === 'ready_pickup') {
+  if (isOnlineMarketplaceSource(order.source) && (st === 'new' || st === 'preorder')) {
+    return {
+      allowed: false,
+      reason: `DITOLAK: Pesanan ${order.order_no} (${order.source_label}) masih di Siap Diproses / Pre-order (belum diproses batch picking & belum Packing CCTV).`,
+    };
+  }
+  if (isOnlineMarketplaceSource(order.source) && (st === 'processing' || st === 'packed')) {
     return {
       allowed: true,
-      warning: `Pesanan ${order.order_no} (${order.source_label}) sudah berada di Menunggu Pickup/Drop.`,
+      warning: `Perhatian: Pesanan ${order.order_no} (${order.source_label}) belum melewati Scan Packing CCTV (masih di Sedang Diproses). Pastikan isi paket sudah diverifikasi.`,
     };
   }
   return { allowed: true };
@@ -1542,6 +1548,12 @@ export function validateOrderForPacking(
     return {
       allowed: false,
       reason: `DITOLAK: Pesanan ${order.order_no} (${order.source_label}) berstatus Pengembalian.`,
+    };
+  }
+  if (isOnlineMarketplaceSource(order.source) && (st === 'new' || st === 'preorder')) {
+    return {
+      allowed: true,
+      warning: `Perhatian: Pesanan ${order.order_no} masih di Siap Diproses (belum diproses batch/picking). Proses batch dulu agar masuk antrean resmi sebelum pindah ke Menunggu Pickup/Drop.`,
     };
   }
   if (st === 'ready_pickup' || st === 'handed_over' || st === 'selesai' || st === 'dikirim') {
@@ -1798,7 +1810,7 @@ export async function commitUniversalHandoverSession(params: {
       total_pcs: pcs,
       items_summary: itemsSummary,
       prev_status: o.current_status,
-      next_status: isOnline ? 'ready_pickup' : o.source === 'ig_live' && o.tracking_no ? 'dikirim' : o.current_status,
+      next_status: isOnline ? 'handed_over' : o.source === 'ig_live' && o.tracking_no ? 'dikirim' : o.current_status,
       matched: true,
       daily_seq_no: o.daily_seq_no,
     };
@@ -1829,13 +1841,14 @@ export async function commitUniversalHandoverSession(params: {
 
   const syncWarnings: string[] = [];
 
-  // 1. Pindahkan semua online_orders (Shopee, TikTok, Website, WooCommerce) -> Menunggu Pickup/Drop (ready_pickup)
+  // 1. Alur baku 5 tahap: Scan Serah Terima Kurir memindahkan semua online_orders
+  //    (Shopee, TikTok, Website, WooCommerce) -> Selesai / Diserahkan ('handed_over')
   const onlineEntries = entries.filter((e) => isOnlineMarketplaceSource(e.order.source));
   if (onlineEntries.length > 0) {
     try {
       const onlineIds = onlineEntries.map((e) => e.order.raw_id);
       const marketplaces = Array.from(new Set(onlineEntries.map((e) => e.order.source as OnlineMarketplace)));
-      await patchOnlineOrdersStatusDirect(onlineIds, 'ready_pickup', marketplaces, params.operatorName);
+      await patchOnlineOrdersStatusDirect(onlineIds, 'handed_over', marketplaces, params.operatorName);
     } catch (err: any) {
       syncWarnings.push(`Gagal pindah status sebagian pesanan marketplace: ${err?.message || err}`);
     }
@@ -2305,19 +2318,21 @@ export async function saveUniversalPackingRecord(params: {
     updated_at: nowIso,
   };
 
-  // Tandai status 'packed' pada online_orders bila masih di new / processing dan hasil sesuai
+  // Alur baku 5 tahap: Scan Packing CCTV (sesuai) memindahkan pesanan marketplace yang sudah diproses batch
+  // ('processing' / 'packed') dari Sedang Diproses -> Menunggu Pickup/Drop ('ready_pickup').
+  // Dilarang memindahkan pesanan yang masih 'new' / 'preorder' (belum diproses batch/belum punya nomor urut).
   if (
     isOnlineMarketplaceSource(params.order.source) &&
     computedStatus === 'sesuai' &&
-    (params.order.current_status === 'new' || params.order.current_status === 'processing')
+    (params.order.current_status === 'processing' || params.order.current_status === 'packed')
   ) {
     patchOnlineOrdersStatusDirect(
       [params.order.raw_id],
-      'packed',
+      'ready_pickup',
       [params.order.source],
       params.operatorName
     ).catch((err) => {
-      console.warn('[UniversalPacking] Gagal update status packed online_orders:', err);
+      console.warn('[UniversalPacking] Gagal update status ready_pickup online_orders:', err);
     });
   }
 

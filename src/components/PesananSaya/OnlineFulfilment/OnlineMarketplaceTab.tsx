@@ -662,28 +662,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         fetchOnlineImportJobs(force, marketplace),
         fetchOnlineFulfilmentSetup(force),
       ]);
-      let tiktokOrders = ordersRes.orders.filter((o) => o.marketplace === marketplace);
-      if (marketplace === 'website' || marketplace === 'woocommerce') {
-        const stuckReadyIds = tiktokOrders
-          .filter(
-            (o) =>
-              (o.wms_status === 'processing' || o.wms_status === 'packed') &&
-              Boolean(String(o.tracking_no || '').trim())
-          )
-          .map((o) => o.id);
-        if (stuckReadyIds.length > 0) {
-          try {
-            const promoted = await handoverOrdersToReadyPickup(
-              stuckReadyIds,
-              tiktokOrders,
-              actorName || 'System'
-            );
-            tiktokOrders = promoted.filter((o) => o.marketplace === marketplace);
-          } catch (promoErr) {
-            console.warn('[OnlineMarketplaceTab] Gagal auto-sweep pesanan ber-resi ke Menunggu Pickup:', promoErr);
-          }
-        }
-      }
+      const tiktokOrders = ordersRes.orders.filter((o) => o.marketplace === marketplace);
       setOrders(tiktokOrders);
       syncArchiveCountsFromOrders(tiktokOrders, ordersRes.archiveCounts);
       setStorageMode(ordersRes.storageMode);
@@ -1351,9 +1330,10 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       setOrders(tiktokOrders);
       setShowHandoverModal(false);
       setSelectedIds(new Set());
-      setActiveTab('menunggu_pickup');
+      setActiveTab('selesai');
       playSuccessBeep();
       refreshLiveAvailabilityAndPicking(tiktokOrders, setup, { forceStock: false });
+      loadAll(false);
       const handoverNo = `SJ-KRR-${new Date().toISOString().slice(2, 10).replace(/-/g, '')}-${String(Math.floor(Math.random() * 900) + 100)}`;
       triggerPrint({
         type: 'handover_sj',
@@ -1363,7 +1343,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         actor: actorName,
       });
       onShowToast(
-        `${scannedOrders.length} paket dipindahkan ke Menunggu Pickup/Drop & mencetak Tanda Terima`,
+        `${scannedOrders.length} paket dipindahkan ke Selesai & mencetak Tanda Terima`,
         'success'
       );
     } catch (err: any) {
@@ -1613,13 +1593,9 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         setDetailOrder(updated);
       }
       playSuccessBeep();
-      const movedReady =
-        updated?.wms_status === 'ready_pickup' && resiEditOrder.wms_status !== 'ready_pickup';
       onShowToast(
         resiInputDraft.trim()
-          ? movedReady
-            ? `No. Resi ${resiEditOrder.order_no} tersimpan & otomatis pindah ke Menunggu Pickup/Drop`
-            : `No. Resi ${resiEditOrder.order_no} tersimpan`
+          ? `No. Resi ${resiEditOrder.order_no} tersimpan`
           : `No. Resi ${resiEditOrder.order_no} dikosongkan`,
         'success'
       );
@@ -1650,22 +1626,15 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     }
     setSavingBulkResi(true);
     try {
-      const prevProcessingSet = new Set(
-        orders.filter((o) => o.wms_status === 'processing' || o.wms_status === 'packed').map((o) => o.id)
-      );
       const res = await bulkUpdateOnlineOrderTrackingNos(entries, orders, marketplace, actorName);
       setOrders(res.updatedOrders);
       playSuccessBeep();
-      const autoMovedCount = res.updatedOrders.filter(
-        (o) => prevProcessingSet.has(o.id) && o.wms_status === 'ready_pickup'
-      ).length;
-      const movedNote = autoMovedCount > 0 ? ` (${autoMovedCount} pindah ke Menunggu Pickup/Drop)` : '';
       const notFoundNote =
         res.notFoundOrderNos.length > 0
           ? ` (${res.notFoundOrderNos.length} tidak ditemukan: ${res.notFoundOrderNos.slice(0, 3).join(', ')})`
           : '';
       onShowToast(
-        `${res.matchedCount} resi diperbarui${movedNote}${notFoundNote}`,
+        `${res.matchedCount} resi diperbarui${notFoundNote}`,
         res.matchedCount > 0 ? 'success' : 'warning'
       );
       if (res.matchedCount > 0) {
@@ -1732,7 +1701,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       syncArchiveCountsFromOrders(next);
       if (isArchiveTab) {
         const movedIdSet = new Set(ids);
-        setArchivePageOrders((prev) => prev.filter((o) => !movedIdSet.has(o.id)));
+        setArchiveRows((prev) => prev.filter((o) => !movedIdSet.has(o.id)));
       }
       setSelectedIds(new Set());
       setDetailOrder(null);
@@ -3008,11 +2977,15 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                 </>
               )}
 
-              {activeTab === 'sedang_diproses' && (
+              {(activeTab === 'menunggu_pickup' || activeTab === 'sedang_diproses') && (
                 <button
                   type="button"
                   onClick={() => setShowHandoverModal(true)}
-                  className="py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-xs flex items-center gap-1.5"
+                  className={
+                    activeTab === 'menunggu_pickup'
+                      ? 'py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-xs flex items-center gap-1.5'
+                      : 'py-1.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1.5'
+                  }
                 >
                   <ScanBarcode className="w-3.5 h-3.5" />
                   Scan Serah Terima Kurir
@@ -3903,9 +3876,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
             setOrders(tiktokOrders);
             setSelectedIds(new Set());
             setProcessModalOrders(null);
-            const hasProcessing = tiktokOrders.some((o) => o.wms_status === 'processing');
-            const hasReadyPickup = tiktokOrders.some((o) => o.wms_status === 'ready_pickup');
-            setActiveTab(hasProcessing ? 'sedang_diproses' : hasReadyPickup ? 'menunggu_pickup' : 'sedang_diproses');
+            setActiveTab('sedang_diproses');
             playSuccessBeep();
             refreshLiveAvailabilityAndPicking(tiktokOrders, setup, { forceStock: false });
 
@@ -3941,7 +3912,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
             setSelectedIds(new Set());
             loadAll(false);
             if (saved.items.some((it) => it.source_type === marketplace)) {
-              setActiveTab('menunggu_pickup');
+              setActiveTab('selesai');
             }
           }}
           onClose={() => !processingAction && setShowHandoverModal(false)}

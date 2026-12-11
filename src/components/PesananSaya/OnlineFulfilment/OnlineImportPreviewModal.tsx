@@ -35,7 +35,8 @@ type PreviewCategoryKey =
   | 'resiUpdated'
   | 'statusProgressed'
   | 'cancelledDirect'
-  | 'returnedOrders';
+  | 'returnedOrders'
+  | 'skippedOrders';
 
 export const OnlineImportPreviewModal: React.FC<OnlineImportPreviewModalProps> = ({
   preview,
@@ -60,7 +61,11 @@ export const OnlineImportPreviewModal: React.FC<OnlineImportPreviewModalProps> =
               ? 'preorderOrders'
               : summary.returnedOrders > 0
                 ? 'returnedOrders'
-                : 'statusProgressed';
+                : summary.statusProgressed > 0
+                  ? 'statusProgressed'
+                  : (preview.skippedOrders?.length || 0) > 0
+                    ? 'skippedOrders'
+                    : 'newOrders';
 
   const [activeCat, setActiveCat] = useState<PreviewCategoryKey>(defaultTab);
 
@@ -126,6 +131,13 @@ export const OnlineImportPreviewModal: React.FC<OnlineImportPreviewModalProps> =
       count: summary.returnedOrders || 0,
       tone: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300',
       items: preview.returnedOrders || [],
+    },
+    {
+      key: 'skippedOrders',
+      label: 'Dilewati / Sudah Ada',
+      count: summary.skipped + summary.ignoredNonActive,
+      tone: 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
+      items: preview.skippedOrders || [],
     },
   ];
 
@@ -284,14 +296,6 @@ export const OnlineImportPreviewModal: React.FC<OnlineImportPreviewModalProps> =
                 </button>
               );
             })}
-            <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
-              <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                Dilewati / Riwayat Lama
-              </div>
-              <div className="mt-1 text-lg font-extrabold text-slate-600 dark:text-slate-300 tabular-nums">
-                {(summary.skipped + summary.ignoredNonActive).toLocaleString('id-ID')}
-              </div>
-            </div>
           </div>
 
           {/* Daftar Rincian Kategori Terpilih */}

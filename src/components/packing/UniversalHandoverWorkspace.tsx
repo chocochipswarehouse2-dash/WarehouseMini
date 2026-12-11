@@ -413,7 +413,7 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
         setFeedback({
           type: syncWarnings.length > 0 ? 'warn' : 'ok',
           msg:
-            `Tersimpan: ${saved.handover_no} (${saved.total_packages} paket, ${saved.total_pcs} pcs). Paket marketplace dipindahkan ke Menunggu Pickup/Drop.` +
+            `Tersimpan: ${saved.handover_no} (${saved.total_packages} paket, ${saved.total_pcs} pcs). Paket marketplace dipindahkan ke Selesai.` +
             (syncWarnings.length > 0 ? ` Catatan: ${syncWarnings.join('; ')}` : ''),
         });
         printUniversalHandoverSJ(saved);
