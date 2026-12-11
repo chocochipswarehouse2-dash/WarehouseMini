@@ -3364,7 +3364,9 @@ export function buildOnlineImportPreview(
   }
 
   // 4. Smart Missing-Order Detection saat impor Tab "Perlu Dikirim"
-  if (parsed.detectedMode === 'perlu_dikirim' && parsed.orders.length > 0) {
+  // PENTING: Ekspor Website (`order-invoice.xls`) bersifat parsial/terfilter per tanggal atau pilihan admin,
+  // bukan snapshot penuh seluruh antrean aktif — dilarang menandai pesanan lain sebagai "Perlu Dicek".
+  if (parsed.detectedMode === 'perlu_dikirim' && parsed.orders.length > 0 && mp !== 'website') {
     // Jika TikTok mengekspor sub-tab "Menunggu pengiriman" saja (belum ada resi & belum termasuk "Menunggu pengambilan"),
     // pesanan yang sudah diproses batch ('processing'/'packed'/'ready_pickup') wajar berpindah ke "Menunggu pengambilan"
     // sambil menunggu impor "Tab Semua" untuk menyinkronkan nomor resi bagi petugas packing — jangan ditandai "Perlu Dicek".
@@ -4514,35 +4516,70 @@ export async function resolveCheckOrder(
   const target = allOrders.find((o) => o.id === orderId);
   if (!target) return allOrders;
 
+  const hasBatch = Boolean(target.batch_id || target.daily_seq_no != null);
+  const nowIso = new Date().toISOString();
+  const prevLogs = Array.isArray(target.manual_edit_logs) ? target.manual_edit_logs : [];
+
+  if (resolution === 'mark_handed_over' && !hasBatch) {
+    throw new Error(
+      `Pesanan ${target.order_no} belum pernah diproses gudang (belum memiliki nomor urut / batch picking). Kembalikan ke Siap Diproses terlebih dahulu.`
+    );
+  }
+
   let patch: Partial<OnlineOrder> = { check_reason: '' };
+  let logReason = '';
+  let nextStatus: OnlineWmsStatus = target.wms_status;
+
   if (resolution === 'return_active') {
-    const hasBatch = Boolean(target.batch_id || target.daily_seq_no);
     const hasTrackingNo = Boolean(String(target.tracking_no || '').trim());
     const canAutoReadyPickup = shouldAutoReadyPickupWithResi(target.marketplace, target.service_tier);
+    nextStatus = !hasBatch
+      ? 'new'
+      : canAutoReadyPickup && hasTrackingNo
+        ? 'ready_pickup'
+        : 'processing';
+    logReason = !hasBatch
+      ? 'Dikembalikan dari Perlu Dicek ke Siap Diproses'
+      : `Dikembalikan dari Perlu Dicek ke ${nextStatus === 'ready_pickup' ? 'Menunggu Pickup/Drop' : 'Sedang Diproses'}`;
     patch = {
-      wms_status: !hasBatch
-        ? 'new'
-        : canAutoReadyPickup && hasTrackingNo
-          ? 'ready_pickup'
-          : 'processing',
+      wms_status: nextStatus,
       check_reason: '',
     };
   } else if (resolution === 'mark_handed_over') {
+    nextStatus = 'handed_over';
+    logReason = 'Ditandai Terkirim / Selesai dari tab Perlu Dicek';
     patch = { wms_status: 'handed_over', check_reason: '' };
   } else if (resolution === 'mark_hold') {
+    nextStatus = 'hold';
+    logReason = target.check_reason || `Ditandai On Hold oleh ${actor}`;
     patch = {
       wms_status: 'hold',
       hold_detected_stage: target.hold_detected_stage || 'check',
-      hold_reason: target.check_reason || `Ditandai On Hold oleh ${actor}`,
+      hold_reason: logReason,
       check_reason: '',
     };
   } else if (resolution === 'mark_cancelled') {
+    nextStatus = 'cancelled';
+    logReason = target.check_reason || `Dibatalkan oleh ${actor}`;
     patch = {
       wms_status: 'cancelled',
-      cancel_reason: target.check_reason || `Dibatalkan oleh ${actor}`,
+      cancel_reason: logReason,
       check_reason: '',
     };
   }
+
+  const nextLogs: ManualEditLog[] = [
+    ...prevLogs,
+    {
+      timestamp: nowIso,
+      actor: actor || 'Admin',
+      reason: logReason,
+      field: 'wms_status',
+      old_value: target.wms_status,
+      new_value: nextStatus,
+    },
+  ];
+  patch.manual_edit_logs = nextLogs;
 
   return patchOnlineOrderFields(orderId, patch, allOrders, actor);
 }
@@ -6767,7 +6804,7 @@ export async function bulkUpdateOnlineOrderTrackingNos(
   return { updatedOrders, matchedCount, unchangedCount, notFoundOrderNos };
 }
 
-export type ForceMoveTargetStatus = 'pending' | 'ready_pickup' | 'hold' | 'handed_over' | 'cancelled';
+export type ForceMoveTargetStatus = 'new' | 'pending' | 'ready_pickup' | 'hold' | 'handed_over' | 'cancelled';
 
 export async function forceMoveOnlineOrdersStatus(
   orderIds: string[],
@@ -6801,7 +6838,12 @@ export async function forceMoveOnlineOrdersStatus(
         manual_edit_logs: nextLogs,
       };
 
-      if (targetStatus === 'pending') {
+      if (targetStatus === 'new') {
+        patch.check_reason = '';
+        patch.pending_reason = '';
+        patch.hold_reason = '';
+        patch.cancel_reason = '';
+      } else if (targetStatus === 'pending') {
         patch.pending_reason = cleanReason || 'Dipindah manual ke Pending';
         patch.pending_at = nowIso;
         patch.pending_by = actor || 'Admin';

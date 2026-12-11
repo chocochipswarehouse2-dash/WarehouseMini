@@ -1683,32 +1683,64 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     targetOrders: OnlineOrder[],
     defaultStatus: ForceMoveTargetStatus = 'handed_over'
   ) => {
+    const allUnprocessedArchived =
+      targetOrders.length > 0 &&
+      targetOrders.every(
+        (o) =>
+          (o.wms_status === 'handed_over' || o.wms_status === 'check') &&
+          !o.batch_id &&
+          o.daily_seq_no == null
+      );
     setForceMoveModalOrders(targetOrders);
-    setForceMoveTarget(defaultStatus);
+    setForceMoveTarget(allUnprocessedArchived ? 'new' : defaultStatus);
     setForceMoveReason('');
   };
 
   const handleConfirmForceMove = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!forceMoveModalOrders || forceMoveModalOrders.length === 0) return;
+    const unprocessedTargets = forceMoveModalOrders.filter(
+      (o) => !o.batch_id && o.daily_seq_no == null
+    );
+    if (
+      forceMoveTarget === 'handed_over' &&
+      unprocessedTargets.length > 0 &&
+      !forceMoveReason.trim()
+    ) {
+      onShowToast(
+        `${unprocessedTargets.length} pesanan belum memiliki nomor urut / batch picking. Isi catatan alasan terlebih dahulu bila memang sudah dikirim di luar prosedur.`,
+        'warning'
+      );
+      return;
+    }
     setSavingForceMove(true);
     try {
       const ids = forceMoveModalOrders.map((o) => o.id);
+      const existingIdSet = new Set(orders.map((o) => o.id));
+      const mergedOrdersForMove = [
+        ...orders,
+        ...forceMoveModalOrders.filter((o) => !existingIdSet.has(o.id)),
+      ];
       const next = await forceMoveOnlineOrdersStatus(
         ids,
         forceMoveTarget,
         forceMoveReason,
-        orders,
+        mergedOrdersForMove,
         actorName
       );
       setOrders(next);
       syncArchiveCountsFromOrders(next);
+      if (isArchiveTab) {
+        const movedIdSet = new Set(ids);
+        setArchivePageOrders((prev) => prev.filter((o) => !movedIdSet.has(o.id)));
+      }
       setSelectedIds(new Set());
       setDetailOrder(null);
       setActionOrder(null);
       setForceMoveModalOrders(null);
       playSuccessBeep();
       const targetLabelMap: Record<ForceMoveTargetStatus, string> = {
+        new: 'Siap Diproses',
         pending: 'Pending',
         ready_pickup: 'Menunggu Pickup/Drop',
         hold: 'On Hold',
@@ -2012,6 +2044,23 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       );
     }
     if (order.wms_status === 'check') {
+      const hasBeenProcessed = Boolean(order.batch_id || order.daily_seq_no != null);
+      if (!hasBeenProcessed) {
+        return (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleResolveCheck(order, 'return_active');
+            }}
+            disabled={processingAction}
+            title="Kembalikan ke Siap Diproses (belum pernah diproses batch)"
+            className={`${cls} bg-indigo-600 hover:bg-indigo-700 text-white`}
+          >
+            {compact ? 'Kembalikan' : 'Kembalikan ke Siap Diproses'}
+          </button>
+        );
+      }
       return (
         <button
           type="button"
@@ -4520,34 +4569,49 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                 </button>
               )}
 
-              {actionOrder.wms_status === 'check' && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => handleResolveCheck(actionOrder, 'mark_handed_over')}
-                    className="w-full text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[48px]"
-                  >
-                    <div className="font-bold text-emerald-700 dark:text-emerald-400">Tandai Sudah Dikirim ke Kurir</div>
-                    <div className="text-[11px] text-slate-500">Pindahkan pesanan ke tab Selesai.</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleResolveCheck(actionOrder, 'mark_hold')}
-                    className="w-full text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[48px]"
-                  >
-                    <div className="font-bold text-rose-700 dark:text-rose-400">Tandai On Hold (Paket Dibatalkan)</div>
-                    <div className="text-[11px] text-slate-500">Kunci pesanan di tab On Hold supaya paket ditarik.</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleResolveCheck(actionOrder, 'return_active')}
-                    className="w-full text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[48px]"
-                  >
-                    <div className="font-bold text-slate-900 dark:text-white">Kembalikan ke Antrean Aktif</div>
-                    <div className="text-[11px] text-slate-500">Hapus tanda Perlu Dicek dan lanjutkan proses normal.</div>
-                  </button>
-                </>
-              )}
+              {actionOrder.wms_status === 'check' && (() => {
+                const hasBeenProcessed = Boolean(actionOrder.batch_id || actionOrder.daily_seq_no != null);
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleResolveCheck(actionOrder, 'return_active')}
+                      className="w-full text-left p-3 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/50 dark:bg-indigo-950/30 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 min-h-[48px]"
+                    >
+                      <div className="font-bold text-indigo-700 dark:text-indigo-300">
+                        {hasBeenProcessed ? 'Kembalikan ke Antrean Aktif' : 'Kembalikan ke Siap Diproses'}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Hapus tanda Perlu Dicek dan lanjutkan prosedur normal gudang.
+                      </div>
+                    </button>
+                    {hasBeenProcessed && (
+                      <button
+                        type="button"
+                        onClick={() => handleResolveCheck(actionOrder, 'mark_handed_over')}
+                        className="w-full text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[48px]"
+                      >
+                        <div className="font-bold text-emerald-700 dark:text-emerald-400">Tandai Sudah Dikirim ke Kurir</div>
+                        <div className="text-[11px] text-slate-500">Pindahkan pesanan yang sudah diproses ke tab Selesai.</div>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleResolveCheck(actionOrder, hasBeenProcessed ? 'mark_hold' : 'mark_cancelled')}
+                      className="w-full text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[48px]"
+                    >
+                      <div className="font-bold text-rose-700 dark:text-rose-400">
+                        {hasBeenProcessed ? 'Tandai On Hold (Paket Dibatalkan)' : 'Tandai Dibatalkan'}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {hasBeenProcessed
+                          ? 'Kunci pesanan di tab On Hold supaya paket ditarik.'
+                          : 'Pindahkan pesanan yang batal sebelum diproses ke tab Batal.'}
+                      </div>
+                    </button>
+                  </>
+                );
+              })()}
 
               <button
                 type="button"
@@ -5233,6 +5297,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                 onChange={(e) => setForceMoveTarget(e.target.value as ForceMoveTargetStatus)}
                 className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
+                <option value="new">Siap Diproses</option>
                 <option value="pending">Pending</option>
                 <option value="ready_pickup">Menunggu Pickup/Drop</option>
                 <option value="hold">On Hold</option>
@@ -5241,15 +5306,28 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
               </select>
             </div>
 
+            {forceMoveTarget === 'handed_over' &&
+              forceMoveModalOrders.some((o) => !o.batch_id && o.daily_seq_no == null) && (
+                <div className="p-2.5 rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/50 text-[11px] text-amber-800 dark:text-amber-200">
+                  <b>Perhatian:</b>{' '}
+                  {forceMoveModalOrders.filter((o) => !o.batch_id && o.daily_seq_no == null).length}{' '}
+                  pesanan belum memiliki nomor urut / batch picking. Wajib isi catatan alasan bila memang sudah dikirim di luar prosedur gudang.
+                </div>
+              )}
+
             <div className="space-y-1.5">
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                Catatan / Alasan (opsional)
+                Catatan / Alasan{' '}
+                {forceMoveTarget === 'handed_over' &&
+                forceMoveModalOrders.some((o) => !o.batch_id && o.daily_seq_no == null)
+                  ? '(wajib diisi)'
+                  : '(opsional)'}
               </label>
               <input
                 type="text"
                 value={forceMoveReason}
                 onChange={(e) => setForceMoveReason(e.target.value)}
-                placeholder="Misal: Paket sudah diserahkan manual / pesanan lama"
+                placeholder="Misal: Paket sudah diserahkan manual / kembalikan ke antrean"
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>

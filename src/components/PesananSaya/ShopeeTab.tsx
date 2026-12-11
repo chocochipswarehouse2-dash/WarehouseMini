@@ -1672,6 +1672,23 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
       );
     }
     if (order.wms_status === 'check') {
+      const hasBeenProcessed = Boolean(order.batch_id || order.daily_seq_no != null);
+      if (!hasBeenProcessed) {
+        return (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleResolveCheck(order, 'return_active');
+            }}
+            disabled={processingAction}
+            title="Kembalikan ke Siap Diproses (belum pernah diproses batch)"
+            className={`${cls} bg-indigo-600 hover:bg-indigo-700 text-white`}
+          >
+            {compact ? 'Kembalikan' : 'Kembalikan ke Siap Diproses'}
+          </button>
+        );
+      }
       return (
         <button
           type="button"
@@ -4056,34 +4073,47 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                 </button>
               )}
 
-              {actionOrder.wms_status === 'check' && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => handleResolveCheck(actionOrder, 'mark_handed_over')}
-                    className="w-full text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[48px]"
-                  >
-                    <div className="font-bold text-emerald-700 dark:text-emerald-400">Tandai Sudah Dikirim ke Kurir</div>
-                    <div className="text-[11px] text-slate-500">Pindahkan pesanan ke tab Selesai.</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleResolveCheck(actionOrder, 'mark_hold')}
-                    className="w-full text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[48px]"
-                  >
-                    <div className="font-bold text-rose-700 dark:text-rose-400">Tandai On Hold (Paket Dibatalkan)</div>
-                    <div className="text-[11px] text-slate-500">Kunci pesanan di tab On Hold supaya paket ditarik.</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleResolveCheck(actionOrder, 'return_active')}
-                    className="w-full text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[48px]"
-                  >
-                    <div className="font-bold text-slate-900 dark:text-white">Kembalikan ke Antrean Aktif</div>
-                    <div className="text-[11px] text-slate-500">Hapus tanda Perlu Dicek dan lanjutkan proses normal.</div>
-                  </button>
-                </>
-              )}
+              {actionOrder.wms_status === 'check' && (() => {
+                const hasBeenProcessed = Boolean(actionOrder.batch_id || actionOrder.daily_seq_no != null);
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleResolveCheck(actionOrder, 'return_active')}
+                      className="w-full text-left p-3 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/50 dark:bg-indigo-950/30 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 min-h-[48px]"
+                    >
+                      <div className="font-bold text-indigo-700 dark:text-indigo-300">
+                        {hasBeenProcessed ? 'Kembalikan ke Antrean Aktif' : 'Kembalikan ke Siap Diproses'}
+                      </div>
+                      <div className="text-[11px] text-slate-500">Hapus tanda Perlu Dicek dan lanjutkan proses normal.</div>
+                    </button>
+                    {hasBeenProcessed && (
+                      <button
+                        type="button"
+                        onClick={() => handleResolveCheck(actionOrder, 'mark_handed_over')}
+                        className="w-full text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[48px]"
+                      >
+                        <div className="font-bold text-emerald-700 dark:text-emerald-400">Tandai Sudah Dikirim ke Kurir</div>
+                        <div className="text-[11px] text-slate-500">Pindahkan pesanan ke tab Selesai.</div>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleResolveCheck(actionOrder, hasBeenProcessed ? 'mark_hold' : 'mark_cancelled')}
+                      className="w-full text-left p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[48px]"
+                    >
+                      <div className="font-bold text-rose-700 dark:text-rose-400">
+                        {hasBeenProcessed ? 'Tandai On Hold (Paket Dibatalkan)' : 'Tandai Dibatalkan'}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {hasBeenProcessed
+                          ? 'Kunci pesanan di tab On Hold supaya paket ditarik.'
+                          : 'Pindahkan pesanan yang batal sebelum diproses ke tab Batal.'}
+                      </div>
+                    </button>
+                  </>
+                );
+              })()}
 
               <button
                 type="button"
