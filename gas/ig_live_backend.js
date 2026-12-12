@@ -38,7 +38,7 @@ function doGet(e) {
 
     // Parameter opsional: ?sync=true untuk sinkronisasi otomatis sebelum mengambil data
     if (e && e.parameter && (e.parameter.sync === "true" || e.parameter.action === "sync")) {
-      sinkronisasiPesananLiveDenganLog();
+      sinkronisasiPesananLiveDenganLog({ throwOnTransient: true });
       sheet = ss.getSheetByName(TARGET_SHEET_NAME);
     }
 
@@ -315,7 +315,7 @@ function doPost(e) {
 
     // AKSI 1: TRIGGER SINKRONISASI
     if (action === "sync") {
-      sinkronisasiPesananLiveDenganLog();
+      sinkronisasiPesananLiveDenganLog({ throwOnTransient: true });
       return jsonResponse({ success: true, message: "Sinkronisasi berhasil dijalankan." });
     }
 
@@ -525,7 +525,68 @@ function doPost(e) {
 // ==========================================
 // 3. FUNGSI SINKRONISASI SUMBER (KOLOM A-AL DARI SUMBER, AM-AS DIPERTAHANKAN)
 // ==========================================
-function sinkronisasiPesananLiveDenganLog() {
+function isTransientGoogleError(err) {
+  const msg = String((err && err.message) || err || "").toLowerCase();
+  return (
+    msg.includes("server error occurred") ||
+    msg.includes("service spreadsheets failed") ||
+    msg.includes("service unavailable") ||
+    msg.includes("timed out") ||
+    msg.includes("internal error") ||
+    msg.includes("too many times") ||
+    msg.includes("try again")
+  );
+}
+
+function withRetry(fn, label, maxAttempts) {
+  const attempts = maxAttempts || 3;
+  let lastErr = null;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      return fn();
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientGoogleError(err) || attempt >= attempts) {
+        throw err;
+      }
+      const waitMs = 2000 * attempt;
+      Logger.log("[RETRY " + attempt + "/" + attempts + "] " + label + " terkena error transient: " + err.message + " (tunggu " + waitMs + "ms)");
+      Utilities.sleep(waitMs);
+    }
+  }
+  throw lastErr;
+}
+
+function normalizeCellForDiff(val) {
+  if (val === null || val === undefined || val === "") return "";
+  if (val instanceof Date) {
+    const formatted = Utilities.formatDate(val, "Asia/Jakarta", "yyyy-MM-dd HH:mm:ss");
+    if (formatted.endsWith(" 00:00:00")) return formatted.substring(0, 10);
+    if (formatted.endsWith(":00")) return formatted.substring(0, 16);
+    return formatted;
+  }
+  const str = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2} 00:00:00$/.test(str)) return str.substring(0, 10);
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:00$/.test(str)) return str.substring(0, 16);
+  return str;
+}
+
+function rowsHaveChanged(targetData, finalRows) {
+  if (targetData.length !== finalRows.length) return true;
+  for (let i = 0; i < finalRows.length; i++) {
+    const tRow = targetData[i] || [];
+    const fRow = finalRows[i];
+    for (let c = 0; c < TOTAL_MANAGED_COLS; c++) {
+      if (normalizeCellForDiff(tRow[c]) !== normalizeCellForDiff(fRow[c])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function sinkronisasiPesananLiveDenganLog(options) {
+  const opts = options || {};
   const lock = LockService.getScriptLock();
   try {
     lock.waitLock(25000);
@@ -535,36 +596,52 @@ function sinkronisasiPesananLiveDenganLog() {
   }
 
   try {
-    const targetSS = SpreadsheetApp.getActiveSpreadsheet();
+    const targetSS = withRetry(function() {
+      return SpreadsheetApp.getActiveSpreadsheet();
+    }, "getActiveSpreadsheet", 3);
     const targetSheet = targetSS.getSheetByName(TARGET_SHEET_NAME);
     if (!targetSheet) return;
 
     // 1. Pastikan Header Kolom Sistem & Frontend WMS (AM s/d AS) tersedia
-    ensureSystemHeaders(targetSheet);
+    const headerWasWritten = withRetry(function() {
+      return ensureSystemHeaders(targetSheet);
+    }, "ensureSystemHeaders", 3);
 
-    // 2. Buka spreadsheet sumber
+    // 2. Buka spreadsheet sumber (dengan retry untuk error transient Google Drive/Sheets)
     let sourceSS;
     try {
-      sourceSS = SpreadsheetApp.openById(SOURCE_SPREADSHEET_ID);
+      sourceSS = withRetry(function() {
+        return SpreadsheetApp.openById(SOURCE_SPREADSHEET_ID);
+      }, "openSourceSpreadsheet", 3);
     } catch (e) {
       Logger.log("Gagal membuka file sumber: " + e.message);
       return;
     }
-    const sourceSheet = sourceSS.getSheetByName(SOURCE_SHEET_NAME);
+    const sourceSheet = withRetry(function() {
+      return sourceSS.getSheetByName(SOURCE_SHEET_NAME);
+    }, "getSourceSheet", 3);
     if (!sourceSheet) return;
 
-    const sourceLastRow = sourceSheet.getLastRow();
+    const sourceLastRow = withRetry(function() {
+      return sourceSheet.getLastRow();
+    }, "getSourceLastRow", 3);
     if (sourceLastRow < 3) return;
 
     // 3. Ambil data sumber (Kolom A s/d AL = 38 kolom)
-    const sourceData = sourceSheet.getRange(3, 1, sourceLastRow - 2, 38).getValues();
+    const sourceData = withRetry(function() {
+      return sourceSheet.getRange(3, 1, sourceLastRow - 2, 38).getValues();
+    }, "readSourceData", 3);
 
     // 4. Ambil data lama di sheet tujuan (Kolom A s/d AS = 45 kolom)
-    const targetLastRow = targetSheet.getLastRow();
+    const targetLastRow = withRetry(function() {
+      return targetSheet.getLastRow();
+    }, "getTargetLastRow", 3);
     let targetData = [];
     if (targetLastRow >= 3) {
       const readCols = Math.max(TOTAL_MANAGED_COLS, targetSheet.getLastColumn());
-      targetData = targetSheet.getRange(3, 1, targetLastRow - 2, readCols).getValues();
+      targetData = withRetry(function() {
+        return targetSheet.getRange(3, 1, targetLastRow - 2, readCols).getValues();
+      }, "readTargetData", 3);
     }
 
     const now = new Date();
@@ -760,11 +837,45 @@ function sinkronisasiPesananLiveDenganLog() {
 
     if (finalRows.length === 0) return;
 
-    // 6. Tulis data (45 kolom: A s/d AS) & format tabel
-    targetSheet.getRange(3, 1, finalRows.length, TOTAL_MANAGED_COLS).setValues(finalRows);
-    rapikanFormatTabel(targetSheet, finalRows.length);
+    // 6. Diff Gate: Lewati write & format jika tidak ada perubahan sama sekali (menghemat kuota RPC & mencegah timeout server Google)
+    const prevRowCount = targetData.length;
+    const hasChanges = rowsHaveChanged(targetData, finalRows);
+    if (!hasChanges && !headerWasWritten) {
+      Logger.log("Tidak ada perubahan data (" + finalRows.length + " baris). Skip write & format.");
+      return;
+    }
 
-    Logger.log("Selesai. Order ID (AM) serta Resi (AQ), Ekspedisi (AR) & Status (AS) terkunci rapi.");
+    // 7. Tulis data (45 kolom: A s/d AS) hanya jika ada perubahan
+    if (hasChanges) {
+      withRetry(function() {
+        targetSheet.getRange(3, 1, finalRows.length, TOTAL_MANAGED_COLS).setValues(finalRows);
+      }, "writeFinalRows", 3);
+
+      // Bersihkan sisa baris bawah jika jumlah baris sumber menyusut
+      if (finalRows.length < prevRowCount) {
+        withRetry(function() {
+          targetSheet.getRange(3 + finalRows.length, 1, prevRowCount - finalRows.length, TOTAL_MANAGED_COLS).clearContent();
+        }, "clearRemovedRows", 3);
+      }
+    }
+
+    // 8. Rapikan format tabel hanya untuk baris baru (atau saat header baru dibuat) agar tidak menembak 15+ RPC style tiap menit
+    if (finalRows.length > prevRowCount || headerWasWritten) {
+      const formatStartRow = (prevRowCount > 0 && !headerWasWritten) ? (3 + prevRowCount) : 3;
+      const formatNumRows = (prevRowCount > 0 && !headerWasWritten) ? (finalRows.length - prevRowCount) : finalRows.length;
+      withRetry(function() {
+        rapikanFormatTabel(targetSheet, formatNumRows, formatStartRow, headerWasWritten || prevRowCount === 0);
+      }, "rapikanFormatTabel", 3);
+    }
+
+    SpreadsheetApp.flush();
+    Logger.log("Selesai (" + finalRows.length + " baris). Order ID (AM) serta Resi (AQ), Ekspedisi (AR) & Status (AS) terkunci rapi.");
+  } catch (err) {
+    if (isTransientGoogleError(err) && !opts.throwOnTransient) {
+      Logger.log("[TRANSIENT GOOGLE SERVER ERROR] Sinkronisasi ditunda ke trigger berikutnya: " + err.message);
+      return;
+    }
+    throw err;
   } finally {
     try {
       lock.releaseLock();
@@ -796,6 +907,7 @@ function ensureSystemHeaders(sheet) {
   if (needsWrite) {
     sheet.getRange("AM2:AS2").setValues([expected]);
   }
+  return needsWrite;
 }
 
 function findMatchingRowsByOrderId(sheet, lastRow, targetOrderId) {
@@ -934,29 +1046,33 @@ function formatCekNilai(val, isPhone) {
   return str;
 }
 
-function rapikanFormatTabel(sheet, numRows) {
-  if (numRows < 1) return;
-  const dataRange = sheet.getRange(3, 1, numRows, TOTAL_MANAGED_COLS);
+function rapikanFormatTabel(sheet, numRows, startRow, includeHeaderStyle) {
+  const sRow = startRow || 3;
+  if (numRows >= 1) {
+    const dataRange = sheet.getRange(sRow, 1, numRows, TOTAL_MANAGED_COLS);
 
-  dataRange.setBorder(true, true, true, true, true, true, "#D0D7DE", SpreadsheetApp.BorderStyle.SOLID);
-  sheet.getRange(3, 9, numRows, 1).setNumberFormat("#,##0");
-  sheet.getRange(3, 11, numRows, 3).setNumberFormat("#,##0");
+    dataRange.setBorder(true, true, true, true, true, true, "#D0D7DE", SpreadsheetApp.BorderStyle.SOLID);
+    sheet.getRange(sRow, 9, numRows, 1).setNumberFormat("#,##0");
+    sheet.getRange(sRow, 11, numRows, 3).setNumberFormat("#,##0");
 
-  sheet.getRange(3, 1, numRows, 1).setHorizontalAlignment("center");
-  sheet.getRange(3, 5, numRows, 1).setHorizontalAlignment("center");
-  sheet.getRange(3, 7, numRows, 1).setHorizontalAlignment("center");
-  sheet.getRange(3, 10, numRows, 1).setHorizontalAlignment("center");
-  sheet.getRange(3, 14, numRows, 1).setHorizontalAlignment("center");
-  sheet.getRange(3, 16, numRows, 1).setHorizontalAlignment("center");
+    sheet.getRange(sRow, 1, numRows, 1).setHorizontalAlignment("center");
+    sheet.getRange(sRow, 5, numRows, 1).setHorizontalAlignment("center");
+    sheet.getRange(sRow, 7, numRows, 1).setHorizontalAlignment("center");
+    sheet.getRange(sRow, 10, numRows, 1).setHorizontalAlignment("center");
+    sheet.getRange(sRow, 14, numRows, 1).setHorizontalAlignment("center");
+    sheet.getRange(sRow, 16, numRows, 1).setHorizontalAlignment("center");
 
-  sheet.getRange(3, 39, numRows, 2).setHorizontalAlignment("center");
-  sheet.getRange(3, 42, numRows, 4).setHorizontalAlignment("center");
-  sheet.getRange(3, 4, numRows, 1).setWrap(true);
-  sheet.getRange(3, 41, numRows, 1).setWrap(true);
+    sheet.getRange(sRow, 39, numRows, 2).setHorizontalAlignment("center");
+    sheet.getRange(sRow, 42, numRows, 4).setHorizontalAlignment("center");
+    sheet.getRange(sRow, 4, numRows, 1).setWrap(true);
+    sheet.getRange(sRow, 41, numRows, 1).setWrap(true);
+  }
 
-  sheet.getRange("AM2:AS2")
-    .setBackground("#37474F")
-    .setFontColor("#FFFFFF")
-    .setFontWeight("bold")
-    .setHorizontalAlignment("center");
+  if (includeHeaderStyle !== false) {
+    sheet.getRange("AM2:AS2")
+      .setBackground("#37474F")
+      .setFontColor("#FFFFFF")
+      .setFontWeight("bold")
+      .setHorizontalAlignment("center");
+  }
 }

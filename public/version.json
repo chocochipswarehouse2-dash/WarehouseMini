@@ -1,9 +1,9 @@
 {
-  "version": "v2.74.0",
-  "versionCode": 940,
+  "version": "v2.74.1",
+  "versionCode": 941,
   "buildDate": "12 Desember 2026",
-  "buildHash": "wms-261212-v940-0526",
-  "releaseTitle": "WMS v2.74.0 — Opsi Urutkan Pesanan, Notif Hambatan Ringkas & Toolbar Anti-Terpotong",
+  "buildHash": "wms-261212-v941-1439",
+  "releaseTitle": "WMS v2.74.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Tambah tombol Urutkan pesanan multi-opsi (No. Urut Terbaru/Terlama, Update, Batas Kirim, Waktu Order), padatkan notif Hambatan Picking menjadi strip 1-baris ringkas, dan rapikan toolbar Inventory & Pesanan agar anti-terpotong."
   ],

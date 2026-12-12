@@ -4,6 +4,12 @@
 
 ---
 
+## v2.74.1 — 12 Desember 2026
+- **Perbaikan Error Server Google Apps Script IG Live (`gas/ig_live_backend.js`)**:
+  - **Retry Exponential Backoff (`withRetry` & `isTransientGoogleError`)**: Membungkus operasi SpreadsheetApp RPC (`getActiveSpreadsheet`, `openById`, `getValues`, `setValues`, `clearContent`, `rapikanFormatTabel`) dengan retry 3× (jeda 2s/4s) agar tahan terhadap error transient Google (`We're sorry, a server error occurred. Please wait a bit and try again.`).
+  - **Diff Gate Anti-Rewrite (`rowsHaveChanged` & `normalizeCellForDiff`)**: Melewati seluruh operasi `setValues()` dan `rapikanFormatTabel()` ketika tidak ada perubahan data antara sheet `TRANSAKSI` dan `Pesanan LIVE` (0 write/format RPC pada trigger idle), membersihkan sisa baris bawah jika jumlah baris menyusut, serta memformat hanya baris baru (bukan menembak ulang `setBorder` & 15+ RPC style ke seluruh tabel setiap trigger berjalan).
+  - **Graceful Transient Catch pada Time-Based Trigger**: Mencegah spam email gagal dari Google saat terjadi gangguan server sementara pada trigger terjadwal (`time-based`), sambil tetap melempar error untuk panggilan eksplisit (`?sync=true` / `action: "sync"`) dan error non-transient.
+
 ## v2.74.0 — 12 Desember 2026
 - **Multi-Opsi Urutkan Pesanan, Notif Hambatan Picking 1-Baris Ringkas, & Perapian Toolbar Anti-Terpotong (`OnlineSortPopoverButton.tsx`, `PickingObstaclesCompactBar.tsx`, `InventoryView.tsx`, `onlineFulfilmentService.ts`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `ManualShipmentTab.tsx`)**:
   - **Multi-Opsi Urutkan Pesanan Ringkas (`OnlineSortPopoverButton.tsx`, `onlineFulfilmentService.ts`)**: Menambahkan 1 tombol ringkas **`Urutkan`** (berbasis `<ResponsiveMenuPopover>`) di samping `Filter` pada **Shopee**, **TikTok & Tokopedia**, **Website**, dan **WooCommerce** dengan 6 opsi (`No. Urut Terbaru (#Akhir → #1)`, `No. Urut Terlama (#1 → #Akhir)`, `Update Terbaru`, `Batas Kirim Terdekat`, `Waktu Order Terbaru`, dan `Bawaan Tab`). Tab aktif disortir di memori (`sortOnlineOrdersByOption`, **0 byte egress**), sementara Tab `Semua` & arsip meneruskan `sortBy` langsung ke `fetchOnlineArchivePage`.
