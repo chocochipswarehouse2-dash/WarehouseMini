@@ -3973,6 +3973,8 @@ export async function fetchOnlineArchivePage(params: {
   marketplace?: string;
   courierGroup?: string;
   seqDate?: string;
+  batchId?: string;
+  resiFilter?: 'ALL' | 'WITH_RESI' | 'NO_RESI';
   dateFrom?: string;
   dateTo?: string;
   search?: string;
@@ -3995,6 +3997,15 @@ export async function fetchOnlineArchivePage(params: {
   }
   if (params.seqDate && params.seqDate !== 'ALL') {
     filters.push(`daily_seq_date=eq.${encodeURIComponent(params.seqDate)}`);
+  }
+  if (params.batchId && params.batchId !== 'ALL') {
+    filters.push(`batch_id=eq.${encodeURIComponent(params.batchId)}`);
+  }
+  if (params.resiFilter === 'WITH_RESI') {
+    filters.push('tracking_no=not.is.null');
+    filters.push('tracking_no=neq.');
+  } else if (params.resiFilter === 'NO_RESI') {
+    filters.push('and=(or(tracking_no.is.null,tracking_no.eq.))');
   }
   if (params.dateFrom) {
     filters.push(`updated_at=gte.${encodeURIComponent(params.dateFrom + 'T00:00:00Z')}`);
@@ -4020,7 +4031,14 @@ export async function fetchOnlineArchivePage(params: {
 
   const { url, key } = getFulfilmentSupabaseConfig();
   const filterQs = filters.length > 0 ? `${filters.join('&')}&` : '';
-  const query = `select=${ORDERS_SELECT_COLS}&${filterQs}order=updated_at.desc&limit=${pageSize}&offset=${offset}`;
+  const useSeqOrder =
+    params.status === 'all' ||
+    Boolean(params.seqDate && params.seqDate !== 'ALL') ||
+    Boolean(params.batchId && params.batchId !== 'ALL');
+  const orderClause = useSeqOrder
+    ? 'daily_seq_date.desc.nullslast,daily_seq_no.asc.nullslast,updated_at.desc'
+    : 'updated_at.desc';
+  const query = `select=${ORDERS_SELECT_COLS}&${filterQs}order=${orderClause}&limit=${pageSize}&offset=${offset}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
@@ -6842,7 +6860,7 @@ export async function forceMoveOnlineOrdersStatus(
 }
 
 const TARGETED_ORDER_LOOKUP_COLS =
-  'id,marketplace,order_no,tracking_no,courier_raw,courier_name,courier_group,service_tier,marketplace_status,wms_status,pending_reason,hold_reason,order_created_at,paid_at,batch_id,daily_seq_date,daily_seq_no,buyer_username,recipient_name,recipient_phone,shipping_address,city,province,items,manual_edit_logs,updated_at';
+  'id,marketplace,order_no,tracking_no,courier_raw,courier_name,courier_group,service_tier,marketplace_status,wms_status,pending_reason,hold_reason,cancel_reason,order_created_at,paid_at,batch_id,daily_seq_date,daily_seq_no,buyer_username,recipient_name,recipient_phone,shipping_address,city,province,items,manual_edit_logs,updated_at';
 
 export async function fetchOnlineOrdersByOrderNos(
   orderNos: string[],

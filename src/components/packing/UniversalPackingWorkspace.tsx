@@ -172,6 +172,10 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
     code: string;
     list: UniversalOrderRecord[];
   } | null>(null);
+  const [rejectedOrderAlert, setRejectedOrderAlert] = useState<{
+    order: UniversalOrderRecord;
+    reason: string;
+  } | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'warn' | 'err'; msg: string; detail?: string } | null>(
     () =>
       initialDraft?.activeOrder
@@ -376,6 +380,7 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
     setPackingNotes('');
     setDuplicateAlert(null);
     setAmbiguousOrders(null);
+    setRejectedOrderAlert(null);
     setOfflineMissCode(null);
     setLinkOrderInput('');
     setLastSavedRecord(null);
@@ -399,6 +404,7 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
       setIsLookingUpOrder(true);
       setDuplicateAlert(null);
       setAmbiguousOrders(null);
+      setRejectedOrderAlert(null);
       setOfflineMissCode(null);
 
       try {
@@ -456,7 +462,9 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
         const check = validateOrderForPacking(bestMatch);
         if (!check.allowed) {
           playErrorBeep();
-          setFeedback({ type: 'err', msg: check.reason || `Pesanan ${bestMatch.order_no} dibatalkan / On Hold.` });
+          const reasonText = check.reason || `Pesanan ${bestMatch.order_no} dibatalkan / On Hold.`;
+          setRejectedOrderAlert({ order: bestMatch, reason: reasonText });
+          setFeedback({ type: 'err', msg: reasonText });
           return;
         }
 
@@ -509,9 +517,11 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
             const check = validateOrderForPacking(bestMatch);
             if (!check.allowed) {
               playErrorBeep();
+              const reasonText = check.reason || `Pesanan ${bestMatch.order_no} dibatalkan / On Hold.`;
+              setRejectedOrderAlert({ order: bestMatch, reason: reasonText });
               setFeedback({
                 type: 'err',
-                msg: check.reason || `Pesanan ${bestMatch.order_no} dibatalkan / On Hold.`,
+                msg: reasonText,
               });
               return;
             }
@@ -581,7 +591,9 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
         const check = validateOrderForPacking(bestMatch);
         if (!check.allowed) {
           playErrorBeep();
-          setFeedback({ type: 'err', msg: check.reason || `Pesanan ${bestMatch.order_no} dibatalkan / On Hold.` });
+          const reasonText = check.reason || `Pesanan ${bestMatch.order_no} dibatalkan / On Hold.`;
+          setRejectedOrderAlert({ order: bestMatch, reason: reasonText });
+          setFeedback({ type: 'err', msg: reasonText });
           return;
         }
 
@@ -1339,6 +1351,80 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                   </button>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Rejected / Cancelled / On Hold / Returned order alert card */}
+          {rejectedOrderAlert && (
+            <div className="p-4 rounded-xl border-2 border-rose-500 bg-rose-50 dark:border-rose-600 dark:bg-rose-950/60 space-y-2.5 shadow-sm">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-black uppercase tracking-wide text-rose-700 dark:text-rose-200">
+                        {String(rejectedOrderAlert.order.current_status || '').toLowerCase() === 'hold'
+                          ? 'PESANAN ON HOLD / BATAL — JANGAN DI-PACKING!'
+                          : String(rejectedOrderAlert.order.current_status || '').toLowerCase() === 'returned'
+                            ? 'PESANAN PENGEMBALIAN — JANGAN DI-PACKING!'
+                            : 'PESANAN DIBATALKAN — JANGAN DI-PACKING!'}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-extrabold uppercase">
+                        {rejectedOrderAlert.order.status_label}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[10px] font-bold">
+                        {rejectedOrderAlert.order.source_label}
+                      </span>
+                      {rejectedOrderAlert.order.daily_seq_no ? (
+                        <span className="px-2 py-0.5 rounded-md bg-indigo-600 text-white font-mono text-[10px] font-extrabold">
+                          #{rejectedOrderAlert.order.daily_seq_no}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-rose-900 dark:text-rose-100">
+                      <span>
+                        No. Pesanan: <b className="font-mono">{rejectedOrderAlert.order.order_no}</b>
+                      </span>
+                      {rejectedOrderAlert.order.tracking_no ? (
+                        <span>
+                          Resi: <b className="font-mono">{rejectedOrderAlert.order.tracking_no}</b>
+                        </span>
+                      ) : null}
+                      <span>
+                        Customer: <b>{rejectedOrderAlert.order.recipient_name || '-'}</b>
+                      </span>
+                      <span>
+                        Ekspedisi: <b>{rejectedOrderAlert.order.courier_name || '-'}</b>
+                      </span>
+                    </div>
+                    <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200">
+                      <span className="font-bold">Keterangan Batal: </span>
+                      <span>
+                        {rejectedOrderAlert.order.cancel_reason ||
+                          rejectedOrderAlert.order.hold_reason ||
+                          rejectedOrderAlert.order.marketplace_status ||
+                          'Pesanan sudah dibatalkan di marketplace / sistem.'}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                      Pisahkan paket ini &amp; kembalikan barang ke rak gudang. Jangan lanjutkan packing atau serah terima kurir.
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRejectedOrderAlert(null);
+                    setFeedback(null);
+                    orderInputRef.current?.focus();
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 text-[11px] font-bold hover:bg-rose-100 dark:hover:bg-rose-900/50 shrink-0 cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
             </div>
           )}
 

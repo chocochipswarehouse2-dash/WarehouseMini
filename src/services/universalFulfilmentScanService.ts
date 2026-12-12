@@ -69,6 +69,8 @@ export interface UniversalOrderRecord {
   status_label: string;
   pending_reason?: string;
   hold_reason?: string;
+  cancel_reason?: string;
+  marketplace_status?: string;
   items: UniversalOrderItem[];
   raw_online_order?: OnlineOrder;
   offline_emergency?: boolean;
@@ -456,6 +458,8 @@ function normalizeOnlineOrder(
     status_label: getOnlineStatusLabel(String(ord.wms_status || '')),
     pending_reason: ord.pending_reason,
     hold_reason: ord.hold_reason,
+    cancel_reason: ord.cancel_reason,
+    marketplace_status: ord.marketplace_status,
     items,
     raw_online_order: ord,
   };
@@ -1484,21 +1488,24 @@ export function validateOrderForHandover(
 ): { allowed: boolean; reason?: string; warning?: string } {
   const st = String(order.current_status || '').toLowerCase();
   if (st === 'hold') {
+    const detail = order.cancel_reason || order.hold_reason || 'dibatalkan pembeli / ditahan';
     return {
       allowed: false,
-      reason: `DITOLAK: Pesanan ${order.order_no} (${order.source_label}) berstatus On Hold (${order.hold_reason || 'dibatalkan pembeli'}).`,
+      reason: `DITOLAK (ON HOLD / BATAL): Pesanan ${order.order_no} (${order.source_label}) berstatus On Hold (${detail}).`,
     };
   }
   if (st === 'cancelled' || st === 'batal') {
+    const detail = order.cancel_reason || order.hold_reason;
     return {
       allowed: false,
-      reason: `DITOLAK: Pesanan ${order.order_no} (${order.source_label}) berstatus Batal.`,
+      reason: `DITOLAK (BATAL): Pesanan ${order.order_no} (${order.source_label}) berstatus Batal${detail ? ` — ${detail}` : ''}.`,
     };
   }
   if (st === 'returned') {
+    const detail = order.cancel_reason || order.marketplace_status;
     return {
       allowed: false,
-      reason: `DITOLAK: Pesanan ${order.order_no} (${order.source_label}) berstatus Pengembalian.`,
+      reason: `DITOLAK (PENGEMBALIAN): Pesanan ${order.order_no} (${order.source_label}) berstatus Pengembalian${detail ? ` — ${detail}` : ''}.`,
     };
   }
   if (st === 'pending') {
@@ -1533,21 +1540,24 @@ export function validateOrderForPacking(
 ): { allowed: boolean; reason?: string; warning?: string } {
   const st = String(order.current_status || '').toLowerCase();
   if (st === 'hold') {
+    const detail = order.cancel_reason || order.hold_reason || 'dibatalkan pembeli / ditahan';
     return {
       allowed: false,
-      reason: `DITOLAK: Pesanan ${order.order_no} (${order.source_label}) berstatus On Hold.`,
+      reason: `DITOLAK (ON HOLD / BATAL): Pesanan ${order.order_no} (${order.source_label}) berstatus On Hold — ${detail}. Jangan di-packing!`,
     };
   }
   if (st === 'cancelled' || st === 'batal') {
+    const detail = order.cancel_reason || order.hold_reason;
     return {
       allowed: false,
-      reason: `DITOLAK: Pesanan ${order.order_no} (${order.source_label}) sudah dibatalkan.`,
+      reason: `DITOLAK (PESANAN BATAL): Pesanan ${order.order_no} (${order.source_label}) sudah DIBATALKAN${detail ? ` — ${detail}` : ''}. Jangan di-packing!`,
     };
   }
   if (st === 'returned') {
+    const detail = order.cancel_reason || order.marketplace_status;
     return {
       allowed: false,
-      reason: `DITOLAK: Pesanan ${order.order_no} (${order.source_label}) berstatus Pengembalian.`,
+      reason: `DITOLAK (PENGEMBALIAN): Pesanan ${order.order_no} (${order.source_label}) berstatus Pengembalian${detail ? ` — ${detail}` : ''}. Jangan di-packing!`,
     };
   }
   if (isOnlineMarketplaceSource(order.source) && (st === 'new' || st === 'preorder')) {
