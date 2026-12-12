@@ -39,6 +39,7 @@ import type { ScannerLayoutMode } from './OperasiStokView';
 import { hasPermission, isSuperadmin, isStoreAccountSession } from '../services/permissions';
 import { InventoryLokasiExportModal } from './InventoryLokasiExportModal';
 import { MobileExpandingTabs, type ExpandingTabItem } from './common/MobileExpandingTabs';
+import { ResponsiveMenuPopover } from './common/ResponsiveMenuPopover';
 import {
   buildCatalogBases,
   composeAreaRows,
@@ -203,7 +204,8 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
   const [stockStatus, setStockStatus] = useState<InventoryStockStatusFilter>('ADA_STOK');
   const [selectedSize, setSelectedSize] = useState<string>('ALL');
   const [sortOption, setSortOption] = useState<InventorySortOption>('NAME_ASC');
-  const [isMobileActionsOpen, setIsMobileActionsOpen] = useState(false);
+  const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false);
+  const actionsMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const [isMobileLocSheetOpen, setIsMobileLocSheetOpen] = useState(false);
   const [visual3DInitialView, setVisual3DInitialView] = useState<'2d' | '3d'>('3d');
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() => {
@@ -973,10 +975,10 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
               tabel stok produk & kontrol filter/sort langsung tampil optimal.
               ======================================================== */}
           <div className="bg-white dark:bg-[#161F30] border border-slate-200 dark:border-slate-800/80 rounded-2xl p-2.5 sm:p-3 shadow-xs space-y-2">
-            {/* ROW 1: Search + Desktop Filter/Sort/Actions + Mobile Quick Actions */}
-            <div className="flex items-center gap-2">
+            {/* ROW 1: Search + Responsive Filters + Compact Actions (Anti-Overflow flex-wrap + ResponsiveMenuPopover) */}
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               {/* Search Input */}
-              <div className="relative flex-1 min-w-0 lg:min-w-[260px]">
+              <div className="relative flex-1 min-w-[180px]">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="inputSearchInventory"
@@ -999,12 +1001,12 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
               </div>
 
               {/* DESKTOP INLINE SELECTORS (Status Stok, Size, Sort) */}
-              <div className="hidden lg:flex items-center gap-2 shrink-0">
+              <div className="hidden lg:flex flex-wrap items-center gap-1.5">
                 <select
                   aria-label="Filter Status Stok"
                   value={stockStatus}
                   onChange={(e) => setStockStatus(e.target.value as InventoryStockStatusFilter)}
-                  className={`h-9 px-2.5 text-xs font-bold rounded-xl border transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/50 ${
+                  className={`h-9 px-2.5 text-xs font-semibold rounded-xl border transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/50 ${
                     stockStatus !== 'ADA_STOK'
                       ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300'
                       : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
@@ -1022,7 +1024,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
                     aria-label="Filter Size"
                     value={selectedSize}
                     onChange={(e) => setSelectedSize(e.target.value)}
-                    className={`h-9 px-2.5 text-xs font-bold rounded-xl border transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/50 ${
+                    className={`h-9 px-2.5 text-xs font-semibold rounded-xl border transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/50 ${
                       selectedSize !== 'ALL'
                         ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300'
                         : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
@@ -1043,7 +1045,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
                     aria-label="Urutkan Stok Produk"
                     value={sortOption}
                     onChange={(e) => setSortOption(e.target.value as InventorySortOption)}
-                    className={`h-9 pl-8 pr-2.5 text-xs font-bold rounded-xl border transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/50 ${
+                    className={`h-9 pl-8 pr-2.5 text-xs font-semibold rounded-xl border transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/50 ${
                       sortOption !== 'NAME_ASC'
                         ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300'
                         : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
@@ -1058,89 +1060,24 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
                 </div>
               </div>
 
-              {/* DESKTOP ACTION BUTTONS (Anti-Pelangi: Neutral Outlines + Primary Indigo only for active Cart) */}
-              <div className="hidden lg:flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleOpenLokasiExport()}
-                  className="h-9 px-2.5 text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                  title="Ekspor Data & Cetak PDF per Lokasi Rak"
-                >
-                  <Printer className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                  <span className="hidden xl:inline">Lokasi &amp; Print</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsStockTakeRecOpen(true)}
-                  className="h-9 px-2.5 text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                  title="Rekomendasi Stock Take Ulang & Reset Scan Data"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                  <span className="hidden xl:inline">Rekomendasi SO</span>
-                </button>
-
+              {/* UNIFIED COMPACT ACTIONS (Keranjang + Refresh + ResponsiveMenuPopover Lainnya) */}
+              <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                 <button
                   type="button"
                   id="btn-inventory-picking-cart"
                   onClick={() => setIsCartDrawerOpen(true)}
-                  className={`h-9 px-3 text-xs font-bold rounded-xl border transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs ${
+                  aria-label="Keranjang Order Picking"
+                  className={`relative h-9 px-2.5 sm:px-3 text-xs font-semibold rounded-xl border transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs active:scale-95 ${
                     cartItems.length > 0
-                      ? 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-600 ring-2 ring-indigo-500/25'
+                      ? 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-600 ring-2 ring-indigo-500/20'
                       : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
                   }`}
                   title="Buka Keranjang Order Picking"
                 >
-                  <ShoppingCart className="w-3.5 h-3.5" />
-                  <span>Keranjang</span>
+                  <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Keranjang</span>
                   {cartItems.length > 0 && (
                     <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black font-mono bg-white text-indigo-700">
-                      {cartItems.length}
-                    </span>
-                  )}
-                </button>
-
-                {canExportData && (
-                  <button
-                    type="button"
-                    onClick={handleExportCsv}
-                    className="h-9 px-2.5 text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                    title="Unduh hasil inventori per area sebagai file CSV"
-                  >
-                    <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                    <span className="hidden xl:inline">CSV</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={isRefreshing || phase === 'syncing'}
-                  onClick={handleManualRefresh}
-                  className="h-9 px-2.5 text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-2xs"
-                  title="Sinkronkan data terbaru dari database"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 text-slate-500 dark:text-slate-400 ${isRefreshing || phase === 'syncing' ? 'animate-spin text-indigo-500' : ''}`} />
-                  <span className="hidden 2xl:inline">
-                    {isRefreshing || phase === 'syncing' ? 'Sync...' : 'Refresh'}
-                  </span>
-                </button>
-              </div>
-
-              {/* MOBILE COMPACT ACTION ICONS (< lg) */}
-              <div className="flex lg:hidden items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsCartDrawerOpen(true)}
-                  aria-label="Keranjang Order Picking"
-                  className={`relative h-9 w-9 rounded-xl border flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
-                    cartItems.length > 0
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-                  }`}
-                >
-                  <ShoppingCart className="w-4 h-4" />
-                  {cartItems.length > 0 && (
-                    <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-black font-mono flex items-center justify-center shadow-xs">
                       {cartItems.length}
                     </span>
                   )}
@@ -1151,82 +1088,117 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
                   disabled={isRefreshing || phase === 'syncing'}
                   onClick={handleManualRefresh}
                   aria-label="Sinkronkan Data Inventori"
-                  className="h-9 w-9 rounded-xl border bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 flex items-center justify-center transition-all cursor-pointer active:scale-95 disabled:opacity-50"
+                  className="h-9 w-9 sm:w-auto sm:px-2.5 text-xs font-semibold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-2xs active:scale-95"
+                  title="Sinkronkan data terbaru dari database"
                 >
-                  <RefreshCw className={`w-4 h-4 ${isRefreshing || phase === 'syncing' ? 'animate-spin text-indigo-500' : ''}`} />
+                  <RefreshCw className={`w-3.5 h-3.5 text-slate-500 dark:text-slate-400 ${isRefreshing || phase === 'syncing' ? 'animate-spin text-indigo-500' : ''}`} />
+                  <span className="hidden 2xl:inline">
+                    {isRefreshing || phase === 'syncing' ? 'Sync...' : 'Refresh'}
+                  </span>
                 </button>
 
                 <button
+                  ref={actionsMenuTriggerRef}
                   type="button"
-                  onClick={() => setIsMobileActionsOpen((prev) => !prev)}
+                  onClick={() => setIsActionsMenuOpen((prev) => !prev)}
                   aria-label="Menu Aksi Inventori"
-                  aria-expanded={isMobileActionsOpen}
-                  className={`h-9 w-9 rounded-xl border flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
-                    isMobileActionsOpen
+                  aria-expanded={isActionsMenuOpen}
+                  className={`h-9 w-9 sm:w-auto sm:px-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-2xs active:scale-95 ${
+                    isActionsMenuOpen
                       ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 border-slate-900 dark:border-white'
-                      : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                      : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
                   }`}
+                  title="Aksi Inventori (Lokasi & Print, Rekomendasi SO, Ekspor CSV)"
                 >
-                  <MoreHorizontal className="w-4 h-4" />
+                  <MoreHorizontal className="w-4 h-4 shrink-0" />
+                  <span className="hidden xl:inline">Lainnya</span>
                 </button>
+
+                <ResponsiveMenuPopover
+                  isOpen={isActionsMenuOpen}
+                  onClose={() => setIsActionsMenuOpen(false)}
+                  triggerRef={actionsMenuTriggerRef}
+                  title="Aksi Inventori"
+                  subtitle="Cetak lokasi, rekomendasi SO, & ekspor data"
+                  desktopWidth={256}
+                  desktopAlign="right"
+                >
+                  <div className="py-1 space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsActionsMenuOpen(false);
+                        handleOpenLokasiExport();
+                      }}
+                      className="w-full px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                      <div className="min-w-0">
+                        <div>Lokasi &amp; Print</div>
+                        <div className="text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
+                          Ekspor &amp; cetak PDF per lokasi rak
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsActionsMenuOpen(false);
+                        setIsStockTakeRecOpen(true);
+                      }}
+                      className="w-full px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      <div className="min-w-0">
+                        <div>Rekomendasi SO</div>
+                        <div className="text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
+                          Prioritas stock opname ulang rak
+                        </div>
+                      </div>
+                    </button>
+
+                    {canExportData && (
+                      <>
+                        <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsActionsMenuOpen(false);
+                            handleExportCsv();
+                          }}
+                          className="w-full px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
+                        >
+                          <Download className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <div className="min-w-0">
+                            <div>Unduh CSV Ringkasan</div>
+                            <div className="text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
+                              Rekap inventori per area &amp; SKU
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsActionsMenuOpen(false);
+                            handleExportLocationDetailCsv();
+                          }}
+                          className="w-full px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
+                        >
+                          <FileSpreadsheet className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                          <div className="min-w-0">
+                            <div>Unduh CSV Per Rak</div>
+                            <div className="text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
+                              Detail stok per titik lokasi rak
+                            </div>
+                          </div>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </ResponsiveMenuPopover>
               </div>
             </div>
-
-            {/* MOBILE COLLAPSIBLE SECONDARY ACTIONS BAR (Lokasi & Print, Rekomendasi SO, CSV) */}
-            {isMobileActionsOpen && (
-              <div className="flex lg:hidden items-center gap-1.5 overflow-x-auto no-scrollbar pt-1.5 border-t border-slate-100 dark:border-slate-800/80">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileActionsOpen(false);
-                    handleOpenLokasiExport();
-                  }}
-                  className="h-8 px-2.5 text-[11px] font-bold bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-95 cursor-pointer"
-                >
-                  <MapPin className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                  <span>Lokasi &amp; Print</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileActionsOpen(false);
-                    setIsStockTakeRecOpen(true);
-                  }}
-                  className="h-8 px-2.5 text-[11px] font-bold bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-95 cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                  <span>Rekomendasi SO</span>
-                </button>
-
-                {canExportData && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsMobileActionsOpen(false);
-                        handleExportCsv();
-                      }}
-                      className="h-8 px-2.5 text-[11px] font-bold bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-95 cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      <span>CSV Ringkasan</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsMobileActionsOpen(false);
-                        handleExportLocationDetailCsv();
-                      }}
-                      className="h-8 px-2.5 text-[11px] font-bold bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-95 cursor-pointer"
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                      <span>CSV Per Rak</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
 
             {/* ROW 2: Horizontal Area Filter Pills + Desktop Reset & Count */}
             <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80">

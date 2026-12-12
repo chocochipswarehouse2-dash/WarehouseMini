@@ -79,6 +79,7 @@ import { clearDeltaSyncCache } from '../../services/gasSync';
 import { sendFonnteMessage, getFonnteConfig } from '../../services/whatsapp';
 import { supabaseFetch, fetchStockForSkus, isWarehouseLocation, getPickingPriority, StockRealtimeItem, searchActiveProductsLive, syncSmartLowEgressCache } from '../../services/supabase';
 import { OnlinePickingObstaclesModal } from './OnlineFulfilment/OnlinePickingObstaclesModal';
+import { PickingObstaclesCompactBar } from './OnlineFulfilment/PickingObstaclesCompactBar';
 import { isKosongOrEmptyLocation, partitionPickingObstaclesForBanner } from '../../services/pickingZoneAndAuditService';
 import QRCode from 'qrcode';
 import {
@@ -6245,55 +6246,17 @@ _WMS Warehouse System_`;
                 pickingProgress.wrongSkuAlerts,
                 pickingProgress.obstacleResolutions
               );
-            const hasActive =
-              activeShortAlerts.length > 0 || activeOverAlerts.length > 0 || activeWrongAlerts.length > 0;
-            if (hasActive) {
-              return (
-                <div className="mx-3 mt-2 mb-1 p-3 rounded-xl border border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-2 font-bold">
-                    <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                    <span>
-                      Hambatan Picking Manual Shipment:{' '}
-                      {activeShortAlerts.length > 0 && `${activeShortAlerts.length} kurang`}
-                      {activeOverAlerts.length > 0 &&
-                        `${activeShortAlerts.length > 0 ? ' · ' : ''}${activeOverAlerts.length} lebih ambil`}
-                      {activeWrongAlerts.length > 0 &&
-                        `${activeShortAlerts.length > 0 || activeOverAlerts.length > 0 ? ' · ' : ''}${activeWrongAlerts.length} salah ambil SKU`}
-                    </span>
-                    {resolvedCount > 0 && (
-                      <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10.5px] font-bold">
-                        {resolvedCount} sudah Resolve
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowObstaclesModal(true)}
-                    className="py-1.5 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold shrink-0 self-start sm:self-auto"
-                  >
-                    Kroscek Stok &amp; Tindak Lanjut
-                  </button>
-                </div>
-              );
-            }
-            if (resolvedCount > 0) {
-              return (
-                <div className="mx-3 mt-2 mb-1 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/70 dark:border-emerald-800/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2 font-semibold">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>Semua hambatan picking Manual Shipment sudah diselesaikan ({resolvedCount} Resolve).</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowObstaclesModal(true)}
-                    className="py-1 px-2.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold shrink-0"
-                  >
-                    Lihat Riwayat
-                  </button>
-                </div>
-              );
-            }
-            return null;
+            return (
+              <PickingObstaclesCompactBar
+                title="Hambatan Picking"
+                activeShortCount={activeShortAlerts.length}
+                activeOverCount={activeOverAlerts.length}
+                activeWrongCount={activeWrongAlerts.length}
+                resolvedCount={resolvedCount}
+                onOpenModal={() => setShowObstaclesModal(true)}
+                className="mx-3 mt-2 mb-1"
+              />
+            );
           })()}
           <RekapOrderViews
             viewMode={viewMode}

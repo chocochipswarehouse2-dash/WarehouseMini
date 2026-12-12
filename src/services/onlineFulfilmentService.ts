@@ -3968,6 +3968,73 @@ export async function fetchOnlineOrders(
   return promise;
 }
 
+export type OnlineOrderSortOption =
+  | 'default'
+  | 'seq_desc'
+  | 'seq_asc'
+  | 'updated_desc'
+  | 'deadline_asc'
+  | 'order_created_desc';
+
+function parseOrderSortTimeMs(val?: string | null): number {
+  if (!val) return 0;
+  const raw = String(val).trim();
+  if (!raw) return 0;
+  const direct = new Date(raw).getTime();
+  if (Number.isFinite(direct)) return direct;
+  const normalized = raw.replace(' ', 'T');
+  const fallback = new Date(normalized.includes('+') || normalized.endsWith('Z') ? normalized : `${normalized}+07:00`).getTime();
+  return Number.isFinite(fallback) ? fallback : 0;
+}
+
+export function sortOnlineOrdersByOption(
+  list: OnlineOrder[],
+  sortBy: OnlineOrderSortOption,
+  fallbackSorted: OnlineOrder[],
+  seqEstimateMap?: Map<string, number>
+): OnlineOrder[] {
+  if (sortBy === 'default') return fallbackSorted;
+  const getSeqNo = (o: OnlineOrder): number => {
+    if (typeof o.daily_seq_no === 'number' && o.daily_seq_no > 0) return o.daily_seq_no;
+    const est = seqEstimateMap?.get(o.id);
+    return typeof est === 'number' && est > 0 ? est : 0;
+  };
+  return [...list].sort((a, b) => {
+    if (sortBy === 'seq_desc' || sortBy === 'seq_asc') {
+      const aDate = String(a.daily_seq_date || '');
+      const bDate = String(b.daily_seq_date || '');
+      const aNo = getSeqNo(a);
+      const bNo = getSeqNo(b);
+      if (aNo > 0 && bNo > 0) {
+        if (aDate !== bDate) {
+          return sortBy === 'seq_desc' ? bDate.localeCompare(aDate) : aDate.localeCompare(bDate);
+        }
+        return sortBy === 'seq_desc' ? bNo - aNo : aNo - bNo;
+      }
+      if (aNo > 0) return -1;
+      if (bNo > 0) return 1;
+      return parseOrderSortTimeMs(b.updated_at) - parseOrderSortTimeMs(a.updated_at);
+    }
+    if (sortBy === 'updated_desc') {
+      return parseOrderSortTimeMs(b.updated_at) - parseOrderSortTimeMs(a.updated_at);
+    }
+    if (sortBy === 'deadline_asc') {
+      const aDl = parseOrderSortTimeMs(a.ship_by_deadline);
+      const bDl = parseOrderSortTimeMs(b.ship_by_deadline);
+      if (aDl > 0 && bDl > 0 && aDl !== bDl) return aDl - bDl;
+      if (aDl > 0 && bDl === 0) return -1;
+      if (aDl === 0 && bDl > 0) return 1;
+      return parseOrderSortTimeMs(b.updated_at) - parseOrderSortTimeMs(a.updated_at);
+    }
+    if (sortBy === 'order_created_desc') {
+      const aT = parseOrderSortTimeMs(a.order_created_at || a.paid_at || a.updated_at);
+      const bT = parseOrderSortTimeMs(b.order_created_at || b.paid_at || b.updated_at);
+      return bT - aT;
+    }
+    return 0;
+  });
+}
+
 export async function fetchOnlineArchivePage(params: {
   status: 'all' | 'handed_over' | 'cancelled' | 'returned';
   marketplace?: string;
@@ -3975,6 +4042,7 @@ export async function fetchOnlineArchivePage(params: {
   seqDate?: string;
   batchId?: string;
   resiFilter?: 'ALL' | 'WITH_RESI' | 'NO_RESI';
+  sortBy?: OnlineOrderSortOption;
   dateFrom?: string;
   dateTo?: string;
   search?: string;
@@ -4035,9 +4103,29 @@ export async function fetchOnlineArchivePage(params: {
     params.status === 'all' ||
     Boolean(params.seqDate && params.seqDate !== 'ALL') ||
     Boolean(params.batchId && params.batchId !== 'ALL');
-  const orderClause = useSeqOrder
-    ? 'daily_seq_date.desc.nullslast,daily_seq_no.asc.nullslast,updated_at.desc'
-    : 'updated_at.desc';
+  let orderClause: string;
+  switch (params.sortBy) {
+    case 'seq_desc':
+      orderClause = 'daily_seq_date.desc.nullslast,daily_seq_no.desc.nullslast,updated_at.desc';
+      break;
+    case 'seq_asc':
+      orderClause = 'daily_seq_date.asc.nullslast,daily_seq_no.asc.nullslast,updated_at.desc';
+      break;
+    case 'updated_desc':
+      orderClause = 'updated_at.desc';
+      break;
+    case 'deadline_asc':
+      orderClause = 'ship_by_deadline.asc.nullslast,updated_at.desc';
+      break;
+    case 'order_created_desc':
+      orderClause = 'order_created_at.desc.nullslast,updated_at.desc';
+      break;
+    default:
+      orderClause = useSeqOrder
+        ? 'daily_seq_date.desc.nullslast,daily_seq_no.asc.nullslast,updated_at.desc'
+        : 'updated_at.desc';
+      break;
+  }
   const query = `select=${ORDERS_SELECT_COLS}&${filterQs}order=${orderClause}&limit=${pageSize}&offset=${offset}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);

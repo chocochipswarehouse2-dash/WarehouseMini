@@ -75,7 +75,9 @@ import {
   restoreOrderFromPending,
   handoverOrdersToReadyPickup,
   sortOnlineOrdersForProcessing,
+  sortOnlineOrdersByOption,
   sortPickingItemsByLocationPriority,
+  type OnlineOrderSortOption,
   getDefaultSeqDate,
   getNextDailySeqStart,
   fetchLiveWarehouseAndStoreAvailability,
@@ -108,6 +110,8 @@ import { OnlineDeleteOrderConfirmModal } from './OnlineDeleteOrderConfirmModal';
 import { OnlinePickingObstaclesModal } from './OnlinePickingObstaclesModal';
 import { OnlineStorePullModal } from './OnlineStorePullModal';
 import { OnlineChecklistA4PrintView } from './OnlineChecklistA4PrintView';
+import { OnlineSortPopoverButton } from './OnlineSortPopoverButton';
+import { PickingObstaclesCompactBar } from './PickingObstaclesCompactBar';
 import {
   OnlineDeadlineCountdown,
   parseOnlineDeadlineMs,
@@ -437,6 +441,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   const [batchFilter, setBatchFilter] = useState<string>('ALL');
   const [onlyUnmappedSku, setOnlyUnmappedSku] = useState(false);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [sortBy, setSortBy] = useState<OnlineOrderSortOption>('default');
   const [isUtilityMenuOpen, setIsUtilityMenuOpen] = useState(false);
   const utilityBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -802,6 +807,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
           seqDate: seqDateFilter,
           batchId: batchFilter,
           resiFilter,
+          sortBy,
           dateFrom: archiveDateFrom || undefined,
           dateTo: archiveDateTo || undefined,
           search: searchTerm,
@@ -833,6 +839,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     seqDateFilter,
     batchFilter,
     resiFilter,
+    sortBy,
     archiveDateFrom,
     archiveDateTo,
     searchTerm,
@@ -1013,21 +1020,22 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       return true;
     });
 
-    if (activeTab === 'siap_diproses') {
-      return sortOnlineOrdersForProcessing(list, setup, { bySubService: true });
-    }
+    const defaultSorted =
+      activeTab === 'siap_diproses'
+        ? sortOnlineOrdersForProcessing(list, setup, { bySubService: true })
+        : [...list].sort((a, b) => {
+            if (a.daily_seq_no && b.daily_seq_no) {
+              if (a.daily_seq_date !== b.daily_seq_date) {
+                return String(b.daily_seq_date || '').localeCompare(String(a.daily_seq_date || ''));
+              }
+              return a.daily_seq_no - b.daily_seq_no;
+            }
+            if (a.daily_seq_no) return -1;
+            if (b.daily_seq_no) return 1;
+            return sortOnlineOrdersForProcessing([a, b], setup, { bySubService: true })[0].id === a.id ? -1 : 1;
+          });
 
-    return [...list].sort((a, b) => {
-      if (a.daily_seq_no && b.daily_seq_no) {
-        if (a.daily_seq_date !== b.daily_seq_date) {
-          return String(b.daily_seq_date || '').localeCompare(String(a.daily_seq_date || ''));
-        }
-        return a.daily_seq_no - b.daily_seq_no;
-      }
-      if (a.daily_seq_no) return -1;
-      if (b.daily_seq_no) return 1;
-      return sortOnlineOrdersForProcessing([a, b], setup, { bySubService: true })[0].id === a.id ? -1 : 1;
-    });
+    return sortOnlineOrdersByOption(list, sortBy, defaultSorted, seqEstimateMap.map);
   }, [
     orders,
     activeTab,
@@ -1041,6 +1049,8 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     setup,
     showDeadlineCol,
     deadlineFilterClockMs,
+    sortBy,
+    seqEstimateMap.map,
   ]);
 
   const tabStorePullCounts = useMemo(() => {
@@ -2446,7 +2456,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
           </div>
         )}
 
-        {/* Banner Hambatan Picking (Kurang / Lebih Ambil / Salah Ambil SKU — Admin/Warehouse & CS Marketplace) */}
+        {/* Banner Hambatan Picking Ringkas (Kurang / Lebih Ambil / Salah Ambil SKU — Admin/Warehouse & CS Marketplace) */}
         {canViewPickingObstacles && (activeTab === 'sedang_diproses' || activeTab === 'menunggu_pickup') && (() => {
           const { activeShortAlerts, activeOverAlerts, activeWrongAlerts, resolvedCount } =
             partitionPickingObstaclesForBanner(
@@ -2455,96 +2465,18 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
               pickingProgress.wrongSkuAlerts,
               pickingProgress.obstacleResolutions
             );
-          const hasActive =
-            activeShortAlerts.length > 0 || activeOverAlerts.length > 0 || activeWrongAlerts.length > 0;
-          if (hasActive) {
-            return (
-              <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200 space-y-2 text-xs">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 font-bold">
-                    <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                    <span>
-                      Temuan Hambatan Picking:{' '}
-                      {activeShortAlerts.length > 0 && `${activeShortAlerts.length} kurang`}
-                      {activeOverAlerts.length > 0 &&
-                        `${activeShortAlerts.length > 0 ? ' · ' : ''}${activeOverAlerts.length} lebih ambil`}
-                      {activeWrongAlerts.length > 0 &&
-                        `${activeShortAlerts.length > 0 || activeOverAlerts.length > 0 ? ' · ' : ''}${activeWrongAlerts.length} salah ambil SKU`}
-                    </span>
-                    {resolvedCount > 0 && (
-                      <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10.5px] font-bold">
-                        {resolvedCount} sudah Resolve
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowObstaclesModal(true)}
-                    className="py-1.5 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold shrink-0 self-start sm:self-auto"
-                  >
-                    Kroscek Stok &amp; Tindak Lanjut
-                  </button>
-                </div>
-                {activeShortAlerts.length > 0 && (
-                  <div className="space-y-1 text-[11px] max-h-28 overflow-y-auto">
-                    {activeShortAlerts.slice(0, 6).map((al, i) => {
-                      const cleanSku = String(al.item.sku || '').trim().toUpperCase();
-                      const avail = stockMap.get(cleanSku);
-                      const master = lookupProductBySku(cleanSku, productCatalog, al.item.nama_produk, al.item.size);
-                      const dispName = master.nama_produk || al.item.nama_produk || cleanSku;
-                      const dispSize = master.size && master.size !== '-' ? master.size : al.item.size && al.item.size !== '-' ? al.item.size : '';
-                      return (
-                        <div key={`${al.order.id}-${al.item.sku}-${i}`} className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                            <b>#{al.order.daily_seq_no || '-'}</b>
-                            <span className="font-mono">{al.order.order_no}</span>
-                            <span>·</span>
-                            <b className="font-mono">{cleanSku}</b>
-                            <span>({dispName})</span>
-                            {dispSize && (
-                              <span className="px-1.5 py-0.2 rounded bg-white/90 dark:bg-slate-900/70 border border-rose-200 dark:border-rose-800 text-[10px] font-bold text-slate-800 dark:text-slate-100">
-                                Size {dispSize}
-                              </span>
-                            )}
-                            <span>·</span>
-                            <b className="text-rose-700 dark:text-rose-300">Kurang {al.shortQty} pcs</b>
-                          </span>
-                          <span className="font-bold text-rose-600 dark:text-rose-400">
-                            {avail?.storeStocks?.length
-                              ? `Store: ${avail.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ')}`
-                              : 'Kosong (Cek Kroscek Stok)'}
-                          </span>
-                        </div>
-                      );
-                    })}
-                    {activeShortAlerts.length > 6 && (
-                      <div className="text-[10.5px] font-semibold text-rose-700 dark:text-rose-300">
-                        +{activeShortAlerts.length - 6} item kurang lainnya — klik tombol Kroscek Stok untuk detail lengkap.
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          }
-          if (resolvedCount > 0) {
-            return (
-              <div className="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/70 dark:border-emerald-800/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 font-semibold">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span>Semua hambatan picking pada batch aktif sudah diselesaikan ({resolvedCount} Resolve).</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowObstaclesModal(true)}
-                  className="py-1 px-2.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold shrink-0"
-                >
-                  Lihat Riwayat
-                </button>
-              </div>
-            );
-          }
-          return null;
+          return (
+            <PickingObstaclesCompactBar
+              activeShortCount={activeShortAlerts.length}
+              activeOverCount={activeOverAlerts.length}
+              activeWrongCount={activeWrongAlerts.length}
+              resolvedCount={resolvedCount}
+              shortAlertsPreview={activeShortAlerts}
+              stockMap={stockMap}
+              productCatalog={productCatalog}
+              onOpenModal={() => setShowObstaclesModal(true)}
+            />
+          );
         })()}
 
         {/* 7 Tab Status Horizontal Swipe */}
@@ -2586,8 +2518,8 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         </div>
 
         {/* Search & Collapsible Filter */}
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[180px]">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -2615,6 +2547,14 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
               </span>
             )}
           </button>
+
+          <OnlineSortPopoverButton
+            value={sortBy}
+            onChange={(next) => {
+              setSortBy(next);
+              setArchivePage(1);
+            }}
+          />
 
             {canViewPickingObstacles && !isArchiveTab && (tabStorePullCounts.zeroWhAny > 0 || storePullFilter !== 'ALL') && (
               <>
@@ -2654,16 +2594,17 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
               </>
             )}
 
-          {(activeFilterCount > 0 || searchTerm) && (
+          {(activeFilterCount > 0 || searchTerm || sortBy !== 'default') && (
             <button
               type="button"
               onClick={() => {
                 setSearchTerm('');
                 setCourierGroupFilter('ALL');
-                                setResiFilter('ALL');
+                setResiFilter('ALL');
                 setDeadlineFilter('ALL');
                 setSeqDateFilter('ALL');
                 setBatchFilter('ALL');
+                setSortBy('default');
                 setArchiveDateFrom('');
                 setArchiveDateTo('');
                 setArchivePage(1);

@@ -15,18 +15,43 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.72.4",
-  "versionCode": 924,
-  "buildDate": "9 Desember 2026",
-  "buildHash": "wms-261209-v924-2016",
-  "releaseTitle": "WMS v2.72.4 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v2.74.0",
+  "versionCode": 940,
+  "buildDate": "12 Desember 2026",
+  "buildHash": "wms-261212-v940-0526",
+  "releaseTitle": "WMS v2.74.0 — Opsi Urutkan Pesanan, Notif Hambatan Ringkas & Toolbar Anti-Terpotong",
   "releaseNotes": [
-    "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
+    "Tambah tombol Urutkan pesanan multi-opsi (No. Urut Terbaru/Terlama, Update, Batas Kirim, Waktu Order), padatkan notif Hambatan Picking menjadi strip 1-baris ringkas, dan rapikan toolbar Inventory & Pesanan agar anti-terpotong."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.73.0",
+    "versionCode": 930,
+    "buildDate": "12 Desember 2026",
+    "buildHash": "wms-261212-v930-0500",
+    "releaseTitle": "WMS v2.73.0 — Alur 5 Tahap Ketat, Tab Semua Berurutan, Auto-Picked & Alert Batal Scan Packing",
+    "releaseNotes": [
+      "Alur 5 tahap ketat lintas marketplace (Import -> Siap Diproses -> Tugas Picking + Ceklis -> Sedang Diproses -> Packing CCTV -> Menunggu Pickup/Drop -> Serah Terima Kurir -> Selesai)",
+      "Auto-picked & auto-resolve hambatan picking untuk pesanan yang sudah packing/dikirim/selesai",
+      "Tab Semua berurutan (#1, #2, #3...) dengan paginasi server 50 baris/halaman + filter Batch & Resi di Shopee, TikTok, Website, dan WooCommerce",
+      "Kartu peringatan merah pembatalan beserta alasan batal saat scan paket Batal/On Hold/Pengembalian di Scan Packing"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
+  {
+    "version": "v2.72.4",
+    "versionCode": 924,
+    "buildDate": "9 Desember 2026",
+    "buildHash": "wms-261209-v924-2016",
+    "releaseTitle": "WMS v2.72.4 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.72.3",
     "versionCode": 923,
@@ -90,28 +115,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.71.1 — Kloning Struktur & Tata Letak Antar Gedung (2D/3D)",
     "releaseNotes": [
       "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.71.0",
-    "versionCode": 910,
-    "buildDate": "8 Desember 2026",
-    "buildHash": "wms-261208-v910-2150",
-    "releaseTitle": "WMS v2.71.0 — Multi-Gudang Visual 2D/3D (4 Ruko), Fullscreen Presentasi/Edit & Setup Prefix",
-    "releaseNotes": [
-      "Multi-gedung 4 ruko (Gudang 1 Warehouse, Gudang 2 Blok F 2x ruko + Office, Gudang 3 Warehouse NEW + tambah gedung), pengaturan penempatan prefix di Setup Kapasitas, True Browser Fullscreen mendukung mode Preview Only & Edit, serta menyembunyikan Visual 3D di tampilan mobile"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.70.3",
-    "versionCode": 903,
-    "buildDate": "8 Desember 2026",
-    "buildHash": "wms-261208-v903-2108",
-    "releaseTitle": "WMS v2.70.3 — Perbaikan Edit Riwayat Log Presensi",
-    "releaseNotes": [
-      "Perbaikan edit Riwayat Log Presensi di PresensiView menggunakan updatePresensiRecord + Modal Edit responsif (support HH:mm:ss step=1, hapus jam/catatan, status lengkap, & sinkronisasi HrRekapView)"
     ],
     "minSupportedVersion": "v2.0.0"
   }
