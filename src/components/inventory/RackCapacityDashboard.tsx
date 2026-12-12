@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { NumberInput } from '../common/NumberInput';
+import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
 import {
   Layers,
   Sliders,
@@ -36,6 +37,7 @@ import {
   Users,
   Map as MapIcon,
   Building2,
+  MoreHorizontal,
 } from 'lucide-react';
 import type { StockRealtimeItem, UserSession, LogProdukItem, ProductItem, PutawayTask } from '../../types';
 import { supabaseFetch } from '../../services/supabase';
@@ -296,6 +298,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isZonesExpanded, setIsZonesExpanded] = useState<boolean>(true);
+  const [isMoreActionsOpen, setIsMoreActionsOpen] = useState<boolean>(false);
+  const moreActionsTriggerRef = useRef<HTMLButtonElement>(null);
 
   // Selected Rack for Detail Drawer / Mobile Bottom Sheet
   const [selectedRackLokasi, setSelectedRackLokasi] = useState<string | null>(null);
@@ -2096,36 +2100,60 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           ============================================================================ */}
       <div className="hidden md:block space-y-4">
       <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 space-y-3.5 shadow-2xs min-w-0">
-        {/* Top Header: Active Scope Summary + Primary/Secondary Actions */}
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 min-w-0">
-          <div className="flex items-start sm:items-center gap-3 min-w-0">
+        {/* Top Header: Active Scope Summary + Primary/Secondary Actions (Anti-Collision Flex-Wrap) */}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 min-w-0">
+          <div className="flex items-center gap-3 min-w-[260px] flex-1">
             <div className="w-10 h-10 rounded-xl bg-indigo-600/10 dark:bg-indigo-500/20 border border-indigo-500/20 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
               <Layers className="w-5 h-5" />
             </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white tracking-tight">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white tracking-tight whitespace-nowrap">
                   {summaryStats.kpiTitle}
                 </h2>
-                <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-mono font-black tabular-nums">
+                <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-mono font-black tabular-nums whitespace-nowrap">
                   {selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress'
                     ? '∞ Tanpa Batas'
                     : `${summaryStats.overallPercent}%`}
                 </span>
-                <span className="text-xs font-mono font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                <span className="text-xs font-mono font-bold text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap">
                   {selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress'
                     ? `${summaryStats.totalFilled.toLocaleString('id-ID')} pcs · ${summaryStats.totalRacks.toLocaleString('id-ID')} lokasi aktif`
                     : `${summaryStats.totalFilled.toLocaleString('id-ID')} / ${summaryStats.totalCapacity.toLocaleString('id-ID')} pcs`}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                {summaryStats.kpiSubtitle}
-              </p>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 min-w-0">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate min-w-0">
+                  {summaryStats.kpiSubtitle}
+                </p>
+                {onRefreshStock && (isRefreshingStock || (lastSyncedAt && lastSyncedAt > 0)) && (
+                  <span
+                    className={`inline-flex items-center gap-1 text-[10.5px] font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                      isRefreshingStock
+                        ? 'text-indigo-600 dark:text-indigo-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                    title="Data rak otomatis diperbarui saat ada perubahan stok atau pindah lokasi"
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isRefreshingStock ? 'bg-indigo-500 animate-pulse' : 'bg-emerald-500'
+                      }`}
+                    />
+                    {isRefreshingStock
+                      ? 'Menyinkronkan...'
+                      : `Auto-sync ${new Date(lastSyncedAt!).toLocaleTimeString('id-ID', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}`}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Toolbar Actions: Maks 1 tombol solid primary + outline netral */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* Toolbar Actions: Maks 1 tombol solid primary + outline netral + overflow Lainnya (tanpa shrink-0) */}
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             {canRelocateRack && (
               <button
                 type="button"
@@ -2134,7 +2162,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   setRelocationInitialFromLoc('');
                   setIsRelocationModalOpen(true);
                 }}
-                className="px-3.5 py-2 text-xs font-extrabold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
+                className="h-9 px-3.5 text-xs font-extrabold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
                 title="Pindahkan isi stok dari satu rak ke rak lain secara langsung (#OUT + #IN)"
               >
                 <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
@@ -2146,7 +2174,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => setIsPutawayPanelOpen((prev) => !prev)}
-                className={`px-3 py-2 text-xs font-bold rounded-xl border transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                className={`h-9 px-3 text-xs font-bold rounded-xl border transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                   isPutawayPanelOpen || activePutawayTasks.length > 0 || putawayOutboxCount > 0
                     ? 'bg-cyan-50 dark:bg-cyan-950/60 text-cyan-700 dark:text-cyan-300 border-cyan-300 dark:border-cyan-700'
                     : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60'
@@ -2161,94 +2189,117 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => setIsSimPanelOpen((prev) => !prev)}
-              className={`px-3 py-2 text-xs font-bold rounded-xl border transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                isSimPanelOpen || simulationMoves.length > 0
-                  ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-700'
-                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-              <span>
-                Rekomendasi Pindah
-                {simulationMoves.length > 0 ? ` (${simulationMoves.length})` : ''}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new CustomEvent('wms_open_stock_take_recommendations'))}
-              className="px-3 py-2 text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              title="Rekomendasi Stock Take Ulang & Reset Scan Data untuk lokasi anomali, minus, dan lokasi terkait"
-            >
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-              <span>Rekomendasi Stock Take</span>
-            </button>
-
-            {canManageCapacityConfig && (
+            {onRefreshStock && (
               <button
                 type="button"
-                onClick={() => handleOpenSetupModal()}
-                className="px-3 py-2 text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                onClick={onRefreshStock}
+                disabled={isRefreshingStock}
+                className="h-9 px-3 text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                title="Sinkronkan data stok fisik terbaru dari database"
               >
-                <Sliders className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                <span>Setup Kapasitas</span>
+                <RefreshCw className={`w-3.5 h-3.5 text-slate-500 shrink-0 ${isRefreshingStock ? 'animate-spin' : ''}`} />
+                <span>Sinkron</span>
               </button>
             )}
 
-            {onRefreshStock && (
-              <div className="flex items-center gap-1.5">
-                {(isRefreshingStock || (lastSyncedAt && lastSyncedAt > 0)) && (
-                  <span
-                    className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold tabular-nums whitespace-nowrap ${
-                      isRefreshingStock
-                        ? 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800/70 text-indigo-700 dark:text-indigo-300'
-                        : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
-                    }`}
-                    title="Data rak otomatis diperbarui saat ada perubahan stok atau pindah lokasi"
-                  >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        isRefreshingStock ? 'bg-indigo-500 animate-pulse' : 'bg-emerald-500'
-                      }`}
-                    />
-                    {isRefreshingStock
-                      ? 'Menyinkronkan...'
-                      : `Auto-sync · ${new Date(lastSyncedAt!).toLocaleTimeString('id-ID', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}`}
-                  </span>
-                )}
+            <button
+              ref={moreActionsTriggerRef}
+              type="button"
+              onClick={() => setIsMoreActionsOpen((prev) => !prev)}
+              className={`h-9 px-3 text-xs font-bold rounded-xl border transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                isMoreActionsOpen || isSimPanelOpen || simulationMoves.length > 0
+                  ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-700'
+                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60'
+              }`}
+              title="Rekomendasi pindah rak, rekomendasi stock take, & pengaturan kapasitas"
+              aria-expanded={isMoreActionsOpen}
+              aria-haspopup="menu"
+            >
+              <MoreHorizontal className="w-4 h-4 shrink-0" />
+              <span>Lainnya</span>
+              {simulationMoves.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-indigo-600 text-white text-[10px] font-mono font-bold tabular-nums">
+                  {simulationMoves.length}
+                </span>
+              )}
+            </button>
+
+            <ResponsiveMenuPopover
+              isOpen={isMoreActionsOpen}
+              onClose={() => setIsMoreActionsOpen(false)}
+              triggerRef={moreActionsTriggerRef}
+              title="Aksi Kapasitas Rak"
+              subtitle="Optimasi penataan, stock take & konfigurasi"
+              desktopWidth={268}
+              desktopAlign="right"
+            >
+              <div className="p-1.5 space-y-1">
                 <button
                   type="button"
-                  onClick={onRefreshStock}
-                  disabled={isRefreshingStock}
-                  className="px-3 py-2 text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                  title="Sinkronkan data stok fisik terbaru dari database"
+                  onClick={() => {
+                    setIsSimPanelOpen((prev) => !prev);
+                    setIsMoreActionsOpen(false);
+                  }}
+                  className={`w-full px-3 py-2.5 sm:py-2 rounded-xl text-left text-xs font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                    isSimPanelOpen || simulationMoves.length > 0
+                      ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${isRefreshingStock ? 'animate-spin' : ''}`} />
-                  <span className="hidden sm:inline">Sinkron</span>
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                    <span className="truncate">Rekomendasi Pindah</span>
+                  </span>
+                  {simulationMoves.length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-mono font-bold shrink-0">
+                      {simulationMoves.length}
+                    </span>
+                  )}
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMoreActionsOpen(false);
+                    window.dispatchEvent(new CustomEvent('wms_open_stock_take_recommendations'));
+                  }}
+                  className="w-full px-3 py-2.5 sm:py-2 rounded-xl text-left text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 transition-colors cursor-pointer"
+                  title="Rekomendasi Stock Take Ulang & Reset Scan Data untuk lokasi anomali, minus, dan lokasi terkait"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <span className="truncate">Rekomendasi Stock Take</span>
+                </button>
+
+                {canManageCapacityConfig && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMoreActionsOpen(false);
+                      handleOpenSetupModal();
+                    }}
+                    className="w-full px-3 py-2.5 sm:py-2 rounded-xl text-left text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Sliders className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span className="truncate">Setup Kapasitas</span>
+                  </button>
+                )}
               </div>
-            )}
+            </ResponsiveMenuPopover>
           </div>
         </div>
 
-        {/* Multi-Gudang / Multi-Ruko Building Filter Strip */}
+        {/* Multi-Gudang / Multi-Ruko Building Filter Strip (Neutral Dark Active Pill — Single Primary Hierarchy) */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           <button
             type="button"
             onClick={() => setSelectedBuildingId('ALL')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
               selectedBuildingId === 'ALL'
-                ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100 shadow-2xs'
                 : 'bg-slate-50 dark:bg-[#0E1420] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <Building2 className="w-3.5 h-3.5" />
+            <Building2 className="w-3.5 h-3.5 shrink-0" />
             <span>Semua Gedung ({totalRukoCount} Ruko)</span>
           </button>
           {buildings.map((b) => {
@@ -2260,14 +2311,16 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 onClick={() => setSelectedBuildingId(isAct ? 'ALL' : b.id)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
                   isAct
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100 shadow-2xs'
                     : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60'
                 }`}
               >
                 <span>{b.shortName}</span>
                 <span
                   className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
-                    isAct ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-900 text-slate-500'
+                    isAct
+                      ? 'bg-white/20 text-white dark:bg-slate-900/15 dark:text-slate-900'
+                      : 'bg-slate-100 dark:bg-slate-900 text-slate-500'
                   }`}
                 >
                   {b.rukoCount} ruko
@@ -2628,8 +2681,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       {(isSimPanelOpen || simulationMoves.length > 0) && (
         <div className="bg-purple-50/70 dark:bg-purple-950/20 border border-purple-200 dark:border-purple-900/60 rounded-2xl p-4 space-y-3.5">
           {/* Top Header Row: Title & Full-Width Description */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-purple-200/60 dark:border-purple-800/50">
-            <div className="flex items-start gap-3 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-purple-200/60 dark:border-purple-800/50 min-w-0">
+            <div className="flex items-start gap-3 min-w-[240px] flex-1">
               <div className="w-9 h-9 rounded-xl bg-purple-600 text-white flex items-center justify-center shrink-0 shadow-xs mt-0.5">
                 <ArrowRightLeft className="w-4 h-4" />
               </div>
@@ -2648,8 +2701,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
               </div>
             </div>
 
-            {/* Secondary / Export Actions (Shown on Right) */}
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Secondary / Export Actions (Shown on Right, wraps cleanly without squishing title) */}
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               {canRelocateRack && (
                 <button
                   type="button"
@@ -3759,8 +3812,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           4B. STICKY MULTI-SELECT ACTION BAR (Kosongkan Rak / Relokasi Multi-Rak)
           ============================================================================ */}
       {canMultiSelectRacks && (isMultiSelectMode || selectedMultiLocs.size > 0) && (
-        <div className="sticky top-2 z-30 bg-white/95 dark:bg-[#131d31]/95 backdrop-blur-md border-2 border-indigo-400/70 dark:border-indigo-700 rounded-2xl p-3 sm:px-4 shadow-lg flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 animate-in fade-in duration-150">
-          <div className="min-w-0 space-y-1">
+        <div className="sticky top-2 z-30 bg-white/95 dark:bg-[#131d31]/95 backdrop-blur-md border-2 border-indigo-400/70 dark:border-indigo-700 rounded-2xl p-3 sm:px-4 shadow-lg flex flex-wrap items-center justify-between gap-2.5 animate-in fade-in duration-150">
+          <div className="min-w-[240px] flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-600 text-white font-black text-[11px] font-mono tabular-nums">
                 <CheckSquare className="w-3 h-3 shrink-0" />
@@ -3801,7 +3854,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             {filteredFilledSlots.length > 0 && (
               <button
                 type="button"

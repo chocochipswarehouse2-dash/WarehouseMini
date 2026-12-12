@@ -4,6 +4,12 @@
 
 ---
 
+## v2.74.3 — 12 Desember 2026
+- **Perbaikan Tampilan Header Kapasitas Rak Anti-Tumpang-Tindih & Penguatan Skill UI/UX (`RackCapacityDashboard.tsx`, `.agents/skills/wms-ui-ux-design-system/SKILL.md`, `.agents/skills/wms-responsive-desktop-mobile/SKILL.md`)**:
+  - **Fix Tabrakan & Pemotongan Header `RackCapacityDashboard.tsx`**: Menghapus bug CSS Flexbox `flex-wrap ... shrink-0` pada baris header utama, panel `Rekomendasi Pindah`, dan bar sticky `Multi-Select` yang sebelumnya memaksa 7 tombol tetap di satu baris (~980px), menggepengkan judul `KAPASITAS WAREHOUSE (TOTAL)` menjadi kolom sempit, menabrak badge persentase (`108%`), dan memotong tombol ke sisi kanan kartu. Kini blok judul diberi `min-w-[260px] flex-1` + `whitespace-nowrap`, indikator `Auto-sync` ditempatkan ringkas di baris subjudul, dan toolbar aksi (tinggi seragam `h-9`, tanpa `shrink-0`) menampilkan maks 4 tombol rapi (`Relokasi Rak`, `Tugas Putaway`, `Sinkron`, & **`Lainnya ⋯`** via `<ResponsiveMenuPopover>` berisi `Rekomendasi Pindah`, `Rekomendasi Stock Take`, & `Setup Kapasitas`).
+  - **Hierarki 1 Tombol Primary Solid**: Mengubah tombol aktif filter Multi-Gudang (`Semua Gedung (4 Ruko)` & pill gedung) ke kontras netral gelap (`bg-slate-900 text-white` / `dark:bg-slate-100 dark:text-slate-900`) agar tidak bersaing dengan tombol aksi utama `Relokasi Rak` di atasnya.
+  - **Penguatan Guardrail Skill UI/UX**: Menambahkan aturan wajib **Anti-Collision Header Flexbox Law** (larangan `shrink-0` pada grup aksi `flex-wrap`, lantai `min-w-[240px] flex-1` pada judul, batas `<= 4` tombol terlihat + `<ResponsiveMenuPopover>`, serta konsistensi pill filter netral gelap) ke `.agents/skills/wms-ui-ux-design-system/SKILL.md` dan `.agents/skills/wms-responsive-desktop-mobile/SKILL.md`.
+
 ## v2.74.2 — 12 Desember 2026
 - **Perbaikan Nama Produk Resmi DealPOS Terpotong di Seluruh Modul (`src/utils/sortUtils.ts`, `src/services/supabase.ts`)**:
   - **Fix `cleanProductName` (`sortUtils.ts`)**: Memperbaiki bug pemotongan segmen tanda hubung (`-`) pada `cleanProductName()` yang sebelumnya membuang prefix resmi DealPOS pada **6.287 SKU** (seperti `SC - Biondy Skirt Navy` menjadi `Biondy Skirt Navy`, `EOS - ...`, `DS150 - ...`, `~SC - ...`, `A-Line`, `T-Shirt`). Kini `cleanProductName()` hanya menghapus segmen yang benar-benar duplikat identik (`A - A - A`) dan mempertahankan seluruh nama resmi DealPOS **100% utuh apa adanya** lintas semua modul (`Inventory`, `Katalog`, `Picking`, `Pesanan`, `Mutasi`, `Stock Opname`, `Distribusi`, `Scan Packing`, `Cetak`, `AI`).

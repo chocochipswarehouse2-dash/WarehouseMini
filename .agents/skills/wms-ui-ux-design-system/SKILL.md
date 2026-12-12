@@ -103,21 +103,33 @@ Gunakan helper terpusat di `src/services/permissions.ts` (`isSuperadmin`, `isSto
    - All secondary actions (`Refresh`, `Export CSV`, `Buka Sheet`, `Filter`, `Lokasi & Print`, `Ada Stok`) MUST use neutral outline styling:
      `bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 shadow-2xs`
    - **HARD CONSTRAINT (NO RAINBOW BUTTONS)**: NEVER place multiple solid brightly colored buttons side-by-side (e.g., solid orange + solid blue + solid green + solid yellow in one bar). Solid colors are reserved strictly for status pills or critical primary triggers.
-3. **Pills & State Filters**:
-   - Toggle filters (e.g. `Ada Stok`, `Semua Area`) should use subtle active indicator states (`bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900` when active, or soft tint `bg-indigo-50 text-indigo-700 border-indigo-200` when selected) rather than heavy neon solids.
+3. **Pills & State Filters (Anti-Persaingan Solid Primary)**:
+   - Toggle/scope filters (e.g. `Semua Gedung`, `Semua Area`, `Ada Stok`, `Blok Ekspedisi`) MUST use neutral high-contrast active styling (`bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100`) or a subtle tint (`bg-indigo-50 text-indigo-700 border-indigo-200`) — **NEVER** solid `bg-indigo-600` stacked directly below/beside a solid `bg-indigo-600` primary action button (`Relokasi Rak`, `+ Tambah`), which breaks visual hierarchy and makes the header look heavy.
+4. **HARD CONSTRAINT — Anti-Collision Header Flexbox Law (Pelajaran Bug Nyata `RackCapacityDashboard.tsx`)**:
+   - **DILARANG KERAS** memasang `shrink-0` pada container grup tombol `flex-wrap` (`<div className="flex flex-wrap items-center gap-2 shrink-0">`) yang duduk sejajar (`flex-row` / `md:flex-row` / `xl:flex-row`) dengan blok judul `min-w-0`!
+   - **Mengapa Fatal**: Di CSS Flexbox, `shrink-0` pada anak `flex-wrap` memaksa container mempertahankan lebar `max-content` satu barisnya (mis. `~950px` untuk 6–7 tombol). Akibatnya, blok judul di kiri tergepeng menjadi kolom vertikal `~80px` (`KAPASITAS / WAREHOUSE / (TOTAL)`), tombol pertama **menabrak/menimpa teks KPI**, dan tombol di kanan **terpotong keluar batas kartu (`overflow-x-hidden`)**.
+   - **Pola Wajib Header Kartu & Halaman**:
+     ```tsx
+     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 min-w-0">
+       {/* Judul/KPI wajib punya lantai lebar minimum agar tidak pernah gepeng 1 kata per baris */}
+       <div className="flex items-center gap-3 min-w-[240px] flex-1">...</div>
+
+       {/* Grup aksi: TANPA shrink-0, tinggi seragam h-9, maks 3-4 tombol tampil + overflow Lainnya */}
+       <div className="flex flex-wrap items-center gap-1.5 min-w-0">...</div>
+     </div>
+     ```
+   - **Batas Maksimal Tombol Terlihat di Header (`<= 4` Kontrol)**: Jika sebuah header memiliki lebih dari **3–4 tombol aksi**, pindahkan aksi utilitas/sekunder (seperti `Rekomendasi Pindah`, `Rekomendasi Stock Take`, `Setup Kapasitas`, `Export CSV`, `Lokasi & Print`) ke **1 tombol `Lainnya` (`⋯`)** berbasis portal **`<ResponsiveMenuPopover>`**, dan letakkan indikator pasif (`Auto-sync HH:mm`) secara ringkas di baris subjudul agar toolbar tetap ramping di semua ukuran layar (`768px`–`2560px`) maupun zoom `67%`–`150%`.
 
 ---
 
-## 6. Global Layout Container & Zoom In/Out Clamping
+## 6. Global Layout Container & Zoom In/Out Elasticity
 
-1. **Max-Width Boundary (`max-w-[1600px] w-full mx-auto`)**:
-   - All main view bodies and workspaces MUST be wrapped in a consistent container:
-     `<div className="w-full max-w-[1600px] mx-auto px-3 sm:px-4 lg:px-6 py-4 space-y-4">`
-   - **Anti-Void & Anti-Infinite-Stretch**: This prevents ultra-wide monitors (`1920px`, `2560px`, `4K`) or browser Zoom-Out (`67%`–`90%`) from stretching table rows into endless single-line voids with miles of empty space between columns.
-   - **No Ultra-Narrow Isolations**: Conversely, never isolate full desktop dashboards into an arbitrary `max-w-4xl` box unless it is explicitly an isolated single-form document.
+1. **Fluid Workspace Width (`w-full max-w-full`) & Anti-Dead-Zone**:
+   - Workspace operasional padat (tabel pesanan, inventory, kapasitas rak, roster shift, denah 2D/3D) menggunakan kontainer elastis penuh `w-full max-w-full min-w-0` agar saat pengguna melakukan Zoom Out (`67%`–`90%`) atau membuka di monitor lebar (`1920px+`), tidak muncul dead-zone kosong di kiri/kanan. Untuk halaman form/dokumen tunggal, gunakan `max-w-[1600px] mx-auto` secukupnya.
+   - **No Ultra-Narrow Isolations**: Jangan mengisolasi dashboard desktop penuh ke dalam kotak sempit `max-w-4xl` kecuali memang dokumen/form tunggal.
 2. **Fluid Elasticity Under Browser Zoom**:
-   - **Zoom In (`110%`–`150%`)**: Flexible wrap layouts (`flex flex-wrap items-center gap-2`), collapsible secondary filters, and isolated table wrappers (`w-full overflow-x-auto`) ensure no horizontal breakage of the outer page.
-   - **Zoom Out (`67%`–`90%`)**: Container auto-centering (`mx-auto`) keeps the visual focal point centered with balanced left and right margins.
+   - **Zoom In (`110%`–`150%`)**: Header & toolbar wajib memakai `flex-wrap` tanpa `shrink-0` pada grup tombol (hanya tombol individual yang memakai `whitespace-nowrap`), filter sekunder dapat dilipat, dan wrapper tabel terisolasi (`w-full overflow-x-auto`) agar tidak pernah terjadi tumpang-tindih teks atau terpotong ke kanan.
+   - **Zoom Out (`67%`–`90%`)**: Grid kartu wajib menambahkan breakpoints kolom bertingkat (`2xl:` / `min-[2000px]:`) agar ruang ekstra dimanfaatkan merata.
 
 ---
 

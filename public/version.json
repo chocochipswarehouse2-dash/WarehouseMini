@@ -1,11 +1,11 @@
 {
-  "version": "v2.74.2",
-  "versionCode": 942,
+  "version": "v2.74.3",
+  "versionCode": 943,
   "buildDate": "12 Desember 2026",
-  "buildHash": "wms-261212-v942-1122",
-  "releaseTitle": "WMS v2.74.2 — Perbaikan Nama Produk Asli DealPOS Utuh di Semua Modul",
+  "buildHash": "wms-261212-v943-1333",
+  "releaseTitle": "WMS v2.74.3 — Perbaikan Header Kapasitas Rak Anti-Tumpang-Tindih & Penguatan Skill UI/UX",
   "releaseNotes": [
-    "Perbaiki bug cleanProductName yang memotong prefix tanda hubung (SC -, EOS -, DS150 -, dll.) pada 6.287 SKU dan pulihkan cache browser otomatis hemat egress."
+    "Memperbaiki tabrakan header Kapasitas Rak (hapus shrink-0 pada grup tombol flex-wrap, gabung aksi sekunder ke menu Lainnya, rapikan pill filter gedung) serta memperkuat guardrail skill UI/UX."
   ],
   "minSupportedVersion": "v2.0.0"
 }

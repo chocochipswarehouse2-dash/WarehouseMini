@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.74.2",
-  "versionCode": 942,
+  "version": "v2.74.3",
+  "versionCode": 943,
   "buildDate": "12 Desember 2026",
-  "buildHash": "wms-261212-v942-1122",
-  "releaseTitle": "WMS v2.74.2 — Perbaikan Nama Produk Asli DealPOS Utuh di Semua Modul",
+  "buildHash": "wms-261212-v943-1333",
+  "releaseTitle": "WMS v2.74.3 — Perbaikan Header Kapasitas Rak Anti-Tumpang-Tindih & Penguatan Skill UI/UX",
   "releaseNotes": [
-    "Perbaiki bug cleanProductName yang memotong prefix tanda hubung (SC -, EOS -, DS150 -, dll.) pada 6.287 SKU dan pulihkan cache browser otomatis hemat egress."
+    "Memperbaiki tabrakan header Kapasitas Rak (hapus shrink-0 pada grup tombol flex-wrap, gabung aksi sekunder ke menu Lainnya, rapikan pill filter gedung) serta memperkuat guardrail skill UI/UX."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.74.2",
+    "versionCode": 942,
+    "buildDate": "12 Desember 2026",
+    "buildHash": "wms-261212-v942-1122",
+    "releaseTitle": "WMS v2.74.2 — Perbaikan Nama Produk Asli DealPOS Utuh di Semua Modul",
+    "releaseNotes": [
+      "Perbaiki bug cleanProductName yang memotong prefix tanda hubung (SC -, EOS -, DS150 -, dll.) pada 6.287 SKU dan pulihkan cache browser otomatis hemat egress."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.74.1",
     "versionCode": 941,
@@ -102,17 +113,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "9 Desember 2026",
     "buildHash": "wms-261209-v921-0911",
     "releaseTitle": "WMS v2.72.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.72.0",
-    "versionCode": 920,
-    "buildDate": "9 Desember 2026",
-    "buildHash": "wms-261209-v920-0828",
-    "releaseTitle": "WMS v2.72.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
     ],
