@@ -24,10 +24,10 @@ Panduan wajib untuk **SEMUA agen coding** yang menyentuh modul Fulfilment Pesana
 
 ---
 
-## 2. Aturan Baku Alur Impor & Status (10 Tab)
+## 2. Aturan Baku Alur Impor & Status (11 Tab: `Semua` + 10 Tab Status)
 
-10 Tab Shopee (`StatusTabKey`):
-`Siap Diproses` (`new`) | `Pre-order` (`preorder`) | `Sedang Diproses` (`processing`, `packed`) | `Menunggu Pickup/Drop` (`ready_pickup`) | `Pending` (`pending`) | `On Hold` (`hold`) | `Perlu Dicek` (`check`) | `Selesai` (`handed_over`) | `Batal` (`cancelled`) | `Pengembalian` (`returned`)
+11 Tab Online Fulfilment (`StatusTabKey`, seragam di `ShopeeTab.tsx`, `TikTokTab.tsx`, & `OnlineMarketplaceTab.tsx`):
+`Semua` (`semua`, paginasi server lintas semua status) | `Siap Diproses` (`new`) | `Pre-order` (`preorder`) | `Sedang Diproses` (`processing`, `packed`) | `Menunggu Pickup/Drop` (`ready_pickup`) | `Pending` (`pending`) | `On Hold` (`hold`) | `Perlu Dicek` (`check`) | `Selesai` (`handed_over`) | `Batal` (`cancelled`) | `Pengembalian` (`returned`)
 
 ### Invarian Kritis Impor (`buildOnlineImportPreview`):
 1. **Semua Pesanan Baru `Perlu Dikirim` Wajib Masuk `Siap Diproses` (`new`) atau `Pre-order` (`preorder`)**:
@@ -72,13 +72,13 @@ Panduan wajib untuk **SEMUA agen coding** yang menyentuh modul Fulfilment Pesana
    - `No` *(sticky kiri: `#No` + `Tgl Proses` (`daily_seq_date`) + `No. Pesanan` + `batch_id`, tanpa info Bayar)* | `Opsi Pengiriman` | `Batas Kirim` | `Status & Resi` *(WMS badge + Status Picking badge + resi)* | `Nama Cust` | `No HP` *(hanya No HP; alamat & metode bayar tampil lengkap di Modal Detail Pesanan)* | `SKU` | `Nama Produk` | `Qty` | `Lokasi` *(pill rak warehouse + pill store matching `LMP [2]`)* | `Aksi` *(tanpa tombol `Lihat Detail` karena klik baris membuka Detail)*.
    - Tabel memakai container `w-full max-w-full`, wrapper tabel **`w-full overflow-x-auto`** (DILARANG `lg:overflow-x-visible`), serta `<table className="w-full min-w-[1040px] lg:table-fixed text-left border-collapse">` dengan lebar kolom persentase (total `100%`, khusus kolom **`Aksi` minimal `w-[8.5%]`** + CTA compact `w-full max-w-full whitespace-normal leading-tight`) agar **auto-scale saat zoom-out** dan tidak pernah memotong tombol `Aksi` di tab `Pending`/`On Hold`/`Pre-order`/`Perlu Dicek`, serta **border tegas (`border-r`, `border-t-2`, baris zebra bergantian)** agar pemisahan antar kolom dan antar pesanan multi-item sangat jelas.
    - Gunakan `rowSpan` untuk item pesanan agar kolom `SKU`, `Nama Produk`, `Qty`, & `Lokasi` sejajar per baris item (`colSpan={showLokasiCol ? 4 : 3}` pada baris ekspansi).
-   - **Kolom Kontekstual Fase Post-Gudang**: Tab `Menunggu Pickup/Drop`, `Selesai`, `Batal`, & `Pengembalian` menyembunyikan kolom `Lokasi` & `Batas Kirim` (10 kolom total), diganti kolom **`Waktu Siap`** / **`Waktu Update`** / **`Alasan Batal`** / **`Info Pengembalian`** (`w-[11%]`, `Aksi w-[5.5%]`), serta menyembunyikan info lokasi/stok di `renderItemRows(order, true)`, Mobile List, Card Strip, & filter `Batas Kirim`.
+   - **Kolom Kontekstual Fase Post-Gudang**: Tab `Semua`, `Menunggu Pickup/Drop`, `Selesai`, `Batal`, & `Pengembalian` menyembunyikan kolom `Lokasi` & `Batas Kirim` (10 kolom total), diganti kolom **`Waktu Update`** (`Semua`/`Selesai`) / **`Waktu Siap`** / **`Alasan Batal`** / **`Info Pengembalian`** (`w-[11%]`, `Aksi w-[5.5%]`), serta menyembunyikan info lokasi/stok di `renderItemRows(order, true)`, Mobile List, Card Strip, & filter `Batas Kirim`.
 2. **Filter `Batas Kirim` & Realtime Countdown**:
    - Tersedia filter `Batas Kirim` (`OVERDUE`, `URGENT_6H`, `TODAY`, `TOMORROW`, `GT_24H`) bersama filter Ekspedisi, Batch, Status Picking, & Tgl Proses.
    - Timer `1 detik` pada tab aktif untuk menampilkan detik (`Sisa 02j 14m 08d`) saat sisa waktu `< 6 jam`.
 3. **Egress & Skalabilitas Arsip**:
    - `fetchOnlineOrders` memisahkan query aktif vs arsip (1000 aktif + 200 arsip terbaru + count probes) yang wajib terfilter per `marketplace` (`marketplace=eq.${mp}`), serta menjaga watermark gate dengan total DB count (`wm.totalCount`) per marketplace.
-   - Tab `Selesai`, `Batal`, & `Pengembalian` menggunakan paginasi server `fetchOnlineArchivePage` (`50` baris/halaman + filter tanggal/search/Tgl Proses) per `marketplace`.
+   - Tab `Semua` (`status: 'all'`), `Selesai`, `Batal`, & `Pengembalian` menggunakan paginasi server `fetchOnlineArchivePage` (`50` baris/halaman + filter tanggal/search/Tgl Proses) per `marketplace` (0 byte egress tambahan saat tab default `Siap Diproses` dibuka).
    - Semua kode modul Shopee & TikTok wajib menggunakan terminologi Indonesia natural (`.agents/skills/wms-antislop-copy/SKILL.md`).
 
 ---

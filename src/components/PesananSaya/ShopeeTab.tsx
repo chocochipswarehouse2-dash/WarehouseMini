@@ -127,6 +127,7 @@ interface ShopeeTabProps {
 }
 
 type StatusTabKey =
+  | 'semua'
   | 'siap_diproses'
   | 'preorder'
   | 'sedang_diproses'
@@ -462,12 +463,13 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
 
   // Coarse 60s clock hanya untuk jeda impor & filter batas kirim; countdown baris diisolasi di <OnlineDeadlineCountdown />
   const isPostWarehouseTab =
+    activeTab === 'semua' ||
     activeTab === 'menunggu_pickup' ||
     activeTab === 'selesai' ||
     activeTab === 'batal' ||
     activeTab === 'pengembalian';
   const isArchiveTab =
-    activeTab === 'selesai' || activeTab === 'batal' || activeTab === 'pengembalian';
+    activeTab === 'semua' || activeTab === 'selesai' || activeTab === 'batal' || activeTab === 'pengembalian';
   const showDeadlineCol = !isPostWarehouseTab;
   const showLokasiCol = !isPostWarehouseTab;
   const hasLastImportJob = importJobs.length > 0;
@@ -704,12 +706,13 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
 
   useEffect(() => {
     if (!isArchiveTab || storageMode !== 'table') return;
-    const statusMap: Record<'selesai' | 'batal' | 'pengembalian', 'handed_over' | 'cancelled' | 'returned'> = {
+    const statusMap: Record<'semua' | 'selesai' | 'batal' | 'pengembalian', 'all' | 'handed_over' | 'cancelled' | 'returned'> = {
+      semua: 'all',
       selesai: 'handed_over',
       batal: 'cancelled',
       pengembalian: 'returned',
     };
-    const statusVal = statusMap[activeTab as 'selesai' | 'batal' | 'pengembalian'];
+    const statusVal = statusMap[activeTab as 'semua' | 'selesai' | 'batal' | 'pengembalian'];
     let cancelled = false;
     const timer = setTimeout(async () => {
       setArchiveLoading(true);
@@ -764,6 +767,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
 
   const tabCounts = useMemo(() => {
     const counts: Record<StatusTabKey, number> = {
+      semua: 0,
       siap_diproses: 0,
       preorder: 0,
       sedang_diproses: 0,
@@ -794,6 +798,17 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
         unmappedOrderCount++;
       }
     }
+    counts.semua =
+      counts.siap_diproses +
+      counts.preorder +
+      counts.sedang_diproses +
+      counts.menunggu_pickup +
+      counts.pending +
+      counts.tahan +
+      counts.perlu_dicek +
+      counts.selesai +
+      counts.batal +
+      counts.pengembalian;
     return { counts, unmappedOrderCount };
   }, [orders, archiveCounts]);
 
@@ -1731,6 +1746,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
   };
 
   const statusTabs: Array<{ key: StatusTabKey; label: string; count: number; urgent?: boolean }> = [
+    { key: 'semua', label: 'Semua', count: tabCounts.counts.semua },
     { key: 'siap_diproses', label: 'Siap Diproses', count: tabCounts.counts.siap_diproses },
     { key: 'preorder', label: 'Pre-order', count: tabCounts.counts.preorder },
     { key: 'sedang_diproses', label: 'Sedang Diproses', count: tabCounts.counts.sedang_diproses },
@@ -2663,7 +2679,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                         <th className="py-2.5 px-2 w-[11%] border-r border-slate-200 dark:border-slate-700">
                           {activeTab === 'menunggu_pickup'
                             ? 'Waktu Siap'
-                            : activeTab === 'selesai'
+                            : activeTab === 'selesai' || activeTab === 'semua'
                               ? 'Waktu Update'
                               : activeTab === 'batal'
                                 ? 'Alasan Batal'
@@ -3033,6 +3049,19 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                         </div>
                                       </div>
                                     )}
+                                    {activeTab === 'semua' && (
+                                      <div className="space-y-0.5">
+                                        <div className="font-mono text-[10px] font-semibold text-slate-700 dark:text-slate-200">
+                                          {formatShortTimestamp(order.updated_at)}
+                                        </div>
+                                        <div
+                                          className="text-[9.5px] text-slate-500 dark:text-slate-400 leading-snug break-words line-clamp-2"
+                                          title={order.cancel_reason || order.hold_reason || order.marketplace_status || badge.label}
+                                        >
+                                          {order.cancel_reason || order.hold_reason || order.marketplace_status || badge.label}
+                                        </div>
+                                      </div>
+                                    )}
                                     {activeTab === 'selesai' && (
                                       <div className="space-y-0.5">
                                         <div className="font-mono text-[10px] font-semibold text-slate-700 dark:text-slate-200">
@@ -3345,7 +3374,7 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                             {formatShortTimestamp(order.shipping_arranged_at || order.updated_at)}
                           </div>
                         </>
-                      ) : activeTab === 'selesai' ? (
+                      ) : activeTab === 'selesai' || activeTab === 'semua' ? (
                         <>
                           <div className="text-[10px] text-slate-400">Waktu Update</div>
                           <div className="font-mono text-[10.5px] font-semibold text-slate-800 dark:text-slate-100 truncate">

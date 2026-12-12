@@ -3969,7 +3969,7 @@ export async function fetchOnlineOrders(
 }
 
 export async function fetchOnlineArchivePage(params: {
-  status: 'handed_over' | 'cancelled' | 'returned';
+  status: 'all' | 'handed_over' | 'cancelled' | 'returned';
   marketplace?: string;
   courierGroup?: string;
   seqDate?: string;
@@ -3983,7 +3983,10 @@ export async function fetchOnlineArchivePage(params: {
   const page = Math.max(1, params.page || 1);
   const offset = (page - 1) * pageSize;
 
-  const filters: string[] = [`wms_status=eq.${encodeURIComponent(params.status)}`];
+  const filters: string[] = [];
+  if (params.status !== 'all') {
+    filters.push(`wms_status=eq.${encodeURIComponent(params.status)}`);
+  }
   if (params.marketplace) {
     filters.push(`marketplace=eq.${encodeURIComponent(params.marketplace)}`);
   }
@@ -4016,7 +4019,8 @@ export async function fetchOnlineArchivePage(params: {
   }
 
   const { url, key } = getFulfilmentSupabaseConfig();
-  const query = `select=${ORDERS_SELECT_COLS}&${filters.join('&')}&order=updated_at.desc&limit=${pageSize}&offset=${offset}`;
+  const filterQs = filters.length > 0 ? `${filters.join('&')}&` : '';
+  const query = `select=${ORDERS_SELECT_COLS}&${filterQs}order=updated_at.desc&limit=${pageSize}&offset=${offset}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
