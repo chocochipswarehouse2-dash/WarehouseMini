@@ -9955,6 +9955,7 @@ export async function syncSmartLowEgressCache(): Promise<SmartDeltaSyncResult> {
           if (cloudStockResetEpoch > 0) localStorage.setItem('wms_last_stock_reset_epoch', String(cloudStockResetEpoch));
           if (latestLogId > 0) advanceLastSeenLogId(latestLogId);
           localStorage.setItem('wms_loc_sync_v6_done', 'true');
+          localStorage.setItem('wms_master_names_verbatim_v1', 'done');
           if (typeof window !== 'undefined' && freshCatalog.length > 0) {
             window.dispatchEvent(new CustomEvent('wms_full_locations_refreshed', { detail: freshCatalog }));
             window.dispatchEvent(new CustomEvent('wms_catalog_updated'));
@@ -10088,6 +10089,87 @@ export async function syncSmartLowEgressCache(): Promise<SmartDeltaSyncResult> {
         }
       } catch (err) {
         console.warn('master delta sync warning:', err);
+      }
+
+      // CASE 2.6: One-time ultra-low-egress repair for existing IndexedDB caches whose dashed DealPOS names
+      // (e.g. "SC - Biondy Skirt Navy", "EOS - ...") were stripped by legacy `cleanProductName` (<v2.74.1).
+      // Fetches ONLY 2 tiny columns (`sku,nama_produk`) for dashed rows (~110 KB gzipped ONCE per browser,
+      // saving >95% egress vs wiping 29k full master_produk rows) and never runs again once marked done.
+      try {
+        const verbatimFlagKey = 'wms_master_names_verbatim_v1';
+        if (localMasterCount > 0 && localStorage.getItem(verbatimFlagKey) !== 'done') {
+          const dashedRows: Array<{ sku?: string; nama_produk?: string }> = [];
+          let repairOffset = 0;
+          let repairFetchOk = true;
+          while (repairOffset < 15000) {
+            const page = await supabaseFetch<Array<{ sku?: string; nama_produk?: string }>>(
+              'master_produk',
+              'GET',
+              null,
+              `select=sku,nama_produk&nama_produk=ilike.*-*&order=sku.asc&limit=1000&offset=${repairOffset}`
+            ).catch(() => null);
+            if (!Array.isArray(page)) {
+              repairFetchOk = false;
+              break;
+            }
+            if (page.length === 0) break;
+            dashedRows.push(...page);
+            if (page.length < 1000) break;
+            repairOffset += 1000;
+          }
+
+          if (repairFetchOk) {
+            if (dashedRows.length > 0) {
+              const all =
+                memoryProductCache && memoryProductCache.length > 0
+                  ? memoryProductCache
+                  : await getAllProductsFromLocalDb().catch(() => [] as ProductItem[]);
+              if (all && all.length > 0) {
+                const byKey = new Map<string, ProductItem>();
+                for (let i = 0; i < all.length; i++) {
+                  const it = all[i];
+                  const k = String(it?.k || (it as any)?.sku || '').trim().toUpperCase();
+                  if (k) byKey.set(k, it);
+                }
+                const patched: ProductItem[] = [];
+                for (let i = 0; i < dashedRows.length; i++) {
+                  const r = dashedRows[i];
+                  const skuKey = String(r?.sku || '').trim().toUpperCase();
+                  const officialName = cleanProductName(String(r?.nama_produk || '').trim());
+                  if (!skuKey || !officialName) continue;
+                  const existing = byKey.get(skuKey);
+                  if (!existing) continue;
+                  const curName = String(existing.p || existing.nama_produk || existing.n || '').trim();
+                  if (curName !== officialName) {
+                    const updated: ProductItem = {
+                      ...existing,
+                      p: officialName,
+                      nama_produk: officialName,
+                      ...(existing.n !== undefined ? { n: officialName } : {}),
+                    };
+                    patched.push(updated);
+                    byKey.set(skuKey, updated);
+                  }
+                }
+                if (patched.length > 0) {
+                  await saveProductsToLocalDb(patched, 'merge');
+                  memoryProductCache = Array.from(byKey.values());
+                  memoryProductLastFetch = Date.now();
+                  setGlobalProductCatalog(memoryProductCache);
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(new CustomEvent('wms_full_locations_refreshed', { detail: memoryProductCache }));
+                    window.dispatchEvent(new CustomEvent('wms_catalog_updated'));
+                  }
+                  didMasterDelta = true;
+                  masterDeltaCount += patched.length;
+                }
+              }
+            }
+            localStorage.setItem(verbatimFlagKey, 'done');
+          }
+        }
+      } catch (err) {
+        console.warn('master dashed-name repair warning:', err);
       }
 
       // CASE 3: Normal incremental warehouse mutations (`latestLogId > localLastLogId`)

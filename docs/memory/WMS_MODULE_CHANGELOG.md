@@ -4,6 +4,11 @@
 
 ---
 
+## v2.74.2 — 12 Desember 2026
+- **Perbaikan Nama Produk Resmi DealPOS Terpotong di Seluruh Modul (`src/utils/sortUtils.ts`, `src/services/supabase.ts`)**:
+  - **Fix `cleanProductName` (`sortUtils.ts`)**: Memperbaiki bug pemotongan segmen tanda hubung (`-`) pada `cleanProductName()` yang sebelumnya membuang prefix resmi DealPOS pada **6.287 SKU** (seperti `SC - Biondy Skirt Navy` menjadi `Biondy Skirt Navy`, `EOS - ...`, `DS150 - ...`, `~SC - ...`, `A-Line`, `T-Shirt`). Kini `cleanProductName()` hanya menghapus segmen yang benar-benar duplikat identik (`A - A - A`) dan mempertahankan seluruh nama resmi DealPOS **100% utuh apa adanya** lintas semua modul (`Inventory`, `Katalog`, `Picking`, `Pesanan`, `Mutasi`, `Stock Opname`, `Distribusi`, `Scan Packing`, `Cetak`, `AI`).
+  - **Auto-Repair Cache IndexedDB Hemat Egress (`supabase.ts`, `wms_master_names_verbatim_v1`)**: Menambahkan perbaikan 1-kali (`CASE 2.6` di `syncSmartLowEgressCache`) yang hanya menarik 2 kolom ringan (`sku,nama_produk`) untuk baris bertanda `-` (~110 KB gzipped sekali per browser, hemat >95% egress dibanding unduh ulang 29.000 baris penuh) agar browser yang sudah terlanjur menyimpan nama terpotong di IndexedDB otomatis pulih ke nama asli DealPOS.
+
 ## v2.74.1 — 12 Desember 2026
 - **Perbaikan Error Server Google Apps Script IG Live (`gas/ig_live_backend.js`)**:
   - **Retry Exponential Backoff (`withRetry` & `isTransientGoogleError`)**: Membungkus operasi SpreadsheetApp RPC (`getActiveSpreadsheet`, `openById`, `getValues`, `setValues`, `clearContent`, `rapikanFormatTabel`) dengan retry 3× (jeda 2s/4s) agar tahan terhadap error transient Google (`We're sorry, a server error occurred. Please wait a bit and try again.`).

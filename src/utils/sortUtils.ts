@@ -302,7 +302,7 @@ export function cleanProductName(name: string): string {
   if (!name) return '';
   let cleaned = name.trim();
 
-  // 1. Strip (Size: ... anything ...) until balanced
+  // 1. Strip legacy corrupt "(Size: ... anything ...)" until balanced
   while (cleaned.includes('(Size:')) {
     const idx = cleaned.indexOf('(Size:');
     let depth = 0;
@@ -325,38 +325,47 @@ export function cleanProductName(name: string): string {
     cleaned = cleaned.trim();
   }
 
-  // 2. Comprehensive deduplication of multi-segment repetitive names (e.g. A - A - A)
-  const separatorRegex = /\s*[-â€“â€”|]\s*/;
-  if (separatorRegex.test(cleaned)) {
-    const rawParts = cleaned.split(separatorRegex).map((p) => p.trim()).filter(Boolean);
+  // 2. Deduplicate ONLY genuinely repeated legacy segments (e.g. "Genevive Shorts Black (M) - GENEVIVE SHORTS BLACK (M) - GENEVIVE SHORTS BLACK (M)").
+  //    CRITICAL INVARIANT: NEVER strip or discard distinct non-duplicate segments such as official DealPOS prefixes/hyphens
+  //    ("SC - Biondy Skirt Navy", "EOS - Ursula Top Marigold", "DS150 - ...", "~SC - ...", "A-Line Skirt", "T-Shirt").
+  //    Only split on spaced separators (` - `, ` – `, ` — `, ` | `), and ONLY rewrite when an actual duplicate segment is found.
+  const spacedSeparatorRegex = /\s+[-–—|]\s+/;
+  if (spacedSeparatorRegex.test(cleaned)) {
+    const rawParts = cleaned.split(spacedSeparatorRegex).map((p) => p.trim()).filter(Boolean);
     if (rawParts.length > 1) {
-      // Normalizer helper: strips parentheses, spaces, punctuation, case
       const normalizeSeg = (s: string) =>
         s.toLowerCase().replace(/[\(\)\[\]\-_/]/g, ' ').replace(/\s+/g, ' ').trim();
+      const isMixedCase = (s: string) => /[A-Z]/.test(s) && /[a-z]/.test(s);
 
       const uniqueParts: string[] = [];
       const seenNormalized: string[] = [];
+      let hadDuplicate = false;
 
       for (const part of rawParts) {
         const norm = normalizeSeg(part);
         if (!norm) continue;
 
-        const isDuplicate = seenNormalized.some(
+        const dupIdx = seenNormalized.findIndex(
           (seen) =>
             seen === norm ||
-            (seen.length > 4 && norm.length > 4 && (seen.startsWith(norm) || norm.startsWith(seen)))
+            (seen.length > 6 && norm.length > 6 && (seen.startsWith(norm) || norm.startsWith(seen)))
         );
 
-        if (!isDuplicate) {
+        if (dupIdx !== -1) {
+          hadDuplicate = true;
+          // Upgrade ALL-CAPS duplicate to mixed-case (Title Case) in place when available
+          if (!isMixedCase(uniqueParts[dupIdx]) && isMixedCase(part)) {
+            uniqueParts[dupIdx] = part;
+          }
+        } else {
           uniqueParts.push(part);
           seenNormalized.push(norm);
         }
       }
 
-      if (uniqueParts.length > 0) {
-        // Prioritize segment with mixed case (Title Case) over ALL-CAPS
-        const mixedCasePart = uniqueParts.find((p) => /[A-Z]/.test(p) && /[a-z]/.test(p));
-        cleaned = mixedCasePart || uniqueParts[0];
+      // Only rewrite if an actual duplicate segment was removed — keep all distinct segments intact!
+      if (hadDuplicate && uniqueParts.length > 0) {
+        cleaned = uniqueParts.join(' - ');
       }
     }
   }

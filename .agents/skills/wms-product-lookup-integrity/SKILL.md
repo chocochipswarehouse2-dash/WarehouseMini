@@ -20,6 +20,7 @@ description: Standar WAJIB lookup nama produk & size di WMS Inventory. Master Pr
 5. **Tampilkan nilai `master_produk` APA ADANYA (Verbatim)**:
    - Jika di `master_produk` tertulis `Default`, tampilkan `Default` (JANGAN diubah ke `-` atau `ALL`).
    - Jika tertulis `ALL`, tampilkan `ALL`.
+   - **DILARANG memotong prefix/segmen tanda hubung (`-`) pada `nama_produk` resmi DealPOS (`v2.74.2`)**: `cleanProductName()` (`src/utils/sortUtils.ts`) HANYA boleh menghapus segmen yang benar-benar duplikat identik (mis. `"A - A - A"`) dan WAJIB mempertahankan seluruh segmen unik apa adanya (`SC - Biondy Skirt Navy`, `EOS - Ursula Top Marigold`, `DS150 - ...`, `~SC - ...`, `A-Line`, `T-Shirt`). Bug lama pada `cleanProductName` sempat membuang segmen prefix di 6.287 SKU bertanda `-`; pemulihan cache IndexedDB perangkat eksisting dilakukan 1x via `CASE 2.6` (`wms_master_names_verbatim_v1`, ~110 KB gzipped) di `syncSmartLowEgressCache`.
    - Saat import CSV Master Produk di `UpdateDatabaseModal.tsx`, WAJIB simpan kolom Variant/Size apa adanya (kosong → `'Default'`), DILARANG KERAS menjalankan regex/sanitizer/extractSizeFromSku yang mengarang size (`A->ALL`, `B->XS`, `G->XXL`, dll.).
 6. Setiap perubahan `master_produk` (import CSV atau skrip) WAJIB menaikkan epoch (`bumpCloudCacheEpoch('MASTER_IMPORT')`) atau `updated_at` agar delta sync di semua perangkat aktif.
 6. Nama dari katalog marketing (`katalogBatch.deskripsi`, `initial325bData`) hanyalah bantuan pencarian. Saat user memilih produk dan sebelum menyimpan, WAJIB disejajarkan ke master via `lookupProductBySku(sku)` / `alignItemWithMasterProduct`.
@@ -39,6 +40,7 @@ description: Standar WAJIB lookup nama produk & size di WMS Inventory. Master Pr
 - [ ] `19LTO008OL` = size `-` / `Default` (BUKAN `L`).
 - [ ] `B138CM` = size `-` / `Default` (BUKAN `M`).
 - [ ] `DF26KBF03DDC` → "Taylor Pants Denim Blue" / S di Alter, Rekap, Mutasi, Inventory, AI.
+- [ ] `SE038NVS` → `"SC - Biondy Skirt Navy"`, `EOST207MGM` → `"EOS - Ursula Top Marigold"`, `DS100B026BNL` → `"DS100 - Laudre Pants Brown"` (prefix & tanda `-` utuh di semua modul, bukan terpotong).
 - [ ] Tidak ada regex akhiran huruf baru (`/[A-Z0-9]([SML])$/`) di util lookup.
 - [ ] Tidak ada fallback `prefix.get(sku.slice(...))` untuk nama.
 - [ ] Form pilih produk memanggil `lookupProductBySku` saat select & saat submit.

@@ -12,7 +12,7 @@
 - **Penyimpanan Foto & Email/Sheet**: Google Apps Script (`gas/`) -> Google Drive + Google Sheets + `MailApp`.
 - **Server Proxy AI & Push**: `api/ai.js` (`@google/genai` server-side `gemini-3.1-flash-lite` & `gemini-4-hydrogen`, SSE streaming) dan `server.ts`.
 - **Single Source of Truth**:
-  - Nama & Size Produk -> **Master Produk** (`lookupProductBySku` di `src/utils/productLookup.ts`).
+  - Nama & Size Produk -> **Master Produk** (`lookupProductBySku` di `src/utils/productLookup.ts`, `cleanProductName` di `src/utils/sortUtils.ts`). Nama resmi DealPOS termasuk prefix & tanda hubung (`SC - ...`, `EOS - ...`, `DS150 - ...`, `~SC - ...`, `A-Line`, `T-Shirt`) wajib tampil **apa adanya (verbatim)** lintas seluruh modul (`v2.74.2`, pemulihan 1x cache IndexedDB perangkat lama via `wms_master_names_verbatim_v1` ~110 KB).
   - Mutasi Stok -> **`log_produk`** (append-only, dilarang auto-adjust kecuali Approve Stock Opname).
   - Korelasi Picking WA -> **`invoice_picking`** unik (bukan `no_sj`).
   - Data Retur Barang -> **`public.retur_barang`** (`RTR-...`), terisolasi 100% dari `manual_shipment`.
