@@ -1165,8 +1165,8 @@ export const PutawayWorkspaceModal: React.FC<PutawayWorkspaceModalProps> = ({
 
             {/* MODE 2 GUIDED PUTAWAY SPOTLIGHT */}
             {guidedItem && (
-              <div className="p-3 sm:p-4 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border-2 border-indigo-400 dark:border-indigo-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in duration-150">
-                <div className="min-w-0 space-y-1">
+              <div className="p-3 sm:p-4 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border-2 border-indigo-400 dark:border-indigo-700 flex flex-wrap items-center justify-between gap-3 animate-in fade-in duration-150 min-w-0">
+                <div className="min-w-[220px] flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-black uppercase">
                       Mode Panduan Scan SKU
@@ -1191,7 +1191,7 @@ export const PutawayWorkspaceModal: React.FC<PutawayWorkspaceModalProps> = ({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   {guidedItem.recommended_lokasi && (
                     <>
                       <button

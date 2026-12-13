@@ -1524,8 +1524,8 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
         {/* Main Single-Elevation Workspace Container (Marketplace / Manual Shipment Standard) */}
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-x-clip">
           {/* 1. Stage Tabs Strip (5 Uniform Workflow Tabs — Horizontal Scrollable on Mobile) */}
-          <div className="border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 pt-2.5 pb-0 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar -mx-1 px-1">
+          <div className="border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 pt-2.5 pb-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 min-w-0">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar -mx-1 px-1 min-w-[240px] flex-1">
               {(
                 [
                   { id: 'baru', label: 'Baru', count: stageCounts.baru },
@@ -1566,7 +1566,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
             </div>
 
             {/* Right Toolbar Actions (Max 1 Solid Primary Button + Neutral Outlines) */}
-            <div className="flex items-center justify-between lg:justify-end gap-2 pb-2.5 lg:pb-2 shrink-0 flex-wrap">
+            <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 pb-2.5 lg:pb-2 min-w-0">
               {/* 2-Mode Switcher: Tabel | Kartu */}
               <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
                 <button

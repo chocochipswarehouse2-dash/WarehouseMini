@@ -672,9 +672,9 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
           )}
 
           {/* Tahap 1: Lembar Ceklis Admin */}
-          <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div>
-              <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+          <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+            <div className="min-w-[220px] flex-1">
+              <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
                 <span>1. Lembar Ceklis Admin (Urut Nomor Pesanan)</span>
                 {checklistPrinted && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700">
@@ -686,7 +686,7 @@ export const OnlineProcessBatchModal: React.FC<OnlineProcessBatchModalProps> = (
                 Berisi No. Urut #{planned.seqStart}–#{planned.seqEnd}, No. Pesanan, semua barang, hadiah, & kemasan untuk diceklis admin.
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               {onPrintLabelA6 && (
                 <button
                   type="button"

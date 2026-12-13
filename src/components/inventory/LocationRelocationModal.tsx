@@ -1455,12 +1455,12 @@ export const LocationRelocationModal: React.FC<LocationRelocationModalProps> = (
                MULTI-ROUTE SUCCESS RESULT VIEW
                ================================================================ */
             <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
+              <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 flex flex-wrap items-center justify-between gap-3 min-w-0">
+                <div className="flex items-start gap-3 min-w-[220px] flex-1">
                   <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
                     <CheckCircle2 className="w-5 h-5" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="text-sm font-black text-emerald-900 dark:text-emerald-200">
                       Relokasi {batchExecutionResult.totalRoutes} Rute Berhasil Dicatat!
                     </div>
@@ -1476,7 +1476,7 @@ export const LocationRelocationModal: React.FC<LocationRelocationModalProps> = (
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <button
                     type="button"
                     onClick={handleCopyBatchWaSummary}
@@ -1544,12 +1544,12 @@ export const LocationRelocationModal: React.FC<LocationRelocationModalProps> = (
                SINGLE-TARGET SUCCESS RESULT VIEW
                ================================================================ */
             <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
+              <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 flex flex-wrap items-center justify-between gap-3 min-w-0">
+                <div className="flex items-start gap-3 min-w-[220px] flex-1">
                   <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
                     <CheckCircle2 className="w-5 h-5" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="text-sm font-black text-emerald-900 dark:text-emerald-200">
                       Relokasi Stok Berhasil Dicatat!
                     </div>
@@ -1572,7 +1572,7 @@ export const LocationRelocationModal: React.FC<LocationRelocationModalProps> = (
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <button
                     type="button"
                     onClick={handleCopyWaSummary}

@@ -1355,8 +1355,8 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
               <Clock className="w-44 h-44" />
             </div>
 
-            <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-              <div>
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-4 min-w-0">
+              <div className="min-w-[240px] flex-1">
                 <div className="flex flex-wrap items-center gap-2 mb-2">
                   <span className="px-3 py-1 bg-primary-500/20 border border-primary-500/40 text-primary-400 rounded-full text-xs font-black tracking-wider uppercase flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5" />
@@ -1371,7 +1371,7 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
               </div>
 
               {/* User Badge Info & Quick KPI */}
-              <div className="flex flex-wrap items-center gap-3 p-3.5 rounded-2xl bg-white/10 backdrop-blur-md border border-white/10 shrink-0">
+              <div className="flex flex-wrap items-center gap-3 p-3.5 rounded-2xl bg-white/10 backdrop-blur-md border border-white/10 min-w-0">
                 <div className="w-12 h-12 rounded-xl bg-gradient-to-tr from-primary-500 to-amber-400 flex items-center justify-center text-white font-black text-lg shadow-md">
                   {session?.name ? session.name.charAt(0).toUpperCase() : session?.username.charAt(0).toUpperCase()}
                 </div>

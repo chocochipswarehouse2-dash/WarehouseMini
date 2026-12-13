@@ -7477,8 +7477,8 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
       <div className="w-full max-w-full space-y-2.5 animate-in fade-in duration-200">
       {/* Minimized Active Picking Banner (quick resume right inside Tugas Picking list) */}
       {activeSJ && isMinimized && (
-        <div className="bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-xs">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5 shadow-xs min-w-0">
+          <div className="flex items-center gap-2.5 min-w-[220px] flex-1">
             <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
               <ScanBarcode className="w-4 h-4" />
             </div>
@@ -7501,7 +7501,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setIsMinimized(false)}

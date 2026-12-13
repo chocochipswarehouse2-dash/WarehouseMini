@@ -1822,12 +1822,12 @@ export const PerbaikanView: React.FC<PerbaikanViewProps> = React.memo(({
       {activeSection ? (
         <>
           {activeSection === 'reject' && (
-            <div className="bg-white dark:bg-[#131d31] p-2 sm:p-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-3.5">
+            <div className="bg-white dark:bg-[#131d31] p-2 sm:p-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 min-w-0">
+              <div className="flex items-center gap-3.5 min-w-[240px] flex-1">
                 <div className="w-11 h-11 rounded-2xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 flex items-center justify-center shrink-0 border border-rose-200 dark:border-rose-900 shadow-xs">
                   <AlertTriangle className="w-5 h-5" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
                       Antrean Pakaian Reject
@@ -1847,7 +1847,7 @@ export const PerbaikanView: React.FC<PerbaikanViewProps> = React.memo(({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+              <div className="flex flex-wrap items-center gap-2 justify-end min-w-0">
                 <button
                   type="button"
                   onClick={handleSyncPhysicalStock}
@@ -2056,8 +2056,8 @@ export const PerbaikanView: React.FC<PerbaikanViewProps> = React.memo(({
           {/* 1. Header Banner & Modul Indicator */}
           <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-2 sm:p-3 rounded-2xl sm:rounded-3xl shadow-lg border border-indigo-800/40 relative overflow-hidden">
         <div className="absolute right-0 top-0 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-2">
-          <div className="space-y-1">
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 min-w-0">
+          <div className="space-y-1 min-w-[260px] flex-1">
             <div className="inline-flex items-center gap-2 px-3 py-1 bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 rounded-full text-xs font-bold uppercase tracking-wider">
               <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
               <span>Sistem Terpadu WMS • Pengelolaan Perbaikan & Defect</span>
@@ -2076,7 +2076,7 @@ export const PerbaikanView: React.FC<PerbaikanViewProps> = React.memo(({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={handleSyncPhysicalStock}

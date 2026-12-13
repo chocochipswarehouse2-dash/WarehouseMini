@@ -2034,7 +2034,7 @@ const RecommendationSection: React.FC<{
     <div className="space-y-2.5">
       <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5">
         {/* Row 1: Search + Sort + Reset + Export */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
           <div className="relative flex-1 min-w-[200px] md:max-w-sm">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
@@ -2046,7 +2046,7 @@ const RecommendationSection: React.FC<{
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <div className="h-9 flex items-stretch">
               <RecSortSelect value={sortState} showValue={showValue} onChange={onSortSelectChange} />
             </div>

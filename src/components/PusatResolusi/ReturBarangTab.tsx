@@ -2596,8 +2596,8 @@ _Pusat Resolusi WMS Chocochips_`;
           {/* Toolbar Seragam Pesanan Saya (RekapToolbar Style) */}
           <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 p-3 sm:p-4 space-y-3 transition-colors">
             {/* 1. Header Bar */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-              <div className="min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 min-w-0">
+              <div className="min-w-[240px] flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h2 className="text-[15px] sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
                     Rekap Tiket Retur Barang
@@ -2615,7 +2615,7 @@ _Pusat Resolusi WMS Chocochips_`;
                 </div>
               </div>
 
-              <div className="w-full sm:w-auto flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 shrink-0 flex-wrap">
+              <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 sm:gap-2 min-w-0">
                 <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
                   <button
                     type="button"

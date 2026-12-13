@@ -1,11 +1,11 @@
 {
-  "version": "v2.75.1",
-  "versionCode": 951,
-  "buildDate": "12 Desember 2026",
-  "buildHash": "wms-261212-v951-1531",
-  "releaseTitle": "WMS v2.75.1 — Perbaikan Pencarian Parsial Multi-Kata (Nama Produk, SKU, #Urut) di Semua Tab Pesanan",
+  "version": "v2.75.2",
+  "versionCode": 952,
+  "buildDate": "13 Desember 2026",
+  "buildHash": "wms-261213-v952-0749",
+  "releaseTitle": "WMS v2.75.2 — Audit & Perbaikan Header Terjepit (Anti-Collision Flexbox) di 14 Modul",
   "releaseNotes": [
-    "Perbaiki pencarian tab Semua/Selesai/Batal/Pengembalian (fetchOnlineArchivePage) dan tab aktif di Shopee, TikTok, Website, WooCommerce, & IG Live agar mendukung pencarian parsial multi-kata untuk Nama Produk, SKU, #Urut, @username, No. HP, Resi, Batch, & Penerima, plus auto-reset halaman 1 dan tombol hapus cepat."
+    "Terapkan Anti-Collision Header Flexbox Law (flex-wrap, min-w-[240px] flex-1, tanpa shrink-0 pada grup tombol) pada ReturBarangTab (Rekap Tiket Retur Barang) serta 13 komponen lain dengan pola serupa: RekapToolbar, ShopeeTab, TikTokTab, OnlineMarketplaceTab, IGLiveTab, PerbaikanView, TrelloView, BalancingAnalyticsView, PickingTasksView, PresensiView, OnlineProcessBatchModal, LocationRelocationModal, & PutawayWorkspaceModal."
   ],
   "minSupportedVersion": "v2.0.0"
 }

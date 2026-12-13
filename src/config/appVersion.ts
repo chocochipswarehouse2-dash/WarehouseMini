@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.75.1",
-  "versionCode": 951,
-  "buildDate": "12 Desember 2026",
-  "buildHash": "wms-261212-v951-1531",
-  "releaseTitle": "WMS v2.75.1 — Perbaikan Pencarian Parsial Multi-Kata (Nama Produk, SKU, #Urut) di Semua Tab Pesanan",
+  "version": "v2.75.2",
+  "versionCode": 952,
+  "buildDate": "13 Desember 2026",
+  "buildHash": "wms-261213-v952-0749",
+  "releaseTitle": "WMS v2.75.2 — Audit & Perbaikan Header Terjepit (Anti-Collision Flexbox) di 14 Modul",
   "releaseNotes": [
-    "Perbaiki pencarian tab Semua/Selesai/Batal/Pengembalian (fetchOnlineArchivePage) dan tab aktif di Shopee, TikTok, Website, WooCommerce, & IG Live agar mendukung pencarian parsial multi-kata untuk Nama Produk, SKU, #Urut, @username, No. HP, Resi, Batch, & Penerima, plus auto-reset halaman 1 dan tombol hapus cepat."
+    "Terapkan Anti-Collision Header Flexbox Law (flex-wrap, min-w-[240px] flex-1, tanpa shrink-0 pada grup tombol) pada ReturBarangTab (Rekap Tiket Retur Barang) serta 13 komponen lain dengan pola serupa: RekapToolbar, ShopeeTab, TikTokTab, OnlineMarketplaceTab, IGLiveTab, PerbaikanView, TrelloView, BalancingAnalyticsView, PickingTasksView, PresensiView, OnlineProcessBatchModal, LocationRelocationModal, & PutawayWorkspaceModal."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.75.1",
+    "versionCode": 951,
+    "buildDate": "12 Desember 2026",
+    "buildHash": "wms-261212-v951-1531",
+    "releaseTitle": "WMS v2.75.1 — Perbaikan Pencarian Parsial Multi-Kata (Nama Produk, SKU, #Urut) di Semua Tab Pesanan",
+    "releaseNotes": [
+      "Perbaiki pencarian tab Semua/Selesai/Batal/Pengembalian (fetchOnlineArchivePage) dan tab aktif di Shopee, TikTok, Website, WooCommerce, & IG Live agar mendukung pencarian parsial multi-kata untuk Nama Produk, SKU, #Urut, @username, No. HP, Resi, Batch, & Penerima, plus auto-reset halaman 1 dan tombol hapus cepat."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.75.0",
     "versionCode": 950,
@@ -102,17 +113,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "9 Desember 2026",
     "buildHash": "wms-261209-v924-2016",
     "releaseTitle": "WMS v2.72.4 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.72.3",
-    "versionCode": 923,
-    "buildDate": "9 Desember 2026",
-    "buildHash": "wms-261209-v923-0958",
-    "releaseTitle": "WMS v2.72.3 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
     ],

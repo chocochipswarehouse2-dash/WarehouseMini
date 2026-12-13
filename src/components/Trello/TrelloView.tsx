@@ -455,8 +455,8 @@ export const TrelloView: React.FC<TrelloViewProps> = ({
     <div className="w-full max-w-full space-y-4 pb-20 animate-in fade-in duration-150">
       {/* 1. Header & Actions Toolbar */}
       <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 sm:p-5 shadow-2xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-[240px] flex-1">
             <div className="p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200/60 dark:border-indigo-800/60 shrink-0">
               <Layers className="w-6 h-6" />
             </div>
@@ -476,7 +476,7 @@ export const TrelloView: React.FC<TrelloViewProps> = ({
           </div>
 
           {/* Action Toolbar */}
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             {/* Secondary Ghost: Cetak A4 */}
             <button
               type="button"
