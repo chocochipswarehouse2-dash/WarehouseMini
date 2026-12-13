@@ -4,6 +4,12 @@
 
 ---
 
+## v2.75.3 — 13 Desember 2026
+- **Fix Permanen Hang 8 Menit & Error Server Google Apps Script IG Live (`gas/ig_live_backend.js`)**:
+  - **Root Cause**: File sumber `SOURCE_SPREADSHEET_ID` (`List_Cuci_Gudang_Oktober 26 - Ok.xlsx`) adalah file **Microsoft Excel `.xlsx` (659 KB)** di Google Drive. Memanggil `SpreadsheetApp.openById()` pada file `.xlsx` setiap trigger terjadwal berjalan memaksa Google mengonversi `.xlsx` berulang-ulang dan beberapa kali sehari mengalami hang tepat 8 menit (`We're sorry, a server error occurred`, uncatchable oleh `try/catch`).
+  - **DriveApp Metadata Gate (`LAST_SYNCED_SOURCE_SIGNATURE`)**: Kini mengecek `DriveApp.getFileById().getLastUpdated()` + `getSize()` terlebih dahulu sebelum membuka spreadsheet; jika file sumber tidak berubah dan sheet `Pesanan LIVE` sudah terisi, fungsi langsung keluar (~0,2 detik) **tanpa pernah memanggil `SpreadsheetApp.openById()`** (0 konversi `.xlsx`).
+  - **Elapsed-Time Guard pada `withRetry()`**: Mencegah retry ulang apabila 1 percobaan sudah memakan `> 45 detik`, sehingga tidak pernah melampaui batas timeout 6–8 menit Google Apps Script; mendukung `?sync=true&force=true` untuk paksa sinkronisasi manual.
+
 ## v2.75.2 — 12 Desember 2026
 - **Audit Menyeluruh & Perbaikan Header Terjepit (Anti-Collision Flexbox) di 14 Modul WMS (`ReturBarangTab.tsx`, `RekapToolbar.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `IGLiveTab.tsx`, `PerbaikanView.tsx`, `TrelloView.tsx`, `BalancingAnalyticsView.tsx`, `PickingTasksView.tsx`, `PresensiView.tsx`, `OnlineProcessBatchModal.tsx`, `LocationRelocationModal.tsx`, `PutawayWorkspaceModal.tsx`, `.agents/skills/wms-ui-ux-design-system/SKILL.md`)**:
   - **Fix Header `Rekap Tiket Retur Barang` (`ReturBarangTab.tsx`)**: Menghapus pola `flex-col sm:flex-row justify-between` tanpa `flex-wrap` yang dipasangkan dengan grup tombol `shrink-0` sehingga sebelumnya judul `Rekap Tiket Retur Barang` dan subjudul tergepeng menjadi kolom sempit 1-kata-per-baris di layar sedang/zoom-in. Kini menerapkan **Anti-Collision Header Flexbox Law** (`flex-wrap`, `min-w-[240px] flex-1` pada judul, tanpa `shrink-0` pada grup tombol).

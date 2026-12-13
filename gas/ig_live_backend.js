@@ -38,7 +38,8 @@ function doGet(e) {
 
     // Parameter opsional: ?sync=true untuk sinkronisasi otomatis sebelum mengambil data
     if (e && e.parameter && (e.parameter.sync === "true" || e.parameter.action === "sync")) {
-      sinkronisasiPesananLiveDenganLog({ throwOnTransient: true });
+      const forceSync = e.parameter.force === "true";
+      sinkronisasiPesananLiveDenganLog({ throwOnTransient: true, force: forceSync });
       sheet = ss.getSheetByName(TARGET_SHEET_NAME);
     }
 
@@ -315,7 +316,7 @@ function doPost(e) {
 
     // AKSI 1: TRIGGER SINKRONISASI
     if (action === "sync") {
-      sinkronisasiPesananLiveDenganLog({ throwOnTransient: true });
+      sinkronisasiPesananLiveDenganLog({ throwOnTransient: true, force: Boolean(payload.force) });
       return jsonResponse({ success: true, message: "Sinkronisasi berhasil dijalankan." });
     }
 
@@ -542,15 +543,18 @@ function withRetry(fn, label, maxAttempts) {
   const attempts = maxAttempts || 3;
   let lastErr = null;
   for (let attempt = 1; attempt <= attempts; attempt++) {
+    const attemptStart = Date.now();
     try {
       return fn();
     } catch (err) {
       lastErr = err;
-      if (!isTransientGoogleError(err) || attempt >= attempts) {
+      const elapsedMs = Date.now() - attemptStart;
+      // Jangan retry lagi jika 1 percobaan saja sudah memakan > 45 detik agar tidak menabrak batas kill 6-8 menit Google Apps Script
+      if (!isTransientGoogleError(err) || attempt >= attempts || elapsedMs > 45000) {
         throw err;
       }
       const waitMs = 2000 * attempt;
-      Logger.log("[RETRY " + attempt + "/" + attempts + "] " + label + " terkena error transient: " + err.message + " (tunggu " + waitMs + "ms)");
+      Logger.log("[RETRY " + attempt + "/" + attempts + "] " + label + " terkena error transient (" + elapsedMs + "ms): " + err.message + " (tunggu " + waitMs + "ms)");
       Utilities.sleep(waitMs);
     }
   }
@@ -602,17 +606,48 @@ function sinkronisasiPesananLiveDenganLog(options) {
     const targetSheet = targetSS.getSheetByName(TARGET_SHEET_NAME);
     if (!targetSheet) return;
 
-    // 1. Pastikan Header Kolom Sistem & Frontend WMS (AM s/d AS) tersedia
+    // 1. Cek metadata file sumber via DriveApp SEBELUM memanggil SpreadsheetApp.openById()
+    // File sumber berupa .xlsx (Excel) di Google Drive; memanggil openById() tiap menit memaksa Google
+    // mengonversi .xlsx berulang-ulang dan sering hang tepat 8 menit (uncatchable server error).
+    const props = PropertiesService.getScriptProperties();
+    const lastSyncedSignature = props.getProperty("LAST_SYNCED_SOURCE_SIGNATURE") || "";
+    let currentSourceSignature = "";
+    try {
+      const sourceFile = withRetry(function() {
+        return DriveApp.getFileById(SOURCE_SPREADSHEET_ID);
+      }, "getSourceFileMetadata", 2);
+      const updatedMs = sourceFile.getLastUpdated().getTime();
+      const fileSize = sourceFile.getSize();
+      currentSourceSignature = String(updatedMs) + ":" + String(fileSize);
+    } catch (metaErr) {
+      Logger.log("Peringatan cek metadata DriveApp sumber: " + metaErr.message);
+    }
+
+    const targetLastRowQuick = withRetry(function() {
+      return targetSheet.getLastRow();
+    }, "getTargetLastRowQuick", 2);
+
+    if (
+      !opts.force &&
+      currentSourceSignature &&
+      currentSourceSignature === lastSyncedSignature &&
+      targetLastRowQuick >= 3
+    ) {
+      Logger.log("File sumber tidak berubah (sig=" + currentSourceSignature + "). Skip openById (.xlsx).");
+      return;
+    }
+
+    // 2. Pastikan Header Kolom Sistem & Frontend WMS (AM s/d AS) tersedia
     const headerWasWritten = withRetry(function() {
       return ensureSystemHeaders(targetSheet);
-    }, "ensureSystemHeaders", 3);
+    }, "ensureSystemHeaders", 2);
 
-    // 2. Buka spreadsheet sumber (dengan retry untuk error transient Google Drive/Sheets)
+    // 3. Buka spreadsheet sumber (hanya dijalankan saat file sumber benar-benar berubah)
     let sourceSS;
     try {
       sourceSS = withRetry(function() {
         return SpreadsheetApp.openById(SOURCE_SPREADSHEET_ID);
-      }, "openSourceSpreadsheet", 3);
+      }, "openSourceSpreadsheet", 2);
     } catch (e) {
       Logger.log("Gagal membuka file sumber: " + e.message);
       return;
@@ -841,6 +876,9 @@ function sinkronisasiPesananLiveDenganLog(options) {
     const prevRowCount = targetData.length;
     const hasChanges = rowsHaveChanged(targetData, finalRows);
     if (!hasChanges && !headerWasWritten) {
+      if (currentSourceSignature) {
+        props.setProperty("LAST_SYNCED_SOURCE_SIGNATURE", currentSourceSignature);
+      }
       Logger.log("Tidak ada perubahan data (" + finalRows.length + " baris). Skip write & format.");
       return;
     }
@@ -869,6 +907,9 @@ function sinkronisasiPesananLiveDenganLog(options) {
     }
 
     SpreadsheetApp.flush();
+    if (currentSourceSignature) {
+      props.setProperty("LAST_SYNCED_SOURCE_SIGNATURE", currentSourceSignature);
+    }
     Logger.log("Selesai (" + finalRows.length + " baris). Order ID (AM) serta Resi (AQ), Ekspedisi (AR) & Status (AS) terkunci rapi.");
   } catch (err) {
     if (isTransientGoogleError(err) && !opts.throwOnTransient) {

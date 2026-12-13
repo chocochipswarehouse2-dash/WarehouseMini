@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.75.2",
-  "versionCode": 952,
+  "version": "v2.75.3",
+  "versionCode": 953,
   "buildDate": "13 Desember 2026",
-  "buildHash": "wms-261213-v952-0749",
-  "releaseTitle": "WMS v2.75.2 — Audit & Perbaikan Header Terjepit (Anti-Collision Flexbox) di 14 Modul",
+  "buildHash": "wms-261213-v953-1950",
+  "releaseTitle": "WMS v2.75.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Terapkan Anti-Collision Header Flexbox Law (flex-wrap, min-w-[240px] flex-1, tanpa shrink-0 pada grup tombol) pada ReturBarangTab (Rekap Tiket Retur Barang) serta 13 komponen lain dengan pola serupa: RekapToolbar, ShopeeTab, TikTokTab, OnlineMarketplaceTab, IGLiveTab, PerbaikanView, TrelloView, BalancingAnalyticsView, PickingTasksView, PresensiView, OnlineProcessBatchModal, LocationRelocationModal, & PutawayWorkspaceModal."
   ],
@@ -27,6 +27,17 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.75.2",
+    "versionCode": 952,
+    "buildDate": "13 Desember 2026",
+    "buildHash": "wms-261213-v952-0749",
+    "releaseTitle": "WMS v2.75.2 — Audit & Perbaikan Header Terjepit (Anti-Collision Flexbox) di 14 Modul",
+    "releaseNotes": [
+      "Terapkan Anti-Collision Header Flexbox Law (flex-wrap, min-w-[240px] flex-1, tanpa shrink-0 pada grup tombol) pada ReturBarangTab (Rekap Tiket Retur Barang) serta 13 komponen lain dengan pola serupa: RekapToolbar, ShopeeTab, TikTokTab, OnlineMarketplaceTab, IGLiveTab, PerbaikanView, TrelloView, BalancingAnalyticsView, PickingTasksView, PresensiView, OnlineProcessBatchModal, LocationRelocationModal, & PutawayWorkspaceModal."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.75.1",
     "versionCode": 951,
@@ -104,17 +115,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Auto-picked & auto-resolve hambatan picking untuk pesanan yang sudah packing/dikirim/selesai",
       "Tab Semua berurutan (#1, #2, #3...) dengan paginasi server 50 baris/halaman + filter Batch & Resi di Shopee, TikTok, Website, dan WooCommerce",
       "Kartu peringatan merah pembatalan beserta alasan batal saat scan paket Batal/On Hold/Pengembalian di Scan Packing"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.72.4",
-    "versionCode": 924,
-    "buildDate": "9 Desember 2026",
-    "buildHash": "wms-261209-v924-2016",
-    "releaseTitle": "WMS v2.72.4 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
     ],
     "minSupportedVersion": "v2.0.0"
   }

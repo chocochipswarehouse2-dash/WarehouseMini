@@ -1,9 +1,9 @@
 {
-  "version": "v2.75.2",
-  "versionCode": 952,
+  "version": "v2.75.3",
+  "versionCode": 953,
   "buildDate": "13 Desember 2026",
-  "buildHash": "wms-261213-v952-0749",
-  "releaseTitle": "WMS v2.75.2 — Audit & Perbaikan Header Terjepit (Anti-Collision Flexbox) di 14 Modul",
+  "buildHash": "wms-261213-v953-1950",
+  "releaseTitle": "WMS v2.75.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Terapkan Anti-Collision Header Flexbox Law (flex-wrap, min-w-[240px] flex-1, tanpa shrink-0 pada grup tombol) pada ReturBarangTab (Rekap Tiket Retur Barang) serta 13 komponen lain dengan pola serupa: RekapToolbar, ShopeeTab, TikTokTab, OnlineMarketplaceTab, IGLiveTab, PerbaikanView, TrelloView, BalancingAnalyticsView, PickingTasksView, PresensiView, OnlineProcessBatchModal, LocationRelocationModal, & PutawayWorkspaceModal."
   ],
