@@ -62,6 +62,7 @@ import { WmsAiModal } from './components/ai/WmsAiModal';
 import { CsvBarcodeView } from './components/tools/CsvBarcodeView';
 import { CsvDistribusiView } from './components/tools/CsvDistribusiView';
 import { fetchAiConfig } from './services/wmsAiService';
+import { fetchRackCapacityConfig } from './services/rackCapacityService';
 import { OfflineProtectionBar } from './components/OfflineProtectionBar';
 import { ScannerPopupModal, ScannerPopupLayoutMode } from './components/ScannerPopupModal';
 import { ProduksiInputPopupModal } from './components/ProduksiInputPopupModal';
@@ -693,6 +694,11 @@ export default function App() {
 
     // Preload konfigurasi WMS AI & centralized API Key dari Supabase Cloud
     fetchAiConfig().catch((err) => console.warn('[WMS AI] Gagal preload AI config dari Supabase:', err));
+
+    // Preload konfigurasi Area, Prefix, Lokasi Spesifik & Komparasi DealPOS (Watermark Gate ~150B)
+    fetchRackCapacityConfig(false).catch((err) =>
+      console.warn('[WMS Setup] Gagal sinkronisasi konfigurasi Area & Lokasi:', err)
+    );
 
     const handleSettingsChanged = (e: any) => {
       const settings = e.detail;

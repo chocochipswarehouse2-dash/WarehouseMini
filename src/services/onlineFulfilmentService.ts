@@ -18,6 +18,7 @@ import {
 } from './whatsapp';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 import { lookupProductBySku, getGlobalProductCatalogMap } from '../utils/productLookup';
+import { partialSearchMatch } from '../utils/sortUtils';
 import { getAllStoreStocksForSku } from '../utils/storePullRequestUtils';
 import { getCachedHandoverList } from './pengirimanPaket';
 import {
@@ -4035,6 +4036,76 @@ export function sortOnlineOrdersByOption(
   });
 }
 
+const ARCHIVE_SEARCH_MAX_ITEM_SLOTS = 10;
+const ARCHIVE_SEARCH_MAX_TOKENS = 6;
+
+export function tokenizeOnlineOrderSearch(rawQuery: string): string[] {
+  const sanitized = String(rawQuery || '')
+    .trim()
+    .replace(/[*(),]/g, ' ')
+    .trim();
+  if (!sanitized) return [];
+  const rawTokens = sanitized.split(/\s+/).filter(Boolean);
+  const meaningful = rawTokens.filter((t) => /[a-zA-Z0-9@#]/.test(t));
+  const tokens = meaningful.length > 0 ? meaningful : rawTokens;
+  return tokens.slice(0, ARCHIVE_SEARCH_MAX_TOKENS);
+}
+
+export function matchesOnlineOrderSearch(
+  order: OnlineOrder,
+  rawQuery: string,
+  catalogMap?: Map<string, ProductItem> | null
+): boolean {
+  const tokens = tokenizeOnlineOrderSearch(rawQuery);
+  if (tokens.length === 0) return true;
+
+  const resolvedCatalog = catalogMap !== undefined ? catalogMap : getGlobalProductCatalogMap();
+  const targets: (string | number | null | undefined)[] = [
+    order.daily_seq_no ? `#${order.daily_seq_no}` : '',
+    order.order_no,
+    order.tracking_no,
+    order.batch_id,
+    order.recipient_name,
+    order.buyer_username,
+    order.buyer_username ? `@${order.buyer_username}` : '',
+    order.recipient_phone,
+    order.courier_name,
+    order.courier_raw,
+    order.city,
+    order.buyer_note,
+    order.seller_note,
+  ];
+
+  const items = Array.isArray(order.items) ? order.items : [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (!it) continue;
+    targets.push(it.sku, it.sku_raw, it.nama_produk, it.size, it.variation_raw, it.lokasi);
+    if (resolvedCatalog && it.sku) {
+      const master = lookupProductBySku(it.sku, resolvedCatalog);
+      if (master?.nama_produk && master.nama_produk !== it.nama_produk) {
+        targets.push(master.nama_produk);
+      }
+    }
+  }
+
+  for (let t = 0; t < tokens.length; t++) {
+    const tok = tokens[t];
+    const cleanNum = tok.startsWith('#') ? tok.slice(1) : tok;
+    if (/^\d{1,6}$/.test(cleanNum)) {
+      const n = Number(cleanNum);
+      if (n > 0 && order.daily_seq_no === n) {
+        continue;
+      }
+    }
+    const matched =
+      partialSearchMatch(tok, ...targets) ||
+      (tok.startsWith('@') && tok.length > 1 && partialSearchMatch(tok.slice(1), ...targets));
+    if (!matched) return false;
+  }
+  return true;
+}
+
 export async function fetchOnlineArchivePage(params: {
   status: 'all' | 'handed_over' | 'cancelled' | 'returned';
   marketplace?: string;
@@ -4054,6 +4125,7 @@ export async function fetchOnlineArchivePage(params: {
   const offset = (page - 1) * pageSize;
 
   const filters: string[] = [];
+  const andClauses: string[] = [];
   if (params.status !== 'all') {
     filters.push(`wms_status=eq.${encodeURIComponent(params.status)}`);
   }
@@ -4073,7 +4145,7 @@ export async function fetchOnlineArchivePage(params: {
     filters.push('tracking_no=not.is.null');
     filters.push('tracking_no=neq.');
   } else if (params.resiFilter === 'NO_RESI') {
-    filters.push('and=(or(tracking_no.is.null,tracking_no.eq.))');
+    andClauses.push('or(tracking_no.is.null,tracking_no.eq.)');
   }
   if (params.dateFrom) {
     filters.push(`updated_at=gte.${encodeURIComponent(params.dateFrom + 'T00:00:00Z')}`);
@@ -4081,20 +4153,39 @@ export async function fetchOnlineArchivePage(params: {
   if (params.dateTo) {
     filters.push(`updated_at=lte.${encodeURIComponent(params.dateTo + 'T23:59:59Z')}`);
   }
-  const cleanSearch = String(params.search || '')
-    .trim()
-    .replace(/[*(),]/g, ' ')
-    .trim();
-  if (cleanSearch) {
-    const pat = `*${cleanSearch}*`;
-    filters.push(
-      `or=(${[
-        `order_no.ilike.${encodeURIComponent(pat)}`,
-        `tracking_no.ilike.${encodeURIComponent(pat)}`,
-        `recipient_name.ilike.${encodeURIComponent(pat)}`,
-        `batch_id.ilike.${encodeURIComponent(pat)}`,
-      ].join(',')})`
-    );
+
+  const searchTokens = tokenizeOnlineOrderSearch(params.search || '');
+  for (const token of searchTokens) {
+    const pat = `*${token}*`;
+    const enc = encodeURIComponent(pat);
+    const orClauses: string[] = [
+      `order_no.ilike.${enc}`,
+      `tracking_no.ilike.${enc}`,
+      `recipient_name.ilike.${enc}`,
+      `buyer_username.ilike.${enc}`,
+      `recipient_phone.ilike.${enc}`,
+      `batch_id.ilike.${enc}`,
+      `courier_name.ilike.${enc}`,
+    ];
+    if (token.startsWith('@') && token.length > 1) {
+      const noAtEnc = encodeURIComponent(`*${token.slice(1)}*`);
+      orClauses.push(`buyer_username.ilike.${noAtEnc}`);
+    }
+    for (let i = 0; i < ARCHIVE_SEARCH_MAX_ITEM_SLOTS; i++) {
+      orClauses.push(`items->>${i}.ilike.${enc}`);
+    }
+    const cleanNum = token.startsWith('#') ? token.slice(1) : token;
+    if (/^\d{1,6}$/.test(cleanNum)) {
+      const seqNum = Number(cleanNum);
+      if (seqNum > 0) {
+        orClauses.push(`daily_seq_no.eq.${seqNum}`);
+      }
+    }
+    andClauses.push(`or(${orClauses.join(',')})`);
+  }
+
+  if (andClauses.length > 0) {
+    filters.push(`and=(${andClauses.join(',')})`);
   }
 
   const { url, key } = getFulfilmentSupabaseConfig();

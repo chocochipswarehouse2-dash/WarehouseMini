@@ -626,24 +626,22 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       if (filterPrintStatus === 'printed_picking' && !o.is_picking_printed) return false;
 
       if (q) {
-        const hit =
-          partialSearchMatch(
-            q,
-            o.no_pesanan,
-            o.username_ig,
-            o.nama_pembeli,
-            o.no_telp,
-            o.no_resi,
-            o.ekspedisi,
-            o.layanan,
-            o.batch_id,
-            o.picking_invoice,
-            o.catatan,
-            o.daily_seq_no ? `#${o.daily_seq_no}` : ''
-          ) ||
-          (o.items || []).some((it) =>
-            partialSearchMatch(q, it.sku, it.nama_produk, it.size, it.lokasi)
-          );
+        const hit = partialSearchMatch(
+          q,
+          o.no_pesanan,
+          o.username_ig,
+          o.username_ig ? `@${o.username_ig.replace(/^@/, '')}` : '',
+          o.nama_pembeli,
+          o.no_telp,
+          o.no_resi,
+          o.ekspedisi,
+          o.layanan,
+          o.batch_id,
+          o.picking_invoice,
+          o.catatan,
+          o.daily_seq_no ? `#${o.daily_seq_no}` : '',
+          ...(o.items || []).flatMap((it) => [it.sku, it.nama_produk, it.size, it.lokasi])
+        );
         if (!hit) return false;
       }
       return true;

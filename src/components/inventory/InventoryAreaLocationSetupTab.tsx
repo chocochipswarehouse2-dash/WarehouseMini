@@ -1,0 +1,2340 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  CheckCircle2,
+  Edit3,
+  GitCompare,
+  Layers,
+  MapPin,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
+  Sparkles,
+  Tag,
+  Trash2,
+  Warehouse,
+  X,
+} from 'lucide-react';
+import type { ProductItem, StockRealtimeItem, UserSession } from '../../types';
+import {
+  DEFAULT_CUSTOM_AREAS,
+  DEFAULT_DEALPOS_COMPARISON_GROUPS,
+  fetchRackCapacityConfig,
+  getDefaultRackCapacityConfig,
+  loadLocalRackCapacityConfig,
+  normalizeAndMigrateRackConfig,
+  persistRackCapacityConfig,
+  type CustomAreaDefinition,
+  type DealposComparisonGroup,
+  type PickingPriorityLevel,
+  type RackCapacityConfig,
+  type RackLocationOverride,
+  type RackZoneColor,
+  type RackZoneRule,
+} from '../../services/rackCapacityService';
+import { getAreaFromLokasi } from '../../services/supabase';
+import {
+  buildCatalogBases,
+  composeAreaRows,
+  discoverAvailableDealposChannels,
+  groupRowsBySku,
+} from './inventoryModel';
+import { MobileExpandingTabs, type ExpandingTabItem } from '../common/MobileExpandingTabs';
+
+interface InventoryAreaLocationSetupTabProps {
+  session?: UserSession | null;
+  productCatalog: ProductItem[];
+  stockRows: StockRealtimeItem[];
+  onNotify?: (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
+  onConfigSaved?: (cfg: RackCapacityConfig) => void;
+  onJumpToCapacity?: () => void;
+}
+
+type SetupSubTab = 'areas' | 'zones' | 'overrides' | 'dealpos';
+
+const COLOR_OPTIONS: Array<{ value: RackZoneColor; label: string; dot: string; badge: string }> = [
+  {
+    value: 'blue',
+    label: 'Biru',
+    dot: 'bg-blue-500',
+    badge: 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800',
+  },
+  {
+    value: 'amber',
+    label: 'Kuning',
+    dot: 'bg-amber-500',
+    badge: 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+  },
+  {
+    value: 'purple',
+    label: 'Ungu',
+    dot: 'bg-purple-500',
+    badge: 'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800',
+  },
+  {
+    value: 'emerald',
+    label: 'Hijau',
+    dot: 'bg-emerald-500',
+    badge: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+  },
+  {
+    value: 'cyan',
+    label: 'Biru Muda',
+    dot: 'bg-sky-500',
+    badge: 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800',
+  },
+  {
+    value: 'rose',
+    label: 'Merah',
+    dot: 'bg-rose-500',
+    badge: 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800',
+  },
+  {
+    value: 'slate',
+    label: 'Abu-abu',
+    dot: 'bg-slate-500',
+    badge: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700',
+  },
+];
+
+const PICKING_PRIORITY_OPTIONS: Array<{ value: PickingPriorityLevel; label: string; shortLabel: string }> = [
+  { value: 1, label: 'P1 — Utama (Dipick Pertama)', shortLabel: 'P1 Utama' },
+  { value: 2, label: 'P2 — Cadangan / Kolian', shortLabel: 'P2 Kolian' },
+  { value: 3, label: 'P3 — Blok F / Live & Studio', shortLabel: 'P3 Live' },
+  { value: 4, label: 'P4 — OnProgress (Virtual)', shortLabel: 'P4 Virtual' },
+  { value: 6, label: 'Jangan Pick (Perbaikan / Arsip)', shortLabel: 'Jangan Pick' },
+];
+
+const BUILT_IN_ZONE_PREFIX_RE = /^(A|B|C|D|E|R|V|Z|X|F|NEW|BIS|CC|PMK|DF|ST|SORTIR|BELT|CARD|GIFT|BOX|HANGER|AKSESORIS|TRANSIT|TIKTOK|SHOPEE|STUDIO|IGLIVE)$/;
+
+function getColorMeta(color: RackZoneColor) {
+  return COLOR_OPTIONS.find((c) => c.value === color) || COLOR_OPTIONS[0];
+}
+
+function normArea(a: string): string {
+  const s = String(a || '').trim().toLowerCase();
+  return s === 'kolian' ? 'koli' : s;
+}
+
+function formatZoneCodeRange(z: RackZoneRule): string {
+  if (z.staticLocations && z.staticLocations.length > 0) {
+    const shown = z.staticLocations.slice(0, 4).join(', ');
+    return z.staticLocations.length > 4 ? `${shown} (+${z.staticLocations.length - 4})` : shown;
+  }
+  const p = String(z.prefix || '').trim().toUpperCase();
+  const s = z.padLength > 0 ? String(z.startNum).padStart(z.padLength, '0') : String(z.startNum);
+  const e = z.padLength > 0 ? String(z.endNum).padStart(z.padLength, '0') : String(z.endNum);
+  return `${p}${s} – ${p}${e}`;
+}
+
+interface SimulatedLocationResult {
+  code: string;
+  area: string;
+  isAnomaly: boolean;
+  sourceLabel: string;
+  pickingPriority: PickingPriorityLevel | 5;
+  eligibleForSJ: boolean;
+  maxCapacity: number;
+  isUnlimited: boolean;
+  color: RackZoneColor;
+  comparisonGroup?: DealposComparisonGroup;
+}
+
+/**
+ * Evaluasi kode lokasi secara murni terhadap draftConfig (0 byte egress, tanpa mengubah state global sebelum disimpan).
+ */
+function simulateLocationAgainstDraft(
+  rawCode: string,
+  draft: RackCapacityConfig
+): SimulatedLocationResult | null {
+  const loc = String(rawCode || '').trim().toUpperCase();
+  if (!loc) return null;
+
+  const areas = draft.customAreas && draft.customAreas.length > 0 ? draft.customAreas : DEFAULT_CUSTOM_AREAS;
+  const groups =
+    draft.dealposComparisonGroups && draft.dealposComparisonGroups.length > 0
+      ? draft.dealposComparisonGroups
+      : DEFAULT_DEALPOS_COMPARISON_GROUPS;
+
+  const findAreaRule = (areaName: string): CustomAreaDefinition | undefined => {
+    const key = normArea(areaName);
+    return areas.find((a) => normArea(a.name) === key || normArea(a.shortLabel || '') === key);
+  };
+
+  const findComparisonGroup = (areaName: string): DealposComparisonGroup | undefined => {
+    const key = normArea(areaName);
+    return groups.find((g) => (g.wmsAreas || []).some((w) => normArea(w) === key));
+  };
+
+  // Tolak kode gabungan / tidak valid
+  if (loc === '-' || loc === 'WAREHOUSE' || /[,;/+]/.test(loc)) {
+    return {
+      code: loc,
+      area: 'Anomali',
+      isAnomaly: true,
+      sourceLabel: 'Kode gabungan / tidak valid',
+      pickingPriority: 5,
+      eligibleForSJ: false,
+      maxCapacity: 0,
+      isUnlimited: false,
+      color: 'rose',
+    };
+  }
+
+  let detectedArea = '';
+  let sourceLabel = '';
+  let maxCapacity = 0;
+  let isUnlimited = false;
+
+  // 1. Lokasi Spesifik (overrides)
+  const ov = draft.overrides?.[loc];
+  if (ov) {
+    detectedArea = ov.area || getAreaFromLokasi(loc);
+    sourceLabel = 'Lokasi Spesifik (Override)';
+    maxCapacity = Number(ov.maxCapacity) || 0;
+  }
+
+  // 2. Prefix / Zona Rak (cocokkan statis atau rentang angka)
+  if (!detectedArea) {
+    const zones = draft.zones || [];
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      const statics = (z.staticLocations || []).map((s) => String(s || '').trim().toUpperCase());
+      if (statics.includes(loc)) {
+        detectedArea = z.area;
+        sourceLabel = `Zona Statis: ${z.zoneName}`;
+        maxCapacity = Number(z.defaultMaxCapacity) || 0;
+        isUnlimited = Boolean(z.isUnlimitedCapacity);
+        break;
+      }
+      const pref = String(z.prefix || '').trim().toUpperCase();
+      if (!pref) continue;
+      if (loc === pref && (!z.endNum || z.endNum <= 0)) {
+        detectedArea = z.area;
+        sourceLabel = `Zona: ${z.zoneName}`;
+        maxCapacity = Number(z.defaultMaxCapacity) || 0;
+        isUnlimited = Boolean(z.isUnlimitedCapacity);
+        break;
+      }
+      if (loc.startsWith(pref)) {
+        const rest = loc.slice(pref.length);
+        if (/^\d+$/.test(rest)) {
+          const num = parseInt(rest, 10);
+          const inRange =
+            z.startNum > 0 && z.endNum >= z.startNum ? num >= z.startNum && num <= z.endNum : true;
+          if (inRange) {
+            detectedArea = z.area;
+            sourceLabel = `Prefix ${pref} (${z.zoneName})`;
+            maxCapacity = Number(z.defaultMaxCapacity) || 0;
+            isUnlimited = Boolean(z.isUnlimitedCapacity);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Fallback aturan bawaan sistem
+  if (!detectedArea) {
+    const builtInArea = getAreaFromLokasi(loc);
+    if (builtInArea && builtInArea !== 'Anomali') {
+      detectedArea = builtInArea;
+      sourceLabel = 'Aturan Standar Sistem';
+    } else {
+      // Cek kecocokan prefix terbuka pada zona kustom (angka di luar rentang)
+      const openZone = (draft.zones || []).find((z) => {
+        const p = String(z.prefix || '').trim().toUpperCase();
+        if (!p || (z.staticLocations && z.staticLocations.length > 0)) return false;
+        if (!loc.startsWith(p)) return false;
+        return /^\d+$/.test(loc.slice(p.length));
+      });
+      if (openZone) {
+        detectedArea = openZone.area;
+        sourceLabel = `Prefix ${openZone.prefix} (di luar rentang ${openZone.startNum}–${openZone.endNum})`;
+        maxCapacity = Number(openZone.defaultMaxCapacity) || 0;
+        isUnlimited = Boolean(openZone.isUnlimitedCapacity);
+      } else {
+        detectedArea = 'Anomali';
+        sourceLabel = 'Belum terdaftar di Zona / Lokasi Spesifik';
+      }
+    }
+  }
+
+  const areaRule = findAreaRule(detectedArea);
+  const isAnomaly = detectedArea === 'Anomali';
+  if (areaRule?.isUnlimitedCapacity) isUnlimited = true;
+  if (isUnlimited) maxCapacity = 0;
+
+  return {
+    code: loc,
+    area: detectedArea,
+    isAnomaly,
+    sourceLabel,
+    pickingPriority: isAnomaly ? 5 : (areaRule?.pickingPriority ?? 1),
+    eligibleForSJ: isAnomaly ? false : Boolean(areaRule?.eligibleForPengecekanSJ),
+    maxCapacity,
+    isUnlimited,
+    color: isAnomaly ? 'rose' : (areaRule?.color || 'blue'),
+    comparisonGroup: isAnomaly ? undefined : findComparisonGroup(detectedArea),
+  };
+}
+
+export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupTabProps> = ({
+  session,
+  productCatalog,
+  stockRows,
+  onNotify,
+  onConfigSaved,
+  onJumpToCapacity,
+}) => {
+  const [savedConfig, setSavedConfig] = useState<RackCapacityConfig>(() => loadLocalRackCapacityConfig());
+  const [draftConfig, setDraftConfig] = useState<RackCapacityConfig>(() => loadLocalRackCapacityConfig());
+  const [subTab, setSubTab] = useState<SetupSubTab>('areas');
+  const [isSaving, setIsSaving] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+
+  // Simulator state (0 byte egress)
+  const [simCode, setSimCode] = useState('');
+
+  // Form Area Baru
+  const [newAreaName, setNewAreaName] = useState('');
+  const [newAreaColor, setNewAreaColor] = useState<RackZoneColor>('emerald');
+  const [newAreaPriority, setNewAreaPriority] = useState<PickingPriorityLevel>(1);
+  const [newAreaSJ, setNewAreaSJ] = useState(true);
+  const [newAreaUnlimited, setNewAreaUnlimited] = useState(false);
+  const [newAreaDesc, setNewAreaDesc] = useState('');
+
+  // Form Prefix & Zona Rak
+  const [zoneSearch, setZoneSearch] = useState('');
+  const [editingZoneId, setEditingZoneId] = useState<string | null>(null);
+  const [zoneMode, setZoneMode] = useState<'range' | 'static'>('range');
+  const [zoneName, setZoneName] = useState('');
+  const [zoneArea, setZoneArea] = useState('Warehouse');
+  const [zoneBuilding, setZoneBuilding] = useState('gudang_1');
+  const [zonePrefix, setZonePrefix] = useState('');
+  const [zoneStart, setZoneStart] = useState('1');
+  const [zoneEnd, setZoneEnd] = useState('50');
+  const [zonePad, setZonePad] = useState('3');
+  const [zoneStaticText, setZoneStaticText] = useState('');
+  const [zoneCategory, setZoneCategory] = useState('Umum');
+  const [zoneMaxCap, setZoneMaxCap] = useState('30');
+  const [zoneUnlimited, setZoneUnlimited] = useState(false);
+  const [zoneColor, setZoneColor] = useState<RackZoneColor>('blue');
+
+  // Form Lokasi Spesifik (Override)
+  const [ovSearch, setOvSearch] = useState('');
+  const [ovCode, setOvCode] = useState('');
+  const [ovArea, setOvArea] = useState('Warehouse');
+  const [ovBuilding, setOvBuilding] = useState('gudang_1');
+  const [ovMaxCap, setOvMaxCap] = useState('30');
+  const [ovCategory, setOvCategory] = useState('');
+  const [ovNotes, setOvNotes] = useState('');
+
+  // Form Komparasi DealPOS
+  const [editingCompId, setEditingCompId] = useState<string | null>(null);
+  const [customChannelInput, setCustomChannelInput] = useState<Record<string, string>>({});
+  const [previewSkuQuery, setPreviewSkuQuery] = useState('');
+
+  // Sinkronisasi awal dari server (Watermark Gate ~150B — 0 byte bila tidak berubah)
+  useEffect(() => {
+    let alive = true;
+    setIsSyncing(true);
+    fetchRackCapacityConfig(false)
+      .then((remote) => {
+        if (!alive) return;
+        setSavedConfig(remote);
+        setDraftConfig((prev) => {
+          // Hanya timpa draft jika user belum mulai mengedit
+          const prevStr = JSON.stringify(prev);
+          const savedStr = JSON.stringify(savedConfig);
+          return prevStr === savedStr ? remote : prev;
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setIsSyncing(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const isDirty = useMemo(() => {
+    return JSON.stringify(draftConfig) !== JSON.stringify(savedConfig);
+  }, [draftConfig, savedConfig]);
+
+  const areasList = useMemo(
+    () => (draftConfig.customAreas && draftConfig.customAreas.length > 0 ? draftConfig.customAreas : DEFAULT_CUSTOM_AREAS),
+    [draftConfig.customAreas]
+  );
+
+  const buildingsList = useMemo(() => draftConfig.buildings || [], [draftConfig.buildings]);
+
+  const comparisonGroups = useMemo(
+    () =>
+      draftConfig.dealposComparisonGroups && draftConfig.dealposComparisonGroups.length > 0
+        ? draftConfig.dealposComparisonGroups
+        : DEFAULT_DEALPOS_COMPARISON_GROUPS,
+    [draftConfig.dealposComparisonGroups]
+  );
+
+  // Hitung statistik rak aktif per area & temuan Anomali di stok fisik saat ini (0 byte egress)
+  const stockAnalysis = useMemo(() => {
+    const activeLocsByArea = new Map<string, Set<string>>();
+    const anomalyLocQty = new Map<string, { pcs: number; skus: number }>();
+    const seenLocSku = new Set<string>();
+
+    for (let i = 0; i < stockRows.length; i++) {
+      const r = stockRows[i];
+      const qty = Number(r.sisa_stok) || 0;
+      if (qty === 0) continue;
+      const loc = String(r.lokasi || '').trim().toUpperCase();
+      if (!loc || loc === '-') continue;
+      const sim = simulateLocationAgainstDraft(loc, draftConfig);
+      if (!sim) continue;
+
+      const aKey = normArea(sim.area);
+      let set = activeLocsByArea.get(aKey);
+      if (!set) {
+        set = new Set<string>();
+        activeLocsByArea.set(aKey, set);
+      }
+      set.add(loc);
+
+      if (sim.isAnomaly) {
+        const cur = anomalyLocQty.get(loc) || { pcs: 0, skus: 0 };
+        cur.pcs += qty;
+        const lsKey = `${loc}__${r.sku}`;
+        if (!seenLocSku.has(lsKey)) {
+          seenLocSku.add(lsKey);
+          cur.skus += 1;
+        }
+        anomalyLocQty.set(loc, cur);
+      }
+    }
+
+    const anomalies = Array.from(anomalyLocQty.entries())
+      .map(([lokasi, info]) => ({ lokasi, ...info }))
+      .sort((a, b) => b.pcs - a.pcs || a.lokasi.localeCompare(b.lokasi));
+
+    return { activeLocsByArea, anomalies };
+  }, [stockRows, draftConfig]);
+
+  const zonesCountByArea = useMemo(() => {
+    const m = new Map<string, number>();
+    (draftConfig.zones || []).forEach((z) => {
+      const k = normArea(z.area);
+      m.set(k, (m.get(k) || 0) + 1);
+    });
+    return m;
+  }, [draftConfig.zones]);
+
+  // Deteksi semua channel DealPOS dari productCatalog (100% in-memory, 0 byte egress)
+  const discoveredChannels = useMemo(
+    () => discoverAvailableDealposChannels(productCatalog),
+    [productCatalog]
+  );
+
+  const channelsByCategory = useMemo(() => {
+    return {
+      GUDANG: discoveredChannels.filter((c) => c.category === 'GUDANG'),
+      ONLINE: discoveredChannels.filter((c) => c.category === 'ONLINE'),
+      STORE: discoveredChannels.filter((c) => c.category === 'STORE'),
+      LAINNYA: discoveredChannels.filter((c) => c.category === 'LAINNYA'),
+    };
+  }, [discoveredChannels]);
+
+  // Live Simulator Lokasi
+  const simResult = useMemo(
+    () => simulateLocationAgainstDraft(simCode, draftConfig),
+    [simCode, draftConfig]
+  );
+
+  // Live Preview Komparasi SKU Nyata (0 byte egress)
+  const catalogBases = useMemo(() => buildCatalogBases(productCatalog), [productCatalog]);
+
+  const previewSkuData = useMemo(() => {
+    const q = previewSkuQuery.trim().toLowerCase();
+    let targetBase = catalogBases[0];
+
+    if (q) {
+      const found = catalogBases.find(
+        (b) => b.skuLower === q || b.skuLower.includes(q) || b.pLower.includes(q)
+      );
+      if (found) targetBase = found;
+      else return null;
+    } else {
+      // Pilih 1 SKU yang punya stok fisik agar preview langsung informatif
+      const activeSku = stockRows.find((r) => (Number(r.sisa_stok) || 0) > 0)?.sku;
+      if (activeSku) {
+        const clean = String(activeSku).trim().toUpperCase();
+        const found = catalogBases.find((b) => b.sku === clean);
+        if (found) targetBase = found;
+      }
+    }
+
+    if (!targetBase) return null;
+
+    const singleMap = new Map<string, StockRealtimeItem[]>();
+    const skuStockRows = stockRows.filter(
+      (r) => String(r.sku || '').trim().toUpperCase() === targetBase.sku && (Number(r.sisa_stok) || 0) !== 0
+    );
+    // Terapkan klasifikasi area draft pada preview (tanpa mutasi data asli)
+    const simulatedRows: StockRealtimeItem[] = skuStockRows.map((r) => {
+      const s = simulateLocationAgainstDraft(r.lokasi, draftConfig);
+      return s && !s.isAnomaly ? { ...r, area: s.area } : r;
+    });
+    if (simulatedRows.length > 0) {
+      singleMap.set(targetBase.sku, simulatedRows);
+    }
+
+    const composed = composeAreaRows([targetBase], singleMap, comparisonGroups);
+    const grouped = groupRowsBySku(composed)[0] || null;
+    return { base: targetBase, group: grouped };
+  }, [previewSkuQuery, catalogBases, stockRows, draftConfig, comparisonGroups]);
+
+  // Cek area yang belum masuk ke kelompok komparasi mana pun
+  const unassignedAreaNames = useMemo(() => {
+    const assigned = new Set<string>();
+    comparisonGroups.forEach((g) => {
+      (g.wmsAreas || []).forEach((a) => assigned.add(normArea(a)));
+    });
+    return areasList.filter((a) => !assigned.has(normArea(a.name))).map((a) => a.name);
+  }, [areasList, comparisonGroups]);
+
+  // ========================================================
+  // HANDLERS: SIMPAN / BATAL / RESET
+  // ========================================================
+  const handleSave = async () => {
+    setIsSaving(true);
+    try {
+      const actorName = session?.name || session?.username || 'Admin';
+      const normalized = normalizeAndMigrateRackConfig({
+        ...draftConfig,
+        updatedAt: new Date().toISOString(),
+        updatedBy: actorName,
+      });
+      const saved = await persistRackCapacityConfig(normalized, actorName);
+      setSavedConfig(saved);
+      setDraftConfig(saved);
+      onConfigSaved?.(saved);
+      onNotify?.(
+        'Pengaturan Area, Prefix, Lokasi & Komparasi DealPOS berhasil disimpan dan langsung aktif di seluruh WMS.',
+        'success'
+      );
+    } catch (err: any) {
+      onNotify?.(`Gagal menyimpan pengaturan: ${err?.message || String(err)}`, 'error');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDiscard = () => {
+    setDraftConfig(savedConfig);
+    setEditingZoneId(null);
+    setEditingCompId(null);
+    onNotify?.('Perubahan yang belum disimpan telah dibatalkan.', 'info');
+  };
+
+  const handleResetDefault = () => {
+    const def = getDefaultRackCapacityConfig();
+    setDraftConfig(def);
+    setConfirmResetOpen(false);
+    onNotify?.('Draft dikembalikan ke pengaturan standar. Klik "Simpan Pengaturan" untuk menerapkan.', 'warning');
+  };
+
+  // ========================================================
+  // HANDLERS: AREA
+  // ========================================================
+  const handleAddArea = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = newAreaName.trim();
+    if (!cleanName) {
+      onNotify?.('Masukkan nama Area terlebih dahulu.', 'warning');
+      return;
+    }
+    if (areasList.some((a) => normArea(a.name) === normArea(cleanName))) {
+      onNotify?.(`Area "${cleanName}" sudah ada di daftar.`, 'warning');
+      return;
+    }
+    const newArea: CustomAreaDefinition = {
+      id: `area_custom_${Date.now()}`,
+      name: cleanName,
+      shortLabel: cleanName,
+      color: newAreaColor,
+      pickingPriority: newAreaPriority,
+      eligibleForPengecekanSJ: newAreaPriority === 6 ? false : newAreaSJ,
+      isUnlimitedCapacity: newAreaUnlimited,
+      isBuiltIn: false,
+      description: newAreaDesc.trim() || 'Area kustom',
+    };
+    setDraftConfig((prev) => ({
+      ...prev,
+      customAreas: [...(prev.customAreas || DEFAULT_CUSTOM_AREAS), newArea],
+    }));
+    setNewAreaName('');
+    setNewAreaDesc('');
+    onNotify?.(`Area "${cleanName}" ditambahkan ke draft. Klik Simpan Pengaturan agar aktif permanen.`, 'info');
+  };
+
+  const handleUpdateArea = (id: string, patch: Partial<CustomAreaDefinition>) => {
+    setDraftConfig((prev) => ({
+      ...prev,
+      customAreas: (prev.customAreas || DEFAULT_CUSTOM_AREAS).map((a) => {
+        if (a.id !== id) return a;
+        const next = { ...a, ...patch };
+        if (next.pickingPriority === 6) {
+          next.eligibleForPengecekanSJ = false;
+        }
+        return next;
+      }),
+    }));
+  };
+
+  const handleDeleteArea = (area: CustomAreaDefinition) => {
+    if (area.isBuiltIn) return;
+    const usedZones = (draftConfig.zones || []).filter((z) => normArea(z.area) === normArea(area.name)).length;
+    if (usedZones > 0) {
+      onNotify?.(
+        `Area "${area.name}" masih dipakai oleh ${usedZones} zona rak. Pindahkan atau hapus zonanya dulu di tab Prefix & Zona Rak.`,
+        'warning'
+      );
+      return;
+    }
+    setDraftConfig((prev) => ({
+      ...prev,
+      customAreas: (prev.customAreas || DEFAULT_CUSTOM_AREAS).filter((a) => a.id !== area.id),
+      dealposComparisonGroups: (prev.dealposComparisonGroups || DEFAULT_DEALPOS_COMPARISON_GROUPS).map((g) => ({
+        ...g,
+        wmsAreas: (g.wmsAreas || []).filter((w) => normArea(w) !== normArea(area.name)),
+      })),
+    }));
+  };
+
+  // ========================================================
+  // HANDLERS: PREFIX & ZONA RAK
+  // ========================================================
+  const resetZoneForm = () => {
+    setEditingZoneId(null);
+    setZoneMode('range');
+    setZoneName('');
+    setZoneArea(areasList[0]?.name || 'Warehouse');
+    setZoneBuilding(buildingsList[0]?.id || 'gudang_1');
+    setZonePrefix('');
+    setZoneStart('1');
+    setZoneEnd('50');
+    setZonePad('3');
+    setZoneStaticText('');
+    setZoneCategory('Umum');
+    setZoneMaxCap('30');
+    setZoneUnlimited(false);
+    setZoneColor('blue');
+  };
+
+  const startEditZone = (z: RackZoneRule) => {
+    setEditingZoneId(z.id);
+    const hasStatic = Boolean(z.staticLocations && z.staticLocations.length > 0);
+    setZoneMode(hasStatic ? 'static' : 'range');
+    setZoneName(z.zoneName || '');
+    setZoneArea(z.area || 'Warehouse');
+    setZoneBuilding(z.warehouseId || buildingsList[0]?.id || 'gudang_1');
+    setZonePrefix(z.prefix || '');
+    setZoneStart(String(z.startNum || 1));
+    setZoneEnd(String(z.endNum || 50));
+    setZonePad(String(z.padLength ?? 3));
+    setZoneStaticText((z.staticLocations || []).join(', '));
+    setZoneCategory(z.category || 'Umum');
+    setZoneMaxCap(String(z.defaultMaxCapacity || 0));
+    setZoneUnlimited(Boolean(z.isUnlimitedCapacity));
+    setZoneColor(z.color || 'blue');
+  };
+
+  const handleSaveZone = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = zoneName.trim();
+    const cleanArea = zoneArea.trim() || 'Warehouse';
+    const areaDef = areasList.find((a) => normArea(a.name) === normArea(cleanArea));
+    const effectiveUnlimited = zoneUnlimited || Boolean(areaDef?.isUnlimitedCapacity);
+
+    let nextRule: RackZoneRule;
+    if (zoneMode === 'static') {
+      const statics = zoneStaticText
+        .split(/[\n,]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      if (statics.length === 0) {
+        onNotify?.('Masukkan minimal 1 kode lokasi statis (pisahkan dengan koma).', 'warning');
+        return;
+      }
+      const uniqueStatics = Array.from(new Set(statics));
+      nextRule = {
+        id: editingZoneId || `zone_custom_${Date.now()}`,
+        area: cleanArea,
+        zoneName: cleanName || `Zona ${uniqueStatics[0]}`,
+        prefix: zonePrefix.trim().toUpperCase() || uniqueStatics[0],
+        startNum: 0,
+        endNum: 0,
+        padLength: 0,
+        staticLocations: uniqueStatics,
+        category: zoneCategory.trim() || 'Umum',
+        defaultMaxCapacity: effectiveUnlimited ? 0 : Math.max(1, parseInt(zoneMaxCap, 10) || 30),
+        isUnlimitedCapacity: effectiveUnlimited,
+        color: zoneColor,
+        warehouseId: zoneBuilding,
+      };
+    } else {
+      const cleanPref = zonePrefix.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      if (!cleanPref) {
+        onNotify?.('Masukkan kode Prefix rak (mis. G, M, WH3, BZR).', 'warning');
+        return;
+      }
+      const sNum = Math.max(1, parseInt(zoneStart, 10) || 1);
+      const eNum = Math.max(sNum, parseInt(zoneEnd, 10) || sNum);
+      if (eNum - sNum > 1500) {
+        onNotify?.('Rentang nomor maksimal 1.500 rak per zona agar tetap ringan.', 'warning');
+        return;
+      }
+      const pad = Math.min(4, Math.max(0, parseInt(zonePad, 10) || 0));
+      nextRule = {
+        id: editingZoneId || `zone_custom_${Date.now()}`,
+        area: cleanArea,
+        zoneName: cleanName || `Rak ${cleanPref} (${cleanArea})`,
+        prefix: cleanPref,
+        startNum: sNum,
+        endNum: eNum,
+        padLength: pad,
+        category: zoneCategory.trim() || 'Umum',
+        defaultMaxCapacity: effectiveUnlimited ? 0 : Math.max(1, parseInt(zoneMaxCap, 10) || 30),
+        isUnlimitedCapacity: effectiveUnlimited,
+        color: zoneColor,
+        warehouseId: zoneBuilding,
+      };
+    }
+
+    setDraftConfig((prev) => {
+      const list = prev.zones || [];
+      const exists = editingZoneId && list.some((z) => z.id === editingZoneId);
+      return {
+        ...prev,
+        zones: exists ? list.map((z) => (z.id === editingZoneId ? nextRule : z)) : [...list, nextRule],
+      };
+    });
+    resetZoneForm();
+    onNotify?.(
+      editingZoneId ? 'Perubahan zona rak diterapkan ke draft.' : 'Zona / prefix rak baru ditambahkan ke draft.',
+      'info'
+    );
+  };
+
+  const handleDeleteZone = (id: string) => {
+    setDraftConfig((prev) => ({
+      ...prev,
+      zones: (prev.zones || []).filter((z) => z.id !== id),
+    }));
+    if (editingZoneId === id) resetZoneForm();
+  };
+
+  // ========================================================
+  // HANDLERS: LOKASI SPESIFIK (OVERRIDES)
+  // ========================================================
+  const handleSaveOverride = (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = ovCode.trim().toUpperCase().replace(/[,;/+]/g, '');
+    if (!code) {
+      onNotify?.('Masukkan kode lokasi spesifik (mis. MEJA-QC, BZR-01, A005).', 'warning');
+      return;
+    }
+    const cleanArea = ovArea.trim() || 'Warehouse';
+    const areaDef = areasList.find((a) => normArea(a.name) === normArea(cleanArea));
+    const cap = areaDef?.isUnlimitedCapacity ? 0 : Math.max(0, parseInt(ovMaxCap, 10) || 0);
+
+    const nextOv: RackLocationOverride = {
+      lokasi: code,
+      area: cleanArea,
+      warehouseId: ovBuilding || undefined,
+      maxCapacity: cap,
+      category: ovCategory.trim() || undefined,
+      notes: ovNotes.trim() || undefined,
+    };
+
+    setDraftConfig((prev) => ({
+      ...prev,
+      overrides: {
+        ...(prev.overrides || {}),
+        [code]: nextOv,
+      },
+    }));
+    setOvCode('');
+    setOvCategory('');
+    setOvNotes('');
+    onNotify?.(`Lokasi "${code}" (${cleanArea}) disimpan ke draft.`, 'info');
+  };
+
+  const handleEditOverride = (ov: RackLocationOverride) => {
+    setOvCode(ov.lokasi);
+    setOvArea(ov.area || 'Warehouse');
+    setOvBuilding(ov.warehouseId || buildingsList[0]?.id || 'gudang_1');
+    setOvMaxCap(String(ov.maxCapacity ?? 30));
+    setOvCategory(ov.category || '');
+    setOvNotes(ov.notes || '');
+  };
+
+  const handleDeleteOverride = (code: string) => {
+    setDraftConfig((prev) => {
+      const next = { ...(prev.overrides || {}) };
+      delete next[code];
+      return { ...prev, overrides: next };
+    });
+  };
+
+  // ========================================================
+  // HANDLERS: KOMPARASI DEALPOS
+  // ========================================================
+  const handleAddComparisonGroup = () => {
+    const newId = `comp_custom_${Date.now()}`;
+    const newGroup: DealposComparisonGroup = {
+      id: newId,
+      label: `Kelompok Baru ${comparisonGroups.length + 1}`,
+      color: 'emerald',
+      wmsAreas: [],
+      dealposChannels: [],
+      fallbackChannels: [],
+      fallbackAreaOnDpOnly: '',
+    };
+    setDraftConfig((prev) => ({
+      ...prev,
+      dealposComparisonGroups: [...comparisonGroups, newGroup],
+    }));
+    setEditingCompId(newId);
+  };
+
+  const updateComparisonGroup = (id: string, updater: (g: DealposComparisonGroup) => DealposComparisonGroup) => {
+    setDraftConfig((prev) => {
+      const current =
+        prev.dealposComparisonGroups && prev.dealposComparisonGroups.length > 0
+          ? prev.dealposComparisonGroups
+          : DEFAULT_DEALPOS_COMPARISON_GROUPS;
+      return {
+        ...prev,
+        dealposComparisonGroups: current.map((g) => (g.id === id ? updater(g) : g)),
+      };
+    });
+  };
+
+  const handleToggleAreaInComp = (groupId: string, areaName: string) => {
+    const key = normArea(areaName);
+    setDraftConfig((prev) => {
+      const current =
+        prev.dealposComparisonGroups && prev.dealposComparisonGroups.length > 0
+          ? prev.dealposComparisonGroups
+          : DEFAULT_DEALPOS_COMPARISON_GROUPS;
+      const target = current.find((g) => g.id === groupId);
+      const alreadyInTarget = Boolean(target?.wmsAreas.some((w) => normArea(w) === key));
+
+      return {
+        ...prev,
+        dealposComparisonGroups: current.map((g) => {
+          if (g.id === groupId) {
+            const nextAreas = alreadyInTarget
+              ? g.wmsAreas.filter((w) => normArea(w) !== key)
+              : [...g.wmsAreas, areaName];
+            return {
+              ...g,
+              wmsAreas: nextAreas,
+              fallbackAreaOnDpOnly:
+                nextAreas.length > 0 && !nextAreas.some((w) => normArea(w) === normArea(g.fallbackAreaOnDpOnly || ''))
+                  ? nextAreas[0]
+                  : g.fallbackAreaOnDpOnly,
+            };
+          }
+          // Jika ditambahkan ke grup target, lepaskan dari grup lain agar tidak tumpang tindih
+          if (!alreadyInTarget) {
+            return {
+              ...g,
+              wmsAreas: g.wmsAreas.filter((w) => normArea(w) !== key),
+            };
+          }
+          return g;
+        }),
+      };
+    });
+  };
+
+  const handleToggleChannelInComp = (
+    groupId: string,
+    code: string,
+    field: 'dealposChannels' | 'fallbackChannels'
+  ) => {
+    const upper = code.trim().toUpperCase();
+    if (!upper) return;
+    updateComparisonGroup(groupId, (g) => {
+      const list = g[field] || [];
+      const exists = list.includes(upper);
+      return {
+        ...g,
+        [field]: exists ? list.filter((c) => c !== upper) : [...list, upper],
+      };
+    });
+  };
+
+  const handleMoveCompGroup = (idx: number, dir: -1 | 1) => {
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= comparisonGroups.length) return;
+    const copy = comparisonGroups.slice();
+    const [moved] = copy.splice(idx, 1);
+    copy.splice(nextIdx, 0, moved);
+    setDraftConfig((prev) => ({ ...prev, dealposComparisonGroups: copy }));
+  };
+
+  const handleDeleteCompGroup = (id: string) => {
+    if (comparisonGroups.length <= 1) {
+      onNotify?.('Minimal harus ada 1 kelompok komparasi DealPOS.', 'warning');
+      return;
+    }
+    setDraftConfig((prev) => ({
+      ...prev,
+      dealposComparisonGroups: comparisonGroups.filter((g) => g.id !== id),
+    }));
+    if (editingCompId === id) setEditingCompId(null);
+  };
+
+  // Filter daftar zona & overrides
+  const filteredZones = useMemo(() => {
+    const q = zoneSearch.trim().toLowerCase();
+    const list = draftConfig.zones || [];
+    if (!q) return list;
+    return list.filter(
+      (z) =>
+        z.zoneName.toLowerCase().includes(q) ||
+        z.prefix.toLowerCase().includes(q) ||
+        z.area.toLowerCase().includes(q) ||
+        (z.staticLocations || []).some((s) => s.toLowerCase().includes(q))
+    );
+  }, [draftConfig.zones, zoneSearch]);
+
+  const overridesList = useMemo(() => {
+    const q = ovSearch.trim().toLowerCase();
+    const list = Object.values(draftConfig.overrides || {}).sort((a, b) =>
+      a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true })
+    );
+    if (!q) return list;
+    return list.filter(
+      (o) =>
+        o.lokasi.toLowerCase().includes(q) ||
+        (o.area || '').toLowerCase().includes(q) ||
+        (o.notes || '').toLowerCase().includes(q)
+    );
+  }, [draftConfig.overrides, ovSearch]);
+
+  const subTabs: ExpandingTabItem<SetupSubTab>[] = useMemo(
+    () => [
+      {
+        id: 'areas',
+        label: `Area & Prioritas (${areasList.length})`,
+        shortLabel: 'Area',
+        desktopLabel: `Area (${areasList.length})`,
+        icon: Layers,
+      },
+      {
+        id: 'zones',
+        label: `Prefix & Zona Rak (${(draftConfig.zones || []).length})`,
+        shortLabel: 'Prefix',
+        desktopLabel: `Prefix & Zona (${(draftConfig.zones || []).length})`,
+        icon: Warehouse,
+      },
+      {
+        id: 'overrides',
+        label: `Lokasi Spesifik (${Object.keys(draftConfig.overrides || {}).length})`,
+        shortLabel: 'Lokasi',
+        desktopLabel: `Lokasi Spesifik (${Object.keys(draftConfig.overrides || {}).length})`,
+        icon: MapPin,
+        badge: stockAnalysis.anomalies.length > 0 ? stockAnalysis.anomalies.length : undefined,
+      },
+      {
+        id: 'dealpos',
+        label: `Komparasi DealPOS (${comparisonGroups.length})`,
+        shortLabel: 'DealPOS',
+        desktopLabel: `Komparasi DealPOS (${comparisonGroups.length})`,
+        icon: GitCompare,
+      },
+    ],
+    [areasList.length, draftConfig.zones, draftConfig.overrides, comparisonGroups.length, stockAnalysis.anomalies.length]
+  );
+
+  return (
+    <div className="space-y-3 w-full max-w-full">
+      {/* ========================================================
+          HEADER AKSI TERPUSAT (Anti-Collision Flex-Wrap)
+         ======================================================== */}
+      <div className="bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-[240px] flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
+                Setup Area, Prefix, Lokasi & Komparasi DealPOS
+              </h2>
+              {isDirty ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                  Belum Disimpan
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                  <Check className="w-3 h-3" />
+                  <span>{isSyncing ? 'Menyinkronkan…' : 'Tersinkron'}</span>
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Tambahkan Area baru, pola prefix rak, atau lokasi spesifik agar langsung dikenali otomatis (bukan Anomali) di Inventory, Kapasitas Rak, Scanner, dan Picking.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {onJumpToCapacity && (
+              <button
+                type="button"
+                onClick={onJumpToCapacity}
+                className="h-9 px-3 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Warehouse className="w-3.5 h-3.5 text-slate-500" />
+                <span>Kapasitas Rak</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setConfirmResetOpen((v) => !v)}
+              className="h-9 px-3 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Standar</span>
+            </button>
+            {isDirty && (
+              <button
+                type="button"
+                onClick={handleDiscard}
+                className="h-9 px-3 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Batal</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={isSaving || !isDirty}
+              className={`h-9 px-4 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                isDirty && !isSaving
+                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer shadow-xs'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{isSaving ? 'Menyimpan…' : 'Simpan Pengaturan'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Konfirmasi Reset Standar Inline (tanpa window.confirm) */}
+        {confirmResetOpen && (
+          <div className="mt-3 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs text-amber-900 dark:text-amber-200">
+              Kembalikan seluruh Area, Prefix, Lokasi Spesifik, dan Komparasi DealPOS ke bawaan standar WMS? (Belum tersimpan sebelum Anda klik Simpan Pengaturan).
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmResetOpen(false)}
+                className="h-8 px-3 rounded-lg text-xs font-semibold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleResetDefault}
+                className="h-8 px-3 rounded-lg text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
+              >
+                Ya, Reset Draft
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Bar Uji Kode Lokasi Cepat (0 Byte Egress) */}
+        <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex flex-col lg:flex-row lg:items-center gap-2.5">
+          <div className="relative w-full lg:w-72 shrink-0">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={simCode}
+              onChange={(e) => setSimCode(e.target.value)}
+              placeholder="Uji kode lokasi (mis. G001, MEJA-QC, A005)..."
+              className="w-full h-9 pl-8 pr-8 rounded-xl text-xs font-mono uppercase bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+            />
+            {simCode && (
+              <button
+                type="button"
+                onClick={() => setSimCode('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label="Hapus uji lokasi"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {simResult ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs flex-1 min-w-0">
+              {simResult.isAnomaly ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>Anomali (Belum Dikenali)</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Valid · {simResult.area}</span>
+                </span>
+              )}
+              <span className="text-slate-500 dark:text-slate-400">
+                Sumber: <strong className="text-slate-700 dark:text-slate-200">{simResult.sourceLabel}</strong>
+              </span>
+              {!simResult.isAnomaly && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span className="text-slate-600 dark:text-slate-300">
+                    Picking:{' '}
+                    <strong>
+                      {PICKING_PRIORITY_OPTIONS.find((p) => p.value === simResult.pickingPriority)?.shortLabel || 'P1'}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span className="text-slate-600 dark:text-slate-300">
+                    Kapasitas:{' '}
+                    <strong className="font-mono">
+                      {simResult.isUnlimited ? 'Tanpa Batas' : simResult.maxCapacity > 0 ? `${simResult.maxCapacity} pcs` : 'Default'}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span className="text-slate-600 dark:text-slate-300">
+                    Komparasi:{' '}
+                    <strong>{simResult.comparisonGroup ? simResult.comparisonGroup.label : 'Fisik Saja'}</strong>
+                  </span>
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="text-[11px] text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+              <span>Ketik kode lokasi apa pun untuk memeriksa apakah sistem membacanya otomatis sebelum disimpan.</span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ========================================================
+          SUB-TAB NAVIGASI
+         ======================================================== */}
+      <div className="bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-2 shadow-2xs">
+        <MobileExpandingTabs
+          items={subTabs}
+          variant="pill"
+          activeId={subTab}
+          onChange={(id) => setSubTab(id as SetupSubTab)}
+          ariaLabel="Sub-menu Setup Area & Lokasi"
+        />
+      </div>
+
+      {/* ========================================================
+          SUB-TAB 1: AREA & PRIORITAS
+         ======================================================== */}
+      {subTab === 'areas' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
+          {/* Daftar Area */}
+          <div className="xl:col-span-8 bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xs">
+            <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">Daftar Area Gudang</h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Atur warna label, urutan prioritas picking, visibilitas Pengecekan SJ, dan mode kapasitas per Area.
+                </p>
+              </div>
+              <span className="font-mono text-xs font-bold text-slate-500">{areasList.length} area</span>
+            </div>
+
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              {areasList.map((area) => {
+                const colorMeta = getColorMeta(area.color);
+                const activeCount = stockAnalysis.activeLocsByArea.get(normArea(area.name))?.size || 0;
+                const zoneCount = zonesCountByArea.get(normArea(area.name)) || 0;
+
+                return (
+                  <div key={area.id} className="p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-extrabold uppercase border ${colorMeta.badge}`}
+                        >
+                          {area.name}
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          {area.isBuiltIn ? 'Standar' : 'Kustom'} · {zoneCount} zona · {activeCount} rak berstok
+                        </span>
+                      </div>
+                      {!area.isBuiltIn && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteArea(area)}
+                          className="h-8 px-2.5 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1 cursor-pointer"
+                          title="Hapus Area kustom"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                      {/* Prioritas Picking */}
+                      <div className="sm:col-span-5">
+                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                          Prioritas Picking
+                        </label>
+                        <select
+                          value={area.pickingPriority}
+                          onChange={(e) =>
+                            handleUpdateArea(area.id, {
+                              pickingPriority: Number(e.target.value) as PickingPriorityLevel,
+                            })
+                          }
+                          className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+                        >
+                          {PICKING_PRIORITY_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Warna */}
+                      <div className="sm:col-span-3">
+                        <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                          Warna Label
+                        </label>
+                        <select
+                          value={area.color}
+                          onChange={(e) =>
+                            handleUpdateArea(area.id, { color: e.target.value as RackZoneColor })
+                          }
+                          className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+                        >
+                          {COLOR_OPTIONS.map((c) => (
+                            <option key={c.value} value={c.value}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Toggle SJ & Unlimited */}
+                      <div className="sm:col-span-4 flex flex-wrap items-center gap-3 pt-3 sm:pt-4">
+                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={area.eligibleForPengecekanSJ}
+                            disabled={area.pickingPriority === 6}
+                            onChange={(e) =>
+                              handleUpdateArea(area.id, { eligibleForPengecekanSJ: e.target.checked })
+                            }
+                            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          />
+                          <span>Saran SJ</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(area.isUnlimitedCapacity)}
+                            onChange={(e) =>
+                              handleUpdateArea(area.id, { isUnlimitedCapacity: e.target.checked })
+                            }
+                            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          />
+                          <span>Tanpa Batas Kapasitas</span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Form Tambah Area Baru */}
+          <form
+            onSubmit={handleAddArea}
+            className="xl:col-span-4 bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-3 h-fit shadow-2xs"
+          >
+            <div className="flex items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+              <Plus className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">Tambah Area Baru</h3>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Nama Area
+              </label>
+              <input
+                type="text"
+                value={newAreaName}
+                onChange={(e) => setNewAreaName(e.target.value)}
+                placeholder="Contoh: Gudang 3, Bazaar, Sample VIP"
+                className="w-full h-9 px-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Warna Label
+                </label>
+                <select
+                  value={newAreaColor}
+                  onChange={(e) => setNewAreaColor(e.target.value as RackZoneColor)}
+                  className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  {COLOR_OPTIONS.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Prioritas Picking
+                </label>
+                <select
+                  value={newAreaPriority}
+                  onChange={(e) => setNewAreaPriority(Number(e.target.value) as PickingPriorityLevel)}
+                  className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  {PICKING_PRIORITY_OPTIONS.map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.shortLabel}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newAreaPriority === 6 ? false : newAreaSJ}
+                  disabled={newAreaPriority === 6}
+                  onChange={(e) => setNewAreaSJ(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600"
+                />
+                <span>Tampilkan sebagai saran lokasi di Pengecekan SJ</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newAreaUnlimited}
+                  onChange={(e) => setNewAreaUnlimited(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600"
+                />
+                <span>Kapasitas tanpa batas (tidak dianggap penuh di Kapasitas Rak)</span>
+              </label>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Keterangan (Opsional)
+              </label>
+              <input
+                type="text"
+                value={newAreaDesc}
+                onChange={(e) => setNewAreaDesc(e.target.value)}
+                placeholder="Mis. Stok event bazaar / gudang ekspansi"
+                className="w-full h-9 px-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full h-9 rounded-xl text-xs font-bold border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Tambahkan ke Daftar Area</span>
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* ========================================================
+          SUB-TAB 2: PREFIX & ZONA RAK
+         ======================================================== */}
+      {subTab === 'zones' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
+          {/* Form Tambah / Edit Zona */}
+          <form
+            onSubmit={handleSaveZone}
+            className="xl:col-span-4 bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-3 h-fit shadow-2xs"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                {editingZoneId ? (
+                  <Edit3 className="w-4 h-4 text-amber-600" />
+                ) : (
+                  <Plus className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                )}
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  {editingZoneId ? 'Edit Prefix / Zona Rak' : 'Tambah Prefix / Zona Rak'}
+                </h3>
+              </div>
+              {editingZoneId && (
+                <button
+                  type="button"
+                  onClick={resetZoneForm}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-700 cursor-pointer"
+                >
+                  Batal Edit
+                </button>
+              )}
+            </div>
+
+            {/* Mode: Rentang vs Statis */}
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-900">
+              <button
+                type="button"
+                onClick={() => setZoneMode('range')}
+                className={`h-8 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                  zoneMode === 'range'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Rentang Prefix
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoneMode('static')}
+                className={`h-8 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                  zoneMode === 'static'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Daftar Statis
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Nama Zona
+              </label>
+              <input
+                type="text"
+                value={zoneName}
+                onChange={(e) => setZoneName(e.target.value)}
+                placeholder="Mis. Rak G (Gudang 3) atau Meja Bazaar"
+                className="w-full h-9 px-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Area Tujuan
+                </label>
+                <select
+                  value={zoneArea}
+                  onChange={(e) => setZoneArea(e.target.value)}
+                  className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  {areasList.map((a) => (
+                    <option key={a.id} value={a.name}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Gedung / Ruko
+                </label>
+                <select
+                  value={zoneBuilding}
+                  onChange={(e) => setZoneBuilding(e.target.value)}
+                  className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  {buildingsList.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.shortName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {zoneMode === 'range' ? (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-4 gap-2">
+                  <div className="col-span-2">
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      Prefix Kode
+                    </label>
+                    <input
+                      type="text"
+                      value={zonePrefix}
+                      onChange={(e) => setZonePrefix(e.target.value.toUpperCase())}
+                      placeholder="G / WH3 / BZR"
+                      className="w-full h-9 px-2.5 rounded-xl text-xs font-mono uppercase bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      Mulai
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={zoneStart}
+                      onChange={(e) => setZoneStart(e.target.value)}
+                      className="w-full h-9 px-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                      Sampai
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={zoneEnd}
+                      onChange={(e) => setZoneEnd(e.target.value)}
+                      className="w-full h-9 px-2 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 bg-slate-50 dark:bg-slate-900/60 px-3 py-2 rounded-xl border border-slate-200/70 dark:border-slate-800">
+                  <div className="flex items-center gap-2">
+                    <span>Digit angka:</span>
+                    <select
+                      value={zonePad}
+                      onChange={(e) => setZonePad(e.target.value)}
+                      className="h-7 px-2 rounded-lg text-xs font-mono bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+                    >
+                      <option value="0">Tanpa nol (1)</option>
+                      <option value="2">2 digit (01)</option>
+                      <option value="3">3 digit (001)</option>
+                    </select>
+                  </div>
+                  <span className="font-mono font-bold text-slate-700 dark:text-slate-200">
+                    {zonePrefix.trim()
+                      ? `${zonePrefix.trim().toUpperCase()}${String(Math.max(1, parseInt(zoneStart, 10) || 1)).padStart(parseInt(zonePad, 10) || 0, '0')}–${zonePrefix.trim().toUpperCase()}${String(Math.max(1, parseInt(zoneEnd, 10) || 1)).padStart(parseInt(zonePad, 10) || 0, '0')}`
+                      : 'Contoh: G001–G050'}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Daftar Kode Lokasi (pisahkan dengan koma)
+                </label>
+                <textarea
+                  rows={3}
+                  value={zoneStaticText}
+                  onChange={(e) => setZoneStaticText(e.target.value.toUpperCase())}
+                  placeholder="Contoh: BZR-1, BZR-2, DISPLAY-VIP, MEJA-EVENT"
+                  className="w-full p-2.5 rounded-xl text-xs font-mono uppercase bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Kategori
+                </label>
+                <input
+                  type="text"
+                  value={zoneCategory}
+                  onChange={(e) => setZoneCategory(e.target.value)}
+                  placeholder="Umum"
+                  className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Maks/Rak
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  disabled={zoneUnlimited}
+                  value={zoneUnlimited ? '0' : zoneMaxCap}
+                  onChange={(e) => setZoneMaxCap(e.target.value)}
+                  className="w-full h-9 px-2.5 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 disabled:opacity-50"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Warna
+                </label>
+                <select
+                  value={zoneColor}
+                  onChange={(e) => setZoneColor(e.target.value as RackZoneColor)}
+                  className="w-full h-9 px-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                >
+                  {COLOR_OPTIONS.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={zoneUnlimited}
+                onChange={(e) => setZoneUnlimited(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600"
+              />
+              <span>Kapasitas tanpa batas pada zona ini</span>
+            </label>
+
+            <button
+              type="submit"
+              className="w-full h-9 rounded-xl text-xs font-bold border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            >
+              {editingZoneId ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+              <span>{editingZoneId ? 'Perbarui Zona di Draft' : 'Tambahkan Zona ke Draft'}</span>
+            </button>
+          </form>
+
+          {/* Daftar Zona */}
+          <div className="xl:col-span-8 bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xs">
+            <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">Daftar Prefix & Zona Rak</h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Semua prefix di bawah ini dibaca otomatis oleh Scanner, Inventory, dan Kapasitas Rak.
+                </p>
+              </div>
+              <div className="relative w-full sm:w-56">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={zoneSearch}
+                  onChange={(e) => setZoneSearch(e.target.value)}
+                  placeholder="Cari prefix / zona / area..."
+                  className="w-full h-8 pl-8 pr-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/80 max-h-[600px] overflow-auto">
+              {filteredZones.map((z) => {
+                const colorMeta = getColorMeta(z.color);
+                const bName = buildingsList.find((b) => b.id === z.warehouseId)?.shortName || 'Gudang 1';
+                const isCustom = !BUILT_IN_ZONE_PREFIX_RE.test(String(z.prefix || '').toUpperCase());
+
+                return (
+                  <div
+                    key={z.id}
+                    className={`px-4 py-3 flex flex-wrap items-center justify-between gap-2 ${
+                      editingZoneId === z.id ? 'bg-indigo-50/40 dark:bg-indigo-950/20' : ''
+                    }`}
+                  >
+                    <div className="min-w-[200px] flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-xs text-slate-900 dark:text-white">{z.zoneName}</span>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${colorMeta.badge}`}>
+                          {z.area}
+                        </span>
+                        {isCustom && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                            Kustom
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="font-mono font-bold text-slate-700 dark:text-slate-200">
+                          {formatZoneCodeRange(z)}
+                        </span>
+                        <span>·</span>
+                        <span>{bName}</span>
+                        <span>·</span>
+                        <span>
+                          Kapasitas:{' '}
+                          <strong className="font-mono text-slate-700 dark:text-slate-200">
+                            {z.isUnlimitedCapacity ? 'Tanpa Batas' : `${z.defaultMaxCapacity} pcs/rak`}
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => startEditZone(z)}
+                        className="h-8 px-2.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteZone(z.id)}
+                        className="h-8 px-2 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                        title="Hapus zona"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              {filteredZones.length === 0 && (
+                <div className="p-8 text-center text-xs text-slate-400">
+                  Tidak ada zona yang cocok dengan pencarian.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================
+          SUB-TAB 3: LOKASI SPESIFIK (OVERRIDES) & DETEKSI ANOMALI
+         ======================================================== */}
+      {subTab === 'overrides' && (
+        <div className="space-y-3">
+          {/* Deteksi Anomali Aktif di Stok Fisik (0 Byte Egress) */}
+          {stockAnalysis.anomalies.length > 0 && (
+            <div className="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/70 rounded-2xl p-3.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    Terdeteksi {stockAnalysis.anomalies.length} lokasi berstok yang saat ini terbaca Anomali
+                  </span>
+                </div>
+                <span className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
+                  Klik lokasi di bawah untuk langsung mendaftarkannya sebagai Lokasi Spesifik yang valid.
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {stockAnalysis.anomalies.slice(0, 20).map((item) => (
+                  <button
+                    key={item.lokasi}
+                    type="button"
+                    onClick={() => {
+                      setOvCode(item.lokasi);
+                      setOvNotes(`Didaftarkan dari temuan stok aktif (${item.pcs} pcs)`);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/60 cursor-pointer transition-colors"
+                  >
+                    <span>{item.lokasi}</span>
+                    <span className="text-[10px] font-sans font-semibold text-amber-600 dark:text-amber-400">
+                      ({item.pcs} pcs)
+                    </span>
+                    <Plus className="w-3 h-3" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
+            {/* Form Tambah / Edit Lokasi Spesifik */}
+            <form
+              onSubmit={handleSaveOverride}
+              className="xl:col-span-4 bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-3 h-fit shadow-2xs"
+            >
+              <div className="flex items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                <MapPin className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  Daftarkan Lokasi Spesifik
+                </h3>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Prioritas tertinggi: lokasi di sini selalu dibaca sebagai Area yang Anda pilih (tidak akan dianggap Anomali) dan otomatis muncul di Kapasitas Rak.
+              </p>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Kode Lokasi
+                </label>
+                <input
+                  type="text"
+                  value={ovCode}
+                  onChange={(e) => setOvCode(e.target.value.toUpperCase())}
+                  placeholder="Contoh: MEJA-QC, BZR-01, RAK-VIP, A005"
+                  className="w-full h-9 px-3 rounded-xl text-xs font-mono uppercase bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Area
+                  </label>
+                  <select
+                    value={ovArea}
+                    onChange={(e) => setOvArea(e.target.value)}
+                    className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  >
+                    {areasList.map((a) => (
+                      <option key={a.id} value={a.name}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Gedung / Ruko
+                  </label>
+                  <select
+                    value={ovBuilding}
+                    onChange={(e) => setOvBuilding(e.target.value)}
+                    className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  >
+                    {buildingsList.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.shortName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Kapasitas Maks (pcs)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={ovMaxCap}
+                    onChange={(e) => setOvMaxCap(e.target.value)}
+                    className="w-full h-9 px-2.5 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                    Kategori (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={ovCategory}
+                    onChange={(e) => setOvCategory(e.target.value)}
+                    placeholder="Dress / Sample"
+                    className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Catatan (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={ovNotes}
+                  onChange={(e) => setOvNotes(e.target.value)}
+                  placeholder="Mis. Meja pengecekan barang baru"
+                  className="w-full h-9 px-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full h-9 rounded-xl text-xs font-bold border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Simpan Lokasi ke Draft</span>
+              </button>
+            </form>
+
+            {/* Daftar Lokasi Spesifik */}
+            <div className="xl:col-span-8 bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xs">
+              <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    Lokasi Spesifik Terdaftar ({overridesList.length})
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Daftar lokasi tunggal atau penyesuaian kapasitas rak tertentu.
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-56">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={ovSearch}
+                    onChange={(e) => setOvSearch(e.target.value)}
+                    placeholder="Cari kode lokasi / area..."
+                    className="w-full h-8 pl-8 pr-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              {overridesList.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-400">
+                  Belum ada lokasi spesifik terdaftar. Tambahkan kode lokasi khusus di formulir sebelah kiri.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/80 max-h-[540px] overflow-auto">
+                  {overridesList.map((ov) => {
+                    const areaDef = areasList.find((a) => normArea(a.name) === normArea(ov.area || ''));
+                    const colorMeta = getColorMeta(areaDef?.color || 'blue');
+                    const bName = buildingsList.find((b) => b.id === ov.warehouseId)?.shortName;
+
+                    return (
+                      <div key={ov.lokasi} className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="space-y-0.5 min-w-[180px] flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-extrabold text-slate-900 dark:text-white">
+                              {ov.lokasi}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${colorMeta.badge}`}>
+                              {ov.area || 'Warehouse'}
+                            </span>
+                            {bName && (
+                              <span className="text-[11px] text-slate-400">{bName}</span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap gap-2">
+                            <span>
+                              Kapasitas:{' '}
+                              <strong className="font-mono text-slate-700 dark:text-slate-200">
+                                {ov.maxCapacity > 0 ? `${ov.maxCapacity} pcs` : 'Tanpa Batas / Default'}
+                              </strong>
+                            </span>
+                            {ov.category && <span>· {ov.category}</span>}
+                            {ov.notes && <span className="italic">· {ov.notes}</span>}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleEditOverride(ov)}
+                            className="h-8 px-2.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteOverride(ov.lokasi)}
+                            className="h-8 px-2 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                            title="Hapus lokasi spesifik"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================
+          SUB-TAB 4: KOMPARASI DEALPOS KUSTOM + PREVIEW SKU NYATA
+         ======================================================== */}
+      {subTab === 'dealpos' && (
+        <div className="space-y-3">
+          {unassignedAreaNames.length > 0 && (
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-2">
+              <Tag className="w-4 h-4 text-slate-400 shrink-0" />
+              <span>
+                Area belum dipasangkan ke kelompok komparasi:{' '}
+                <strong className="text-slate-900 dark:text-white">{unassignedAreaNames.join(', ')}</strong>. Stok fisiknya tetap tampil di tabel Inventory sebagai blok <em>Fisik Saja</em>.
+              </span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
+            {/* Daftar Kelompok Komparasi */}
+            <div className="xl:col-span-8 space-y-3">
+              <div className="bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    Aturan Komparasi Stok Fisik vs DealPOS
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Pasangkan Area fisik WMS dengan satu atau beberapa channel DealPOS. Setiap kelompok akan memiliki kolom angka DP sendiri di tabel Inventory.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddComparisonGroup}
+                  className="h-9 px-3 rounded-xl text-xs font-bold border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Kelompok</span>
+                </button>
+              </div>
+
+              {comparisonGroups.map((grp, idx) => {
+                const colorMeta = getColorMeta(grp.color);
+                const isExpanded = editingCompId === grp.id || comparisonGroups.length <= 3;
+
+                return (
+                  <div
+                    key={grp.id}
+                    className="bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xs"
+                  >
+                    {/* Header Kelompok */}
+                    <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 min-w-[200px] flex-1">
+                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${colorMeta.dot}`} />
+                        <input
+                          type="text"
+                          value={grp.label}
+                          onChange={(e) =>
+                            updateComparisonGroup(grp.id, (g) => ({ ...g, label: e.target.value }))
+                          }
+                          className="font-extrabold text-sm text-slate-900 dark:text-white bg-transparent border-b border-transparent hover:border-slate-300 focus:border-indigo-500 focus:outline-none px-1 py-0.5 min-w-[180px]"
+                        />
+                        <select
+                          value={grp.color}
+                          onChange={(e) =>
+                            updateComparisonGroup(grp.id, (g) => ({
+                              ...g,
+                              color: e.target.value as RackZoneColor,
+                            }))
+                          }
+                          className="h-7 px-2 rounded-lg text-[11px] font-semibold bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                        >
+                          {COLOR_OPTIONS.map((c) => (
+                            <option key={c.value} value={c.value}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleMoveCompGroup(idx, -1)}
+                          disabled={idx === 0}
+                          className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-30 cursor-pointer"
+                          title="Geser ke atas"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveCompGroup(idx, 1)}
+                          disabled={idx === comparisonGroups.length - 1}
+                          className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-30 cursor-pointer"
+                          title="Geser ke bawah"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingCompId(isExpanded && comparisonGroups.length > 3 ? null : grp.id)}
+                          className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          {isExpanded ? 'Ringkas' : 'Atur'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCompGroup(grp.id)}
+                          className="h-8 w-8 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center cursor-pointer"
+                          title="Hapus kelompok"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="p-4 space-y-4">
+                        {/* 1. Area Fisik WMS */}
+                        <div>
+                          <div className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-2">
+                            1. Area Fisik WMS yang Digabung
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {areasList.map((area) => {
+                              const selected = (grp.wmsAreas || []).some(
+                                (w) => normArea(w) === normArea(area.name)
+                              );
+                              const usedByOther = !selected
+                                ? comparisonGroups.find(
+                                    (og) =>
+                                      og.id !== grp.id &&
+                                      (og.wmsAreas || []).some((w) => normArea(w) === normArea(area.name))
+                                  )
+                                : undefined;
+
+                              return (
+                                <button
+                                  key={area.id}
+                                  type="button"
+                                  onClick={() => handleToggleAreaInComp(grp.id, area.name)}
+                                  title={
+                                    usedByOther
+                                      ? `Saat ini ada di "${usedByOther.label}" — klik untuk pindahkan ke sini`
+                                      : `Klik untuk ${selected ? 'lepas' : 'masukkan'} Area ${area.name}`
+                                  }
+                                  className={`h-8 px-2.5 rounded-lg text-xs font-bold border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                                    selected
+                                      ? 'bg-indigo-600 text-white border-indigo-600'
+                                      : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                                  }`}
+                                >
+                                  {selected && <Check className="w-3 h-3" />}
+                                  <span>{area.name}</span>
+                                  {usedByOther && (
+                                    <span className="text-[9.5px] opacity-60 font-normal">
+                                      ({usedByOther.label.slice(0, 10)})
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* 2. Channel DealPOS Utama */}
+                        <div className="space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                              2. Channel DealPOS yang Dijumlahkan (Angka DP)
+                            </div>
+                            <span className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 font-bold">
+                              {grp.dealposChannels.length > 0 ? grp.dealposChannels.join(' + ') : 'Fisik Saja (Tanpa DP)'}
+                            </span>
+                          </div>
+
+                          {(
+                            [
+                              ['GUDANG', 'Gudang & Internal'],
+                              ['ONLINE', 'Marketplace / Online'],
+                              ['STORE', 'Store / Cabang'],
+                              ['LAINNYA', 'Channel Lainnya'],
+                            ] as const
+                          ).map(([catKey, catTitle]) => {
+                            const list = channelsByCategory[catKey];
+                            if (!list || list.length === 0) return null;
+                            return (
+                              <div key={catKey} className="space-y-1">
+                                <div className="text-[10px] font-bold uppercase text-slate-400">{catTitle}</div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {list.map((ch) => {
+                                    const active = grp.dealposChannels.includes(ch.code);
+                                    return (
+                                      <button
+                                        key={ch.code}
+                                        type="button"
+                                        onClick={() => handleToggleChannelInComp(grp.id, ch.code, 'dealposChannels')}
+                                        title={`${ch.label} (${ch.activeSkuCount.toLocaleString('id-ID')} SKU berstok)`}
+                                        className={`h-7 px-2 rounded-lg text-[11px] font-mono font-bold border inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                                          active
+                                            ? 'bg-slate-900 dark:bg-indigo-600 text-white border-slate-900 dark:border-indigo-500'
+                                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-400'
+                                        }`}
+                                      >
+                                        <span>{ch.code}</span>
+                                        {ch.activeSkuCount > 0 && (
+                                          <span className={`text-[9.5px] ${active ? 'opacity-75' : 'text-slate-400'}`}>
+                                            ·{ch.activeSkuCount}
+                                          </span>
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {/* Input kode channel DealPOS manual bila ada kolom baru */}
+                          <div className="flex items-center gap-2 pt-1">
+                            <input
+                              type="text"
+                              value={customChannelInput[grp.id] || ''}
+                              onChange={(e) =>
+                                setCustomChannelInput((prev) => ({
+                                  ...prev,
+                                  [grp.id]: e.target.value.toUpperCase(),
+                                }))
+                              }
+                              placeholder="Tambah kode channel manual (mis. WH2, BZR)..."
+                              className="h-8 px-2.5 rounded-lg text-xs font-mono uppercase bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 w-64"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const code = (customChannelInput[grp.id] || '').trim().toUpperCase();
+                                if (!code) return;
+                                handleToggleChannelInComp(grp.id, code, 'dealposChannels');
+                                setCustomChannelInput((prev) => ({ ...prev, [grp.id]: '' }));
+                              }}
+                              className="h-8 px-2.5 rounded-lg text-xs font-bold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                              + Tambah
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* 3. Opsi Lanjutan: Channel Cadangan & Area Default */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                              Channel Cadangan (jika utama = 0)
+                            </label>
+                            <input
+                              type="text"
+                              value={(grp.fallbackChannels || []).join(', ')}
+                              onChange={(e) => {
+                                const vals = e.target.value
+                                  .split(/[,\s]+/)
+                                  .map((s) => s.trim().toUpperCase())
+                                  .filter(Boolean);
+                                updateComparisonGroup(grp.id, (g) => ({ ...g, fallbackChannels: vals }));
+                              }}
+                              placeholder="Contoh: WH (opsional)"
+                              className="w-full h-8 px-2.5 rounded-lg text-xs font-mono uppercase bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                              Area Default saat Fisik 0 & DP &gt; 0
+                            </label>
+                            <select
+                              value={grp.fallbackAreaOnDpOnly || grp.wmsAreas[0] || ''}
+                              onChange={(e) =>
+                                updateComparisonGroup(grp.id, (g) => ({
+                                  ...g,
+                                  fallbackAreaOnDpOnly: e.target.value,
+                                }))
+                              }
+                              className="w-full h-8 px-2.5 rounded-lg text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+                            >
+                              <option value="">Otomatis (Area pertama)</option>
+                              {areasList.map((a) => (
+                                <option key={a.id} value={a.name}>
+                                  {a.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Live Preview Komparasi SKU Nyata (0 Byte Egress) */}
+            <div className="xl:col-span-4 bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-3 h-fit shadow-2xs xl:sticky xl:top-3">
+              <div className="flex items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                <GitCompare className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    Pratinjau Komparasi SKU Nyata
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Hasil perhitungan langsung dari draft aturan di samping.
+                  </p>
+                </div>
+              </div>
+
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={previewSkuQuery}
+                  onChange={(e) => setPreviewSkuQuery(e.target.value)}
+                  placeholder="Cari SKU atau nama produk..."
+                  className="w-full h-9 pl-8 pr-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              {previewSkuData?.group ? (
+                <div className="space-y-2.5">
+                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800">
+                    <div className="font-bold text-xs text-slate-900 dark:text-white leading-snug">
+                      {previewSkuData.group.produk}
+                    </div>
+                    <div className="flex items-center gap-2 mt-1 text-[11px] font-mono text-slate-500">
+                      <span>{previewSkuData.group.sku}</span>
+                      <span>·</span>
+                      <span>Size {previewSkuData.group.size}</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {previewSkuData.group.comparisonBlocks.map((blk) => {
+                      const cMeta = getColorMeta(blk.color);
+                      return (
+                        <div
+                          key={blk.id}
+                          className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+                        >
+                          <div className="px-3 py-2 bg-slate-50 dark:bg-slate-900/70 flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800">
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold text-slate-800 dark:text-slate-100 truncate">
+                                {blk.label}
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-400 truncate">
+                                {blk.channelsText}
+                              </div>
+                            </div>
+                            <span className={`px-2 py-0.5 rounded-md font-mono text-xs font-black border shrink-0 ${cMeta.badge}`}>
+                              DP: {blk.channelsText === 'Fisik Saja' && blk.dp === 0 ? '—' : blk.dp}
+                            </span>
+                          </div>
+                          <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                            {blk.rows.map((r) => (
+                              <div key={r.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                                <span className="font-bold text-slate-700 dark:text-slate-200">{r.area}</span>
+                                <span className="font-mono font-extrabold text-slate-900 dark:text-white">
+                                  {r.qty} pcs
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="p-6 text-center text-xs text-slate-400">
+                  SKU tidak ditemukan di katalog aktif.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default InventoryAreaLocationSetupTab;

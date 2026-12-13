@@ -15,18 +15,40 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.74.3",
-  "versionCode": 943,
+  "version": "v2.75.1",
+  "versionCode": 951,
   "buildDate": "12 Desember 2026",
-  "buildHash": "wms-261212-v943-1333",
-  "releaseTitle": "WMS v2.74.3 — Perbaikan Header Kapasitas Rak Anti-Tumpang-Tindih & Penguatan Skill UI/UX",
+  "buildHash": "wms-261212-v951-1531",
+  "releaseTitle": "WMS v2.75.1 — Perbaikan Pencarian Parsial Multi-Kata (Nama Produk, SKU, #Urut) di Semua Tab Pesanan",
   "releaseNotes": [
-    "Memperbaiki tabrakan header Kapasitas Rak (hapus shrink-0 pada grup tombol flex-wrap, gabung aksi sekunder ke menu Lainnya, rapikan pill filter gedung) serta memperkuat guardrail skill UI/UX."
+    "Perbaiki pencarian tab Semua/Selesai/Batal/Pengembalian (fetchOnlineArchivePage) dan tab aktif di Shopee, TikTok, Website, WooCommerce, & IG Live agar mendukung pencarian parsial multi-kata untuk Nama Produk, SKU, #Urut, @username, No. HP, Resi, Batch, & Penerima, plus auto-reset halaman 1 dan tombol hapus cepat."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.75.0",
+    "versionCode": 950,
+    "buildDate": "12 Desember 2026",
+    "buildHash": "wms-261212-v950-1510",
+    "releaseTitle": "WMS v2.75.0 — Setup Kustom Area, Prefix, Lokasi & Komparasi DealPOS di Inventory",
+    "releaseNotes": [
+      "Tambah tab Setup Area & Lokasi di halaman Inventory untuk kustomisasi Area, Prioritas Picking, Prefix/Zona Rak, Lokasi Spesifik (anti-Anomali), dan Kelompok Komparasi Stok DealPOS secara dinamis, terhubung otomatis ke Inventory, Kapasitas Rak, Scanner, dan Picking dengan Watermark Gate ~150B."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
+  {
+    "version": "v2.74.3",
+    "versionCode": 943,
+    "buildDate": "12 Desember 2026",
+    "buildHash": "wms-261212-v943-1333",
+    "releaseTitle": "WMS v2.74.3 — Perbaikan Header Kapasitas Rak Anti-Tumpang-Tindih & Penguatan Skill UI/UX",
+    "releaseNotes": [
+      "Memperbaiki tabrakan header Kapasitas Rak (hapus shrink-0 pada grup tombol flex-wrap, gabung aksi sekunder ke menu Lainnya, rapikan pill filter gedung) serta memperkuat guardrail skill UI/UX."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.74.2",
     "versionCode": 942,
@@ -91,28 +113,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "9 Desember 2026",
     "buildHash": "wms-261209-v923-0958",
     "releaseTitle": "WMS v2.72.3 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.72.2",
-    "versionCode": 922,
-    "buildDate": "9 Desember 2026",
-    "buildHash": "wms-261209-v922-0930",
-    "releaseTitle": "WMS v2.72.2 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.72.1",
-    "versionCode": 921,
-    "buildDate": "9 Desember 2026",
-    "buildHash": "wms-261209-v921-0911",
-    "releaseTitle": "WMS v2.72.1 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Menambahkan fitur Kloning Gedung di Visual 2D/3D untuk menyalin lantai & properti permanen (pintu, kamar mandi, tangga, jendela, ruangan, partisi) atau kloning penuh tanpa kode rak WMS dari gedung lain seperti Gudang 1 ke Gudang 3"
     ],

@@ -313,33 +313,141 @@ export function normalizeLokasi(lokasi: string): string {
 export interface DynamicRackZonePattern {
   area: string;
   prefix?: string;
+  startNum?: number;
+  endNum?: number;
   staticLocations?: string[];
+  /** Jika true (zona baru/custom atau override area bawaan), dievaluasi sebelum regex bawaan */
+  isCustomOverride?: boolean;
+}
+
+export interface DynamicAreaRule {
+  name: string;
+  pickingPriority: number; // 1=Utama, 2=Kolian, 3=Blok F/Live, 4=OnProgress, 6=DO NOT PICK
+  eligibleForPengecekanSJ: boolean;
+  isUnlimitedCapacity?: boolean;
+  color?: string;
+}
+
+export interface DynamicLocationOverridePattern {
+  lokasi: string;
+  area: string;
 }
 
 let dynamicRackZonePatterns: DynamicRackZonePattern[] = [];
+let dynamicLocationOverrideMap: Map<string, string> = new Map();
+let dynamicAreaRuleMap: Map<string, DynamicAreaRule> = new Map();
+
+function matchZonePattern(loc: string, pattern: DynamicRackZonePattern): boolean {
+  if (pattern.staticLocations && pattern.staticLocations.includes(loc)) {
+    return true;
+  }
+  if (!pattern.prefix) return false;
+  const pref = pattern.prefix;
+  if (loc === pref && (!pattern.startNum || pattern.startNum <= 0) && (!pattern.endNum || pattern.endNum <= 0)) {
+    return true;
+  }
+  if (loc.startsWith(pref)) {
+    const rest = loc.slice(pref.length);
+    const numMatch = rest.match(/^-?(\d{1,4})$/);
+    if (numMatch) {
+      const n = parseInt(numMatch[1], 10);
+      const hasRange =
+        typeof pattern.startNum === 'number' &&
+        typeof pattern.endNum === 'number' &&
+        pattern.startNum > 0 &&
+        pattern.endNum >= pattern.startNum;
+      if (!hasRange) return true;
+      // Terima rentang yang dikonfigurasi (toleransi jika tidak bentrok)
+      if (n >= pattern.startNum! && n <= pattern.endNum!) return true;
+    }
+  }
+  return false;
+}
+
+export function getRegisteredAreaRule(areaName: string): DynamicAreaRule | null {
+  const key = String(areaName || '').trim().toUpperCase();
+  if (!key) return null;
+  if (key === 'KOLI') {
+    return dynamicAreaRuleMap.get('KOLIAN') || dynamicAreaRuleMap.get('KOLI') || null;
+  }
+  return dynamicAreaRuleMap.get(key) || null;
+}
+
+/**
+ * Registers custom areas, zone prefixes/ranges, and exact location overrides defined in
+ * Inventory Setup / Setup Kapasitas so getAreaFromLokasi, getPickingPriority, and
+ * isPickingEligibleForPengecekan recognize them dynamically across ALL WMS modules.
+ */
+export function registerDynamicAreaAndLocationRules(params: {
+  zones?: DynamicRackZonePattern[];
+  overrides?: DynamicLocationOverridePattern[];
+  areas?: DynamicAreaRule[];
+}): void {
+  const cleanedZones: DynamicRackZonePattern[] = [];
+  if (Array.isArray(params.zones)) {
+    for (const z of params.zones) {
+      if (!z) continue;
+      const area = String(z.area || '').trim() || 'Warehouse';
+      const prefix = String(z.prefix || '').trim().toUpperCase();
+      const staticLocations = Array.isArray(z.staticLocations)
+        ? z.staticLocations.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)
+        : undefined;
+      if (prefix || (staticLocations && staticLocations.length > 0)) {
+        cleanedZones.push({
+          area,
+          prefix: prefix || undefined,
+          startNum: typeof z.startNum === 'number' ? z.startNum : undefined,
+          endNum: typeof z.endNum === 'number' ? z.endNum : undefined,
+          staticLocations,
+          isCustomOverride: Boolean(z.isCustomOverride),
+        });
+      }
+    }
+  }
+  dynamicRackZonePatterns = cleanedZones;
+
+  const nextOverrides = new Map<string, string>();
+  if (Array.isArray(params.overrides)) {
+    for (const ov of params.overrides) {
+      const loc = String(ov?.lokasi || '').trim().toUpperCase();
+      const area = String(ov?.area || '').trim();
+      if (loc && area && loc !== 'WAREHOUSE' && loc !== '-') {
+        nextOverrides.set(loc, area);
+      }
+    }
+  }
+  dynamicLocationOverrideMap = nextOverrides;
+
+  const nextAreas = new Map<string, DynamicAreaRule>();
+  if (Array.isArray(params.areas)) {
+    for (const a of params.areas) {
+      const name = String(a?.name || '').trim();
+      if (!name) continue;
+      nextAreas.set(name.toUpperCase(), {
+        name,
+        pickingPriority: typeof a.pickingPriority === 'number' ? a.pickingPriority : 1,
+        eligibleForPengecekanSJ: Boolean(a.eligibleForPengecekanSJ),
+        isUnlimitedCapacity: Boolean(a.isUnlimitedCapacity),
+        color: a.color,
+      });
+    }
+  }
+  dynamicAreaRuleMap = nextAreas;
+}
 
 /**
  * Registers custom rack zone prefixes/static locations defined in Setup Kapasitas
  * so getAreaFromLokasi recognizes new prefixes dynamically without flagging Anomali.
  */
 export function registerDynamicRackZones(zones: DynamicRackZonePattern[] = []): void {
-  if (!Array.isArray(zones)) {
-    dynamicRackZonePatterns = [];
-    return;
-  }
-  const cleaned: DynamicRackZonePattern[] = [];
-  for (const z of zones) {
-    if (!z) continue;
-    const area = String(z.area || '').trim() || 'Warehouse';
-    const prefix = String(z.prefix || '').trim().toUpperCase();
-    const staticLocations = Array.isArray(z.staticLocations)
-      ? z.staticLocations.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)
-      : undefined;
-    if (prefix || (staticLocations && staticLocations.length > 0)) {
-      cleaned.push({ area, prefix: prefix || undefined, staticLocations });
-    }
-  }
-  dynamicRackZonePatterns = cleaned;
+  registerDynamicAreaAndLocationRules({
+    zones,
+    overrides: Array.from(dynamicLocationOverrideMap.entries()).map(([lokasi, area]) => ({
+      lokasi,
+      area,
+    })),
+    areas: Array.from(dynamicAreaRuleMap.values()),
+  });
 }
 
 export function getAreaFromLokasi(lokasi: string, _area?: string): string {
@@ -349,9 +457,25 @@ export function getAreaFromLokasi(lokasi: string, _area?: string): string {
   if (/[,;\n|]/.test(raw)) return 'Anomali';
   const l = normalizeLokasi(raw);
   if (!l || /[,;\n|]/.test(l)) return 'Anomali';
-  
+  // HARD CONSTRAINT (Rule 7A & 7C): Literal "WAREHOUSE" or "-" is NOT a valid rack code on the floor plan -> MUST be Anomali!
+  if (l === 'WAREHOUSE' || l === '-' || l === '--') return 'Anomali';
+
+  // 0A. User-configured Exact Location Overrides (highest precedence, e.g. MEJA-QC, RAK-VIP, or reassigned rack)
+  const exactOverrideArea = dynamicLocationOverrideMap.get(l) || dynamicLocationOverrideMap.get(raw);
+  if (exactOverrideArea) return exactOverrideArea;
+
+  // 0B. User-configured Custom / Reassigned Zones (evaluated BEFORE built-in rules so custom setup always wins)
+  if (dynamicRackZonePatterns.length > 0) {
+    for (let i = 0; i < dynamicRackZonePatterns.length; i++) {
+      const pattern = dynamicRackZonePatterns[i];
+      if (!pattern.isCustomOverride) continue;
+      if (matchZonePattern(l, pattern) || (raw !== l && matchZonePattern(raw, pattern))) {
+        return pattern.area || 'Warehouse';
+      }
+    }
+  }
+
   // 1. Warehouse: A001-A100, B001-B100, C001-C100, D001-D100, E001-E100 (supports 1-4 digits or dash e.g. A01, A-01, B005, E001)
-  // HARD CONSTRAINT (Rule 7A & 7C): Literal "WAREHOUSE" is NOT a valid rack code on the floor plan -> MUST be Anomali!
   if (/^[ABCDE]-?\d{1,4}$/.test(l)) return 'Warehouse';
 
   // 2. Aksesoris: BELT..., CARD..., GIFT..., BOX... (e.g. BELT, BELT001, CARD002, BOX01)
@@ -372,11 +496,11 @@ export function getAreaFromLokasi(lokasi: string, _area?: string): string {
   // 6. Perbaikan: CC... (Cuci), PMK... (Permak), DF... (Defect), SORTIR (Sortir)
   if (l === 'SORTIR' || /^(CC|PMK|DF)-?\d*$/.test(l) || /^ST-?\d+$/.test(l) || l.includes('PERBAIKAN') || l.includes('CUCI') || l.includes('PERMAK') || l.includes('DEFECT') || l.includes('SORTIR')) return 'Perbaikan';
 
-  // 6B. Dynamic Custom Zones registered via Setup Kapasitas (e.g. Warehouse NEW / Gudang 3 prefixes)
-  if (l !== 'WAREHOUSE' && dynamicRackZonePatterns.length > 0) {
+  // 6B. Dynamic Zones registered via Setup Area & Kapasitas (prefix + digits or static locations, open range fallback)
+  if (dynamicRackZonePatterns.length > 0) {
     for (let i = 0; i < dynamicRackZonePatterns.length; i++) {
       const pattern = dynamicRackZonePatterns[i];
-      if (pattern.staticLocations && pattern.staticLocations.includes(l)) {
+      if (matchZonePattern(l, pattern)) {
         return pattern.area || 'Warehouse';
       }
       if (pattern.prefix && l.startsWith(pattern.prefix)) {
@@ -468,8 +592,16 @@ export function getPickingPriority(lokasi: string, area?: string): number {
 
   const cleanLok = stripLocationQtySuffix(raw);
   const locArea = getAreaFromLokasi(cleanLok, area);
+  if (locArea === 'Anomali') return 5;
+
+  // Dynamic Area Rules configured via Setup Area & Lokasi take precedence
+  const dynRule = getRegisteredAreaRule(locArea);
+  if (dynRule) {
+    return dynRule.pickingPriority;
+  }
+
   if (locArea === 'Warehouse' || locArea === 'Aksesoris' || locArea === 'Transit') return 1;
-  if (locArea === 'Kolian') return 2;
+  if (locArea === 'Kolian' || locArea === 'Koli') return 2;
   if (locArea === 'Blok F') return 3;
   if (locArea === 'OnProgress') return 4;
   if (locArea === 'Sortir') return 5;
@@ -503,14 +635,14 @@ export function isWarehouseLocation(lokasi: string, area?: string): boolean {
     return false;
   }
   const priority = getPickingPriority(lok, area);
-  // Recommend for picking if Priority is 1 (Warehouse/Aksesoris/Transit), 2 (Kolian R/V/Z), 3 (Blok F), or 4 (OnProgress virtual)
+  // Recommend for picking if Priority is 1..4 (DO NOT PICK areas use priority 6)
   return priority <= 4;
 }
 
 /**
  * Narrower picking eligibility for Pengecekan Surat Jalan (DistribusiPickingModal).
  * Prioritizes Warehouse/Aksesoris/Transit (priority 1) and Kolian (priority 2), plus virtual OnProgress markers
- * so on-progress products are not mistakenly seen as out-of-stock/sold. Blok F, Sortir, Perbaikan, Anomali are excluded.
+ * and any custom area configured with eligibleForPengecekanSJ = true.
  */
 export function isPickingEligibleForPengecekan(lokasi: string, area?: string): boolean {
   if (!lokasi) return false;
@@ -522,6 +654,12 @@ export function isPickingEligibleForPengecekan(lokasi: string, area?: string): b
   }
   const locArea = getAreaFromLokasi(lok, area);
   if (locArea === 'Perbaikan' || locArea === 'Anomali' || locArea === 'Sortir') return false;
+
+  const dynRule = getRegisteredAreaRule(locArea);
+  if (dynRule) {
+    return dynRule.eligibleForPengecekanSJ && dynRule.pickingPriority <= 4;
+  }
+
   const priority = getPickingPriority(lok, area);
   // Priority 1 = Warehouse/Aksesoris/Transit, Priority 2 = Kolian, or OnProgress (virtual stock marker)
   return priority <= 2 || locArea === 'OnProgress';

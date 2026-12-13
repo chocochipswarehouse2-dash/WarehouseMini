@@ -55,10 +55,16 @@ import {
   type InventoryStockStatusFilter,
 } from './inventory/inventoryModel';
 import {
-  LOCATION_BLOCK_OPTIONS,
+  buildDynamicLocationBlockOptions,
   compileLocationFilter,
   buildSafeLocationFileSlug,
 } from '../utils/locationFilterUtils';
+import {
+  DEFAULT_CUSTOM_AREAS,
+  fetchRackCapacityConfig,
+  loadLocalRackCapacityConfig,
+  type RackCapacityConfig,
+} from '../services/rackCapacityService';
 import { isCorruptedColorCodeSize } from '../utils/sortUtils';
 import {
   useInventoryStock,
@@ -70,9 +76,10 @@ import { InventoryDetailDrawer } from './inventory/InventoryDetailDrawer';
 import { RackCapacityDashboard } from './inventory/RackCapacityDashboard';
 import { StockTakeRecommendationModal } from './inventory/StockTakeRecommendationModal';
 import { Warehouse3DVisualTab } from './inventory/Warehouse3DVisualTab';
+import { InventoryAreaLocationSetupTab } from './inventory/InventoryAreaLocationSetupTab';
 import { MutasiLogView } from './MutasiLogView';
 
-export type InventoryPageTab = 'capacity' | 'visual_3d' | 'inventory' | 'scanner' | 'logs';
+export type InventoryPageTab = 'capacity' | 'visual_3d' | 'inventory' | 'setup' | 'scanner' | 'logs';
 
 export interface InventoryViewProps {
   session?: UserSession | null;
@@ -86,17 +93,6 @@ export interface InventoryViewProps {
   onOpenScannerPopup?: () => void;
   initialTab?: InventoryPageTab;
 }
-
-const AVAILABLE_AREAS = [
-  { id: 'ALL', label: 'Semua Area', mobileLabel: 'Semua' },
-  { id: 'Warehouse', label: 'Warehouse', mobileLabel: 'Warehouse' },
-  { id: 'Blok F', label: 'Blok F', mobileLabel: 'Blok F' },
-  { id: 'Koli', label: 'Koli', mobileLabel: 'Koli' },
-  { id: 'OnProgress', label: 'OnProgress', mobileLabel: 'OnProgress' },
-  { id: 'Perbaikan', label: 'Perbaikan', mobileLabel: 'Perbaikan' },
-  { id: 'Aksesoris', label: 'Aksesoris', mobileLabel: 'Aksesoris' },
-  { id: 'Transit', label: 'Transit', mobileLabel: 'Transit' },
-];
 
 const SORT_OPTIONS: Array<{ value: InventorySortOption; label: string; shortLabel: string }> = [
   { value: 'NAME_ASC', label: 'Nama Produk A–Z', shortLabel: 'Nama A–Z' },
@@ -148,6 +144,62 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
     hasPermission(session ?? null, 'tab_ops_mutasi_log') ||
     hasPermission(session ?? null, 'menu_ops_mutasi') ||
     hasPermission(session ?? null, 'menu_ops_inventory');
+  const canManageAreaSetup =
+    !isStoreAccountSession(session ?? null) &&
+    (userIsAdmin ||
+      hasPermission(session ?? null, 'action_edit_data') ||
+      hasPermission(session ?? null, 'menu_ops_inventory'));
+
+  // Konfigurasi dinamis Area, Prefix, Lokasi Spesifik & Komparasi DealPOS (Watermark-Gated ~150B)
+  const [rackConfig, setRackConfig] = useState<RackCapacityConfig>(() => loadLocalRackCapacityConfig());
+
+  useEffect(() => {
+    let alive = true;
+    fetchRackCapacityConfig(false)
+      .then((remote) => {
+        if (alive) setRackConfig(remote);
+      })
+      .catch(() => {});
+
+    const onConfigUpdated = (e: Event) => {
+      const next = (e as CustomEvent<RackCapacityConfig>)?.detail;
+      if (next) setRackConfig(next);
+      else setRackConfig(loadLocalRackCapacityConfig());
+    };
+    window.addEventListener('wms_rack_capacity_config_updated', onConfigUpdated);
+    return () => {
+      alive = false;
+      window.removeEventListener('wms_rack_capacity_config_updated', onConfigUpdated);
+    };
+  }, []);
+
+  const dynamicAreaOptions = useMemo(() => {
+    const areas =
+      rackConfig.customAreas && rackConfig.customAreas.length > 0
+        ? rackConfig.customAreas
+        : DEFAULT_CUSTOM_AREAS;
+    const out: Array<{ id: string; label: string; mobileLabel: string }> = [
+      { id: 'ALL', label: 'Semua Area', mobileLabel: 'Semua' },
+    ];
+    const seen = new Set<string>(['ALL']);
+    for (const a of areas) {
+      const displayId = a.name === 'Kolian' ? 'Koli' : a.name;
+      const key = displayId.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        id: displayId,
+        label: a.shortLabel || displayId,
+        mobileLabel: a.shortLabel || displayId,
+      });
+    }
+    return out;
+  }, [rackConfig.customAreas]);
+
+  const dynamicBlockOptions = useMemo(
+    () => buildDynamicLocationBlockOptions(rackConfig.zones || []),
+    [rackConfig.zones]
+  );
 
   // 0. Top-level Inventory Sub-Tab (4 Tabs: Dashboard Interaktif Kapasitas | Data Inventory Produk | Scanner Barcode | Log Produk)
   const [activeTab, setActiveTab] = useState<InventoryPageTab>(() => {
@@ -229,8 +281,8 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
   }, [isDesktopViewport, activeTab, canViewCapacity]);
 
   const activeLocationMatcher = useMemo(
-    () => compileLocationFilter(deferredLocationExpr, selectedBlocks),
-    [deferredLocationExpr, selectedBlocks]
+    () => compileLocationFilter(deferredLocationExpr, selectedBlocks, dynamicBlockOptions),
+    [deferredLocationExpr, selectedBlocks, dynamicBlockOptions]
   );
 
   const handleToggleBlock = useCallback((blockId: string) => {
@@ -327,12 +379,12 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
     return buildCatalogBases(productCatalog);
   }, [productCatalog]);
 
-  // Step B: Compose Product per Area Rows (Kategori | Nama Produk | Size | SKU | Area | Qty)
+  // Step B: Compose Product per Area Rows (dinamis sesuai Setup Area & Komparasi DealPOS)
   const allAreaRows = useMemo(() => {
     void stockVersion;
     const map = getStockBySku();
-    return composeAreaRows(catalogBases, map);
-  }, [catalogBases, stockVersion]);
+    return composeAreaRows(catalogBases, map, rackConfig.dealposComparisonGroups);
+  }, [catalogBases, stockVersion, rackConfig]);
 
   // Available clean master sizes for quick size filtering
   const availableSizes = useMemo(() => {
@@ -361,8 +413,9 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
       selectedSize,
       locationExpr: deferredLocationExpr,
       selectedBlocks,
+      extraLocationBlocks: dynamicBlockOptions,
     });
-  }, [allAreaRows, deferredSearch, selectedArea, stockStatus, selectedSize, deferredLocationExpr, selectedBlocks]);
+  }, [allAreaRows, deferredSearch, selectedArea, stockStatus, selectedSize, deferredLocationExpr, selectedBlocks, dynamicBlockOptions]);
 
   // Step D: Sort Area Rows
   const sortedAreaRows = useMemo(() => {
@@ -738,7 +791,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
           }`}
         >
           {(() => {
-            const inventoryTabItems: ExpandingTabItem<'capacity' | 'visual_3d' | 'inventory' | 'scanner' | 'logs'>[] = [];
+            const inventoryTabItems: ExpandingTabItem<InventoryPageTab>[] = [];
             if (canViewCapacity) {
               inventoryTabItems.push({
                 id: 'capacity',
@@ -768,6 +821,17 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
                 desktopLabel: 'Data Inventory',
                 xlLabel: 'Data Inventory Produk',
                 icon: Boxes,
+              });
+            }
+            if (canManageAreaSetup) {
+              inventoryTabItems.push({
+                id: 'setup',
+                label: 'Setup Area & Lokasi',
+                shortLabel: 'Setup',
+                desktopLabel: 'Setup Area',
+                xlLabel: 'Setup Area & Lokasi',
+                icon: SlidersHorizontal,
+                buttonId: 'tab-inventory-setup',
               });
             }
             if (canUseScanner && scannerComponent) {
@@ -944,6 +1008,17 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
           onRefreshStock={handleManualRefresh}
           isRefreshingStock={isRefreshing || phase === 'syncing'}
           initialViewMode={visual3DInitialView}
+        />
+      )}
+
+      {activeTab === 'setup' && canManageAreaSetup && (
+        <InventoryAreaLocationSetupTab
+          session={session}
+          productCatalog={productCatalog}
+          stockRows={flatStockSnapshot}
+          onNotify={onNotify}
+          onConfigSaved={(cfg) => setRackConfig(cfg)}
+          onJumpToCapacity={canViewCapacity ? () => setActiveTab('capacity') : undefined}
         />
       )}
 
@@ -1158,6 +1233,25 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
                       </div>
                     </button>
 
+                    {canManageAreaSetup && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsActionsMenuOpen(false);
+                          setActiveTab('setup');
+                        }}
+                        className="w-full px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors cursor-pointer"
+                      >
+                        <SlidersHorizontal className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div>Setup Area, Lokasi &amp; DealPOS</div>
+                          <div className="text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
+                            Atur area kustom, prefix &amp; komparasi stok
+                          </div>
+                        </div>
+                      </button>
+                    )}
+
                     {canExportData && (
                       <>
                         <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
@@ -1203,7 +1297,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
             {/* ROW 2: Horizontal Area Filter Pills + Desktop Reset & Count */}
             <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80">
               <div className="flex items-center gap-1 overflow-x-auto no-scrollbar whitespace-nowrap flex-1 min-w-0">
-                {AVAILABLE_AREAS.map((a) => (
+                {dynamicAreaOptions.map((a) => (
                   <button
                     key={a.id}
                     type="button"
@@ -1274,9 +1368,9 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
                   )}
                 </div>
 
-                {/* Multi-select Block Quick Chips */}
+                {/* Multi-select Block Quick Chips (Standar + Prefix Kustom) */}
                 <div className="flex items-center gap-1 overflow-x-auto no-scrollbar whitespace-nowrap min-w-0">
-                  {LOCATION_BLOCK_OPTIONS.map((blk) => {
+                  {dynamicBlockOptions.map((blk) => {
                     const isAct = selectedBlocks.includes(blk.id);
                     return (
                       <button
@@ -1613,7 +1707,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
                     Pilih Blok Cepat (Bisa Pilih Lebih dari Satu)
                   </div>
                   <div className="grid grid-cols-2 gap-2">
-                    {LOCATION_BLOCK_OPTIONS.map((blk) => {
+                    {dynamicBlockOptions.map((blk) => {
                       const isAct = selectedBlocks.includes(blk.id);
                       return (
                         <button

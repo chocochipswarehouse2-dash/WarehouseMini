@@ -26,7 +26,12 @@ import {
   lookupCategoryByName,
   isCorruptedColorCodeSize,
 } from '../../utils/sortUtils';
-import { compileLocationFilter } from '../../utils/locationFilterUtils';
+import { compileLocationFilter, type LocationBlockOption } from '../../utils/locationFilterUtils';
+import {
+  DEFAULT_DEALPOS_COMPARISON_GROUPS,
+  type DealposComparisonGroup,
+  type RackZoneColor,
+} from '../../services/rackCapacityService';
 
 // ========================================================
 // CONSTANTS (kolom area sesuai spesifikasi WMS / DealPOS)
@@ -104,6 +109,8 @@ export interface CatalogBase {
   dp: Record<KomparasiKey, number>;
   dpTotal: number;
   channels: Record<string, number>;
+  /** Seluruh channel DealPOS numerik (MAP, LIVE, STUDIO, PERMAK, DEFECT, WH, QC, store, online, & kolom kustom) */
+  allDealposChannels: Record<string, number>;
   channelActive: boolean;
 }
 
@@ -225,6 +232,39 @@ function parseCatalogItem(item: ProductItem): CatalogBase | null {
     if (v !== 0) channelActive = true;
   }
 
+  // Kumpulkan SEMUA channel DealPOS numerik untuk mendukung komparasi kustom bebas
+  const allDealposChannels: Record<string, number> = {
+    MAP: dp.MAP,
+    LIVE: dp.LIVE,
+    STUDIO: dp.STUDIO,
+    PERMAK: dp.PERMAK,
+    DEFECT: dp.DEFECT,
+    ...channels,
+  };
+  const SKIP_META_KEYS = new Set([
+    'TP', 'PRICE', 'UNITPRICE', 'HARGA', 'COST', 'HPP', 'D', 'B', 'CABANG',
+    'UPDATED_AT', 'CREATED_AT', 'ID', 'SKU', 'K', 'P', 'N', 'S', 'Q', 'C',
+    'TOTAL', 'STOK_TOTAL', 'CATEGORY', 'KATEGORI', 'NAME', 'PRODUK',
+  ]);
+  for (let sIdx = 0; sIdx < chanSrc.length; sIdx++) {
+    const obj = chanSrc[sIdx];
+    if (!obj) continue;
+    const keys = Object.keys(obj);
+    for (let kIdx = 0; kIdx < keys.length; kIdx++) {
+      const rawKey = keys[kIdx];
+      const upperKey = rawKey.trim().toUpperCase();
+      if (!upperKey || SKIP_META_KEYS.has(upperKey)) continue;
+      const val = obj[rawKey];
+      if (val === null || val === undefined || typeof val === 'object' || typeof val === 'boolean') continue;
+      const numVal = Number(val);
+      if (!Number.isFinite(numVal)) continue;
+      if (allDealposChannels[upperKey] === undefined || (allDealposChannels[upperKey] === 0 && numVal !== 0)) {
+        allDealposChannels[upperKey] = numVal;
+      }
+      if (numVal !== 0) channelActive = true;
+    }
+  }
+
   const pLower = produk.toLowerCase();
   const skuLower = sku.toLowerCase();
   return {
@@ -239,8 +279,129 @@ function parseCatalogItem(item: ProductItem): CatalogBase | null {
     dp,
     dpTotal,
     channels,
+    allDealposChannels,
     channelActive,
   };
+}
+
+export interface DiscoveredDealposChannel {
+  code: string;
+  label: string;
+  category: 'GUDANG' | 'ONLINE' | 'STORE' | 'LAINNYA';
+  activeSkuCount: number;
+}
+
+const KNOWN_CHANNEL_LABELS: Record<string, string> = {
+  MAP: 'MAP (Gudang Utama)',
+  LIVE: 'LIVE (Shopee / TikTok)',
+  STUDIO: 'STUDIO (Sample)',
+  PERMAK: 'PERMAK / CUCI',
+  DEFECT: 'DEFECT / CACAT',
+  WH: 'WH (Warehouse DealPOS)',
+  QC: 'QC (Quality Control)',
+  GA: 'GA (General Affair)',
+  LOG: 'LOG (Logistik)',
+  WEB: 'WEB (Website)',
+  SHP: 'SHP (Shopee)',
+  TPD: 'TPD (Tokopedia)',
+  TTK: 'TTK (TikTok)',
+  LZD: 'LZD (Lazada)',
+  WOO: 'WOO (WooCommerce)',
+};
+
+/**
+ * Deteksi semua kode channel DealPOS yang tersedia pada katalog produk saat ini (100% in-memory, 0 byte egress).
+ */
+export function discoverAvailableDealposChannels(catalog: ProductItem[]): DiscoveredDealposChannel[] {
+  const bases = buildCatalogBases(catalog);
+  const countMap = new Map<string, number>();
+
+  const seeded = [...KOMPARASI_5, ...OFFLINE_COLS, ...ONLINE_COLS, ...STORE_COLS];
+  seeded.forEach((c) => countMap.set(c, 0));
+
+  for (let i = 0; i < bases.length; i++) {
+    const ch = bases[i].allDealposChannels;
+    const keys = Object.keys(ch);
+    for (let j = 0; j < keys.length; j++) {
+      const code = keys[j];
+      if (!countMap.has(code)) countMap.set(code, 0);
+      if ((ch[code] || 0) !== 0) {
+        countMap.set(code, (countMap.get(code) || 0) + 1);
+      }
+    }
+  }
+
+  const gudangSet = new Set<string>([...KOMPARASI_5, ...OFFLINE_COLS]);
+  const onlineSet = new Set<string>([...ONLINE_COLS]);
+  const storeSet = new Set<string>([...STORE_COLS]);
+
+  const out: DiscoveredDealposChannel[] = [];
+  countMap.forEach((activeSkuCount, code) => {
+    const category: DiscoveredDealposChannel['category'] = gudangSet.has(code)
+      ? 'GUDANG'
+      : onlineSet.has(code)
+        ? 'ONLINE'
+        : storeSet.has(code)
+          ? 'STORE'
+          : 'LAINNYA';
+    out.push({
+      code,
+      label: KNOWN_CHANNEL_LABELS[code] || (category === 'STORE' ? `Store ${code}` : code),
+      category,
+      activeSkuCount,
+    });
+  });
+
+  const catRank: Record<DiscoveredDealposChannel['category'], number> = {
+    GUDANG: 1,
+    ONLINE: 2,
+    STORE: 3,
+    LAINNYA: 4,
+  };
+  out.sort((a, b) => {
+    if (catRank[a.category] !== catRank[b.category]) return catRank[a.category] - catRank[b.category];
+    const idxA = seeded.indexOf(a.code as any);
+    const idxB = seeded.indexOf(b.code as any);
+    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+    if (idxA !== -1) return -1;
+    if (idxB !== -1) return 1;
+    return a.code.localeCompare(b.code);
+  });
+
+  return out;
+}
+
+/**
+ * Evaluasi nilai angka DealPOS untuk 1 kelompok komparasi kustom terhadap CatalogBase sebuah SKU.
+ */
+export function evaluateDealposGroupQty(
+  base: CatalogBase | undefined,
+  group: DealposComparisonGroup
+): number {
+  if (!base || !group.dealposChannels || group.dealposChannels.length === 0) return 0;
+
+  let sum = 0;
+  const seen = new Set<string>();
+  for (let i = 0; i < group.dealposChannels.length; i++) {
+    const code = String(group.dealposChannels[i] || '').trim().toUpperCase();
+    if (!code || seen.has(code)) continue;
+    seen.add(code);
+    sum += base.allDealposChannels[code] || 0;
+  }
+
+  if (sum === 0 && group.fallbackChannels && group.fallbackChannels.length > 0) {
+    let fbSum = 0;
+    const fbSeen = new Set<string>();
+    for (let i = 0; i < group.fallbackChannels.length; i++) {
+      const code = String(group.fallbackChannels[i] || '').trim().toUpperCase();
+      if (!code || fbSeen.has(code)) continue;
+      fbSeen.add(code);
+      fbSum += base.allDealposChannels[code] || 0;
+    }
+    if (fbSum !== 0) sum = fbSum;
+  }
+
+  return sum;
 }
 
 /** Build catalog bases. Unchanged ProductItem objects are served from cache. */
@@ -784,10 +945,14 @@ export interface InventoryAreaRow {
   active: boolean;
   isNeg: boolean;
 
-  // SIDE-BY-SIDE DEALPOS INTEGRATION (Tanpa Selisih)
-  dp: number; // Nilai DealPOS untuk kelompok area ini
+  // SIDE-BY-SIDE DEALPOS INTEGRATION (Dinamis per Kelompok Komparasi)
+  dp: number; // Nilai DealPOS untuk kelompok komparasi ini
   groupType: 'COMMERCIAL' | 'PERBAIKAN';
-  isFirstOfGroup: boolean; // Baris pertama di grup area (untuk rowSpan DP)
+  comparisonGroupId: string;
+  comparisonGroupLabel: string;
+  comparisonGroupColor: RackZoneColor;
+  comparisonChannelsText: string;
+  isFirstOfGroup: boolean; // Baris pertama di grup komparasi (untuk rowSpan DP)
   groupRowSpan: number; // Jumlah baris yang di-span cell DP
   isFirstOfSku: boolean; // Baris pertama SKU (untuk rowSpan Product / Variant / Code)
   skuRowSpan: number; // Total seluruh baris dalam SKU ini
@@ -797,6 +962,16 @@ export interface InventoryAreaRow {
   perbaikanFisikTotal: number;
   skuTotalFisik: number;
   skuTotalDp: number;
+}
+
+export interface InventoryComparisonBlock {
+  id: string;
+  label: string;
+  color: RackZoneColor;
+  channelsText: string;
+  dp: number;
+  fisikTotal: number;
+  rows: InventoryAreaRow[];
 }
 
 export interface InventorySkuGroup {
@@ -813,6 +988,7 @@ export interface InventorySkuGroup {
   perbaikanDp: number;
   perbaikanAreas: InventoryAreaRow[];
   perbaikanFisikTotal: number;
+  comparisonBlocks: InventoryComparisonBlock[];
   totalFisik: number;
   totalDp: number;
   active: boolean;
@@ -831,13 +1007,29 @@ export const isPerbaikanArea = (area: string): boolean => {
   );
 };
 
+function normalizeAreaKeyForCompare(area: string): string {
+  const a = String(area || '').trim().toLowerCase();
+  if (a === 'kolian') return 'koli';
+  return a;
+}
+
+function formatComparisonChannelsText(group: DealposComparisonGroup): string {
+  const ch = (group.dealposChannels || []).map((c) => String(c || '').trim().toUpperCase()).filter(Boolean);
+  if (ch.length === 0) return 'Fisik Saja';
+  const fb = (group.fallbackChannels || []).map((c) => String(c || '').trim().toUpperCase()).filter(Boolean);
+  return fb.length > 0 ? `${ch.join(' + ')} (cadangan ${fb.join('+')})` : ch.join(' + ');
+}
+
 export function groupRowsBySku(rows: InventoryAreaRow[]): InventorySkuGroup[] {
   const map = new Map<string, InventorySkuGroup>();
+  const blockMapBySku = new Map<string, Map<string, InventoryComparisonBlock>>();
   const order: string[] = [];
+
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     let g = map.get(r.sku);
-    if (!g) {
+    let bMap = blockMapBySku.get(r.sku);
+    if (!g || !bMap) {
       g = {
         sku: r.sku,
         produk: r.produk,
@@ -852,21 +1044,44 @@ export function groupRowsBySku(rows: InventoryAreaRow[]): InventorySkuGroup[] {
         perbaikanDp: r.perbaikanDp,
         perbaikanAreas: [],
         perbaikanFisikTotal: r.perbaikanFisikTotal,
+        comparisonBlocks: [],
         totalFisik: r.skuTotalFisik,
         totalDp: r.skuTotalDp,
         active: r.active,
         rows: [],
       };
+      bMap = new Map<string, InventoryComparisonBlock>();
       map.set(r.sku, g);
+      blockMapBySku.set(r.sku, bMap);
       order.push(r.sku);
     }
+
     g.rows.push(r);
     if (r.groupType === 'PERBAIKAN') {
       g.perbaikanAreas.push(r);
     } else {
       g.commercialAreas.push(r);
     }
+
+    const bId = r.comparisonGroupId || (r.groupType === 'PERBAIKAN' ? 'comp_perbaikan' : 'comp_commercial');
+    let block = bMap.get(bId);
+    if (!block) {
+      block = {
+        id: bId,
+        label: r.comparisonGroupLabel || (r.groupType === 'PERBAIKAN' ? 'Area Perbaikan' : 'Siap Jual (Gudang Utama)'),
+        color: r.comparisonGroupColor || (r.groupType === 'PERBAIKAN' ? 'rose' : 'blue'),
+        channelsText: r.comparisonChannelsText || (r.groupType === 'PERBAIKAN' ? 'PERMAK + DEFECT + QC' : 'MAP + LIVE + STUDIO'),
+        dp: r.dp,
+        fisikTotal: 0,
+        rows: [],
+      };
+      bMap.set(bId, block);
+      g.comparisonBlocks.push(block);
+    }
+    block.rows.push(r);
+    block.fisikTotal += r.qty;
   }
+
   return order.map((sku) => map.get(sku)!);
 }
 
@@ -875,38 +1090,41 @@ export function recalculateRowSpans(rows: InventoryAreaRow[]): InventoryAreaRow[
   const groups = groupRowsBySku(rows);
   for (let g = 0; g < groups.length; g++) {
     const group = groups[g];
-    const totalRows = group.commercialAreas.length + group.perbaikanAreas.length;
+    const totalRows = group.comparisonBlocks.reduce((acc, b) => acc + b.rows.length, 0);
+    let emittedInSku = 0;
 
-    // Commercial areas
-    for (let i = 0; i < group.commercialAreas.length; i++) {
-      const r = group.commercialAreas[i];
-      out.push({
-        ...r,
-        isFirstOfSku: i === 0,
-        skuRowSpan: totalRows,
-        isFirstOfGroup: i === 0,
-        groupRowSpan: group.commercialAreas.length,
-      });
-    }
-
-    // Perbaikan areas
-    for (let i = 0; i < group.perbaikanAreas.length; i++) {
-      const r = group.perbaikanAreas[i];
-      out.push({
-        ...r,
-        isFirstOfSku: group.commercialAreas.length === 0 && i === 0,
-        skuRowSpan: totalRows,
-        isFirstOfGroup: i === 0,
-        groupRowSpan: group.perbaikanAreas.length,
-      });
+    for (let b = 0; b < group.comparisonBlocks.length; b++) {
+      const block = group.comparisonBlocks[b];
+      for (let i = 0; i < block.rows.length; i++) {
+        const r = block.rows[i];
+        out.push({
+          ...r,
+          isFirstOfSku: emittedInSku === 0,
+          skuRowSpan: totalRows,
+          isFirstOfGroup: i === 0,
+          groupRowSpan: block.rows.length,
+        });
+        emittedInSku++;
+      }
     }
   }
   return out;
 }
 
+const UNASSIGNED_COMPARISON_GROUP: DealposComparisonGroup = {
+  id: 'comp_unassigned',
+  label: 'Area Lainnya (Fisik Saja)',
+  color: 'slate',
+  wmsAreas: [],
+  dealposChannels: [],
+  fallbackChannels: [],
+  fallbackAreaOnDpOnly: '',
+};
+
 export function composeAreaRows(
   bases: CatalogBase[],
-  stockBySku: Map<string, StockRealtimeItem[]>
+  stockBySku: Map<string, StockRealtimeItem[]>,
+  comparisonGroups?: DealposComparisonGroup[]
 ): InventoryAreaRow[] {
   const out: InventoryAreaRow[] = [];
   const catalogMap = new Map<string, CatalogBase>();
@@ -914,9 +1132,31 @@ export function composeAreaRows(
     catalogMap.set(String(bases[i].sku || '').trim().toUpperCase(), bases[i]);
   }
 
+  const activeGroups: DealposComparisonGroup[] =
+    comparisonGroups && comparisonGroups.length > 0
+      ? comparisonGroups
+      : DEFAULT_DEALPOS_COMPARISON_GROUPS;
+
+  // Map normalized area name -> index di activeGroups
+  const areaToGroupIdx = new Map<string, number>();
+  const groupChannelsText = activeGroups.map((g) => formatComparisonChannelsText(g));
+  const groupIsPerbaikanFlag = activeGroups.map(
+    (g) => g.id === 'comp_perbaikan' || g.label.toLowerCase().includes('perbaikan')
+  );
+
+  for (let gi = 0; gi < activeGroups.length; gi++) {
+    const wmsAreas = activeGroups[gi].wmsAreas || [];
+    for (let ai = 0; ai < wmsAreas.length; ai++) {
+      const key = normalizeAreaKeyForCompare(wmsAreas[ai]);
+      if (key && !areaToGroupIdx.has(key)) {
+        areaToGroupIdx.set(key, gi);
+      }
+    }
+  }
+
   const seenSkus = new Set<string>();
 
-  // Helper prioritizing areas: Warehouse, Koli, Blok F, Transit, Aksesoris, OnProgress, then Sortir & Perbaikan
+  // Helper prioritizing areas: Warehouse, Koli, Blok F, Transit, Aksesoris, OnProgress, Custom Areas, then Sortir & Perbaikan
   const areaPriority: Record<string, number> = {
     'Warehouse': 1,
     'Koli': 2,
@@ -924,9 +1164,16 @@ export function composeAreaRows(
     'Transit': 4,
     'Aksesoris': 5,
     'OnProgress': 6,
-    'Sortir': 9,
-    'Perbaikan': 10,
+    'Sortir': 90,
+    'Perbaikan': 91,
     'Anomali': 99,
+  };
+
+  // Helper untuk menampilkan nama area dengan display label ramah (Kolian -> Koli agar konsisten)
+  const displayAreaName = (raw: string): string => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return 'Warehouse';
+    return trimmed === 'Kolian' ? 'Koli' : trimmed;
   };
 
   // 1. Process all SKUs with physical stock records
@@ -956,14 +1203,12 @@ export function composeAreaRows(
     const skuLower = sku.toLowerCase();
     const kategoriLower = kategori.toLowerCase();
 
-    // DealPOS calculation per area group
-    let commercialDp = (base?.dp.MAP || 0) + (base?.dp.LIVE || 0) + (base?.dp.STUDIO || 0);
-    if (commercialDp === 0 && (base?.channels['WH'] || 0) > 0) {
-      commercialDp = base?.channels['WH'] || 0;
-    }
-    const perbaikanDp = (base?.dp.PERMAK || 0) + (base?.dp.DEFECT || 0) + (base?.channels['QC'] || 0);
-    if (commercialDp === 0 && perbaikanDp === 0 && (base?.dpTotal || 0) > 0) {
-      commercialDp = base!.dpTotal;
+    // Hitung nilai DealPOS untuk setiap kelompok komparasi aktif
+    const groupDps: number[] = activeGroups.map((g) => evaluateDealposGroupQty(base, g));
+    // Fallback kompatibilitas bila seluruh grup = 0 tetapi base.dpTotal > 0 (pada grup default pertama)
+    const sumGroupDps = groupDps.reduce((a, b) => a + b, 0);
+    if (sumGroupDps === 0 && (base?.dpTotal || 0) > 0 && activeGroups.length > 0 && activeGroups[0].id === 'comp_commercial') {
+      groupDps[0] = base!.dpTotal;
     }
 
     // Group locations by Area and merge identical locations case-insensitively
@@ -976,8 +1221,7 @@ export function composeAreaRows(
       const lokasi = String(r.lokasi || '').trim().toUpperCase();
       if (!lokasi || lokasi === '-') continue;
 
-      let area = getAreaFromLokasi(lokasi, r.area);
-      if (area === 'Kolian') area = 'Koli';
+      const area = displayAreaName(getAreaFromLokasi(lokasi, r.area));
 
       let entry = areaMap.get(area);
       if (!entry) {
@@ -989,14 +1233,15 @@ export function composeAreaRows(
     }
 
     const sortedAreas = Array.from(areaMap.entries()).sort((a, b) => {
-      const pA = areaPriority[a[0]] ?? 99;
-      const pB = areaPriority[b[0]] ?? 99;
-      return pA - pB;
+      const pA = areaPriority[a[0]] ?? 50;
+      const pB = areaPriority[b[0]] ?? 50;
+      return pA !== pB ? pA - pB : a[0].localeCompare(b[0]);
     });
 
-    // Partition into Commercial and Perbaikan
-    const commercialEntries: Array<{ area: string; totalQty: number; locs: AreaLocationEntry[] }> = [];
-    const perbaikanEntries: Array<{ area: string; totalQty: number; locs: AreaLocationEntry[] }> = [];
+    // Partisi area fisik ke masing-masing kelompok komparasi + bucket unassigned
+    const entriesByGroup: Array<Array<{ area: string; totalQty: number; locs: AreaLocationEntry[] }>> =
+      activeGroups.map(() => []);
+    const unassignedEntries: Array<{ area: string; totalQty: number; locs: AreaLocationEntry[] }> = [];
 
     for (let i = 0; i < sortedAreas.length; i++) {
       const [area, data] = sortedAreas[i];
@@ -1007,114 +1252,140 @@ export function composeAreaRows(
         }
       });
       locs.sort((a, b) => b.qty - a.qty || a.lokasi.localeCompare(b.lokasi));
-      if (isPerbaikanArea(area)) {
-        perbaikanEntries.push({ area, totalQty: data.totalQty, locs });
+
+      const gIdx = areaToGroupIdx.get(normalizeAreaKeyForCompare(area));
+      if (gIdx !== undefined) {
+        entriesByGroup[gIdx].push({ area, totalQty: data.totalQty, locs });
       } else {
-        commercialEntries.push({ area, totalQty: data.totalQty, locs });
+        unassignedEntries.push({ area, totalQty: data.totalQty, locs });
       }
     }
 
-    // If commercial DP > 0 but no physical commercial entries found, add a placeholder Warehouse entry
-    if (commercialEntries.length === 0 && commercialDp > 0) {
-      commercialEntries.push({ area: 'Warehouse', totalQty: 0, locs: [] });
+    // Jika sebuah kelompok komparasi punya DP > 0 namun belum ada fisik di rak, tambahkan 1 baris placeholder
+    for (let gi = 0; gi < activeGroups.length; gi++) {
+      if (entriesByGroup[gi].length === 0 && groupDps[gi] > 0) {
+        const fbArea = displayAreaName(
+          activeGroups[gi].fallbackAreaOnDpOnly || activeGroups[gi].wmsAreas[0] || 'Warehouse'
+        );
+        entriesByGroup[gi].push({ area: fbArea, totalQty: 0, locs: [] });
+      }
     }
 
-    // If perbaikan DP > 0 but no physical perbaikan entries found, add a placeholder Perbaikan entry
-    if (perbaikanEntries.length === 0 && perbaikanDp > 0) {
-      perbaikanEntries.push({ area: 'Perbaikan', totalQty: 0, locs: [] });
+    // Jika seluruh blok kosong total, pastikan minimal 1 baris pada grup pertama
+    const anyEntries =
+      entriesByGroup.some((list) => list.length > 0) || unassignedEntries.length > 0;
+    if (!anyEntries && activeGroups.length > 0) {
+      const fbArea = displayAreaName(
+        activeGroups[0].fallbackAreaOnDpOnly || activeGroups[0].wmsAreas[0] || 'Warehouse'
+      );
+      entriesByGroup[0].push({ area: fbArea, totalQty: 0, locs: [] });
     }
 
-    // If both empty, ensure at least 1 default commercial entry
-    if (commercialEntries.length === 0 && perbaikanEntries.length === 0) {
-      commercialEntries.push({ area: 'Warehouse', totalQty: 0, locs: [] });
+    // Susun daftar blok yang akan di-emit
+    interface BuiltBlock {
+      group: DealposComparisonGroup;
+      channelsText: string;
+      dp: number;
+      isPerb: boolean;
+      entries: Array<{ area: string; totalQty: number; locs: AreaLocationEntry[] }>;
+      fisikTotal: number;
     }
 
+    const builtBlocks: BuiltBlock[] = [];
+    for (let gi = 0; gi < activeGroups.length; gi++) {
+      const entries = entriesByGroup[gi];
+      if (entries.length === 0) continue;
+      let fSum = 0;
+      for (let k = 0; k < entries.length; k++) fSum += entries[k].totalQty;
+      builtBlocks.push({
+        group: activeGroups[gi],
+        channelsText: groupChannelsText[gi],
+        dp: groupDps[gi],
+        isPerb: groupIsPerbaikanFlag[gi],
+        entries,
+        fisikTotal: fSum,
+      });
+    }
+    if (unassignedEntries.length > 0) {
+      let fSum = 0;
+      for (let k = 0; k < unassignedEntries.length; k++) fSum += unassignedEntries[k].totalQty;
+      builtBlocks.push({
+        group: UNASSIGNED_COMPARISON_GROUP,
+        channelsText: 'Fisik Saja',
+        dp: 0,
+        isPerb: false,
+        entries: unassignedEntries,
+        fisikTotal: fSum,
+      });
+    }
+
+    let commercialDp = 0;
+    let perbaikanDp = 0;
     let commercialFisikTotal = 0;
-    for (let i = 0; i < commercialEntries.length; i++) commercialFisikTotal += commercialEntries[i].totalQty;
     let perbaikanFisikTotal = 0;
-    for (let i = 0; i < perbaikanEntries.length; i++) perbaikanFisikTotal += perbaikanEntries[i].totalQty;
+    let totalSkuRows = 0;
+
+    for (let b = 0; b < builtBlocks.length; b++) {
+      const blk = builtBlocks[b];
+      totalSkuRows += blk.entries.length;
+      if (blk.isPerb) {
+        perbaikanDp += blk.dp;
+        perbaikanFisikTotal += blk.fisikTotal;
+      } else {
+        commercialDp += blk.dp;
+        commercialFisikTotal += blk.fisikTotal;
+      }
+    }
 
     const skuTotalFisik = commercialFisikTotal + perbaikanFisikTotal;
     const skuTotalDp = commercialDp + perbaikanDp;
-    const totalSkuRows = commercialEntries.length + perbaikanEntries.length;
     const isSkuActive = skuTotalFisik !== 0 || skuTotalDp !== 0;
 
-    // Build commercial rows
-    for (let i = 0; i < commercialEntries.length; i++) {
-      const entry = commercialEntries[i];
-      const locStr = entry.locs.length ? entry.locs.map((l) => `${l.lokasi} (${l.qty})`).join(', ') : '-';
-      const areaLower = entry.area.toLowerCase();
+    let emittedInSku = 0;
+    for (let b = 0; b < builtBlocks.length; b++) {
+      const blk = builtBlocks[b];
+      for (let i = 0; i < blk.entries.length; i++) {
+        const entry = blk.entries[i];
+        const locStr = entry.locs.length ? entry.locs.map((l) => `${l.lokasi} (${l.qty})`).join(', ') : '-';
+        const areaLower = entry.area.toLowerCase();
 
-      out.push({
-        id: `${sku}__${entry.area}`,
-        sku,
-        produk,
-        size,
-        sizeOrder,
-        kategori,
-        area: entry.area,
-        qty: entry.totalQty,
-        locations: entry.locs,
-        locStr,
-        pLower,
-        skuLower,
-        kategoriLower,
-        areaLower,
-        search: `${pLower} ${skuLower} ${kategoriLower} ${size.toLowerCase()} ${areaLower} ${locStr.toLowerCase()} ${entry.area.toLowerCase()}`,
-        active: isSkuActive,
-        isNeg: entry.totalQty < 0,
-        dp: commercialDp,
-        groupType: 'COMMERCIAL',
-        isFirstOfGroup: i === 0,
-        groupRowSpan: commercialEntries.length,
-        isFirstOfSku: i === 0,
-        skuRowSpan: totalSkuRows,
-        commercialDp,
-        perbaikanDp,
-        commercialFisikTotal,
-        perbaikanFisikTotal,
-        skuTotalFisik,
-        skuTotalDp,
-      });
-    }
-
-    // Build perbaikan rows
-    for (let i = 0; i < perbaikanEntries.length; i++) {
-      const entry = perbaikanEntries[i];
-      const locStr = entry.locs.length ? entry.locs.map((l) => `${l.lokasi} (${l.qty})`).join(', ') : '-';
-      const areaLower = entry.area.toLowerCase();
-
-      out.push({
-        id: `${sku}__${entry.area}`,
-        sku,
-        produk,
-        size,
-        sizeOrder,
-        kategori,
-        area: entry.area,
-        qty: entry.totalQty,
-        locations: entry.locs,
-        locStr,
-        pLower,
-        skuLower,
-        kategoriLower,
-        areaLower,
-        search: `${pLower} ${skuLower} ${kategoriLower} ${size.toLowerCase()} ${areaLower} ${locStr.toLowerCase()} ${entry.area.toLowerCase()}`,
-        active: isSkuActive,
-        isNeg: entry.totalQty < 0,
-        dp: perbaikanDp,
-        groupType: 'PERBAIKAN',
-        isFirstOfGroup: i === 0,
-        groupRowSpan: perbaikanEntries.length,
-        isFirstOfSku: commercialEntries.length === 0 && i === 0,
-        skuRowSpan: totalSkuRows,
-        commercialDp,
-        perbaikanDp,
-        commercialFisikTotal,
-        perbaikanFisikTotal,
-        skuTotalFisik,
-        skuTotalDp,
-      });
+        out.push({
+          id: `${sku}__${blk.group.id}__${entry.area}`,
+          sku,
+          produk,
+          size,
+          sizeOrder,
+          kategori,
+          area: entry.area,
+          qty: entry.totalQty,
+          locations: entry.locs,
+          locStr,
+          pLower,
+          skuLower,
+          kategoriLower,
+          areaLower,
+          search: `${pLower} ${skuLower} ${kategoriLower} ${size.toLowerCase()} ${areaLower} ${locStr.toLowerCase()} ${blk.group.label.toLowerCase()}`,
+          active: isSkuActive,
+          isNeg: entry.totalQty < 0,
+          dp: blk.dp,
+          groupType: blk.isPerb ? 'PERBAIKAN' : 'COMMERCIAL',
+          comparisonGroupId: blk.group.id,
+          comparisonGroupLabel: blk.group.label,
+          comparisonGroupColor: blk.group.color,
+          comparisonChannelsText: blk.channelsText,
+          isFirstOfGroup: i === 0,
+          groupRowSpan: blk.entries.length,
+          isFirstOfSku: emittedInSku === 0,
+          skuRowSpan: totalSkuRows,
+          commercialDp,
+          perbaikanDp,
+          commercialFisikTotal,
+          perbaikanFisikTotal,
+          skuTotalFisik,
+          skuTotalDp,
+        });
+        emittedInSku++;
+      }
     }
   });
 
@@ -1124,78 +1395,65 @@ export function composeAreaRows(
     if (seenSkus.has(base.sku)) continue;
     seenSkus.add(base.sku);
 
-    let commercialDp = (base.dp.MAP || 0) + (base.dp.LIVE || 0) + (base.dp.STUDIO || 0);
-    if (commercialDp === 0 && (base.channels['WH'] || 0) > 0) {
-      commercialDp = base.channels['WH'] || 0;
-    }
-    const perbaikanDp = (base.dp.PERMAK || 0) + (base.dp.DEFECT || 0) + (base.channels['QC'] || 0);
-    if (commercialDp === 0 && perbaikanDp === 0 && (base.dpTotal || 0) > 0) {
-      commercialDp = base.dpTotal;
+    const groupDps: number[] = activeGroups.map((g) => evaluateDealposGroupQty(base, g));
+    const sumGroupDps = groupDps.reduce((a, b) => a + b, 0);
+    if (sumGroupDps === 0 && (base.dpTotal || 0) > 0 && activeGroups.length > 0 && activeGroups[0].id === 'comp_commercial') {
+      groupDps[0] = base.dpTotal;
     }
 
-    const hasPerbaikan = perbaikanDp > 0;
-    const totalSkuRows = hasPerbaikan ? 2 : 1;
+    const activeIndices: number[] = [];
+    for (let gi = 0; gi < activeGroups.length; gi++) {
+      if (groupDps[gi] > 0) activeIndices.push(gi);
+    }
+    if (activeIndices.length === 0 && activeGroups.length > 0) {
+      activeIndices.push(0);
+    }
+
+    let commercialDp = 0;
+    let perbaikanDp = 0;
+    for (let k = 0; k < activeIndices.length; k++) {
+      const gi = activeIndices[k];
+      if (groupIsPerbaikanFlag[gi]) perbaikanDp += groupDps[gi];
+      else commercialDp += groupDps[gi];
+    }
+
     const skuTotalDp = commercialDp + perbaikanDp;
     const isSkuActive = skuTotalDp !== 0;
+    const totalSkuRows = activeIndices.length;
 
-    // Commercial row
-    out.push({
-      id: `${base.sku}__Warehouse`,
-      sku: base.sku,
-      produk: base.produk,
-      size: base.size,
-      sizeOrder: base.sizeOrder,
-      kategori: base.kategori,
-      area: 'Warehouse',
-      qty: 0,
-      locations: [],
-      locStr: '-',
-      pLower: base.pLower,
-      skuLower: base.skuLower,
-      kategoriLower: base.kategori.toLowerCase(),
-      areaLower: 'warehouse',
-      search: `${base.pLower} ${base.skuLower} ${base.kategori.toLowerCase()} ${base.size.toLowerCase()} warehouse`,
-      active: isSkuActive,
-      isNeg: false,
-      dp: commercialDp,
-      groupType: 'COMMERCIAL',
-      isFirstOfGroup: true,
-      groupRowSpan: 1,
-      isFirstOfSku: true,
-      skuRowSpan: totalSkuRows,
-      commercialDp,
-      perbaikanDp,
-      commercialFisikTotal: 0,
-      perbaikanFisikTotal: 0,
-      skuTotalFisik: 0,
-      skuTotalDp,
-    });
+    for (let k = 0; k < activeIndices.length; k++) {
+      const gi = activeIndices[k];
+      const grp = activeGroups[gi];
+      const fbArea = displayAreaName(grp.fallbackAreaOnDpOnly || grp.wmsAreas[0] || 'Warehouse');
+      const areaLower = fbArea.toLowerCase();
 
-    // Perbaikan row if perbaikan DP exists
-    if (hasPerbaikan) {
       out.push({
-        id: `${base.sku}__Perbaikan`,
+        id: `${base.sku}__${grp.id}__${fbArea}`,
         sku: base.sku,
         produk: base.produk,
         size: base.size,
         sizeOrder: base.sizeOrder,
         kategori: base.kategori,
-        area: 'Perbaikan',
+        area: fbArea,
         qty: 0,
         locations: [],
         locStr: '-',
         pLower: base.pLower,
         skuLower: base.skuLower,
         kategoriLower: base.kategori.toLowerCase(),
-        areaLower: 'perbaikan',
-        search: `${base.pLower} ${base.skuLower} ${base.kategori.toLowerCase()} ${base.size.toLowerCase()} perbaikan`,
+        areaLower,
+        search: `${base.pLower} ${base.skuLower} ${base.kategori.toLowerCase()} ${base.size.toLowerCase()} ${areaLower} ${grp.label.toLowerCase()}`,
         active: isSkuActive,
         isNeg: false,
-        dp: perbaikanDp,
-        groupType: 'PERBAIKAN',
+        dp: groupDps[gi],
+        groupType: groupIsPerbaikanFlag[gi] ? 'PERBAIKAN' : 'COMMERCIAL',
+        comparisonGroupId: grp.id,
+        comparisonGroupLabel: grp.label,
+        comparisonGroupColor: grp.color,
+        comparisonChannelsText: groupChannelsText[gi],
         isFirstOfGroup: true,
         groupRowSpan: 1,
-        isFirstOfSku: false,
+        isFirstOfSku: k === 0,
         skuRowSpan: totalSkuRows,
         commercialDp,
         perbaikanDp,
@@ -1288,21 +1546,23 @@ export type InventoryStockStatusFilter =
 
 export interface InventoryAreaFilter {
   query: string;
-  selectedArea?: string; // 'ALL' or 'Warehouse', 'Blok F', 'Perbaikan', 'Koli', etc.
+  selectedArea?: string; // 'ALL' or 'Warehouse', 'Blok F', 'Perbaikan', 'Koli', atau Area kustom
   onlyActive?: boolean;
   stockStatus?: InventoryStockStatusFilter;
   selectedSize?: string; // 'ALL' or normalized size token
   locationExpr?: string; // e.g. "A001-005", "B, C", "A001-010, B001"
   selectedBlocks?: string[]; // e.g. ['B', 'C']
+  extraLocationBlocks?: LocationBlockOption[];
 }
 
 export function filterAreaRows(rows: InventoryAreaRow[], f: InventoryAreaFilter): InventoryAreaRow[] {
   const keywords = f.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const selArea = f.selectedArea && f.selectedArea !== 'ALL' ? f.selectedArea.toLowerCase() : null;
+  const selArea = f.selectedArea && f.selectedArea !== 'ALL' ? f.selectedArea.trim().toLowerCase() : null;
+  const selAreaNorm = selArea ? normalizeAreaKeyForCompare(selArea) : null;
   const selSize = f.selectedSize && f.selectedSize !== 'ALL' ? f.selectedSize.trim().toUpperCase() : null;
   const stockStatus: InventoryStockStatusFilter =
     f.stockStatus ?? (f.onlyActive ? 'ADA_STOK' : 'ALL');
-  const locMatcher = compileLocationFilter(f.locationExpr, f.selectedBlocks);
+  const locMatcher = compileLocationFilter(f.locationExpr, f.selectedBlocks, f.extraLocationBlocks);
 
   const rawOut: InventoryAreaRow[] = [];
   for (let i = 0; i < rows.length; i++) {
@@ -1346,10 +1606,11 @@ export function filterAreaRows(rows: InventoryAreaRow[], f: InventoryAreaFilter)
       if (!(r.qty < 0 || r.isNeg || hasNegLoc)) continue;
     }
 
-    if (selArea) {
-      if (selArea === 'perbaikan') {
-        if (r.groupType !== 'PERBAIKAN' && r.areaLower !== 'perbaikan' && r.areaLower !== 'sortir') continue;
-      } else if (r.areaLower !== selArea && !r.areaLower.includes(selArea)) {
+    if (selAreaNorm) {
+      const rowAreaNorm = normalizeAreaKeyForCompare(r.area);
+      if (selAreaNorm === 'perbaikan') {
+        if (r.groupType !== 'PERBAIKAN' && rowAreaNorm !== 'perbaikan' && rowAreaNorm !== 'sortir') continue;
+      } else if (rowAreaNorm !== selAreaNorm) {
         continue;
       }
     }
@@ -1410,7 +1671,7 @@ export function computeAreaStats(rows: InventoryAreaRow[]): InventoryAreaStats {
 }
 
 export function buildAreaInventoryCsv(rows: InventoryAreaRow[]): string {
-  const headers = ['KATEGORI', 'NAMA_PRODUK', 'SIZE', 'SKU', 'AREA', 'DEALPOS', 'QTY_FISIK', 'RINCIAN_LOKASI'];
+  const headers = ['KATEGORI', 'NAMA_PRODUK', 'SIZE', 'SKU', 'AREA', 'KELOMPOK_KOMPARASI', 'DEALPOS', 'QTY_FISIK', 'RINCIAN_LOKASI'];
   const lines: string[] = new Array(rows.length);
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
@@ -1420,6 +1681,7 @@ export function buildAreaInventoryCsv(rows: InventoryAreaRow[]): string {
       csvText(r.size || '-'),
       csvText(r.sku),
       csvText(r.area),
+      csvText(r.comparisonGroupLabel || '-'),
       r.dp,
       r.qty,
       csvText(r.locStr || '-'),

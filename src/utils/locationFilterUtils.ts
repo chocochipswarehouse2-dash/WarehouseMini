@@ -89,8 +89,85 @@ function normalizeLocCode(raw: string): string {
     .trim();
 }
 
-function matchesBlockId(loc: string, blockId: string): boolean {
-  const opt = LOCATION_BLOCK_OPTIONS.find((b) => b.id === blockId);
+export interface DynamicZoneBlockSource {
+  id: string;
+  prefix: string;
+  zoneName?: string;
+  area?: string;
+  staticLocations?: string[];
+  startNum?: number;
+  endNum?: number;
+}
+
+/**
+ * Gabungkan blok filter lokasi standar dengan prefix / zona kustom dari Setup Area & Lokasi (0 byte egress).
+ */
+export function buildDynamicLocationBlockOptions(
+  zones: readonly DynamicZoneBlockSource[] = []
+): LocationBlockOption[] {
+  const base: LocationBlockOption[] = [...LOCATION_BLOCK_OPTIONS];
+  const coveredPrefixes = new Set<string>();
+  const usedIds = new Set<string>();
+
+  for (const opt of base) {
+    usedIds.add(opt.id.toUpperCase());
+    for (const p of opt.prefixes) {
+      coveredPrefixes.add(p.toUpperCase());
+    }
+  }
+
+  for (const z of zones) {
+    const statics = (z.staticLocations || [])
+      .map((s) => String(s || '').trim().toUpperCase())
+      .filter(Boolean);
+    const pref = String(z.prefix || '').trim().toUpperCase();
+
+    if (statics.length > 0) {
+      const uncovered = statics.filter((s) => !coveredPrefixes.has(s));
+      if (uncovered.length === 0) continue;
+      const rawId = `CUSTOM_${(pref || z.id || uncovered[0]).replace(/[^A-Z0-9_]/gi, '_').toUpperCase()}`;
+      if (usedIds.has(rawId)) continue;
+      usedIds.add(rawId);
+      uncovered.forEach((s) => coveredPrefixes.add(s));
+      const short = (z.zoneName || pref || uncovered[0]).trim().slice(0, 14);
+      base.push({
+        id: rawId,
+        label: z.zoneName || short,
+        shortLabel: short,
+        description: `${z.area || 'Kustom'}: ${uncovered.slice(0, 4).join(', ')}${uncovered.length > 4 ? '…' : ''}`,
+        prefixes: uncovered,
+        alphaNumericPrefix: false,
+      });
+      continue;
+    }
+
+    if (!pref || coveredPrefixes.has(pref)) continue;
+    const rawId = `CUSTOM_${pref.replace(/[^A-Z0-9_]/gi, '_')}`;
+    if (usedIds.has(rawId)) continue;
+    usedIds.add(rawId);
+    coveredPrefixes.add(pref);
+
+    base.push({
+      id: rawId,
+      label: z.zoneName || `Blok ${pref}`,
+      shortLabel: pref.length <= 8 ? pref : pref.slice(0, 8),
+      description: `${z.area || 'Kustom'} (${pref}${z.startNum && z.endNum ? ` ${z.startNum}–${z.endNum}` : ''})`,
+      prefixes: [pref],
+      alphaNumericPrefix: pref.length === 1,
+    });
+  }
+
+  return base;
+}
+
+function matchesBlockId(
+  loc: string,
+  blockId: string,
+  extraBlocks: readonly LocationBlockOption[] = []
+): boolean {
+  const opt =
+    extraBlocks.find((b) => b.id === blockId) ||
+    LOCATION_BLOCK_OPTIONS.find((b) => b.id === blockId);
   if (!opt) return false;
   if (opt.alphaNumericPrefix) {
     // Cocokkan pola <HURUF><ANGKA>, mis. A001, A12, B005 (atau exact huruf)
@@ -120,7 +197,7 @@ function matchesBlockId(loc: string, blockId: string): boolean {
       loc.startsWith('AKS')
     );
   }
-  return opt.prefixes.some((p) => loc.startsWith(p));
+  return opt.prefixes.some((p) => loc === p || loc.startsWith(p));
 }
 
 /**
@@ -128,7 +205,8 @@ function matchesBlockId(loc: string, blockId: string): boolean {
  */
 export function compileLocationFilter(
   expression: string = '',
-  selectedBlocks: string[] = []
+  selectedBlocks: string[] = [],
+  extraBlocks: readonly LocationBlockOption[] = []
 ): CompiledLocationMatcher {
   const cleanExpr = String(expression || '').trim();
   const blocks = Array.isArray(selectedBlocks) ? selectedBlocks.filter(Boolean) : [];
@@ -218,7 +296,7 @@ export function compileLocationFilter(
 
     // 1. Cek tombol blok
     for (let i = 0; i < blocks.length; i++) {
-      if (matchesBlockId(loc, blocks[i])) return true;
+      if (matchesBlockId(loc, blocks[i], extraBlocks)) return true;
     }
 
     if (!hasExprRules) return false;
@@ -265,7 +343,12 @@ export function compileLocationFilter(
   // Ringkasan label pendek untuk badge & nama file CSV
   const parts: string[] = [];
   if (blocks.length > 0) {
-    const labels = blocks.map((b) => LOCATION_BLOCK_OPTIONS.find((o) => o.id === b)?.shortLabel || b);
+    const labels = blocks.map(
+      (b) =>
+        extraBlocks.find((o) => o.id === b)?.shortLabel ||
+        LOCATION_BLOCK_OPTIONS.find((o) => o.id === b)?.shortLabel ||
+        b
+    );
     parts.push(`Blok ${labels.join('+')}`);
   }
   if (cleanExpr) {
@@ -285,9 +368,10 @@ export function compileLocationFilter(
 export function selectMatchingLocations(
   allLocations: string[],
   expression: string,
-  selectedBlocks: string[] = []
+  selectedBlocks: string[] = [],
+  extraBlocks: readonly LocationBlockOption[] = []
 ): string[] {
-  const matcher = compileLocationFilter(expression, selectedBlocks);
+  const matcher = compileLocationFilter(expression, selectedBlocks, extraBlocks);
   if (!matcher.isActive) return [];
   const seen = new Set<string>();
   const out: string[] = [];

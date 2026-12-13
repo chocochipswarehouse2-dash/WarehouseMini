@@ -36,7 +36,6 @@ import { UserSession, ProductItem } from '../../../types';
 import { StickyTableScrollContainer } from '../StickyTableScrollContainer';
 import { ResponsiveMenuPopover } from '../../common/ResponsiveMenuPopover';
 import { canAccessPickingObstacles, isSuperadmin } from '../../../services/permissions';
-import { partialSearchMatch } from '../../../utils/sortUtils';
 import { playSuccessBeep, playErrorBeep } from '../../../services/audio';
 import {
   OnlineOrder,
@@ -77,6 +76,7 @@ import {
   sortOnlineOrdersForProcessing,
   sortOnlineOrdersByOption,
   sortPickingItemsByLocationPriority,
+  matchesOnlineOrderSearch,
   type OnlineOrderSortOption,
   getDefaultSeqDate,
   getNextDailySeqStart,
@@ -825,7 +825,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       } finally {
         if (!cancelled) setArchiveLoading(false);
       }
-    }, 180);
+    }, searchTerm.trim() ? 300 : 160);
 
     return () => {
       cancelled = true;
@@ -1001,21 +1001,8 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         return false;
       }
 
-      if (q) {
-        const seqNum = q.startsWith('#') ? Number(q.slice(1)) : Number(q);
-        const hit =
-          (!isNaN(seqNum) && seqNum > 0 && o.daily_seq_no === seqNum) ||
-          partialSearchMatch(
-            deferredSearchTerm,
-            o.order_no,
-            o.tracking_no,
-            o.batch_id,
-            o.recipient_name,
-            o.recipient_phone,
-            o.courier_name,
-            ...o.items.flatMap((it) => [it.sku, it.nama_produk, (it as any).size])
-          );
-        if (!hit) return false;
+      if (q && !matchesOnlineOrderSearch(o, deferredSearchTerm)) {
+        return false;
       }
       return true;
     });
@@ -2524,10 +2511,26 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
             <input
               type="text"
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Cari #Urut, No. Pesanan, Resi, Batch, SKU, atau Penerima..."
-              className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              onChange={(e) => {
+                setSearchTerm(e.target.value);
+                setArchivePage(1);
+              }}
+              placeholder="Cari Nama Produk, SKU, #Urut, No. Pesanan, Resi, Batch, atau Penerima..."
+              className="w-full pl-8 pr-8 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm('');
+                  setArchivePage(1);
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded-md text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                aria-label="Hapus pencarian"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           <button

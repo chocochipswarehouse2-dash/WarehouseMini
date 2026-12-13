@@ -1,0 +1,106 @@
+---
+name: wms-inventory-area-location-comparison
+description: Architecture, invariants, precedence rules, dynamic DealPOS comparison engine, Rack Capacity integration, and zero-egress contracts for customizable Inventory Areas, Prefixes/Rack Zones, Specific Locations, and DealPOS Stock Comparison Groups. Mandatory read before modifying getAreaFromLokasi, picking priorities, InventoryView, InventoryAreaLocationSetupTab, inventoryModel, RackCapacityDashboard, or rackCapacityService.
+---
+
+# WMS Dynamic Inventory Area, Prefix, Location & DealPOS Comparison Setup
+
+**WAJIB DIBACA & DIPATUHI** oleh setiap agent coding sebelum memodifikasi:
+- `src/services/supabase.ts` (`getAreaFromLokasi`, `getPickingPriority`, `isPickingEligibleForPengecekan`, `registerDynamicAreaAndLocationRules`, `getRegisteredAreaRule`)
+- `src/services/rackCapacityService.ts` (`RackCapacityConfig` v11, `CustomAreaDefinition`, `DealposComparisonGroup`, `RackLocationOverride`, `fetchRackCapacityConfig`, `persistRackCapacityConfig`, `computeAllRackSlots`)
+- `src/components/inventory/InventoryAreaLocationSetupTab.tsx` (halaman **Setup Area & Lokasi** di Page **Inventory**)
+- `src/components/inventory/inventoryModel.ts` (`CatalogBase.allDealposChannels`, `discoverAvailableDealposChannels`, `evaluateDealposGroupQty`, `composeAreaRows`, `InventoryComparisonBlock`, `filterAreaRows`)
+- `src/components/inventory/InventoryList.tsx` (`AreaBadge`, blok komparasi dinamis Desktop/Mobile Table/Card)
+- `src/components/inventory/RackCapacityDashboard.tsx` (integrasi area kustom kapasitas terbatas & tanpa batas)
+- `src/utils/locationFilterUtils.ts` (`buildDynamicLocationBlockOptions`, `matchesBlockId`, `compileLocationFilter`)
+- `src/components/InventoryView.tsx` (tab `Setup Area & Lokasi`, chip area & blok lokasi dinamis)
+
+---
+
+## 1. Single Source of Truth & Boot-Time Global Sync
+
+1. **Penyimpanan Tunggal (`wms_system_docs`)**:
+   - Seluruh pengaturan kustom Area, Prefix/Zona Rak, Lokasi Spesifik (`overrides`), Gudang/Ruko, dan Kelompok Komparasi DealPOS disimpan dalam satu dokumen:
+     - Tabel: `wms_system_docs`
+     - `section_id`: `'rack_capacity_config_v1'`
+     - Schema version: **`version: 11`** (`RackCapacityConfig` di `src/services/rackCapacityService.ts`)
+   - Field kunci tambahan pada v11:
+     - `customAreas: CustomAreaDefinition[]` — definisi area bawaan maupun buatan user (`id`, `name`, `color`, `pickingPriority: 1|2|3|4|6`, `eligibleForPengecekanSJ`, `isUnlimitedCapacity`, `description`, `isBuiltIn`).
+     - `zones: RackZoneConfig[]` — pola prefix/rentang nomor/lokasi statis (`prefix`, `startNum`, `endNum`, `staticLocations`, `area`, `maxCapacity`, `warehouseId`, `enabled`).
+     - `overrides: RackLocationOverride[]` — pemetaan lokasi eksak (mis. `VIP01`, `MEJA-QC`, `RAK-NEW-1`) yang otomatis dikenali sistem dan dapat diberi `warehouseId`, `area`, & `maxCapacity` khusus.
+     - `dealposComparisonGroups: DealposComparisonGroup[]` — kelompok komparasi fleksibel antara satu/lebih **Area Fisik WMS** (`wmsAreas`) dengan satu/lebih **Channel Stok DealPOS** (`dealposChannels` + `fallbackChannels`), termasuk badge warna, label kolom, dan status aktif/nonaktif.
+2. **Registrasi Otomatis di Boot (`0` Byte Saat Cold Start + Watermark Gate ~150B)**:
+   - Saat modul `rackCapacityService.ts` dimuat, `loadLocalRackCapacityConfig()` langsung memanggil `syncDynamicRulesFromConfig(cfg)` secara sinkron agar `getAreaFromLokasi()`, `getPickingPriority()`, dan `isPickingEligibleForPengecekan()` langsung mengenal aturan kustom dari `localStorage` (`wms_rack_capacity_config_v1`) bahkan sebelum jaringan selesai.
+   - `App.tsx` (startup `useEffect`) memanggil `fetchRackCapacityConfig(false)` (Watermark Gate `updated_at` ~150B, SWR 60s, in-flight dedup) untuk menyinkronkan perubahan setup dari admin lain ke seluruh modul secara global (Inventory, Kapasitas Rak, Scanner, Picking, Stock Opname, Pengecekan SJ, Distribusi).
+3. **Live Event Bus (`wms_rack_capacity_config_updated`)**:
+   - Setiap kali user menyimpan perubahan di `InventoryAreaLocationSetupTab` atau `RackCapacitySetupModal`, `persistRackCapacityConfig()` langsung:
+     1. Menyimpan ke `wms_system_docs` (`rack_capacity_config_v1`),
+     2. Memperbarui cache lokal & watermark `wms_rack_capacity_updated_at_v1` memakai timestamp server aktual,
+     3. Memanggil `syncDynamicRulesFromConfig(savedConfig)`,
+     4. Men-dispatch `window.dispatchEvent(new CustomEvent('wms_rack_capacity_config_updated', { detail: savedConfig }))`.
+   - `InventoryView` dan `RackCapacityDashboard` wajib mendengarkan event ini agar perubahan Area, Prefix, Lokasi Spesifik, Kapasitas, dan Komparasi DealPOS langsung tercermin tanpa reload halaman.
+
+---
+
+## 2. Urutan Prioritas Pengenalan Lokasi (`getAreaFromLokasi` — ANTI-ANOMALI)
+
+DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
+
+1. **Step 0 — Validasi Token Kotor**: Lokasi kosong, `-`, `NONE`, `WAREHOUSE`, atau string gabungan (`A001, A002`, `A001 / B001`) selalu mengembalikan `'Anomali'`.
+2. **Step 0A — Lokasi Spesifik Eksak (`dynamicLocationOverrideMap`)**: Kecocokan persis (uppercase trimmed) dari `overrides` **selalu menang pertama**. Cocok untuk mendaftarkan lokasi non-standar atau mengecualikan 1 lokasi tertentu dari aturan prefix bawaan agar **tidak pernah dianggap `Anomali`**.
+3. **Step 0B — Prefix / Zona Kustom (`isCustomOverride: true`)**: Zona aktif yang dibuat user (prefix non-bawaan, lokasi statis khusus, atau prefix bawaan yang area/rentang nomornya sengaja dialihkan oleh user) dievaluasi **sebelum** regex bawaan, dengan memeriksa daftar `staticLocations` maupun batas `startNum..endNum` secara ketat.
+4. **Step 1–6 — Aturan Bawaan WMS**:
+   - Priority 1: Warehouse (`A/B/C/D/E001–100`), Aksesoris (`BELT`, `CARD`, `GIFT`, `BOX`, dll.), Transit (`X...`, `TRANSIT`).
+   - Priority 2: Koli (`R/V/Z` atau `R0/V0/Z0...`).
+   - Priority 3: Blok F (`SHOPEE`, `TIKTOK`, `STUDIO`, `IGLIVE`).
+   - Priority 4: OnProgress (`NEW001–999`, `BIS001–999`, kapasitas tak terbatas).
+   - DO NOT PICK (6): Perbaikan (`CC...`, `PMK...`, `DF...`, `SORTIR`).
+5. **Step 6B — Fallback Open-Range Zona Dinamis**: Jika nomor rak melampaui rentang awal zona dinamis yang aktif (mis. prefix baru tanpa batas ketat), tetap dipetakan ke area zona terkait.
+6. **Step 7 — Anomali**: Hanya lokasi yang benar-benar tidak cocok di seluruh aturan di atas yang ditandai `'Anomali'`.
+
+### Pengaruh `CustomAreaDefinition` ke Picking, Pengecekan SJ, Kapasitas & UI:
+- `getPickingPriority(area)`: Membaca `getRegisteredAreaRule(area)?.pickingPriority` terlebih dahulu (`1` tertinggi -> `4` OnProgress -> `6` **DO NOT PICK**).
+- `isPickingEligibleForPengecekan(area)`: Membaca `getRegisteredAreaRule(area)?.eligibleForPengecekanSJ` terlebih dahulu. Area kustom dengan `pickingPriority === 6` (DO NOT PICK) otomatis tidak pernah masuk saran picking.
+- `computeAllRackSlots()` & `RackCapacityDashboard`:
+  - Lokasi `overrides` memakai `ov.warehouseId` (jika diatur) sehingga otomatis masuk ke gedung/ruko yang dipilih user.
+  - Area kustom berkapasitas terbatas (`isUnlimitedCapacity !== true`) otomatis masuk dalam hitungan **Kapasitas Warehouse (Total)** dan tab `Semua` di `RackCapacityDashboard` (melalui `isRakSlot`).
+  - Area kustom berkapasitas tak terbatas (`isUnlimitedCapacity === true`, seperti `OnProgress` atau area virtual baru) otomatis ditandai `isUnlimitedCapacity: true` sehingga tidak merusak persentase utilisasi rak fisik.
+- `AreaBadge` (`InventoryList.tsx`) & filter Area (`InventoryView.tsx`): Warna badge dan chip filter Area dibuat dinamis dari `customAreas` + area aktif di stok fisik.
+- `buildDynamicLocationBlockOptions(zones)` (`locationFilterUtils.ts`): Prefix kustom yang ditambahkan user otomatis muncul sebagai chip filter cepat di kolom lokasi `InventoryView` (Desktop & Bottom Sheet Mobile).
+
+---
+
+## 3. Mesin Komparasi Stok DealPOS Dinamis (`inventoryModel.ts`)
+
+1. **Penangkapan Seluruh Channel DealPOS (`CatalogBase.allDealposChannels`)**:
+   - Saat membangun `CatalogBase`, sistem menyimpan seluruh pasangan `channelName -> qty` numerik dari `dealpos_channels` (termasuk `MAP`, `LIVE`, `STUDIO`, `PERMAK`, `DEFECT`, `ALL_AREA_COLS`, serta kolom toko/gudang DealPOS tambahan apa pun yang ada di CSV master).
+   - `discoverAvailableDealposChannels(catalog)` memindai seluruh nama channel DealPOS yang tersedia langsung dari memori katalog (**0 byte egress**), lalu menampilkannya sebagai chip pilihan siap klik di tab **Komparasi DealPOS**.
+2. **Evaluasi Grup (`evaluateDealposGroupQty`)**:
+   - Menjumlahkan semua channel yang dipilih di `group.dealposChannels`.
+   - Jika hasilnya `0` dan tidak ada key primer yang ditemukan, namun `group.fallbackChannels` memiliki nilai (contoh: `MAP` fallback ke `WAREHOUSE`), otomatis memakai fallback agar kompatibel dengan variasi ekspor DealPOS.
+3. **Blok Komparasi Multi-Grup (`composeAreaRows` & `InventoryComparisonBlock`)**:
+   - Setiap grup aktif di `dealposComparisonGroups` memetakan 1 atau beberapa `wmsAreas` (contoh bawaan: `Warehouse + Koli + Aksesoris + Transit + OnProgress ↔ MAP`, `Blok F ↔ LIVE + STUDIO`, `Perbaikan ↔ PERMAK + DEFECT`).
+   - User bebas menambah grup baru (mis. `Gudang Bazar ↔ BAZAR`), memecah grup (mis. `Koli` dikomparasi terpisah), atau menggabungkan beberapa channel DealPOS sekaligus.
+   - **Invarian Nol Stok Tersembunyi (`comp_unassigned`)**: Area fisik WMS yang memiliki stok > 0 namun belum dimasukkan ke grup komparasi mana pun **WAJIB** tetap dirender dalam blok `comp_unassigned` (`DP = 0`) agar stok fisik tidak pernah hilang dari tabel Inventory.
+   - Ekspor CSV Ringkasan (`buildAreaInventoryCsv`) menyertakan kolom `KELOMPOK_KOMPARASI` yang mengikuti setup user.
+
+---
+
+## 4. Antarmuka Pengguna & Guardrail UI/UX (`InventoryAreaLocationSetupTab.tsx`)
+
+- **Lokasi Akses**: Halaman **`Inventory`** -> Tab **`Setup Area & Lokasi`** (juga tersedia pintasan di menu `Lainnya ⋯` bagi akun berwenang: Admin / Superadmin / Warehouse / Manager / Fulfillment; akun Store tidak dapat mengubah setup).
+- **4 Sub-Tab Terstruktur** (`MobileExpandingTabs` `variant="pill"`):
+  1. **Area & Prioritas**: Tambah/edit/hapus Area kustom, warna badge, prioritas picking (`P1`–`P4` atau `DO NOT PICK`), kelayakan Pengecekan SJ, & mode kapasitas tak terbatas.
+  2. **Prefix & Zona Rak**: Tambah/edit/hapus prefix/rentang nomor atau daftar lokasi statis, kapasitas default per rak, area target, & penempatan Gedung/Ruko.
+  3. **Lokasi Spesifik**: Daftar pemetaan lokasi eksak (`overrides`) + **Detektor Otomatis Lokasi `Anomali` Aktif (0 Byte Egress)** dari stok berjalan dengan tombol **1-klik `Daftarkan`** agar anomali bisa langsung ditetapkan ke area & gedung resmi.
+  4. **Komparasi DealPOS**: Tambah/edit/hapus/reset kelompok komparasi `Area WMS ↔ Channel DealPOS` dengan pemilih chip otomatis dari katalog + **Pratinjau Langsung 0-Egress** menggunakan SKU nyata dari Inventory.
+- **Live Tester 0-Egress**: Input uji cepat di header setup untuk langsung mengetes kode lokasi apa pun (`B005`, `VIP01`, `NEW001`, dll.) dan melihat hasil **Area**, **Prioritas Picking**, **Pengecekan SJ**, **Grup Komparasi DealPOS**, dan **Gedung** sebelum disimpan.
+- **Anti-Slop & Anti-Collision**: Header `flex-wrap` tanpa `shrink-0` pada grup aksi, konfirmasi Reset inline tanpa `window.confirm`, maks 1 tombol solid primary (`Simpan Perubahan`), dan copy bahasa Indonesia operasional yang bersih.
+
+---
+
+## 5. Kontrak Zero-Tolerance Egress
+
+- **Fetch Konfigurasi**: `fetchRackCapacityConfig(false)` WAJIB selalu melalui **Watermark Gate `updated_at` (~150B)** + **SWR 60 detik** + **in-flight deduplication** (`inflightRackConfigPromise`). Jangan pernah memanggil fetch full payload `rack_capacity_config_v1` di dalam loop atau `useEffect` tanpa gate.
+- **Simulator, Detektor Anomali, & Discovery Channel DealPOS**: 100% berjalan di memori dari `productCatalog` dan `stockRows` yang sudah dimuat (**0 byte egress Supabase**).
+- **Simpan Perubahan**: Hanya menulis ke `wms_system_docs` (`rack_capacity_config_v1`) saat user menekan eksplisit tombol **Simpan Perubahan**, lalu langsung menyelaraskan watermark lokal agar tidak memicu re-fetch balik.

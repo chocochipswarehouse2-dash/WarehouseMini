@@ -1,4 +1,11 @@
-import { getSystemDocs, saveSystemDoc, getAreaFromLokasi, registerDynamicRackZones } from './supabase';
+import {
+  getSystemDocs,
+  saveSystemDoc,
+  getAreaFromLokasi,
+  registerDynamicAreaAndLocationRules,
+  getRegisteredAreaRule,
+  supabaseFetch,
+} from './supabase';
 import {
   cleanProductName,
   inferCategoryFromProductName,
@@ -10,8 +17,148 @@ import type { ProductItem, StockRealtimeItem } from '../types';
 
 export const RACK_CAPACITY_DOC_ID = 'rack_capacity_config_v1';
 const LOCAL_STORAGE_KEY = 'wms_rack_capacity_config_v1';
+const WATERMARK_STORAGE_KEY = 'wms_rack_capacity_updated_at_v1';
+const RACK_CONFIG_SWR_MS = 60_000;
+
+let lastRackConfigFetchedAt = 0;
+let inflightRackConfigPromise: Promise<RackCapacityConfig> | null = null;
 
 export type RackZoneColor = 'rose' | 'blue' | 'emerald' | 'amber' | 'purple' | 'cyan' | 'slate';
+
+export type PickingPriorityLevel = 1 | 2 | 3 | 4 | 6;
+
+export interface CustomAreaDefinition {
+  id: string;
+  name: string;
+  shortLabel?: string;
+  color: RackZoneColor;
+  /** 1=Utama, 2=Kolian, 3=Blok F/Live, 4=OnProgress, 6=DO NOT PICK (Perbaikan/Arsip) */
+  pickingPriority: PickingPriorityLevel;
+  /** Apakah lokasi pada area ini ikut muncul sebagai saran lokasi di Pengecekan SJ */
+  eligibleForPengecekanSJ: boolean;
+  /** Jika true, rak pada area ini tidak dibatasi kapasitas maksimal (seperti OnProgress) */
+  isUnlimitedCapacity?: boolean;
+  isBuiltIn?: boolean;
+  description?: string;
+}
+
+export interface DealposComparisonGroup {
+  id: string;
+  label: string;
+  color: RackZoneColor;
+  /** Nama Area WMS (mis. Warehouse, Kolian, Blok F, Gudang 3) yang digabung fisiknya ke kelompok ini */
+  wmsAreas: string[];
+  /** Daftar kode channel DealPOS (mis. MAP, LIVE, STUDIO, PERMAK, DEFECT, QC, WH, SHP, LMP) yang dijumlahkan sebagai angka DP */
+  dealposChannels: string[];
+  /** Opsional: jika hasil penjumlahan dealposChannels = 0, ambil dari channel cadangan ini */
+  fallbackChannels?: string[];
+  /** Area placeholder saat angka DealPOS > 0 namun fisik di rak masih 0 */
+  fallbackAreaOnDpOnly?: string;
+  isDefault?: boolean;
+}
+
+export const DEFAULT_CUSTOM_AREAS: CustomAreaDefinition[] = [
+  {
+    id: 'area_warehouse',
+    name: 'Warehouse',
+    shortLabel: 'Warehouse',
+    color: 'blue',
+    pickingPriority: 1,
+    eligibleForPengecekanSJ: true,
+    isUnlimitedCapacity: false,
+    isBuiltIn: true,
+    description: 'Rak penyimpanan utama siap ambil (A–E dan prefix gudang utama)',
+  },
+  {
+    id: 'area_kolian',
+    name: 'Kolian',
+    shortLabel: 'Koli',
+    color: 'amber',
+    pickingPriority: 2,
+    eligibleForPengecekanSJ: true,
+    isUnlimitedCapacity: false,
+    isBuiltIn: true,
+    description: 'Penyimpanan stok cadangan/kolian (R, V, Z)',
+  },
+  {
+    id: 'area_blok_f',
+    name: 'Blok F',
+    shortLabel: 'Blok F',
+    color: 'purple',
+    pickingPriority: 3,
+    eligibleForPengecekanSJ: false,
+    isUnlimitedCapacity: false,
+    isBuiltIn: true,
+    description: 'Area Live & Studio (SHOPEE, TIKTOK, IGLIVE, STUDIO)',
+  },
+  {
+    id: 'area_transit',
+    name: 'Transit',
+    shortLabel: 'Transit',
+    color: 'emerald',
+    pickingPriority: 1,
+    eligibleForPengecekanSJ: true,
+    isUnlimitedCapacity: false,
+    isBuiltIn: true,
+    description: 'Area transit penerimaan/bongkar (X001–X100)',
+  },
+  {
+    id: 'area_aksesoris',
+    name: 'Aksesoris',
+    shortLabel: 'Aksesoris',
+    color: 'purple',
+    pickingPriority: 1,
+    eligibleForPengecekanSJ: true,
+    isUnlimitedCapacity: false,
+    isBuiltIn: true,
+    description: 'Aksesoris pendukung (BELT, CARD, GIFT, BOX)',
+  },
+  {
+    id: 'area_onprogress',
+    name: 'OnProgress',
+    shortLabel: 'OnProgress',
+    color: 'cyan',
+    pickingPriority: 4,
+    eligibleForPengecekanSJ: true,
+    isUnlimitedCapacity: true,
+    isBuiltIn: true,
+    description: 'Penanda virtual stok sedang proses (NEW### / BIS###, kapasitas tanpa batas)',
+  },
+  {
+    id: 'area_perbaikan',
+    name: 'Perbaikan',
+    shortLabel: 'Perbaikan',
+    color: 'rose',
+    pickingPriority: 6,
+    eligibleForPengecekanSJ: false,
+    isUnlimitedCapacity: false,
+    isBuiltIn: true,
+    description: 'Cuci (CC), Permak (PMK), Defect (DF), Sortir — dikecualikan dari picking otomatis',
+  },
+];
+
+export const DEFAULT_DEALPOS_COMPARISON_GROUPS: DealposComparisonGroup[] = [
+  {
+    id: 'comp_commercial',
+    label: 'Siap Jual (Gudang Utama)',
+    color: 'blue',
+    wmsAreas: ['Warehouse', 'Kolian', 'Koli', 'Blok F', 'Transit', 'Aksesoris', 'OnProgress'],
+    dealposChannels: ['MAP', 'LIVE', 'STUDIO'],
+    fallbackChannels: ['WH'],
+    fallbackAreaOnDpOnly: 'Warehouse',
+    isDefault: true,
+  },
+  {
+    id: 'comp_perbaikan',
+    label: 'Area Perbaikan',
+    color: 'rose',
+    wmsAreas: ['Perbaikan', 'Sortir'],
+    dealposChannels: ['PERMAK', 'DEFECT', 'QC'],
+    fallbackChannels: [],
+    fallbackAreaOnDpOnly: 'Perbaikan',
+    isDefault: true,
+  },
+];
 
 export interface WarehouseBuilding {
   id: string;
@@ -112,6 +259,7 @@ export interface RackLocationOverride {
   maxCapacity: number;
   category?: string;
   area?: string;
+  warehouseId?: string;
   notes?: string;
   isCustomLocation?: boolean;
 }
@@ -133,6 +281,8 @@ export interface RackCapacityConfig {
   updatedAt: string;
   updatedBy?: string;
   buildings?: WarehouseBuilding[];
+  customAreas?: CustomAreaDefinition[];
+  dealposComparisonGroups?: DealposComparisonGroup[];
   zones: RackZoneRule[];
   overrides: Record<string, RackLocationOverride>;
   evacuationRule?: AbcdToKoliRuleConfig;
@@ -179,7 +329,10 @@ export interface ComputedRackSlot {
 export function isUnlimitedCapacityArea(area: string, lokasi?: string): boolean {
   const a = (area || '').trim().toUpperCase();
   const l = (lokasi || '').trim().toUpperCase();
-  return a === 'ONPROGRESS' || /^(NEW|BIS)\d{3}$/.test(l);
+  if (a === 'ONPROGRESS' || /^(NEW|BIS)\d{3}$/.test(l)) return true;
+  const dyn = getRegisteredAreaRule(a);
+  if (dyn?.isUnlimitedCapacity) return true;
+  return false;
 }
 
 export type RecommendationMoveType = 'REFILL_KOLI' | 'RELOKASI_OVERLOAD' | 'EVAKUASI_KOLI' | 'KONSOLIDASI_SKU' | 'MANUAL';
@@ -525,19 +678,73 @@ export const DEFAULT_RACK_ZONES: RackZoneRule[] = [
   },
 ];
 
+const DEFAULT_ZONE_AREA_BY_ID = new Map<string, string>(
+  DEFAULT_RACK_ZONES.map((z) => [z.id, z.area])
+);
+
+function syncDynamicRulesFromConfig(
+  zones: RackZoneRule[],
+  overrides: Record<string, RackLocationOverride> = {},
+  customAreas: CustomAreaDefinition[] = DEFAULT_CUSTOM_AREAS
+): void {
+  const zonePatterns = zones.map((z) => {
+    const defaultArea = DEFAULT_ZONE_AREA_BY_ID.get(z.id);
+    // Zona baru (bukan ID default) atau zona bawaan yang Area-nya diubah user dievaluasi sebelum regex bawaan
+    const isCustomOverride = !defaultArea || defaultArea.toLowerCase() !== String(z.area || '').trim().toLowerCase();
+    return {
+      area: z.area,
+      prefix: z.prefix,
+      startNum: z.startNum,
+      endNum: z.endNum,
+      staticLocations: z.staticLocations,
+      isCustomOverride,
+    };
+  });
+
+  const overridePatterns = Object.entries(overrides || {})
+    .filter(([, ov]) => Boolean(ov && String(ov.area || '').trim()))
+    .map(([lokasi, ov]) => ({
+      lokasi,
+      area: String(ov.area || '').trim(),
+    }));
+
+  const areaRules = (customAreas || []).map((a) => ({
+    name: a.name,
+    pickingPriority: a.pickingPriority,
+    eligibleForPengecekanSJ: a.eligibleForPengecekanSJ,
+    isUnlimitedCapacity: Boolean(a.isUnlimitedCapacity),
+    color: a.color,
+  }));
+
+  registerDynamicAreaAndLocationRules({
+    zones: zonePatterns,
+    overrides: overridePatterns,
+    areas: areaRules,
+  });
+}
+
 export function getDefaultRackCapacityConfig(): RackCapacityConfig {
   const defaultZones = DEFAULT_RACK_ZONES.map((z) => ({
     ...z,
     warehouseId: z.warehouseId || getDefaultWarehouseIdForZone(z),
   }));
-  registerDynamicRackZones(defaultZones);
+  const defaultAreas = DEFAULT_CUSTOM_AREAS.map((a) => ({ ...a }));
+  const defaultComparison = DEFAULT_DEALPOS_COMPARISON_GROUPS.map((g) => ({
+    ...g,
+    wmsAreas: [...g.wmsAreas],
+    dealposChannels: [...g.dealposChannels],
+    fallbackChannels: g.fallbackChannels ? [...g.fallbackChannels] : [],
+  }));
+  syncDynamicRulesFromConfig(defaultZones, {}, defaultAreas);
   return {
-    version: 10,
+    version: 11,
     updatedAt: new Date().toISOString(),
     buildings: DEFAULT_WAREHOUSE_BUILDINGS.map((b) => ({
       ...b,
       floorLabels: [...b.floorLabels],
     })),
+    customAreas: defaultAreas,
+    dealposComparisonGroups: defaultComparison,
     zones: defaultZones,
     overrides: {},
     evacuationRule: { ...DEFAULT_ABCD_TO_KOLI_RULE },
@@ -768,15 +975,114 @@ export function normalizeAndMigrateRackConfig(raw: RackCapacityConfig): RackCapa
     };
   });
 
-  registerDynamicRackZones(finalZones);
+  // Merge Custom Areas (preserve user edits + custom added areas, seed missing built-in defaults)
+  const incomingAreas = Array.isArray(raw.customAreas) ? raw.customAreas : [];
+  const mergedAreas: CustomAreaDefinition[] = [];
+  const seenAreaNames = new Set<string>();
+
+  for (const a of incomingAreas) {
+    if (!a || !String(a.name || '').trim()) continue;
+    const rawName = String(a.name).trim();
+    const normName = rawName.toLowerCase() === 'koli' ? 'Kolian' : rawName;
+    const key = normName.toUpperCase();
+    if (seenAreaNames.has(key)) continue;
+    const defMatch = DEFAULT_CUSTOM_AREAS.find((da) => da.name.toUpperCase() === key);
+    const prioRaw = Number(a.pickingPriority);
+    const validPrio: PickingPriorityLevel =
+      prioRaw === 1 || prioRaw === 2 || prioRaw === 3 || prioRaw === 4 || prioRaw === 6
+        ? prioRaw
+        : defMatch?.pickingPriority ?? 1;
+    mergedAreas.push({
+      id: String(a.id || defMatch?.id || `area_${key.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`),
+      name: normName,
+      shortLabel: String(a.shortLabel || defMatch?.shortLabel || normName).trim(),
+      color: (a.color || defMatch?.color || 'blue') as RackZoneColor,
+      pickingPriority: validPrio,
+      eligibleForPengecekanSJ:
+        typeof a.eligibleForPengecekanSJ === 'boolean'
+          ? a.eligibleForPengecekanSJ
+          : defMatch?.eligibleForPengecekanSJ ?? validPrio <= 2,
+      isUnlimitedCapacity:
+        typeof a.isUnlimitedCapacity === 'boolean'
+          ? a.isUnlimitedCapacity
+          : defMatch?.isUnlimitedCapacity ?? false,
+      isBuiltIn: Boolean(defMatch || a.isBuiltIn),
+      description: a.description !== undefined ? a.description : defMatch?.description,
+    });
+    seenAreaNames.add(key);
+  }
+
+  for (const defA of DEFAULT_CUSTOM_AREAS) {
+    if (!seenAreaNames.has(defA.name.toUpperCase())) {
+      mergedAreas.push({ ...defA });
+      seenAreaNames.add(defA.name.toUpperCase());
+    }
+  }
+
+  // Ensure any custom area name referenced inside zones or overrides is also represented in customAreas
+  const ensureReferencedArea = (areaName?: string) => {
+    const clean = String(areaName || '').trim();
+    if (!clean) return;
+    const norm = clean.toLowerCase() === 'koli' ? 'Kolian' : clean;
+    const key = norm.toUpperCase();
+    if (key === 'ANOMALI' || key === 'SORTIR' || seenAreaNames.has(key)) return;
+    mergedAreas.push({
+      id: `area_${key.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+      name: norm,
+      shortLabel: norm,
+      color: 'cyan',
+      pickingPriority: 1,
+      eligibleForPengecekanSJ: true,
+      isUnlimitedCapacity: false,
+      isBuiltIn: false,
+      description: 'Area kustom hasil pengaturan pengguna',
+    });
+    seenAreaNames.add(key);
+  };
+  for (const z of finalZones) ensureReferencedArea(z.area);
+  for (const ov of Object.values(raw.overrides || {})) ensureReferencedArea(ov?.area);
+
+  // Merge DealPOS Comparison Groups
+  const incomingComp = Array.isArray(raw.dealposComparisonGroups) ? raw.dealposComparisonGroups : [];
+  const mergedComparison: DealposComparisonGroup[] =
+    incomingComp.length > 0
+      ? incomingComp
+          .filter((g) => g && String(g.label || '').trim())
+          .map((g, idx) => ({
+            id: String(g.id || `comp_custom_${idx + 1}`).trim(),
+            label: String(g.label).trim(),
+            color: (g.color || 'blue') as RackZoneColor,
+            wmsAreas: Array.isArray(g.wmsAreas)
+              ? Array.from(new Set(g.wmsAreas.map((a) => String(a || '').trim()).filter(Boolean)))
+              : [],
+            dealposChannels: Array.isArray(g.dealposChannels)
+              ? Array.from(new Set(g.dealposChannels.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)))
+              : [],
+            fallbackChannels: Array.isArray(g.fallbackChannels)
+              ? Array.from(new Set(g.fallbackChannels.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)))
+              : [],
+            fallbackAreaOnDpOnly: g.fallbackAreaOnDpOnly ? String(g.fallbackAreaOnDpOnly).trim() : undefined,
+            isDefault: Boolean(g.isDefault),
+          }))
+      : DEFAULT_DEALPOS_COMPARISON_GROUPS.map((g) => ({
+          ...g,
+          wmsAreas: [...g.wmsAreas],
+          dealposChannels: [...g.dealposChannels],
+          fallbackChannels: g.fallbackChannels ? [...g.fallbackChannels] : [],
+        }));
+
+  const normalizedOverrides = raw.overrides || {};
+  syncDynamicRulesFromConfig(finalZones, normalizedOverrides, mergedAreas);
 
   return {
-    version: Math.max(10, raw.version || 10),
+    version: Math.max(11, raw.version || 11),
     updatedAt: raw.updatedAt || new Date().toISOString(),
     updatedBy: raw.updatedBy,
     buildings: mergedBuildings,
+    customAreas: mergedAreas,
+    dealposComparisonGroups: mergedComparison,
     zones: finalZones,
-    overrides: raw.overrides || {},
+    overrides: normalizedOverrides,
     evacuationRule: migratedEvac,
     refillMaxPerSkuAbcd: Math.max(1, Number(raw.refillMaxPerSkuAbcd) || 12),
     refillTriggerThreshold: Math.max(1, Number(raw.refillTriggerThreshold) || 3),
@@ -800,67 +1106,147 @@ export function loadLocalRackCapacityConfig(): RackCapacityConfig {
   return getDefaultRackCapacityConfig();
 }
 
-export function saveLocalRackCapacityConfig(config: RackCapacityConfig): void {
+export function saveLocalRackCapacityConfig(config: RackCapacityConfig, serverWatermark?: string): void {
   try {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(config));
+    if (serverWatermark) {
+      localStorage.setItem(WATERMARK_STORAGE_KEY, serverWatermark);
+    }
   } catch {
     // ignore storage errors
   }
 }
 
-export async function fetchRackCapacityConfig(): Promise<RackCapacityConfig> {
+/**
+ * Watermark-Gated (~150B) + SWR 60s + In-Flight Dedup fetcher for `rack_capacity_config_v1`.
+ * Only pulls the full JSON document when cloud `updated_at` differs from local watermark or `forceRefresh` is true.
+ */
+export async function fetchRackCapacityConfig(forceRefresh = false): Promise<RackCapacityConfig> {
   const local = loadLocalRackCapacityConfig();
-  try {
-    const docs = await getSystemDocs(RACK_CAPACITY_DOC_ID);
-    const target = docs.find((d) => d.section_id === RACK_CAPACITY_DOC_ID);
-    if (target && target.content) {
-      const remote = JSON.parse(target.content) as RackCapacityConfig;
-      if (remote && Array.isArray(remote.zones) && remote.zones.length > 0) {
-        const merged = normalizeAndMigrateRackConfig({
-          version: remote.version || 10,
-          updatedAt: remote.updatedAt || target.updated_at || new Date().toISOString(),
-          updatedBy: remote.updatedBy || target.updated_by,
-          buildings: remote.buildings,
-          zones: remote.zones,
-          overrides: remote.overrides || {},
-          evacuationRule: remote.evacuationRule,
-          refillMaxPerSkuAbcd: remote.refillMaxPerSkuAbcd,
-          refillTriggerThreshold: remote.refillTriggerThreshold,
-          safeOccupancyCapPercent: remote.safeOccupancyCapPercent,
-          consolidationDistanceThreshold: remote.consolidationDistanceThreshold,
-        });
-        saveLocalRackCapacityConfig(merged);
-        return merged;
-      }
-    }
-  } catch {
-    // fallback to local config if offline
+  const now = Date.now();
+
+  if (!forceRefresh && lastRackConfigFetchedAt > 0 && now - lastRackConfigFetchedAt < RACK_CONFIG_SWR_MS) {
+    return local;
   }
-  return local;
+
+  if (!forceRefresh && inflightRackConfigPromise) {
+    return inflightRackConfigPromise;
+  }
+
+  const run = async (): Promise<RackCapacityConfig> => {
+    try {
+      // 1. Watermark Gate (~150B) before pulling full JSON config
+      let localWm = '';
+      try {
+        localWm = localStorage.getItem(WATERMARK_STORAGE_KEY) || '';
+      } catch {
+        localWm = '';
+      }
+
+      if (!forceRefresh && localWm) {
+        const probe = await supabaseFetch<Array<{ updated_at?: string }>>(
+          'wms_system_docs',
+          'GET',
+          null,
+          `section_id=eq.${encodeURIComponent(RACK_CAPACITY_DOC_ID)}&select=updated_at&limit=1`
+        );
+        const cloudWm = Array.isArray(probe) && probe[0]?.updated_at ? String(probe[0].updated_at) : '';
+        if (cloudWm && cloudWm === localWm) {
+          lastRackConfigFetchedAt = Date.now();
+          return local;
+        }
+      }
+
+      const docs = await getSystemDocs(RACK_CAPACITY_DOC_ID);
+      const target = docs.find((d) => d.section_id === RACK_CAPACITY_DOC_ID);
+      lastRackConfigFetchedAt = Date.now();
+      if (target && target.content) {
+        const remote = JSON.parse(target.content) as RackCapacityConfig;
+        if (remote && Array.isArray(remote.zones) && remote.zones.length > 0) {
+          const merged = normalizeAndMigrateRackConfig({
+            version: remote.version || 11,
+            updatedAt: remote.updatedAt || target.updated_at || new Date().toISOString(),
+            updatedBy: remote.updatedBy || target.updated_by,
+            buildings: remote.buildings,
+            customAreas: remote.customAreas,
+            dealposComparisonGroups: remote.dealposComparisonGroups,
+            zones: remote.zones,
+            overrides: remote.overrides || {},
+            evacuationRule: remote.evacuationRule,
+            refillMaxPerSkuAbcd: remote.refillMaxPerSkuAbcd,
+            refillTriggerThreshold: remote.refillTriggerThreshold,
+            safeOccupancyCapPercent: remote.safeOccupancyCapPercent,
+            consolidationDistanceThreshold: remote.consolidationDistanceThreshold,
+          });
+          saveLocalRackCapacityConfig(merged, target.updated_at || merged.updatedAt);
+          return merged;
+        }
+      }
+    } catch {
+      // fallback to local config if offline
+    }
+    return local;
+  };
+
+  const promise = run().finally(() => {
+    if (inflightRackConfigPromise === promise) {
+      inflightRackConfigPromise = null;
+    }
+  });
+  if (!forceRefresh) {
+    inflightRackConfigPromise = promise;
+  }
+  return promise;
 }
 
 export async function persistRackCapacityConfig(
   config: RackCapacityConfig,
   updatedBy = 'Admin'
 ): Promise<RackCapacityConfig> {
+  const nowIso = new Date().toISOString();
   const normalized = normalizeAndMigrateRackConfig({
     ...config,
-    version: Math.max(10, config.version || 10),
-    updatedAt: new Date().toISOString(),
+    version: Math.max(11, config.version || 11),
+    updatedAt: nowIso,
     updatedBy,
   });
-  saveLocalRackCapacityConfig(normalized);
+  saveLocalRackCapacityConfig(normalized, nowIso);
+  lastRackConfigFetchedAt = Date.now();
   await saveSystemDoc({
     section_id: RACK_CAPACITY_DOC_ID,
     content: JSON.stringify(normalized),
     updated_by: updatedBy,
   });
+  // Refresh exact server updated_at watermark (~150B) so next check hits watermark gate cleanly
+  try {
+    const probe = await supabaseFetch<Array<{ updated_at?: string }>>(
+      'wms_system_docs',
+      'GET',
+      null,
+      `section_id=eq.${encodeURIComponent(RACK_CAPACITY_DOC_ID)}&select=updated_at&limit=1`
+    );
+    const cloudWm = Array.isArray(probe) && probe[0]?.updated_at ? String(probe[0].updated_at) : '';
+    if (cloudWm) {
+      localStorage.setItem(WATERMARK_STORAGE_KEY, cloudWm);
+    }
+  } catch {
+    // ignore watermark probe failure
+  }
   try {
     window.dispatchEvent(new CustomEvent('wms_rack_capacity_config_updated', { detail: normalized }));
   } catch {
     // ignore dispatch errors outside browser
   }
   return normalized;
+}
+
+// Immediately register local custom Areas / Prefixes / Overrides at module boot (0 byte egress)
+if (typeof window !== 'undefined') {
+  try {
+    loadLocalRackCapacityConfig();
+  } catch {
+    // ignore boot storage errors
+  }
 }
 
 export function getRackStatusLevel(currentQty: number, maxCapacity: number, isUnlimited = false): RackStatusLevel {
@@ -1278,6 +1664,7 @@ export function computeAllRackSlots(
       const isUnl = Boolean(existing.isUnlimitedCapacity || isUnlimitedCapacityArea(nextArea, loc));
       slotMetaMap.set(loc, {
         ...existing,
+        warehouseId: ov.warehouseId?.trim() || existing.warehouseId,
         maxCapacity: isUnl ? 0 : ov.maxCapacity > 0 ? ov.maxCapacity : existing.maxCapacity,
         category: ov.category?.trim() ? ov.category.trim() : existing.category,
         area: nextArea,
@@ -1288,19 +1675,28 @@ export function computeAllRackSlots(
     } else {
       const inferred = inferZoneForUnmappedLocation(loc);
       const nextArea = ov.area?.trim() || inferred.area;
-      const isUnl = Boolean(inferred.isUnlimitedCapacity || isUnlimitedCapacityArea(nextArea, loc));
+      const customAreaMeta = (config.customAreas || []).find(
+        (ca) => ca.name.toUpperCase() === nextArea.toUpperCase()
+      );
+      const isUnl = Boolean(
+        inferred.isUnlimitedCapacity ||
+          customAreaMeta?.isUnlimitedCapacity ||
+          isUnlimitedCapacityArea(nextArea, loc)
+      );
       slotMetaMap.set(loc, {
         lokasi: loc,
         area: nextArea,
-        warehouseId: getDefaultWarehouseIdForZone({
-          id: inferred.zoneId,
-          area: nextArea,
-          prefix: loc,
-        }),
-        zoneId: inferred.zoneId,
-        zoneName: inferred.zoneName,
+        warehouseId:
+          ov.warehouseId?.trim() ||
+          getDefaultWarehouseIdForZone({
+            id: inferred.zoneId,
+            area: nextArea,
+            prefix: loc,
+          }),
+        zoneId: customAreaMeta ? `zone_custom_${customAreaMeta.id}` : inferred.zoneId,
+        zoneName: customAreaMeta ? `${customAreaMeta.name} (Lokasi Khusus)` : inferred.zoneName,
         category: ov.category?.trim() || inferred.category,
-        color: inferred.color,
+        color: customAreaMeta?.color || inferred.color,
         maxCapacity: isUnl ? 0 : ov.maxCapacity > 0 ? ov.maxCapacity : inferred.defaultMaxCapacity,
         isOverridden: true,
         isUnlimitedCapacity: isUnl,

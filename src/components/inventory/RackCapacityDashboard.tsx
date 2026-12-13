@@ -431,7 +431,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   // Build Master Produk lookup map (shared WeakMap cache across RackCapacityDashboard & LocationRelocationModal)
   const catalogMap = useMemo(() => buildEnrichedCatalogMap(productCatalog), [productCatalog]);
 
-  // Load remote config on mount
+  // Load remote config on mount + live sync saat user menyimpan di Setup Area & Lokasi
   useEffect(() => {
     let mounted = true;
     fetchRackCapacityConfig().then((remote) => {
@@ -442,8 +442,20 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         }
       }
     });
+    const onConfigUpdated = (e: Event) => {
+      const next = (e as CustomEvent<RackCapacityConfig>)?.detail;
+      if (mounted) {
+        const resolved = next || loadLocalRackCapacityConfig();
+        setConfig(resolved);
+        if (resolved.evacuationRule) {
+          setEvacRule(resolved.evacuationRule);
+        }
+      }
+    };
+    window.addEventListener('wms_rack_capacity_config_updated', onConfigUpdated);
     return () => {
       mounted = false;
+      window.removeEventListener('wms_rack_capacity_config_updated', onConfigUpdated);
     };
   }, []);
 
@@ -660,8 +672,23 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   const isRakSlot = useCallback((s: ComputedRackSlot) => {
     const a = (s.area || '').toUpperCase();
     const l = (s.lokasi || '').toUpperCase();
-    if (a === 'WAREHOUSE') return true;
+    if (a === 'WAREHOUSE' || a === 'AKSESORIS') return true;
     if (/^[ABCDE]-?\d+/i.test(l)) return true;
+    // Area kustom baru berkapasitas terbatas otomatis ikut masuk perhitungan Kapasitas Warehouse
+    if (
+      a &&
+      !s.isUnlimitedCapacity &&
+      a !== 'KOLIAN' &&
+      a !== 'KOLI' &&
+      a !== 'TRANSIT' &&
+      a !== 'PERBAIKAN' &&
+      a !== 'SORTIR' &&
+      a !== 'BLOK F' &&
+      a !== 'ONPROGRESS' &&
+      a !== 'ANOMALI'
+    ) {
+      return true;
+    }
     return false;
   }, []);
 
