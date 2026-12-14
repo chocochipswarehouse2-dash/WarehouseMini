@@ -4,6 +4,15 @@
 
 ---
 
+## v2.76.0 — 14 Desember 2026
+- **Renovasi Form Peminjaman (SPS) Model Cart & Tab Baru `Display LIVE` (`PeminjamanView.tsx`, `LiveDisplayTab.tsx`, `liveDisplayService.ts`, `permissions.ts`, `WMS_FEATURE_REGISTRY.md`)**:
+  - **Input Produk Model Cart di Form Peminjaman (`PeminjamanView.tsx`)**: Mengganti baris input manual berulang (`+ Tambah Item`) menjadi 1 input pencarian/scan `PhysicalScanInput` yang langsung menambahkan barang ke keranjang pinjam (`lookupProductBySku` verbatim Master Produk, auto `+1` qty saat SKU sama di-scan ulang, stepper qty `−/+`, hapus per item & `Kosongkan`, state awal `[]`, reset bersih pasca submit, serta copywriting bebas slop).
+  - **Tab Baru `Display LIVE` Khusus `chocolive` & Admin/Warehouse (`LiveDisplayTab.tsx`, `liveDisplayService.ts`, `permissions.ts`)**:
+    - **Isolasi Akses & Zero-Egress Role Guard (`canAccessDisplayLiveTab`)**: Tab `Display LIVE` hanya tampil untuk Admin/Warehouse/Picker dan akun `chocolive` (diblokir untuk Store/CS/Styling). Kolom **Stok Gudang Utama (WH)**, filter `Siap di Gudang`, serta query `fetchStockForSkus` hanya aktif bagi Admin/Warehouse (**0 byte egress WH untuk `chocolive`**).
+    - **Multi-Daftar / Campaign Lintas Perangkat (`liveDisplayService.ts`)**: Tersimpan di `wms_system_docs` (`live_display_campaigns_v1`) dengan **Watermark Gate `updated_at` (~150B)** + SWR 60 detik + in-flight dedup; mendukung daftar aktif utama maupun pembuatan/duplikasi daftar campaign baru, ubah nama, jadikan utama, dan hapus.
+    - **4 Lokasi Display Tanpa Terikat Size + Info Antar-Studio + Import CSV**: Memisahkan daftar kebutuhan display gantung untuk **`Shopee`**, **`TikTok`**, **`IG Live`**, dan **`Studio`**; komparasi stok real-time tanpa batasan size dari `channelStocks`, menampilkan info **`Ada di <Studio Lain>`** hanya jika studio lain memiliki stok > 0 dan tidak membutuhkan produk yang sama pada campaign aktif, mendukung Quick Add autocomplete nama produk unik & **Import CSV** (nama produk maupun SKU, mode Gabung/Ganti + pratinjau), serta tampilan 2-Mode (`Tabel` & `Kartu`).
+    - **Shortcut `Ajukan Pinjam` dari Display LIVE ke Cart**: Tim Warehouse dapat memfilter `Perlu Dilengkapi` / `Siap di Gudang` dan mengirim item (satuan maupun massal) langsung ke Cart Form Peminjaman dengan pemilihan SKU WH terbaik secara otomatis (`getPickingPriority <= 2`).
+
 ## v2.75.3 — 13 Desember 2026
 - **Fix Permanen Hang 8 Menit & Error Server Google Apps Script IG Live (`gas/ig_live_backend.js`)**:
   - **Root Cause**: File sumber `SOURCE_SPREADSHEET_ID` (`List_Cuci_Gudang_Oktober 26 - Ok.xlsx`) adalah file **Microsoft Excel `.xlsx` (659 KB)** di Google Drive. Memanggil `SpreadsheetApp.openById()` pada file `.xlsx` setiap trigger terjadwal berjalan memaksa Google mengonversi `.xlsx` berulang-ulang dan beberapa kali sehari mengalami hang tepat 8 menit (`We're sorry, a server error occurred`, uncatchable oleh `try/catch`).

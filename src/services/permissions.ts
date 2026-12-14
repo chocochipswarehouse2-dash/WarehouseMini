@@ -1370,6 +1370,33 @@ export const canAccessPickingObstacles = (
   return false;
 };
 
+/**
+ * Menentukan apakah sesi aktif berhak mengakses Tab "Display LIVE" pada modul Peminjaman (SPS).
+ * Khusus untuk:
+ * - Admin / Superadmin / Warehouse (`isSuperadmin` atau `isWarehouseAccountOnly` atau `menu_ops_picking`)
+ * - Tim Live / Chocolive (`username === 'chocolive'` atau role/divisi mengandung `chocolive` / `live` dan bukan akun Store/CS/Styling)
+ */
+export const canAccessDisplayLiveTab = (session: UserSession | null): boolean => {
+  if (!session) return false;
+  if (isStoreAccountSession(session)) return false;
+  if (isSuperadmin(session) || isWarehouseAccountOnly(session)) return true;
+  if (hasPermission(session, 'menu_ops_picking')) return true;
+
+  const user = String(session.username || '').trim().toLowerCase();
+  const role = String(session.role || '').trim().toLowerCase().replace(/[\s_-]/g, '');
+  const div = String(session.divisi || '').trim().toLowerCase().replace(/[\s_-]/g, '');
+
+  if (user === 'chocolive' || user.startsWith('chocolive')) return true;
+  if (['warehouse', 'gudang', 'headwarehouse', 'spvwarehouse', 'fulfillment', 'chocolive', 'live'].includes(role)) {
+    return true;
+  }
+  if (['warehouse', 'gudang', 'fulfillment', 'chocolive', 'live'].includes(div)) {
+    return true;
+  }
+
+  return false;
+};
+
 export const TOTAL_PERMISSIONS_COUNT = PERMISSION_GROUPS.reduce(
   (acc, g) => acc + g.permissions.length,
   0

@@ -15,18 +15,30 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.75.3",
-  "versionCode": 953,
-  "buildDate": "13 Desember 2026",
-  "buildHash": "wms-261213-v953-1950",
-  "releaseTitle": "WMS v2.75.3 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v2.76.0",
+  "versionCode": 960,
+  "buildDate": "14 Desember 2026",
+  "buildHash": "wms-261214-v960-2027",
+  "releaseTitle": "WMS v2.76.0 — Renovasi Cart Peminjaman (SPS) & Tab Display LIVE",
   "releaseNotes": [
-    "Terapkan Anti-Collision Header Flexbox Law (flex-wrap, min-w-[240px] flex-1, tanpa shrink-0 pada grup tombol) pada ReturBarangTab (Rekap Tiket Retur Barang) serta 13 komponen lain dengan pola serupa: RekapToolbar, ShopeeTab, TikTokTab, OnlineMarketplaceTab, IGLiveTab, PerbaikanView, TrelloView, BalancingAnalyticsView, PickingTasksView, PresensiView, OnlineProcessBatchModal, LocationRelocationModal, & PutawayWorkspaceModal."
+    "Renovasi input produk Form Peminjaman (SPS) ke model Cart dengan PhysicalScanInput dan auto-increment qty.",
+    "Tambah Tab Display LIVE khusus chocolive dan Admin/Warehouse dengan 4 daftar lokasi studio (Shopee, TikTok, IG Live, Studio) tanpa terikat size, multi-campaign, import CSV, info stok antar-studio, serta kolom Stok Gudang Utama dan shortcut Ajukan Pinjam khusus tim Warehouse."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.75.3",
+    "versionCode": 953,
+    "buildDate": "13 Desember 2026",
+    "buildHash": "wms-261213-v953-1950",
+    "releaseTitle": "WMS v2.75.3 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Terapkan Anti-Collision Header Flexbox Law (flex-wrap, min-w-[240px] flex-1, tanpa shrink-0 pada grup tombol) pada ReturBarangTab (Rekap Tiket Retur Barang) serta 13 komponen lain dengan pola serupa: RekapToolbar, ShopeeTab, TikTokTab, OnlineMarketplaceTab, IGLiveTab, PerbaikanView, TrelloView, BalancingAnalyticsView, PickingTasksView, PresensiView, OnlineProcessBatchModal, LocationRelocationModal, & PutawayWorkspaceModal."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.75.2",
     "versionCode": 952,
@@ -101,20 +113,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.74.0 — Opsi Urutkan Pesanan, Notif Hambatan Ringkas & Toolbar Anti-Terpotong",
     "releaseNotes": [
       "Tambah tombol Urutkan pesanan multi-opsi (No. Urut Terbaru/Terlama, Update, Batas Kirim, Waktu Order), padatkan notif Hambatan Picking menjadi strip 1-baris ringkas, dan rapikan toolbar Inventory & Pesanan agar anti-terpotong."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.73.0",
-    "versionCode": 930,
-    "buildDate": "12 Desember 2026",
-    "buildHash": "wms-261212-v930-0500",
-    "releaseTitle": "WMS v2.73.0 — Alur 5 Tahap Ketat, Tab Semua Berurutan, Auto-Picked & Alert Batal Scan Packing",
-    "releaseNotes": [
-      "Alur 5 tahap ketat lintas marketplace (Import -> Siap Diproses -> Tugas Picking + Ceklis -> Sedang Diproses -> Packing CCTV -> Menunggu Pickup/Drop -> Serah Terima Kurir -> Selesai)",
-      "Auto-picked & auto-resolve hambatan picking untuk pesanan yang sudah packing/dikirim/selesai",
-      "Tab Semua berurutan (#1, #2, #3...) dengan paginasi server 50 baris/halaman + filter Batch & Resi di Shopee, TikTok, Website, dan WooCommerce",
-      "Kartu peringatan merah pembatalan beserta alasan batal saat scan paket Batal/On Hold/Pengembalian di Scan Packing"
     ],
     "minSupportedVersion": "v2.0.0"
   }

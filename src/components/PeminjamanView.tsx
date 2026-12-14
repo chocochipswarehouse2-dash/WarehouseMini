@@ -41,7 +41,11 @@ import {
   CalendarClock,
   ArrowUpDown,
   Eye,
+  ShoppingBag,
+  Tv,
 } from 'lucide-react';
+import { PhysicalScanInput } from './PhysicalScanInput';
+import { LiveDisplayTab, DisplayBorrowCartItem } from './peminjaman/LiveDisplayTab';
 import {
   sendPeminjamanAutoWhatsApp,
   sendFonnteMessage,
@@ -89,7 +93,8 @@ import {
   resolveProductDisplaySize,
 } from '../utils/sortUtils';
 import { isCorruptedSku } from '../utils/anomalyUtils';
-import { isSuperadmin, hasPermission } from '../services/permissions';
+import { lookupProductBySku } from '../utils/productLookup';
+import { isSuperadmin, hasPermission, canAccessDisplayLiveTab } from '../services/permissions';
 
 interface ProductLocationInfo {
   lokasi: string;
@@ -119,9 +124,10 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
   const canExportData = userIsAdmin || hasPermission(session, 'action_export_data');
   // Lokasi & jumlah stok gudang hanya dibutuhkan di sisi Admin & Picker (Picking List), tidak ditampilkan ke peminta (chocolive / chocostyling / dll)
   const canViewWarehousePickingInfo = userIsAdmin || hasPermission(session, 'menu_ops_picking');
+  const canAccessDisplayLive = canAccessDisplayLiveTab(session);
 
   // Navigation tabs for mobile / view switcher
-  const [activeTab, setActiveTab] = useState<'form' | 'stok' | 'riwayat'>('form');
+  const [activeTab, setActiveTab] = useState<'form' | 'stok' | 'display_live' | 'riwayat'>('form');
   const [displayLimit, setDisplayLimit] = useState(30);
 
   // Recovery of in-progress Peminjaman form draft (prevents data loss on reload or force close)
@@ -147,29 +153,15 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
   const [autoSendWa, setAutoSendWa] = useState<boolean>(() => getFonnteConfig().autoSendEnabled);
   const [items, setItems] = useState<PeminjamanItemForm[]>(() => {
     if (initialFormDraft?.items && Array.isArray(initialFormDraft.items) && initialFormDraft.items.length > 0) {
-      return initialFormDraft.items;
+      return initialFormDraft.items.filter((it: any) => it && (String(it.sku || '').trim() || String(it.produk || '').trim()));
     }
-    return [
-      {
-        id: 'item-1',
-        produk: '',
-        size: '',
-        sku: '',
-        qty: 1,
-        lokasi: 'BLOK F',
-        stokMap: 0,
-        stokStudio: 0,
-        stokShp: 0,
-        stokTtk: 0,
-        selected: false,
-      },
-    ];
+    return [];
   });
   const [submitting, setSubmitting] = useState<boolean>(false);
 
   // Auto-Save active Peminjaman draft
   useEffect(() => {
-    const hasData = Boolean(namaPeminjam.trim() || keperluan.trim() || items.some(it => it.produk.trim() || it.sku.trim()));
+    const hasData = Boolean(namaPeminjam.trim() || keperluan.trim() || items.some(it => String(it.produk || '').trim() || String(it.sku || '').trim()));
     if (hasData) {
       const timer = setTimeout(() => {
         try {
@@ -185,6 +177,10 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
         } catch {}
       }, 300);
       return () => clearTimeout(timer);
+    } else {
+      try {
+        localStorage.removeItem('wms_peminjaman_active_draft');
+      } catch {}
     }
   }, [namaPeminjam, noWaPeminjam, keperluan, tglPinjam, estimasiKembali, items]);
 
@@ -226,17 +222,11 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
   const [channelStocks, setChannelStocks] = useState<ChannelStockItem[]>([]);
   const [loadingStock, setLoadingStock] = useState<boolean>(false);
   const hasInitialLoadedRef = useRef<boolean>(false);
-  const [focusedItemId, setFocusedItemId] = useState<string | null>(null);
-  const [activeComboIndex, setActiveComboIndex] = useState<number>(-1);
-  const [inputSearchTerm, setInputSearchTerm] = useState<{ [id: string]: string }>({});
   const [realtimeSkuStocks, setRealtimeSkuStocks] = useState<Record<string, StockRealtimeItem[]>>({});
 
   // Master Product Catalog with offline IndexedDB fallback and on-the-fly live lookup cache
   const [offlineCatalog, setOfflineCatalog] = useState<ProductItem[]>([]);
   const [extraCatalogItems, setExtraCatalogItems] = useState<ProductItem[]>([]);
-  const [isLoadingLiveSearch, setIsLoadingLiveSearch] = useState<boolean>(false);
-  const liveSearchDebounceRef = useRef<any>(null);
-  const lastLiveSearchQueryRef = useRef<string>('');
 
   // Ensure full offline catalog from local IndexedDB if productCatalog prop is initially empty or updating
   useEffect(() => {
@@ -301,33 +291,6 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
       if (k) map.set(k, p);
     });
     return map;
-  }, [combinedMasterCatalog]);
-
-  // Pre-indexed searchable catalog array for ultra-fast filtering (< 5ms over 30,000 items)
-  const searchableCatalog = useMemo(() => {
-    return combinedMasterCatalog.map((p) => {
-      const skuUpper = String(p.k || (p as any).sku || '').trim().toUpperCase();
-      const rawName = String(p.nama_produk || p.p || (p as any).nama || p.n || skuUpper);
-      const cleanName = cleanProductName(rawName);
-      const rawSize = String(p.size || p.s || '');
-      const cleanSize =
-        rawSize && rawSize !== '-' && rawSize !== 'Default'
-          ? rawSize
-          : extractSizeFromSku(skuUpper) !== '-'
-          ? extractSizeFromSku(skuUpper)
-          : 'ALL';
-      const cat = String(p.kategori || p.category || p.c || '');
-      const searchBlob = `${skuUpper} ${cleanName} ${cleanSize} ${cat}`.toLowerCase();
-
-      return {
-        sku: skuUpper,
-        produk: cleanName,
-        size: cleanSize,
-        kategori: cat,
-        searchBlob,
-        item: p,
-      };
-    });
   }, [combinedMasterCatalog]);
 
   // Fast O(1) lookup dictionary for channel stocks
@@ -684,28 +647,15 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
     }
   }, [productCatalog]);
 
-  // Add Item to Form
-  const handleAddItem = () => {
-    const newItem: PeminjamanItemForm = {
-      id: `item-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
-      produk: '',
-      size: '',
-      sku: '',
-      qty: 1,
-      lokasi: 'BLOK F',
-      stokMap: 0,
-      stokStudio: 0,
-      stokShp: 0,
-      stokTtk: 0,
-      selected: false,
-    };
-    setItems((prev) => [...prev, newItem]);
+  // Remove Item from Cart
+  const handleRemoveItem = (id: string) => {
+    setItems((prev) => prev.filter((it) => it.id !== id));
   };
 
-  // Remove Item from Form
-  const handleRemoveItem = (id: string) => {
-    if (items.length <= 1) return;
-    setItems((prev) => prev.filter((it) => it.id !== id));
+  // Clear Cart
+  const handleClearCart = () => {
+    setItems([]);
+    onShowToast('Daftar barang dipinjam dikosongkan', 'info');
   };
 
   // Update Item field
@@ -715,369 +665,129 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
     );
   };
 
-  type ProductOptionItem = {
-    sku: string;
-    produk: string;
-    size: string;
-    kategori?: string;
-    lokasi: string;
-    stok: number;
-    whQty: number;
-    studioQty: number;
-    shpQty: number;
-    ttkQty: number;
-    _s?: string;
-  };
+  // Add / Scan SKU into Borrowing Cart (PhysicalScanInput)
+  const handleScanOrAddProductToCart = async (rawInput: string) => {
+    const rawTrimmed = String(rawInput || '').trim();
+    if (!rawTrimmed) return;
+    const cleanSku = rawTrimmed.toUpperCase();
 
-  // Ultra-fast O(1) resolution of product option from master product catalog
-  const getProductOptionBySku = (rawSku: string): ProductOptionItem | null => {
-    const skuUpper = (rawSku || '').trim().toUpperCase();
-    if (!skuUpper) return null;
-    const cs = channelStockSkuMap.get(skuUpper);
-    const cat = catalogLookupMap.get(skuUpper);
-    if (!cat && !cs) return null;
-
-    const rawName = cat ? (cat.p || (cat as any).nama_produk || (cat as any).nama || cat.n || skuUpper) : (cs?.produk || skuUpper);
-    const cleanName = resolveProductName(skuUpper, rawName, cat);
-    const cleanSize = resolveProductDisplaySize(skuUpper, cs?.size, cat?.s || (cat?.size as string | undefined)) || (extractSizeFromSku(skuUpper) !== '-' ? extractSizeFromSku(skuUpper) : '-');
-    const total = cs
-      ? (typeof cs.totalQty === 'number' ? cs.totalQty : ((cs.whQty || 0) + (cs.studioQty || 0) + (cs.shpQty || 0) + (cs.ttkQty || 0)))
-      : (cat?.stokMap !== undefined ? Number(cat.stokMap) : ((cat?.stokStudio || 0) + (cat?.stokShp || 0) + (cat?.stokTtk || 0)));
-
-    return {
-      sku: skuUpper,
-      produk: cleanName,
-      size: cleanSize,
-      kategori: String(cat?.kategori || cat?.category || cat?.c || ''),
-      lokasi: cs?.whLocStr || cs?.locStr || cat?.lokasi || 'Warehouse',
-      stok: Math.max(0, total || 0),
-      whQty: cs?.whQty || 0,
-      studioQty: cs?.studioQty || cat?.stokStudio || 0,
-      shpQty: cs?.shpQty || cat?.stokShp || 0,
-      ttkQty: cs?.ttkQty || cat?.stokTtk || 0,
-      _s: `${skuUpper} ${cleanName} ${cleanSize}`.toLowerCase(),
-    };
-  };
-
-  const hasSkuInLookup = (sku: string): boolean => {
-    const skuUpper = (sku || '').trim().toUpperCase();
-    return Boolean(skuUpper && (catalogLookupMap.has(skuUpper) || channelStockSkuMap.has(skuUpper)));
-  };
-
-  // Select a product from suggestions, Enter key, or barcode scanner
-  const selectProduct = (
-    itemId: string,
-    p: {
-      sku: string;
-      produk: string;
-      size: string;
-      kategori?: string;
-      lokasi?: string;
-      stok?: number;
-      studioQty?: number;
-      shpQty?: number;
-      ttkQty?: number;
-    }
-  ) => {
-    const cleanSku = (p.sku || '').toUpperCase().trim();
-    const master = catalogLookupMap.get(cleanSku);
-    const resolvedName = resolveProductName(cleanSku, p.produk, master);
-    const resolvedSize =
-      resolveProductDisplaySize(cleanSku, p.size, master?.s || (master?.size as string | undefined)) ||
-      (extractSizeFromSku(cleanSku) !== '-' ? extractSizeFromSku(cleanSku) : '-');
-
-    handleItemChange(itemId, {
-      sku: cleanSku,
-      produk: resolvedName,
-      size: resolvedSize,
-      lokasi: p.lokasi || master?.lokasi || 'Warehouse',
-      stokMap: p.stok || 0,
-      stokStudio: p.studioQty || 0,
-      stokShp: p.shpQty || 0,
-      stokTtk: p.ttkQty || 0,
-      selected: true,
-    });
-    setFocusedItemId(null);
-    setActiveComboIndex(-1);
-  };
-
-  // Fast Product Input Change Handler (Handles typing / scanning / deleting)
-  const handleProductInputChange = (itemId: string, rawVal: string) => {
-    setActiveComboIndex(-1);
-    const trimmed = rawVal.trim();
-    const upper = trimmed.toUpperCase();
-
-    // If input is cleared or empty, reset item fields completely
-    if (!trimmed) {
-      handleItemChange(itemId, {
-        sku: '',
-        produk: '',
-        size: '',
-        stokMap: 0,
-        selected: false,
-      });
+    if (isCorruptedSku(cleanSku)) {
+      onShowToast('Kode SKU tidak valid', 'warning');
       return;
     }
 
-    // Direct O(1) matching against SKU map ONLY for complete SKU / Barcode scans (minimum 4 characters)
-    // NEVER match 1-3 characters (e.g. 'X') and NEVER auto-match against product names on typing!
-    if (upper.length >= 4 && hasSkuInLookup(upper)) {
-      const matched = getProductOptionBySku(upper);
-      if (matched) {
-        selectProduct(itemId, matched);
-        return;
+    let masterItem = catalogLookupMap.get(cleanSku);
+    let lookup = lookupProductBySku(cleanSku, catalogLookupMap);
+
+    // Live safety net: jika belum ada di cache lokal, cek ke master_produk Supabase
+    if (!masterItem && !lookup.found) {
+      try {
+        const liveMatches = await searchActiveProductsLive(rawTrimmed);
+        const exactLive = liveMatches.find((p) => String(p.k || (p as any).sku || '').trim().toUpperCase() === cleanSku);
+        if (exactLive) {
+          masterItem = exactLive;
+          setExtraCatalogItems((prev) => {
+            const exists = prev.some((p) => String(p.k || (p as any).sku || '').trim().toUpperCase() === cleanSku);
+            return exists ? prev : [...prev, exactLive];
+          });
+          lookup = lookupProductBySku(cleanSku, [exactLive]);
+        }
+      } catch {
+        // Fallback manual entry below
       }
     }
 
-    // User is actively typing / searching text (e.g. "x", "xerina", etc.)
-    const inferredSize = extractSizeFromSku(rawVal);
-    handleItemChange(itemId, {
-      sku: rawVal,
-      produk: rawVal,
-      size: inferredSize !== '-' ? inferredSize : '',
-      selected: false,
-    });
-  };
+    const cs = channelStockSkuMap.get(cleanSku);
+    if (!masterItem && !lookup.found && !cs) {
+      onShowToast(`Produk dengan kode "${cleanSku}" tidak ditemukan di Master Produk`, 'warning');
+      return;
+    }
 
-  // Ultra-fast on-demand suggestions helper searching exhaustively across 29,000+ Master Products
-  const getSuggestions = (currentVal: string): ProductOptionItem[] => {
-    const trimmed = currentVal.trim();
-    if (!trimmed) return [];
-    const lower = trimmed.toLowerCase();
-    const keywords = lower.split(/\s+/).filter(Boolean);
-    if (keywords.length === 0) return [];
+    const resolvedName = lookup.found
+      ? lookup.nama_produk
+      : resolveProductName(cleanSku, cs?.produk || cs?.nama_produk || cleanSku, masterItem);
+    const resolvedSize = lookup.found
+      ? (lookup.size || 'Default')
+      : resolveProductDisplaySize(cleanSku, cs?.size, masterItem?.s || (masterItem?.size as string | undefined)) || 'Default';
+    const resolvedLokasi = cs?.whLocStr || cs?.locStr || masterItem?.lokasi || 'Warehouse';
+    const resolvedStok = cs
+      ? (typeof cs.totalQty === 'number' ? cs.totalQty : ((cs.whQty || 0) + (cs.studioQty || 0) + (cs.shpQty || 0) + (cs.ttkQty || 0)))
+      : (masterItem?.stokMap !== undefined ? Number(masterItem.stokMap) : 0);
 
-    type ScoredMatch = {
-      option: ProductOptionItem;
-      score: number;
+    const alreadyIdx = items.findIndex((it) => String(it.sku || '').trim().toUpperCase() === cleanSku);
+    if (alreadyIdx >= 0) {
+      const target = items[alreadyIdx];
+      const nextQty = (Number(target.qty) || 1) + 1;
+      setItems((prev) =>
+        prev.map((it, idx) => (idx === alreadyIdx ? { ...it, qty: nextQty } : it))
+      );
+      onShowToast(`+1 pcs: ${resolvedName} (${resolvedSize})`, 'success');
+      return;
+    }
+
+    const newItem: PeminjamanItemForm = {
+      id: `item-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      sku: cleanSku,
+      produk: resolvedName,
+      size: resolvedSize,
+      lokasi: resolvedLokasi,
+      qty: 1,
+      stokMap: Math.max(0, resolvedStok || 0),
+      stokStudio: cs?.studioQty || masterItem?.stokStudio || 0,
+      stokShp: cs?.shpQty || masterItem?.stokShp || 0,
+      stokTtk: cs?.ttkQty || masterItem?.stokTtk || 0,
+      selected: true,
     };
 
-    const matches: ScoredMatch[] = [];
-    const cleanUpper = trimmed.toUpperCase();
+    setItems((prev) => [newItem, ...prev]);
+    onShowToast(`Ditambahkan ke daftar pinjam: ${resolvedName} (${resolvedSize})`, 'success');
+  };
 
-    for (let i = 0; i < searchableCatalog.length; i++) {
-      const item = searchableCatalog[i];
-      if (!item.sku || isCorruptedSku(item.sku)) continue;
+  // Add missing Display LIVE products directly into Borrow Cart
+  const handleAddDisplayItemsToCart = (displayItems: DisplayBorrowCartItem[], targetStudioLabel: string) => {
+    if (!displayItems || displayItems.length === 0) return;
 
-      let allMatch = true;
-      for (let j = 0; j < keywords.length; j++) {
-        if (!item.searchBlob.includes(keywords[j])) {
-          allMatch = false;
-          break;
+    setItems((prev) => {
+      const next = [...prev];
+      displayItems.forEach((d, idx) => {
+        const cleanSku = String(d.sku || '').trim().toUpperCase();
+        if (!cleanSku) return;
+        const master = catalogLookupMap.get(cleanSku);
+        const cs = channelStockSkuMap.get(cleanSku);
+        const resolvedName = resolveProductName(cleanSku, d.nama_produk, master);
+        const resolvedSize =
+          resolveProductDisplaySize(cleanSku, d.size, master?.s || (master?.size as string | undefined)) || d.size || 'Default';
+
+        const existingIdx = next.findIndex((it) => String(it.sku || '').trim().toUpperCase() === cleanSku);
+        if (existingIdx >= 0) {
+          next[existingIdx] = {
+            ...next[existingIdx],
+            qty: (Number(next[existingIdx].qty) || 1) + Math.max(1, d.qty || 1),
+          };
+        } else {
+          next.unshift({
+            id: `item-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 5)}`,
+            sku: cleanSku,
+            produk: resolvedName,
+            size: resolvedSize,
+            lokasi: d.lokasi || master?.lokasi || 'Warehouse',
+            qty: Math.max(1, d.qty || 1),
+            stokMap: 0,
+            stokStudio: cs?.studioQty || 0,
+            stokShp: cs?.shpQty || 0,
+            stokTtk: cs?.ttkQty || 0,
+            selected: true,
+          });
         }
-      }
-
-      if (allMatch) {
-        let score = 100;
-        const itemSkuUpper = item.sku;
-        const itemNameLower = item.produk.toLowerCase();
-
-        // Exact SKU match -> top score
-        if (itemSkuUpper === cleanUpper) {
-          score += 2000;
-        } else if (itemSkuUpper.startsWith(cleanUpper)) {
-          score += 1000;
-        } else if (itemNameLower.startsWith(lower)) {
-          score += 800;
-        } else if (itemSkuUpper.includes(cleanUpper)) {
-          score += 500;
-        } else if (itemNameLower.includes(lower)) {
-          score += 300;
-        }
-
-        matches.push({
-          score,
-          option: {
-            sku: item.sku,
-            produk: item.produk,
-            size: item.size,
-            kategori: item.kategori,
-            lokasi: item.item.lokasi || 'Warehouse',
-            stok: 0,
-            whQty: 0,
-            studioQty: 0,
-            shpQty: 0,
-            ttkQty: 0,
-          },
-        });
-      }
-    }
-
-    // Sort by relevance score descending, then product name ascending
-    matches.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      return a.option.produk.localeCompare(b.option.produk);
+      });
+      return next;
     });
 
-    const topResults = matches.slice(0, 35).map((m) => m.option);
-
-    // Live safety net: If fewer than 2 results found and query has >= 3 chars, query Supabase master_produk live
-    if (topResults.length < 2 && trimmed.length >= 3 && lastLiveSearchQueryRef.current !== trimmed) {
-      if (liveSearchDebounceRef.current) clearTimeout(liveSearchDebounceRef.current);
-      liveSearchDebounceRef.current = setTimeout(async () => {
-        lastLiveSearchQueryRef.current = trimmed;
-        setIsLoadingLiveSearch(true);
-        try {
-          const liveRows = await searchActiveProductsLive(trimmed);
-          if (liveRows && liveRows.length > 0) {
-            setExtraCatalogItems((prev) => {
-              const existingSkus = new Set(prev.map((p) => String(p.k || (p as any).sku).toUpperCase()));
-              const toAdd = liveRows.filter((p) => p && p.k && !existingSkus.has(p.k.toUpperCase()));
-              return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
-            });
-          }
-        } catch (err) {
-          console.warn('Live search fallback error:', err);
-        } finally {
-          setIsLoadingLiveSearch(false);
-        }
-      }, 350);
+    if (!keperluan.trim()) {
+      setKeperluan(`Lengkapi Display ${targetStudioLabel}`);
     }
-
-    return topResults;
-  };
-
-  // Clean custom dropdown renderer inside form with keyboard navigation (No Stock Counts, Only Name & Size)
-  const renderSuggestions = (itemId: string, currentVal: string, isSelected?: boolean) => {
-    if (focusedItemId !== itemId || !currentVal.trim() || isSelected) return null;
-    const suggestions = getSuggestions(currentVal);
-
-    if (suggestions.length === 0) {
-      return (
-        <div className="absolute left-0 right-0 top-full mt-1.5 bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700/80 shadow-2xl rounded-xl z-50 p-4 text-center text-xs text-slate-400 italic">
-          {isLoadingLiveSearch ? (
-            <div className="flex items-center justify-center gap-2 py-1 text-blue-500 font-medium">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Mencari di master database Supabase...</span>
-            </div>
-          ) : (
-            '❌ Produk tidak ditemukan di Master Produk'
-          )}
-        </div>
-      );
-    }
-
-    return (
-      <div
-        id={`combo-panel-${itemId}`}
-        className="absolute left-0 right-0 top-full mt-1.5 bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700/80 shadow-2xl rounded-xl z-50 max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/60"
-      >
-        {suggestions.map((s, idx) => {
-          const isActive = idx === activeComboIndex;
-          const displaySize =
-            s.size && s.size !== 'ALL' && s.size !== 'Default'
-              ? s.size
-              : extractSizeFromSku(s.sku) !== '-'
-              ? extractSizeFromSku(s.sku)
-              : 'ALL';
-
-          return (
-            <div
-              key={`${s.sku}_${s.size || ''}_${idx}`}
-              data-index={idx}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                selectProduct(itemId, s);
-              }}
-              className={`px-3.5 py-2.5 text-xs cursor-pointer transition-colors ${
-                isActive
-                  ? 'bg-blue-500/10 border-l-4 border-l-blue-600 pl-2.5'
-                  : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  {/* Nama Produk */}
-                  <div className="font-bold text-slate-800 dark:text-slate-100 whitespace-normal break-words leading-tight text-xs sm:text-[13px]">
-                    {s.produk}
-                  </div>
-                  {/* SKU and Category */}
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono flex items-center flex-wrap gap-1.5 mt-1">
-                    <span className="bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded font-bold text-slate-700 dark:text-slate-300 border border-slate-200/50 dark:border-slate-700/50">
-                      {s.sku}
-                    </span>
-                    {s.kategori && (
-                      <>
-                        <span className="text-slate-300 dark:text-slate-600">&bull;</span>
-                        <span className="text-[10px] text-slate-400 dark:text-slate-500 truncate max-w-[150px]">
-                          {s.kategori}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {/* Size Badge */}
-                <div className="shrink-0 flex items-center">
-                  <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-black font-mono bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/80 shadow-2xs">
-                    Size: {displaySize}
-                  </span>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    );
-  };
-
-  // Keyboard navigation handler for Combobox input
-  const handleProductInputKeyDown = (e: React.KeyboardEvent, itemId: string, currentVal: string) => {
-    const trimmed = currentVal.trim();
-    const upper = trimmed.toUpperCase();
-    const suggestions = getSuggestions(currentVal);
-
-    if (e.key === 'ArrowDown') {
-      if (suggestions.length > 0) {
-        e.preventDefault();
-        setActiveComboIndex((prev) => (prev + 1) % suggestions.length);
-      }
-    } else if (e.key === 'ArrowUp') {
-      if (suggestions.length > 0) {
-        e.preventDefault();
-        setActiveComboIndex((prev) => (prev - 1 + suggestions.length) % suggestions.length);
-      }
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      // 1. If an item from dropdown is highlighted via arrow keys:
-      if (activeComboIndex >= 0 && activeComboIndex < suggestions.length) {
-        selectProduct(itemId, suggestions[activeComboIndex]);
-        return;
-      }
-      // 2. Exact SKU match (e.g. barcode scanner ended with Enter):
-      if (hasSkuInLookup(upper)) {
-        const matched = getProductOptionBySku(upper);
-        if (matched) {
-          selectProduct(itemId, matched);
-          return;
-        }
-      }
-      // 3. If there are filtered suggestions, pick the first one on Enter:
-      if (suggestions.length > 0) {
-        selectProduct(itemId, suggestions[0]);
-        return;
-      }
-    } else if (e.key === 'Escape') {
-      setFocusedItemId(null);
-      setActiveComboIndex(-1);
-    }
-  };
-
-  // Blur handler: Only commit if exact SKU of length >= 4
-  const handleProductInputBlur = (itemId: string, currentVal: string) => {
-    const trimmed = currentVal.trim();
-    if (!trimmed) return;
-    const upper = trimmed.toUpperCase();
-
-    // If exact SKU in lookup map and length >= 4, ensure it's selected
-    if (upper.length >= 4 && hasSkuInLookup(upper)) {
-      const matched = getProductOptionBySku(upper);
-      if (matched) {
-        selectProduct(itemId, matched);
-        return;
-      }
-    }
-    // No fuzzy substring match on blur!
+    setActiveTab('form');
+    onShowToast(`${displayItems.length} barang dari Display ${targetStudioLabel} dimasukkan ke daftar pinjam`, 'success');
   };
 
   // Submit Peminjaman Form
@@ -1303,20 +1013,7 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
       setNoWaPeminjam('');
       setKeperluan('');
       setEstimasiKembali('');
-      setItems([
-        {
-          id: 'item-1',
-          produk: '',
-          size: '',
-          sku: '',
-          qty: 1,
-          lokasi: 'BLOK F',
-          stokMap: 0,
-          stokStudio: 0,
-          stokShp: 0,
-          stokTtk: 0,
-        },
-      ]);
+      setItems([]);
 
       // 3. Automatic WhatsApp Notifications (Picking List ke Grup Gudang & Notif Personal ke Peminjam)
       if (autoSendWa) {
@@ -2201,8 +1898,8 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
 
   return (
     <div id="peminjamanContainer" className="flex-1 p-2 sm:p-4 w-full max-w-full w-full space-y-3 sm:space-y-2">
-      {/* 3 Tabs Peminjaman Sementara — Unified Sliding Pill */}
-      <MobileExpandingTabs<'form' | 'stok' | 'riwayat'>
+      {/* Tabs Peminjaman Sementara — Unified Sliding Pill */}
+      <MobileExpandingTabs<'form' | 'stok' | 'display_live' | 'riwayat'>
         ariaLabel="Tab Peminjaman Sementara"
         activeId={activeTab}
         onChange={setActiveTab}
@@ -2225,6 +1922,18 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
             badge: totalStockPcs,
             buttonId: 'tab-peminjaman-stok',
           },
+          ...(canAccessDisplayLive
+            ? [
+                {
+                  id: 'display_live' as const,
+                  label: 'Display LIVE',
+                  shortLabel: 'Display',
+                  desktopLabel: 'Display LIVE',
+                  icon: Tv,
+                  buttonId: 'tab-peminjaman-display-live',
+                },
+              ]
+            : []),
           {
             id: 'riwayat',
             label: 'Riwayat Peminjaman',
@@ -2239,10 +1948,14 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
 
       {/* Main 2-Panel Split Container for Desktop & Responsive Mobile */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 sm:gap-5 items-start">
-        {/* LEFT COLUMN: FORM PENGAJUAN (Visible in 'form' tab or on lg screens) */}
+        {/* LEFT COLUMN: FORM PENGAJUAN (Visible in 'form' tab or on lg screens when not on riwayat/display_live) */}
         <div
           className={`lg:col-span-6 xl:col-span-7 bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 p-2 sm:p-3 shadow-xs space-y-2 ${
-            activeTab === 'stok' ? 'hidden lg:block' : activeTab === 'riwayat' ? 'hidden' : 'block'
+            activeTab === 'stok'
+              ? 'hidden lg:block'
+              : activeTab === 'riwayat' || activeTab === 'display_live'
+              ? 'hidden'
+              : 'block'
           }`}
         >
           <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -2421,156 +2134,137 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
               </div>
             </div>
 
-            {/* Multi-item rows section */}
-            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider font-mono">
-                  2. DAFTAR BARANG YANG DIPINJAM ({items.length} ITEM)
+            {/* Cart Item Peminjaman (Unified Scan / Search + Cart Rows) */}
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                  <ShoppingBag className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>2. Daftar Barang Dipinjam</span>
                 </span>
-                <button
-                  type="button"
-                  id="btnTambahItemAtas"
-                  onClick={handleAddItem}
-                  className="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300 text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                  <span>+ Tambah Item</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onRefreshCatalog()}
+                    className="flex items-center gap-1 text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 px-2 py-0.5 rounded-lg border border-indigo-200 dark:border-indigo-800 transition-colors cursor-pointer"
+                    title="Segarkan katalog produk"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>{combinedMasterCatalog.length} Produk</span>
+                  </button>
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                    {items.length} Barang &bull; {items.reduce((acc, it) => acc + Math.max(0, Number(it.qty) || 0), 0)} Pcs
+                  </span>
+                  {items.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearCart}
+                      className="text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                    >
+                      Kosongkan
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {/* Items List */}
-              <div className="space-y-3" id="itemContainer">
-                {items.map((item, index) => {
-                  const hasSelected = Boolean(item.selected && item.sku);
+              {/* Single Scan / Search Input */}
+              <div>
+                <PhysicalScanInput
+                  onScan={handleScanOrAddProductToCart}
+                  products={combinedMasterCatalog}
+                  placeholder="Ketik nama produk, SKU, atau scan barcode..."
+                />
+              </div>
 
-                  return (
-                    <div
-                      key={item.id}
-                      className="p-3.5 bg-slate-50 dark:bg-[#0b1324] border border-slate-200 dark:border-slate-800 rounded-xl space-y-2.5 relative shadow-xs"
-                    >
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
-                          <span className="w-5 h-5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-[10px] flex items-center justify-center font-black">
-                            {index + 1}
-                          </span>
-                          <span>PILIH PRODUK &amp; SIZE <span className="text-primary-500">*</span></span>
-                        </span>
-                        {hasSelected && (
-                          <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60 flex items-center gap-1">
-                            <Check className="w-3 h-3" />
-                            <span>PRODUK TERPILIH</span>
-                          </span>
-                        )}
-                      </div>
+              {/* Cart Items List */}
+              <div className="space-y-2" id="itemContainer">
+                {items.length === 0 ? (
+                  <div className="text-center py-8 px-4 text-slate-400 dark:text-slate-500 bg-slate-50/70 dark:bg-slate-800/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">
+                    <ShoppingBag className="w-9 h-9 mx-auto mb-2 text-slate-300 dark:text-slate-600" />
+                    <div className="font-semibold text-slate-600 dark:text-slate-300 text-xs">
+                      Belum ada barang yang akan dipinjam
+                    </div>
+                    <div className="text-[11px] mt-0.5">
+                      Ketik nama produk, SKU, atau scan barcode untuk menambah ke daftar pinjam.
+                    </div>
+                  </div>
+                ) : (
+                  items.map((item, index) => {
+                    const displaySize =
+                      item.size && item.size !== '-'
+                        ? item.size
+                        : extractSizeFromSku(item.sku) !== '-'
+                        ? extractSizeFromSku(item.sku)
+                        : 'Default';
 
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-                        {/* Barcode / SKU / Text Input with floating instant search suggestions (7 cols) */}
-                        <div className="sm:col-span-7 relative">
-                          <div className="relative">
-                            <input
-                              id={`inputPeminjamanSku-${item.id}`}
-                              type="text"
-                              value={item.sku || item.produk || ''}
-                              onChange={(e) => {
-                                handleProductInputChange(item.id, e.target.value);
-                              }}
-                              onKeyDown={(e) => handleProductInputKeyDown(e, item.id, item.sku || item.produk || '')}
-                              onFocus={() => setFocusedItemId(item.id)}
-                              onBlur={(e) => {
-                                setTimeout(() => {
-                                  if (focusedItemId === item.id) setFocusedItemId(null);
-                                  handleProductInputBlur(item.id, e.target.value);
-                                }, 250);
-                              }}
-                              placeholder="Ketik nama produk / SKU..."
-                              className="w-full pl-3 pr-8 py-2 bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-bold text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-all"
-                              autoComplete="off"
-                            />
-                            {(item.sku || item.produk) && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  handleItemChange(item.id, { produk: '', sku: '', size: '', stokMap: 0, selected: false });
-                                }}
-                                className="absolute right-2 top-2 p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded cursor-pointer"
-                                title="Hapus / Reset"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                            {renderSuggestions(item.id, item.sku || item.produk || '', item.selected)}
-                          </div>
-
-                          {/* Selected Item Detail preview card */}
-                          {item.selected && item.produk && item.sku && (
-                            <div className="mt-1.5 px-2.5 py-1.5 bg-white dark:bg-[#131d31] border border-slate-200/80 dark:border-slate-800 rounded-lg flex flex-col gap-1.5 text-xs">
-                              <div className="flex items-center justify-between min-w-0">
-                                <div className="min-w-0 pr-2">
-                                  <div className="font-bold text-slate-900 dark:text-slate-100 whitespace-normal break-words leading-tight text-[11px]">
-                                    {item.produk}
-                                  </div>
-                                  <div className="text-[10px] font-mono text-slate-400 flex items-center gap-1.5 mt-0.5">
-                                    <span>SKU: <b className="text-slate-700 dark:text-slate-300">{item.sku}</b></span>
-                                    <span>&bull;</span>
-                                    <span>Size: <b className="text-blue-600 dark:text-blue-400">{item.size || 'ALL'}</b></span>
-                                  </div>
-                                </div>
-                                <div className="text-right shrink-0">
-                                  <span className="text-[10px] font-black font-mono px-2 py-0.5 rounded border bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800/60">
-                                    Size: {item.size || 'ALL'}
-                                  </span>
-                                </div>
+                    return (
+                      <div
+                        key={item.id}
+                        className="p-3 bg-slate-50 dark:bg-[#0b1324] border border-slate-200 dark:border-slate-800 rounded-xl transition-colors"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          {/* Product Name, SKU & Size */}
+                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                            <span className="w-5 h-5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-[10px] flex items-center justify-center font-bold shrink-0 mt-0.5">
+                              {index + 1}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="font-bold text-slate-900 dark:text-slate-100 text-xs leading-snug break-words">
+                                {item.produk || item.sku}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10.5px] font-mono">
+                                <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold">
+                                  {item.sku}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 font-bold">
+                                  Size: {displaySize}
+                                </span>
                               </div>
                             </div>
-                          )}
-                        </div>
+                          </div>
 
-                        {/* Qty Stepper (3 cols) */}
-                        <div className="sm:col-span-3">
-                          <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
-                            QTY <span className="text-primary-500">*</span>
-                          </label>
-                          <div className="flex items-center border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-[#131d31] overflow-hidden">
+                          {/* Qty Stepper + Delete */}
+                          <div className="flex items-center justify-end gap-2 shrink-0 pl-7 sm:pl-0">
+                            <div className="flex items-center border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-[#131d31] overflow-hidden w-28">
+                              <button
+                                type="button"
+                                onClick={() => handleItemChange(item.id, { qty: Math.max(1, (Number(item.qty) || 1) - 1) })}
+                                className="px-2.5 py-1.5 text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer"
+                                aria-label="Kurangi jumlah"
+                              >
+                                −
+                              </button>
+                              <NumberInput
+                                min={1}
+                                value={item.qty ?? 1}
+                                selectOnFocus
+                                onValueChange={(val) => handleItemChange(item.id, { qty: Math.max(1, val) })}
+                                className="w-full min-w-[28px] text-center bg-transparent border-none outline-none text-xs font-extrabold font-mono text-slate-800 dark:text-slate-100"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleItemChange(item.id, { qty: (Number(item.qty) || 0) + 1 })}
+                                className="px-2.5 py-1.5 text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer"
+                                aria-label="Tambah jumlah"
+                              >
+                                +
+                              </button>
+                            </div>
+
                             <button
                               type="button"
-                              onClick={() => handleItemChange(item.id, { qty: Math.max(1, (Number(item.qty) || 1) - 1) })}
-                              className="px-2.5 py-2 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer"
+                              onClick={() => handleRemoveItem(item.id)}
+                              className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                              title="Hapus dari daftar"
+                              aria-label="Hapus barang"
                             >
-                              −
-                            </button>
-                            <NumberInput
-                              min={1}
-                              value={item.qty ?? 1}
-                              selectOnFocus
-                              onValueChange={(val) => handleItemChange(item.id, { qty: Math.max(1, val) })}
-                              className="w-full min-w-[30px] text-center bg-transparent border-none outline-none text-xs font-extrabold font-mono text-slate-800 dark:text-slate-100"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleItemChange(item.id, { qty: (Number(item.qty) || 0) + 1 })}
-                              className="px-2.5 py-2 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer"
-                            >
-                              +
+                              <Trash2 className="w-4 h-4" />
                             </button>
                           </div>
                         </div>
-
-                        {/* Delete Button (2 cols) */}
-                        <div className="sm:col-span-2">
-                          <button
-                            type="button"
-                            disabled={items.length <= 1}
-                            onClick={() => handleRemoveItem(item.id)}
-                            className="w-full py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200 dark:border-rose-900/50 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-all disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Hapus</span>
-                          </button>
-                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -2582,10 +2276,10 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
                 </div>
                 <div>
                   <div className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                    <span>Notifikasi Otomatis WhatsApp (Fonnte)</span>
+                    <span>Notifikasi Otomatis WhatsApp</span>
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
-                    Mengirimkan <b>Picking List</b> ke Grup Gudang & <b>Notifikasi Penerimaan</b> ke WA Ka {namaPeminjam.trim() || 'Peminjam'}.
+                    Kirim daftar ambil ke Grup Gudang &amp; info peminjaman ke WA {namaPeminjam.trim() || 'Peminjam'}.
                   </p>
                 </div>
               </div>
@@ -2600,21 +2294,12 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
               </label>
             </div>
 
-            {/* Action Submit Buttons */}
-            <div className="pt-2 flex items-center gap-2 sm:gap-3">
-              <button
-                type="button"
-                onClick={handleAddItem}
-                className="flex-[1] py-2.5 sm:py-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 transition-all text-center leading-tight cursor-pointer"
-              >
-                <Plus className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <span>+ Tambah Item</span>
-              </button>
-
+            {/* Action Submit Button */}
+            <div className="pt-2">
               <button
                 type="submit"
-                disabled={submitting}
-                className="flex-[1.5] sm:flex-[2] py-2.5 sm:py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-md shadow-blue-600/25 ring-1 ring-blue-500/50 text-xs sm:text-sm tracking-wide flex items-center justify-center gap-2 transition-all disabled:opacity-50 cursor-pointer text-center leading-tight"
+                disabled={submitting || items.length === 0}
+                className="w-full py-2.5 sm:py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-md shadow-indigo-600/20 text-xs sm:text-sm tracking-wide flex items-center justify-center gap-2 transition-all disabled:opacity-50 cursor-pointer text-center leading-tight"
               >
                 {submitting ? (
                   <>
@@ -2624,7 +2309,7 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
                 ) : (
                   <>
                     <Send className="w-4 h-4" />
-                    <span>Ajukan Peminjaman</span>
+                    <span>Ajukan Peminjaman ({items.reduce((acc, it) => acc + Math.max(0, Number(it.qty) || 0), 0)} Pcs)</span>
                   </>
                 )}
               </button>
@@ -2632,10 +2317,14 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
           </form>
         </div>
 
-        {/* RIGHT COLUMN: STOK TERSEDIA (Visible in 'stok' tab or on lg screens) */}
+        {/* RIGHT COLUMN: STOK TERSEDIA (Visible in 'stok' tab or on lg screens when not on riwayat/display_live) */}
         <div
           className={`lg:col-span-6 xl:col-span-5 bg-white dark:bg-[#09090b] rounded-2xl border border-slate-200 dark:border-slate-800/80 p-2 sm:p-3 shadow-xs space-y-2 ${
-            activeTab === 'form' ? 'hidden lg:block' : activeTab === 'riwayat' ? 'hidden' : 'block'
+            activeTab === 'form'
+              ? 'hidden lg:block'
+              : activeTab === 'riwayat' || activeTab === 'display_live'
+              ? 'hidden'
+              : 'block'
           }`}
         >
           {/* Channel Header & Refresh */}
@@ -2968,6 +2657,22 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
             </table>
           </div>
         </div>
+
+        {/* FULL WIDTH: DISPLAY LIVE (Visible in 'display_live' tab for chocolive & Admin/Warehouse) */}
+        {activeTab === 'display_live' && canAccessDisplayLive && (
+          <div className="col-span-12">
+            <LiveDisplayTab
+              session={session}
+              mergedCatalog={combinedMasterCatalog}
+              channelStocks={channelStocks}
+              loadingChannelStock={loadingStock}
+              canViewWarehouseStock={canViewWarehousePickingInfo}
+              onRefreshChannelStock={() => loadChannelStocks(true)}
+              onAddProductsToBorrowCart={handleAddDisplayItemsToCart}
+              onShowToast={onShowToast}
+            />
+          </div>
+        )}
 
         {/* FULL WIDTH: RIWAYAT PENGAJUAN (Visible in 'riwayat' tab) */}
         {activeTab === 'riwayat' && (
