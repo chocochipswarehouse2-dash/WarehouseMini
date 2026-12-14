@@ -146,3 +146,49 @@ Gunakan helper terpusat di `src/services/permissions.ts` (`isSuperadmin`, `isSto
    - **NEVER** hardcode fixed pixel widths like `max-w-[95px]` inside percentage-width cells (they bleed across borders whenever the column shrinks below that pixel value). ALWAYS use container-relative clamping: `inline-flex max-w-full min-w-0 items-center gap-1` on the badge/button wrapper and `truncate min-w-0` on the inner text span (with `title` tooltip).
    - Reserve at least `w-[9%]–w-[9.5%]` for `Aksi` columns (with `min-w-[980px]` table width so 1280px laptops with open sidebars never crop the rightmost `Aksi` column) and `flex-1 min-w-0` + `w-7 h-7 shrink-0` for multi-button rows.
 
+---
+
+## 8. Form Grid Baseline Alignment Law (Anti-Berantakan di Form Multi-Kolom)
+
+Setiap form grid multi-kolom (`grid-cols-1 md:grid-cols-3`, `sm:grid-cols-2`, dll.) yang berisi label + input WAJIB mematuhi aturan kesejajaran baseline berikut:
+1. **Container Grid Wajib `items-end`**: agar baris kotak input (`<input>`, `<select>`) selalu sejajar di satu garis horizontal meskipun salah satu kolom memiliki tombol bantu di sebelah kanan label (mis. `Saya Sendiri`, `Hari Ini / Besok / +3 Hr`).
+2. **Header Label Seragam 1 Baris (`h-5` / `min-h-[24px]`)**:
+   - Bungkus header label setiap kolom dalam container `h-5 mb-1.5 flex items-center justify-between gap-2` (atau `min-h-[24px]` bila ada tombol preset).
+   - **DILARANG** meletakkan catatan panjang di dalam baris label hingga memaksa label membungkus 2–3 baris dan mendorong input turun tidak rata (pindahkan catatan opsional ke `placeholder` atau `title`).
+   - Seluruh chip/tombol preset (`Hari Ini`, `Besok`, `+3 Hr`, `Saya Sendiri`) WAJIB memakai `whitespace-nowrap shrink-0` agar teks tombol tidak pernah patah menjadi 2 baris.
+3. **Tinggi Input & Ikon Konsisten**:
+   - Seluruh `<input>` & `<select>` dalam satu grid WAJIB memakai tinggi seragam (`h-10` atau `h-9`).
+   - Ikon di dalam wrapper `relative` WAJIB memakai `top-1/2 -translate-y-1/2 pointer-events-none` (DILARANG memakai `top-2` / `top-3` statis).
+
+---
+
+## 9. Global Floating Widget / FAB Safe-Zone Registry (Anti-Tabrakan Overlay)
+
+Setiap elemen melayang (`position: fixed`) WAJIB menghormati peta zona aman berikut agar tidak pernah bertumpuk:
+
+| Zona Layar | Pemilik Eksklusif | Aturan Elemen Lain |
+|---|---|---|
+| **Pojok Kanan Bawah Desktop (`lg:bottom-5 lg:right-5`) & Mobile (`bottom-[84px] right-3`)** | **`LiveChatFloatingWidget`** (Bubble `"Pesan Baru"`) & `ToastContainer` (`top-14`) | **DILARANG** menaruh FAB modul lain (seperti `Order Picking`, tombol `+`, dll.) di kanan bawah (`lg:right-5..lg:right-64` / mobile `bottom-36` tanpa jarak aman). |
+| **Bottom-Center Desktop (`lg:bottom-5 lg:left-1/2 lg:-translate-x-1/2 lg:right-auto`)** | FAB Aksi Halaman Aktif (mis. `Order Picking`) | Aman dari Sidebar kiri maupun Bubble Chat kanan bawah selebar ~320px. |
+| **Mobile di Atas Dock & Bubble Chat (`bottom-[144px] right-3 sm:right-5`)** | FAB Aksi Halaman Aktif di `< 1024px` | Memberi jarak aman di atas `MobileLiquidBottomDock` + Bubble Chat `bottom-[84px]`. |
+
+---
+
+## 10. Bulk List Management Standard (Daftar Editable & Import CSV)
+
+Setiap tabel/daftar yang mendukung tambah manual atau import CSV/Excel (mis. `Display LIVE`, keranjang item, daftar target) WAJIB menyediakan:
+1. **Checkbox `Pilih Semua` & Pilih Baris** untuk seluruh role yang berhak mengedit daftar tersebut.
+2. **Contextual Batch Bar** saat ada item terpilih (minimal `Hapus Terpilih (N)` + `Batal Pilih` + aksi kontekstual lain jika relevan).
+3. **Tombol `Kosongkan`** (dengan `window.confirm`) di header daftar/menu `⋯` agar pengguna bisa mengosongkan daftar dalam 1 klik tanpa harus menghapus ratusan baris satu per satu.
+
+---
+
+## 11. Mandatory Pre-Deploy UI & Performance Audit SOP
+
+Sebelum setiap commit/rilis komponen UI yang baru dibuat atau dimodifikasi, agen coding **WAJIB** menjalankan kedua pemeriksaan otomatis berikut dan memastikan **`highOrCriticalCount === 0`**:
+```bash
+node tools/wms_ui_audit.cjs scan --target <file-atau-folder> --limit 30
+node tools/wms_perf_audit.cjs scan --target <file-atau-folder> --limit 30 --output <scratch.json>
+```
+Temuan `UI-001`..`UI-005` kategori `HIGH`/`CRITICAL` wajib diperbaiki sebelum rilis.
+

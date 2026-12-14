@@ -128,7 +128,14 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
 
   // Navigation tabs for mobile / view switcher
   const [activeTab, setActiveTab] = useState<'form' | 'stok' | 'display_live' | 'riwayat'>('form');
+  const [hasVisitedDisplayLive, setHasVisitedDisplayLive] = useState<boolean>(false);
   const [displayLimit, setDisplayLimit] = useState(30);
+
+  useEffect(() => {
+    if (activeTab === 'display_live' && !hasVisitedDisplayLive) {
+      setHasVisitedDisplayLive(true);
+    }
+  }, [activeTab, hasVisitedDisplayLive]);
 
   // Recovery of in-progress Peminjaman form draft (prevents data loss on reload or force close)
   const initialFormDraft = useMemo(() => {
@@ -422,7 +429,7 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
     const uniqueSkus = Array.from(new Set(skus)).filter((s) => !(s in realtimeSkuStocks));
     if (!uniqueSkus.length) return;
 
-    fetchStockForSkus(uniqueSkus)
+    fetchStockForSkus(uniqueSkus, { emitStockDelta: false })
       .then((stocks) => {
         const map: Record<string, StockRealtimeItem[]> = {};
         uniqueSkus.forEach((s) => { map[s] = []; });
@@ -496,14 +503,15 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
     }
   };
 
-  // Live search debounce effect for realtime stock lookup
+  // Live search debounce effect for realtime stock lookup (0 byte egress when channelStocks already loaded)
   useEffect(() => {
+    if (channelStocks.length > 0) return;
     if (!searchStock.trim() || searchStock.trim().length < 2) return;
     const timer = setTimeout(() => {
       loadChannelStocks(false, searchStock.trim());
     }, 400);
     return () => clearTimeout(timer);
-  }, [searchStock]);
+  }, [searchStock, channelStocks.length]);
 
   // Loan Records history from Supabase with instant local cache
   const [records, setRecords] = useState<PeminjamanRecord[]>(() => {
@@ -584,18 +592,33 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
     });
     loadChannelStocks();
 
-    // Supabase Realtime via global store
+    // Supabase Realtime via global store (skip hidden tabs + debounce + channel-zone filter)
     let debounceTimer: any = null;
-    let pendingSkus = new Set<string>();
+    let peminjamanTimer: any = null;
+    const pendingSkus = new Set<string>();
+
+    const isChannelZonePayload = (row: any): boolean => {
+      if (!row || typeof row !== 'object') return false;
+      const lok = String(row.lokasi || '').trim().toUpperCase();
+      const area = String(row.area || '').trim().toUpperCase();
+      const combined = `${lok} ${area}`;
+      return /SHOPEE|TIKTOK|TTK|IGLIVE|IG LIVE|STUDIO|BLOK F|SAMPLE|FOTO/.test(combined);
+    };
 
     const handlePeminjamanChange = () => {
-      fetchPeminjamanFromSupabase(100).then((d) => {
-        if (isMounted && d && d.length > 0) setRecords(d);
-      });
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (peminjamanTimer) clearTimeout(peminjamanTimer);
+      peminjamanTimer = setTimeout(() => {
+        if (!isMounted || (typeof document !== 'undefined' && document.hidden)) return;
+        fetchPeminjamanFromSupabase(100).then((d) => {
+          if (isMounted && d && d.length > 0) setRecords(d);
+        });
+      }, 1500);
     };
 
     const updateDeltaStocks = async () => {
       if (pendingSkus.size === 0 || !isMounted) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
       const skus = Array.from(pendingSkus);
       pendingSkus.clear();
       
@@ -620,13 +643,14 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
     };
 
     const handleLogChange = (payload: any) => {
-      if (payload && payload.new && payload.new.sku) {
-        pendingSkus.add(payload.new.sku);
-      }
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const row = payload?.new;
+      if (!row?.sku || !isChannelZonePayload(row)) return;
+      pendingSkus.add(row.sku);
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         updateDeltaStocks();
-      }, 500);
+      }, 2000);
     };
 
     const unsubPeminjaman = globalRealtimeStore.subscribe('peminjaman', handlePeminjamanChange);
@@ -635,6 +659,7 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
     return () => {
       isMounted = false;
       if (debounceTimer) clearTimeout(debounceTimer);
+      if (peminjamanTimer) clearTimeout(peminjamanTimer);
       unsubPeminjaman();
       unsubLog();
     };
@@ -1989,11 +2014,11 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
             </div>
 
             {/* PIC, No WA & Keperluan Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
-                    NAMA / PIC PEMINJAM <span className="text-primary-500">*</span>
+                <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap truncate">
+                    Nama / PIC Peminjam <span className="text-primary-500">*</span>
                   </label>
                   {session && (
                     <button
@@ -2008,14 +2033,14 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
                           setNoWaPeminjam(session.no_hp);
                         }
                       }}
-                      className="text-[10px] text-blue-600 dark:text-blue-400 hover:underline font-bold"
+                      className="text-[10.5px] text-indigo-600 dark:text-indigo-400 hover:underline font-bold whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Saya Sendiri
                     </button>
                   )}
                 </div>
                 <div className="relative">
-                  <User className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+                  <User className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     required
@@ -2023,7 +2048,7 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
                     value={namaPeminjam}
                     onChange={(e) => handleNamaPeminjamChange(e.target.value)}
                     placeholder="Contoh: Sarah / Host Live"
-                    className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-[#0b1324] border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-all"
+                    className="w-full h-10 pl-9 pr-3 bg-slate-50 dark:bg-[#0b1324] border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition-all"
                   />
                   <datalist id="pic-peminjam-datalist">
                     {localUsers.map((u, idx) => (
@@ -2036,61 +2061,69 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1 uppercase tracking-wider flex items-center justify-between">
-                  <span>NO. WHATSAPP PEMINJAM</span>
-                  <span className="text-[10px] text-blue-600 dark:text-blue-400 font-normal lowercase">(notif otomatis)</span>
-                </label>
+                <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                  <label
+                    className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap truncate"
+                    title="Untuk kirim notifikasi WhatsApp otomatis"
+                  >
+                    No. WhatsApp
+                  </label>
+                </div>
                 <div className="relative">
-                  <Smartphone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+                  <Smartphone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="tel"
                     value={noWaPeminjam}
                     onChange={(e) => setNoWaPeminjam(e.target.value)}
-                    placeholder="Contoh: 081234567890"
-                    className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-[#0b1324] border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs sm:text-sm font-mono font-medium text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-all"
+                    placeholder="081234567890"
+                    className="w-full h-10 pl-9 pr-3 bg-slate-50 dark:bg-[#0b1324] border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs sm:text-sm font-mono font-medium text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition-all"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1 uppercase tracking-wider">
-                  KEPERLUAN PEMINJAMAN <span className="text-primary-500">*</span>
-                </label>
+                <div className="h-5 mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap truncate">
+                    Keperluan Peminjaman <span className="text-primary-500">*</span>
+                  </label>
+                </div>
                 <input
                   type="text"
                   required
                   value={keperluan}
                   onChange={(e) => setKeperluan(e.target.value)}
-                  placeholder="Contoh: Live TikTok / Live Shopee / Studio"
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-[#0b1324] border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-all"
+                  placeholder="Contoh: Live TikTok / Shopee / Studio"
+                  className="w-full h-10 px-3 bg-slate-50 dark:bg-[#0b1324] border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition-all"
                 />
               </div>
             </div>
 
             {/* Tanggal Pinjam & Rencana Tanggal Kembali */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
               <div>
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1 uppercase tracking-wider">
-                  TANGGAL PINJAM <span className="text-primary-500">*</span>
-                </label>
+                <div className="min-h-[24px] mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap">
+                    Tanggal Pinjam <span className="text-primary-500">*</span>
+                  </label>
+                </div>
                 <div className="relative">
-                  <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+                  <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="date"
                     required
                     value={tglPinjam}
                     onChange={(e) => setTglPinjam(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-[#0b1324] border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-all"
+                    className="w-full h-10 pl-9 pr-3 bg-slate-50 dark:bg-[#0b1324] border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition-all"
                   />
                 </div>
               </div>
 
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider">
-                    RENCANA TANGGAL KEMBALI <span className="text-[10px] font-normal text-slate-400 lowercase">(opsional)</span>
+                <div className="min-h-[24px] mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wider whitespace-nowrap truncate">
+                    Rencana Kembali
                   </label>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
                     {[
                       { label: 'Hari Ini', days: 0 },
                       { label: 'Besok', days: 1 },
@@ -2104,7 +2137,7 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
                           base.setDate(base.getDate() + preset.days);
                           setEstimasiKembali(base.toISOString().slice(0, 10));
                         }}
-                        className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-indigo-950/60 transition-colors cursor-pointer"
+                        className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-indigo-950/60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       >
                         {preset.label}
                       </button>
@@ -2112,13 +2145,13 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
                   </div>
                 </div>
                 <div className="relative">
-                  <CalendarClock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+                  <CalendarClock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="date"
                     value={estimasiKembali}
                     min={tglPinjam || undefined}
                     onChange={(e) => setEstimasiKembali(e.target.value)}
-                    className="w-full pl-9 pr-8 py-2 bg-slate-50 dark:bg-[#0b1324] border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-all"
+                    className="w-full h-10 pl-9 pr-8 bg-slate-50 dark:bg-[#0b1324] border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition-all"
                   />
                   {estimasiKembali && (
                     <button
@@ -2444,13 +2477,13 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
 
           {/* Search stock input */}
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchStock}
               onChange={(e) => setSearchStock(e.target.value)}
               placeholder="Cari nama produk / SKU..."
-              className="w-full pl-9 pr-3 py-2 bg-slate-50 dark:bg-[#0b1324] border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-all"
+              className="w-full h-10 pl-9 pr-3 bg-slate-50 dark:bg-[#0b1324] border border-slate-200 dark:border-slate-700/80 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-all"
             />
           </div>
 
@@ -2658,9 +2691,9 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
           </div>
         </div>
 
-        {/* FULL WIDTH: DISPLAY LIVE (Visible in 'display_live' tab for chocolive & Admin/Warehouse) */}
-        {activeTab === 'display_live' && canAccessDisplayLive && (
-          <div className="col-span-12">
+        {/* FULL WIDTH: DISPLAY LIVE (Lazy Visited Keep-Alive for chocolive & Admin/Warehouse) */}
+        {(hasVisitedDisplayLive || activeTab === 'display_live') && canAccessDisplayLive && (
+          <div className={activeTab === 'display_live' ? 'col-span-12' : 'hidden'}>
             <LiveDisplayTab
               session={session}
               mergedCatalog={combinedMasterCatalog}
@@ -2923,7 +2956,7 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
                * MODE 1: VERSI TABEL (SPREADSHEET PROPORTIONAL TABLE VIEW)
                * ============================================================ */
               <div className="w-full overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 shadow-2xs">
-                <table className="w-full text-left border-collapse table-auto lg:table-fixed">
+                <table className="w-full text-left border-collapse table-auto lg:table-fixed [&_th]:overflow-hidden [&_td]:overflow-hidden">
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       <th className="p-3 lg:w-[15%]">No. SPS &amp; Waktu</th>
@@ -3997,7 +4030,7 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
 
             {/* Form Fields */}
             <div className="p-2 sm:p-3 overflow-y-auto flex-1 space-y-2 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                 {/* Nama Peminjam */}
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">

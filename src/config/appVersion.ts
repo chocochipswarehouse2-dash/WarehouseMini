@@ -15,19 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.76.0",
-  "versionCode": 960,
+  "version": "v2.76.1",
+  "versionCode": 961,
   "buildDate": "14 Desember 2026",
-  "buildHash": "wms-261214-v960-2027",
-  "releaseTitle": "WMS v2.76.0 — Renovasi Cart Peminjaman (SPS) & Tab Display LIVE",
+  "buildHash": "wms-261214-v961-2048",
+  "releaseTitle": "WMS v2.76.1 — Audit UI, Hardening Egress SPS, Kosongkan List Display LIVE & Fix FAB Collision",
   "releaseNotes": [
-    "Renovasi input produk Form Peminjaman (SPS) ke model Cart dengan PhysicalScanInput dan auto-increment qty.",
-    "Tambah Tab Display LIVE khusus chocolive dan Admin/Warehouse dengan 4 daftar lokasi studio (Shopee, TikTok, IG Live, Studio) tanpa terikat size, multi-campaign, import CSV, info stok antar-studio, serta kolom Stok Gudang Utama dan shortcut Ajukan Pinjam khusus tim Warehouse."
+    "Hardening egress SPS & Display LIVE dengan local-first WH lookup (0 byte bila cache lokal tersedia), Lazy Visited Keep-Alive, dan guard realtime listener.",
+    "Tambah Pilih Semua, Hapus Terpilih massal, serta tombol 1-klik Kosongkan per studio dan semua lokasi di Tab Display LIVE, dengan tabel lg:table-fixed dan menu ResponsiveMenuPopover.",
+    "Perbaiki bentrok tombol Order Picking dengan bubble Pesan Baru dan sejajarkan grid Form Pengajuan Peminjaman.",
+    "Perkuat skill wms-ui-ux-design-system, GEMINI.md, dan tambah CLI audit otomatis tools/wms_ui_audit.cjs."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.76.0",
+    "versionCode": 960,
+    "buildDate": "14 Desember 2026",
+    "buildHash": "wms-261214-v960-2027",
+    "releaseTitle": "WMS v2.76.0 — Renovasi Cart Peminjaman (SPS) & Tab Display LIVE",
+    "releaseNotes": [
+      "Renovasi input produk Form Peminjaman (SPS) ke model Cart dengan PhysicalScanInput dan auto-increment qty.",
+      "Tambah Tab Display LIVE khusus chocolive dan Admin/Warehouse dengan 4 daftar lokasi studio (Shopee, TikTok, IG Live, Studio) tanpa terikat size, multi-campaign, import CSV, info stok antar-studio, serta kolom Stok Gudang Utama dan shortcut Ajukan Pinjam khusus tim Warehouse."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.75.3",
     "versionCode": 953,
@@ -100,17 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "12 Desember 2026",
     "buildHash": "wms-261212-v941-1439",
     "releaseTitle": "WMS v2.74.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tambah tombol Urutkan pesanan multi-opsi (No. Urut Terbaru/Terlama, Update, Batas Kirim, Waktu Order), padatkan notif Hambatan Picking menjadi strip 1-baris ringkas, dan rapikan toolbar Inventory & Pesanan agar anti-terpotong."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.74.0",
-    "versionCode": 940,
-    "buildDate": "12 Desember 2026",
-    "buildHash": "wms-261212-v940-0526",
-    "releaseTitle": "WMS v2.74.0 — Opsi Urutkan Pesanan, Notif Hambatan Ringkas & Toolbar Anti-Terpotong",
     "releaseNotes": [
       "Tambah tombol Urutkan pesanan multi-opsi (No. Urut Terbaru/Terlama, Update, Batas Kirim, Waktu Order), padatkan notif Hambatan Picking menjadi strip 1-baris ringkas, dan rapikan toolbar Inventory & Pesanan agar anti-terpotong."
     ],

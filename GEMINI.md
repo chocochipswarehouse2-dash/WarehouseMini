@@ -39,7 +39,7 @@ Setelah modifikasi selesai, jalankan siklus rilis penuh:
    - `--minor` (`v2.X.0`): **WAJIB** untuk penambahan fitur/modul baru.
    - Default Patch (`v2.X.Y`): Bug fix, optimasi performa, penyesuaian UI/logic kecil.
    - Jalankan `node tools/bump_version.cjs verify-release` untuk memastikan sinkronisasi versi, safety Service Worker, & memori permanen lolos (`passed: true`).
-3. **Validate Build & Lint**: Jalankan `npm run build` dan `npm run lint`.
+3. **Validate Build, Lint & Audit UI/Performa**: Jalankan `npm run build`, `npm run lint`, serta audit UI & performa pada file frontend yang diubah (`node tools/wms_ui_audit.cjs scan --target <path>` dan `node tools/wms_perf_audit.cjs scan --target <path> --output ...`) — pastikan `0` temuan `HIGH`/`CRITICAL`.
 4. **Deploy GAS (jika `gas/` berubah)**: Jalankan `node tools/gas_deploy.cjs`.
 5. **Commit & Push**: Commit perubahan beserta `package.json`, `src/config/appVersion.ts`, `public/version.json`, dan `docs/memory/*`, lalu `git push origin main`.
 6. **Mandatory Proactive Deployment Status**: Selalu sertakan tabel `### 🚀 Deployment Status` di akhir jawaban (Versi & Build Hash, Git Commit, Vercel Auto-Deploy, GAS Status).

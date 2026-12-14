@@ -1789,7 +1789,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
           7. FLOATING ACTION BUTTON (FAB) ORDER PICKING
           ======================================================== */}
       {cartItems.length > 0 && (
-        <div className="fixed bottom-36 sm:bottom-40 lg:bottom-5 right-5 sm:right-6 lg:right-52 z-40 animate-in slide-in-from-bottom-4 duration-200">
+        <div className="fixed bottom-[144px] right-3 sm:right-5 lg:bottom-5 lg:left-1/2 lg:-translate-x-1/2 lg:right-auto z-40 animate-in slide-in-from-bottom-4 duration-200 print:hidden">
           <button
             type="button"
             onClick={() => setIsCartDrawerOpen(true)}

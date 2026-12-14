@@ -39,10 +39,12 @@ import {
   parseDisplayLiveCsvText,
   saveLiveDisplayCampaigns,
 } from '../../services/liveDisplayService';
-import { fetchStockForSkus, getPickingPriority } from '../../services/supabase';
+import { fetchStockForSkus, getMemoryStokFisikCache, getPickingPriority } from '../../services/supabase';
+import { getAllInventoryStocksFromLocalDb } from '../../services/localDb';
 import { buildProductLookupMap } from '../../utils/productLookup';
 import { cleanProductName, getSizeWeight, resolveProductDisplaySize, resolveProductName } from '../../utils/sortUtils';
 import { isCorruptedSku } from '../../utils/anomalyUtils';
+import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
 
 export interface DisplayBorrowCartItem {
   sku: string;
@@ -134,9 +136,9 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'card' : 'table'
   );
   const [showUtilityMenu, setShowUtilityMenu] = useState<boolean>(false);
-  const utilityMenuRef = useRef<HTMLDivElement>(null);
+  const utilityTriggerRef = useRef<HTMLButtonElement>(null);
 
-  // Selected rows for batch borrow (key = `${studio}::${normalizedKey}`)
+  // Selected rows for bulk delete / batch borrow (key = `${studio}::${normalizedKey}`)
   const [selectedRowKeys, setSelectedRowKeys] = useState<Set<string>>(new Set());
 
   // Quick Add Product input
@@ -168,12 +170,9 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
   const mergedCatalogRef = useRef<ProductItem[]>(mergedCatalog);
   mergedCatalogRef.current = mergedCatalog;
 
-  // Close utility menu & add dropdown on outside click
+  // Close add dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (utilityMenuRef.current && !utilityMenuRef.current.contains(e.target as Node)) {
-        setShowUtilityMenu(false);
-      }
       if (addContainerRef.current && !addContainerRef.current.contains(e.target as Node)) {
         setAddDropdownOpen(false);
       }
@@ -380,7 +379,9 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
   const missingProductSkusRef = useRef<string[]>(missingProductSkus);
   missingProductSkusRef.current = missingProductSkus;
 
-  // Fetch live Gudang Utama (WH) stock ONLY for missing products & ONLY for Warehouse/Admin
+  // Fetch Gudang Utama (WH) stock ONLY for missing products & ONLY for Warehouse/Admin.
+  // Local-first (getMemoryStokFisikCache / IndexedDB) = 0 byte egress when local cache exists;
+  // falls back to fetchStockForSkus only when local cache is empty or user clicks Refresh.
   useEffect(() => {
     if (!canViewWarehouseStock) return;
     const skus = missingProductSkusRef.current;
@@ -394,29 +395,52 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     let cancelled = false;
     lastFetchedWhSigRef.current = missingSkusSignature;
     lastForcedNonceRef.current = whRefreshNonce;
-    setLoadingWhStock(true);
 
-    fetchStockForSkus(skus, { forceRefresh: isForced, emitStockDelta: false })
-      .then((rows) => {
-        if (cancelled) return;
-        const grouped: Record<string, StockRealtimeItem[]> = {};
-        skus.forEach((s) => {
-          grouped[s] = [];
-        });
-        rows.forEach((r) => {
-          const k = String(r.sku || '').trim().toUpperCase();
-          if (!k) return;
-          if (!grouped[k]) grouped[k] = [];
-          grouped[k].push(r);
-        });
-        setWhStockBySku((prev) => ({ ...prev, ...grouped }));
-      })
-      .catch((err) => {
-        console.warn('[LiveDisplay] Gagal memuat stok Gudang Utama:', err);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingWhStock(false);
+    const populateFromRows = (rows: StockRealtimeItem[]) => {
+      const grouped: Record<string, StockRealtimeItem[]> = {};
+      skus.forEach((s) => {
+        grouped[s] = [];
       });
+      const skuSet = new Set(skus);
+      rows.forEach((r) => {
+        const k = String(r.sku || '').trim().toUpperCase();
+        if (!k || !skuSet.has(k)) return;
+        grouped[k].push(r);
+      });
+      setWhStockBySku((prev) => ({ ...prev, ...grouped }));
+    };
+
+    const resolveWhStocks = async () => {
+      if (!isForced) {
+        const memCache = getMemoryStokFisikCache();
+        if (Array.isArray(memCache) && memCache.length > 0) {
+          populateFromRows(memCache);
+          return;
+        }
+        try {
+          const idbStocks = await getAllInventoryStocksFromLocalDb();
+          if (!cancelled && Array.isArray(idbStocks) && idbStocks.length > 0) {
+            populateFromRows(idbStocks);
+            return;
+          }
+        } catch {
+          // Fall back to targeted network lookup below
+        }
+      }
+
+      if (cancelled) return;
+      setLoadingWhStock(true);
+      try {
+        const rows = await fetchStockForSkus(skus, { forceRefresh: isForced, emitStockDelta: false });
+        if (!cancelled) populateFromRows(rows);
+      } catch (err) {
+        console.warn('[LiveDisplay] Gagal memuat stok Gudang Utama:', err);
+      } finally {
+        if (!cancelled) setLoadingWhStock(false);
+      }
+    };
+
+    resolveWhStocks();
 
     return () => {
       cancelled = true;
@@ -457,8 +481,6 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
           const lok = String(r.lokasi || '').trim().toUpperCase();
           if (!lok || lok === '-' || lok === 'KOSONG') continue;
           const priority = getPickingPriority(lok, r.area);
-          // Hanya Gudang Utama (Priority 1 = Warehouse/Aksesoris/Transit, Priority 2 = Kolian)
-          // Mengecualikan Blok F (P3), OnProgress virtual (P4), Perbaikan/Sortir/Anomali (P5+)
           if (priority > 2) continue;
 
           skuWhQty += qty;
@@ -724,6 +746,116 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
       return next;
     });
     await persistCampaigns(nextCampaigns, `Dihapus dari Display ${STUDIO_LABEL_MAP[studioId]}`);
+  };
+
+  // Bulk delete selected items in a studio
+  const handleDeleteSelectedInStudio = async (studioId: LiveDisplayStudio) => {
+    if (!currentCampaign) return;
+    const prefix = `${studioId}::`;
+    const selectedNormKeys = new Set<string>();
+    selectedRowKeys.forEach((key) => {
+      if (key.startsWith(prefix)) selectedNormKeys.add(key.slice(prefix.length));
+    });
+    if (selectedNormKeys.size === 0) return;
+
+    if (
+      !window.confirm(
+        `Hapus ${selectedNormKeys.size} produk terpilih dari daftar Display ${STUDIO_LABEL_MAP[studioId]}?`
+      )
+    ) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextCampaigns = campaigns.map((c) =>
+      c.id === currentCampaign.id
+        ? {
+            ...c,
+            updatedAt: now,
+            updatedBy: actorName,
+            studios: {
+              ...c.studios,
+              [studioId]: (c.studios[studioId] || []).filter((it) => !selectedNormKeys.has(it.normalizedKey)),
+            },
+          }
+        : c
+    );
+
+    setSelectedRowKeys((prev) => {
+      const next = new Set(prev);
+      selectedNormKeys.forEach((nk) => next.delete(`${prefix}${nk}`));
+      return next;
+    });
+
+    await persistCampaigns(
+      nextCampaigns,
+      `${selectedNormKeys.size} produk dihapus dari Display ${STUDIO_LABEL_MAP[studioId]}`
+    );
+  };
+
+  // Clear entire studio list in 1 click
+  const handleClearStudio = async (studioId: LiveDisplayStudio) => {
+    if (!currentCampaign) return;
+    const count = (currentCampaign.studios[studioId] || []).length;
+    if (count === 0) return;
+    if (!window.confirm(`Kosongkan seluruh ${count} produk dari Display ${STUDIO_LABEL_MAP[studioId]}?`)) return;
+
+    const now = new Date().toISOString();
+    const nextCampaigns = campaigns.map((c) =>
+      c.id === currentCampaign.id
+        ? {
+            ...c,
+            updatedAt: now,
+            updatedBy: actorName,
+            studios: {
+              ...c.studios,
+              [studioId]: [],
+            },
+          }
+        : c
+    );
+
+    setSelectedRowKeys((prev) => {
+      const next = new Set(prev);
+      const prefix = `${studioId}::`;
+      Array.from(next).forEach((k) => {
+        if (k.startsWith(prefix)) next.delete(k);
+      });
+      return next;
+    });
+
+    await persistCampaigns(nextCampaigns, `Daftar Display ${STUDIO_LABEL_MAP[studioId]} dikosongkan`);
+  };
+
+  // Clear all 4 studio lists in current campaign
+  const handleClearAllStudios = async () => {
+    setShowUtilityMenu(false);
+    if (!currentCampaign || grandTotals.total === 0) {
+      onShowToast('Daftar display saat ini sudah kosong', 'info');
+      return;
+    }
+    if (
+      !window.confirm(
+        `Kosongkan seluruh ${grandTotals.total} produk di semua studio pada "${currentCampaign.name}"?`
+      )
+    ) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextCampaigns = campaigns.map((c) =>
+      c.id === currentCampaign.id
+        ? {
+            ...c,
+            updatedAt: now,
+            updatedBy: actorName,
+            studios: createEmptyStudioEntries(),
+          }
+        : c
+    );
+
+    setSelectedRowKeys(new Set());
+    await persistCampaigns(nextCampaigns, `Seluruh daftar display pada "${currentCampaign.name}" dikosongkan`);
   };
 
   // Campaign management handlers
@@ -1043,6 +1175,20 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     });
   };
 
+  const toggleSelectAllInStudio = (rows: ReturnType<typeof evaluateEntry>[]) => {
+    if (rows.length === 0) return;
+    const allSelected = rows.every((r) => selectedRowKeys.has(r.rowKey));
+    setSelectedRowKeys((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        rows.forEach((r) => next.delete(r.rowKey));
+      } else {
+        rows.forEach((r) => next.add(r.rowKey));
+      }
+      return next;
+    });
+  };
+
   // Count how many ready-to-borrow rows are in current view (or checked)
   const { totalVisibleWhReady, checkedWhReadyCount } = useMemo(() => {
     if (!canViewWarehouseStock) return { totalVisibleWhReady: 0, checkedWhReadyCount: 0 };
@@ -1065,36 +1211,51 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     const stat = studioStats[studioId];
     const studioLabel = STUDIO_LABEL_MAP[studioId];
     const studioReadyMissing = rows.filter((r) => !r.isAvailable && r.whReady);
+    const selectedInStudio = rows.filter((r) => selectedRowKeys.has(r.rowKey));
+    const selectedReadyInStudio = selectedInStudio.filter((r) => !r.isAvailable && r.whReady);
+    const allInStudioSelected = rows.length > 0 && selectedInStudio.length === rows.length;
 
     return (
       <div
         key={studioId}
         className="bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs"
       >
-        {/* Studio Section Header */}
-        <div className="px-3 sm:px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-900/40">
-          <div className="flex items-center gap-2 min-w-0">
-            <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+        {/* Studio Section Header (Anti-Collision Flexbox) */}
+        <div className="px-3 sm:px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 bg-slate-50/60 dark:bg-slate-900/40 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-[200px] flex-1">
+            <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white whitespace-nowrap">
               Display Gantung {studioLabel}
             </h4>
-            <span className="text-[11px] font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+            <span className="text-[11px] font-semibold tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
               {stat.available}/{stat.total} tersedia
             </span>
             {stat.missing > 0 && (
-              <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60 tabular-nums">
+              <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60 tabular-nums whitespace-nowrap">
                 {stat.missing} kurang
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            {stat.total > 0 && (
+              <button
+                type="button"
+                onClick={() => handleClearStudio(studioId)}
+                className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:border-rose-200 hover:text-rose-700 dark:hover:text-rose-300 text-slate-600 dark:text-slate-300 text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                title={`Kosongkan daftar ${studioLabel}`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Kosongkan</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
                 setCsvTargetStudio(studioId);
                 setCsvModalOpen(true);
               }}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Upload className="w-3.5 h-3.5 text-slate-500" />
               <span>Import CSV</span>
@@ -1104,7 +1265,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => handleBorrowBatchForStudio(studioId)}
-                className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="h-8 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <ShoppingBag className="w-3.5 h-3.5" />
                 <span>Pinjam ({studioReadyMissing.length})</span>
@@ -1112,6 +1273,48 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
             )}
           </div>
         </div>
+
+        {/* Contextual Batch Action Bar */}
+        {selectedInStudio.length > 0 && (
+          <div className="px-3 sm:px-4 py-2 bg-indigo-50/80 dark:bg-indigo-950/40 border-b border-indigo-100 dark:border-indigo-900/60 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-indigo-800 dark:text-indigo-200">
+              <span>{selectedInStudio.length} produk dipilih</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedRowKeys((prev) => {
+                    const next = new Set(prev);
+                    rows.forEach((r) => next.delete(r.rowKey));
+                    return next;
+                  });
+                }}
+                className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
+              >
+                Batal Pilih
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {canViewWarehouseStock && selectedReadyInStudio.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleBorrowBatchForStudio(studioId)}
+                  className="h-8 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" />
+                  <span>Ajukan Pinjam ({selectedReadyInStudio.length})</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleDeleteSelectedInStudio(studioId)}
+                className="h-8 px-2.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Hapus Terpilih ({selectedInStudio.length})</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Empty State */}
         {rows.length === 0 ? (
@@ -1129,18 +1332,35 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
           </div>
         ) : viewMode === 'table' ? (
           <>
-            {/* DESKTOP TABLE */}
+            {/* DESKTOP TABLE (lg:table-fixed with exact 100% column sum & overflow guard) */}
             <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full lg:table-fixed [&_th]:overflow-hidden [&_td]:overflow-hidden text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-100 dark:border-slate-800 text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 bg-slate-50/40 dark:bg-slate-900/20">
-                    {canViewWarehouseStock && <th className="py-2.5 pl-4 pr-1 w-9" />}
-                    <th className="py-2.5 px-3 w-10">#</th>
-                    <th className="py-2.5 px-3">Produk Display (Semua Size)</th>
-                    <th className="py-2.5 px-3 w-48">Stok {studioLabel}</th>
-                    <th className="py-2.5 px-3 w-52">Info Studio Lain</th>
-                    {canViewWarehouseStock && <th className="py-2.5 px-3 w-52">Stok Gudang Utama</th>}
-                    <th className="py-2.5 pl-3 pr-4 text-right w-36">Aksi</th>
+                    <th className="py-2.5 pl-4 pr-1 w-[4%]">
+                      <input
+                        type="checkbox"
+                        checked={allInStudioSelected}
+                        onChange={() => toggleSelectAllInStudio(rows)}
+                        className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                        aria-label={`Pilih semua di ${studioLabel}`}
+                        title="Pilih semua baris"
+                      />
+                    </th>
+                    <th className={`py-2.5 px-2 ${canViewWarehouseStock ? 'w-[4%]' : 'w-[5%]'}`}>#</th>
+                    <th className={`py-2.5 px-3 ${canViewWarehouseStock ? 'w-[30%]' : 'w-[37%]'}`}>
+                      Produk Display (Semua Size)
+                    </th>
+                    <th className={`py-2.5 px-3 ${canViewWarehouseStock ? 'w-[17%]' : 'w-[22%]'}`}>
+                      Stok {studioLabel}
+                    </th>
+                    <th className={`py-2.5 px-3 ${canViewWarehouseStock ? 'w-[17%]' : 'w-[24%]'}`}>
+                      Info Studio Lain
+                    </th>
+                    {canViewWarehouseStock && <th className="py-2.5 px-3 w-[18%]">Stok Gudang Utama</th>}
+                    <th className={`py-2.5 pl-2 pr-4 text-right ${canViewWarehouseStock ? 'w-[10%]' : 'w-[8%]'}`}>
+                      Aksi
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
@@ -1149,28 +1369,27 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                     return (
                       <tr
                         key={r.rowKey}
-                        className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
+                        className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors ${
+                          isChecked ? 'bg-indigo-50/40 dark:bg-indigo-950/20' : ''
+                        }`}
                       >
-                        {canViewWarehouseStock && (
-                          <td className="py-2.5 pl-4 pr-1 align-middle">
-                            {!r.isAvailable && r.whReady ? (
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                onChange={() => toggleRowSelection(r.rowKey)}
-                                className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                                aria-label={`Pilih ${r.entry.productName}`}
-                              />
-                            ) : (
-                              <span className="inline-block w-4" />
-                            )}
-                          </td>
-                        )}
-                        <td className="py-2.5 px-3 text-[11px] font-mono text-slate-400 tabular-nums align-middle">
+                        <td className="py-2.5 pl-4 pr-1 align-middle">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleRowSelection(r.rowKey)}
+                            className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                            aria-label={`Pilih ${r.entry.productName}`}
+                          />
+                        </td>
+                        <td className="py-2.5 px-2 text-[11px] font-mono text-slate-400 tabular-nums align-middle">
                           {idx + 1}
                         </td>
                         <td className="py-2.5 px-3 align-middle">
-                          <div className="font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                          <div
+                            className="font-semibold text-slate-900 dark:text-slate-100 leading-snug truncate"
+                            title={r.entry.productName}
+                          >
                             {r.entry.productName}
                           </div>
                           {!r.isKnownInMaster && (
@@ -1181,35 +1400,38 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                         </td>
                         <td className="py-2.5 px-3 align-middle">
                           {r.isAvailable ? (
-                            <div>
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60">
-                                <CheckCircle2 className="w-3 h-3" />
-                                <span>Tersedia · {r.studioSummary.qty} pcs</span>
+                            <div className="min-w-0">
+                              <span className="inline-flex max-w-full min-w-0 items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60">
+                                <CheckCircle2 className="w-3 h-3 shrink-0" />
+                                <span className="truncate">Tersedia · {r.studioSummary.qty} pcs</span>
                               </span>
                               {r.studioSummary.sizes.length > 0 && (
-                                <div className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 mt-1">
+                                <div
+                                  className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 mt-1 truncate"
+                                  title={formatSizeBreakdown(r.studioSummary.sizes)}
+                                >
                                   {formatSizeBreakdown(r.studioSummary.sizes)}
                                 </div>
                               )}
                             </div>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60">
-                              <AlertCircle className="w-3 h-3" />
-                              <span>Perlu Dilengkapi</span>
+                            <span className="inline-flex max-w-full min-w-0 items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60">
+                              <AlertCircle className="w-3 h-3 shrink-0" />
+                              <span className="truncate">Perlu Dilengkapi</span>
                             </span>
                           )}
                         </td>
                         <td className="py-2.5 px-3 align-middle">
                           {r.transferableFrom.length > 0 ? (
-                            <div className="flex flex-wrap gap-1">
+                            <div className="flex flex-wrap gap-1 min-w-0">
                               {r.transferableFrom.map((t) => (
                                 <span
                                   key={t.studio}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/60"
+                                  className="inline-flex max-w-full min-w-0 items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/60"
                                   title={`${t.label} memiliki stok dan tidak membutuhkan produk ini di daftar display-nya`}
                                 >
-                                  <ArrowRightLeft className="w-3 h-3" />
-                                  <span>Ada di {t.label} ({t.qty})</span>
+                                  <ArrowRightLeft className="w-3 h-3 shrink-0" />
+                                  <span className="truncate">Ada di {t.label} ({t.qty})</span>
                                 </span>
                               ))}
                             </div>
@@ -1227,40 +1449,43 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                                 <span>Mengecek...</span>
                               </span>
                             ) : r.whReady && r.whAvail ? (
-                              <div>
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/60">
-                                  <PackageCheck className="w-3 h-3" />
-                                  <span>Ready · {r.whAvail.totalQty} pcs</span>
+                              <div className="min-w-0">
+                                <span className="inline-flex max-w-full min-w-0 items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/60">
+                                  <PackageCheck className="w-3 h-3 shrink-0" />
+                                  <span className="truncate">Ready · {r.whAvail.totalQty} pcs</span>
                                 </span>
-                                <div className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 mt-1">
+                                <div
+                                  className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 mt-1 truncate"
+                                  title={formatSizeBreakdown(r.whAvail.variants.map((v) => ({ size: v.size, qty: v.qty })))}
+                                >
                                   {formatSizeBreakdown(r.whAvail.variants.map((v) => ({ size: v.size, qty: v.qty })))}
                                 </div>
                               </div>
                             ) : (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
-                                <PackageX className="w-3 h-3" />
-                                <span>Kosong di Gudang</span>
+                              <span className="inline-flex max-w-full min-w-0 items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
+                                <PackageX className="w-3 h-3 shrink-0" />
+                                <span className="truncate">Kosong di Gudang</span>
                               </span>
                             )}
                           </td>
                         )}
-                        <td className="py-2.5 pl-3 pr-4 align-middle text-right">
-                          <div className="inline-flex items-center justify-end gap-1.5">
+                        <td className="py-2.5 pl-2 pr-4 align-middle text-right">
+                          <div className="inline-flex items-center justify-end gap-1 max-w-full">
                             {canViewWarehouseStock && !r.isAvailable && r.whReady && (
                               <button
                                 type="button"
                                 onClick={() => handleBorrowSingle(studioId, r)}
-                                className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                                className="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
                                 title={`Masukkan ${r.bestWhVariant?.sku} (${r.bestWhVariant?.size}) ke Form Pinjam`}
                               >
-                                <ShoppingBag className="w-3 h-3" />
+                                <ShoppingBag className="w-3 h-3 shrink-0" />
                                 <span>Pinjam</span>
                               </button>
                             )}
                             <button
                               type="button"
                               onClick={() => handleRemoveProductFromStudio(studioId, r.entry)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                              className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer shrink-0"
                               title="Hapus dari daftar display"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1276,78 +1501,93 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
 
             {/* MOBILE COMPACT LIST-TABLE (Zero Horizontal Scroll) */}
             <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
-              {rows.map((r) => (
-                <div key={r.rowKey} className="px-3 py-3 flex items-start justify-between gap-2.5">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="font-semibold text-xs text-slate-900 dark:text-white leading-snug">
-                        {r.entry.productName}
+              {rows.map((r) => {
+                const isChecked = selectedRowKeys.has(r.rowKey);
+                return (
+                  <div
+                    key={r.rowKey}
+                    className={`px-3 py-3 flex items-start justify-between gap-2.5 ${
+                      isChecked ? 'bg-indigo-50/40 dark:bg-indigo-950/20' : ''
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={() => toggleRowSelection(r.rowKey)}
+                      className="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                      aria-label={`Pilih ${r.entry.productName}`}
+                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="font-semibold text-xs text-slate-900 dark:text-white leading-snug">
+                          {r.entry.productName}
+                        </div>
+                        {r.isAvailable ? (
+                          <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60">
+                            {r.studioSummary.qty} pcs
+                          </span>
+                        ) : (
+                          <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60">
+                            Kurang
+                          </span>
+                        )}
                       </div>
-                      {r.isAvailable ? (
-                        <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60">
-                          {r.studioSummary.qty} pcs
-                        </span>
-                      ) : (
-                        <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60">
-                          Kurang
-                        </span>
+
+                      {r.isAvailable && r.studioSummary.sizes.length > 0 && (
+                        <div className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                          Size: {formatSizeBreakdown(r.studioSummary.sizes)}
+                        </div>
+                      )}
+
+                      {r.transferableFrom.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {r.transferableFrom.map((t) => (
+                            <span
+                              key={t.studio}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/50 dark:text-sky-300"
+                            >
+                              Ada di {t.label} ({t.qty})
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {canViewWarehouseStock && !r.isAvailable && (
+                        <div className="pt-0.5">
+                          {r.whReady && r.whAvail ? (
+                            <span className="text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-400">
+                              Gudang Ready: {r.whAvail.totalQty} pcs ({formatSizeBreakdown(r.whAvail.variants.map((v) => ({ size: v.size, qty: v.qty })))})
+                            </span>
+                          ) : (
+                            <span className="text-[10.5px] text-slate-400">Kosong di Gudang Utama</span>
+                          )}
+                        </div>
                       )}
                     </div>
 
-                    {r.isAvailable && r.studioSummary.sizes.length > 0 && (
-                      <div className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
-                        Size: {formatSizeBreakdown(r.studioSummary.sizes)}
-                      </div>
-                    )}
-
-                    {r.transferableFrom.length > 0 && (
-                      <div className="flex flex-wrap gap-1 pt-0.5">
-                        {r.transferableFrom.map((t) => (
-                          <span
-                            key={t.studio}
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/50 dark:text-sky-300"
-                          >
-                            Ada di {t.label} ({t.qty})
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {canViewWarehouseStock && !r.isAvailable && (
-                      <div className="pt-0.5">
-                        {r.whReady && r.whAvail ? (
-                          <span className="text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-400">
-                            Gudang Ready: {r.whAvail.totalQty} pcs ({formatSizeBreakdown(r.whAvail.variants.map((v) => ({ size: v.size, qty: v.qty })))})
-                          </span>
-                        ) : (
-                          <span className="text-[10.5px] text-slate-400">Kosong di Gudang Utama</span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1 shrink-0">
-                    {canViewWarehouseStock && !r.isAvailable && r.whReady && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      {canViewWarehouseStock && !r.isAvailable && r.whReady && (
+                        <button
+                          type="button"
+                          onClick={() => handleBorrowSingle(studioId, r)}
+                          className="h-9 px-2.5 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <ShoppingBag className="w-3.5 h-3.5" />
+                          <span>Pinjam</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => handleBorrowSingle(studioId, r)}
-                        className="h-9 px-2.5 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        onClick={() => handleRemoveProductFromStudio(studioId, r.entry)}
+                        className="h-9 w-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                        aria-label="Hapus produk"
                       >
-                        <ShoppingBag className="w-3.5 h-3.5" />
-                        <span>Pinjam</span>
+                        <Trash2 className="w-4 h-4" />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveProductFromStudio(studioId, r.entry)}
-                      className="h-9 w-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                      aria-label="Hapus produk"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </>
         ) : (
@@ -1358,19 +1598,22 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
               return (
                 <div
                   key={r.rowKey}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 flex flex-col justify-between overflow-hidden"
+                  className={`rounded-2xl border bg-white dark:bg-slate-900/70 flex flex-col justify-between overflow-hidden ${
+                    isChecked
+                      ? 'border-indigo-300 dark:border-indigo-700 ring-1 ring-indigo-500/20'
+                      : 'border-slate-200 dark:border-slate-800'
+                  }`}
                 >
                   <div className="p-3 space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-start gap-2 min-w-0">
-                        {canViewWarehouseStock && !r.isAvailable && r.whReady && (
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => toggleRowSelection(r.rowKey)}
-                            className="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
-                          />
-                        )}
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleRowSelection(r.rowKey)}
+                          className="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                          aria-label={`Pilih ${r.entry.productName}`}
+                        />
                         <div className="font-bold text-xs sm:text-[13px] text-slate-900 dark:text-white leading-snug">
                           {r.entry.productName}
                         </div>
@@ -1461,39 +1704,37 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
 
   return (
     <div className="space-y-3">
-      {/* Top Toolbar: Campaign & Global Controls */}
+      {/* Top Toolbar: Campaign & Global Controls (Anti-Collision Flexbox) */}
       <div className="bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 p-3 sm:p-4 shadow-xs space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 min-w-0">
           {/* Left: Title */}
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-[15px] sm:text-base font-bold text-slate-900 dark:text-white">
-                  Display LIVE
-                </h3>
-                <span className="text-xs font-semibold tabular-nums text-slate-500 dark:text-slate-400">
-                  {grandTotals.available}/{grandTotals.total} tersedia
+          <div className="min-w-[240px] flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-[15px] sm:text-base font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                Display LIVE
+              </h3>
+              <span className="text-xs font-semibold tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                {grandTotals.available}/{grandTotals.total} tersedia
+              </span>
+              {savingCampaigns && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-indigo-600 dark:text-indigo-400 font-medium whitespace-nowrap">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>Menyimpan...</span>
                 </span>
-                {savingCampaigns && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-indigo-600 dark:text-indigo-400 font-medium">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    <span>Menyimpan...</span>
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Daftar produk display gantung per studio tanpa terikat size.
-              </p>
+              )}
             </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+              Daftar produk display gantung per studio tanpa terikat size.
+            </p>
           </div>
 
-          {/* Right: Max 4 structured toolbar controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+          {/* Right: Max 4 structured toolbar controls (NO shrink-0 on container) */}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
             {canViewWarehouseStock && totalVisibleWhReady > 0 ? (
               <button
                 type="button"
                 onClick={() => handleBorrowBatchForStudio()}
-                className="h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                className="h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
               >
                 <ShoppingBag className="w-3.5 h-3.5" />
                 <span>
@@ -1509,7 +1750,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                   setCsvTargetStudio(selectedStudio === 'ALL' ? 'SHOPEE' : selectedStudio);
                   setCsvModalOpen(true);
                 }}
-                className="h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                className="h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>Import CSV</span>
@@ -1528,87 +1769,105 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
               />
             </button>
 
-            {/* Utility Menu (⋯) */}
-            <div className="relative" ref={utilityMenuRef}>
-              <button
-                type="button"
-                onClick={() => setShowUtilityMenu((v) => !v)}
-                className="h-9 w-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
-                title="Menu lainnya"
-              >
-                <MoreHorizontal className="w-4 h-4" />
-              </button>
-              {showUtilityMenu && (
-                <div className="absolute right-0 top-full mt-1.5 w-56 bg-white dark:bg-[#1E293B] rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl z-40 py-1.5 text-xs">
+            {/* Utility Menu (⋯) via ResponsiveMenuPopover */}
+            <button
+              ref={utilityTriggerRef}
+              type="button"
+              onClick={() => setShowUtilityMenu((v) => !v)}
+              className="h-9 w-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
+              title="Menu lainnya"
+              aria-label="Menu lainnya"
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+
+            <ResponsiveMenuPopover
+              isOpen={showUtilityMenu}
+              onClose={() => setShowUtilityMenu(false)}
+              triggerRef={utilityTriggerRef}
+              title="Menu Display LIVE"
+              subtitle={currentCampaign?.name}
+              desktopWidth={240}
+            >
+              <div className="py-1 text-xs space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUtilityMenu(false);
+                    setCsvTargetStudio(selectedStudio === 'ALL' ? 'SHOPEE' : selectedStudio);
+                    setCsvModalOpen(true);
+                  }}
+                  className="w-full px-3 py-2.5 sm:py-2 text-left rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>Import Produk dari CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyMissingList}
+                  className="w-full px-3 py-2.5 sm:py-2 text-left rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>Salin Daftar Kurang</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="w-full px-3 py-2.5 sm:py-2 text-left rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>Export Laporan CSV</span>
+                </button>
+                <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUtilityMenu(false);
+                    handleOpenRenameCampaign();
+                  }}
+                  className="w-full px-3 py-2.5 sm:py-2 text-left rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  <Edit2 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>Ubah Nama Daftar</span>
+                </button>
+                {currentCampaign && !currentCampaign.isActive && (
                   <button
                     type="button"
                     onClick={() => {
                       setShowUtilityMenu(false);
-                      setCsvTargetStudio(selectedStudio === 'ALL' ? 'SHOPEE' : selectedStudio);
-                      setCsvModalOpen(true);
+                      handleSetActiveCampaign();
                     }}
-                    className="w-full px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
+                    className="w-full px-3 py-2.5 sm:py-2 text-left rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
                   >
-                    <Upload className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Import Produk dari CSV</span>
+                    <Star className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    <span>Jadikan Daftar Utama</span>
                   </button>
+                )}
+                {grandTotals.total > 0 && (
                   <button
                     type="button"
-                    onClick={handleCopyMissingList}
-                    className="w-full px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
+                    onClick={handleClearAllStudios}
+                    className="w-full px-3 py-2.5 sm:py-2 text-left rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 text-rose-600 dark:text-rose-400 cursor-pointer"
                   >
-                    <Copy className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Salin Daftar Kurang</span>
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Kosongkan Semua Lokasi</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleExportCsv}
-                    className="w-full px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Export Laporan CSV</span>
-                  </button>
-                  <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
+                )}
+                {campaigns.length > 1 && (
                   <button
                     type="button"
                     onClick={() => {
                       setShowUtilityMenu(false);
-                      handleOpenRenameCampaign();
+                      handleDeleteCampaign();
                     }}
-                    className="w-full px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
+                    className="w-full px-3 py-2.5 sm:py-2 text-left rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 text-rose-600 dark:text-rose-400 cursor-pointer"
                   >
-                    <Edit2 className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Ubah Nama Daftar</span>
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Hapus Daftar Ini</span>
                   </button>
-                  {currentCampaign && !currentCampaign.isActive && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowUtilityMenu(false);
-                        handleSetActiveCampaign();
-                      }}
-                      className="w-full px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
-                    >
-                      <Star className="w-3.5 h-3.5 text-amber-500" />
-                      <span>Jadikan Daftar Utama</span>
-                    </button>
-                  )}
-                  {campaigns.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowUtilityMenu(false);
-                        handleDeleteCampaign();
-                      }}
-                      className="w-full px-3 py-2 text-left hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 text-rose-600 dark:text-rose-400 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Hapus Daftar Ini</span>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            </ResponsiveMenuPopover>
 
             {/* 2-Mode Switcher (Tabel | Kartu) */}
             <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-0.5">
@@ -1660,7 +1919,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
               ))}
             </select>
             {currentCampaign?.isActive && (
-              <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300">
+              <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 whitespace-nowrap">
                 Aktif
               </span>
             )}
@@ -1669,7 +1928,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
           <button
             type="button"
             onClick={handleOpenCreateCampaign}
-            className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <FolderPlus className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
             <span>Daftar / Campaign Baru</span>
@@ -1683,7 +1942,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
             onClick={() => setSelectedStudio('ALL')}
             className={`h-9 px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-colors shrink-0 cursor-pointer ${
               selectedStudio === 'ALL'
-                ? 'bg-slate-900 text-white border-slate-900 dark:bg-indigo-600 dark:border-indigo-600'
+                ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
                 : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
             }`}
           >
@@ -1703,7 +1962,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                 onClick={() => setSelectedStudio(id)}
                 className={`h-9 px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-colors shrink-0 cursor-pointer ${
                   isSelected
-                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-indigo-600 dark:border-indigo-600'
+                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
                     : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
                 }`}
               >
@@ -1717,7 +1976,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
         </div>
 
         {/* Quick Add Product + Filter & Search Bar */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 items-center">
           {/* Quick Add Product (Product Name without size) */}
           <div className="lg:col-span-6 relative" ref={addContainerRef}>
             <div className="flex items-center gap-1.5">
@@ -1821,7 +2080,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
           {/* Search & Status Filters */}
           <div className="lg:col-span-6 flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[160px]">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
@@ -1853,7 +2112,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                   key={f.id}
                   type="button"
                   onClick={() => setStatusFilter(f.id)}
-                  className={`h-9 px-2.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
+                  className={`h-9 px-2.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer whitespace-nowrap ${
                     statusFilter === f.id
                       ? 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800'
                       : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50'

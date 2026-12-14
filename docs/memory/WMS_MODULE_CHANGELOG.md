@@ -4,6 +4,18 @@
 
 ---
 
+## v2.76.1 — 14 Desember 2026
+- **Audit UI/UX, Hardening Egress SPS, Fitur Kosongkan/Hapus Massal Display LIVE, & CLI Audit SOP (`LiveDisplayTab.tsx`, `PeminjamanView.tsx`, `InventoryView.tsx`, `tools/wms_ui_audit.cjs`, `.agents/skills/wms-ui-ux-design-system/SKILL.md`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`, `GEMINI.md`)**:
+  - **Hardening Egress SPS & `Display LIVE`**:
+    - `LiveDisplayTab.tsx` kini membaca stok Gudang Utama secara **local-first** (`getMemoryStokFisikCache()` → IndexedDB `getAllInventoryStocksFromLocalDb()`), sehingga ketika data stok rak lokal tersedia pemeriksaan WH bernilai **0 byte egress** dan hanya menembak `fetchStockForSkus` bila cache lokal kosong atau user klik Refresh; untuk akun `chocolive` tetap 0 byte egress WH.
+    - `PeminjamanView.tsx` menerapkan **Lazy Visited-Tab Keep-Alive** pada tab `Display LIVE`, melewati fetch pencarian `channelStocks` saat sudah terisi, meneruskan `{ emitStockDelta: false }`, serta meng-gate listener realtime `peminjaman` & `log_produk` (skip `document.hidden`, debounce `1.5s–2s`, & filter `log_produk` khusus lokasi Blok F/Studio/Shopee/TikTok/IGLive).
+  - **Kosongkan List & Hapus Massal Display LIVE (`LiveDisplayTab.tsx`)**:
+    - Menambahkan checkbox **Pilih Semua** + **Pilih Baris** di Tabel Desktop, Daftar Mobile, & Mode Kartu untuk **semua** user (`chocolive` & Admin/Warehouse), lengkap dengan **Contextual Batch Bar** (`Hapus Terpilih (N)`, `Ajukan Pinjam (N)`, `Batal Pilih`), tombol 1-klik **`Kosongkan`** per tabel studio, serta **`Kosongkan Semua Lokasi`** di menu utilitas (`<ResponsiveMenuPopover>`).
+    - Menstandarkan tabel Desktop dengan `lg:table-fixed [&_th]:overflow-hidden [&_td]:overflow-hidden` berjumlah tepat `100%` dan Anti-Collision Header Flexbox Law.
+  - **Fix Bentrok FAB `Order Picking` vs Bubble `Pesan Baru` (`InventoryView.tsx`)**: Memindahkan FAB `Order Picking` ke Bottom-Center di Desktop (`lg:bottom-5 lg:left-1/2 lg:-translate-x-1/2 lg:right-auto`) dan `bottom-[144px]` di Mobile agar tidak pernah tertutup oleh `LiveChatFloatingWidget` (`Pesan Baru`).
+  - **Perataan Grid Form Peminjaman (`PeminjamanView.tsx`)**: Menyamakan tinggi header label (`h-5` / `min-h-[24px]`), `items-end`, chip preset `whitespace-nowrap` (`Hari Ini`, `Besok`, `+3 Hr`), tinggi input seragam `h-10`, dan ikon `top-1/2 -translate-y-1/2`.
+  - **Upgrade Skill Audit UI & CLI Otomatis (`tools/wms_ui_audit.cjs`, `wms-ui-ux-design-system`, `GEMINI.md`)**: Menambahkan §8–§11 (Form Grid Baseline Alignment, FAB Safe-Zone Registry, Bulk List Management Standard, & SOP Pre-Deploy `node tools/wms_ui_audit.cjs scan`).
+
 ## v2.76.0 — 14 Desember 2026
 - **Renovasi Form Peminjaman (SPS) Model Cart & Tab Baru `Display LIVE` (`PeminjamanView.tsx`, `LiveDisplayTab.tsx`, `liveDisplayService.ts`, `permissions.ts`, `WMS_FEATURE_REGISTRY.md`)**:
   - **Input Produk Model Cart di Form Peminjaman (`PeminjamanView.tsx`)**: Mengganti baris input manual berulang (`+ Tambah Item`) menjadi 1 input pencarian/scan `PhysicalScanInput` yang langsung menambahkan barang ke keranjang pinjam (`lookupProductBySku` verbatim Master Produk, auto `+1` qty saat SKU sama di-scan ulang, stepper qty `−/+`, hapus per item & `Kosongkan`, state awal `[]`, reset bersih pasca submit, serta copywriting bebas slop).
