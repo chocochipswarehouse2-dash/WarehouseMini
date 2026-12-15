@@ -1216,6 +1216,7 @@ export async function persistRackCapacityConfig(
     section_id: RACK_CAPACITY_DOC_ID,
     content: JSON.stringify(normalized),
     updated_by: updatedBy,
+    updated_at: nowIso,
   });
   // Refresh exact server updated_at watermark (~150B) so next check hits watermark gate cleanly
   try {

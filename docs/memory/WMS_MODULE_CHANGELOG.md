@@ -4,6 +4,15 @@
 
 ---
 
+## v2.80.3 — 15 Desember 2026
+- **Perbaikan Filter Gedung (`Semua Gedung / Gudang 1 / 2 / 3`) & Sinkronisasi Zona di Dashboard Kapasitas (`RackCapacityDashboard.tsx`, `rackCapacityService.ts`)**:
+  - **Root-Cause Filter Gedung Tidak Bereaksi**: `summaryStats` sebelumnya selalu menghitung seluruh slot & zona lintas gedung tanpa menyaring `selectedBuildingId`; selain itu `filteredSlots` menolak lokasi `Blok F` saat tab `Semua` dipilih meskipun gedung spesifik (`Gudang 2 (Blok F)` / `Gudang 3 (WH NEW)`) sedang aktif.
+  - **Perbaikan Scoping Gedung (`buildingScopedSlots`)**: Klik pill **`Semua Gedung`**, **`Gudang 1`**, **`Gudang 2 (Blok F)`**, atau **`Gudang 3 (WH NEW)`** kini otomatis mereset filter zona/area sebelumnya dan memperbarui KPI Hero, strip area, hitungan status rak, `Ringkasan Zona Rak`, serta grid lokasi sesuai gedung tersebut (termasuk menampilkan seluruh area/zona kustom di gedung tujuan).
+  - **Sync Watermark Cloud (`persistRackCapacityConfig`)**: Menyertakan `updated_at: nowIso` eksplisit saat menyimpan `rack_capacity_config_v1` ke `wms_system_docs` agar penambahan zona baru (seperti lokasi `F`, `G`, `H`) langsung terdeteksi oleh Watermark Gate di seluruh sesi.
+- **Tempel Screenshot / Copas Gambar (`Ctrl+V`) & Perbaikan Akses Role `Studio Mix & Match` (`StudioMixMatchTab.tsx`, `permissions.ts`, `PeminjamanView.tsx`)**:
+  - **`Ctrl+V` Paste Foto & Screenshot**: Pengguna kini bisa langsung menekan `Ctrl+V` (dari hasil screenshot Snipping Tool atau salin gambar) ke papan Look aktif, modal Pilih Warna/Size, maupun modal Produk Baru Custom untuk mengunggah foto ke Google Drive secara instan.
+  - **Isolasi Akses `chocolive` (`permissions.ts`, `PeminjamanView.tsx`)**: Menghapus `tab_ops_studio_mixmatch: true` dari default role `Peminjaman` (yang ikut mewarisi `chocolive`) serta menolak `chocolive` di fallback `canAccessStudioMixMatchTab` kecuali diaktifkan eksplisit di Pengaturan Sistem; `chocostyling`, `chocofd`, `Creative & LIVE Assistant`, Admin, & Warehouse tetap mendapat akses normal.
+
 ## v2.80.2 — 15 Desember 2026
 - **Perbaikan Cakupan & Guardrail Hitungan `Takeout` di Tab `Display LIVE` (`liveDisplayService.ts`, `LiveDisplayTab.tsx`)**:
   - **Root-Cause Badge `Takeout (813)`**: Sebelumnya (1) `totalTakeoutCount` menjumlahkan 4 studio sekaligus (`SHOPEE + TIKTOK + IGLIVE + STUDIO`) meskipun filter aktif berada di `Shopee`, dan (2) studio yang belum pernah diisi daftar Display-nya sama sekali (`TikTok 0/0`, `IG Live 0/0`, `Studio 0/0`) ikut menganggap **100% stok fisiknya** (~605 item) sebagai Takeout.

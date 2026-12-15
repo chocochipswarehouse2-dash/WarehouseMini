@@ -146,6 +146,14 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
   const [displayLimit, setDisplayLimit] = useState(30);
 
   useEffect(() => {
+    if (activeTab === 'studio_mixmatch' && !canAccessStudioMixMatch) {
+      setActiveTab('form');
+      return;
+    }
+    if (activeTab === 'display_live' && !canAccessDisplayLive) {
+      setActiveTab('form');
+      return;
+    }
     saveModuleSubTab('peminjaman', activeTab, session?.username);
     if (activeTab === 'display_live' && !hasVisitedDisplayLive) {
       setHasVisitedDisplayLive(true);
@@ -153,7 +161,14 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
     if (activeTab === 'studio_mixmatch' && !hasVisitedStudioMixMatch) {
       setHasVisitedStudioMixMatch(true);
     }
-  }, [activeTab, hasVisitedDisplayLive, hasVisitedStudioMixMatch, session?.username]);
+  }, [
+    activeTab,
+    canAccessDisplayLive,
+    canAccessStudioMixMatch,
+    hasVisitedDisplayLive,
+    hasVisitedStudioMixMatch,
+    session?.username,
+  ]);
 
   // Recovery of in-progress Peminjaman form draft (prevents data loss on reload or force close)
   const initialFormDraft = useMemo(() => {

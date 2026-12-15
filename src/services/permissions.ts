@@ -404,7 +404,6 @@ export const INITIAL_ROLE_DEFAULT_PERMISSIONS: Record<string, Partial<UserPermis
     menu_ops_katalog_produk: true,
     tab_ops_display_live: true,
     tab_ops_display_live_so: true,
-    tab_ops_studio_mixmatch: true,
     action_sync_dealpos: true,
     action_export_data: true,
   },
@@ -1482,10 +1481,11 @@ export const canAccessStudioMixMatchTab = (session: UserSession | null): boolean
   if (hasPermission(session, 'menu_ops_picking')) return true;
 
   const user = String(session.username || '').trim().toLowerCase();
+  if (user.startsWith('chocolive')) return false;
+  if (user.startsWith('chocostyling') || user.startsWith('chocofd')) return true;
+
   const role = String(session.role || '').trim().toLowerCase().replace(/[\s_-]/g, '');
   const div = String(session.divisi || '').trim().toLowerCase().replace(/[\s_-]/g, '');
-
-  if (user.startsWith('chocostyling') || user.startsWith('chocofd')) return true;
   if (
     [
       'warehouse',
@@ -1501,7 +1501,10 @@ export const canAccessStudioMixMatchTab = (session: UserSession | null): boolean
       'assistantlive',
       'live',
       'creative',
-    ].includes(role)
+    ].includes(role) ||
+    role.includes('assistantlive') ||
+    role.includes('liveassistant') ||
+    role.includes('creative')
   ) {
     return true;
   }
@@ -1518,7 +1521,10 @@ export const canAccessStudioMixMatchTab = (session: UserSession | null): boolean
       'assistantlive',
       'live',
       'creative',
-    ].includes(div)
+    ].includes(div) ||
+    div.includes('assistantlive') ||
+    div.includes('liveassistant') ||
+    div.includes('creative')
   ) {
     return true;
   }

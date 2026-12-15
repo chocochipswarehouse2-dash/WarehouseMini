@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.80.2",
-  "versionCode": 1002,
+  "version": "v2.80.3",
+  "versionCode": 1003,
   "buildDate": "15 Desember 2026",
-  "buildHash": "wms-261215-v1002-1908",
-  "releaseTitle": "WMS v2.80.2 — Perbaikan Cakupan Hitungan Takeout Display LIVE",
+  "buildHash": "wms-261215-v1003-2112",
+  "releaseTitle": "WMS v2.80.3 — Perbaikan Filter Gedung, Paste Screenshot & Akses Mix & Match",
   "releaseNotes": [
-    "Badge Takeout kini mengikuti filter lokasi studio aktif (bukan lagi menjumlahkan seluruh studio)",
-    "Studio yang daftar Display-nya masih kosong tidak lagi menandai seluruh stok fisiknya sebagai Takeout",
-    "Menampilkan jumlah produk sekaligus total pcs pada header panel Takeout per studio"
+    "Filter tombol Semua Gedung / Gudang 1 / Gudang 2 / Gudang 3 di Dashboard Kapasitas kini memperbarui KPI, Ringkasan Zona, dan daftar lokasi secara penuh",
+    "Dukungan paste gambar atau screenshot (Ctrl+V) langsung ke Studio Mix & Match (upload otomatis ke Google Drive)",
+    "Pembatasan akses default Studio Mix & Match untuk akun chocolive (tetap dapat diatur lewat Pengaturan Sistem)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.80.2",
+    "versionCode": 1002,
+    "buildDate": "15 Desember 2026",
+    "buildHash": "wms-261215-v1002-1908",
+    "releaseTitle": "WMS v2.80.2 — Perbaikan Cakupan Hitungan Takeout Display LIVE",
+    "releaseNotes": [
+      "Badge Takeout kini mengikuti filter lokasi studio aktif (bukan lagi menjumlahkan seluruh studio)",
+      "Studio yang daftar Display-nya masih kosong tidak lagi menandai seluruh stok fisiknya sebagai Takeout",
+      "Menampilkan jumlah produk sekaligus total pcs pada header panel Takeout per studio"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.80.1",
     "versionCode": 1001,
@@ -110,18 +123,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.77.1 — Tambah Hapus Massal Riwayat Pengecekan Surat Jalan",
     "releaseNotes": [
       "Tambah opsi Hapus Terpilih (bulk delete) khusus Admin pada bar seleksi massal Desktop & Mobile di Pengecekan Surat Jalan, termasuk penarikan aman dari antrean Dispatched."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.77.0",
-    "versionCode": 970,
-    "buildDate": "15 Desember 2026",
-    "buildHash": "wms-261215-v970-0742",
-    "releaseTitle": "WMS v2.77.0 — Pemisahan Display Gantung & Stock LIVE + Grup & Sort Kategori",
-    "releaseNotes": [
-      "Pisahkan daftar Display Gantung dan Display Stock untuk LIVE Shopee, TikTok, dan IG Live (Studio tetap khusus Display Gantung).",
-      "Tambah filter kategori, toggle Grup Kategori (Atasan, Bawahan, Dress, Outer, Set, Aksesoris, Lainnya), dan multi-opsi Urutkan pada Tab Display LIVE dengan 0 byte egress tambahan."
     ],
     "minSupportedVersion": "v2.0.0"
   }

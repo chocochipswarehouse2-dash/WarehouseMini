@@ -1549,6 +1549,92 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
     await persistSessions(nextSessions, `"${addedName}" dimasukkan ke ${targetLook.title}`);
   };
 
+  // Global Ctrl+V Paste Image / Screenshot handler (works on Look columns, Board, Picker Modal & Custom Product Modal)
+  const pasteImageHandlerRef = useRef<(e: ClipboardEvent) => void>(() => {});
+  pasteImageHandlerRef.current = (e: ClipboardEvent) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    let imgFile: File | null = null;
+    for (const item of items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        imgFile = item.getAsFile();
+        if (imgFile) break;
+      }
+    }
+    if (!imgFile) {
+      const files = Array.from(e.clipboardData?.files || []);
+      imgFile = files.find((f) => f.type.startsWith('image/')) || null;
+    }
+    if (!imgFile) return;
+
+    e.preventDefault();
+
+    if (pickerStyle) {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const raw = String(reader.result || '');
+        if (!raw.startsWith('data:image')) return;
+        setUploadingPickerImg(true);
+        try {
+          const res = await uploadStylingCustomImageToGdrive(
+            raw,
+            pickerSku || pickerStyle.baseStyle,
+            currentSession?.name || 'StudioStyling'
+          );
+          if (res.success && res.url) {
+            setPickerCustomImageUrl(res.url);
+            onShowToast('Foto dari clipboard tersimpan di Google Drive', 'success');
+          } else {
+            onShowToast(res.error || 'Upload foto clipboard gagal', 'error');
+          }
+        } finally {
+          setUploadingPickerImg(false);
+        }
+      };
+      reader.readAsDataURL(imgFile);
+      return;
+    }
+
+    if (customModalOpen) {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const raw = String(reader.result || '');
+        if (!raw.startsWith('data:image')) return;
+        setCustomPreviewDataUrl(raw);
+        setUploadingCustomImg(true);
+        try {
+          const res = await uploadStylingCustomImageToGdrive(
+            raw,
+            customProdCode || customName || 'CustomStyling',
+            currentSession?.name || 'StudioStyling'
+          );
+          if (res.success && res.url) {
+            setCustomGdriveUrl(res.url);
+            onShowToast('Foto dari clipboard tersimpan di Google Drive', 'success');
+          } else {
+            onShowToast(res.error || 'Upload foto clipboard gagal', 'error');
+          }
+        } finally {
+          setUploadingCustomImg(false);
+        }
+      };
+      reader.readAsDataURL(imgFile);
+      return;
+    }
+
+    const targetLookId = droppedPhotoState?.targetLookId || currentLook?.id;
+    if (subView === 'board' && targetLookId) {
+      handleOpenDroppedPhotoModal(targetLookId, imgFile);
+    }
+  };
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      pasteImageHandlerRef.current(e);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
+
   // Free-Style Canvas layout & pointer interactions
   const handleUpdateLookCanvasMeta = async (
     lookId: string,
@@ -2826,7 +2912,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                                   Tarik foto atau produk ke {look.title}
                                 </div>
                                 <div className="text-[10px] text-slate-400">
-                                  Klik untuk upload foto sendiri
+                                  Klik untuk upload atau tekan Ctrl+V tempel screenshot
                                 </div>
                               </button>
                             ) : (

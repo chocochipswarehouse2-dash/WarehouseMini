@@ -728,7 +728,21 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   // Backward-compatibility alias
   const isWarehouseRackSlot = isRakSlot;
 
-  // Global KPI & Zone Summaries
+  // Building-scoped slot list so filter tombol Semua Gedung / Gudang 1 / 2 / 3 updates KPI, Zona, & Grid simultaneously
+  const buildingScopedSlots = useMemo(() => {
+    if (selectedBuildingId === 'ALL') return allSlots;
+    return allSlots.filter((s) => (s.warehouseId || 'gudang_1') === selectedBuildingId);
+  }, [allSlots, selectedBuildingId]);
+
+  const activeBuildingMeta = useMemo(
+    () =>
+      selectedBuildingId === 'ALL'
+        ? null
+        : buildings.find((b) => b.id === selectedBuildingId) || null,
+    [buildings, selectedBuildingId]
+  );
+
+  // Global KPI & Zone Summaries (mengikuti Gedung / Building aktif)
   const summaryStats = useMemo(() => {
     // Category 1: Rak ABCD
     const rakStats = {
@@ -801,8 +815,12 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       }
     >();
 
-    // Seed configured zones first so they always appear in order
+    // Seed configured zones first so they always appear in order (scoped by active building)
     for (const z of config.zones) {
+      if (selectedBuildingId !== 'ALL') {
+        const zWh = z.warehouseId || getDefaultWarehouseIdForZone(z);
+        if (zWh !== selectedBuildingId) continue;
+      }
       zoneStatsMap.set(z.id, {
         zoneId: z.id,
         zoneName: z.zoneName,
@@ -819,7 +837,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       });
     }
 
-    for (const s of allSlots) {
+    for (const s of buildingScopedSlots) {
       const isOnProgress = isOnProgressSlot(s);
       const isRak = !isOnProgress && isRakSlot(s);
       const isKoli = !isOnProgress && isKoliSlot(s);
@@ -907,16 +925,46 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     const blokFPercent =
       blokFStats.totalCapacity > 0 ? Math.round((blokFStats.totalFilled / blokFStats.totalCapacity) * 100) : 0;
 
-    // Kapasitas Warehouse (Semua) = Penyimpanan RAK + Koli + Stok Virtual OnProgress (kapasitas fisik tetap dari Rak + Koli)
-    const whTotalCapacity = rakStats.totalCapacity + koliStats.totalCapacity;
-    const whTotalFilled = rakStats.totalFilled + koliStats.totalFilled + onProgressStats.totalFilled;
-    const whTotalSimulated = rakStats.totalSimulated + koliStats.totalSimulated + onProgressStats.totalSimulated;
+    // Kapasitas Total: saat Semua Gedung memisahkan Blok F; saat gedung tertentu dipilih, tampilkan seluruh kapasitas gedung tersebut (termasuk Blok F jika di Gudang 2)
+    const includeBlokFInBuildingTotal = selectedBuildingId !== 'ALL';
+    const whTotalCapacity =
+      rakStats.totalCapacity +
+      koliStats.totalCapacity +
+      (includeBlokFInBuildingTotal ? blokFStats.totalCapacity : 0);
+    const whTotalFilled =
+      rakStats.totalFilled +
+      koliStats.totalFilled +
+      onProgressStats.totalFilled +
+      (includeBlokFInBuildingTotal ? blokFStats.totalFilled : 0);
+    const whTotalSimulated =
+      rakStats.totalSimulated +
+      koliStats.totalSimulated +
+      onProgressStats.totalSimulated +
+      (includeBlokFInBuildingTotal ? blokFStats.totalSimulated : 0);
     const whPercent = whTotalCapacity > 0 ? Math.round((whTotalFilled / whTotalCapacity) * 100) : 0;
-    const whOverload = rakStats.overloadCount + koliStats.overloadCount;
-    const whWarningFull = rakStats.warningFullCount + koliStats.warningFullCount;
-    const whSafe = rakStats.safeCount + koliStats.safeCount + onProgressStats.safeCount;
-    const whEmpty = rakStats.emptyCount + koliStats.emptyCount + onProgressStats.emptyCount;
-    const whTotalRacks = rakStats.rackCount + koliStats.rackCount + onProgressStats.rackCount;
+    const whOverload =
+      rakStats.overloadCount +
+      koliStats.overloadCount +
+      (includeBlokFInBuildingTotal ? blokFStats.overloadCount : 0);
+    const whWarningFull =
+      rakStats.warningFullCount +
+      koliStats.warningFullCount +
+      (includeBlokFInBuildingTotal ? blokFStats.warningFullCount : 0);
+    const whSafe =
+      rakStats.safeCount +
+      koliStats.safeCount +
+      onProgressStats.safeCount +
+      (includeBlokFInBuildingTotal ? blokFStats.safeCount : 0);
+    const whEmpty =
+      rakStats.emptyCount +
+      koliStats.emptyCount +
+      onProgressStats.emptyCount +
+      (includeBlokFInBuildingTotal ? blokFStats.emptyCount : 0);
+    const whTotalRacks =
+      rakStats.rackCount +
+      koliStats.rackCount +
+      onProgressStats.rackCount +
+      (includeBlokFInBuildingTotal ? blokFStats.rackCount : 0);
 
     // Determine Top KPI active numbers based on selectedArea
     let activeKpi = {
@@ -930,11 +978,13 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       warningFullCount: whWarningFull,
       overloadCount: whOverload,
     };
-    let kpiTitle = 'KAPASITAS WAREHOUSE (TOTAL)';
+    let kpiTitle = activeBuildingMeta
+      ? `KAPASITAS ${activeBuildingMeta.shortName.toUpperCase()}`
+      : 'KAPASITAS WAREHOUSE (TOTAL)';
     let kpiSubtitle =
       onProgressStats.totalFilled > 0 || onProgressStats.rackCount > 0
-        ? `Rak A–E (${rakStats.totalFilled.toLocaleString('id-ID')} pcs) + Koli (${koliStats.totalFilled.toLocaleString('id-ID')} pcs) + OnProgress (${onProgressStats.totalFilled.toLocaleString('id-ID')} pcs)`
-        : `Rak A–E (${rakStats.totalFilled.toLocaleString('id-ID')} pcs) + Koli (${koliStats.totalFilled.toLocaleString('id-ID')} pcs)`;
+        ? `Rak (${rakStats.totalFilled.toLocaleString('id-ID')} pcs) + Koli (${koliStats.totalFilled.toLocaleString('id-ID')} pcs) + OnProgress (${onProgressStats.totalFilled.toLocaleString('id-ID')} pcs)${includeBlokFInBuildingTotal && blokFStats.totalFilled > 0 ? ` + Blok F (${blokFStats.totalFilled.toLocaleString('id-ID')} pcs)` : ''}`
+        : `Rak (${rakStats.totalFilled.toLocaleString('id-ID')} pcs) + Koli (${koliStats.totalFilled.toLocaleString('id-ID')} pcs)${includeBlokFInBuildingTotal && blokFStats.totalFilled > 0 ? ` + Blok F (${blokFStats.totalFilled.toLocaleString('id-ID')} pcs)` : ''}`;
 
     const selAreaUp = (selectedArea || '').toUpperCase();
     if (selAreaUp === 'RAK_ABCD' || selAreaUp === 'WAREHOUSE') {
@@ -1070,33 +1120,44 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         rackCount: koliStats.rackCount,
         overloadCount: koliStats.overloadCount,
       },
-      zones: Array.from(zoneStatsMap.values()).filter((z) => z.rackCount > 0),
+      zones: Array.from(zoneStatsMap.values()).filter((z) => z.rackCount > 0 || selectedBuildingId !== 'ALL'),
     };
-  }, [allSlots, config.zones, selectedArea, simulationMoves.length, isRakSlot, isKoliSlot, isBlokFSlot, isOnProgressSlot]);
+  }, [
+    buildingScopedSlots,
+    selectedBuildingId,
+    activeBuildingMeta,
+    config.zones,
+    selectedArea,
+    simulationMoves.length,
+    isRakSlot,
+    isKoliSlot,
+    isBlokFSlot,
+    isOnProgressSlot,
+  ]);
 
   // Distinct Areas & Categories for Filter
   const availableAreas = useMemo(() => {
     const set = new Set<string>();
-    for (const s of allSlots) {
+    for (const s of buildingScopedSlots) {
       if (s.area) set.add(s.area);
     }
     return Array.from(set);
-  }, [allSlots]);
+  }, [buildingScopedSlots]);
 
   const availableCategories = useMemo(() => {
     const set = new Set<string>();
-    for (const s of allSlots) {
+    for (const s of buildingScopedSlots) {
       if (s.category) set.add(s.category);
     }
     return Array.from(set);
-  }, [allSlots]);
+  }, [buildingScopedSlots]);
 
   // Filtered Racks
   const filteredSlots = useMemo(() => {
     const q = searchQuery.trim().toUpperCase();
     const selAreaUp = (selectedArea || '').toUpperCase();
 
-    return allSlots.filter((s) => {
+    return buildingScopedSlots.filter((s) => {
       const isOnProgress = isOnProgressSlot(s);
       const isRak = !isOnProgress && isRakSlot(s);
       const isKoli = !isOnProgress && isKoliSlot(s);
@@ -1111,15 +1172,14 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       } else if (selAreaUp === 'ON_PROGRESS' || selAreaUp === 'ONPROGRESS') {
         if (!isOnProgress) return false;
       } else if (selAreaUp === 'ALL') {
-        // Warehouse Total: Rak ABCD + Koli + OnProgress (kecuali saat user memilih zona spesifik seperti Blok F)
-        if (selectedZoneId === 'ALL' && !isRak && !isKoli && !isOnProgress) return false;
+        // Di Semua Gedung, tab Semua Warehouse memisahkan Blok F; namun saat user memilih Gedung tertentu (mis. Gudang 2 / 3), tampilkan SELURUH lokasi gedung tersebut
+        if (selectedBuildingId === 'ALL' && selectedZoneId === 'ALL' && !isRak && !isKoli && !isOnProgress) {
+          return false;
+        }
       } else if (selectedArea) {
         if (s.area.toUpperCase() !== selAreaUp) return false;
       }
 
-      if (selectedBuildingId !== 'ALL' && (s.warehouseId || 'gudang_1') !== selectedBuildingId) {
-        return false;
-      }
       if (selectedZoneId !== 'ALL' && s.zoneId !== selectedZoneId) return false;
       if (selectedCategory !== 'ALL' && s.category.toUpperCase() !== selectedCategory.toUpperCase()) {
         return false;
@@ -1143,7 +1203,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       return true;
     });
   }, [
-    allSlots,
+    buildingScopedSlots,
     selectedBuildingId,
     selectedArea,
     selectedZoneId,
@@ -1154,6 +1214,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     isRakSlot,
     isKoliSlot,
     isBlokFSlot,
+    isOnProgressSlot,
   ]);
 
   const filteredFilledSlots = useMemo(
@@ -2319,7 +2380,11 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           <button
             type="button"
-            onClick={() => setSelectedBuildingId('ALL')}
+            onClick={() => {
+              setSelectedBuildingId('ALL');
+              setSelectedZoneId('ALL');
+              setSelectedArea('ALL');
+            }}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
               selectedBuildingId === 'ALL'
                 ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100 shadow-2xs'
@@ -2335,7 +2400,11 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
               <button
                 key={b.id}
                 type="button"
-                onClick={() => setSelectedBuildingId(isAct ? 'ALL' : b.id)}
+                onClick={() => {
+                  setSelectedBuildingId(isAct ? 'ALL' : b.id);
+                  setSelectedZoneId('ALL');
+                  setSelectedArea('ALL');
+                }}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
                   isAct
                     ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100 shadow-2xs'
