@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.78.0",
-  "versionCode": 980,
+  "version": "v2.78.1",
+  "versionCode": 981,
   "buildDate": "15 Desember 2026",
-  "buildHash": "wms-261215-v980-0903",
-  "releaseTitle": "WMS v2.78.0 — Display LIVE Batas Warna, Takeout, Ceklis/SO & Studio Mix & Match",
+  "buildHash": "wms-261215-v981-0914",
+  "releaseTitle": "WMS v2.78.1 — Studio Mix & Match Berbasis Master SKU (Pilih Warna & Size)",
   "releaseNotes": [
-    "Fix grup Set, tambah pembatasan warna cerdas & panel Takeout Retur Gudang, pratinjau diff CSV, cetak ceklis & scan SO stok LIVE, modul baru Studio Mix & Match (Lookbook foto katalog + produk non-SKU upload Google Drive + rekap Studio/Gudang/Store), serta pengaturan hak akses di Pengaturan Sistem."
+    "Jadikan Katalog Produk murni sebagai referensi gambar di Studio Mix & Match; seluruh item dipilih dari Master Produk SKU dengan pilihan Warna & Size, cek stok akurat per SKU (Studio/Gudang/Store), ubah warna/size langsung di kartu Look, dan pinjam SKU persis ke Cart."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.78.0",
+    "versionCode": 980,
+    "buildDate": "15 Desember 2026",
+    "buildHash": "wms-261215-v980-0903",
+    "releaseTitle": "WMS v2.78.0 — Display LIVE Batas Warna, Takeout, Ceklis/SO & Studio Mix & Match",
+    "releaseNotes": [
+      "Fix grup Set, tambah pembatasan warna cerdas & panel Takeout Retur Gudang, pratinjau diff CSV, cetak ceklis & scan SO stok LIVE, modul baru Studio Mix & Match (Lookbook foto katalog + produk non-SKU upload Google Drive + rekap Studio/Gudang/Store), serta pengaturan hak akses di Pengaturan Sistem."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.77.1",
     "versionCode": 971,
@@ -106,17 +117,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.75.1 — Perbaikan Pencarian Parsial Multi-Kata (Nama Produk, SKU, #Urut) di Semua Tab Pesanan",
     "releaseNotes": [
       "Perbaiki pencarian tab Semua/Selesai/Batal/Pengembalian (fetchOnlineArchivePage) dan tab aktif di Shopee, TikTok, Website, WooCommerce, & IG Live agar mendukung pencarian parsial multi-kata untuk Nama Produk, SKU, #Urut, @username, No. HP, Resi, Batch, & Penerima, plus auto-reset halaman 1 dan tombol hapus cepat."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.75.0",
-    "versionCode": 950,
-    "buildDate": "12 Desember 2026",
-    "buildHash": "wms-261212-v950-1510",
-    "releaseTitle": "WMS v2.75.0 — Setup Kustom Area, Prefix, Lokasi & Komparasi DealPOS di Inventory",
-    "releaseNotes": [
-      "Tambah tab Setup Area & Lokasi di halaman Inventory untuk kustomisasi Area, Prioritas Picking, Prefix/Zona Rak, Lokasi Spesifik (anti-Anomali), dan Kelompok Komparasi Stok DealPOS secara dinamis, terhubung otomatis ke Inventory, Kapasitas Rak, Scanner, dan Picking dengan Watermark Gate ~150B."
     ],
     "minSupportedVersion": "v2.0.0"
   }

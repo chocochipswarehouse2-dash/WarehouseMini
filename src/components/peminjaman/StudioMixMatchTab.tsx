@@ -21,6 +21,8 @@ import {
   Camera,
   Check,
   Tag,
+  Palette,
+  Ruler,
 } from 'lucide-react';
 import { ChannelStockItem, KatalogBatch, ProductItem, StockRealtimeItem, UserSession } from '../../types';
 import { DisplayBorrowCartItem } from './LiveDisplayTab';
@@ -32,7 +34,6 @@ import {
 import {
   STUDIO_MIXMATCH_SLOT_ORDER,
   StudioMixMatchSlot,
-  StudioStylingLook,
   StudioStylingLookItem,
   StudioStylingSession,
   createDefaultStudioLook,
@@ -42,6 +43,7 @@ import {
   uploadStylingCustomImageToGdrive,
 } from '../../services/studioMixMatchService';
 import {
+  extractBaseStyleAndColor,
   normalizeDisplayProductKey,
   resolveDisplayCategoryGroup,
 } from '../../services/liveDisplayService';
@@ -86,6 +88,25 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+/**
+ * Normalisasi nama model HANYA untuk pencocokan referensi gambar Katalog Produk
+ * (menghapus tag kurung seperti `(New)` / `(Restock)` dan awalan seri seperti `SC - ` / `EOS - `).
+ * Data item & SKU tetap menggunakan nama verbatim Master Produk.
+ */
+function normalizeModelRefKey(name: string): string {
+  return cleanProductName(String(name || ''))
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function stripSeriesPrefixForPhoto(name: string): string {
+  return String(name || '')
+    .replace(/^[A-Za-z0-9]{1,6}\s*-\s+/, '')
+    .trim();
+}
+
 function extractStoreStockFromProduct(
   master: ProductItem | undefined,
   extraDp?: Record<string, any>
@@ -123,16 +144,37 @@ function extractStoreStockFromProduct(
     .sort((a, b) => b.qty - a.qty);
 }
 
-interface CatalogVisualOption {
+interface KatalogPhotoRef {
+  imageUrl: string;
+  batchId?: string;
+  batchName?: string;
+  nomor?: string;
+}
+
+interface MasterStyleSizeVariant {
+  sku: string;
+  size: string;
+  master: ProductItem;
+}
+
+interface MasterStyleColorGroup {
+  colorKey: string;
+  colorLabel: string;
+  productName: string; // Verbatim Master Produk name (mis. "SC - Aeris Top Red")
   normalizedKey: string;
-  productName: string;
-  sampleSku: string;
-  allSkus: string[];
+  sizes: MasterStyleSizeVariant[];
+}
+
+interface MasterStyleOption {
+  styleKey: string;
+  baseStyle: string;
   slot: StudioMixMatchSlot;
   imageUrl?: string;
   batchId?: string;
   batchName?: string;
-  variantCount: number;
+  katalogNomor?: string;
+  colors: MasterStyleColorGroup[];
+  allSkus: string[];
   searchBlob: string;
 }
 
@@ -168,7 +210,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
   const [subView, setSubView] = useState<'board' | 'rekap'>('board');
   const [mobileBoardTab, setMobileBoardTab] = useState<'catalog' | 'look'>('look');
 
-  // Visual Catalog state (LocalStorage first = 0 byte egress)
+  // Visual Catalog Photo Reference state (LocalStorage first = 0 byte egress)
   const [katalogBatches, setKatalogBatches] = useState<KatalogBatch[]>(() => {
     if (typeof window === 'undefined') return [];
     try {
@@ -186,6 +228,13 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
   const [batchFilter, setBatchFilter] = useState<string>('ALL');
   const [slotFilter, setSlotFilter] = useState<'ALL' | StudioMixMatchSlot>('ALL');
   const [onlyWithPhoto, setOnlyWithPhoto] = useState<boolean>(false);
+
+  // Color & Size Variant Picker Modal
+  const [pickerStyle, setPickerStyle] = useState<MasterStyleOption | null>(null);
+  const [pickerColorIdx, setPickerColorIdx] = useState<number>(0);
+  const [pickerSku, setPickerSku] = useState<string>('');
+  const [pickerNotes, setPickerNotes] = useState<string>('');
+  const [editingLookItemId, setEditingLookItemId] = useState<string | null>(null);
 
   // Session Create / Rename modal
   const [sessionModalMode, setSessionModalMode] = useState<'create' | 'rename' | null>(null);
@@ -215,9 +264,6 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
   const [loadingStoreStock, setLoadingStoreStock] = useState<boolean>(false);
   const lastFetchedWhSigRef = useRef<string>('');
   const lastFetchedDpSigRef = useRef<string>('');
-
-  const mergedCatalogRef = useRef<ProductItem[]>(mergedCatalog);
-  mergedCatalogRef.current = mergedCatalog;
 
   // Initial load Styling Sessions
   useEffect(() => {
@@ -300,9 +346,70 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
   // O(1) Master Product Lookup Maps
   const catalogSkuMap = useMemo(() => buildProductLookupMap(mergedCatalog), [mergedCatalog]);
 
-  const { productNameToMasterSkusMap, masterVisualMap } = useMemo(() => {
+  // 1. Index Katalog Produk (MURNI sebagai Referensi Foto)
+  const { katalogPhotoBySkuMap, katalogPhotoByModelKeyMap, katalogBatchOptions } = useMemo(() => {
+    const bySku = new Map<string, KatalogPhotoRef>();
+    const byModel = new Map<string, KatalogPhotoRef>();
+    const batchOpts: Array<{ id: string; name: string }> = [];
+
+    katalogBatches.forEach((b) => {
+      if (b.is_hidden) return;
+      batchOpts.push({ id: b.id, name: b.name });
+      b.items.forEach((it) => {
+        if (!it.image_url) return;
+        const refObj: KatalogPhotoRef = {
+          imageUrl: it.image_url,
+          batchId: b.id,
+          batchName: b.name,
+          nomor: it.nomor ? String(it.nomor).trim() : undefined,
+        };
+        if (it.kode_produk) {
+          const kp = String(it.kode_produk).trim().toUpperCase();
+          if (kp && !bySku.has(kp)) bySku.set(kp, refObj);
+        }
+        (it.variants || []).forEach((v) => {
+          const s = String(v.sku || '').trim().toUpperCase();
+          if (s && !bySku.has(s)) bySku.set(s, refObj);
+        });
+
+        const descRaw = String(it.deskripsi || '').trim();
+        if (descRaw) {
+          const k1 = normalizeModelRefKey(descRaw);
+          if (k1 && !byModel.has(k1)) byModel.set(k1, refObj);
+          const k2 = normalizeModelRefKey(stripSeriesPrefixForPhoto(descRaw));
+          if (k2 && !byModel.has(k2)) byModel.set(k2, refObj);
+          const { baseStyleKey } = extractBaseStyleAndColor(descRaw);
+          if (baseStyleKey && !byModel.has(baseStyleKey)) byModel.set(baseStyleKey, refObj);
+        }
+      });
+    });
+
+    return {
+      katalogPhotoBySkuMap: bySku,
+      katalogPhotoByModelKeyMap: byModel,
+      katalogBatchOptions: batchOpts,
+    };
+  }, [katalogBatches]);
+
+  // 2. Group Master Produk SKU menjadi MasterStyleOption -> Warna -> Size (SKU Persis)
+  const {
+    productNameToMasterSkusMap,
+    masterStyleOptions,
+    masterStyleByKeyMap,
+    styleKeyBySkuMap,
+  } = useMemo(() => {
     const byName = new Map<string, ProductItem[]>();
-    const visuals = new Map<string, CatalogVisualOption>();
+    const styleAcc = new Map<
+      string,
+      {
+        styleKey: string;
+        baseStyle: string;
+        slot: StudioMixMatchSlot;
+        colorsMap: Map<string, MasterStyleColorGroup>;
+        allSkus: Set<string>;
+      }
+    >();
+    const skuToStyleKey = new Map<string, string>();
 
     for (let i = 0; i < mergedCatalog.length; i++) {
       const p = mergedCatalog[i];
@@ -311,107 +418,126 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
       if (!sku || isCorruptedSku(sku)) continue;
       const rawName = cleanProductName(String(p.p || (p as any).nama_produk || p.n || '').trim());
       if (!rawName) continue;
-      const key = normalizeDisplayProductKey(rawName);
-      if (!key) continue;
+      const nameKey = normalizeDisplayProductKey(rawName);
+      if (!nameKey) continue;
 
-      let list = byName.get(key);
-      if (!list) {
-        list = [];
-        byName.set(key, list);
+      let nameList = byName.get(nameKey);
+      if (!nameList) {
+        nameList = [];
+        byName.set(nameKey, nameList);
       }
-      list.push(p);
+      nameList.push(p);
 
+      const sizeVal = resolveProductDisplaySize(sku, p.s || (p as any).size) || 'Default';
       const kat = String(p.kategori || p.category || p.c || '').trim();
-      const existing = visuals.get(key);
-      if (!existing) {
-        const slot = resolveDisplayCategoryGroup(rawName, kat);
-        visuals.set(key, {
-          normalizedKey: key,
+      const { baseStyle, baseStyleKey, colorLabel } = extractBaseStyleAndColor(rawName);
+      const styleKey = baseStyleKey || nameKey;
+      const resolvedBaseStyle = baseStyle || rawName;
+
+      skuToStyleKey.set(sku, styleKey);
+
+      let stGroup = styleAcc.get(styleKey);
+      if (!stGroup) {
+        stGroup = {
+          styleKey,
+          baseStyle: resolvedBaseStyle,
+          slot: resolveDisplayCategoryGroup(rawName, kat),
+          colorsMap: new Map(),
+          allSkus: new Set(),
+        };
+        styleAcc.set(styleKey, stGroup);
+      } else if (stGroup.slot === 'Lainnya') {
+        const nextSlot = resolveDisplayCategoryGroup(rawName, kat);
+        if (nextSlot !== 'Lainnya') stGroup.slot = nextSlot;
+      }
+
+      stGroup.allSkus.add(sku);
+
+      const colorKey = nameKey;
+      let colorGroup = stGroup.colorsMap.get(colorKey);
+      if (!colorGroup) {
+        colorGroup = {
+          colorKey,
+          colorLabel: colorLabel || 'Default',
           productName: rawName,
-          sampleSku: sku,
-          allSkus: [sku],
-          slot,
-          variantCount: 1,
-          searchBlob: `${rawName} ${sku} ${kat} ${slot}`.toLowerCase(),
-        });
-      } else {
-        existing.variantCount += 1;
-        existing.allSkus.push(sku);
-        if (existing.searchBlob.length < 220) {
-          existing.searchBlob += ` ${sku.toLowerCase()}`;
-        }
+          normalizedKey: nameKey,
+          sizes: [],
+        };
+        stGroup.colorsMap.set(colorKey, colorGroup);
+      }
+
+      if (!colorGroup.sizes.some((sz) => sz.sku === sku)) {
+        colorGroup.sizes.push({ sku, size: sizeVal, master: p });
       }
     }
 
-    return { productNameToMasterSkusMap: byName, masterVisualMap: visuals };
-  }, [mergedCatalog]);
+    const stylesList: MasterStyleOption[] = [];
+    const byStyleKey = new Map<string, MasterStyleOption>();
 
-  // Index KatalogBatch photos & merge with Master Products
-  const { visualCatalogOptions, katalogBatchOptions } = useMemo(() => {
-    const optionsMap = new Map<string, CatalogVisualOption>();
-    const batchOpts: Array<{ id: string; name: string }> = [];
+    styleAcc.forEach((acc) => {
+      const colors = Array.from(acc.colorsMap.values())
+        .map((c) => ({
+          ...c,
+          sizes: [...c.sizes].sort((a, b) => getSizeWeight(a.size) - getSizeWeight(b.size)),
+        }))
+        .sort((a, b) => a.colorLabel.localeCompare(b.colorLabel, undefined, { numeric: true }));
 
-    katalogBatches.forEach((b) => {
-      if (b.is_hidden) return;
-      batchOpts.push({ id: b.id, name: b.name });
-      b.items.forEach((it) => {
-        const firstSku = String(it.variants?.[0]?.sku || it.kode_produk || '').trim().toUpperCase();
-        const master = firstSku ? catalogSkuMap.get(firstSku) : undefined;
-        const cleanDesc = cleanProductName(String(it.deskripsi || master?.p || it.nomor || '').trim());
-        if (!cleanDesc) return;
-        const key = normalizeDisplayProductKey(cleanDesc);
-        if (!key) return;
+      const allSkus = Array.from(acc.allSkus);
 
-        const masterOpt = masterVisualMap.get(key);
-        const variantSkus = (it.variants || [])
-          .map((v) => String(v.sku || '').trim().toUpperCase())
-          .filter(Boolean);
-        const mergedSkus = Array.from(new Set([...(masterOpt?.allSkus || []), ...variantSkus]));
-
-        const existing = optionsMap.get(key);
-        if (!existing) {
-          const slot = masterOpt?.slot || resolveDisplayCategoryGroup(cleanDesc);
-          optionsMap.set(key, {
-            normalizedKey: key,
-            productName: masterOpt?.productName || cleanDesc,
-            sampleSku: firstSku || masterOpt?.sampleSku || '',
-            allSkus: mergedSkus,
-            slot,
-            imageUrl: it.image_url || undefined,
-            batchId: b.id,
-            batchName: b.name,
-            variantCount: mergedSkus.length || it.variants?.length || 1,
-            searchBlob: `${cleanDesc} ${it.nomor || ''} ${b.name} ${mergedSkus.join(' ')} ${slot}`.toLowerCase(),
-          });
-        } else if (!existing.imageUrl && it.image_url) {
-          existing.imageUrl = it.image_url;
-          existing.batchId = b.id;
-          existing.batchName = b.name;
+      // Cari referensi foto dari Katalog Produk: prioritas SKU cocok, lalu nama model
+      let photoRef: KatalogPhotoRef | undefined;
+      for (let i = 0; i < allSkus.length; i++) {
+        const ref = katalogPhotoBySkuMap.get(allSkus[i]);
+        if (ref) {
+          photoRef = ref;
+          break;
         }
-      });
-    });
-
-    masterVisualMap.forEach((opt, key) => {
-      if (!optionsMap.has(key)) {
-        optionsMap.set(key, opt);
       }
+      if (!photoRef) {
+        photoRef =
+          katalogPhotoByModelKeyMap.get(normalizeModelRefKey(acc.baseStyle)) ||
+          katalogPhotoByModelKeyMap.get(normalizeModelRefKey(stripSeriesPrefixForPhoto(acc.baseStyle)));
+      }
+
+      const colorWords = colors.map((c) => c.colorLabel).join(' ');
+      const searchBlob = `${acc.baseStyle} ${colorWords} ${photoRef?.batchName || ''} ${photoRef?.nomor || ''} ${acc.slot} ${allSkus.slice(0, 12).join(' ')}`.toLowerCase();
+
+      const opt: MasterStyleOption = {
+        styleKey: acc.styleKey,
+        baseStyle: acc.baseStyle,
+        slot: acc.slot,
+        imageUrl: photoRef?.imageUrl,
+        batchId: photoRef?.batchId,
+        batchName: photoRef?.batchName,
+        katalogNomor: photoRef?.nomor,
+        colors,
+        allSkus,
+        searchBlob,
+      };
+      stylesList.push(opt);
+      byStyleKey.set(acc.styleKey, opt);
     });
 
-    const list = Array.from(optionsMap.values()).sort((a, b) => {
+    stylesList.sort((a, b) => {
       const aHasImg = a.imageUrl ? 1 : 0;
       const bHasImg = b.imageUrl ? 1 : 0;
       if (aHasImg !== bHasImg) return bHasImg - aHasImg;
-      return a.productName.localeCompare(b.productName, undefined, { numeric: true });
+      return a.baseStyle.localeCompare(b.baseStyle, undefined, { numeric: true });
     });
 
-    return { visualCatalogOptions: list, katalogBatchOptions: batchOpts };
-  }, [katalogBatches, masterVisualMap, catalogSkuMap]);
+    return {
+      productNameToMasterSkusMap: byName,
+      masterStyleOptions: stylesList,
+      masterStyleByKeyMap: byStyleKey,
+      styleKeyBySkuMap: skuToStyleKey,
+    };
+  }, [mergedCatalog, katalogPhotoBySkuMap, katalogPhotoByModelKeyMap]);
 
-  const filteredCatalogOptions = useMemo(() => {
+  const filteredStyleOptions = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
     const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
 
-    return visualCatalogOptions
+    return masterStyleOptions
       .filter((opt) => {
         if (onlyWithPhoto && !opt.imageUrl) return false;
         if (batchFilter !== 'ALL' && opt.batchId !== batchFilter) return false;
@@ -420,37 +546,44 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
         return true;
       })
       .slice(0, 80);
-  }, [visualCatalogOptions, deferredSearch, onlyWithPhoto, batchFilter, slotFilter]);
+  }, [masterStyleOptions, deferredSearch, onlyWithPhoto, batchFilter, slotFilter]);
 
-  // O(1) STUDIO channel stock by normalizedKey (0 byte egress)
-  const studioStockByProductMap = useMemo(() => {
-    const map = new Map<string, { qty: number; sizes: Array<{ size: string; qty: number }> }>();
+  // O(1) STUDIO channel stock BOTH by exact SKU AND by normalized product name
+  const { studioStockBySkuMap, studioStockByProductMap } = useMemo(() => {
+    const bySku = new Map<string, number>();
+    const byProd = new Map<string, { qty: number; sizes: Array<{ size: string; qty: number }> }>();
+
     for (let i = 0; i < channelStocks.length; i++) {
       const cs = channelStocks[i];
       if (!cs) continue;
       const qty = Math.max(0, Number(cs.studioQty) || 0);
       if (qty <= 0) continue;
       const sku = String(cs.sku || '').trim().toUpperCase();
+      if (sku) {
+        bySku.set(sku, (bySku.get(sku) || 0) + qty);
+      }
+
       const master = sku ? catalogSkuMap.get(sku) : undefined;
       const name = resolveProductName(sku, cs.produk || cs.nama_produk || '', master);
       const key = normalizeDisplayProductKey(name);
       if (!key) continue;
       const size = resolveProductDisplaySize(sku, cs.size, master?.s || (master?.size as string | undefined)) || 'Default';
-      let entry = map.get(key);
+
+      let entry = byProd.get(key);
       if (!entry) {
         entry = { qty: 0, sizes: [] };
-        map.set(key, entry);
+        byProd.set(key, entry);
       }
       entry.qty += qty;
       const sz = entry.sizes.find((s) => s.size === size);
       if (sz) sz.qty += qty;
       else entry.sizes.push({ size, qty });
     }
-    map.forEach((v) => v.sizes.sort((a, b) => getSizeWeight(a.size) - getSizeWeight(b.size)));
-    return map;
+    byProd.forEach((v) => v.sizes.sort((a, b) => getSizeWeight(a.size) - getSizeWeight(b.size)));
+    return { studioStockBySkuMap: bySku, studioStockByProductMap: byProd };
   }, [channelStocks, catalogSkuMap]);
 
-  // Deduplicated items across ALL looks in currentSession
+  // Deduplicated items across ALL looks in currentSession (SKU-exact for catalog items!)
   const sessionUniqueItems = useMemo(() => {
     if (!currentSession) return [];
     const map = new Map<
@@ -469,7 +602,9 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
         const dk =
           it.source === 'custom'
             ? `custom::${it.productionCode || it.normalizedKey}`
-            : `cat::${it.normalizedKey}`;
+            : it.sku
+              ? `sku::${it.sku}`
+              : `cat::${it.normalizedKey}`;
         const existing = map.get(dk);
         if (!existing) {
           map.set(dk, {
@@ -489,12 +624,19 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
     return Array.from(map.values());
   }, [currentSession]);
 
-  // Collect SKUs needed for WH stock lookup (only catalog items not in STUDIO)
+  // Collect SKUs needed for WH stock lookup (session items missing from STUDIO + active pickerStyle SKUs)
   const missingStudioSkus = useMemo(() => {
     if (!canViewWarehouseStock) return [] as string[];
     const skuSet = new Set<string>();
+
     sessionUniqueItems.forEach(({ item }) => {
       if (item.source === 'custom') return;
+      if (item.sku) {
+        if ((studioStockBySkuMap.get(item.sku) || 0) <= 0) {
+          skuSet.add(item.sku);
+        }
+        return;
+      }
       const studioQty = studioStockByProductMap.get(item.normalizedKey)?.qty || 0;
       if (studioQty > 0) return;
       const variants = productNameToMasterSkusMap.get(item.normalizedKey) || [];
@@ -502,14 +644,25 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
         const s = String(v.k || (v as any).sku || '').trim().toUpperCase();
         if (s) skuSet.add(s);
       });
-      if (item.sku) skuSet.add(item.sku);
     });
+
+    if (pickerStyle) {
+      pickerStyle.allSkus.forEach((s) => skuSet.add(s));
+    }
+
     return Array.from(skuSet).sort();
-  }, [canViewWarehouseStock, sessionUniqueItems, studioStockByProductMap, productNameToMasterSkusMap]);
+  }, [
+    canViewWarehouseStock,
+    sessionUniqueItems,
+    pickerStyle,
+    studioStockBySkuMap,
+    studioStockByProductMap,
+    productNameToMasterSkusMap,
+  ]);
 
   const missingStudioSkusSig = useMemo(() => missingStudioSkus.join('|'), [missingStudioSkus]);
 
-  // Local-first WH stock load for active session items
+  // Local-first WH stock load for active session & open variant picker
   useEffect(() => {
     if (!canViewWarehouseStock || !missingStudioSkusSig) return;
     if (lastFetchedWhSigRef.current === missingStudioSkusSig) return;
@@ -560,73 +713,43 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
     };
   }, [canViewWarehouseStock, missingStudioSkusSig, missingStudioSkus]);
 
-  // O(1) WH availability map by normalizedKey
-  const whAvailabilityByProductMap = useMemo(() => {
-    const out = new Map<
-      string,
-      {
-        totalQty: number;
-        variants: Array<{ sku: string; nama_produk: string; size: string; qty: number; bestLocation: string; bestPriority: number }>;
-      }
-    >();
-    if (!canViewWarehouseStock) return out;
-
-    sessionUniqueItems.forEach(({ item }) => {
-      if (item.source === 'custom') return;
-      const masterVariants = productNameToMasterSkusMap.get(item.normalizedKey) || [];
-      const variants: Array<{
-        sku: string;
-        nama_produk: string;
-        size: string;
-        qty: number;
-        bestLocation: string;
-        bestPriority: number;
-      }> = [];
+  const getExactSkuWhAvailability = useCallback(
+    (sku: string, fallbackName: string, fallbackSize: string) => {
+      if (!canViewWarehouseStock || !sku) return null;
+      const rows = whStockBySku[sku] || [];
       let totalQty = 0;
-
-      masterVariants.forEach((m) => {
-        const sku = String(m.k || (m as any).sku || '').trim().toUpperCase();
-        if (!sku) return;
-        const rows = whStockBySku[sku] || [];
-        let skuWhQty = 0;
-        let bestLoc = 'Warehouse';
-        let bestPri = 99;
-        rows.forEach((r) => {
-          const q = Number(r.sisa_stok || 0);
-          if (q <= 0) return;
-          const pri = getPickingPriority(r.lokasi);
-          if (pri <= 2) {
-            skuWhQty += q;
-            if (pri < bestPri || (pri === bestPri && q > 0)) {
-              bestPri = pri;
-              bestLoc = r.lokasi;
-            }
+      let bestLoc = 'Warehouse';
+      let bestPri = 99;
+      rows.forEach((r) => {
+        const q = Number(r.sisa_stok || 0);
+        if (q <= 0) return;
+        const pri = getPickingPriority(r.lokasi);
+        if (pri <= 2) {
+          totalQty += q;
+          if (pri < bestPri) {
+            bestPri = pri;
+            bestLoc = r.lokasi;
           }
-        });
-        if (skuWhQty > 0) {
-          totalQty += skuWhQty;
-          variants.push({
-            sku,
-            nama_produk: cleanProductName(m.p || item.productName),
-            size: String(m.s || 'Default').trim() || 'Default',
-            qty: skuWhQty,
-            bestLocation: bestLoc,
-            bestPriority: bestPri,
-          });
         }
       });
+      if (totalQty <= 0) return null;
+      const master = catalogSkuMap.get(sku);
+      return {
+        totalQty,
+        bestVariant: {
+          sku,
+          nama_produk: cleanProductName(master?.p || fallbackName),
+          size: resolveProductDisplaySize(sku, master?.s || fallbackSize) || 'Default',
+          qty: totalQty,
+          bestLocation: bestLoc,
+          bestPriority: bestPri,
+        },
+      };
+    },
+    [canViewWarehouseStock, whStockBySku, catalogSkuMap]
+  );
 
-      variants.sort((a, b) => {
-        if (a.bestPriority !== b.bestPriority) return a.bestPriority - b.bestPriority;
-        return b.qty - a.qty;
-      });
-      out.set(item.normalizedKey, { totalQty, variants });
-    });
-
-    return out;
-  }, [canViewWarehouseStock, sessionUniqueItems, productNameToMasterSkusMap, whStockBySku]);
-
-  // Evaluate Rekap Kebutuhan 4 Buckets
+  // Evaluate Rekap Kebutuhan 4 Buckets (SKU-Exact!)
   const evaluatedNeeds = useMemo(() => {
     return sessionUniqueItems.map(({ dedupKey, item, usedInLooks, neededQty }) => {
       if (item.source === 'custom') {
@@ -636,46 +759,118 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
           usedInLooks,
           neededQty,
           bucket: 'custom_or_empty' as const,
-          studioSummary: { qty: 0, sizes: [] as Array<{ size: string; qty: number }> },
-          whAvail: undefined,
+          studioQty: 0,
+          studioSizesSummary: '',
+          whTotalQty: 0,
+          bestWhVariant: null as {
+            sku: string;
+            nama_produk: string;
+            size: string;
+            qty: number;
+            bestLocation: string;
+            bestPriority: number;
+          } | null,
           storeStocks: [] as Array<{ store: string; qty: number; sku: string; size: string }>,
+          otherSizeHint: '',
         };
       }
 
-      const studioSummary = studioStockByProductMap.get(item.normalizedKey) || { qty: 0, sizes: [] };
-      const whAvail = canViewWarehouseStock ? whAvailabilityByProductMap.get(item.normalizedKey) : undefined;
+      // 1. Studio stock (SKU exact if available, else fallback product)
+      let studioQty = 0;
+      let studioSizesSummary = '';
+      if (item.sku) {
+        studioQty = studioStockBySkuMap.get(item.sku) || 0;
+        if (studioQty > 0) {
+          studioSizesSummary = `${item.preferredSize || 'Default'}: ${studioQty}`;
+        }
+      } else {
+        const st = studioStockByProductMap.get(item.normalizedKey);
+        studioQty = st?.qty || 0;
+        studioSizesSummary = st?.sizes.map((s) => `${s.size}:${s.qty}`).join(', ') || '';
+      }
 
-      // Aggregate store stocks across all size variants from productCatalog + extraDealposBySku
-      const storeTotals = new Map<string, { store: string; qty: number; sku: string; size: string }>();
-      const variants = productNameToMasterSkusMap.get(item.normalizedKey) || [];
-      variants.forEach((v) => {
-        const vSku = String(v.k || (v as any).sku || '').trim().toUpperCase();
-        const perStores = extractStoreStockFromProduct(v, extraDealposBySku[vSku]);
-        perStores.forEach(({ store, qty }) => {
-          const prev = storeTotals.get(store);
-          if (prev) {
-            prev.qty += qty;
-          } else {
-            storeTotals.set(store, {
-              store,
-              qty,
-              sku: vSku,
-              size: String(v.s || 'Default').trim() || 'Default',
-            });
+      // 2. WH stock (SKU exact if available, else fallback product variants)
+      let whTotalQty = 0;
+      let bestWhVariant: {
+        sku: string;
+        nama_produk: string;
+        size: string;
+        qty: number;
+        bestLocation: string;
+        bestPriority: number;
+      } | null = null;
+
+      if (canViewWarehouseStock) {
+        if (item.sku) {
+          const exactWh = getExactSkuWhAvailability(item.sku, item.productName, item.preferredSize || 'Default');
+          if (exactWh) {
+            whTotalQty = exactWh.totalQty;
+            bestWhVariant = exactWh.bestVariant;
           }
+        } else {
+          const variants = productNameToMasterSkusMap.get(item.normalizedKey) || [];
+          variants.forEach((v) => {
+            const vSku = String(v.k || (v as any).sku || '').trim().toUpperCase();
+            const res = getExactSkuWhAvailability(vSku, v.p || item.productName, String(v.s || 'Default'));
+            if (res) {
+              whTotalQty += res.totalQty;
+              if (
+                !bestWhVariant ||
+                res.bestVariant.bestPriority < bestWhVariant.bestPriority ||
+                (res.bestVariant.bestPriority === bestWhVariant.bestPriority && res.totalQty > bestWhVariant.qty)
+              ) {
+                bestWhVariant = res.bestVariant;
+              }
+            }
+          });
+        }
+      }
+
+      // 3. Store stock (SKU exact if available, else aggregate product variants)
+      const storeStocks: Array<{ store: string; qty: number; sku: string; size: string }> = [];
+      if (item.sku) {
+        const master = catalogSkuMap.get(item.sku);
+        const perStores = extractStoreStockFromProduct(master, extraDealposBySku[item.sku]);
+        perStores.forEach(({ store, qty }) => {
+          storeStocks.push({
+            store,
+            qty,
+            sku: item.sku!,
+            size: item.preferredSize || resolveProductDisplaySize(item.sku!, master?.s) || 'Default',
+          });
         });
-      });
-      const storeStocks = Array.from(storeTotals.values()).sort((a, b) => b.qty - a.qty);
+      } else {
+        const storeTotals = new Map<string, { store: string; qty: number; sku: string; size: string }>();
+        const variants = productNameToMasterSkusMap.get(item.normalizedKey) || [];
+        variants.forEach((v) => {
+          const vSku = String(v.k || (v as any).sku || '').trim().toUpperCase();
+          extractStoreStockFromProduct(v, extraDealposBySku[vSku]).forEach(({ store, qty }) => {
+            const prev = storeTotals.get(store);
+            if (prev) prev.qty += qty;
+            else storeTotals.set(store, { store, qty, sku: vSku, size: String(v.s || 'Default') });
+          });
+        });
+        storeStocks.push(...Array.from(storeTotals.values()).sort((a, b) => b.qty - a.qty));
+      }
 
       let bucket: 'studio' | 'borrow_wh' | 'take_store' | 'custom_or_empty' = 'custom_or_empty';
-      if (studioSummary.qty > 0) {
+      if (studioQty > 0) {
         bucket = 'studio';
-      } else if (whAvail && whAvail.totalQty > 0) {
+      } else if (whTotalQty > 0 && bestWhVariant) {
         bucket = 'borrow_wh';
       } else if (storeStocks.length > 0) {
         bucket = 'take_store';
       } else {
         bucket = 'custom_or_empty';
+      }
+
+      // Hint jika SKU exact 0, apakah size lain di warna yang sama punya stok di Studio/WH
+      let otherSizeHint = '';
+      if (bucket === 'custom_or_empty' && item.sku) {
+        const sameColorProduct = studioStockByProductMap.get(item.normalizedKey);
+        if (sameColorProduct && sameColorProduct.qty > 0) {
+          otherSizeHint = `Size lain ada di Studio: ${sameColorProduct.sizes.map((s) => `${s.size}(${s.qty})`).join(', ')}`;
+        }
       }
 
       return {
@@ -684,12 +879,24 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
         usedInLooks,
         neededQty,
         bucket,
-        studioSummary,
-        whAvail,
+        studioQty,
+        studioSizesSummary,
+        whTotalQty,
+        bestWhVariant,
         storeStocks,
+        otherSizeHint,
       };
     });
-  }, [sessionUniqueItems, studioStockByProductMap, canViewWarehouseStock, whAvailabilityByProductMap, productNameToMasterSkusMap, extraDealposBySku]);
+  }, [
+    sessionUniqueItems,
+    studioStockBySkuMap,
+    studioStockByProductMap,
+    canViewWarehouseStock,
+    getExactSkuWhAvailability,
+    productNameToMasterSkusMap,
+    catalogSkuMap,
+    extraDealposBySku,
+  ]);
 
   const buckets = useMemo(() => {
     return {
@@ -706,18 +913,68 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
     return map;
   }, [evaluatedNeeds]);
 
-  // Actions: Add Catalog Product to currentLook
-  const handleAddCatalogProductToLook = async (opt: CatalogVisualOption) => {
+  const addOrUpdateCatalogItemInLook = async (params: {
+    style: MasterStyleOption;
+    color: MasterStyleColorGroup;
+    variant: MasterStyleSizeVariant;
+    notes?: string;
+    replaceItemId?: string | null;
+  }) => {
     if (!currentSession || !currentLook) return;
+    const skuPhoto = katalogPhotoBySkuMap.get(params.variant.sku)?.imageUrl;
+    const resolvedPhoto = skuPhoto || params.style.imageUrl || undefined;
+
+    if (params.replaceItemId) {
+      const nextSessions = sessions.map((s) =>
+        s.id !== currentSession.id
+          ? s
+          : {
+              ...s,
+              updatedAt: new Date().toISOString(),
+              looks: s.looks.map((l) =>
+                l.id !== currentLook.id
+                  ? l
+                  : {
+                      ...l,
+                      items: l.items.map((it) =>
+                        it.id !== params.replaceItemId
+                          ? it
+                          : {
+                              ...it,
+                              productName: params.color.productName,
+                              normalizedKey: params.color.normalizedKey,
+                              baseStyle: params.style.baseStyle,
+                              colorLabel: params.color.colorLabel,
+                              sku: params.variant.sku,
+                              preferredSize: params.variant.size,
+                              imageUrl: resolvedPhoto || it.imageUrl,
+                              notes: params.notes !== undefined ? params.notes : it.notes,
+                            }
+                      ),
+                    }
+              ),
+            }
+      );
+      await persistSessions(
+        nextSessions,
+        `Varian diperbarui ke ${params.color.colorLabel} · Size ${params.variant.size}`
+      );
+      return;
+    }
+
     const newItem: StudioStylingLookItem = {
       id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       source: 'catalog',
-      slot: opt.slot,
-      productName: opt.productName,
-      normalizedKey: opt.normalizedKey,
-      sku: opt.sampleSku || undefined,
-      imageUrl: opt.imageUrl || undefined,
-      catalogBatchName: opt.batchName || undefined,
+      slot: params.style.slot,
+      productName: params.color.productName,
+      normalizedKey: params.color.normalizedKey,
+      baseStyle: params.style.baseStyle,
+      colorLabel: params.color.colorLabel,
+      sku: params.variant.sku,
+      preferredSize: params.variant.size,
+      imageUrl: resolvedPhoto,
+      catalogBatchName: params.style.batchName || undefined,
+      notes: params.notes?.trim() || undefined,
       addedAt: new Date().toISOString(),
       addedBy: session?.name || session?.username,
     };
@@ -733,7 +990,87 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
             ),
           }
     );
-    await persistSessions(nextSessions, `"${opt.productName}" ditambahkan ke ${currentLook.title}`);
+    await persistSessions(
+      nextSessions,
+      `"${params.color.productName}" (${params.variant.size}) ditambahkan ke ${currentLook.title}`
+    );
+  };
+
+  // Open Variant Picker when clicking a Master Style card
+  const handleSelectStyleFromPicker = async (style: MasterStyleOption) => {
+    if (style.colors.length === 1 && style.colors[0].sizes.length === 1) {
+      await addOrUpdateCatalogItemInLook({
+        style,
+        color: style.colors[0],
+        variant: style.colors[0].sizes[0],
+      });
+      return;
+    }
+
+    // Pilih warna & size default yang paling siap (Studio > default pertama)
+    let defaultColorIdx = 0;
+    let defaultSku = style.colors[0]?.sizes[0]?.sku || '';
+    for (let ci = 0; ci < style.colors.length; ci++) {
+      const foundStudio = style.colors[ci].sizes.find((sz) => (studioStockBySkuMap.get(sz.sku) || 0) > 0);
+      if (foundStudio) {
+        defaultColorIdx = ci;
+        defaultSku = foundStudio.sku;
+        break;
+      }
+    }
+
+    setEditingLookItemId(null);
+    setPickerStyle(style);
+    setPickerColorIdx(defaultColorIdx);
+    setPickerSku(defaultSku);
+    setPickerNotes('');
+  };
+
+  // Reopen Variant Picker to change Color/Size on an existing Look card
+  const handleEditLookItemVariant = (item: StudioStylingLookItem) => {
+    const styleKey =
+      (item.sku ? styleKeyBySkuMap.get(item.sku) : undefined) ||
+      (item.baseStyle ? normalizeDisplayProductKey(item.baseStyle) : undefined) ||
+      extractBaseStyleAndColor(item.productName).baseStyleKey;
+    const styleOpt = masterStyleByKeyMap.get(styleKey);
+    if (!styleOpt) {
+      onShowToast('Model ini tidak ditemukan di Master Produk untuk ubah warna/size.', 'warning');
+      return;
+    }
+
+    let cIdx = styleOpt.colors.findIndex((c) => c.normalizedKey === item.normalizedKey);
+    if (cIdx === -1) cIdx = 0;
+    const matchedSize =
+      styleOpt.colors[cIdx].sizes.find((sz) => sz.sku === item.sku) || styleOpt.colors[cIdx].sizes[0];
+
+    setEditingLookItemId(item.id);
+    setPickerStyle(styleOpt);
+    setPickerColorIdx(cIdx);
+    setPickerSku(matchedSize?.sku || '');
+    setPickerNotes(item.notes || '');
+  };
+
+  const handleConfirmVariantPicker = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pickerStyle) return;
+    const colorGroup = pickerStyle.colors[pickerColorIdx] || pickerStyle.colors[0];
+    if (!colorGroup) return;
+    const variant = colorGroup.sizes.find((sz) => sz.sku === pickerSku) || colorGroup.sizes[0];
+    if (!variant) return;
+
+    const targetStyle = pickerStyle;
+    const replaceId = editingLookItemId;
+    const notesVal = pickerNotes;
+    setPickerStyle(null);
+    setEditingLookItemId(null);
+
+    await addOrUpdateCatalogItemInLook({
+      style: targetStyle,
+      color: colorGroup,
+      variant,
+      notes: notesVal,
+      replaceItemId: replaceId,
+    });
   };
 
   const handleRemoveItemFromLook = async (lookId: string, itemId: string) => {
@@ -943,12 +1280,16 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
   const handleRefreshStoreStocks = async () => {
     const targetSkus = new Set<string>();
     evaluatedNeeds
-      .filter((n) => n.item.source === 'catalog' && n.studioSummary.qty === 0 && !(n.whAvail && n.whAvail.totalQty > 0))
+      .filter((n) => n.item.source === 'catalog' && n.studioQty === 0 && n.whTotalQty === 0)
       .forEach((n) => {
-        (productNameToMasterSkusMap.get(n.item.normalizedKey) || []).forEach((m) => {
-          const sku = String(m.k || (m as any).sku || '').trim().toUpperCase();
-          if (sku) targetSkus.add(sku);
-        });
+        if (n.item.sku) {
+          targetSkus.add(n.item.sku);
+        } else {
+          (productNameToMasterSkusMap.get(n.item.normalizedKey) || []).forEach((m) => {
+            const sku = String(m.k || (m as any).sku || '').trim().toUpperCase();
+            if (sku) targetSkus.add(sku);
+          });
+        }
       });
 
     const skuList = Array.from(targetSkus).sort();
@@ -981,7 +1322,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
     try {
       const batches = await loadKatalogBatches();
       setKatalogBatches(batches);
-      onShowToast('Foto katalog berhasil diperbarui', 'success');
+      onShowToast('Referensi foto katalog berhasil diperbarui', 'success');
     } catch {
       onShowToast('Gagal memuat ulang foto katalog', 'error');
     } finally {
@@ -989,9 +1330,9 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
     }
   };
 
-  // Borrow to Cart handlers
+  // Borrow exact selected SKU+Size to Cart
   const handleBorrowWhSingle = (need: (typeof evaluatedNeeds)[number]) => {
-    const best = need.whAvail?.variants[0];
+    const best = need.bestWhVariant;
     if (!best) return;
     onAddProductsToBorrowCart(
       [
@@ -1014,7 +1355,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
     }
     const payload: DisplayBorrowCartItem[] = [];
     buckets.borrowWh.forEach((n) => {
-      const best = n.whAvail?.variants[0];
+      const best = n.bestWhVariant;
       if (!best) return;
       const existing = payload.find((p) => p.sku === best.sku);
       if (existing) existing.qty += 1;
@@ -1042,7 +1383,9 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
         .slice(0, 4)
         .map((s) => `${s.store} (${s.qty})`)
         .join(', ');
-      return `${idx + 1}. [${n.item.slot}] ${n.item.productName} (${n.usedInLooks.join(', ')}) → Store: ${storesText}`;
+      const sizeStr = n.item.preferredSize ? ` [${n.item.preferredSize}]` : '';
+      const skuStr = n.item.sku ? ` (${n.item.sku})` : '';
+      return `${idx + 1}. [${n.item.slot}] ${n.item.productName}${sizeStr}${skuStr} — ${n.usedInLooks.join(', ')} → Store: ${storesText}`;
     });
     const txt = `Daftar Tarikan Store — Studio Mix & Match (${currentSession?.name || 'Styling'})\n\n${lines.join('\n')}`;
     try {
@@ -1058,11 +1401,13 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
       onShowToast('Tidak ada item yang perlu diambil dari Store', 'info');
       return;
     }
-    const rowsCsv: string[][] = [['Kategori', 'Nama Produk', 'Dipakai Di', 'Stok Tersedia di Store']];
+    const rowsCsv: string[][] = [['Kategori', 'SKU', 'Nama Produk', 'Size', 'Dipakai Di', 'Stok Tersedia di Store']];
     buckets.takeStore.forEach((n) => {
       rowsCsv.push([
         n.item.slot,
+        n.item.sku || '',
         n.item.productName,
+        n.item.preferredSize || '',
         n.usedInLooks.join('; '),
         n.storeStocks.map((s) => `${s.store}:${s.qty}`).join('; '),
       ]);
@@ -1102,7 +1447,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
               <div class="c-meta">
                 <div class="c-slot">${escapeHtml(it.slot)}${it.productionCode ? ` · ${escapeHtml(it.productionCode)}` : ''}</div>
                 <div class="c-name">${escapeHtml(it.productName)}</div>
-                ${it.preferredSize ? `<div class="c-sub">Size: ${escapeHtml(it.preferredSize)}</div>` : ''}
+                ${it.sku || it.preferredSize ? `<div class="c-sub">${it.preferredSize ? `Size: ${escapeHtml(it.preferredSize)}` : ''}${it.sku ? ` · ${escapeHtml(it.sku)}` : ''}</div>` : ''}
                 ${it.notes ? `<div class="c-sub">${escapeHtml(it.notes)}</div>` : ''}
               </div>
             </div>
@@ -1125,9 +1470,9 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
       .map((n, idx) => {
         const statusLabel =
           n.bucket === 'studio'
-            ? `Ada di Studio (${n.studioSummary.qty} pcs)`
+            ? `Ada di Studio (${n.studioQty} pcs)`
             : n.bucket === 'borrow_wh'
-              ? `Pinjam Gudang (${n.whAvail?.totalQty || 0} pcs)`
+              ? `Pinjam Gudang (${n.whTotalQty} pcs)`
               : n.bucket === 'take_store'
                 ? `Ambil Store (${n.storeStocks.slice(0, 3).map((s) => `${s.store}:${s.qty}`).join(', ')})`
                 : n.item.source === 'custom'
@@ -1136,8 +1481,9 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
         return `
           <tr>
             <td>${idx + 1}</td>
+            <td style="font-family:monospace;">${escapeHtml(n.item.sku || n.item.productionCode || '-')}</td>
             <td>${escapeHtml(n.item.productName)}</td>
-            <td>${escapeHtml(n.item.slot)}</td>
+            <td>${escapeHtml(n.item.preferredSize || '-')}</td>
             <td>${escapeHtml(n.usedInLooks.join(', '))}</td>
             <td><strong>${escapeHtml(statusLabel)}</strong></td>
           </tr>
@@ -1167,7 +1513,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
             .c-meta { padding: 5px; }
             .c-slot { font-size: 9px; font-weight: 700; text-transform: uppercase; color: #4f46e5; }
             .c-name { font-size: 10.5px; font-weight: 700; margin-top: 2px; }
-            .c-sub { font-size: 9.5px; color: #475569; margin-top: 2px; }
+            .c-sub { font-size: 9.5px; color: #475569; margin-top: 2px; font-family: monospace; }
             table { width: 100%; border-collapse: collapse; margin-top: 10px; }
             th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; }
             th { background: #f8fafc; font-size: 10px; text-transform: uppercase; }
@@ -1177,14 +1523,14 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
           <div class="top">
             <div>
               <h1>LOOKBOOK STUDIO MIX &amp; MATCH — ${escapeHtml(currentSession.name)}</h1>
-              <div>Tanggal Shoot: ${escapeHtml(currentSession.shootDate || '-')} · Total Look: ${currentSession.looks.length} · Total Item Unik: ${evaluatedNeeds.length}</div>
+              <div>Tanggal Shoot: ${escapeHtml(currentSession.shootDate || '-')} · Total Look: ${currentSession.looks.length} · Total Varian Unik: ${evaluatedNeeds.length}</div>
             </div>
           </div>
           ${looksHtml}
           <h3>Rekap Kebutuhan Produk</h3>
           <table>
             <thead>
-              <tr><th>#</th><th>Produk</th><th>Kategori</th><th>Dipakai Di</th><th>Status &amp; Sumber Stok</th></tr>
+              <tr><th>#</th><th>SKU / Kode</th><th>Produk</th><th>Size</th><th>Dipakai Di</th><th>Status &amp; Sumber Stok</th></tr>
             </thead>
             <tbody>${rekapRows}</tbody>
           </table>
@@ -1219,7 +1565,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
               )}
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              Susun lookbook foto outfit dari katalog maupun produk baru (kode produksi / non-SKU), lalu rekap stok Studio, Gudang &amp; Store.
+              Pilih model dari Master Produk (dengan referensi foto Katalog), tentukan <strong>Warna &amp; Size (SKU)</strong>, atau tambah produk baru (kode produksi), lalu rekap stok Studio, Gudang &amp; Store.
             </p>
           </div>
 
@@ -1247,7 +1593,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
               onClick={handleReloadKatalogPhotos}
               disabled={loadingKatalogPhotos || loadingChannelStock}
               className="h-9 w-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer disabled:opacity-50"
-              title="Muat ulang foto katalog & sesi"
+              title="Muat ulang referensi foto katalog & sesi"
             >
               <RefreshCw className={`w-4 h-4 ${loadingKatalogPhotos || loadingSessions ? 'animate-spin' : ''}`} />
             </button>
@@ -1348,12 +1694,12 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                   : 'text-slate-600 dark:text-slate-300'
               }`}
             >
-              Pilih Foto Katalog
+              Pilih Master Produk
             </button>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-            {/* LEFT PANEL: Visual Catalog Picker */}
+            {/* LEFT PANEL: Master Produk Picker (Foto Katalog sebagai Referensi) */}
             <div
               className={`lg:col-span-5 bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 p-3 space-y-3 ${
                 mobileBoardTab === 'catalog' ? 'block' : 'hidden lg:block'
@@ -1366,7 +1712,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                     type="text"
                     value={catalogSearch}
                     onChange={(e) => setCatalogSearch(e.target.value)}
-                    placeholder="Cari nama produk, nomor katalog, atau SKU..."
+                    placeholder="Cari nama produk, warna, nomor katalog, atau SKU..."
                     className="w-full h-10 pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] text-xs font-medium text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/30"
                   />
                 </div>
@@ -1378,7 +1724,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                     className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200 flex-1 min-w-[120px]"
                     aria-label="Filter batch katalog"
                   >
-                    <option value="ALL">Semua Katalog</option>
+                    <option value="ALL">Semua Referensi Katalog</option>
                     {katalogBatchOptions.map((b) => (
                       <option key={b.id} value={b.id}>
                         {b.name}
@@ -1412,21 +1758,21 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                 </div>
               </div>
 
-              {/* Photo Cards Grid */}
+              {/* Master Style Cards Grid (Photo from Katalog Reference) */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 gap-2 max-h-[64vh] overflow-y-auto pr-0.5">
-                {filteredCatalogOptions.map((opt) => (
+                {filteredStyleOptions.map((opt) => (
                   <button
-                    key={opt.normalizedKey}
+                    key={opt.styleKey}
                     type="button"
-                    onClick={() => handleAddCatalogProductToLook(opt)}
+                    onClick={() => handleSelectStyleFromPicker(opt)}
                     className="group text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 hover:border-indigo-400 dark:hover:border-indigo-600 overflow-hidden transition-all cursor-pointer flex flex-col"
-                    title={`Tambahkan "${opt.productName}" ke ${currentLook?.title || 'Look'}`}
+                    title={`Pilih warna & size untuk "${opt.baseStyle}"`}
                   >
                     <div className="relative aspect-[3/4] w-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                       {opt.imageUrl ? (
                         <img
                           src={opt.imageUrl}
-                          alt={opt.productName}
+                          alt={opt.baseStyle}
                           loading="lazy"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
@@ -1439,23 +1785,26 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                       <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-900/75 text-white text-[9.5px] font-bold">
                         {opt.slot}
                       </span>
+                      <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-white/90 dark:bg-slate-900/90 text-slate-800 dark:text-slate-100 text-[9.5px] font-bold shadow-xs">
+                        {opt.colors.length} warna
+                      </span>
                       <span className="absolute bottom-1.5 right-1.5 w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-sm opacity-90 group-hover:opacity-100">
                         <Plus className="w-3.5 h-3.5" />
                       </span>
                     </div>
                     <div className="p-2 flex-1 flex flex-col justify-between">
                       <div className="text-[11px] font-bold text-slate-900 dark:text-slate-100 line-clamp-2 leading-snug">
-                        {opt.productName}
+                        {opt.baseStyle}
                       </div>
-                      {opt.batchName && (
-                        <div className="text-[9.5px] text-slate-400 truncate mt-1">{opt.batchName}</div>
-                      )}
+                      <div className="text-[9.5px] text-slate-400 truncate mt-1">
+                        {opt.batchName ? `Ref: ${opt.batchName}` : `${opt.allSkus.length} SKU Master`}
+                      </div>
                     </div>
                   </button>
                 ))}
-                {filteredCatalogOptions.length === 0 && (
+                {filteredStyleOptions.length === 0 && (
                   <div className="col-span-full py-10 text-center text-xs text-slate-500">
-                    Tidak ada produk yang cocok. Coba ubah filter atau klik <strong>+ Produk Baru (Non-SKU)</strong>.
+                    Tidak ada model Master Produk yang cocok. Coba ubah filter atau klik <strong>+ Produk Baru (Non-SKU)</strong>.
                   </div>
                 )}
               </div>
@@ -1551,7 +1900,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                     {currentLook?.title || 'Look 1'} masih kosong
                   </p>
                   <p className="text-[11px] text-slate-500 max-w-md mx-auto">
-                    Klik foto produk di panel katalog untuk memadukan outfit, atau klik <strong>+ Produk Baru (Non-SKU)</strong> untuk barang kode produksi yang belum ada di katalog.
+                    Klik produk Master di panel kiri untuk memilih <strong>Warna &amp; Size (SKU)</strong>, atau klik <strong>+ Produk Baru (Non-SKU)</strong> untuk barang kode produksi.
                   </p>
                 </div>
               ) : (
@@ -1560,7 +1909,9 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                     const dk =
                       it.source === 'custom'
                         ? `custom::${it.productionCode || it.normalizedKey}`
-                        : `cat::${it.normalizedKey}`;
+                        : it.sku
+                          ? `sku::${it.sku}`
+                          : `cat::${it.normalizedKey}`;
                     const evalNeed = evaluatedByDedupKey.get(dk);
 
                     return (
@@ -1595,24 +1946,45 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                             <div className="text-xs font-bold text-slate-900 dark:text-white leading-snug">
                               {it.productName}
                             </div>
-                            {it.source === 'custom' && (
-                              <div className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 text-[10px] font-bold font-mono">
-                                <Tag className="w-2.5 h-2.5" />
-                                <span>{it.productionCode || 'NON-SKU'}</span>
-                              </div>
-                            )}
+
+                            {/* Warna, Size, SKU Master badges */}
+                            <div className="flex flex-wrap items-center gap-1 mt-1">
+                              {it.colorLabel && it.colorLabel !== 'Default' && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[10px] font-semibold">
+                                  <Palette className="w-2.5 h-2.5" />
+                                  {it.colorLabel}
+                                </span>
+                              )}
+                              {it.preferredSize && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold">
+                                  <Ruler className="w-2.5 h-2.5" />
+                                  {it.preferredSize}
+                                </span>
+                              )}
+                              {it.sku && (
+                                <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                                  {it.sku}
+                                </span>
+                              )}
+                              {it.source === 'custom' && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 text-[10px] font-bold font-mono">
+                                  <Tag className="w-2.5 h-2.5" />
+                                  <span>{it.productionCode || 'NON-SKU'}</span>
+                                </span>
+                              )}
+                            </div>
 
                             {/* Stock Status Pill */}
-                            <div className="mt-1.5">
+                            <div className="mt-1.5 space-y-1">
                               {evalNeed?.bucket === 'studio' ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300">
                                   <CheckCircle2 className="w-3 h-3" />
-                                  Ada di Studio ({evalNeed.studioSummary.qty})
+                                  Ada di Studio ({evalNeed.studioQty})
                                 </span>
                               ) : evalNeed?.bucket === 'borrow_wh' ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300">
                                   <ShoppingBag className="w-3 h-3" />
-                                  Pinjam Gudang ({evalNeed.whAvail?.totalQty})
+                                  Pinjam Gudang ({evalNeed.whTotalQty})
                                 </span>
                               ) : evalNeed?.bucket === 'take_store' ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300">
@@ -1626,24 +1998,42 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                               ) : (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-950/50 dark:text-rose-300">
                                   <AlertCircle className="w-3 h-3" />
-                                  Kosong (Studio/WH/Store)
+                                  {it.sku ? 'Kosong di SKU ini' : 'Pilih Warna & Size'}
                                 </span>
+                              )}
+
+                              {evalNeed?.otherSizeHint && (
+                                <div className="text-[10px] text-amber-700 dark:text-amber-300 font-medium">
+                                  {evalNeed.otherSizeHint}
+                                </div>
                               )}
                             </div>
                           </div>
 
-                          <input
-                            type="text"
-                            defaultValue={it.notes || ''}
-                            onBlur={(e) => {
-                              const nextVal = e.target.value.trim();
-                              if (nextVal !== (it.notes || '')) {
-                                void handleUpdateLookItemField(currentLook.id, it.id, { notes: nextVal });
-                              }
-                            }}
-                            placeholder="Catatan size/styling..."
-                            className="w-full h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] text-slate-700 dark:text-slate-200"
-                          />
+                          <div className="space-y-1.5 pt-1">
+                            {it.source === 'catalog' && (
+                              <button
+                                type="button"
+                                onClick={() => handleEditLookItemVariant(it)}
+                                className="w-full h-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 cursor-pointer"
+                              >
+                                <Palette className="w-3 h-3 text-indigo-600" />
+                                <span>{it.sku ? 'Ubah Warna / Size' : 'Pilih Warna & Size (SKU)'}</span>
+                              </button>
+                            )}
+                            <input
+                              type="text"
+                              defaultValue={it.notes || ''}
+                              onBlur={(e) => {
+                                const nextVal = e.target.value.trim();
+                                if (nextVal !== (it.notes || '')) {
+                                  void handleUpdateLookItemField(currentLook.id, it.id, { notes: nextVal });
+                                }
+                              }}
+                              placeholder="Catatan styling..."
+                              className="w-full h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] text-slate-700 dark:text-slate-200"
+                            />
+                          </div>
                         </div>
                       </div>
                     );
@@ -1730,16 +2120,17 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                   buckets.studio.map((n) => (
                     <div key={n.dedupKey} className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
                       <div className="min-w-0">
-                        <div className="font-bold text-slate-900 dark:text-white truncate">{n.item.productName}</div>
+                        <div className="font-bold text-slate-900 dark:text-white truncate">
+                          {n.item.productName} {n.item.preferredSize ? `(${n.item.preferredSize})` : ''}
+                        </div>
                         <div className="text-[11px] text-slate-500">
-                          {n.usedInLooks.join(', ')} ·{' '}
-                          <span className="font-mono">
-                            {n.studioSummary.sizes.map((s) => `${s.size}:${s.qty}`).join(', ')}
-                          </span>
+                          {n.item.sku && <span className="font-mono mr-1.5">{n.item.sku}</span>}
+                          <span>· {n.usedInLooks.join(', ')}</span>
+                          {n.studioSizesSummary && <span className="font-mono ml-1.5">· {n.studioSizesSummary}</span>}
                         </div>
                       </div>
                       <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
-                        {n.studioSummary.qty} pcs
+                        {n.studioQty} pcs
                       </span>
                     </div>
                   ))
@@ -1759,9 +2150,13 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                   buckets.borrowWh.map((n) => (
                     <div key={n.dedupKey} className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
                       <div className="min-w-0">
-                        <div className="font-bold text-slate-900 dark:text-white truncate">{n.item.productName}</div>
+                        <div className="font-bold text-slate-900 dark:text-white truncate">
+                          {n.item.productName} {n.item.preferredSize ? `(${n.item.preferredSize})` : ''}
+                        </div>
                         <div className="text-[11px] text-slate-500">
-                          {n.usedInLooks.join(', ')} · WH: <strong className="font-mono">{n.whAvail?.totalQty} pcs</strong>
+                          {n.item.sku && <span className="font-mono mr-1.5">{n.item.sku}</span>}
+                          <span>· {n.usedInLooks.join(', ')} · WH: </span>
+                          <strong className="font-mono">{n.whTotalQty} pcs</strong>
                         </div>
                       </div>
                       {canViewWarehouseStock && (
@@ -1792,9 +2187,14 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                   buckets.takeStore.map((n) => (
                     <div key={n.dedupKey} className="px-4 py-2.5 space-y-1 text-xs">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-slate-900 dark:text-white truncate">{n.item.productName}</span>
+                        <span className="font-bold text-slate-900 dark:text-white truncate">
+                          {n.item.productName} {n.item.preferredSize ? `(${n.item.preferredSize})` : ''}
+                        </span>
                         <span className="text-[11px] text-slate-500 shrink-0">{n.usedInLooks.join(', ')}</span>
                       </div>
+                      {n.item.sku && (
+                        <div className="text-[10.5px] font-mono text-slate-500">{n.item.sku}</div>
+                      )}
                       <div className="flex flex-wrap gap-1">
                         {n.storeStocks.slice(0, 5).map((s) => (
                           <span
@@ -1823,9 +2223,12 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                   buckets.customOrEmpty.map((n) => (
                     <div key={n.dedupKey} className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
                       <div className="min-w-0">
-                        <div className="font-bold text-slate-900 dark:text-white truncate">{n.item.productName}</div>
+                        <div className="font-bold text-slate-900 dark:text-white truncate">
+                          {n.item.productName} {n.item.preferredSize ? `(${n.item.preferredSize})` : ''}
+                        </div>
                         <div className="text-[11px] text-slate-500">
-                          {n.usedInLooks.join(', ')}
+                          {n.item.sku && <span className="font-mono mr-1.5">{n.item.sku}</span>}
+                          <span>· {n.usedInLooks.join(', ')}</span>
                           {n.item.productionCode ? ` · Kode: ${n.item.productionCode}` : ''}
                         </div>
                       </div>
@@ -1846,6 +2249,192 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Color & Size Variant Picker Modal (Master Produk SKU) */}
+      {pickerStyle && (() => {
+        const activeColor = pickerStyle.colors[pickerColorIdx] || pickerStyle.colors[0];
+        const activeVariant = activeColor?.sizes.find((sz) => sz.sku === pickerSku) || activeColor?.sizes[0];
+        const previewImg =
+          (activeVariant ? katalogPhotoBySkuMap.get(activeVariant.sku)?.imageUrl : undefined) ||
+          pickerStyle.imageUrl;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4">
+            <div className="w-full sm:max-w-lg bg-white dark:bg-[#131d31] rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                    Pilih Warna &amp; Size (Master SKU)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {pickerStyle.baseStyle} · {pickerStyle.slot}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPickerStyle(null);
+                    setEditingLookItemId(null);
+                  }}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirmVariantPicker} className="p-5 space-y-4 overflow-y-auto">
+                {/* Preview Reference Image + Selected Product Name */}
+                <div className="flex items-start gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+                  {previewImg ? (
+                    <img
+                      src={previewImg}
+                      alt={pickerStyle.baseStyle}
+                      className="w-16 h-20 object-cover rounded-lg border border-slate-200 dark:border-slate-700 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-16 h-20 rounded-lg bg-slate-200/70 dark:bg-slate-800 flex items-center justify-center text-slate-400 shrink-0">
+                      <Package className="w-5 h-5" />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      {activeColor?.productName || pickerStyle.baseStyle}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      SKU Terpilih: <strong className="text-indigo-600 dark:text-indigo-400">{activeVariant?.sku || '-'}</strong>
+                    </div>
+                    {pickerStyle.batchName && (
+                      <div className="text-[10.5px] text-slate-400">
+                        Referensi Foto Katalog: {pickerStyle.batchName}
+                        {pickerStyle.katalogNomor ? ` (#${pickerStyle.katalogNomor})` : ''}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* 1. Pilih Warna */}
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase flex items-center gap-1.5">
+                    <Palette className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>1. Pilih Warna ({pickerStyle.colors.length})</span>
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {pickerStyle.colors.map((col, idx) => {
+                      const active = idx === pickerColorIdx;
+                      const colStudioTotal = col.sizes.reduce((s, sz) => s + (studioStockBySkuMap.get(sz.sku) || 0), 0);
+                      return (
+                        <button
+                          key={col.colorKey}
+                          type="button"
+                          onClick={() => {
+                            setPickerColorIdx(idx);
+                            const prefSize =
+                              col.sizes.find((sz) => (studioStockBySkuMap.get(sz.sku) || 0) > 0) || col.sizes[0];
+                            setPickerSku(prefSize?.sku || '');
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                            active
+                              ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
+                              : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span>{col.colorLabel === 'Default' ? col.productName : col.colorLabel}</span>
+                          {colStudioTotal > 0 && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 font-bold">
+                              Studio {colStudioTotal}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 2. Pilih Size (SKU Master) */}
+                {activeColor && (
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase flex items-center gap-1.5">
+                      <Ruler className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>2. Pilih Size &amp; SKU ({activeColor.sizes.length})</span>
+                    </label>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {activeColor.sizes.map((sz) => {
+                        const active = sz.sku === activeVariant?.sku;
+                        const stQty = studioStockBySkuMap.get(sz.sku) || 0;
+                        const whInfo = canViewWarehouseStock
+                          ? getExactSkuWhAvailability(sz.sku, activeColor.productName, sz.size)
+                          : null;
+                        const storeTotal = extractStoreStockFromProduct(sz.master).reduce((s, r) => s + r.qty, 0);
+
+                        return (
+                          <button
+                            key={sz.sku}
+                            type="button"
+                            onClick={() => setPickerSku(sz.sku)}
+                            className={`p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-500 ring-1 ring-indigo-500/30'
+                                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                                {sz.size}
+                              </span>
+                              {stQty > 0 ? (
+                                <span className="text-[10px] font-bold text-emerald-600">Studio: {stQty}</span>
+                              ) : whInfo ? (
+                                <span className="text-[10px] font-bold text-indigo-600">WH: {whInfo.totalQty}</span>
+                              ) : storeTotal > 0 ? (
+                                <span className="text-[10px] font-bold text-amber-600">Store: {storeTotal}</span>
+                              ) : (
+                                <span className="text-[10px] text-slate-400">0</span>
+                              )}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-500 truncate mt-0.5">{sz.sku}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
+                    Catatan Styling (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={pickerNotes}
+                    onChange={(e) => setPickerNotes(e.target.value)}
+                    placeholder="Contoh: Dipakai model A, padukan dengan belt hitam..."
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] text-xs font-medium text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickerStyle(null);
+                      setEditingLookItemId(null);
+                    }}
+                    className="h-10 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="h-10 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    {editingLookItemId ? 'Simpan Warna & Size' : `Masukkan ke ${currentLook?.title || 'Look'}`}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Session Create / Rename Modal */}
       {sessionModalMode && (

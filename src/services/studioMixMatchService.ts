@@ -18,6 +18,8 @@ export interface StudioStylingLookItem {
   slot: StudioMixMatchSlot;
   productName: string;
   normalizedKey: string;
+  baseStyle?: string;
+  colorLabel?: string;
   sku?: string;
   productionCode?: string;
   imageUrl?: string;
@@ -143,6 +145,8 @@ function sanitizeSessionsList(raw: unknown): StudioStylingSession[] {
           slot: slotValid,
           productName,
           normalizedKey: normalizeDisplayProductKey(it.normalizedKey || productName),
+          baseStyle: it.baseStyle ? cleanProductName(String(it.baseStyle).trim()) : undefined,
+          colorLabel: it.colorLabel ? String(it.colorLabel).trim() : undefined,
           sku: it.sku ? String(it.sku).trim().toUpperCase() : undefined,
           productionCode: it.productionCode ? String(it.productionCode).trim().toUpperCase() : undefined,
           imageUrl: sanitizeImageUrl(it.imageUrl),

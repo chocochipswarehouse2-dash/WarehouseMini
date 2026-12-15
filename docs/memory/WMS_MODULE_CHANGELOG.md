@@ -4,6 +4,12 @@
 
 ---
 
+## v2.78.1 — 15 Desember 2026
+- **Refactor `Studio Mix & Match` Berbasis Master Produk SKU (Pilih Warna & Size, Katalog Murni Referensi Foto) (`StudioMixMatchTab.tsx`, `studioMixMatchService.ts`)**:
+  - **Katalog Produk sebagai Referensi Gambar Saja**: `katalogPhotoBySkuMap` & `katalogPhotoByModelKeyMap` (`normalizeModelRefKey`, mengabaikan tag seperti `(New)` & awalan seri hanya untuk pencocokan gambar) hanya menyediakan foto referensi, sedangkan seluruh item picker dikelompokkan dari **Master Produk (`mergedCatalog`)** via `extractBaseStyleAndColor`.
+  - **Pemilih Warna & Size (SKU Persis)**: Klik kartu model membuka modal **Pilih Warna & Size (Master SKU)** yang menampilkan chip Warna (beserta indikator stok Studio) dan Size + `SKU` (`font-mono`) beserta stok per SKU (`Studio`, `WH`, `Store`), sekaligus tombol **`Ubah Warna / Size`** langsung di kartu Look.
+  - **Pencocokan Stok SKU-Exact**: `StudioStylingLookItem` menyimpan `baseStyle`, `colorLabel`, `sku`, dan `preferredSize`; Rekap Kebutuhan (Studio / Pinjam Gudang / Ambil Store / Produksi) dan `Ajukan Pinjam` ke Cart kini memeriksa dan meminjam **SKU & Size persis**.
+
 ## v2.78.0 — 15 Desember 2026
 - **Upgrade Menyeluruh `Display LIVE` (Grup `Set`, Batas Warna Cerdas, Panel `Takeout`, Diff CSV, Cetak Ceklis & Scan SO) + Modul Baru `Studio Mix & Match` (Styling Lookbook) + Pengaturan Hak Akses (`LiveDisplayTab.tsx`, `LiveDisplayChecklistSoModal.tsx`, `StudioMixMatchTab.tsx`, `PeminjamanView.tsx`, `liveDisplayService.ts`, `studioMixMatchService.ts`, `permissions.ts`, `types.ts`, `WMS_FEATURE_REGISTRY.md`)**:
   - **Fix Konsistensi Grup `Set` (`liveDisplayService.ts`)**: `resolveDisplayCategoryGroup` kini memprioritaskan kata kunci `\b(one\s*set|oneset|set|suit)\b` dari nama produk maupun kategori sebelum `Bawahan`/`Atasan`, sehingga `Althea Set`, `Ameira Set Pink`, dan `Mirei Set` selalu masuk grup **`Set`**.
