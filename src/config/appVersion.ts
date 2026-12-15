@@ -15,20 +15,34 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.79.1",
-  "versionCode": 991,
+  "version": "v2.80.0",
+  "versionCode": 1000,
   "buildDate": "15 Desember 2026",
-  "buildHash": "wms-261215-v991-0951",
-  "releaseTitle": "WMS v2.79.1 — Pemulihan Otomatis Halaman Kerja Saat Update Versi",
+  "buildHash": "wms-261215-v1000-1007",
+  "releaseTitle": "WMS v2.80.0 — Kanban Outfit Studio Mix & Match, Drag-Drop Foto & Pill Katalog Draggable",
   "releaseNotes": [
-    "Pemulihan otomatis halaman aktif, tab Desktop terbuka, split-view Companion, dan sub-tab di 8 modul utama setelah update versi (0 byte egress)",
-    "Pindah antar tab Desktop yang sudah terbuka tidak lagi memicu reload pembaruan mendadak",
-    "Toast konfirmasi pemulihan halaman kerja pasca-update dan pembaruan teks proteksi di modal Update"
+    "Mode Kanban Outfit (Look 1, Look 2, dst.) di Studio Mix & Match dengan susunan vertikal Atas ke Bawah serta drag-drop pindah & salin antar Look",
+    "Drag & drop foto sendiri langsung ke kolom Look lalu pasangkan ke Master SKU atau Produk Baru Custom (upload otomatis ke Google Drive)",
+    "Pengingat pilih jumlah pinjam (1 pcs bergantian vs per Look) untuk SKU yang dipakai di beberapa Look sekaligus",
+    "Pill progres minimize Upload Katalog kini bebas digeser (draggable) dan tidak menutupi sidebar"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.79.1",
+    "versionCode": 991,
+    "buildDate": "15 Desember 2026",
+    "buildHash": "wms-261215-v991-0951",
+    "releaseTitle": "WMS v2.79.1 — Pemulihan Otomatis Halaman Kerja Saat Update Versi",
+    "releaseNotes": [
+      "Pemulihan otomatis halaman aktif, tab Desktop terbuka, split-view Companion, dan sub-tab di 8 modul utama setelah update versi (0 byte egress)",
+      "Pindah antar tab Desktop yang sudah terbuka tidak lagi memicu reload pembaruan mendadak",
+      "Toast konfirmasi pemulihan halaman kerja pasca-update dan pembaruan teks proteksi di modal Update"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.79.0",
     "versionCode": 990,
@@ -108,17 +122,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Renovasi input produk Form Peminjaman (SPS) ke model Cart dengan PhysicalScanInput dan auto-increment qty.",
       "Tambah Tab Display LIVE khusus chocolive dan Admin/Warehouse dengan 4 daftar lokasi studio (Shopee, TikTok, IG Live, Studio) tanpa terikat size, multi-campaign, import CSV, info stok antar-studio, serta kolom Stok Gudang Utama dan shortcut Ajukan Pinjam khusus tim Warehouse."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.75.3",
-    "versionCode": 953,
-    "buildDate": "13 Desember 2026",
-    "buildHash": "wms-261213-v953-1950",
-    "releaseTitle": "WMS v2.75.3 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Terapkan Anti-Collision Header Flexbox Law (flex-wrap, min-w-[240px] flex-1, tanpa shrink-0 pada grup tombol) pada ReturBarangTab (Rekap Tiket Retur Barang) serta 13 komponen lain dengan pola serupa: RekapToolbar, ShopeeTab, TikTokTab, OnlineMarketplaceTab, IGLiveTab, PerbaikanView, TrelloView, BalancingAnalyticsView, PickingTasksView, PresensiView, OnlineProcessBatchModal, LocationRelocationModal, & PutawayWorkspaceModal."
     ],
     "minSupportedVersion": "v2.0.0"
   }

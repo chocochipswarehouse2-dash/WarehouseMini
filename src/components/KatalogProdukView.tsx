@@ -39,6 +39,7 @@ import {
   SlidersHorizontal,
   Maximize2,
 } from 'lucide-react';
+import { DraggableFloatingBubble, BubbleDragHandle } from './common/DraggableFloatingBubble';
 import * as xlsx from 'xlsx';
 import JSZip from 'jszip';
 import { KatalogBatch, KatalogItem, KatalogVariant, UserSession } from '../types';
@@ -2030,35 +2031,45 @@ export const KatalogProdukView: React.FC<KatalogProdukViewProps> = ({ session, o
         uploadProgressMsg={uploadProgressMsg}
       />
 
-      {/* FLOATING BACKGROUND UPLOAD PROGRESS PILL (Saat Upload Modal di-Minimize) */}
+      {/* FLOATING BACKGROUND UPLOAD PROGRESS PILL (Draggable, saat Upload Modal di-Minimize) */}
       {uploadModalOpen && uploadModalMinimized && (
-        <div className="fixed bottom-4 left-4 z-[45] max-w-sm bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-700 rounded-2xl shadow-2xl px-3.5 py-2.5 flex items-center gap-3">
-          <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-            {isSavingUploadQueue ? (
-              <RefreshCw className="w-4 h-4 animate-spin" />
-            ) : (
-              <UploadCloud className="w-4 h-4" />
-            )}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
-              {isSavingUploadQueue
-                ? `Upload Katalog Berjalan (${uploadQueue.length} file)`
-                : `Antrean Upload Katalog (${uploadQueue.length} file)`}
+        <DraggableFloatingBubble
+          storageKey="katalog_upload_progress_pill"
+          defaultAnchor="bottom-right"
+          defaultOffset={{ x: 20, y: 88 }}
+          zIndexClass="z-[45]"
+          className="w-[min(calc(100vw-1.5rem),24rem)] sm:w-auto sm:max-w-sm"
+          ariaLabel="Progres Upload Katalog"
+        >
+          <div className="bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-700 rounded-2xl shadow-2xl px-3 py-2.5 flex items-center gap-2.5">
+            <BubbleDragHandle tone="light" className="-ml-0.5" />
+            <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+              {isSavingUploadQueue ? (
+                <RefreshCw className="w-4 h-4 animate-spin" />
+              ) : (
+                <UploadCloud className="w-4 h-4" />
+              )}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {uploadProgressMsg || 'Klik Buka untuk melihat rincian antrean.'}
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                {isSavingUploadQueue
+                  ? `Upload Katalog Berjalan (${uploadQueue.length} file)`
+                  : `Antrean Upload Katalog (${uploadQueue.length} file)`}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {uploadProgressMsg || 'Klik Buka untuk melihat rincian antrean.'}
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setUploadModalMinimized(false)}
+              className="h-8 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              <span>Buka</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setUploadModalMinimized(false)}
-            className="h-8 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-            <span>Buka</span>
-          </button>
-        </div>
+        </DraggableFloatingBubble>
       )}
 
       {/* MODAL CETAK KATALOG */}

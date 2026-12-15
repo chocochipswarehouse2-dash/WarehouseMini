@@ -4,6 +4,14 @@
 
 ---
 
+## v2.80.0 — 15 Desember 2026
+- **Mode `Kanban` Outfit (Atas → Bawah), Drag-Drop Foto Sendiri, & Pengingat Jumlah Pinjam SKU Bersama di `Studio Mix & Match` (`StudioMixMatchTab.tsx`)**:
+  - **Mode `Kanban` Look (`Look 1 | Look 2 | ...`)**: Menambahkan mode tampilan default **`Kanban`** berdampingan dengan `Grid` dan `Free-Style`. Kartu di setiap kolom Look (maupun `Grid` dan `Lookbook A4`) disusun vertikal otomatis **`Atas → Bawah`** (`Outer → Atasan → Dress → Set → Bawahan → Aksesoris → Lainnya`) via `sortLookItemsTopToBottom`. Mendukung **drag & drop pindah atau salin antar Look** (switch `Geser: Pindah | Geser: Salin` atau tahan `Alt`/`Ctrl`), serta tombol `Lebarkan` untuk menyembunyikan panel katalog kiri saat menyusun banyak Look.
+  - **Drag & Drop Foto Sendiri Langsung ke Kolom Look (`droppedPhotoState`)**: Tarik file gambar langsung dari komputer ke kolom Look (atau klik tombol `Foto` di header Look) -> foto otomatis tersimpan ke Google Drive lalu muncul modal cepat dengan 2 tab untuk dipasangkan ke **Pilih Master SKU** (nama, warna, size) atau **Produk Baru Custom** (kode produksi, plot posisi, nama produk baru).
+  - **Pengingat Jumlah Pinjam SKU Bersama (`borrowReminderModal`)**: Saat SKU yang sama dipakai di beberapa Look (mis. bawahan Look 1 disalin ke Look 5), Rekap Kebutuhan menampilkan badge `Dipakai di N Look`, dan tombol `Pinjam` / `Pinjam Semua dari Gudang` memunculkan konfirmasi cepat **`1 pcs · Bergantian`** (default) vs **`N pcs · Per Look`** sebelum dikirim ke Cart Peminjaman (0 byte egress).
+- **Pill Progres Minimize Upload Katalog Bebas Digeser (`KatalogProdukView.tsx`)**:
+  - Membungkus pill progres minimize upload katalog dengan **`DraggableFloatingBubble`** (`storageKey="katalog_upload_progress_pill"`, default `bottom-right` offset `{ x: 20, y: 88 }`) lengkap dengan handle grip sehingga bisa digeser bebas dan tidak lagi menutupi tombol Logout di sidebar kiri.
+
 ## v2.79.1 — 15 Desember 2026
 - **Pemulihan Otomatis Halaman Kerja Saat Update Versi (`workspaceState.ts`, `App.tsx`, `appUpdateService.ts`, `AppUpdateModal.tsx`, 8 Modul Multi-Tab)**:
   - **Root-Cause Sebelumnya**: Browser PWA/Vite wajib reload sekali untuk mengganti bundel JS versi terbaru, namun sebelumnya reload dari `/` PWA kembali ke `dashboard`, `openDesktopTabs` & `companionPage` hanya ada di RAM React (tidak tersimpan), dan `activeTab` di sub-modul selalu reset ke tab pertama.

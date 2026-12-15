@@ -29,6 +29,10 @@ import {
   ArrowUp,
   ArrowDown,
   Minus,
+  Columns3,
+  GripVertical,
+  Upload,
+  AlertTriangle,
 } from 'lucide-react';
 import { ChannelStockItem, KatalogBatch, ProductItem, StockRealtimeItem, UserSession } from '../../types';
 import { DisplayBorrowCartItem } from './LiveDisplayTab';
@@ -99,6 +103,28 @@ function stripSeriesPrefixForPhoto(name: string): string {
   return String(name || '')
     .replace(/^[A-Za-z0-9]{1,6}\s*-\s+/, '')
     .trim();
+}
+
+const OUTFIT_VERTICAL_RANK: Record<StudioMixMatchSlot, number> = {
+  Outer: 0,
+  Atasan: 1,
+  Dress: 2,
+  Set: 3,
+  Bawahan: 4,
+  Aksesoris: 5,
+  Lainnya: 6,
+};
+
+function getOutfitVerticalRank(slot: StudioMixMatchSlot): number {
+  return OUTFIT_VERTICAL_RANK[slot] ?? 6;
+}
+
+function sortLookItemsTopToBottom(items: StudioStylingLookItem[]): StudioStylingLookItem[] {
+  return [...items].sort((a, b) => {
+    const rankDiff = getOutfitVerticalRank(a.slot) - getOutfitVerticalRank(b.slot);
+    if (rankDiff !== 0) return rankDiff;
+    return String(a.addedAt || '').localeCompare(String(b.addedAt || ''));
+  });
 }
 
 function extractStoreStockFromProduct(
@@ -194,6 +220,11 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
   // Sub-view & Mobile split toggle
   const [subView, setSubView] = useState<'board' | 'rekap'>('board');
   const [mobileBoardTab, setMobileBoardTab] = useState<'catalog' | 'look'>('look');
+  const [boardDisplayMode, setBoardDisplayMode] = useState<'kanban' | 'grid' | 'freestyle'>('kanban');
+  const [kanbanDragMode, setKanbanDragMode] = useState<'move' | 'copy'>('move');
+  const [draggingKanbanItem, setDraggingKanbanItem] = useState<{ sourceLookId: string; itemId: string } | null>(null);
+  const [dragOverLookId, setDragOverLookId] = useState<string | null>(null);
+  const [showDesktopCatalogPicker, setShowDesktopCatalogPicker] = useState<boolean>(true);
 
   // Visual Catalog Photo Reference state (LocalStorage first = 0 byte egress)
   const [katalogBatches, setKatalogBatches] = useState<KatalogBatch[]>(() => {
@@ -230,12 +261,48 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
   const cardPhotoInputRef = useRef<HTMLInputElement>(null);
   const [selectedCanvasItemId, setSelectedCanvasItemId] = useState<string | null>(null);
   const [copyToLookTargetItem, setCopyToLookTargetItem] = useState<StudioStylingLookItem | null>(null);
+  const [copySourceLookId, setCopySourceLookId] = useState<string | null>(null);
   const freestyleCanvasRef = useRef<HTMLDivElement>(null);
   const [dragPatch, setDragPatch] = useState<{
     itemId: string;
     x: number;
     y: number;
     width: number;
+  } | null>(null);
+
+  // Drag & Drop User Photo directly to Look Modal
+  const dropPhotoFileInputRef = useRef<HTMLInputElement>(null);
+  const dropPhotoTargetLookRef = useRef<string>('');
+  const [droppedPhotoState, setDroppedPhotoState] = useState<{
+    targetLookId: string;
+    previewDataUrl: string;
+    gdriveUrl: string;
+    uploading: boolean;
+    assignTab: 'master' | 'custom';
+    masterSearch: string;
+    selectedStyle: MasterStyleOption | null;
+    selectedColorIdx: number;
+    selectedSku: string;
+    customProdCode: string;
+    customName: string;
+    customSlot: StudioMixMatchSlot;
+    customSize: string;
+    customNotes: string;
+  } | null>(null);
+
+  // Shared-SKU Borrow Quantity Reminder Modal
+  const [borrowReminderModal, setBorrowReminderModal] = useState<{
+    title: string;
+    items: Array<{
+      sku: string;
+      nama_produk: string;
+      size: string;
+      lokasi: string;
+      qty: number;
+      lookTitles: string[];
+      lookCount: number;
+      whStock: number;
+    }>;
   } | null>(null);
 
   // Store Priority Order dari Pengaturan Fulfilment (IDB local-first = 0 byte egress)
@@ -1073,7 +1140,10 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
   };
 
   // Reopen Variant Picker to change Color/Size on an existing Look card
-  const handleEditLookItemVariant = (item: StudioStylingLookItem) => {
+  const handleEditLookItemVariant = (item: StudioStylingLookItem, lookId?: string) => {
+    if (lookId && lookId !== selectedLookId) {
+      setSelectedLookId(lookId);
+    }
     const styleKey =
       (item.sku ? styleKeyBySkuMap.get(item.sku) : undefined) ||
       (item.baseStyle ? normalizeDisplayProductKey(item.baseStyle) : undefined) ||
@@ -1260,7 +1330,223 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
           }
     );
     setCopyToLookTargetItem(null);
+    setCopySourceLookId(null);
     await persistSessions(nextSessions, `"${item.productName}" disalin ke ${targetLook.title}`);
+  };
+
+  // Kanban Drag-Drop Move or Copy between Look columns
+  const handleMoveOrCopyKanbanItem = async (
+    sourceLookId: string,
+    itemId: string,
+    targetLookId: string,
+    mode: 'move' | 'copy'
+  ) => {
+    if (!currentSession) return;
+    const sourceLook = currentSession.looks.find((l) => l.id === sourceLookId);
+    const targetLook = currentSession.looks.find((l) => l.id === targetLookId);
+    const sourceItem = sourceLook?.items.find((it) => it.id === itemId);
+    if (!sourceLook || !targetLook || !sourceItem) return;
+
+    if (mode === 'move' && sourceLookId === targetLookId) return;
+
+    const targetIdx = targetLook.items.length;
+    const clonedOrMoved: StudioStylingLookItem = {
+      ...sourceItem,
+      id:
+        mode === 'copy'
+          ? `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+          : sourceItem.id,
+      canvasX: (targetIdx % 3) * 205 + 16,
+      canvasY: Math.floor(targetIdx / 3) * 265 + 16,
+      canvasWidth: sourceItem.canvasWidth ?? 186,
+      canvasZ: targetIdx + 1,
+      addedAt: mode === 'copy' ? new Date().toISOString() : sourceItem.addedAt,
+      addedBy: session?.name || session?.username,
+    };
+
+    const nextSessions = sessions.map((s) => {
+      if (s.id !== currentSession.id) return s;
+      return {
+        ...s,
+        updatedAt: new Date().toISOString(),
+        looks: s.looks.map((l) => {
+          if (mode === 'move' && l.id === sourceLookId) {
+            return { ...l, items: l.items.filter((it) => it.id !== itemId) };
+          }
+          if (l.id === targetLookId) {
+            return { ...l, items: [...l.items, clonedOrMoved] };
+          }
+          return l;
+        }),
+      };
+    });
+
+    await persistSessions(
+      nextSessions,
+      mode === 'copy'
+        ? `"${sourceItem.productName}" disalin ke ${targetLook.title}`
+        : `"${sourceItem.productName}" dipindah ke ${targetLook.title}`
+    );
+  };
+
+  // Drag-Drop or Pick User's Own Photo onto Look -> GDrive upload + assign Master SKU or Produk Baru
+  const handleOpenDroppedPhotoModal = (targetLookId: string, file: File) => {
+    if (!file.type.startsWith('image/')) {
+      onShowToast('File harus berupa gambar (JPG/PNG/WEBP)', 'warning');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const raw = String(reader.result || '');
+      if (!raw.startsWith('data:image')) return;
+
+      const defaultStyle = masterStyleOptions[0] || null;
+      const defaultColor = defaultStyle?.colors[0];
+      const defaultSize = defaultColor?.sizes[0];
+      const rawTitleGuess = cleanProductName(file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
+
+      setDroppedPhotoState({
+        targetLookId,
+        previewDataUrl: raw,
+        gdriveUrl: '',
+        uploading: true,
+        assignTab: 'master',
+        masterSearch: '',
+        selectedStyle: defaultStyle,
+        selectedColorIdx: 0,
+        selectedSku: defaultSize?.sku || '',
+        customProdCode: '',
+        customName: rawTitleGuess,
+        customSlot: 'Atasan',
+        customSize: '',
+        customNotes: '',
+      });
+
+      try {
+        const res = await uploadStylingCustomImageToGdrive(
+          raw,
+          file.name.replace(/\.[^.]+$/, '') || 'StudioLook',
+          currentSession?.name || 'StudioStyling'
+        );
+        if (res.success && res.url) {
+          setDroppedPhotoState((prev) =>
+            prev ? { ...prev, gdriveUrl: res.url!, uploading: false } : null
+          );
+          onShowToast('Foto siap & tersimpan di Google Drive', 'success');
+        } else {
+          setDroppedPhotoState((prev) => (prev ? { ...prev, uploading: false } : null));
+          onShowToast(res.error || 'Gagal mengupload foto ke Google Drive', 'error');
+        }
+      } catch {
+        setDroppedPhotoState((prev) => (prev ? { ...prev, uploading: false } : null));
+        onShowToast('Gagal mengupload foto ke Google Drive', 'error');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleDropPhotoFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const targetId = dropPhotoTargetLookRef.current || currentLook?.id || '';
+    if (!file || !targetId) return;
+    handleOpenDroppedPhotoModal(targetId, file);
+  };
+
+  const filteredDroppedModalStyles = useMemo(() => {
+    if (!droppedPhotoState) return [] as MasterStyleOption[];
+    const q = droppedPhotoState.masterSearch.trim().toLowerCase();
+    if (!q) return masterStyleOptions.slice(0, 24);
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return masterStyleOptions
+      .filter((opt) => tokens.every((tk) => opt.searchBlob.includes(tk)))
+      .slice(0, 24);
+  }, [droppedPhotoState, masterStyleOptions]);
+
+  const handleConfirmDroppedPhoto = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!droppedPhotoState || !currentSession) return;
+    if (droppedPhotoState.uploading) {
+      onShowToast('Tunggu upload foto ke Google Drive selesai dulu', 'info');
+      return;
+    }
+
+    const targetLook = currentSession.looks.find((l) => l.id === droppedPhotoState.targetLookId);
+    if (!targetLook) return;
+
+    let newItem: StudioStylingLookItem | null = null;
+    if (droppedPhotoState.assignTab === 'master') {
+      const style = droppedPhotoState.selectedStyle;
+      const colorGroup = style?.colors[droppedPhotoState.selectedColorIdx] || style?.colors[0];
+      const variant =
+        colorGroup?.sizes.find((sz) => sz.sku === droppedPhotoState.selectedSku) ||
+        colorGroup?.sizes[0];
+      if (!style || !colorGroup || !variant) {
+        onShowToast('Pilih produk Master, warna, dan size terlebih dahulu', 'warning');
+        return;
+      }
+      const nextIdx = targetLook.items.length;
+      newItem = {
+        id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        source: 'catalog',
+        slot: style.slot,
+        productName: colorGroup.productName,
+        normalizedKey: colorGroup.normalizedKey,
+        baseStyle: style.baseStyle,
+        colorLabel: colorGroup.colorLabel,
+        sku: variant.sku,
+        imageUrl: droppedPhotoState.gdriveUrl || style.imageUrl || undefined,
+        catalogBatchName: style.batchName,
+        preferredSize: variant.size,
+        notes: droppedPhotoState.customNotes.trim() || undefined,
+        canvasX: (nextIdx % 3) * 205 + 16,
+        canvasY: Math.floor(nextIdx / 3) * 265 + 16,
+        canvasWidth: 186,
+        canvasZ: nextIdx + 1,
+        addedAt: new Date().toISOString(),
+        addedBy: session?.name || session?.username,
+      };
+    } else {
+      const cleanName = cleanProductName(droppedPhotoState.customName.trim());
+      if (!cleanName) {
+        onShowToast('Isi nama produk baru terlebih dahulu', 'warning');
+        return;
+      }
+      const nextIdx = targetLook.items.length;
+      newItem = {
+        id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        source: 'custom',
+        slot: droppedPhotoState.customSlot,
+        productName: cleanName,
+        normalizedKey: normalizeDisplayProductKey(cleanName),
+        productionCode: droppedPhotoState.customProdCode.trim().toUpperCase() || undefined,
+        imageUrl: droppedPhotoState.gdriveUrl || undefined,
+        preferredSize: droppedPhotoState.customSize.trim() || undefined,
+        notes: droppedPhotoState.customNotes.trim() || undefined,
+        canvasX: (nextIdx % 3) * 205 + 16,
+        canvasY: Math.floor(nextIdx / 3) * 265 + 16,
+        canvasWidth: 186,
+        canvasZ: nextIdx + 1,
+        addedAt: new Date().toISOString(),
+        addedBy: session?.name || session?.username,
+      };
+    }
+
+    const nextSessions = sessions.map((s) =>
+      s.id !== currentSession.id
+        ? s
+        : {
+            ...s,
+            updatedAt: new Date().toISOString(),
+            looks: s.looks.map((l) =>
+              l.id !== targetLook.id ? l : { ...l, items: [...l.items, newItem!] }
+            ),
+          }
+    );
+
+    const addedName = newItem.productName;
+    setDroppedPhotoState(null);
+    await persistSessions(nextSessions, `"${addedName}" dimasukkan ke ${targetLook.title}`);
   };
 
   // Free-Style Canvas layout & pointer interactions
@@ -1644,22 +1930,46 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
     }
   };
 
-  // Borrow exact selected SKU+Size to Cart
+  // Borrow exact selected SKU+Size to Cart (with Shared-SKU qty reminder if used in multiple Looks)
+  const submitBorrowPayloadToCart = (
+    items: Array<{ sku: string; nama_produk: string; size: string; lokasi: string; qty: number }>
+  ) => {
+    const clean = items.filter((it) => it.qty > 0);
+    if (clean.length === 0) return;
+    onAddProductsToBorrowCart(clean, `Studio Mix & Match (${currentSession?.name || 'Styling'})`);
+  };
+
   const handleBorrowWhSingle = (need: (typeof evaluatedNeeds)[number]) => {
     const best = need.bestWhVariant;
     if (!best) return;
-    onAddProductsToBorrowCart(
-      [
-        {
-          sku: best.sku,
-          nama_produk: best.nama_produk,
-          size: best.size,
-          lokasi: best.bestLocation,
-          qty: 1,
-        },
-      ],
-      `Studio Mix & Match (${currentSession?.name || 'Styling'})`
-    );
+    const lookCount = need.usedInLooks.length;
+    if (lookCount > 1) {
+      setBorrowReminderModal({
+        title: 'Konfirmasi Jumlah Pinjam',
+        items: [
+          {
+            sku: best.sku,
+            nama_produk: best.nama_produk,
+            size: best.size,
+            lokasi: best.bestLocation,
+            qty: 1,
+            lookTitles: need.usedInLooks,
+            lookCount,
+            whStock: need.whTotalQty,
+          },
+        ],
+      });
+      return;
+    }
+    submitBorrowPayloadToCart([
+      {
+        sku: best.sku,
+        nama_produk: best.nama_produk,
+        size: best.size,
+        lokasi: best.bestLocation,
+        qty: 1,
+      },
+    ]);
   };
 
   const handleBorrowWhAll = () => {
@@ -1667,24 +1977,62 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
       onShowToast('Tidak ada produk yang siap dipinjam dari Gudang Utama', 'info');
       return;
     }
-    const payload: DisplayBorrowCartItem[] = [];
+    const mergedMap = new Map<
+      string,
+      {
+        sku: string;
+        nama_produk: string;
+        size: string;
+        lokasi: string;
+        qty: number;
+        lookTitles: string[];
+        lookCount: number;
+        whStock: number;
+      }
+    >();
+
     buckets.borrowWh.forEach((n) => {
       const best = n.bestWhVariant;
       if (!best) return;
-      const existing = payload.find((p) => p.sku === best.sku);
-      if (existing) existing.qty += 1;
-      else {
-        payload.push({
+      const existing = mergedMap.get(best.sku);
+      if (existing) {
+        const unionLooks = Array.from(new Set([...existing.lookTitles, ...n.usedInLooks]));
+        existing.lookTitles = unionLooks;
+        existing.lookCount = unionLooks.length;
+      } else {
+        mergedMap.set(best.sku, {
           sku: best.sku,
           nama_produk: best.nama_produk,
           size: best.size,
           lokasi: best.bestLocation,
           qty: 1,
+          lookTitles: [...n.usedInLooks],
+          lookCount: n.usedInLooks.length,
+          whStock: n.whTotalQty,
         });
       }
     });
-    if (payload.length === 0) return;
-    onAddProductsToBorrowCart(payload, `Studio Mix & Match (${currentSession?.name || 'Styling'})`);
+
+    const list = Array.from(mergedMap.values());
+    if (list.length === 0) return;
+
+    if (list.some((it) => it.lookCount > 1)) {
+      setBorrowReminderModal({
+        title: 'Produk Dipakai di Beberapa Look',
+        items: list,
+      });
+      return;
+    }
+
+    submitBorrowPayloadToCart(
+      list.map(({ sku, nama_produk, size, lokasi, qty }) => ({
+        sku,
+        nama_produk,
+        size,
+        lokasi,
+        qty,
+      }))
+    );
   };
 
   const handleCopyStorePullList = async () => {
@@ -1749,7 +2097,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
 
     const looksHtml = currentSession.looks
       .map((look) => {
-        const cards = look.items
+        const cards = sortLookItemsTopToBottom(look.items)
           .map(
             (it) => `
             <div class="card">
@@ -2015,7 +2363,13 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
             {/* LEFT PANEL: Master Produk Picker (Foto Katalog sebagai Referensi) */}
             <div
-              className={`lg:col-span-5 bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 p-3 space-y-3 ${
+              className={`${
+                showDesktopCatalogPicker
+                  ? boardDisplayMode === 'kanban'
+                    ? 'lg:col-span-4'
+                    : 'lg:col-span-5'
+                  : 'lg:hidden'
+              } bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 p-3 space-y-3 ${
                 mobileBoardTab === 'catalog' ? 'block' : 'hidden lg:block'
               }`}
             >
@@ -2124,32 +2478,48 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
               </div>
             </div>
 
-            {/* RIGHT PANEL: Look Canvas */}
+            {/* RIGHT PANEL: Look Canvas (Kanban | Grid | Free-Style) */}
             <div
-              className={`lg:col-span-7 bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 p-3 sm:p-4 space-y-3 ${
+              className={`${
+                showDesktopCatalogPicker
+                  ? boardDisplayMode === 'kanban'
+                    ? 'lg:col-span-8'
+                    : 'lg:col-span-7'
+                  : 'lg:col-span-12'
+              } bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 p-3 sm:p-4 space-y-3 ${
                 mobileBoardTab === 'look' ? 'block' : 'hidden lg:block'
               }`}
             >
-              {/* Look Tabs Strip */}
+              {/* Look Tabs Strip & Mode Switcher */}
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
                 <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar flex-1 min-w-[200px]">
-                  {(currentSession?.looks || []).map((look) => {
-                    const active = look.id === currentLook?.id;
-                    return (
-                      <button
-                        key={look.id}
-                        type="button"
-                        onClick={() => setSelectedLookId(look.id)}
-                        className={`h-9 px-3 rounded-xl text-xs font-bold border whitespace-nowrap cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
-                            : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                        }`}
-                      >
-                        {look.title} ({look.items.length})
-                      </button>
-                    );
-                  })}
+                  <button
+                    type="button"
+                    onClick={() => setShowDesktopCatalogPicker((v) => !v)}
+                    className="hidden lg:inline-flex h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-600 dark:text-slate-300 items-center gap-1 whitespace-nowrap cursor-pointer"
+                    title={showDesktopCatalogPicker ? 'Sembunyikan panel pilih produk agar papan Kanban lebih luas' : 'Tampilkan panel pilih produk'}
+                  >
+                    <Package className="w-3.5 h-3.5" />
+                    <span>{showDesktopCatalogPicker ? 'Lebarkan' : 'Katalog'}</span>
+                  </button>
+                  {boardDisplayMode !== 'kanban' &&
+                    (currentSession?.looks || []).map((look) => {
+                      const active = look.id === currentLook?.id;
+                      return (
+                        <button
+                          key={look.id}
+                          type="button"
+                          onClick={() => setSelectedLookId(look.id)}
+                          className={`h-9 px-3 rounded-xl text-xs font-bold border whitespace-nowrap cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                              : 'bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {look.title} ({look.items.length})
+                        </button>
+                      );
+                    })}
                   <button
                     type="button"
                     onClick={handleAddLook}
@@ -2162,13 +2532,58 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
 
                 {currentLook && (
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {/* Switch Grid vs Free-Style Canvas */}
+                    {boardDisplayMode === 'kanban' && (
+                      <div
+                        className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 border border-slate-200 dark:border-slate-700"
+                        title="Mode saat menyeret kartu antar Look (atau tahan tombol Alt untuk menyalin)"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setKanbanDragMode('move')}
+                          className={`h-7 px-2 rounded-md text-[11px] font-bold cursor-pointer ${
+                            kanbanDragMode === 'move'
+                              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                              : 'text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          Geser: Pindah
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setKanbanDragMode('copy')}
+                          className={`h-7 px-2 rounded-md text-[11px] font-bold cursor-pointer ${
+                            kanbanDragMode === 'copy'
+                              ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-2xs'
+                              : 'text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          Geser: Salin
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Switch Kanban vs Grid vs Free-Style Canvas */}
                     <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 border border-slate-200 dark:border-slate-700">
                       <button
                         type="button"
-                        onClick={() => handleUpdateLookCanvasMeta(currentLook.id, { layoutMode: 'grid' })}
+                        onClick={() => setBoardDisplayMode('kanban')}
                         className={`h-7 px-2 rounded-md text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
-                          (currentLook.layoutMode || 'grid') === 'grid'
+                          boardDisplayMode === 'kanban'
+                            ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-2xs'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <Columns3 className="w-3 h-3" />
+                        <span>Kanban</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBoardDisplayMode('grid');
+                          handleUpdateLookCanvasMeta(currentLook.id, { layoutMode: 'grid' });
+                        }}
+                        className={`h-7 px-2 rounded-md text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                          boardDisplayMode === 'grid'
                             ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
                             : 'text-slate-600 dark:text-slate-300'
                         }`}
@@ -2178,9 +2593,12 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleUpdateLookCanvasMeta(currentLook.id, { layoutMode: 'freestyle' })}
+                        onClick={() => {
+                          setBoardDisplayMode('freestyle');
+                          handleUpdateLookCanvasMeta(currentLook.id, { layoutMode: 'freestyle' });
+                        }}
                         className={`h-7 px-2 rounded-md text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
-                          currentLook.layoutMode === 'freestyle'
+                          boardDisplayMode === 'freestyle'
                             ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-2xs'
                             : 'text-slate-600 dark:text-slate-300'
                         }`}
@@ -2190,51 +2608,55 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                       </button>
                     </div>
 
-                    {editingLookId === currentLook.id ? (
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="text"
-                          value={lookTitleDraft}
-                          onChange={(e) => setLookTitleDraft(e.target.value)}
-                          className="h-8 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs w-32"
-                          autoFocus
-                        />
-                        <button
-                          type="button"
-                          onClick={handleSaveLookTitle}
-                          className="h-8 px-2 rounded-lg bg-indigo-600 text-white text-xs font-bold cursor-pointer"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingLookId(currentLook.id);
-                          setLookTitleDraft(currentLook.title);
-                        }}
-                        className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-800 flex items-center justify-center cursor-pointer"
-                        title="Ubah nama Look"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    {(currentSession?.looks.length || 0) > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteLook(currentLook.id)}
-                        className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600 flex items-center justify-center cursor-pointer"
-                        title="Hapus Look ini"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                    {boardDisplayMode !== 'kanban' && (
+                      <>
+                        {editingLookId === currentLook.id ? (
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              value={lookTitleDraft}
+                              onChange={(e) => setLookTitleDraft(e.target.value)}
+                              className="h-8 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs w-32"
+                              autoFocus
+                            />
+                            <button
+                              type="button"
+                              onClick={handleSaveLookTitle}
+                              className="h-8 px-2 rounded-lg bg-indigo-600 text-white text-xs font-bold cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingLookId(currentLook.id);
+                              setLookTitleDraft(currentLook.title);
+                            }}
+                            className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-800 flex items-center justify-center cursor-pointer"
+                            title="Ubah nama Look"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {(currentSession?.looks.length || 0) > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteLook(currentLook.id)}
+                            className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600 flex items-center justify-center cursor-pointer"
+                            title="Hapus Look ini"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
               </div>
 
-              {/* Hidden shared file input for direct card photo upload (Google Drive) */}
+              {/* Hidden shared file inputs for photo upload */}
               <input
                 ref={cardPhotoInputRef}
                 type="file"
@@ -2242,19 +2664,386 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                 onChange={handleCardPhotoFileChange}
                 className="hidden"
               />
+              <input
+                ref={dropPhotoFileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleDropPhotoFileInputChange}
+                className="hidden"
+              />
 
-              {/* Outfit Collage: Grid Mode vs Free-Style Moodboard Canvas */}
-              {!currentLook || currentLook.items.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2">
+              {/* Outfit Collage: Kanban Mode vs Grid Mode vs Free-Style Moodboard Canvas */}
+              {boardDisplayMode === 'kanban' ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 px-1">
+                    <span>
+                      Urutan otomatis <strong className="text-slate-700 dark:text-slate-200">Atas → Bawah</strong> (Atasan di atas Bawahan) · Tarik kartu antar Look untuk pindah, atau{' '}
+                      <strong className="text-indigo-600 dark:text-indigo-400">Salin</strong> / tahan <kbd className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px]">Alt</kbd>.
+                    </span>
+                    <span>Klik judul Look agar produk Master masuk ke Look tersebut.</span>
+                  </div>
+
+                  <div className="flex gap-3 overflow-x-auto pb-2 items-start">
+                    {(currentSession?.looks || []).map((look) => {
+                      const isTargetLook = look.id === currentLook?.id;
+                      const isDragHovered = dragOverLookId === look.id;
+                      const orderedItems = sortLookItemsTopToBottom(look.items);
+
+                      return (
+                        <div
+                          key={look.id}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            if (dragOverLookId !== look.id) setDragOverLookId(look.id);
+                          }}
+                          onDragLeave={(e) => {
+                            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                              setDragOverLookId((prev) => (prev === look.id ? null : prev));
+                            }
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            setDragOverLookId(null);
+                            const files = Array.from(e.dataTransfer.files || []).filter((f) =>
+                              f.type.startsWith('image/')
+                            );
+                            if (files.length > 0) {
+                              handleOpenDroppedPhotoModal(look.id, files[0]);
+                              return;
+                            }
+                            if (draggingKanbanItem) {
+                              const mode: 'move' | 'copy' =
+                                e.altKey || e.ctrlKey || kanbanDragMode === 'copy'
+                                  ? 'copy'
+                                  : 'move';
+                              void handleMoveOrCopyKanbanItem(
+                                draggingKanbanItem.sourceLookId,
+                                draggingKanbanItem.itemId,
+                                look.id,
+                                mode
+                              );
+                              setDraggingKanbanItem(null);
+                            }
+                          }}
+                          className={`w-[265px] sm:w-[285px] shrink-0 rounded-2xl border transition-all flex flex-col ${
+                            isDragHovered
+                              ? 'border-indigo-500 ring-2 ring-indigo-500/30 bg-indigo-50/40 dark:bg-indigo-950/30'
+                              : isTargetLook
+                                ? 'border-indigo-400 dark:border-indigo-600 bg-slate-50/80 dark:bg-slate-900/70 shadow-xs'
+                                : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40'
+                          }`}
+                        >
+                          {/* Kanban Look Header */}
+                          <div className="px-3 py-2.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-1.5">
+                            {editingLookId === look.id ? (
+                              <div className="flex items-center gap-1 flex-1 min-w-0">
+                                <input
+                                  type="text"
+                                  value={lookTitleDraft}
+                                  onChange={(e) => setLookTitleDraft(e.target.value)}
+                                  className="h-7 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs flex-1 min-w-0"
+                                  autoFocus
+                                />
+                                <button
+                                  type="button"
+                                  onClick={handleSaveLookTitle}
+                                  className="h-7 px-2 rounded-lg bg-indigo-600 text-white text-xs font-bold cursor-pointer shrink-0"
+                                >
+                                  <Check className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedLookId(look.id)}
+                                className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+                                title="Jadikan Look aktif saat memilih produk"
+                              >
+                                <span
+                                  className={`w-2 h-2 rounded-full shrink-0 ${
+                                    isTargetLook ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-600'
+                                  }`}
+                                />
+                                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                                  {look.title}
+                                </span>
+                                <span className="text-[10.5px] font-semibold px-1.5 py-0.2 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 shrink-0">
+                                  {look.items.length}
+                                </span>
+                              </button>
+                            )}
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  dropPhotoTargetLookRef.current = look.id;
+                                  dropPhotoFileInputRef.current?.click();
+                                }}
+                                className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-400 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                                title="Upload atau drop foto sendiri ke Look ini"
+                              >
+                                <Upload className="w-3 h-3 text-indigo-600" />
+                                <span>Foto</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingLookId(look.id);
+                                  setLookTitleDraft(look.title);
+                                }}
+                                className="h-7 w-7 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer"
+                                title="Ubah nama Look"
+                              >
+                                <Edit2 className="w-3 h-3" />
+                              </button>
+                              {(currentSession?.looks.length || 0) > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteLook(look.id)}
+                                  className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-600 flex items-center justify-center cursor-pointer"
+                                  title="Hapus Look"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Vertical Atas -> Bawah Outfit Stack */}
+                          <div className="p-2.5 space-y-2">
+                            {orderedItems.length === 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  dropPhotoTargetLookRef.current = look.id;
+                                  dropPhotoFileInputRef.current?.click();
+                                }}
+                                className="w-full py-8 px-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-1.5 hover:border-indigo-400 cursor-pointer"
+                              >
+                                <ImagePlus className="w-6 h-6 text-slate-400 mx-auto" />
+                                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                                  Tarik foto atau produk ke {look.title}
+                                </div>
+                                <div className="text-[10px] text-slate-400">
+                                  Klik untuk upload foto sendiri
+                                </div>
+                              </button>
+                            ) : (
+                              orderedItems.map((it) => {
+                                const dk =
+                                  it.source === 'custom'
+                                    ? `custom::${it.productionCode || it.normalizedKey}`
+                                    : it.sku
+                                      ? `sku::${it.sku}`
+                                      : `cat::${it.normalizedKey}`;
+                                const evalNeed = evaluatedByDedupKey.get(dk);
+
+                                return (
+                                  <div
+                                    key={it.id}
+                                    draggable
+                                    onDragStart={(e) => {
+                                      setDraggingKanbanItem({ sourceLookId: look.id, itemId: it.id });
+                                      e.dataTransfer.effectAllowed = 'copyMove';
+                                      try {
+                                        e.dataTransfer.setData('text/plain', it.id);
+                                      } catch {}
+                                    }}
+                                    onDragEnd={() => {
+                                      setDraggingKanbanItem(null);
+                                      setDragOverLookId(null);
+                                    }}
+                                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131d31] overflow-hidden shadow-2xs hover:border-indigo-400 transition-colors cursor-grab active:cursor-grabbing"
+                                  >
+                                    {/* Tall Vertical Silhouette Photo */}
+                                    <div className="relative h-44 bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                      {it.imageUrl ? (
+                                        <img
+                                          src={it.imageUrl}
+                                          alt={it.productName}
+                                          draggable={false}
+                                          className="w-full h-full object-cover"
+                                        />
+                                      ) : (
+                                        <div className="w-full h-full flex flex-col items-center justify-center p-2 text-slate-400">
+                                          <Package className="w-7 h-7 mb-1 opacity-60" />
+                                          <span className="text-[10px] font-semibold">{it.slot}</span>
+                                        </div>
+                                      )}
+                                      <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md bg-slate-900/85 text-white text-[9.5px] font-bold inline-flex items-center gap-1">
+                                        <GripVertical className="w-2.5 h-2.5 opacity-75" />
+                                        {it.slot}
+                                      </span>
+                                      <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleTriggerCardPhotoUpload(look.id, it)}
+                                          disabled={uploadingCardItemId === it.id}
+                                          className="w-6 h-6 rounded-full bg-white/95 dark:bg-slate-900/95 text-slate-700 dark:text-slate-200 flex items-center justify-center shadow cursor-pointer"
+                                          title="Upload / Ganti foto"
+                                        >
+                                          {uploadingCardItemId === it.id ? (
+                                            <Loader2 className="w-3 h-3 animate-spin" />
+                                          ) : (
+                                            <Camera className="w-3 h-3" />
+                                          )}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setCopySourceLookId(look.id);
+                                            setCopyToLookTargetItem(it);
+                                          }}
+                                          className="w-6 h-6 rounded-full bg-white/95 dark:bg-slate-900/95 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shadow cursor-pointer"
+                                          title="Salin ke Look lain"
+                                        >
+                                          <Copy className="w-3 h-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRemoveItemFromLook(look.id, it.id)}
+                                          className="w-6 h-6 rounded-full bg-white/95 dark:bg-slate-900/95 text-rose-600 flex items-center justify-center shadow cursor-pointer"
+                                          title="Hapus dari Look"
+                                        >
+                                          <Trash2 className="w-3 h-3" />
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    <div className="p-2 space-y-1.5">
+                                      <div className="text-[11.5px] font-bold text-slate-900 dark:text-white leading-snug line-clamp-2">
+                                        {it.productName}
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        {it.colorLabel && it.colorLabel !== 'Default' && (
+                                          <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[9.5px] font-semibold">
+                                            {it.colorLabel}
+                                          </span>
+                                        )}
+                                        {it.preferredSize && (
+                                          <span className="px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[9.5px] font-bold">
+                                            {it.preferredSize}
+                                          </span>
+                                        )}
+                                        {it.sku && (
+                                          <span className="text-[9.5px] font-mono text-slate-500">
+                                            {it.sku}
+                                          </span>
+                                        )}
+                                        {it.source === 'custom' && (
+                                          <span className="px-1.5 py-0.2 rounded bg-violet-50 text-violet-700 border border-violet-200 dark:bg-violet-950/50 dark:text-violet-300 text-[9.5px] font-mono font-bold">
+                                            {it.productionCode || 'NON-SKU'}
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      <div className="flex flex-wrap items-center justify-between gap-1">
+                                        {evalNeed?.bucket === 'studio' ? (
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                                            <CheckCircle2 className="w-2.5 h-2.5" />
+                                            Studio ({evalNeed.studioQty})
+                                          </span>
+                                        ) : evalNeed?.bucket === 'borrow_wh' ? (
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300">
+                                            <ShoppingBag className="w-2.5 h-2.5" />
+                                            Pinjam WH ({evalNeed.whTotalQty})
+                                          </span>
+                                        ) : evalNeed?.bucket === 'take_store' ? (
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">
+                                            <Store className="w-2.5 h-2.5" />
+                                            Store: {evalNeed.storeStocks[0]?.store}
+                                          </span>
+                                        ) : it.source === 'custom' ? (
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                            Produk Baru
+                                          </span>
+                                        ) : (
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+                                            Stok Kosong
+                                          </span>
+                                        )}
+
+                                        {it.source === 'catalog' && (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleEditLookItemVariant(it, look.id)}
+                                            className="px-1.5 h-6 rounded border border-slate-200 dark:border-slate-700 text-[9.5px] font-semibold text-indigo-600 dark:text-indigo-400 cursor-pointer"
+                                          >
+                                            Warna/Size
+                                          </button>
+                                        )}
+                                      </div>
+
+                                      <input
+                                        type="text"
+                                        defaultValue={it.notes || ''}
+                                        onBlur={(e) => {
+                                          const nextVal = e.target.value.trim();
+                                          if (nextVal !== (it.notes || '')) {
+                                            void handleUpdateLookItemField(look.id, it.id, { notes: nextVal });
+                                          }
+                                        }}
+                                        placeholder="Catatan styling..."
+                                        className="w-full h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900 text-[10.5px] text-slate-700 dark:text-slate-200"
+                                      />
+                                    </div>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {/* Add New Look Kanban Column */}
+                    <button
+                      type="button"
+                      onClick={handleAddLook}
+                      className="w-[150px] min-h-[220px] shrink-0 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-400 text-slate-500 hover:text-indigo-600 dark:text-slate-400 flex flex-col items-center justify-center gap-2 p-4 cursor-pointer transition-colors"
+                    >
+                      <Plus className="w-6 h-6" />
+                      <span className="text-xs font-bold">Tambah Look</span>
+                    </button>
+                  </div>
+                </div>
+              ) : !currentLook || currentLook.items.length === 0 ? (
+                <div
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const files = Array.from(e.dataTransfer.files || []).filter((f) =>
+                      f.type.startsWith('image/')
+                    );
+                    if (files.length > 0 && currentLook) {
+                      handleOpenDroppedPhotoModal(currentLook.id, files[0]);
+                    }
+                  }}
+                  className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2.5"
+                >
                   <Sparkles className="w-7 h-7 text-indigo-400 mx-auto" />
                   <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
                     {currentLook?.title || 'Look 1'} masih kosong
                   </p>
                   <p className="text-[11px] text-slate-500 max-w-md mx-auto">
-                    Klik produk Master di panel kiri untuk memilih <strong>Warna &amp; Size (SKU)</strong>, atau klik <strong>+ Produk Baru (Non-SKU)</strong> untuk barang kode produksi.
+                    Klik produk Master di sebelah kiri, seret foto langsung ke kotak ini, atau upload foto sendiri untuk membuat kombinasi outfit.
                   </p>
+                  {currentLook && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        dropPhotoTargetLookRef.current = currentLook.id;
+                        dropPhotoFileInputRef.current?.click();
+                      }}
+                      className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-indigo-600 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Upload Foto ke {currentLook.title}</span>
+                    </button>
+                  )}
                 </div>
-              ) : currentLook.layoutMode === 'freestyle' ? (
+              ) : boardDisplayMode === 'freestyle' ? (
                 <div className="space-y-2">
                   {/* Free-Style Toolbar */}
                   <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-[11px]">
@@ -2386,7 +3175,10 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                                   {(currentSession?.looks.length || 0) > 1 && (
                                     <button
                                       type="button"
-                                      onClick={() => setCopyToLookTargetItem(it)}
+                                      onClick={() => {
+                                        setCopySourceLookId(currentLook.id);
+                                        setCopyToLookTargetItem(it);
+                                      }}
                                       className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-indigo-600 dark:text-indigo-400 cursor-pointer"
                                       title="Salin ke Look lain"
                                     >
@@ -2525,8 +3317,20 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                   })()}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-                  {currentLook.items.map((it) => {
+                <div
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const files = Array.from(e.dataTransfer.files || []).filter((f) =>
+                      f.type.startsWith('image/')
+                    );
+                    if (files.length > 0 && currentLook) {
+                      handleOpenDroppedPhotoModal(currentLook.id, files[0]);
+                    }
+                  }}
+                  className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
+                >
+                  {sortLookItemsTopToBottom(currentLook.items).map((it) => {
                     const dk =
                       it.source === 'custom'
                         ? `custom::${it.productionCode || it.normalizedKey}`
@@ -2669,7 +3473,10 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                               {(currentSession?.looks.length || 0) > 1 && (
                                 <button
                                   type="button"
-                                  onClick={() => setCopyToLookTargetItem(it)}
+                                  onClick={() => {
+                                    setCopySourceLookId(currentLook.id);
+                                    setCopyToLookTargetItem(it);
+                                  }}
                                   className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
                                   title="Salin ke Look lain"
                                 >
@@ -2809,10 +3616,15 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                         <div className="font-bold text-slate-900 dark:text-white truncate">
                           {n.item.productName} {n.item.preferredSize ? `(${n.item.preferredSize})` : ''}
                         </div>
-                        <div className="text-[11px] text-slate-500">
-                          {n.item.sku && <span className="font-mono mr-1.5">{n.item.sku}</span>}
-                          <span>· {n.usedInLooks.join(', ')} · WH: </span>
-                          <strong className="font-mono">{n.whTotalQty} pcs</strong>
+                        <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1">
+                          {n.item.sku && <span className="font-mono">{n.item.sku} ·</span>}
+                          <span>{n.usedInLooks.join(', ')}</span>
+                          {n.usedInLooks.length > 1 && (
+                            <span className="px-1.5 py-0.2 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[10px] font-bold">
+                              Dipakai di {n.usedInLooks.length} Look
+                            </span>
+                          )}
+                          <span>· WH: <strong className="font-mono">{n.whTotalQty} pcs</strong></span>
                         </div>
                       </div>
                       {canViewWarehouseStock && (
@@ -3341,7 +4153,10 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">Salin ke Look Lain</h3>
               <button
                 type="button"
-                onClick={() => setCopyToLookTargetItem(null)}
+                onClick={() => {
+                  setCopyToLookTargetItem(null);
+                  setCopySourceLookId(null);
+                }}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -3353,7 +4168,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
             </p>
             <div className="space-y-1.5 max-h-60 overflow-y-auto">
               {currentSession.looks
-                .filter((l) => l.id !== currentLook?.id)
+                .filter((l) => l.id !== (copySourceLookId || currentLook?.id))
                 .map((l) => (
                   <button
                     key={l.id}
@@ -3365,6 +4180,494 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                     <span className="text-[11px] font-normal text-slate-400">{l.items.length} item</span>
                   </button>
                 ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Pasangkan Foto Drag-Drop ke Master Produk atau Produk Baru */}
+      {droppedPhotoState && currentSession && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4">
+          <div className="w-full sm:max-w-xl bg-white dark:bg-[#131d31] rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                  Pasangkan Foto ke {currentSession.looks.find((l) => l.id === droppedPhotoState.targetLookId)?.title || 'Look'}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  Pilih produk dari Master SKU atau isi nama produk baru yang belum ada di Master.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDroppedPhotoState(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmDroppedPhoto} className="p-5 space-y-4 overflow-y-auto">
+              {/* Foto Preview + Upload Status */}
+              <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+                <img
+                  src={droppedPhotoState.gdriveUrl || droppedPhotoState.previewDataUrl}
+                  alt="Preview Foto"
+                  className="w-16 h-20 object-cover rounded-lg border border-slate-200 dark:border-slate-700 shrink-0"
+                />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    {droppedPhotoState.uploading
+                      ? 'Mengupload foto ke Google Drive...'
+                      : droppedPhotoState.gdriveUrl
+                        ? 'Foto siap & tersimpan di Google Drive'
+                        : 'Upload foto gagal — coba ulang'}
+                  </div>
+                  <div className="inline-flex rounded-lg bg-white dark:bg-slate-800 p-0.5 border border-slate-200 dark:border-slate-700">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDroppedPhotoState((prev) => (prev ? { ...prev, assignTab: 'master' } : null))
+                      }
+                      className={`h-7 px-2.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                        droppedPhotoState.assignTab === 'master'
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Pilih Master SKU
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDroppedPhotoState((prev) => (prev ? { ...prev, assignTab: 'custom' } : null))
+                      }
+                      className={`h-7 px-2.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                        droppedPhotoState.assignTab === 'custom'
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Produk Baru Custom
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {droppedPhotoState.assignTab === 'master' ? (
+                <div className="space-y-3">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={droppedPhotoState.masterSearch}
+                      onChange={(e) =>
+                        setDroppedPhotoState((prev) =>
+                          prev ? { ...prev, masterSearch: e.target.value } : null
+                        )
+                      }
+                      placeholder="Ketik nama produk atau SKU Master..."
+                      className="w-full h-10 pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                    />
+                  </div>
+
+                  <div className="max-h-36 overflow-y-auto space-y-1 border border-slate-200 dark:border-slate-800 rounded-xl p-1.5">
+                    {filteredDroppedModalStyles.map((st) => {
+                      const active = droppedPhotoState.selectedStyle?.styleKey === st.styleKey;
+                      return (
+                        <button
+                          key={st.styleKey}
+                          type="button"
+                          onClick={() => {
+                            const firstColor = st.colors[0];
+                            const firstSize = firstColor?.sizes[0];
+                            setDroppedPhotoState((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    selectedStyle: st,
+                                    selectedColorIdx: 0,
+                                    selectedSku: firstSize?.sku || '',
+                                  }
+                                : null
+                            );
+                          }}
+                          className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-2 cursor-pointer ${
+                            active
+                              ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-bold'
+                              : 'hover:bg-slate-50 dark:hover:bg-slate-900 text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          <span className="truncate">{st.baseStyle}</span>
+                          <span className="text-[10px] text-slate-400 shrink-0">{st.slot}</span>
+                        </button>
+                      );
+                    })}
+                    {filteredDroppedModalStyles.length === 0 && (
+                      <div className="py-4 text-center text-[11px] text-slate-400">
+                        Produk tidak ditemukan. Gunakan tab Produk Baru Custom untuk barang baru.
+                      </div>
+                    )}
+                  </div>
+
+                  {droppedPhotoState.selectedStyle && (() => {
+                    const colors = droppedPhotoState.selectedStyle.colors;
+                    const activeColor = colors[droppedPhotoState.selectedColorIdx] || colors[0];
+                    const sizes = activeColor?.sizes || [];
+                    return (
+                      <div className="space-y-2.5">
+                        <div>
+                          <div className="text-[10.5px] font-bold text-slate-500 uppercase mb-1">Warna</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {colors.map((c, idx) => (
+                              <button
+                                key={c.colorKey}
+                                type="button"
+                                onClick={() =>
+                                  setDroppedPhotoState((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          selectedColorIdx: idx,
+                                          selectedSku: c.sizes[0]?.sku || '',
+                                        }
+                                      : null
+                                  )
+                                }
+                                className={`h-8 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                                  idx === droppedPhotoState.selectedColorIdx
+                                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900'
+                                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                                }`}
+                              >
+                                {c.colorLabel}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="text-[10.5px] font-bold text-slate-500 uppercase mb-1">Size &amp; SKU</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {sizes.map((sz) => (
+                              <button
+                                key={sz.sku}
+                                type="button"
+                                onClick={() =>
+                                  setDroppedPhotoState((prev) =>
+                                    prev ? { ...prev, selectedSku: sz.sku } : null
+                                  )
+                                }
+                                className={`px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer text-left ${
+                                  droppedPhotoState.selectedSku === sz.sku
+                                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-200 font-bold'
+                                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200'
+                                }`}
+                              >
+                                <span>{sz.size}</span>
+                                <span className="ml-1.5 font-mono text-[10px] text-slate-400">{sz.sku}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase mb-1 block">
+                        Kode Produksi
+                      </label>
+                      <input
+                        type="text"
+                        value={droppedPhotoState.customProdCode}
+                        onChange={(e) =>
+                          setDroppedPhotoState((prev) =>
+                            prev ? { ...prev, customProdCode: e.target.value } : null
+                          )
+                        }
+                        placeholder="Mis: PRD-2612-01"
+                        className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase mb-1 block">
+                        Plot Posisi
+                      </label>
+                      <select
+                        value={droppedPhotoState.customSlot}
+                        onChange={(e) =>
+                          setDroppedPhotoState((prev) =>
+                            prev ? { ...prev, customSlot: e.target.value as StudioMixMatchSlot } : null
+                          )
+                        }
+                        className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+                      >
+                        {STUDIO_MIXMATCH_SLOT_ORDER.map((sl) => (
+                          <option key={sl} value={sl}>
+                            {sl}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase mb-1 block">
+                        Nama Produk Baru *
+                      </label>
+                      <input
+                        type="text"
+                        value={droppedPhotoState.customName}
+                        onChange={(e) =>
+                          setDroppedPhotoState((prev) =>
+                            prev ? { ...prev, customName: e.target.value } : null
+                          )
+                        }
+                        placeholder="Mis: Aurelia Knit Top"
+                        className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase mb-1 block">
+                        Size (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        value={droppedPhotoState.customSize}
+                        onChange={(e) =>
+                          setDroppedPhotoState((prev) =>
+                            prev ? { ...prev, customSize: e.target.value } : null
+                          )
+                        }
+                        placeholder="Mis: All Size / M"
+                        className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase mb-1 block">
+                  Catatan Styling (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={droppedPhotoState.customNotes}
+                  onChange={(e) =>
+                    setDroppedPhotoState((prev) =>
+                      prev ? { ...prev, customNotes: e.target.value } : null
+                    )
+                  }
+                  placeholder="Contoh: Dipadukan dengan rok hitam..."
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setDroppedPhotoState(null)}
+                  className="h-10 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={droppedPhotoState.uploading}
+                  className="h-10 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                >
+                  Simpan ke Look
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Pengingat Jumlah Pinjam untuk SKU Dipakai di Beberapa Look */}
+      {borrowReminderModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4">
+          <div className="w-full sm:max-w-lg bg-white dark:bg-[#131d31] rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                  {borrowReminderModal.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBorrowReminderModal(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 overflow-y-auto">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Ada produk yang dipakai di lebih dari satu Look. Pilih jumlah yang ingin dipinjam: cukup <strong>1 pcs</strong> jika dipakai bergantian, atau sesuai jumlah Look jika butuh terpisah.
+              </p>
+
+              <div className="space-y-2.5">
+                {borrowReminderModal.items
+                  .filter((it) => it.lookCount > 1)
+                  .map((it) => (
+                    <div
+                      key={it.sku}
+                      className="p-3 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/50 dark:bg-amber-950/20 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white">
+                            {it.nama_produk} ({it.size})
+                          </div>
+                          <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5 mt-0.5">
+                            <span className="font-mono">{it.sku}</span>
+                            <span>· Dipakai di: <strong>{it.lookTitles.join(', ')}</strong></span>
+                            <span>· Stok WH: <strong className="font-mono">{it.whStock}</strong></span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex rounded-lg bg-white dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-700">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBorrowReminderModal((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      items: prev.items.map((row) =>
+                                        row.sku === it.sku ? { ...row, qty: 1 } : row
+                                      ),
+                                    }
+                                  : null
+                              )
+                            }
+                            className={`h-7 px-2.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                              it.qty === 1
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            1 pcs · Bergantian
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBorrowReminderModal((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      items: prev.items.map((row) =>
+                                        row.sku === it.sku
+                                          ? { ...row, qty: Math.min(it.whStock || it.lookCount, it.lookCount) }
+                                          : row
+                                      ),
+                                    }
+                                  : null
+                              )
+                            }
+                            className={`h-7 px-2.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                              it.qty === Math.min(it.whStock || it.lookCount, it.lookCount)
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {Math.min(it.whStock || it.lookCount, it.lookCount)} pcs · Per Look
+                          </button>
+                        </div>
+
+                        <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBorrowReminderModal((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      items: prev.items.map((row) =>
+                                        row.sku === it.sku
+                                          ? { ...row, qty: Math.max(1, row.qty - 1) }
+                                          : row
+                                      ),
+                                    }
+                                  : null
+                              )
+                            }
+                            className="w-7 h-7 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="w-8 text-center text-xs font-mono font-bold text-slate-900 dark:text-white">
+                            {it.qty}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBorrowReminderModal((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      items: prev.items.map((row) =>
+                                        row.sku === it.sku
+                                          ? { ...row, qty: Math.min(it.whStock || 99, row.qty + 1) }
+                                          : row
+                                      ),
+                                    }
+                                  : null
+                              )
+                            }
+                            className="w-7 h-7 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+
+              {borrowReminderModal.items.some((it) => it.lookCount === 1) && (
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 px-1">
+                  + {borrowReminderModal.items.filter((it) => it.lookCount === 1).length} produk lainnya otomatis dipinjam 1 pcs.
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBorrowReminderModal(null)}
+                className="h-10 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const payload = borrowReminderModal.items.map(({ sku, nama_produk, size, lokasi, qty }) => ({
+                    sku,
+                    nama_produk,
+                    size,
+                    lokasi,
+                    qty,
+                  }));
+                  setBorrowReminderModal(null);
+                  submitBorrowPayloadToCart(payload);
+                }}
+                className="h-10 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                <span>Masukkan ke Cart</span>
+              </button>
             </div>
           </div>
         </div>
