@@ -110,7 +110,7 @@ export const KatalogUploadModal: React.FC<KatalogUploadModalProps> = ({
               <div className="min-w-0">
                 <h3 className="text-base sm:text-lg font-bold text-slate-800 dark:text-slate-100 truncate">
                   {draftQueue.length > 1
-                    ? `Upload Massal ${draftQueue.length} File Katalog`
+                    ? `Upload ${draftQueue.length} File Katalog`
                     : 'Simpan & Kelompokkan Katalog'}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
@@ -170,7 +170,7 @@ export const KatalogUploadModal: React.FC<KatalogUploadModalProps> = ({
             <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 rounded-xl text-xs text-emerald-800 dark:text-emerald-200">
               <Cloud className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <div className="leading-snug">
-                <span className="font-bold">Google Drive + Background Upload:</span> Foto otomatis dikompres &amp; disimpan ke Google Drive. Anda dapat klik <strong>Minimize</strong> kapan saja saat proses berjalan.
+                Foto otomatis disimpan ke Google Drive. Klik <strong>Minimize</strong> jika ingin lanjut ke halaman lain.
               </div>
             </div>
 
@@ -367,7 +367,7 @@ export const KatalogUploadModal: React.FC<KatalogUploadModalProps> = ({
                   onClick={onMinimize}
                   className="px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 rounded-xl cursor-pointer"
                 >
-                  Lanjutkan di Background
+                  Minimize
                 </button>
               )}
               <button

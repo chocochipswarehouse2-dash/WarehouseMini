@@ -1,11 +1,13 @@
 {
-  "version": "v2.79.0",
-  "versionCode": 990,
+  "version": "v2.79.1",
+  "versionCode": 991,
   "buildDate": "15 Desember 2026",
-  "buildHash": "wms-261215-v990-0928",
-  "releaseTitle": "WMS v2.79.0 — Upload Massal + Minimize Katalog & Free-Style Canvas Studio Mix & Match",
+  "buildHash": "wms-261215-v991-0951",
+  "releaseTitle": "WMS v2.79.1 — Pemulihan Otomatis Halaman Kerja Saat Update Versi",
   "releaseNotes": [
-    "Tambah upload massal multi-file Excel & minimize background pada Katalog Produk; tambah mode Free-Style Canvas (drag-drop, resize, copy/duplikat, salin antar-Look, layer), upload foto manual Google Drive untuk semua produk, dan sinkronisasi Urutan Prioritas Store dari Pengaturan Fulfilment pada Studio Mix & Match."
+    "Pemulihan otomatis halaman aktif, tab Desktop terbuka, split-view Companion, dan sub-tab di 8 modul utama setelah update versi (0 byte egress)",
+    "Pindah antar tab Desktop yang sudah terbuka tidak lagi memicu reload pembaruan mendadak",
+    "Toast konfirmasi pemulihan halaman kerja pasca-update dan pembaruan teks proteksi di modal Update"
   ],
   "minSupportedVersion": "v2.0.0"
 }

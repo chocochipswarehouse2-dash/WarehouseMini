@@ -125,7 +125,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                   </span>
                 </h3>
                 <p className="text-xs text-slate-300">
-                  Pembaruan aman tanpa memutus sesi login atau pekerjaan aktif
+                  Pembaruan aman: sesi login &amp; tab halaman kerja Anda terbuka kembali otomatis
                 </p>
               </div>
             </div>
@@ -195,7 +195,7 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                   Menerapkan Pembaruan {latestVersion}...
                 </h4>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Memuat ulang modul terbaru dengan tetap mempertahankan sesi login Anda.
+                  Memuat ulang modul terbaru sambil menjaga sesi login dan tab halaman kerja Anda tetap terbuka kembali.
                 </p>
               </div>
             </div>
@@ -277,10 +277,10 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
             <Info className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
             <div className="space-y-0.5">
               <span className="font-extrabold text-slate-800 dark:text-slate-100 block">
-                Proteksi Multi-User & Sesi Login Aktif
+                Proteksi Multi-User, Sesi Login &amp; Halaman Kerja
               </span>
               <span>
-                Sistem tidak akan pernah me-reload layar secara paksa saat Anda sedang mengetik pesanan, mengedit tabel, atau memindai barcode. Sesi login akun Anda tetap tersimpan 100% saat pembaruan diterapkan.
+                Sistem tidak pernah menyegarkan layar secara paksa saat Anda mengetik, mengedit tabel, atau memindai barcode. Sesi login, tab Desktop terbuka, dan sub-halaman kerja Anda tetap tersimpan dan dibuka kembali otomatis setelah pembaruan selesai.
               </span>
             </div>
           </div>

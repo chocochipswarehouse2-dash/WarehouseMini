@@ -7,6 +7,7 @@ import { UserSession, ProductItem } from '../../types';
 import { ManualShipmentTab } from './ManualShipmentTab';
 import { IGLiveTab } from './IGLiveTab';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
+import { getSavedModuleSubTab, saveModuleSubTab } from '../../utils/workspaceState';
 import {
   ALL_ONLINE_REPORT_MARKETPLACES,
   OnlineMarketplace,
@@ -73,9 +74,19 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
         return pending.tab as TabType;
       }
     }
+    const saved = getSavedModuleSubTab(
+      'pesanan_saya',
+      tabs.map((t) => t.id),
+      session?.username
+    );
+    if (saved) return saved;
     if (tabs.some(t => t.id === 'manual_shipment')) return 'manual_shipment';
     return tabs.length > 0 ? tabs[0].id : 'manual_shipment';
   });
+
+  useEffect(() => {
+    saveModuleSubTab('pesanan_saya', activeTab, session?.username);
+  }, [activeTab, session?.username]);
 
   // Lazy Visited-Tab Keep-Alive hanya di Desktop (>= 1024px); di HP (< 1024px) render 1 tab aktif saja agar RAM & CPU PWA ringan
   const [mountedTabs, setMountedTabs] = useState<Set<TabType>>(() => new Set([activeTab]));

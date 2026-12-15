@@ -4,6 +4,15 @@
 
 ---
 
+## v2.79.1 — 15 Desember 2026
+- **Pemulihan Otomatis Halaman Kerja Saat Update Versi (`workspaceState.ts`, `App.tsx`, `appUpdateService.ts`, `AppUpdateModal.tsx`, 8 Modul Multi-Tab)**:
+  - **Root-Cause Sebelumnya**: Browser PWA/Vite wajib reload sekali untuk mengganti bundel JS versi terbaru, namun sebelumnya reload dari `/` PWA kembali ke `dashboard`, `openDesktopTabs` & `companionPage` hanya ada di RAM React (tidak tersimpan), dan `activeTab` di sub-modul selalu reset ke tab pertama.
+  - **Workspace Snapshot Zero-Egress (`src/utils/workspaceState.ts`)**: Menyimpan `activePage`, Desktop `openDesktopTabs`, Split `companionPage`, serta `subTabs` per username di `localStorage` (`wms_workspace_state_v1`, 0 byte Supabase egress, tetap aman saat `clearCacheAndReload()`, dibersihkan saat logout) + penanda pasca-update (`wms_post_update_restored_v1`) untuk toast konfirmasi `Aplikasi diperbarui ke vX.Y.Z. Halaman kerja Anda dipulihkan seperti semula.`.
+  - **Anti-Interupsi Multitasking Desktop (`src/App.tsx`)**: Berpindah antar tab Desktop yang sudah terbuka di `openDesktopTabs` tidak lagi memicu reload pembaruan tertunda; dan saat pindah ke menu baru lalu ter-reload update, seluruh `openDesktopTabs` & `companionPage` ikut tersimpan sebelum reload.
+  - **Restorasi Sub-Tab Otomatis di 8 Modul**: `PeminjamanView` (termasuk `Display LIVE` & `Studio Mix & Match`), `PesananSayaView`, `InventoryView`, `LoadingDockView`, `PusatResolusiView`, `HrRekapView`, `PresensiView`, dan `LemburCutiView` tetap menghormati deep-link notifikasi & izin role masing-masing.
+- **Pembersihan Anti-Slop Copy Katalog Produk (`KatalogProdukView.tsx`, `KatalogUploadModal.tsx`, `.agents/skills/wms-antislop-copy/SKILL.md`)**:
+  - Menghapus imbuhan klise & simbol ganda (`Upload Excel (Bisa Massal)` -> `Upload Excel`, `+ + Tambah Produk` -> `Tambah Produk`, `Lanjutkan di Background` -> `Minimize`, serta menyederhanakan banner modal upload); menambahkan larangan tanda kurung penjelas & simbol dobel ke `wms-antislop-copy/SKILL.md`.
+
 ## v2.79.0 — 15 Desember 2026
 - **Upload Massal Multi-File + Minimize Background Katalog Produk (`KatalogProdukView.tsx`, `KatalogUploadModal.tsx`)**:
   - **Upload Banyak File Excel Sekaligus**: Input `.xlsx/.xls` kini mendukung `multiple` file (`parseSingleKatalogExcelFile` -> antrean `KatalogUploadQueueItem[]`); tiap file tampil dalam 1 modal antrean dengan input `Nama Katalog`, opsi `Buat Katalog Baru` / `Timpa Katalog Lama`, preview per file, serta proses unggah foto ke Google Drive berurutan.

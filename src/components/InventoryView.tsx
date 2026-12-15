@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useDeferredValue, useRef, useEffect, useCallback } from 'react';
+import { getSavedModuleSubTab, saveModuleSubTab } from '../utils/workspaceState';
 import { createPortal } from 'react-dom';
 import {
   Search,
@@ -204,11 +205,22 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
   // 0. Top-level Inventory Sub-Tab (4 Tabs: Dashboard Interaktif Kapasitas | Data Inventory Produk | Scanner Barcode | Log Produk)
   const [activeTab, setActiveTab] = useState<InventoryPageTab>(() => {
     if (initialTab) return initialTab;
+    const allowed: InventoryPageTab[] = [];
+    if (canViewCapacity) allowed.push('capacity');
+    if (canViewInventory) allowed.push('inventory', 'visual_3d');
+    if (canUseScanner) allowed.push('scanner');
+    if (canViewLogs) allowed.push('logs');
+    const saved = getSavedModuleSubTab('inventory', allowed, session?.username);
+    if (saved) return saved;
     if (canViewCapacity) return 'capacity';
     if (!canViewInventory && canUseScanner) return 'scanner';
     if (!canViewInventory && canViewLogs) return 'logs';
     return 'capacity';
   });
+
+  useEffect(() => {
+    saveModuleSubTab('inventory', activeTab, session?.username);
+  }, [activeTab, session?.username]);
 
   useEffect(() => {
     if (initialTab) {

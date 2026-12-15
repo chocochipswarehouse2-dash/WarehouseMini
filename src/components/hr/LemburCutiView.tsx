@@ -30,6 +30,7 @@ import {
 } from '../../types';
 import { HrApprovalView } from './HrApprovalView';
 import { MobileExpandingTabs, type ExpandingTabItem } from '../common/MobileExpandingTabs';
+import { getSavedModuleSubTab, saveModuleSubTab } from '../../utils/workspaceState';
 import { ShieldCheck, History } from 'lucide-react';
 import { hasPermission, isSuperadmin } from '../../services/permissions';
 import {
@@ -72,8 +73,16 @@ interface LemburCutiViewProps {
 }
 
 export const LemburCutiView: React.FC<LemburCutiViewProps> = ({ session, onShowToast }) => {
-  const [activeTab, setActiveTab] = useState<'approval' | 'lembur' | 'cuti' | 'team_cuti'>('lembur');
   const canApprove = isSuperadmin(session) || session?.role === 'Super Admin' || session?.role === 'Manager' || hasPermission(session, 'menu_hr_approval');
+  const [activeTab, setActiveTab] = useState<'approval' | 'lembur' | 'cuti' | 'team_cuti'>(() => {
+    const allowed: Array<'approval' | 'lembur' | 'cuti' | 'team_cuti'> = ['lembur', 'cuti', 'team_cuti'];
+    if (canApprove) allowed.push('approval');
+    return getSavedModuleSubTab('hr_lembur_cuti', allowed, session?.username) || 'lembur';
+  });
+
+  useEffect(() => {
+    saveModuleSubTab('hr_lembur_cuti', activeTab, session?.username);
+  }, [activeTab, session?.username]);
   const [loading, setLoading] = useState<boolean>(true);
 
   const [lemburList, setLemburList] = useState<LemburRecord[]>([]);

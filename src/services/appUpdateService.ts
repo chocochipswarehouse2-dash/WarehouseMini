@@ -10,6 +10,7 @@ import {
   VersionInfo,
   isNewerVersion
 } from '../config/appVersion';
+import { markPostUpdateReload } from '../utils/workspaceState';
 
 export type UpdateStatus =
   | 'idle'
@@ -390,6 +391,7 @@ class AppUpdateManager {
         'wms_last_apply_attempt_v1',
         JSON.stringify({ version: this.state.latestVersion, ts: Date.now() })
       );
+      markPostUpdateReload(CURRENT_APP_VERSION, this.state.latestVersion);
     } catch {}
 
     this.state.status = 'downloading';
@@ -398,7 +400,7 @@ class AppUpdateManager {
       currentMB: 100,
       totalMB: 100,
       speed: 'Instan',
-      stepMessage: 'Menerapkan versi terbaru & mempertahankan sesi login...'
+      stepMessage: 'Menerapkan versi terbaru & menjaga halaman kerja tetap terbuka...'
     };
     this.notify();
 

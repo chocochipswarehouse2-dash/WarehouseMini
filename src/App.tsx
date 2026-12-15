@@ -52,6 +52,13 @@ import {
   syncNotificationHubWithLiveSources,
 } from './services/notificationHubService';
 import { appUpdateManager } from './services/appUpdateService';
+import { CURRENT_APP_VERSION } from './config/appVersion';
+import {
+  loadWorkspaceState,
+  saveWorkspaceLayout,
+  clearWorkspaceState,
+  consumePostUpdateReloadMarker,
+} from './utils/workspaceState';
 import { MobileOrientationWarning } from './components/MobileOrientationWarning';
 import { ToastContainer } from './components/Toast';
 import { SettingsModal } from './components/SettingsModal';
@@ -383,21 +390,25 @@ function getPageFromUrl(session: UserSession | null): ActivePage {
       }
     }
 
-    if (isRunningInIframe()) {
-      const rawSavedPage = localStorage.getItem('wms_last_active_page') as ActivePage | null;
+    const path = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+    if (path !== '') {
+      const matchedPage = PATH_TO_PAGE[path];
+      if (matchedPage) {
+        const normalized = normalizeConsolidatedPage(matchedPage);
+        if (!session || canAccessPage(session, normalized)) {
+          return normalized;
+        }
+      }
+    }
+
+    if (path === '' || isRunningInIframe()) {
+      const savedWs = loadWorkspaceState(session?.username);
+      const rawSavedPage = (savedWs?.activePage || localStorage.getItem('wms_last_active_page')) as ActivePage | null;
       const savedPage = rawSavedPage ? normalizeConsolidatedPage(rawSavedPage) : null;
       if (savedPage && PAGE_TO_PATH[savedPage]) {
         if (!session || canAccessPage(session, savedPage)) {
           return savedPage;
         }
-      }
-    }
-    const path = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
-    const matchedPage = PATH_TO_PAGE[path];
-    if (matchedPage) {
-      const normalized = normalizeConsolidatedPage(matchedPage);
-      if (!session || canAccessPage(session, normalized)) {
-        return normalized;
       }
     }
   } catch {}
@@ -536,9 +547,18 @@ export default function App() {
   // Deduplication set for notified Manual Shipment & Retur order IDs (persisted across restarts)
   const notifiedOrderIdsRef = useRef<Set<string>>(new Set(loadPersistedNotifiedOrderIds()));
 
-  // Active module page (mendukung deep link & reload F5 dari URL)
+  // Active module page (mendukung deep link & pemulihan halaman kerja saat reload/update)
   const [activePage, setActivePage] = useState<ActivePage>(() => getPageFromUrl(session));
-  const [visitedPages, setVisitedPages] = useState<Set<ActivePage>>(() => new Set<ActivePage>([getPageFromUrl(session)]));
+  const [visitedPages, setVisitedPages] = useState<Set<ActivePage>>(() => new Set<ActivePage>([activePage]));
+  const workspaceLayoutRef = useRef<{
+    isDesktop: boolean;
+    openDesktopTabs: ActivePage[];
+    companionPage: ActivePage | null;
+  }>({
+    isDesktop: typeof window !== 'undefined' ? window.innerWidth >= 1024 : false,
+    openDesktopTabs: [activePage],
+    companionPage: null,
+  });
   const [inventoryInitialTab, setInventoryInitialTab] = useState<'capacity' | 'inventory' | 'visual_3d' | 'scanner' | 'logs' | undefined>(() => {
     if (typeof window === 'undefined') return undefined;
     const p = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
@@ -936,8 +956,12 @@ export default function App() {
       return;
     }
 
-    // Jika ada pembaruan versi yang menunggu dan user sedang berpindah menu utama (tanpa draft scan / outbox yang belum disimpan)
-    if (page !== activePage && appUpdateManager.hasPendingUpdate()) {
+    // Jika ada pembaruan versi yang menunggu dan user sedang berpindah ke menu baru (tanpa draft scan / outbox yang belum disimpan)
+    // Catatan: Saat multitasking di Desktop dan user sekadar beralih ke tab yang SUDAH terbuka, pertahankan sesi tanpa me-reload mendadak.
+    const { isDesktop: isDeskNow, openDesktopTabs: curOpenTabs, companionPage: curCompanion } = workspaceLayoutRef.current;
+    const isSwitchingToAlreadyOpenDesktopTab = isDeskNow && curOpenTabs.includes(page);
+
+    if (page !== activePage && !isSwitchingToAlreadyOpenDesktopTab && appUpdateManager.hasPendingUpdate()) {
       let hasStagingScans = false;
       try {
         const rawDraft = localStorage.getItem('wms_active_staging_scans');
@@ -956,6 +980,22 @@ export default function App() {
       if (!hasStagingScans) {
         try {
           localStorage.setItem('wms_last_active_page', page);
+          const nextCompanion = curCompanion && curCompanion !== page ? curCompanion : null;
+          let nextTabs: ActivePage[] = [page];
+          if (isDeskNow) {
+            const allowedOpen = curOpenTabs.filter((p) => !session || canAccessPage(session, p));
+            nextTabs = allowedOpen.includes(page) ? allowedOpen : [...allowedOpen, page];
+            if (nextTabs.length > 4) {
+              const evictIdx = nextTabs.findIndex((p) => p !== page && p !== nextCompanion);
+              if (evictIdx >= 0) nextTabs.splice(evictIdx, 1);
+              else nextTabs.shift();
+            }
+          }
+          saveWorkspaceLayout(session?.username, {
+            activePage: page,
+            openDesktopTabs: nextTabs,
+            companionPage: nextCompanion,
+          });
           if (!isRunningInIframe()) {
             const targetPath = PAGE_TO_PATH[page] || page;
             const expectedUrl = targetPath === 'dashboard' ? '/' : `/${targetPath}`;
@@ -1449,6 +1489,20 @@ export default function App() {
     []
   );
 
+  // Tampilkan notifikasi ringan setelah reload update selesai bahwa halaman kerja dipulihkan otomatis
+  const postUpdateNotifCheckedRef = useRef(false);
+  useEffect(() => {
+    if (!session || postUpdateNotifCheckedRef.current) return;
+    postUpdateNotifCheckedRef.current = true;
+    const marker = consumePostUpdateReloadMarker();
+    if (marker) {
+      showToast(
+        `Aplikasi diperbarui ke ${CURRENT_APP_VERSION}. Halaman kerja Anda dipulihkan seperti semula.`,
+        'success'
+      );
+    }
+  }, [session, showToast]);
+
   const handleExecuteNavigationItem = useCallback(
     (item: WmsSearchNavItem) => {
       if (!session) return;
@@ -1665,9 +1719,54 @@ export default function App() {
     if (typeof window === 'undefined') return false;
     return window.innerWidth >= 1024;
   });
-  const [openDesktopTabs, setOpenDesktopTabs] = useState<ActivePage[]>(() => [getPageFromUrl(session)]);
-  const [companionPage, setCompanionPage] = useState<ActivePage | null>(null);
+  const [openDesktopTabs, setOpenDesktopTabs] = useState<ActivePage[]>(() => {
+    if (typeof window === 'undefined' || window.innerWidth < 1024 || !session) {
+      return [activePage];
+    }
+    const savedWs = loadWorkspaceState(session.username);
+    if (!savedWs || !Array.isArray(savedWs.openDesktopTabs) || savedWs.openDesktopTabs.length === 0) {
+      return [activePage];
+    }
+    const restored: ActivePage[] = [];
+    for (const raw of savedWs.openDesktopTabs) {
+      const normalized = normalizeConsolidatedPage(raw as ActivePage);
+      if (PAGE_TO_PATH[normalized] && canAccessPage(session, normalized) && !restored.includes(normalized)) {
+        restored.push(normalized);
+      }
+    }
+    if (!restored.includes(activePage)) {
+      restored.push(activePage);
+    }
+    return restored.slice(-MAX_KEEP_ALIVE_TABS);
+  });
+  const [companionPage, setCompanionPage] = useState<ActivePage | null>(() => {
+    if (typeof window === 'undefined' || window.innerWidth < 1024 || !session) {
+      return null;
+    }
+    const savedWs = loadWorkspaceState(session.username);
+    if (!savedWs?.companionPage) return null;
+    const normalized = normalizeConsolidatedPage(savedWs.companionPage as ActivePage);
+    if (normalized !== activePage && PAGE_TO_PATH[normalized] && canAccessPage(session, normalized)) {
+      return normalized;
+    }
+    return null;
+  });
   const prevUsernameRef = useRef<string | null>(session?.username || null);
+
+  // Sinkronkan ref + persist tata letak halaman kerja (0-egress, localStorage) agar tetap terbuka setelah update/reload
+  useEffect(() => {
+    workspaceLayoutRef.current = {
+      isDesktop: isDesktopViewport,
+      openDesktopTabs,
+      companionPage,
+    };
+    if (!session?.username) return;
+    saveWorkspaceLayout(session.username, {
+      activePage,
+      openDesktopTabs: isDesktopViewport ? openDesktopTabs : [activePage],
+      companionPage: isDesktopViewport ? companionPage : null,
+    });
+  }, [session, activePage, openDesktopTabs, companionPage, isDesktopViewport]);
 
   // Reset multi-tab & companion state saat ganti akun / logout, serta bersihkan tab tanpa izin akses
   useEffect(() => {
@@ -4160,6 +4259,7 @@ export default function App() {
     localStorage.removeItem('wms_user_store_code');
     localStorage.removeItem('wms_user_store_name');
     localStorage.removeItem('wms_last_active_page');
+    clearWorkspaceState();
     prevUsernameRef.current = null;
     setSession(null);
     setScannedData([]);

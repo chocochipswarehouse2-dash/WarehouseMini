@@ -11,6 +11,7 @@ import { resetAllPenerimaanLoadingDock } from '../services/penerimaanBarang';
 import { resetAllPengirimanStore } from '../services/pengirimanStore';
 import { resetAllPengirimanPaket } from '../services/pengirimanPaket';
 import { UserSession, ProductItem } from '../types';
+import { getSavedModuleSubTab, saveModuleSubTab } from '../utils/workspaceState';
 
 export type LoadingDockTab = 'penerimaan' | 'pengiriman' | 'transfer_order' | 'picking_tasks';
 
@@ -84,8 +85,18 @@ export function LoadingDockView({
 
   const [activeTab, setActiveTab] = useState<LoadingDockTab>(() => {
     if (initialTab && tabs.some((t) => t.id === initialTab)) return initialTab;
+    const saved = getSavedModuleSubTab(
+      'loading_dock',
+      tabs.map((t) => t.id),
+      session?.username
+    );
+    if (saved) return saved;
     return tabs.length > 0 ? tabs[0].id : 'penerimaan';
   });
+
+  useEffect(() => {
+    saveModuleSubTab('loading_dock', activeTab, session?.username);
+  }, [activeTab, session?.username]);
 
   useEffect(() => {
     if (initialTab && tabs.some((t) => t.id === initialTab)) {

@@ -1,4 +1,5 @@
 import { getLocalUsers } from '../utils/localStore';
+import { getSavedModuleSubTab, saveModuleSubTab } from '../utils/workspaceState';
 import { NumberInput } from './common/NumberInput';
 import { MobileExpandingTabs } from './common/MobileExpandingTabs';
 import React, { useState, useEffect, useMemo, useDeferredValue, useRef } from 'react';
@@ -133,20 +134,26 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
   const canAccessDisplayLive = canAccessDisplayLiveTab(session);
   const canAccessStudioMixMatch = canAccessStudioMixMatchTab(session);
 
-  // Navigation tabs for mobile / view switcher
-  const [activeTab, setActiveTab] = useState<'form' | 'stok' | 'display_live' | 'studio_mixmatch' | 'riwayat'>('form');
+  // Navigation tabs for mobile / view switcher (dipulihkan otomatis saat reload/update)
+  const [activeTab, setActiveTab] = useState<'form' | 'stok' | 'display_live' | 'studio_mixmatch' | 'riwayat'>(() => {
+    const allowed: Array<'form' | 'stok' | 'display_live' | 'studio_mixmatch' | 'riwayat'> = ['form', 'stok', 'riwayat'];
+    if (canAccessDisplayLive) allowed.push('display_live');
+    if (canAccessStudioMixMatch) allowed.push('studio_mixmatch');
+    return getSavedModuleSubTab('peminjaman', allowed, session?.username) || 'form';
+  });
   const [hasVisitedDisplayLive, setHasVisitedDisplayLive] = useState<boolean>(false);
   const [hasVisitedStudioMixMatch, setHasVisitedStudioMixMatch] = useState<boolean>(false);
   const [displayLimit, setDisplayLimit] = useState(30);
 
   useEffect(() => {
+    saveModuleSubTab('peminjaman', activeTab, session?.username);
     if (activeTab === 'display_live' && !hasVisitedDisplayLive) {
       setHasVisitedDisplayLive(true);
     }
     if (activeTab === 'studio_mixmatch' && !hasVisitedStudioMixMatch) {
       setHasVisitedStudioMixMatch(true);
     }
-  }, [activeTab, hasVisitedDisplayLive, hasVisitedStudioMixMatch]);
+  }, [activeTab, hasVisitedDisplayLive, hasVisitedStudioMixMatch, session?.username]);
 
   // Recovery of in-progress Peminjaman form draft (prevents data loss on reload or force close)
   const initialFormDraft = useMemo(() => {

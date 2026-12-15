@@ -1511,7 +1511,7 @@ export const KatalogProdukView: React.FC<KatalogProdukViewProps> = ({ session, o
               title="Tambah produk baru ke dalam katalog"
             >
               <Plus className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <span>+ Tambah Produk</span>
+              <span>Tambah Produk</span>
             </button>
           )}
 
@@ -1534,7 +1534,7 @@ export const KatalogProdukView: React.FC<KatalogProdukViewProps> = ({ session, o
             ) : (
               <>
                 <UploadCloud className="w-4 h-4" />
-                <span>Upload Excel (Bisa Massal)</span>
+                <span>Upload Excel</span>
               </>
             )}
           </button>
@@ -1913,7 +1913,7 @@ export const KatalogProdukView: React.FC<KatalogProdukViewProps> = ({ session, o
                         className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs inline-flex items-center gap-1.5 cursor-pointer transition-all"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>+ Tambah Produk Pertama</span>
+                        <span>Tambah Produk Pertama</span>
                       </button>
                     )}
                   </div>

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { NumberInput } from '../common/NumberInput';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
+import { getSavedModuleSubTab, saveModuleSubTab } from '../../utils/workspaceState';
 import {
   FileSpreadsheet,
   Users,
@@ -152,7 +153,13 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [presensiShiftFilter, setPresensiShiftFilter] = useState<string>('ALL');
   const [presensiStatusFilter, setPresensiStatusFilter] = useState<string>('ALL');
-  const [activeTab, setActiveTab] = useState<'ringkasan' | 'gaji' | 'kpi' | 'lembur' | 'cuti' | 'absensi'>('ringkasan');
+  const [activeTab, setActiveTab] = useState<'ringkasan' | 'gaji' | 'kpi' | 'lembur' | 'cuti' | 'absensi'>(() =>
+    getSavedModuleSubTab('hr_rekap', ['ringkasan', 'gaji', 'kpi', 'lembur', 'cuti', 'absensi'] as const) || 'ringkasan'
+  );
+
+  useEffect(() => {
+    saveModuleSubTab('hr_rekap', activeTab);
+  }, [activeTab]);
   const [loading, setLoading] = useState<boolean>(false);
 
   const [karyawanList, setKaryawanList] = useState<KaryawanRecord[]>([]);

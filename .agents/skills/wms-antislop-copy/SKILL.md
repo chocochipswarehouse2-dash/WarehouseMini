@@ -21,6 +21,9 @@ Semua agen coding WAJIB menulis label, judul kartu, tombol, placeholder, tooltip
    - ❌ `"Klik tombol Sinkron untuk menarik data dari GSheet JNEMember, atau klik Tambah / Import untuk memasukkan data baru."`
    - ✅ `"Import file Excel, CSV, PDF, gambar resi, atau input manual."`
    - ✅ `"Klik Sinkron untuk ambil data terbaru, atau Tambah Data untuk input baru."`
+4. **Tanda Kurung Penjelasan Berlebih & Simbol Dobel pada Tombol**:
+   - ❌ `"Upload Excel (Bisa Massal)"`, `"Simpan (Otomatis)"`, `"Lanjutkan di Background"`, ikon `<Plus />` + teks `"+ Tambah Produk"`.
+   - ✅ `"Upload Excel"`, `"Simpan"`, `"Minimize"`, ikon `<Plus />` + teks `"Tambah Produk"`. Letakkan detail opsional di `title` tooltip, jangan membanjiri label tombol.
 
 ---
 

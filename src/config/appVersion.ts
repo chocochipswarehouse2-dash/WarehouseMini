@@ -15,18 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.79.0",
-  "versionCode": 990,
+  "version": "v2.79.1",
+  "versionCode": 991,
   "buildDate": "15 Desember 2026",
-  "buildHash": "wms-261215-v990-0928",
-  "releaseTitle": "WMS v2.79.0 — Upload Massal + Minimize Katalog & Free-Style Canvas Studio Mix & Match",
+  "buildHash": "wms-261215-v991-0951",
+  "releaseTitle": "WMS v2.79.1 — Pemulihan Otomatis Halaman Kerja Saat Update Versi",
   "releaseNotes": [
-    "Tambah upload massal multi-file Excel & minimize background pada Katalog Produk; tambah mode Free-Style Canvas (drag-drop, resize, copy/duplikat, salin antar-Look, layer), upload foto manual Google Drive untuk semua produk, dan sinkronisasi Urutan Prioritas Store dari Pengaturan Fulfilment pada Studio Mix & Match."
+    "Pemulihan otomatis halaman aktif, tab Desktop terbuka, split-view Companion, dan sub-tab di 8 modul utama setelah update versi (0 byte egress)",
+    "Pindah antar tab Desktop yang sudah terbuka tidak lagi memicu reload pembaruan mendadak",
+    "Toast konfirmasi pemulihan halaman kerja pasca-update dan pembaruan teks proteksi di modal Update"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.79.0",
+    "versionCode": 990,
+    "buildDate": "15 Desember 2026",
+    "buildHash": "wms-261215-v990-0928",
+    "releaseTitle": "WMS v2.79.0 — Upload Massal + Minimize Katalog & Free-Style Canvas Studio Mix & Match",
+    "releaseNotes": [
+      "Tambah upload massal multi-file Excel & minimize background pada Katalog Produk; tambah mode Free-Style Canvas (drag-drop, resize, copy/duplikat, salin antar-Look, layer), upload foto manual Google Drive untuk semua produk, dan sinkronisasi Urutan Prioritas Store dari Pengaturan Fulfilment pada Studio Mix & Match."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.78.1",
     "versionCode": 981,
@@ -104,17 +117,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "13 Desember 2026",
     "buildHash": "wms-261213-v953-1950",
     "releaseTitle": "WMS v2.75.3 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Terapkan Anti-Collision Header Flexbox Law (flex-wrap, min-w-[240px] flex-1, tanpa shrink-0 pada grup tombol) pada ReturBarangTab (Rekap Tiket Retur Barang) serta 13 komponen lain dengan pola serupa: RekapToolbar, ShopeeTab, TikTokTab, OnlineMarketplaceTab, IGLiveTab, PerbaikanView, TrelloView, BalancingAnalyticsView, PickingTasksView, PresensiView, OnlineProcessBatchModal, LocationRelocationModal, & PutawayWorkspaceModal."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.75.2",
-    "versionCode": 952,
-    "buildDate": "13 Desember 2026",
-    "buildHash": "wms-261213-v952-0749",
-    "releaseTitle": "WMS v2.75.2 — Audit & Perbaikan Header Terjepit (Anti-Collision Flexbox) di 14 Modul",
     "releaseNotes": [
       "Terapkan Anti-Collision Header Flexbox Law (flex-wrap, min-w-[240px] flex-1, tanpa shrink-0 pada grup tombol) pada ReturBarangTab (Rekap Tiket Retur Barang) serta 13 komponen lain dengan pola serupa: RekapToolbar, ShopeeTab, TikTokTab, OnlineMarketplaceTab, IGLiveTab, PerbaikanView, TrelloView, BalancingAnalyticsView, PickingTasksView, PresensiView, OnlineProcessBatchModal, LocationRelocationModal, & PutawayWorkspaceModal."
     ],

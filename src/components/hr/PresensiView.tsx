@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { NumberInput } from '../common/NumberInput';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
+import { getSavedModuleSubTab, saveModuleSubTab } from '../../utils/workspaceState';
 import {
   Edit2,
   Save,
@@ -174,7 +175,17 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
   const [capturingAdminGps, setCapturingAdminGps] = useState<boolean>(false);
   const [mapPickerTargetIndex, setMapPickerTargetIndex] = useState<number | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'harian' | 'kpi' | 'tukar_shift' | 'log' | 'slip_gaji'>('harian');
+  const [activeTab, setActiveTab] = useState<'harian' | 'kpi' | 'tukar_shift' | 'log' | 'slip_gaji'>(() =>
+    getSavedModuleSubTab(
+      'hr_presensi',
+      ['harian', 'kpi', 'tukar_shift', 'log', 'slip_gaji'] as const,
+      session?.username
+    ) || 'harian'
+  );
+
+  useEffect(() => {
+    saveModuleSubTab('hr_presensi', activeTab, session?.username);
+  }, [activeTab, session?.username]);
   const [logRecords, setLogRecords] = useState<PresensiRecord[]>([]);
   const [logVisibleCount, setLogVisibleCount] = useState<number>(100);
   const [loadingLog, setLoadingLog] = useState<boolean>(false);

@@ -9,6 +9,7 @@ import {
 import { UserSession, ProductItem } from '../../types';
 import { hasPermission, isSuperadmin } from '../../services/permissions';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
+import { getSavedModuleSubTab, saveModuleSubTab } from '../../utils/workspaceState';
 import ReturBarangTab from './ReturBarangTab';
 import { OnlineReturnsTab } from './OnlineReturns/OnlineReturnsTab';
 
@@ -54,7 +55,21 @@ export default function PusatResolusiView({
   );
   const activeTabPool = visibleTabs.length > 0 ? visibleTabs : tabs;
 
-  const [activeTab, setActiveTab] = useState(() => activeTabPool[0].id);
+  const [activeTab, setActiveTab] = useState(() => {
+    if (typeof window !== 'undefined' && (window as any).__wms_pending_retur_target) {
+      return 'retur';
+    }
+    const saved = getSavedModuleSubTab(
+      'pusat_resolusi',
+      activeTabPool.map((t) => t.id),
+      session?.username
+    );
+    return saved || activeTabPool[0].id;
+  });
+
+  useEffect(() => {
+    saveModuleSubTab('pusat_resolusi', activeTab, session?.username);
+  }, [activeTab, session?.username]);
 
   useEffect(() => {
     if (activeTabPool.length > 0 && !activeTabPool.some((t) => t.id === activeTab)) {
