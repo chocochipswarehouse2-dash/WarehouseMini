@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.77.1",
-  "versionCode": 971,
+  "version": "v2.78.0",
+  "versionCode": 980,
   "buildDate": "15 Desember 2026",
-  "buildHash": "wms-261215-v971-0750",
-  "releaseTitle": "WMS v2.77.1 — Tambah Hapus Massal Riwayat Pengecekan Surat Jalan",
+  "buildHash": "wms-261215-v980-0903",
+  "releaseTitle": "WMS v2.78.0 — Display LIVE Batas Warna, Takeout, Ceklis/SO & Studio Mix & Match",
   "releaseNotes": [
-    "Tambah opsi Hapus Terpilih (bulk delete) khusus Admin pada bar seleksi massal Desktop & Mobile di Pengecekan Surat Jalan, termasuk penarikan aman dari antrean Dispatched."
+    "Fix grup Set, tambah pembatasan warna cerdas & panel Takeout Retur Gudang, pratinjau diff CSV, cetak ceklis & scan SO stok LIVE, modul baru Studio Mix & Match (Lookbook foto katalog + produk non-SKU upload Google Drive + rekap Studio/Gudang/Store), serta pengaturan hak akses di Pengaturan Sistem."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.77.1",
+    "versionCode": 971,
+    "buildDate": "15 Desember 2026",
+    "buildHash": "wms-261215-v971-0750",
+    "releaseTitle": "WMS v2.77.1 — Tambah Hapus Massal Riwayat Pengecekan Surat Jalan",
+    "releaseNotes": [
+      "Tambah opsi Hapus Terpilih (bulk delete) khusus Admin pada bar seleksi massal Desktop & Mobile di Pengecekan Surat Jalan, termasuk penarikan aman dari antrean Dispatched."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.77.0",
     "versionCode": 970,
@@ -106,17 +117,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.75.0 — Setup Kustom Area, Prefix, Lokasi & Komparasi DealPOS di Inventory",
     "releaseNotes": [
       "Tambah tab Setup Area & Lokasi di halaman Inventory untuk kustomisasi Area, Prioritas Picking, Prefix/Zona Rak, Lokasi Spesifik (anti-Anomali), dan Kelompok Komparasi Stok DealPOS secara dinamis, terhubung otomatis ke Inventory, Kapasitas Rak, Scanner, dan Picking dengan Watermark Gate ~150B."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.74.3",
-    "versionCode": 943,
-    "buildDate": "12 Desember 2026",
-    "buildHash": "wms-261212-v943-1333",
-    "releaseTitle": "WMS v2.74.3 — Perbaikan Header Kapasitas Rak Anti-Tumpang-Tindih & Penguatan Skill UI/UX",
-    "releaseNotes": [
-      "Memperbaiki tabrakan header Kapasitas Rak (hapus shrink-0 pada grup tombol flex-wrap, gabung aksi sekunder ke menu Lainnya, rapikan pill filter gedung) serta memperkuat guardrail skill UI/UX."
     ],
     "minSupportedVersion": "v2.0.0"
   }

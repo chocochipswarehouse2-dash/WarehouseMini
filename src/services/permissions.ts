@@ -207,6 +207,9 @@ export const PERMISSION_GROUPS = [
       { key: 'menu_ops_picking', label: 'Menu Tugas Picking', description: 'Akses picking list', isSuperadminOnly: false },
       { key: 'menu_ops_putaway', label: 'Menu Tugas Putaway', description: 'Ambil & kerjakan tugas putaway dari Transit (X) & Kolian (R/V/Z) di Dashboard Kapasitas', isSuperadminOnly: false },
       { key: 'menu_ops_peminjaman', label: 'Menu Peminjaman', description: 'Akses form peminjaman', isSuperadminOnly: false },
+      { key: 'tab_ops_display_live', label: 'Tab Display LIVE', description: 'Kelola daftar display gantung/stok LIVE, batas warna & takeout retur gudang', isSuperadminOnly: false },
+      { key: 'tab_ops_display_live_so', label: 'Ceklis & Scan SO Stok LIVE', description: 'Cetak lembar ceklis, scan verifikasi display & pengajuan Stock Opname stok LIVE', isSuperadminOnly: false },
+      { key: 'tab_ops_studio_mixmatch', label: 'Tab Studio Mix & Match (Styling)', description: 'Susun lookbook mix & match foto produk, produk produksi/custom & rekap kebutuhan studio', isSuperadminOnly: false },
       { key: 'menu_ops_roadmap', label: 'Menu Roadmap', description: 'Lihat daftar fitur baru', isSuperadminOnly: false },
       { key: 'menu_ops_cetak_barcode', label: 'Menu Cetak Barcode Produk', description: 'Akses cetak barcode thermal 50x20 mm', isSuperadminOnly: false },
       { key: 'menu_ops_csv_barcode', label: 'Menu CSV Barcode', description: 'Export CSV DealPOS per outlet/lokasi & cetak barcode batch', isSuperadminOnly: false },
@@ -302,6 +305,9 @@ export const INITIAL_ROLE_DEFAULT_PERMISSIONS: Record<string, Partial<UserPermis
     menu_ops_picking: true,
     menu_ops_putaway: true,
     menu_ops_peminjaman: true,
+    tab_ops_display_live: true,
+    tab_ops_display_live_so: true,
+    tab_ops_studio_mixmatch: true,
     menu_ops_roadmap: true,
     menu_ops_cetak_barcode: true,
     menu_ops_bbk: true,
@@ -361,6 +367,9 @@ export const INITIAL_ROLE_DEFAULT_PERMISSIONS: Record<string, Partial<UserPermis
     menu_ops_picking: true,
     menu_ops_putaway: true,
     menu_ops_peminjaman: true,
+    tab_ops_display_live: true,
+    tab_ops_display_live_so: true,
+    tab_ops_studio_mixmatch: true,
     menu_ops_cetak_barcode: true,
     menu_ops_katalog_produk: true,
     menu_hr_presensi: true,
@@ -393,6 +402,9 @@ export const INITIAL_ROLE_DEFAULT_PERMISSIONS: Record<string, Partial<UserPermis
     menu_ops_peminjaman: true,
     menu_ops_inventory: true,
     menu_ops_katalog_produk: true,
+    tab_ops_display_live: true,
+    tab_ops_display_live_so: true,
+    tab_ops_studio_mixmatch: true,
     action_sync_dealpos: true,
     action_export_data: true,
   },
@@ -762,7 +774,12 @@ export const canAccessPage = (session: UserSession | null, page: ActivePage): bo
     case 'mutasi_log': return hasPermission(session, 'tab_ops_mutasi_log');
     case 'operasi_stok': return hasPermission(session, 'menu_ops_mutasi') || hasPermission(session, 'tab_ops_mutasi_scanner') || hasPermission(session, 'tab_ops_mutasi_log') || hasPermission(session, 'tab_ops_mutasi_so');
     case 'picking_tasks': return hasPermission(session, 'menu_ops_picking') || hasPermission(session, 'menu_ops_loading_dock');
-    case 'peminjaman': return hasPermission(session, 'menu_ops_peminjaman');
+    case 'peminjaman':
+      return (
+        hasPermission(session, 'menu_ops_peminjaman') ||
+        hasPermission(session, 'tab_ops_display_live') ||
+        hasPermission(session, 'tab_ops_studio_mixmatch')
+      );
     case 'perbaikan': return hasPermission(session, 'menu_ops_qc') || hasPermission(session, 'tab_ops_qc_reject') || hasPermission(session, 'tab_ops_qc_cuci') || hasPermission(session, 'tab_ops_qc_permak') || hasPermission(session, 'tab_ops_qc_defect');
     case 'karyawan': return hasPermission(session, 'menu_hr_karyawan');
     case 'presensi': return hasPermission(session, 'menu_hr_presensi');
@@ -881,7 +898,11 @@ export const getDefaultPageForSession = (session: UserSession | null): ActivePag
   
   if (hasPermission(session, 'menu_ops_inventory') || hasPermission(session, 'menu_ops_putaway') || (!isStoreAccountSession(session) && hasPermission(session, 'menu_ops_picking')) || hasPermission(session, 'menu_ops_mutasi') || hasPermission(session, 'tab_ops_mutasi_scanner') || hasPermission(session, 'tab_ops_mutasi_log') || hasPermission(session, 'tab_ops_mutasi_so')) return 'inventory';
   
-  if (hasPermission(session, 'menu_ops_peminjaman')) return 'peminjaman';
+  if (
+    hasPermission(session, 'menu_ops_peminjaman') ||
+    hasPermission(session, 'tab_ops_display_live') ||
+    hasPermission(session, 'tab_ops_studio_mixmatch')
+  ) return 'peminjaman';
   
   if (hasPermission(session, 'menu_ops_qc') || hasPermission(session, 'tab_ops_qc_reject') || hasPermission(session, 'tab_ops_qc_cuci') || hasPermission(session, 'tab_ops_qc_permak') || hasPermission(session, 'tab_ops_qc_defect')) return 'perbaikan';
   
@@ -1372,13 +1393,21 @@ export const canAccessPickingObstacles = (
 
 /**
  * Menentukan apakah sesi aktif berhak mengakses Tab "Display LIVE" pada modul Peminjaman (SPS).
- * Khusus untuk:
- * - Admin / Superadmin / Warehouse (`isSuperadmin` atau `isWarehouseAccountOnly` atau `menu_ops_picking`)
- * - Tim Live / Chocolive (`username === 'chocolive'` atau role/divisi mengandung `chocolive` / `live` dan bukan akun Store/CS/Styling)
+ * Menghormati override Pengaturan Sistem (`tab_ops_display_live`) di level user maupun role default,
+ * dengan fallback aman untuk Admin/Warehouse, `chocolive`, serta role Assistant Live & Creative.
  */
 export const canAccessDisplayLiveTab = (session: UserSession | null): boolean => {
   if (!session) return false;
   if (isStoreAccountSession(session)) return false;
+
+  if (session.permissions && typeof session.permissions.tab_ops_display_live === 'boolean') {
+    return session.permissions.tab_ops_display_live;
+  }
+  const roleDefaults = resolveRoleDefaultPermissions(session);
+  if (roleDefaults && typeof roleDefaults.tab_ops_display_live === 'boolean') {
+    return roleDefaults.tab_ops_display_live;
+  }
+
   if (isSuperadmin(session) || isWarehouseAccountOnly(session)) return true;
   if (hasPermission(session, 'menu_ops_picking')) return true;
 
@@ -1387,10 +1416,110 @@ export const canAccessDisplayLiveTab = (session: UserSession | null): boolean =>
   const div = String(session.divisi || '').trim().toLowerCase().replace(/[\s_-]/g, '');
 
   if (user === 'chocolive' || user.startsWith('chocolive')) return true;
-  if (['warehouse', 'gudang', 'headwarehouse', 'spvwarehouse', 'fulfillment', 'chocolive', 'live'].includes(role)) {
+  if (['warehouse', 'gudang', 'headwarehouse', 'spvwarehouse', 'fulfillment', 'chocolive', 'live', 'assistantlive', 'creative'].includes(role)) {
     return true;
   }
-  if (['warehouse', 'gudang', 'fulfillment', 'chocolive', 'live'].includes(div)) {
+  if (['warehouse', 'gudang', 'fulfillment', 'chocolive', 'live', 'assistantlive', 'creative'].includes(div)) {
+    return true;
+  }
+
+  return false;
+};
+
+/**
+ * Menentukan apakah sesi aktif berhak membuka fitur Cetak Ceklis & Scan / Stock Opname (SO) Stok LIVE.
+ * Menghormati override Pengaturan Sistem (`tab_ops_display_live_so`) di level user maupun role default,
+ * dengan fallback aman untuk `chocolive`, role Assistant Live & Creative, Admin, dan Warehouse.
+ */
+export const canAccessDisplayLiveChecklistSo = (session: UserSession | null): boolean => {
+  if (!session) return false;
+  if (isStoreAccountSession(session)) return false;
+
+  if (session.permissions && typeof session.permissions.tab_ops_display_live_so === 'boolean') {
+    return session.permissions.tab_ops_display_live_so;
+  }
+  const roleDefaults = resolveRoleDefaultPermissions(session);
+  if (roleDefaults && typeof roleDefaults.tab_ops_display_live_so === 'boolean') {
+    return roleDefaults.tab_ops_display_live_so;
+  }
+
+  if (isSuperadmin(session) || isWarehouseAccountOnly(session)) return true;
+  if (hasPermission(session, 'menu_ops_picking')) return true;
+
+  const user = String(session.username || '').trim().toLowerCase();
+  const role = String(session.role || '').trim().toLowerCase().replace(/[\s_-]/g, '');
+  const div = String(session.divisi || '').trim().toLowerCase().replace(/[\s_-]/g, '');
+
+  if (user === 'chocolive' || user.startsWith('chocolive')) return true;
+  if (['warehouse', 'gudang', 'headwarehouse', 'spvwarehouse', 'fulfillment', 'chocolive', 'live', 'assistantlive', 'creative'].includes(role)) {
+    return true;
+  }
+  if (['warehouse', 'gudang', 'fulfillment', 'chocolive', 'live', 'assistantlive', 'creative'].includes(div)) {
+    return true;
+  }
+
+  return false;
+};
+
+/**
+ * Menentukan apakah sesi aktif berhak mengakses Tab "Studio Mix & Match" (Styling Lookbook).
+ * Menghormati override Pengaturan Sistem (`tab_ops_studio_mixmatch`) di level user maupun role default,
+ * dengan fallback aman untuk `chocostyling`, `chocofd`, Assistant Live, Admin, dan Warehouse.
+ */
+export const canAccessStudioMixMatchTab = (session: UserSession | null): boolean => {
+  if (!session) return false;
+  if (isStoreAccountSession(session)) return false;
+
+  if (session.permissions && typeof session.permissions.tab_ops_studio_mixmatch === 'boolean') {
+    return session.permissions.tab_ops_studio_mixmatch;
+  }
+  const roleDefaults = resolveRoleDefaultPermissions(session);
+  if (roleDefaults && typeof roleDefaults.tab_ops_studio_mixmatch === 'boolean') {
+    return roleDefaults.tab_ops_studio_mixmatch;
+  }
+
+  if (isSuperadmin(session) || isWarehouseAccountOnly(session)) return true;
+  if (hasPermission(session, 'menu_ops_picking')) return true;
+
+  const user = String(session.username || '').trim().toLowerCase();
+  const role = String(session.role || '').trim().toLowerCase().replace(/[\s_-]/g, '');
+  const div = String(session.divisi || '').trim().toLowerCase().replace(/[\s_-]/g, '');
+
+  if (user.startsWith('chocostyling') || user.startsWith('chocofd')) return true;
+  if (
+    [
+      'warehouse',
+      'gudang',
+      'headwarehouse',
+      'spvwarehouse',
+      'fulfillment',
+      'styling',
+      'chocostyling',
+      'fd',
+      'chocofd',
+      'fashiondesigner',
+      'assistantlive',
+      'live',
+      'creative',
+    ].includes(role)
+  ) {
+    return true;
+  }
+  if (
+    [
+      'warehouse',
+      'gudang',
+      'fulfillment',
+      'styling',
+      'chocostyling',
+      'fd',
+      'chocofd',
+      'fashiondesigner',
+      'assistantlive',
+      'live',
+      'creative',
+    ].includes(div)
+  ) {
     return true;
   }
 

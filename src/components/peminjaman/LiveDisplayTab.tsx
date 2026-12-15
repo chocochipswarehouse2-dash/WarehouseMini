@@ -26,9 +26,13 @@ import {
   Star,
   ArrowUpDown,
   FolderTree,
+  Printer,
+  ClipboardCheck,
+  RotateCcw,
 } from 'lucide-react';
 import { ChannelStockItem, ProductItem, StockRealtimeItem, UserSession } from '../../types';
 import {
+  ColorLimitDecision,
   LIVE_DISPLAY_CATEGORY_ORDER,
   LIVE_DISPLAY_STUDIOS,
   LIVE_DISPLAY_TYPES,
@@ -37,10 +41,16 @@ import {
   LiveDisplayProductEntry,
   LiveDisplayStudio,
   LiveDisplayType,
+  StudioChannelStockAggregation,
+  StudioTakeoutItem,
+  applyColorLimitToRows,
   buildDisplayLiveCsvTemplate,
+  computeDisplayCsvReplaceDiff,
+  computeStudioTakeoutItems,
   createDefaultLiveDisplayCampaign,
   createEmptyStudioEntries,
   fetchLiveDisplayCampaigns,
+  normalizeColorLimits,
   normalizeDisplayProductKey,
   parseDisplayLiveCsvText,
   resolveDisplayCategoryGroup,
@@ -48,11 +58,13 @@ import {
   studioSupportsDisplayStock,
 } from '../../services/liveDisplayService';
 import { fetchStockForSkus, getMemoryStokFisikCache, getPickingPriority } from '../../services/supabase';
+import { canAccessDisplayLiveChecklistSo } from '../../services/permissions';
 import { getAllInventoryStocksFromLocalDb } from '../../services/localDb';
 import { buildProductLookupMap } from '../../utils/productLookup';
 import { cleanProductName, getSizeWeight, resolveProductDisplaySize, resolveProductName } from '../../utils/sortUtils';
 import { isCorruptedSku } from '../../utils/anomalyUtils';
 import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
+import { LiveDisplayChecklistSoModal, printLiveDisplayChecklist } from './LiveDisplayChecklistSoModal';
 
 export interface DisplayBorrowCartItem {
   sku: string;
@@ -176,6 +188,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
   const [savingCampaigns, setSavingCampaigns] = useState<boolean>(false);
 
   // Studio, Display Type, Category, Sort & Search Filters
+  const [displaySubView, setDisplaySubView] = useState<'list' | 'takeout'>('list');
   const [selectedStudio, setSelectedStudio] = useState<'ALL' | LiveDisplayStudio>('SHOPEE');
   const [displayTypeFilter, setDisplayTypeFilter] = useState<DisplayTypeFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -190,6 +203,9 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
   const [showSortMenu, setShowSortMenu] = useState<boolean>(false);
   const utilityTriggerRef = useRef<HTMLButtonElement>(null);
   const sortTriggerRef = useRef<HTMLButtonElement>(null);
+  const [checklistModalOpen, setChecklistModalOpen] = useState<boolean>(false);
+  const [checklistModalMode, setChecklistModalMode] = useState<'checklist' | 'so'>('checklist');
+  const canChecklistSo = useMemo(() => canAccessDisplayLiveChecklistSo(session), [session]);
 
   // Selected rows for bulk delete / batch borrow (key = `${studio}::${displayType}::${normalizedKey}`)
   const [selectedRowKeys, setSelectedRowKeys] = useState<Set<string>>(new Set());
@@ -367,11 +383,15 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
   }, [mergedCatalog]);
 
   // O(1) Channel stock grouped by normalized product name (NO size constraint)
-  const channelStockByProductMap = useMemo(() => {
+  const { channelStockByProductMap, channelStockAggregations } = useMemo(() => {
     const map = new Map<string, Record<LiveDisplayStudio, StudioStockSummary>>();
+    const nameMap = new Map<string, string>();
 
-    const addQty = (key: string, studio: LiveDisplayStudio, qty: number, size: string) => {
+    const addQty = (key: string, displayName: string, studio: LiveDisplayStudio, qty: number, size: string) => {
       if (qty <= 0) return;
+      if (!nameMap.has(key) && displayName) {
+        nameMap.set(key, displayName);
+      }
       let rec = map.get(key);
       if (!rec) {
         rec = {
@@ -404,19 +424,28 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
       const resolvedSize =
         resolveProductDisplaySize(sku, cs.size, master?.s || (master?.size as string | undefined)) || 'Default';
 
-      addQty(key, 'SHOPEE', Math.max(0, Number(cs.shpQty) || 0), resolvedSize);
-      addQty(key, 'TIKTOK', Math.max(0, Number(cs.ttkQty) || 0), resolvedSize);
-      addQty(key, 'IGLIVE', Math.max(0, Number(cs.igQty) || 0), resolvedSize);
-      addQty(key, 'STUDIO', Math.max(0, Number(cs.studioQty) || 0), resolvedSize);
+      addQty(key, resolvedName, 'SHOPEE', Math.max(0, Number(cs.shpQty) || 0), resolvedSize);
+      addQty(key, resolvedName, 'TIKTOK', Math.max(0, Number(cs.ttkQty) || 0), resolvedSize);
+      addQty(key, resolvedName, 'IGLIVE', Math.max(0, Number(cs.igQty) || 0), resolvedSize);
+      addQty(key, resolvedName, 'STUDIO', Math.max(0, Number(cs.studioQty) || 0), resolvedSize);
     }
 
-    map.forEach((rec) => {
+    const aggregations: StudioChannelStockAggregation[] = [];
+    map.forEach((rec, key) => {
       LIVE_DISPLAY_STUDIOS.forEach(({ id }) => {
         rec[id].sizes.sort((a, b) => getSizeWeight(a.size) - getSizeWeight(b.size));
       });
+      aggregations.push({
+        normalizedKey: key,
+        productName: nameMap.get(key) || key,
+        studios: rec,
+      });
     });
 
-    return map;
+    return {
+      channelStockByProductMap: map,
+      channelStockAggregations: aggregations,
+    };
   }, [channelStocks, catalogSkuMap]);
 
   // Set of normalized product keys needed by each studio (both Gantung & Stock) in currentCampaign
@@ -680,7 +709,27 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     ]
   );
 
-  type EvaluatedDisplayRow = ReturnType<typeof evaluateEntry>;
+  type EvaluatedDisplayRow = ReturnType<typeof evaluateEntry> & ColorLimitDecision;
+
+  const activeColorLimits = useMemo(
+    () => normalizeColorLimits(currentCampaign?.colorLimits),
+    [currentCampaign]
+  );
+
+  // Takeout / Retur ke Gudang: stok fisik yang ada di studio tapi TIDAK ada di Display Gantung maupun Display Stock
+  const takeoutByStudio = useMemo<Record<LiveDisplayStudio, StudioTakeoutItem[]>>(() => {
+    return {
+      SHOPEE: computeStudioTakeoutItems('SHOPEE', currentCampaign, channelStockAggregations, productNameToCategoryMap),
+      TIKTOK: computeStudioTakeoutItems('TIKTOK', currentCampaign, channelStockAggregations, productNameToCategoryMap),
+      IGLIVE: computeStudioTakeoutItems('IGLIVE', currentCampaign, channelStockAggregations, productNameToCategoryMap),
+      STUDIO: computeStudioTakeoutItems('STUDIO', currentCampaign, channelStockAggregations, productNameToCategoryMap),
+    };
+  }, [currentCampaign, channelStockAggregations, productNameToCategoryMap]);
+
+  const totalTakeoutCount = useMemo(
+    () => LIVE_DISPLAY_STUDIOS.reduce((acc, s) => acc + takeoutByStudio[s.id].length, 0),
+    [takeoutByStudio]
+  );
 
   // Studio summary metrics for sub-tab badges
   const studioStats = useMemo(() => {
@@ -853,12 +902,22 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
         return dt === displayType;
       });
 
-      const evaluatedAll = matchingEntries.map((entry) => evaluateEntry(studioId, entry));
+      const evaluatedBase = matchingEntries.map((entry) => {
+        const base = evaluateEntry(studioId, entry);
+        return {
+          ...base,
+          studioQty: base.studioSummary.qty,
+          whTotalQty: base.whAvail?.totalQty || 0,
+        };
+      });
+      const limitForType = displayType === 'stock' ? activeColorLimits.stock : activeColorLimits.gantung;
+      const evaluatedAll: EvaluatedDisplayRow[] = applyColorLimitToRows(evaluatedBase, limitForType);
+
       let availableInSection = 0;
       let missingInSection = 0;
       evaluatedAll.forEach((r) => {
         if (r.isAvailable) availableInSection += 1;
-        else missingInSection += 1;
+        else if (!r.colorExcluded) missingInSection += 1;
       });
 
       const filtered = evaluatedAll.filter((r) => {
@@ -868,9 +927,9 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
         if (categoryFilter !== 'ALL' && r.categoryGroup !== categoryFilter) {
           return false;
         }
-        if (statusFilter === 'missing') return !r.isAvailable;
+        if (statusFilter === 'missing') return !r.isAvailable && !r.colorExcluded;
         if (statusFilter === 'available') return r.isAvailable;
-        if (statusFilter === 'wh_ready') return !r.isAvailable && r.whReady;
+        if (statusFilter === 'wh_ready') return !r.isAvailable && !r.colorExcluded && r.whReady;
         return true;
       });
 
@@ -885,7 +944,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     });
 
     return out;
-  }, [currentCampaign, visibleSections, evaluateEntry, searchQuery, categoryFilter, statusFilter, sortBy]);
+  }, [currentCampaign, visibleSections, evaluateEntry, activeColorLimits, searchQuery, categoryFilter, statusFilter, sortBy]);
 
   // Autocomplete suggestions for Quick Add Product (grouped by product name, no size)
   const addSuggestions = useMemo(() => {
@@ -1241,6 +1300,19 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     return parseDisplayLiveCsvText(csvRawText, mergedCatalogRef.current);
   }, [csvModalOpen, csvRawText]);
 
+  const csvReplaceDiff = useMemo(() => {
+    if (!csvModalOpen || csvImportMode !== 'replace' || !csvPreview || !currentCampaign) return null;
+    const effectiveType: LiveDisplayType = studioSupportsDisplayStock(csvTargetStudio)
+      ? csvTargetDisplayType
+      : 'gantung';
+    const existingEntries = (currentCampaign.studios[csvTargetStudio] || []).filter((it) => {
+      const itType: LiveDisplayType =
+        studioSupportsDisplayStock(csvTargetStudio) && it.displayType === 'stock' ? 'stock' : 'gantung';
+      return itType === effectiveType;
+    });
+    return computeDisplayCsvReplaceDiff(existingEntries, csvPreview.items);
+  }, [csvModalOpen, csvImportMode, csvPreview, currentCampaign, csvTargetStudio, csvTargetDisplayType]);
+
   const handleCsvFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1337,7 +1409,163 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     );
   };
 
-  // Refresh all data (Campaigns + Channel Stocks + WH stock if Warehouse)
+    const handleUpdateColorLimit = async (type: LiveDisplayType, value: number | null) => {
+      if (!currentCampaign) return;
+      const nextLimits = {
+        ...normalizeColorLimits(currentCampaign.colorLimits),
+        [type]: value,
+      };
+      const now = new Date().toISOString();
+      const nextCampaigns = campaigns.map((c) =>
+        c.id === currentCampaign.id ? { ...c, colorLimits: nextLimits, updatedAt: now } : c
+      );
+      await persistCampaigns(
+        nextCampaigns,
+        value
+          ? `Batas warna ${DISPLAY_TYPE_LABEL_MAP[type]} diatur maksimal ${value} warna per model`
+          : `Batas warna ${DISPLAY_TYPE_LABEL_MAP[type]} diatur ke Full Warna`
+      );
+    };
+
+    const handleCopyTakeoutList = async () => {
+      const blocks: string[] = [];
+      visibleStudios.forEach((stId) => {
+        const items = takeoutByStudio[stId] || [];
+        if (items.length === 0) return;
+        const lines = items.map((t, idx) => {
+          const hint =
+            t.neededByOtherStudios.length > 0
+              ? `Pindah ke ${t.neededByOtherStudios.map((s) => STUDIO_LABEL_MAP[s]).join(', ')}`
+              : 'Retur ke Gudang';
+          const sizes = t.sizes.map((s) => `${s.size}:${s.qty}`).join(', ');
+          return `${idx + 1}. [${t.categoryGroup}] ${t.productName} (${t.qty} pcs${sizes ? ` - ${sizes}` : ''}) → ${hint}`;
+        });
+        blocks.push(`*TAKEOUT ${STUDIO_LABEL_MAP[stId].toUpperCase()} (${items.length})*\n${lines.join('\n')}`);
+      });
+
+      if (blocks.length === 0) {
+        onShowToast('Tidak ada produk takeout di lokasi yang dipilih.', 'info');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(`Daftar Takeout / Retur Gudang LIVE (${currentCampaign?.name || 'Aktif'})\n\n${blocks.join('\n\n')}`);
+        onShowToast('Daftar takeout berhasil disalin ke clipboard.', 'success');
+      } catch {
+        onShowToast('Gagal menyalin daftar takeout.', 'error');
+      }
+    };
+
+    const handleExportTakeoutCsv = () => {
+      const rowsCsv: string[][] = [['Lokasi', 'Kategori', 'Nama Produk', 'Total Qty', 'Rincian Size', 'Rekomendasi Aksi']];
+      visibleStudios.forEach((stId) => {
+        (takeoutByStudio[stId] || []).forEach((t) => {
+          const hint =
+            t.neededByOtherStudios.length > 0
+              ? `Pindah ke ${t.neededByOtherStudios.map((s) => STUDIO_LABEL_MAP[s]).join(', ')}`
+              : 'Retur ke Gudang Utama';
+          rowsCsv.push([
+            STUDIO_LABEL_MAP[stId],
+            t.categoryGroup,
+            t.productName,
+            String(t.qty),
+            t.sizes.map((s) => `${s.size}:${s.qty}`).join('; '),
+            hint,
+          ]);
+        });
+      });
+      if (rowsCsv.length <= 1) {
+        onShowToast('Tidak ada produk takeout untuk diexport.', 'info');
+        return;
+      }
+      const csvStr = rowsCsv
+        .map((cols) => cols.map((c) => `"${String(c || '').replace(/"/g, '""')}"`).join(','))
+        .join('\n');
+      const blob = new Blob(['\uFEFF' + csvStr], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `takeout_display_live_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    const handleQuickPrintChecklist = (mode: 'display' | 'takeout') => {
+      const targetStudio: LiveDisplayStudio = selectedStudio === 'ALL' ? 'SHOPEE' : selectedStudio;
+      if (mode === 'takeout') {
+        const tItems = takeoutByStudio[targetStudio] || [];
+        if (tItems.length === 0) {
+          onShowToast(`Tidak ada produk takeout di ${STUDIO_LABEL_MAP[targetStudio]}.`, 'info');
+          return;
+        }
+        const ok = printLiveDisplayChecklist({
+          mode: 'takeout',
+          format: 'a4',
+          studio: targetStudio,
+          campaignName: currentCampaign?.name || 'Display Aktif',
+          subtitle: 'Daftar Takeout / Retur ke Gudang',
+          rows: tItems.map((t) => ({
+            productName: t.productName,
+            normalizedKey: t.normalizedKey,
+            displayTypeLabel: 'Takeout',
+            categoryGroup: t.categoryGroup,
+            systemQty: t.qty,
+            sizesSummary: t.sizes.map((s) => `${s.size}:${s.qty}`).join(', '),
+            actionHint:
+              t.neededByOtherStudios.length > 0
+                ? `Pindah ke ${t.neededByOtherStudios.map((s) => STUDIO_LABEL_MAP[s]).join(', ')}`
+                : 'Retur ke Gudang Utama',
+          })),
+        });
+        if (!ok) onShowToast('Pop-up cetak diblokir browser.', 'warning');
+        return;
+      }
+
+      const targetRows: Array<{
+        productName: string;
+        normalizedKey: string;
+        displayTypeLabel?: string;
+        categoryGroup: LiveDisplayCategoryGroup;
+        systemQty: number;
+        sizesSummary?: string;
+      }> = [];
+      visibleSections
+        .filter((s) => s.studioId === targetStudio)
+        .forEach((sec) => {
+          (sectionDataMap.get(sec.sectionKey)?.rows || [])
+            .filter((r) => !r.colorExcluded)
+            .forEach((r) => {
+              targetRows.push({
+                productName: r.entry.productName,
+                normalizedKey: r.entry.normalizedKey,
+                displayTypeLabel: sec.displayType === 'stock' ? 'Stock' : 'Gantung',
+                categoryGroup: r.categoryGroup,
+                systemQty: r.studioSummary.qty,
+                sizesSummary: r.studioSummary.sizes.map((s) => `${s.size}:${s.qty}`).join(', '),
+              });
+            });
+        });
+
+      if (targetRows.length === 0) {
+        onShowToast(`Belum ada daftar display di ${STUDIO_LABEL_MAP[targetStudio]} untuk dicetak.`, 'warning');
+        return;
+      }
+      const ok = printLiveDisplayChecklist({
+        mode: 'display',
+        format: 'a4',
+        studio: targetStudio,
+        campaignName: currentCampaign?.name || 'Display Aktif',
+        subtitle:
+          displayTypeFilter === 'stock'
+            ? 'Display Stock'
+            : displayTypeFilter === 'gantung'
+              ? 'Display Gantung'
+              : 'Display Gantung & Stock',
+        rows: targetRows,
+      });
+      if (!ok) onShowToast('Pop-up cetak diblokir browser.', 'warning');
+    };
+
+    // Refresh all data (Campaigns + Channel Stocks + WH stock if Warehouse)
   const handleRefreshAll = async () => {
     setLoadingCampaigns(true);
     try {
@@ -1386,12 +1614,12 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
       : visibleSections.flatMap((s) => sectionDataMap.get(s.sectionKey)?.rows || []);
 
     const checkedInScope = candidateRows.filter(
-      (r) => selectedRowKeys.has(r.rowKey) && !r.isAvailable && r.whReady && r.bestWhVariant
+      (r) => selectedRowKeys.has(r.rowKey) && !r.isAvailable && !r.colorExcluded && r.whReady && r.bestWhVariant
     );
     const chosenRows =
       checkedInScope.length > 0
         ? checkedInScope
-        : candidateRows.filter((r) => !r.isAvailable && r.whReady && r.bestWhVariant);
+        : candidateRows.filter((r) => !r.isAvailable && !r.colorExcluded && r.whReady && r.bestWhVariant);
 
     if (chosenRows.length === 0) {
       onShowToast('Tidak ada produk kurang yang stoknya tersedia di Gudang Utama', 'info');
@@ -1538,7 +1766,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     let checkedReady = 0;
     visibleSections.forEach(({ sectionKey }) => {
       (sectionDataMap.get(sectionKey)?.rows || []).forEach((r) => {
-        if (!r.isAvailable && r.whReady) {
+        if (!r.isAvailable && !r.colorExcluded && r.whReady) {
           ready += 1;
           if (selectedRowKeys.has(r.rowKey)) checkedReady += 1;
         }
@@ -1590,9 +1818,9 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     const { totalInSection, availableInSection, missingInSection, rows } = data;
     const studioLabel = STUDIO_LABEL_MAP[studioId];
     const typeLabel = DISPLAY_TYPE_LABEL_MAP[displayType];
-    const sectionReadyMissing = rows.filter((r) => !r.isAvailable && r.whReady);
+    const sectionReadyMissing = rows.filter((r) => !r.isAvailable && !r.colorExcluded && r.whReady);
     const selectedInSection = rows.filter((r) => selectedRowKeys.has(r.rowKey));
-    const selectedReadyInSection = selectedInSection.filter((r) => !r.isAvailable && r.whReady);
+    const selectedReadyInSection = selectedInSection.filter((r) => !r.isAvailable && !r.colorExcluded && r.whReady);
     const allInSectionSelected = rows.length > 0 && selectedInSection.length === rows.length;
     const groupedRows = buildCategoryGroups(rows);
     const colCount = canViewWarehouseStock ? 7 : 6;
@@ -1604,7 +1832,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
           key={r.rowKey}
           className={`hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors ${
             isChecked ? 'bg-indigo-50/40 dark:bg-indigo-950/20' : ''
-          }`}
+          } ${r.colorExcluded ? 'opacity-65 bg-slate-50/60 dark:bg-slate-900/40' : ''}`}
         >
           <td className="py-2.5 pl-4 pr-1 align-middle">
             <input
@@ -1626,6 +1854,14 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
               <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
                 {r.categoryGroup}
               </span>
+              {r.colorExcluded && (
+                <span
+                  className="inline-block px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60 text-[10px] font-semibold"
+                  title={`Model "${r.baseStyle}" dibatasi warnanya; warna ini tidak ikut diajukan pinjam`}
+                >
+                  Diluar Batas Warna ({r.colorRank}/{r.colorGroupSize})
+                </span>
+              )}
               {!r.isKnownInMaster && (
                 <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
                   Belum cocok di Master Produk
@@ -1706,7 +1942,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
           )}
           <td className="py-2.5 pl-2 pr-4 align-middle text-right">
             <div className="inline-flex items-center justify-end gap-1 max-w-full">
-              {canViewWarehouseStock && !r.isAvailable && r.whReady && (
+              {canViewWarehouseStock && !r.isAvailable && !r.colorExcluded && r.whReady && (
                 <button
                   type="button"
                   onClick={() => handleBorrowSingle(studioId, displayType, r)}
@@ -1753,9 +1989,16 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                 <div className="font-semibold text-xs text-slate-900 dark:text-white leading-snug">
                   {r.entry.productName}
                 </div>
-                <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                  {r.categoryGroup}
-                </span>
+                <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                  <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                    {r.categoryGroup}
+                  </span>
+                  {r.colorExcluded && (
+                    <span className="inline-block px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 text-[10px] font-semibold">
+                      Diluar Batas Warna ({r.colorRank}/{r.colorGroupSize})
+                    </span>
+                  )}
+                </div>
               </div>
               {r.isAvailable ? (
                 <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60">
@@ -1801,7 +2044,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {canViewWarehouseStock && !r.isAvailable && r.whReady && (
+            {canViewWarehouseStock && !r.isAvailable && !r.colorExcluded && r.whReady && (
               <button
                 type="button"
                 onClick={() => handleBorrowSingle(studioId, displayType, r)}
@@ -1849,9 +2092,16 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                   <div className="font-bold text-xs sm:text-[13px] text-slate-900 dark:text-white leading-snug">
                     {r.entry.productName}
                   </div>
-                  <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                    {r.categoryGroup}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1 mt-1">
+                    <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                      {r.categoryGroup}
+                    </span>
+                    {r.colorExcluded && (
+                      <span className="inline-block px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 text-[10px] font-semibold">
+                        Diluar Batas Warna ({r.colorRank}/{r.colorGroupSize})
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
               {r.isAvailable ? (
@@ -1902,7 +2152,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
           </div>
 
           <div className="px-3 py-2 border-t border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 flex items-center gap-2">
-            {canViewWarehouseStock && !r.isAvailable && r.whReady ? (
+            {canViewWarehouseStock && !r.isAvailable && !r.colorExcluded && r.whReady ? (
               <button
                 type="button"
                 onClick={() => handleBorrowSingle(studioId, displayType, r)}
@@ -1915,6 +2165,8 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
               <div className="flex-1 text-[11px] text-slate-400">
                 {r.isAvailable
                   ? 'Sudah tersedia di studio'
+                  : r.colorExcluded
+                  ? 'Tidak ikut dipinjam (batas warna)'
                   : canViewWarehouseStock
                   ? 'Stok gudang kosong'
                   : 'Menunggu tim Gudang'}
@@ -2238,6 +2490,21 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
               </button>
             )}
 
+            {canChecklistSo && (
+              <button
+                type="button"
+                onClick={() => {
+                  setChecklistModalMode('checklist');
+                  setChecklistModalOpen(true);
+                }}
+                className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                title="Cetak lembar ceklis, scan ceklis rak, atau Stock Opname LIVE"
+              >
+                <ClipboardCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span>Ceklis / SO</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleRefreshAll}
@@ -2303,6 +2570,45 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                   <Download className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                   <span>Export Laporan CSV</span>
                 </button>
+                {canChecklistSo && (
+                  <>
+                    <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUtilityMenu(false);
+                        handleQuickPrintChecklist('display');
+                      }}
+                      className="w-full px-3 py-2.5 sm:py-2 text-left rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span>Cetak Ceklis Display A4</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUtilityMenu(false);
+                        handleQuickPrintChecklist('takeout');
+                      }}
+                      className="w-full px-3 py-2.5 sm:py-2 text-left rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>Cetak Daftar Takeout A4</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUtilityMenu(false);
+                        setChecklistModalMode('so');
+                        setChecklistModalOpen(true);
+                      }}
+                      className="w-full px-3 py-2.5 sm:py-2 text-left rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      <ClipboardCheck className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                      <span>Scan Stock Opname (SO) LIVE</span>
+                    </button>
+                  </>
+                )}
                 <div className="my-1 border-t border-slate-100 dark:border-slate-700" />
                 <button
                   type="button"
@@ -2418,6 +2724,68 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
             <FolderPlus className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
             <span>Daftar / Campaign Baru</span>
           </button>
+
+          {/* Color Limit Selectors */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              value={activeColorLimits.gantung ?? ''}
+              onChange={(e) => {
+                const v = e.target.value ? Number(e.target.value) : null;
+                void handleUpdateColorLimit('gantung', v);
+              }}
+              className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+              title="Batasi jumlah warna per model untuk Display Gantung (otomatis pertahankan warna di studio + stok gudang terbanyak)"
+              aria-label="Batas warna Display Gantung"
+            >
+              <option value="">Warna Gantung: Full</option>
+              <option value="1">Warna Gantung: Maks. 1</option>
+              <option value="2">Warna Gantung: Maks. 2</option>
+              <option value="3">Warna Gantung: Maks. 3</option>
+            </select>
+
+            <select
+              value={activeColorLimits.stock ?? ''}
+              onChange={(e) => {
+                const v = e.target.value ? Number(e.target.value) : null;
+                void handleUpdateColorLimit('stock', v);
+              }}
+              className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+              title="Batasi jumlah warna per model untuk Display Stock"
+              aria-label="Batas warna Display Stock"
+            >
+              <option value="">Warna Stock: Full</option>
+              <option value="1">Warna Stock: Maks. 1</option>
+              <option value="2">Warna Stock: Maks. 2</option>
+              <option value="3">Warna Stock: Maks. 3</option>
+            </select>
+
+            {/* Sub-View Switcher: Daftar Display vs Takeout */}
+            <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-0.5">
+              <button
+                type="button"
+                onClick={() => setDisplaySubView('list')}
+                className={`h-8 px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  displaySubView === 'list'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Daftar Display
+              </button>
+              <button
+                type="button"
+                onClick={() => setDisplaySubView('takeout')}
+                className={`h-8 px-2.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                  displaySubView === 'takeout'
+                    ? 'bg-white dark:bg-slate-800 text-amber-700 dark:text-amber-300 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                <RotateCcw className="w-3 h-3 shrink-0" />
+                <span>Takeout ({totalTakeoutCount})</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Studio Sub-Tabs + Display Type Sub-Filter */}
@@ -2745,12 +3113,122 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
         </div>
       </div>
 
-      {/* Studio x Display Type Tables */}
-      <div className="space-y-3">
-        {visibleSections.map(({ studioId, displayType, sectionKey }) =>
-          renderSection(studioId, displayType, sectionKey)
-        )}
-      </div>
+      {/* Studio x Display Type Tables OR Takeout / Retur Gudang View */}
+      {displaySubView === 'takeout' ? (
+        <div className="space-y-3">
+          <div className="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/70 rounded-2xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <h4 className="text-xs sm:text-sm font-bold text-amber-900 dark:text-amber-200">
+                Rekomendasi Takeout Display / Retur ke Gudang
+              </h4>
+              <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 mt-0.5">
+                Produk di bawah sedang memiliki stok fisik di lokasi LIVE/Studio, namun tidak tercantum di Display Gantung maupun Display Stock aktif.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleCopyTakeoutList}
+                className="h-9 px-3 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Salin WA</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportTakeoutCsv}
+                className="h-9 px-3 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export CSV</span>
+              </button>
+              {canChecklistSo && (
+                <button
+                  type="button"
+                  onClick={() => handleQuickPrintChecklist('takeout')}
+                  className="h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak Takeout A4</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {visibleStudios.map((studioId) => {
+            const qLow = searchQuery.trim().toLowerCase();
+            const items = (takeoutByStudio[studioId] || []).filter((t) => {
+              if (qLow && !t.productName.toLowerCase().includes(qLow)) return false;
+              if (categoryFilter !== 'ALL' && t.categoryGroup !== categoryFilter) return false;
+              return true;
+            });
+            return (
+              <div
+                key={`takeout-${studioId}`}
+                className="bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs"
+              >
+                <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/60 dark:bg-slate-900/40">
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                      Takeout {STUDIO_LABEL_MAP[studioId]}
+                    </h4>
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 tabular-nums">
+                      {items.length} produk
+                    </span>
+                  </div>
+                </div>
+                {items.length === 0 ? (
+                  <div className="py-6 px-4 text-center text-xs text-slate-500">
+                    Tidak ada stok takeout yang perlu ditarik dari {STUDIO_LABEL_MAP[studioId]}.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {items.map((t, idx) => (
+                      <div key={`${studioId}-${t.normalizedKey}`} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {idx + 1}. {t.productName}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-slate-500">
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold text-slate-600 dark:text-slate-300">
+                              {t.categoryGroup}
+                            </span>
+                            {t.sizes.length > 0 && (
+                              <span className="font-mono">{formatSizeBreakdown(t.sizes)}</span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                            {t.qty} pcs
+                          </span>
+                          {t.neededByOtherStudios.length > 0 ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/50 dark:text-sky-300">
+                              <ArrowRightLeft className="w-3 h-3" />
+                              Pindah ke {t.neededByOtherStudios.map((s) => STUDIO_LABEL_MAP[s]).join(', ')}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300">
+                              <RotateCcw className="w-3 h-3" />
+                              Retur ke Gudang
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {visibleSections.map(({ studioId, displayType, sectionKey }) =>
+            renderSection(studioId, displayType, sectionKey)
+          )}
+        </div>
+      )}
 
       {/* Campaign Create / Rename Modal */}
       {campaignModalMode && (
@@ -2948,6 +3426,19 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                       </span>
                     )}
                   </div>
+                  {csvReplaceDiff && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold pt-0.5">
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300">
+                        +{csvReplaceDiff.addedNames.length} Baru
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-300">
+                        {csvReplaceDiff.keptCount} Tetap
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300">
+                        -{csvReplaceDiff.removedNames.length} Keluar (Potensi Takeout)
+                      </span>
+                    </div>
+                  )}
                   <div className="max-h-40 overflow-y-auto divide-y divide-slate-200/70 dark:divide-slate-800 text-xs">
                     {csvPreview.items.slice(0, 30).map((it) => (
                       <div key={it.normalizedKey} className="py-1.5 flex items-center justify-between gap-2">
@@ -2998,6 +3489,27 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Checklist Print & Scan / Stock Opname Helper LIVE Modal */}
+      {canChecklistSo && (
+        <LiveDisplayChecklistSoModal
+          isOpen={checklistModalOpen}
+          onClose={() => setChecklistModalOpen(false)}
+          initialStudio={selectedStudio === 'ALL' ? 'SHOPEE' : selectedStudio}
+          initialMode={checklistModalMode}
+          campaign={currentCampaign}
+          channelStocks={channelStocks}
+          productCatalog={mergedCatalog}
+          takeoutByStudio={takeoutByStudio}
+          productNameToCategoryMap={productNameToCategoryMap}
+          channelStockByProductMap={channelStockByProductMap}
+          session={session}
+          onShowToast={onShowToast}
+          onSoSubmitted={() => {
+            onRefreshChannelStock().catch(() => {});
+          }}
+        />
       )}
     </div>
   );

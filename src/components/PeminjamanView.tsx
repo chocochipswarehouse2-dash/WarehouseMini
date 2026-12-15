@@ -46,6 +46,7 @@ import {
 } from 'lucide-react';
 import { PhysicalScanInput } from './PhysicalScanInput';
 import { LiveDisplayTab, DisplayBorrowCartItem } from './peminjaman/LiveDisplayTab';
+import { StudioMixMatchTab } from './peminjaman/StudioMixMatchTab';
 import {
   sendPeminjamanAutoWhatsApp,
   sendFonnteMessage,
@@ -94,7 +95,12 @@ import {
 } from '../utils/sortUtils';
 import { isCorruptedSku } from '../utils/anomalyUtils';
 import { lookupProductBySku } from '../utils/productLookup';
-import { isSuperadmin, hasPermission, canAccessDisplayLiveTab } from '../services/permissions';
+import {
+  isSuperadmin,
+  hasPermission,
+  canAccessDisplayLiveTab,
+  canAccessStudioMixMatchTab,
+} from '../services/permissions';
 
 interface ProductLocationInfo {
   lokasi: string;
@@ -125,17 +131,22 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
   // Lokasi & jumlah stok gudang hanya dibutuhkan di sisi Admin & Picker (Picking List), tidak ditampilkan ke peminta (chocolive / chocostyling / dll)
   const canViewWarehousePickingInfo = userIsAdmin || hasPermission(session, 'menu_ops_picking');
   const canAccessDisplayLive = canAccessDisplayLiveTab(session);
+  const canAccessStudioMixMatch = canAccessStudioMixMatchTab(session);
 
   // Navigation tabs for mobile / view switcher
-  const [activeTab, setActiveTab] = useState<'form' | 'stok' | 'display_live' | 'riwayat'>('form');
+  const [activeTab, setActiveTab] = useState<'form' | 'stok' | 'display_live' | 'studio_mixmatch' | 'riwayat'>('form');
   const [hasVisitedDisplayLive, setHasVisitedDisplayLive] = useState<boolean>(false);
+  const [hasVisitedStudioMixMatch, setHasVisitedStudioMixMatch] = useState<boolean>(false);
   const [displayLimit, setDisplayLimit] = useState(30);
 
   useEffect(() => {
     if (activeTab === 'display_live' && !hasVisitedDisplayLive) {
       setHasVisitedDisplayLive(true);
     }
-  }, [activeTab, hasVisitedDisplayLive]);
+    if (activeTab === 'studio_mixmatch' && !hasVisitedStudioMixMatch) {
+      setHasVisitedStudioMixMatch(true);
+    }
+  }, [activeTab, hasVisitedDisplayLive, hasVisitedStudioMixMatch]);
 
   // Recovery of in-progress Peminjaman form draft (prevents data loss on reload or force close)
   const initialFormDraft = useMemo(() => {
@@ -1924,7 +1935,7 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
   return (
     <div id="peminjamanContainer" className="flex-1 p-2 sm:p-4 w-full max-w-full w-full space-y-3 sm:space-y-2">
       {/* Tabs Peminjaman Sementara — Unified Sliding Pill */}
-      <MobileExpandingTabs<'form' | 'stok' | 'display_live' | 'riwayat'>
+      <MobileExpandingTabs<'form' | 'stok' | 'display_live' | 'studio_mixmatch' | 'riwayat'>
         ariaLabel="Tab Peminjaman Sementara"
         activeId={activeTab}
         onChange={setActiveTab}
@@ -1959,6 +1970,18 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
                 },
               ]
             : []),
+          ...(canAccessStudioMixMatch
+            ? [
+                {
+                  id: 'studio_mixmatch' as const,
+                  label: 'Studio Mix & Match',
+                  shortLabel: 'Styling',
+                  desktopLabel: 'Studio Mix & Match',
+                  icon: Sparkles,
+                  buttonId: 'tab-peminjaman-studio-mixmatch',
+                },
+              ]
+            : []),
           {
             id: 'riwayat',
             label: 'Riwayat Peminjaman',
@@ -1978,7 +2001,7 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
           className={`lg:col-span-6 xl:col-span-7 bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 p-2 sm:p-3 shadow-xs space-y-2 ${
             activeTab === 'stok'
               ? 'hidden lg:block'
-              : activeTab === 'riwayat' || activeTab === 'display_live'
+              : activeTab === 'riwayat' || activeTab === 'display_live' || activeTab === 'studio_mixmatch'
               ? 'hidden'
               : 'block'
           }`}
@@ -2355,7 +2378,7 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
           className={`lg:col-span-6 xl:col-span-5 bg-white dark:bg-[#09090b] rounded-2xl border border-slate-200 dark:border-slate-800/80 p-2 sm:p-3 shadow-xs space-y-2 ${
             activeTab === 'form'
               ? 'hidden lg:block'
-              : activeTab === 'riwayat' || activeTab === 'display_live'
+              : activeTab === 'riwayat' || activeTab === 'display_live' || activeTab === 'studio_mixmatch'
               ? 'hidden'
               : 'block'
           }`}
@@ -2695,6 +2718,22 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
         {(hasVisitedDisplayLive || activeTab === 'display_live') && canAccessDisplayLive && (
           <div className={activeTab === 'display_live' ? 'col-span-12' : 'hidden'}>
             <LiveDisplayTab
+              session={session}
+              mergedCatalog={combinedMasterCatalog}
+              channelStocks={channelStocks}
+              loadingChannelStock={loadingStock}
+              canViewWarehouseStock={canViewWarehousePickingInfo}
+              onRefreshChannelStock={() => loadChannelStocks(true)}
+              onAddProductsToBorrowCart={handleAddDisplayItemsToCart}
+              onShowToast={onShowToast}
+            />
+          </div>
+        )}
+
+        {/* FULL WIDTH: STUDIO MIX & MATCH (Lazy Visited Keep-Alive for Styling / FD / Live / Warehouse) */}
+        {(hasVisitedStudioMixMatch || activeTab === 'studio_mixmatch') && canAccessStudioMixMatch && (
+          <div className={activeTab === 'studio_mixmatch' ? 'col-span-12' : 'hidden'}>
+            <StudioMixMatchTab
               session={session}
               mergedCatalog={combinedMasterCatalog}
               channelStocks={channelStocks}
