@@ -4,6 +4,11 @@
 
 ---
 
+## v2.77.1 — 15 Desember 2026
+- **Opsi Hapus Massal Riwayat Pengecekan Surat Jalan (`DistribusiStoreTab.tsx`, `.agents/skills/wms-pengecekan-sj-pengiriman-guardrails/SKILL.md`)**:
+  - Menambahkan handler `handleBulkDeleteRecords` dan tombol **Hapus Massal** (`Hapus (N)` di bar seleksi Desktop dan `Hapus Riwayat Terpilih (N)` di Mobile Bottom Action Sheet) khusus **`userIsAdmin`**, sejajar dengan `Set PENDING` & `Set SELESAI` serta mematuhi standar Anti-Pelangi (tombol outline netral dengan teks/ikon rose).
+  - Dilengkapi konfirmasi `confirmModal` berbahasa operasional Indonesia, eksekusi paralel terkelola (`CHUNK_SIZE = 5`) via `deleteTarikanMD`, pembaruan langsung `records` & `selectedRecords`, serta penarikan otomatis dari antrean `Dispatched` (`removePengecekanSjFromPengirimanDispatched`) untuk SJ berstatus `selesai` tanpa menyentuh laporan `sent`.
+
 ## v2.77.0 — 15 Desember 2026
 - **Pemisahan `Display Gantung` & `Display Stock` + Fitur Grup & Sort Kategori di Tab `Display LIVE` (`LiveDisplayTab.tsx`, `liveDisplayService.ts`, `WMS_FEATURE_REGISTRY.md`)**:
   - **Pemisahan `Display Gantung` vs `Display Stock` (`Shopee`, `TikTok`, `IG Live`)**: Menambahkan field `displayType` (`'gantung' | 'stock'`, backward-compatible ke `'gantung'` untuk data lama) di `liveDisplayService.ts`; lokasi `Shopee`, `TikTok`, dan `IG Live` kini memiliki daftar terpisah untuk **Display Gantung** dan **Display Stock** lengkap dengan filter tipe (`Semua Tipe`, `Display Gantung`, `Display Stock`), toggle `Gantung | Stock` saat tambah manual maupun Import CSV, serta aksi `Kosongkan`, `Hapus Terpilih`, & `Pinjam` terpisah per tabel. Khusus lokasi **`Studio`** tetap **Display Gantung** saja (`studioSupportsDisplayStock('STUDIO') === false`).

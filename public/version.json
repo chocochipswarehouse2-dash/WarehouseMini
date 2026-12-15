@@ -1,12 +1,11 @@
 {
-  "version": "v2.77.0",
-  "versionCode": 970,
+  "version": "v2.77.1",
+  "versionCode": 971,
   "buildDate": "15 Desember 2026",
-  "buildHash": "wms-261215-v970-0742",
-  "releaseTitle": "WMS v2.77.0 — Pemisahan Display Gantung & Stock LIVE + Grup & Sort Kategori",
+  "buildHash": "wms-261215-v971-0750",
+  "releaseTitle": "WMS v2.77.1 — Tambah Hapus Massal Riwayat Pengecekan Surat Jalan",
   "releaseNotes": [
-    "Pisahkan daftar Display Gantung dan Display Stock untuk LIVE Shopee, TikTok, dan IG Live (Studio tetap khusus Display Gantung).",
-    "Tambah filter kategori, toggle Grup Kategori (Atasan, Bawahan, Dress, Outer, Set, Aksesoris, Lainnya), dan multi-opsi Urutkan pada Tab Display LIVE dengan 0 byte egress tambahan."
+    "Tambah opsi Hapus Terpilih (bulk delete) khusus Admin pada bar seleksi massal Desktop & Mobile di Pengecekan Surat Jalan, termasuk penarikan aman dari antrean Dispatched."
   ],
   "minSupportedVersion": "v2.0.0"
 }

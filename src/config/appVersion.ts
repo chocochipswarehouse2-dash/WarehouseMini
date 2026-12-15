@@ -15,19 +15,30 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.77.0",
-  "versionCode": 970,
+  "version": "v2.77.1",
+  "versionCode": 971,
   "buildDate": "15 Desember 2026",
-  "buildHash": "wms-261215-v970-0742",
-  "releaseTitle": "WMS v2.77.0 — Pemisahan Display Gantung & Stock LIVE + Grup & Sort Kategori",
+  "buildHash": "wms-261215-v971-0750",
+  "releaseTitle": "WMS v2.77.1 — Tambah Hapus Massal Riwayat Pengecekan Surat Jalan",
   "releaseNotes": [
-    "Pisahkan daftar Display Gantung dan Display Stock untuk LIVE Shopee, TikTok, dan IG Live (Studio tetap khusus Display Gantung).",
-    "Tambah filter kategori, toggle Grup Kategori (Atasan, Bawahan, Dress, Outer, Set, Aksesoris, Lainnya), dan multi-opsi Urutkan pada Tab Display LIVE dengan 0 byte egress tambahan."
+    "Tambah opsi Hapus Terpilih (bulk delete) khusus Admin pada bar seleksi massal Desktop & Mobile di Pengecekan Surat Jalan, termasuk penarikan aman dari antrean Dispatched."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.77.0",
+    "versionCode": 970,
+    "buildDate": "15 Desember 2026",
+    "buildHash": "wms-261215-v970-0742",
+    "releaseTitle": "WMS v2.77.0 — Pemisahan Display Gantung & Stock LIVE + Grup & Sort Kategori",
+    "releaseNotes": [
+      "Pisahkan daftar Display Gantung dan Display Stock untuk LIVE Shopee, TikTok, dan IG Live (Studio tetap khusus Display Gantung).",
+      "Tambah filter kategori, toggle Grup Kategori (Atasan, Bawahan, Dress, Outer, Set, Aksesoris, Lainnya), dan multi-opsi Urutkan pada Tab Display LIVE dengan 0 byte egress tambahan."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.76.1",
     "versionCode": 961,
@@ -106,17 +117,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.74.3 — Perbaikan Header Kapasitas Rak Anti-Tumpang-Tindih & Penguatan Skill UI/UX",
     "releaseNotes": [
       "Memperbaiki tabrakan header Kapasitas Rak (hapus shrink-0 pada grup tombol flex-wrap, gabung aksi sekunder ke menu Lainnya, rapikan pill filter gedung) serta memperkuat guardrail skill UI/UX."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.74.2",
-    "versionCode": 942,
-    "buildDate": "12 Desember 2026",
-    "buildHash": "wms-261212-v942-1122",
-    "releaseTitle": "WMS v2.74.2 — Perbaikan Nama Produk Asli DealPOS Utuh di Semua Modul",
-    "releaseNotes": [
-      "Perbaiki bug cleanProductName yang memotong prefix tanda hubung (SC -, EOS -, DS150 -, dll.) pada 6.287 SKU dan pulihkan cache browser otomatis hemat egress."
     ],
     "minSupportedVersion": "v2.0.0"
   }

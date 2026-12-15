@@ -1483,6 +1483,108 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
     });
   };
 
+  const handleBulkDeleteRecords = async () => {
+    if (!userIsAdmin) {
+      onShowToast('Hanya Admin yang dapat menghapus riwayat Surat Jalan secara massal.', 'warning');
+      return;
+    }
+    if (selectedRecords.size === 0) {
+      onShowToast('Pilih setidaknya satu Surat Jalan untuk dihapus.', 'warning');
+      return;
+    }
+
+    const recordsToDelete = filteredRecords.filter((r) => selectedRecords.has(r.id));
+    if (recordsToDelete.length === 0) {
+      onShowToast('Tidak ada Surat Jalan terpilih yang cocok pada daftar saat ini.', 'warning');
+      return;
+    }
+
+    const selesaiCount = recordsToDelete.filter((r) => r.status === 'selesai').length;
+    setConfirmModal({
+      title: 'Hapus Riwayat Surat Jalan Massal',
+      message:
+        selesaiCount > 0
+          ? `Yakin ingin menghapus ${recordsToDelete.length} riwayat Surat Jalan terpilih? Tindakan ini tidak dapat dibatalkan. (${selesaiCount} SJ berstatus SELESAI juga akan ditarik dari antrean Dispatched jika masih ada, tanpa mengubah laporan terkirim).`
+          : `Yakin ingin menghapus ${recordsToDelete.length} riwayat Surat Jalan terpilih? Tindakan ini tidak dapat dibatalkan.`,
+      confirmLabel: `Hapus ${recordsToDelete.length} SJ`,
+      isDanger: true,
+      onConfirm: async () => {
+        setIsBulkUpdating(true);
+        setBulkStatusAction('delete');
+        const deletedRecords: PengecekanSJRecord[] = [];
+        let failCount = 0;
+
+        try {
+          const CHUNK_SIZE = 5;
+          for (let i = 0; i < recordsToDelete.length; i += CHUNK_SIZE) {
+            const chunk = recordsToDelete.slice(i, i + CHUNK_SIZE);
+            const results = await Promise.all(
+              chunk.map(async (rec) => {
+                try {
+                  const ok = await deleteTarikanMD(rec.id, rec.no_sj);
+                  return ok ? rec : null;
+                } catch {
+                  return null;
+                }
+              })
+            );
+            results.forEach((res) => {
+              if (res) deletedRecords.push(res);
+              else failCount++;
+            });
+          }
+
+          if (deletedRecords.length > 0) {
+            const deletedIds = new Set(deletedRecords.map((r) => r.id));
+            const deletedNoSjs = new Set(deletedRecords.map((r) => r.no_sj));
+            setRecords((prev) => prev.filter((r) => !deletedIds.has(r.id) && !deletedNoSjs.has(r.no_sj)));
+            setSelectedRecords((prev) => {
+              const next = new Set(prev);
+              deletedRecords.forEach((r) => next.delete(r.id));
+              return next;
+            });
+
+            const deletedSelesai = deletedRecords.filter((r) => r.status === 'selesai');
+            let dispatchedRemovedCount = 0;
+            if (deletedSelesai.length > 0) {
+              const actorUser = {
+                name: session?.name || session?.username || 'Operator',
+                username: session?.username || 'operator',
+              };
+              for (const rec of deletedSelesai) {
+                try {
+                  const rmRes = await removePengecekanSjFromPengirimanDispatched(rec.no_sj, actorUser);
+                  if (rmRes.removedCount > 0) dispatchedRemovedCount++;
+                } catch {
+                  // Abaikan kegagalan penarikan Dispatched per-item agar hasil hapus tetap dilaporkan
+                }
+              }
+              if (dispatchedRemovedCount > 0) {
+                await loadShippingStates();
+              }
+            }
+
+            const dispatchedNote =
+              dispatchedRemovedCount > 0 ? ` · ${dispatchedRemovedCount} SJ ditarik dari Dispatched` : '';
+            const failNote = failCount > 0 ? ` (${failCount} gagal dihapus)` : '';
+            onShowToast(
+              `${deletedRecords.length} riwayat SJ berhasil dihapus${dispatchedNote}${failNote}.`,
+              failCount > 0 ? 'warning' : 'success'
+            );
+          } else {
+            onShowToast('Gagal menghapus riwayat Surat Jalan terpilih.', 'error');
+          }
+        } catch (e) {
+          console.error('Bulk delete error:', e);
+          onShowToast('Terjadi kesalahan saat menghapus riwayat secara massal.', 'error');
+        } finally {
+          setIsBulkUpdating(false);
+          setBulkStatusAction(null);
+        }
+      },
+    });
+  };
+
   /**
    * KEMBALIKAN KE TAB PENGECEKAN (Fitur yang diminta user)
    * Mengembalikan record dari riwayat ke antrean tab pengecekan agar bisa dicek / discan ulang
@@ -1762,7 +1864,7 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
   };
 
   const [selectedRecords, setSelectedRecords] = useState<Set<string>>(new Set());
-  const [bulkStatusAction, setBulkStatusAction] = useState<'pending' | 'selesai' | null>(null);
+  const [bulkStatusAction, setBulkStatusAction] = useState<'pending' | 'selesai' | 'delete' | null>(null);
   const [isBulkUpdating, setIsBulkUpdating] = useState(false);
 
   // AKSI EKSPLISIT PENGIRIMAN (MULTI-SELECT & SATUAN) DI TAB SELESAI
@@ -4084,6 +4186,16 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                           {isBulkUpdating && bulkStatusAction === 'selesai' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
                           Set SELESAI
                         </button>
+                        <button
+                          type="button"
+                          onClick={handleBulkDeleteRecords}
+                          disabled={isBulkUpdating || selectedRecords.size === 0}
+                          className="px-2.5 py-1.5 bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-slate-200 dark:border-slate-700 hover:border-rose-200 dark:hover:border-rose-800 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer disabled:opacity-40"
+                          title="Hapus permanen semua Surat Jalan terpilih"
+                        >
+                          {isBulkUpdating && bulkStatusAction === 'delete' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
+                          Hapus ({selectedRecords.size})
+                        </button>
                       </>
                     )}
                   </div>
@@ -5862,6 +5974,19 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                       >
                         <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                         <span>Ubah Status ke SELESAI</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBulkUpdating}
+                        onClick={() => {
+                          setMobileBulkActionSheetOpen(false);
+                          void handleBulkDeleteRecords();
+                        }}
+                        className="w-full h-12 px-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-400 text-xs font-bold flex items-center gap-2.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        <span>Hapus Riwayat Terpilih ({selectedList.length})</span>
                       </button>
                     </>
                   )}
