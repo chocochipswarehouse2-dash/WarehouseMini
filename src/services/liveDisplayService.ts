@@ -487,10 +487,84 @@ const HEADER_EXACT_TOKENS = new Set([
   'keterangan',
 ]);
 
+export interface DisplayParentSkuEntry {
+  productName: string;
+  normalizedKey: string;
+  sampleSku: string;
+  isAmbiguous: boolean;
+}
+
+const EXPLICIT_SIZE_SUFFIX_RE = /^(.{5,}?)[-_/.](XS|S|M|L|XL|XXL|2XL|3XL|ALL|DEFAULT)$/i;
+
+/**
+ * Membangun peta Kode Induk SKU (Parent SKU tanpa huruf size) ke Nama Produk Master secara O(N).
+ * Strictly unambiguous: jika 1 kode induk merujuk ke lebih dari 1 nama/warna produk berbeda,
+ * entri ditandai `isAmbiguous: true` dan tidak pernah dipakai sebagai tebakan otomatis.
+ */
+export function buildDisplayParentSkuMap(
+  masterCatalog: ProductItem[]
+): Map<string, DisplayParentSkuEntry> {
+  const map = new Map<string, DisplayParentSkuEntry>();
+
+  for (let i = 0; i < masterCatalog.length; i++) {
+    const p = masterCatalog[i];
+    if (!p) continue;
+    const sku = String(p.k || (p as any).sku || '').trim().toUpperCase();
+    const rawName = cleanProductName(String(p.p || (p as any).nama_produk || p.n || '').trim());
+    if (!sku || !rawName) continue;
+    const normKey = normalizeDisplayProductKey(rawName);
+    if (!normKey) continue;
+
+    const registerCandidate = (candidate: string) => {
+      const existing = map.get(candidate);
+      if (!existing) {
+        map.set(candidate, {
+          productName: rawName,
+          normalizedKey: normKey,
+          sampleSku: sku,
+          isAmbiguous: false,
+        });
+      } else if (!existing.isAmbiguous && existing.normalizedKey !== normKey) {
+        existing.isAmbiguous = true;
+      }
+    };
+
+    // 1. SKU 1-huruf size di akhir (contoh: CF26LTN58MRC -> CF26LTN58MR)
+    if (sku.length >= 6) {
+      registerCandidate(sku.slice(0, -1));
+    }
+
+    // 2. SKU dengan pemisah size eksplisit (contoh: ABCD-M -> ABCD)
+    const sepMatch = sku.match(EXPLICIT_SIZE_SUFFIX_RE);
+    if (sepMatch && sepMatch[1]) {
+      registerCandidate(sepMatch[1].toUpperCase());
+    }
+  }
+
+  return map;
+}
+
+/**
+ * Mencocokkan Kode Induk SKU (tanpa size) hanya jika merujuk secara unik ke tepat 1 produk Master.
+ */
+export function resolveDisplayParentSku(
+  code: string,
+  parentSkuMap: Map<string, DisplayParentSkuEntry>
+): { productName: string; normalizedKey: string; sampleSku: string } | null {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!clean || clean.length < 5 || clean.includes(' ')) return null;
+  const hit = parentSkuMap.get(clean);
+  if (!hit || hit.isAmbiguous) return null;
+  return {
+    productName: hit.productName,
+    normalizedKey: hit.normalizedKey,
+    sampleSku: hit.sampleSku,
+  };
+}
+
 /**
  * Membaca daftar produk dari file CSV / tempel teks untuk Tab Display LIVE.
- * Produk tidak terikat size: jika input berupa SKU, otomatis dikonversi menjadi Nama Produk resmi
- * di Master Produk; jika berupa Nama Produk, dicocokkan ke Master Produk secara presisi.
+ * Produk tidak terikat size: mendukung Nama Produk Master, SKU Lengkap, maupun Kode Induk SKU tanpa size.
  */
 export function parseDisplayLiveCsvText(
   rawText: string,
@@ -508,6 +582,7 @@ export function parseDisplayLiveCsvText(
 
   const delimiter = detectDelimiter(nonEmptyLines);
   const skuMap = buildProductLookupMap(masterCatalog);
+  const parentSkuMap = buildDisplayParentSkuMap(masterCatalog);
   const nameToCanonicalMap = new Map<string, { name: string; sampleSku: string }>();
 
   for (let i = 0; i < masterCatalog.length; i++) {
@@ -556,7 +631,7 @@ export function parseDisplayLiveCsvText(
     let matchedBy: 'sku' | 'name' | 'custom' = 'custom';
     let unmatchedInMaster = true;
 
-    // 1. Coba cocokkan salah satu sel sebagai SKU Master Produk
+    // 1. Coba cocokkan salah satu sel sebagai SKU Lengkap atau Kode Induk SKU (tanpa size) di Master Produk
     for (const cell of candidates) {
       const upper = cell.trim().toUpperCase();
       if (!upper || upper.length < 3 || upper.includes(' ')) continue;
@@ -564,6 +639,14 @@ export function parseDisplayLiveCsvText(
       if (lookup.found && lookup.nama_produk) {
         resolvedName = lookup.nama_produk;
         resolvedSku = lookup.sku;
+        matchedBy = 'sku';
+        unmatchedInMaster = false;
+        break;
+      }
+      const parentHit = resolveDisplayParentSku(upper, parentSkuMap);
+      if (parentHit) {
+        resolvedName = parentHit.productName;
+        resolvedSku = parentHit.sampleSku;
         matchedBy = 'sku';
         unmatchedInMaster = false;
         break;

@@ -4,6 +4,11 @@
 
 ---
 
+## v2.80.1 — 15 Desember 2026
+- **Dukungan Kode Induk SKU (Parent SKU Tanpa Size) pada Import CSV & Tambah Cepat `Display LIVE` (`liveDisplayService.ts`, `LiveDisplayTab.tsx`)**:
+  - **Root-Cause**: Daftar SKU 11 karakter tanpa huruf size akhir (mis. `CF26LTN58MR` -> `Yunxi Top Maroon`, `BF26LTN21EM` -> `Pauline Top Emerald`, `BF26KBX03MR` -> `Irene Skirt Maroon`) sebelumnya tertandai `Belum cocok di Master Produk` karena parser hanya mencari SKU lengkap beserta size.
+  - **Resolver Tanpa Tebakan (`buildDisplayParentSkuMap`, `resolveDisplayParentSku`)**: Membangun indeks Kode Induk SKU (potong suffix size 1 huruf atau pemisah eksplisit) yang hanya mencocokkan jika kode induk merujuk secara unik ke tepat 1 produk/warna Master (`!isAmbiguous`, 0 byte egress). Dipasang pada `parseDisplayLiveCsvText`, `handleAddProductToStudio`, pratinjau CSV (jumlah `cocok Master` vs `belum cocok`), plus tombol 1-klik **`Cocokkan N Kode SKU`** pada header tabel bila terdapat baris lama berstatus kode mentah.
+
 ## v2.80.0 — 15 Desember 2026
 - **Mode `Kanban` Outfit (Atas → Bawah), Drag-Drop Foto Sendiri, & Pengingat Jumlah Pinjam SKU Bersama di `Studio Mix & Match` (`StudioMixMatchTab.tsx`)**:
   - **Mode `Kanban` Look (`Look 1 | Look 2 | ...`)**: Menambahkan mode tampilan default **`Kanban`** berdampingan dengan `Grid` dan `Free-Style`. Kartu di setiap kolom Look (maupun `Grid` dan `Lookbook A4`) disusun vertikal otomatis **`Atas → Bawah`** (`Outer → Atasan → Dress → Set → Bawahan → Aksesoris → Lainnya`) via `sortLookItemsTopToBottom`. Mendukung **drag & drop pindah atau salin antar Look** (switch `Geser: Pindah | Geser: Salin` atau tahan `Alt`/`Ctrl`), serta tombol `Lebarkan` untuk menyembunyikan panel katalog kiri saat menyusun banyak Look.

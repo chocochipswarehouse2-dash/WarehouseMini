@@ -45,6 +45,7 @@ import {
   StudioTakeoutItem,
   applyColorLimitToRows,
   buildDisplayLiveCsvTemplate,
+  buildDisplayParentSkuMap,
   computeDisplayCsvReplaceDiff,
   computeStudioTakeoutItems,
   createDefaultLiveDisplayCampaign,
@@ -54,13 +55,14 @@ import {
   normalizeDisplayProductKey,
   parseDisplayLiveCsvText,
   resolveDisplayCategoryGroup,
+  resolveDisplayParentSku,
   saveLiveDisplayCampaigns,
   studioSupportsDisplayStock,
 } from '../../services/liveDisplayService';
 import { fetchStockForSkus, getMemoryStokFisikCache, getPickingPriority } from '../../services/supabase';
 import { canAccessDisplayLiveChecklistSo } from '../../services/permissions';
 import { getAllInventoryStocksFromLocalDb } from '../../services/localDb';
-import { buildProductLookupMap } from '../../utils/productLookup';
+import { buildProductLookupMap, lookupProductBySku } from '../../utils/productLookup';
 import { cleanProductName, getSizeWeight, resolveProductDisplaySize, resolveProductName } from '../../utils/sortUtils';
 import { isCorruptedSku } from '../../utils/anomalyUtils';
 import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
@@ -323,8 +325,26 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     [actorName, onShowToast]
   );
 
-  // O(1) SKU -> Master Product map
+  // O(1) SKU -> Master Product map & unambiguous Parent-SKU -> Master Product map (tanpa size)
   const catalogSkuMap = useMemo(() => buildProductLookupMap(mergedCatalog), [mergedCatalog]);
+  const parentSkuMap = useMemo(() => buildDisplayParentSkuMap(mergedCatalog), [mergedCatalog]);
+
+  const resolveCodeToMasterEntry = useCallback(
+    (rawCode: string): { productName: string; normalizedKey: string; sampleSku: string } | null => {
+      const upper = String(rawCode || '').trim().toUpperCase();
+      if (!upper || upper.length < 3 || upper.includes(' ')) return null;
+      const exact = lookupProductBySku(upper, catalogSkuMap);
+      if (exact.found && exact.nama_produk) {
+        const cleanName = cleanProductName(exact.nama_produk).trim();
+        const normKey = normalizeDisplayProductKey(cleanName);
+        if (cleanName && normKey) {
+          return { productName: cleanName, normalizedKey: normKey, sampleSku: exact.sku };
+        }
+      }
+      return resolveDisplayParentSku(upper, parentSkuMap);
+    },
+    [catalogSkuMap, parentSkuMap]
+  );
 
   // O(1) Normalized Product Name -> Master Product variants (all sizes), category, + unique autocomplete list
   const { productNameToMasterSkusMap, productNameToCategoryMap, uniqueMasterProducts } = useMemo(() => {
@@ -983,11 +1003,19 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     return results.slice(0, 20).map((r) => r.opt);
   }, [addInputText, addDropdownOpen, uniqueMasterProducts, neededTypeKeysByStudio, addStudioTarget, addDisplayTypeTarget]);
 
-  // Add single product to target studio & display type
+  // Add single product to target studio & display type (auto-resolves SKU / Parent SKU codes)
   const handleAddProductToStudio = async (productName: string, sampleSku?: string) => {
     if (!currentCampaign) return;
-    const cleanName = cleanProductName(productName).trim();
+    let cleanName = cleanProductName(productName).trim();
     if (!cleanName) return;
+    let resolvedSampleSku = sampleSku;
+    if (!resolvedSampleSku) {
+      const codeHit = resolveCodeToMasterEntry(cleanName);
+      if (codeHit) {
+        cleanName = codeHit.productName;
+        resolvedSampleSku = codeHit.sampleSku;
+      }
+    }
     const normKey = normalizeDisplayProductKey(cleanName);
     if (!normKey) return;
 
@@ -1018,7 +1046,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
       productName: cleanName,
       normalizedKey: normKey,
       displayType: effectiveType,
-      sampleSku: sampleSku || productNameToMasterSkusMap.get(normKey)?.[0]?.k,
+      sampleSku: resolvedSampleSku || productNameToMasterSkusMap.get(normKey)?.[0]?.k,
       addedAt: now,
       addedBy: actorName,
     };
@@ -1299,6 +1327,17 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     if (!csvModalOpen || !csvRawText.trim()) return null;
     return parseDisplayLiveCsvText(csvRawText, mergedCatalogRef.current);
   }, [csvModalOpen, csvRawText]);
+
+  const csvPreviewStats = useMemo(() => {
+    if (!csvPreview) return { matchedCount: 0, unmatchedCount: 0 };
+    let matchedCount = 0;
+    let unmatchedCount = 0;
+    csvPreview.items.forEach((it) => {
+      if (it.unmatchedInMaster) unmatchedCount += 1;
+      else matchedCount += 1;
+    });
+    return { matchedCount, unmatchedCount };
+  }, [csvPreview]);
 
   const csvReplaceDiff = useMemo(() => {
     if (!csvModalOpen || csvImportMode !== 'replace' || !csvPreview || !currentCampaign) return null;
@@ -1736,6 +1775,69 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     }
   };
 
+  // Reconcile existing SKU / Parent-SKU codes already saved in a section to official Master names
+  const handleReconcileSectionCodes = async (studioId: LiveDisplayStudio, displayType: LiveDisplayType) => {
+    if (!currentCampaign) return;
+    const allInStudio = currentCampaign.studios[studioId] || [];
+    const seenTypeKeys = new Set<string>();
+    let convertedCount = 0;
+    const nextList: LiveDisplayProductEntry[] = [];
+
+    allInStudio.forEach((it) => {
+      const itType: LiveDisplayType =
+        studioSupportsDisplayStock(studioId) && it.displayType === 'stock' ? 'stock' : 'gantung';
+      if (itType === displayType && !productNameToMasterSkusMap.has(it.normalizedKey)) {
+        const hit =
+          resolveCodeToMasterEntry(it.productName) ||
+          (it.sampleSku ? resolveCodeToMasterEntry(it.sampleSku) : null);
+        if (hit) {
+          const dedup = `${itType}::${hit.normalizedKey}`;
+          convertedCount += 1;
+          if (!seenTypeKeys.has(dedup)) {
+            seenTypeKeys.add(dedup);
+            nextList.push({
+              ...it,
+              productName: hit.productName,
+              normalizedKey: hit.normalizedKey,
+              sampleSku: hit.sampleSku,
+            });
+          }
+          return;
+        }
+      }
+      const dedup = `${itType}::${it.normalizedKey}`;
+      if (!seenTypeKeys.has(dedup)) {
+        seenTypeKeys.add(dedup);
+        nextList.push(it);
+      }
+    });
+
+    if (convertedCount === 0) {
+      onShowToast('Tidak ada kode SKU yang perlu dicocokkan di daftar ini', 'info');
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextCampaigns = campaigns.map((c) =>
+      c.id === currentCampaign.id
+        ? {
+            ...c,
+            updatedAt: now,
+            updatedBy: actorName,
+            studios: {
+              ...c.studios,
+              [studioId]: nextList,
+            },
+          }
+        : c
+    );
+
+    await persistCampaigns(
+      nextCampaigns,
+      `${convertedCount} kode produk berhasil dicocokkan ke Master Produk`
+    );
+  };
+
   const toggleRowSelection = (rowKey: string) => {
     setSelectedRowKeys((prev) => {
       const next = new Set(prev);
@@ -1816,6 +1918,13 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
       rows: [],
     };
     const { totalInSection, availableInSection, missingInSection, rows } = data;
+    const matchableCodeCount = rows.reduce((acc, r) => {
+      if (r.isKnownInMaster) return acc;
+      const hit =
+        resolveCodeToMasterEntry(r.entry.productName) ||
+        (r.entry.sampleSku ? resolveCodeToMasterEntry(r.entry.sampleSku) : null);
+      return hit ? acc + 1 : acc;
+    }, 0);
     const studioLabel = STUDIO_LABEL_MAP[studioId];
     const typeLabel = DISPLAY_TYPE_LABEL_MAP[displayType];
     const sectionReadyMissing = rows.filter((r) => !r.isAvailable && !r.colorExcluded && r.whReady);
@@ -2216,6 +2325,17 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            {matchableCodeCount > 0 && (
+              <button
+                type="button"
+                onClick={() => handleReconcileSectionCodes(studioId, displayType)}
+                className="h-8 px-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                title="Ubah kode SKU induk di daftar ini menjadi nama resmi Master Produk"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Cocokkan {matchableCodeCount} Kode SKU</span>
+              </button>
+            )}
             {totalInSection > 0 && (
               <button
                 type="button"
@@ -3401,7 +3521,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                   </button>
                 </div>
                 <span className="text-[11px] text-slate-400">
-                  Isi Nama Produk atau SKU (1 per baris)
+                  Isi Nama Produk, SKU, atau Kode Induk (1 per baris)
                 </span>
               </div>
 
@@ -3409,7 +3529,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                 rows={6}
                 value={csvRawText}
                 onChange={(e) => setCsvRawText(e.target.value)}
-                placeholder={'Tempel daftar nama produk atau SKU di sini (1 per baris)...\nContoh:\nSC - Biondy Skirt Navy\nDF26KBF03DDC'}
+                placeholder={'Tempel daftar nama produk, SKU, atau kode induk (1 per baris)...\nContoh:\nCF26LTN58MR\nSC - Biondy Skirt Navy'}
                 className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] text-xs font-mono text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500/30"
               />
 
@@ -3420,11 +3540,23 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                     <span className="font-bold text-slate-800 dark:text-slate-200">
                       Hasil Baca Data: {csvPreview.items.length} produk siap disimpan
                     </span>
-                    {csvPreview.duplicateSkipped > 0 && (
-                      <span className="text-[11px] text-slate-500">
-                        {csvPreview.duplicateSkipped} duplikat dilewati
-                      </span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      {csvPreviewStats.matchedCount > 0 && (
+                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                          {csvPreviewStats.matchedCount} cocok Master
+                        </span>
+                      )}
+                      {csvPreviewStats.unmatchedCount > 0 && (
+                        <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                          {csvPreviewStats.unmatchedCount} belum cocok
+                        </span>
+                      )}
+                      {csvPreview.duplicateSkipped > 0 && (
+                        <span className="text-slate-500">
+                          {csvPreview.duplicateSkipped} duplikat dilewati
+                        </span>
+                      )}
+                    </div>
                   </div>
                   {csvReplaceDiff && (
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold pt-0.5">

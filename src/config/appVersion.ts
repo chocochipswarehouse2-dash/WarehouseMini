@@ -15,21 +15,34 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.80.0",
-  "versionCode": 1000,
+  "version": "v2.80.1",
+  "versionCode": 1001,
   "buildDate": "15 Desember 2026",
-  "buildHash": "wms-261215-v1000-1007",
-  "releaseTitle": "WMS v2.80.0 — Kanban Outfit Studio Mix & Match, Drag-Drop Foto & Pill Katalog Draggable",
+  "buildHash": "wms-261215-v1001-1606",
+  "releaseTitle": "WMS v2.80.1 — Dukungan Kode Induk SKU di Display LIVE",
   "releaseNotes": [
-    "Mode Kanban Outfit (Look 1, Look 2, dst.) di Studio Mix & Match dengan susunan vertikal Atas ke Bawah serta drag-drop pindah & salin antar Look",
-    "Drag & drop foto sendiri langsung ke kolom Look lalu pasangkan ke Master SKU atau Produk Baru Custom (upload otomatis ke Google Drive)",
-    "Pengingat pilih jumlah pinjam (1 pcs bergantian vs per Look) untuk SKU yang dipakai di beberapa Look sekaligus",
-    "Pill progres minimize Upload Katalog kini bebas digeser (draggable) dan tidak menutupi sidebar"
+    "Dukungan import CSV dan tambah produk menggunakan Kode Induk SKU tanpa size pada Tab Display LIVE",
+    "Pencocokan otomatis ketat (hanya cocok jika 1 kode induk merujuk ke tepat 1 produk Master)",
+    "Tombol 1-klik Cocokkan Kode SKU pada header tabel Display LIVE dan ringkasan pratinjau import CSV"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.80.0",
+    "versionCode": 1000,
+    "buildDate": "15 Desember 2026",
+    "buildHash": "wms-261215-v1000-1007",
+    "releaseTitle": "WMS v2.80.0 — Kanban Outfit Studio Mix & Match, Drag-Drop Foto & Pill Katalog Draggable",
+    "releaseNotes": [
+      "Mode Kanban Outfit (Look 1, Look 2, dst.) di Studio Mix & Match dengan susunan vertikal Atas ke Bawah serta drag-drop pindah & salin antar Look",
+      "Drag & drop foto sendiri langsung ke kolom Look lalu pasangkan ke Master SKU atau Produk Baru Custom (upload otomatis ke Google Drive)",
+      "Pengingat pilih jumlah pinjam (1 pcs bergantian vs per Look) untuk SKU yang dipakai di beberapa Look sekaligus",
+      "Pill progres minimize Upload Katalog kini bebas digeser (draggable) dan tidak menutupi sidebar"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.79.1",
     "versionCode": 991,
@@ -110,18 +123,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Tambah Pilih Semua, Hapus Terpilih massal, serta tombol 1-klik Kosongkan per studio dan semua lokasi di Tab Display LIVE, dengan tabel lg:table-fixed dan menu ResponsiveMenuPopover.",
       "Perbaiki bentrok tombol Order Picking dengan bubble Pesan Baru dan sejajarkan grid Form Pengajuan Peminjaman.",
       "Perkuat skill wms-ui-ux-design-system, GEMINI.md, dan tambah CLI audit otomatis tools/wms_ui_audit.cjs."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.76.0",
-    "versionCode": 960,
-    "buildDate": "14 Desember 2026",
-    "buildHash": "wms-261214-v960-2027",
-    "releaseTitle": "WMS v2.76.0 — Renovasi Cart Peminjaman (SPS) & Tab Display LIVE",
-    "releaseNotes": [
-      "Renovasi input produk Form Peminjaman (SPS) ke model Cart dengan PhysicalScanInput dan auto-increment qty.",
-      "Tambah Tab Display LIVE khusus chocolive dan Admin/Warehouse dengan 4 daftar lokasi studio (Shopee, TikTok, IG Live, Studio) tanpa terikat size, multi-campaign, import CSV, info stok antar-studio, serta kolom Stok Gudang Utama dan shortcut Ajukan Pinjam khusus tim Warehouse."
     ],
     "minSupportedVersion": "v2.0.0"
   }
