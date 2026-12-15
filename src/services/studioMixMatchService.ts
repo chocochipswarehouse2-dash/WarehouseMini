@@ -26,6 +26,10 @@ export interface StudioStylingLookItem {
   catalogBatchName?: string;
   preferredSize?: string;
   notes?: string;
+  canvasX?: number;
+  canvasY?: number;
+  canvasWidth?: number;
+  canvasZ?: number;
   addedAt: string;
   addedBy?: string;
 }
@@ -34,6 +38,8 @@ export interface StudioStylingLook {
   id: string;
   title: string;
   notes?: string;
+  layoutMode?: 'grid' | 'freestyle';
+  canvasBg?: 'white' | 'dots' | 'cream';
   items: StudioStylingLookItem[];
   createdAt: string;
 }
@@ -139,6 +145,11 @@ function sanitizeSessionsList(raw: unknown): StudioStylingSession[] {
         if (!productName) continue;
         const slotValid = STUDIO_MIXMATCH_SLOT_ORDER.includes(it.slot) ? (it.slot as StudioMixMatchSlot) : 'Lainnya';
 
+        const toFiniteNum = (v: unknown): number | undefined => {
+          const n = Number(v);
+          return Number.isFinite(n) ? n : undefined;
+        };
+
         items.push({
           id: String(it.id || `item-${lid}-${k}-${Date.now()}`),
           source: it.source === 'custom' ? 'custom' : 'catalog',
@@ -153,6 +164,10 @@ function sanitizeSessionsList(raw: unknown): StudioStylingSession[] {
           catalogBatchName: it.catalogBatchName ? String(it.catalogBatchName).trim() : undefined,
           preferredSize: it.preferredSize ? String(it.preferredSize).trim() : undefined,
           notes: it.notes ? String(it.notes).trim() : undefined,
+          canvasX: toFiniteNum(it.canvasX),
+          canvasY: toFiniteNum(it.canvasY),
+          canvasWidth: toFiniteNum(it.canvasWidth),
+          canvasZ: toFiniteNum(it.canvasZ),
           addedAt: String(it.addedAt || now),
           addedBy: it.addedBy ? String(it.addedBy).trim() : undefined,
         });
@@ -162,6 +177,8 @@ function sanitizeSessionsList(raw: unknown): StudioStylingSession[] {
         id: lid,
         title: String(l.title || `Look ${j + 1}`).trim() || `Look ${j + 1}`,
         notes: l.notes ? String(l.notes).trim() : '',
+        layoutMode: l.layoutMode === 'freestyle' ? 'freestyle' : 'grid',
+        canvasBg: l.canvasBg === 'dots' || l.canvasBg === 'cream' ? l.canvasBg : 'white',
         items,
         createdAt: String(l.createdAt || now),
       });

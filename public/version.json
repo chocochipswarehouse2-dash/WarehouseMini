@@ -1,11 +1,11 @@
 {
-  "version": "v2.78.1",
-  "versionCode": 981,
+  "version": "v2.79.0",
+  "versionCode": 990,
   "buildDate": "15 Desember 2026",
-  "buildHash": "wms-261215-v981-0914",
-  "releaseTitle": "WMS v2.78.1 — Studio Mix & Match Berbasis Master SKU (Pilih Warna & Size)",
+  "buildHash": "wms-261215-v990-0928",
+  "releaseTitle": "WMS v2.79.0 — Upload Massal + Minimize Katalog & Free-Style Canvas Studio Mix & Match",
   "releaseNotes": [
-    "Jadikan Katalog Produk murni sebagai referensi gambar di Studio Mix & Match; seluruh item dipilih dari Master Produk SKU dengan pilihan Warna & Size, cek stok akurat per SKU (Studio/Gudang/Store), ubah warna/size langsung di kartu Look, dan pinjam SKU persis ke Cart."
+    "Tambah upload massal multi-file Excel & minimize background pada Katalog Produk; tambah mode Free-Style Canvas (drag-drop, resize, copy/duplikat, salin antar-Look, layer), upload foto manual Google Drive untuk semua produk, dan sinkronisasi Urutan Prioritas Store dari Pengaturan Fulfilment pada Studio Mix & Match."
   ],
   "minSupportedVersion": "v2.0.0"
 }

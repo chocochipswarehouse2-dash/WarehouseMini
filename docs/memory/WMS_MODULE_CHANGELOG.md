@@ -4,6 +4,15 @@
 
 ---
 
+## v2.79.0 — 15 Desember 2026
+- **Upload Massal Multi-File + Minimize Background Katalog Produk (`KatalogProdukView.tsx`, `KatalogUploadModal.tsx`)**:
+  - **Upload Banyak File Excel Sekaligus**: Input `.xlsx/.xls` kini mendukung `multiple` file (`parseSingleKatalogExcelFile` -> antrean `KatalogUploadQueueItem[]`); tiap file tampil dalam 1 modal antrean dengan input `Nama Katalog`, opsi `Buat Katalog Baru` / `Timpa Katalog Lama`, preview per file, serta proses unggah foto ke Google Drive berurutan.
+  - **Minimize ke Background**: Menambahkan tombol **`Minimize`** / **`Lanjutkan di Background`** di `KatalogUploadModal` agar operator dapat menyusutkan modal menjadi kapsul progres mengambang di pojok kiri bawah (`fixed bottom-4 left-4 z-[45]`) selama proses unggah foto ke Google Drive berjalan, lalu membesarkannya kembali lewat tombol **`Buka`**.
+- **Mode `Free-Style Canvas`, Upload Foto Pribadi Semua Produk, & Prioritas Store Resmi di `Studio Mix & Match` (`StudioMixMatchTab.tsx`, `studioMixMatchService.ts`)**:
+  - **Sinkronisasi Urutan Prioritas Store**: `extractStoreStockFromProduct` kini memakai helper otoritatif `getAllStoreStocksForSku` dengan `storePriorityOrder` dari Pengaturan Fulfilment (`wms_online_fulfilment_setup_b_idb_v2` local-first 0-egress, default `BTS → PIK → KLP`), bukan lagi mengurutkan stok terbanyak secara acak (yang sebelumnya memunculkan `PMS` di urutan pertama).
+  - **Upload Foto Sendiri (Google Drive) untuk Semua Produk**: Baik di modal **Pilih Warna & Size (Master SKU)** maupun langsung lewat tombol kamera pada tiap kartu Look, user dapat mengupload foto pribadi yang otomatis dikompresi & disimpan ke Google Drive.
+  - **Mode `Free-Style Canvas` (Moodboard)**: Switch 1-klik `Grid | Free-Style` pada papan Look — mendukung **drag & drop geser posisi bebas (`canvasX`, `canvasY`)**, **resize ukuran kartu (`canvasWidth`)** via tarikan sudut atau tombol `−/+`, **atur tumpukan layer (`canvasZ`)**, pilihan latar (**Putih**, **Grid Titik**, **Krem Studio**), tombol **`Rapikan`**, **`Duplikat`**, dan **`Salin ke Look Lain`**.
+
 ## v2.78.1 — 15 Desember 2026
 - **Refactor `Studio Mix & Match` Berbasis Master Produk SKU (Pilih Warna & Size, Katalog Murni Referensi Foto) (`StudioMixMatchTab.tsx`, `studioMixMatchService.ts`)**:
   - **Katalog Produk sebagai Referensi Gambar Saja**: `katalogPhotoBySkuMap` & `katalogPhotoByModelKeyMap` (`normalizeModelRefKey`, mengabaikan tag seperti `(New)` & awalan seri hanya untuk pencocokan gambar) hanya menyediakan foto referensi, sedangkan seluruh item picker dikelompokkan dari **Master Produk (`mergedCatalog`)** via `extractBaseStyleAndColor`.

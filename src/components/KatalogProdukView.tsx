@@ -37,6 +37,7 @@ import {
   Calendar,
   ArrowUpDown,
   SlidersHorizontal,
+  Maximize2,
 } from 'lucide-react';
 import * as xlsx from 'xlsx';
 import JSZip from 'jszip';
@@ -63,7 +64,7 @@ import { cleanProductName, partialSearchMatch } from '../utils/sortUtils';
 import { isRealSize } from './CetakBarcode/types';
 import { getAllProductsFromLocalDb } from '../services/localDb';
 import { getSupabaseClient } from '../services/supabase';
-import { KatalogUploadModal } from './katalog/KatalogUploadModal';
+import { KatalogUploadModal, KatalogUploadQueueItem } from './katalog/KatalogUploadModal';
 import { KatalogA4PrintModal } from './katalog/KatalogA4PrintModal';
 import { KatalogImageLightbox } from './katalog/KatalogImageLightbox';
 import { KatalogFilterDropdown } from './katalog/KatalogFilterDropdown';
@@ -139,12 +140,12 @@ export const KatalogProdukView: React.FC<KatalogProdukViewProps> = ({ session, o
   // Filter Popup Menu Modal
   const [filterModalOpen, setFilterModalOpen] = useState(false);
 
-  // Upload Excel Flow
+  // Upload Excel Flow (mendukung 1 file maupun multi-file massal + minimize background)
   const [isParsingExcel, setIsParsingExcel] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
-  const [parsedUploadItems, setParsedUploadItems] = useState<KatalogItem[]>([]);
-  const [suggestedUploadName, setSuggestedUploadName] = useState('');
-  const [uploadFileName, setUploadFileName] = useState('');
+  const [uploadModalMinimized, setUploadModalMinimized] = useState(false);
+  const [isSavingUploadQueue, setIsSavingUploadQueue] = useState(false);
+  const [uploadQueue, setUploadQueue] = useState<KatalogUploadQueueItem[]>([]);
   const [replaceTargetId, setReplaceTargetId] = useState<string | null>(null);
   const [uploadProgressMsg, setUploadProgressMsg] = useState<string>('');
   const [isMigratingToGdrive, setIsMigratingToGdrive] = useState(false);
@@ -433,27 +434,21 @@ export const KatalogProdukView: React.FC<KatalogProdukViewProps> = ({ session, o
     }, 0);
   }, [batches]);
 
-  // Handle Upload Excel File & Parsing
-  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setIsParsingExcel(true);
+  // Helper parse 1 file Excel katalog (JSZip gambar + XLSX varian + fallback Master Produk)
+  const parseSingleKatalogExcelFile = async (
+    file: File
+  ): Promise<{ fileName: string; suggestedName: string; parsedItems: KatalogItem[] }> => {
     const fileName = file.name;
     const suggested = extractCatalogNameFromFilename(fileName);
+    const arrayBuf = await file.arrayBuffer();
+    if (!arrayBuf) throw new Error('File tidak dapat dibaca.');
 
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-      try {
-        const arrayBuf = ev.target?.result as ArrayBuffer;
-        if (!arrayBuf) throw new Error('File tidak dapat dibaca.');
+    // 1. Ekstraksi gambar tersemat (drawings) via JSZip
+    const drawingRowImages: Record<string, Record<number, string>> = {};
+    const sheetNameToDrawing: Record<string, string> = {};
 
-        // 1. Ekstraksi gambar tersemat (drawings) via JSZip
-        const drawingRowImages: Record<string, Record<number, string>> = {};
-        const sheetNameToDrawing: Record<string, string> = {};
-
-        try {
-          const zip = await JSZip.loadAsync(arrayBuf);
+    try {
+      const zip = await JSZip.loadAsync(arrayBuf);
           const sheetDrawingMap: Record<string, string> = {};
           for (const f of Object.keys(zip.files)) {
             if (f.startsWith('xl/worksheets/_rels/sheet') && f.endsWith('.xml.rels')) {
@@ -873,113 +868,189 @@ export const KatalogProdukView: React.FC<KatalogProdukViewProps> = ({ session, o
           }
         });
 
-        // Buka modal upload untuk menentukan nama katalog & pilihan new / replace
-        setParsedUploadItems(parsedItems);
-        setSuggestedUploadName(suggested);
-        setUploadFileName(fileName);
-        setUploadModalOpen(true);
-      } catch (err: any) {
-        console.error('Error importing Excel:', err);
-        onNotify(`Gagal membaca Excel: ${err?.message || 'Format tidak valid'}`, 'error');
-      } finally {
-        setIsParsingExcel(false);
-        if (fileInputRef.current) fileInputRef.current.value = '';
-      }
-    };
-    reader.readAsArrayBuffer(file);
+        return { fileName, suggestedName: suggested, parsedItems };
   };
 
-  // Simpan Katalog dari Modal Upload
-  const handleConfirmSaveUpload = async (
-    catalogName: string,
-    mode: 'new' | 'replace',
-    targetBatchId?: string
-  ) => {
-    const cleanName = catalogName.trim();
-    setUploadProgressMsg('Menyiapkan foto katalog...');
+  // Handle Upload Excel Massal (1 atau banyak file sekaligus)
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
 
-    // Cek apakah ada gambar yang perlu diupload ke Google Drive
-    const itemsToSave: KatalogItem[] = [];
-    const itemsWithImages = parsedUploadItems.filter(
-      (it) => it.image_url && it.image_url.startsWith('data:image')
-    );
+    setIsParsingExcel(true);
+    const queueResult: KatalogUploadQueueItem[] = [];
+    const failedFiles: string[] = [];
 
-    if (itemsWithImages.length > 0) {
-      setUploadProgressMsg(`Mengunggah 0/${itemsWithImages.length} foto ke Google Drive...`);
-      let uploadedCount = 0;
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setUploadProgressMsg(
+          files.length > 1
+            ? `Membaca file Excel ${i + 1}/${files.length}: ${file.name}...`
+            : `Membaca file Excel: ${file.name}...`
+        );
+        try {
+          const parsed = await parseSingleKatalogExcelFile(file);
+          const forcedBatch =
+            i === 0 && replaceTargetId ? batches.find((b) => b.id === replaceTargetId) : undefined;
+          const matchedBatch =
+            forcedBatch ||
+            batches.find((b) => b.name.trim().toLowerCase() === parsed.suggestedName.trim().toLowerCase());
 
-      for (const item of parsedUploadItems) {
-        if (item.image_url && item.image_url.startsWith('data:image')) {
-          setUploadProgressMsg(
-            `Mengunggah foto produk ${uploadedCount + 1}/${itemsWithImages.length} ke Google Drive...`
-          );
-          const gdriveRes = await uploadKatalogImageToGdrive(
-            item.image_url,
-            item.nomor || item.deskripsi || cleanName
-          );
-          const finalUrl =
-            gdriveRes.success && gdriveRes.url && !gdriveRes.url.startsWith('data:')
-              ? gdriveRes.url
-              : item.image_url;
-          itemsToSave.push({
-            ...item,
-            image_url: finalUrl,
+          queueResult.push({
+            id: `uq-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+            fileName: parsed.fileName,
+            suggestedName: parsed.suggestedName,
+            catalogName: matchedBatch ? matchedBatch.name : parsed.suggestedName || `Katalog ${i + 1}`,
+            mode: matchedBatch ? 'replace' : 'new',
+            targetBatchId: matchedBatch?.id,
+            parsedItems: parsed.parsedItems,
+            status: 'pending',
           });
-          uploadedCount++;
-        } else {
-          itemsToSave.push(item);
+        } catch (err: any) {
+          failedFiles.push(`${file.name} (${err?.message || 'Format tidak valid'})`);
         }
       }
-    } else {
-      itemsToSave.push(...parsedUploadItems);
+
+      if (queueResult.length > 0) {
+        setUploadQueue(queueResult);
+        setUploadModalMinimized(false);
+        setUploadModalOpen(true);
+      }
+      if (failedFiles.length > 0) {
+        onNotify(`Sebagian file gagal dibaca: ${failedFiles.join(', ')}`, 'warning');
+      }
+    } finally {
+      setIsParsingExcel(false);
+      setUploadProgressMsg('');
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
+  };
 
-    setUploadProgressMsg('Menyimpan data katalog ke database...');
-    let updatedBatches: KatalogBatch[] = [...batches];
+  // Simpan Antrean Katalog (1 atau Multi-File sekaligus, berjalan aman saat diminimize)
+  const handleConfirmSaveQueue = async (queueToProcess: KatalogUploadQueueItem[]) => {
+    if (queueToProcess.length === 0) return;
+    setIsSavingUploadQueue(true);
+    let workingBatches: KatalogBatch[] = [...batches];
+    const newlyCreatedIds: string[] = [];
+    let successFileCount = 0;
 
-    if (mode === 'replace' && targetBatchId) {
-      // Gantikan items di batch yang sudah ada
-      updatedBatches = updatedBatches.map((b) => {
-        if (b.id === targetBatchId) {
-          return {
-            ...b,
-            name: cleanName,
-            updated_at: new Date().toISOString(),
-            items: itemsToSave.map((it) => ({
-              ...it,
-              catalog_id: b.id,
-              catalog_name: cleanName,
-            })),
-          };
+    try {
+      for (let qIdx = 0; qIdx < queueToProcess.length; qIdx++) {
+        const qEntry = queueToProcess[qIdx];
+        const cleanName = qEntry.catalogName.trim() || qEntry.suggestedName || `Katalog ${qIdx + 1}`;
+        const filePrefix = queueToProcess.length > 1 ? `[${qIdx + 1}/${queueToProcess.length}] ` : '';
+
+        setUploadQueue((prev) =>
+          prev.map((q) => (q.id === qEntry.id ? { ...q, status: 'uploading', statusDetail: 'Menyiapkan foto...' } : q))
+        );
+        setUploadProgressMsg(`${filePrefix}Menyiapkan foto katalog "${cleanName}"...`);
+
+        try {
+          const itemsToSave: KatalogItem[] = [];
+          const itemsWithImages = qEntry.parsedItems.filter(
+            (it) => it.image_url && it.image_url.startsWith('data:image')
+          );
+
+          if (itemsWithImages.length > 0) {
+            let uploadedCount = 0;
+            for (const item of qEntry.parsedItems) {
+              if (item.image_url && item.image_url.startsWith('data:image')) {
+                const msg = `${filePrefix}"${cleanName}" · Foto ${uploadedCount + 1}/${itemsWithImages.length}`;
+                setUploadProgressMsg(msg);
+                setUploadQueue((prev) =>
+                  prev.map((q) =>
+                    q.id === qEntry.id
+                      ? { ...q, status: 'uploading', statusDetail: `Foto ${uploadedCount + 1}/${itemsWithImages.length}` }
+                      : q
+                  )
+                );
+                const gdriveRes = await uploadKatalogImageToGdrive(
+                  item.image_url,
+                  item.nomor || item.deskripsi || cleanName,
+                  cleanName
+                );
+                const finalUrl =
+                  gdriveRes.success && gdriveRes.url && !gdriveRes.url.startsWith('data:')
+                    ? gdriveRes.url
+                    : item.image_url;
+                itemsToSave.push({
+                  ...item,
+                  image_url: finalUrl,
+                });
+                uploadedCount++;
+              } else {
+                itemsToSave.push(item);
+              }
+            }
+          } else {
+            itemsToSave.push(...qEntry.parsedItems);
+          }
+
+          setUploadProgressMsg(`${filePrefix}Menyimpan "${cleanName}" ke database...`);
+
+          if (qEntry.mode === 'replace' && qEntry.targetBatchId) {
+            workingBatches = workingBatches.map((b) =>
+              b.id === qEntry.targetBatchId
+                ? {
+                    ...b,
+                    name: cleanName,
+                    updated_at: new Date().toISOString(),
+                    items: itemsToSave.map((it) => ({
+                      ...it,
+                      catalog_id: b.id,
+                      catalog_name: cleanName,
+                    })),
+                  }
+                : b
+            );
+          } else {
+            const newBatchId = `batch-${Date.now()}-${qIdx}`;
+            newlyCreatedIds.push(newBatchId);
+            workingBatches.push({
+              id: newBatchId,
+              name: cleanName,
+              created_at: new Date().toISOString(),
+              items: itemsToSave.map((it) => ({
+                ...it,
+                catalog_id: newBatchId,
+                catalog_name: cleanName,
+              })),
+            });
+          }
+
+          await saveBatches(workingBatches);
+          successFileCount++;
+          setUploadQueue((prev) =>
+            prev.map((q) => (q.id === qEntry.id ? { ...q, status: 'done', statusDetail: 'Tersimpan' } : q))
+          );
+        } catch (fileErr: any) {
+          setUploadQueue((prev) =>
+            prev.map((q) =>
+              q.id === qEntry.id ? { ...q, status: 'error', statusDetail: fileErr?.message || 'Gagal' } : q
+            )
+          );
         }
-        return b;
-      });
-      await saveBatches(
-        updatedBatches,
-        `Katalog "${cleanName}" berhasil diperbarui (replace) dengan ${itemsToSave.length} produk (Foto di Google Drive)!`
-      );
-    } else {
-      // Tambah batch baru
-      const newBatchId = `batch-${Date.now()}`;
-      const newBatch: KatalogBatch = {
-        id: newBatchId,
-        name: cleanName,
-        created_at: new Date().toISOString(),
-        items: itemsToSave.map((it) => ({
-          ...it,
-          catalog_id: newBatchId,
-          catalog_name: cleanName,
-        })),
-      };
-      updatedBatches.push(newBatch);
-      // Tambahkan ke seleksi aktif
-      setSelectedCatalogIds((prev) => [...prev, newBatchId]);
-      await saveBatches(
-        updatedBatches,
-        `Katalog "${cleanName}" berhasil disimpan dengan ${itemsToSave.length} produk (Foto di Google Drive)!`
-      );
+      }
+
+      if (newlyCreatedIds.length > 0) {
+        setSelectedCatalogIds((prev) => [...prev, ...newlyCreatedIds]);
+      }
+
+      if (successFileCount > 0) {
+        onNotify(
+          queueToProcess.length > 1
+            ? `${successFileCount}/${queueToProcess.length} file katalog berhasil disimpan (foto tersimpan di Google Drive)!`
+            : `Katalog "${queueToProcess[0].catalogName}" berhasil disimpan (foto di Google Drive)!`,
+          'success'
+        );
+      }
+      setUploadModalOpen(false);
+      setUploadModalMinimized(false);
+      setReplaceTargetId(null);
+    } finally {
+      setIsSavingUploadQueue(false);
+      setUploadProgressMsg('');
     }
-    setUploadProgressMsg('');
   };
 
   // Admin Aksi: Hapus Katalog
@@ -1348,12 +1419,13 @@ export const KatalogProdukView: React.FC<KatalogProdukViewProps> = ({ session, o
 
   return (
     <div className="w-full w-full max-w-full p-4 sm:p-6 lg:p-8 space-y-6 animate-in fade-in duration-200">
-      {/* Input File Tersembunyi */}
+      {/* Input File Tersembunyi (mendukung multi-file Excel massal) */}
       <input
         type="file"
         ref={fileInputRef}
         onChange={handleFileSelect}
         accept=".xlsx, .xls"
+        multiple
         className="hidden"
       />
       <input
@@ -1443,14 +1515,15 @@ export const KatalogProdukView: React.FC<KatalogProdukViewProps> = ({ session, o
             </button>
           )}
 
-          {/* Tombol Upload Excel */}
+          {/* Tombol Upload Excel (Bisa Pilih Banyak File Sekaligus) */}
           <button
             type="button"
             onClick={() => {
               setReplaceTargetId(null);
               fileInputRef.current?.click();
             }}
-            disabled={isParsingExcel}
+            disabled={isParsingExcel || isSavingUploadQueue}
+            title="Pilih satu atau banyak file Excel (.xlsx/.xls) sekaligus"
             className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shadow-xs hover:shadow-md disabled:opacity-50"
           >
             {isParsingExcel ? (
@@ -1461,7 +1534,7 @@ export const KatalogProdukView: React.FC<KatalogProdukViewProps> = ({ session, o
             ) : (
               <>
                 <UploadCloud className="w-4 h-4" />
-                <span>Upload Excel</span>
+                <span>Upload Excel (Bisa Massal)</span>
               </>
             )}
           </button>
@@ -1936,20 +2009,57 @@ export const KatalogProdukView: React.FC<KatalogProdukViewProps> = ({ session, o
         getBatchPalette={getBatchPalette}
       />
 
-      {/* MODAL UPLOAD EXCEL & NAMING / REPLACE */}
+      {/* MODAL UPLOAD EXCEL MASSAL & MINIMIZE */}
       <KatalogUploadModal
         isOpen={uploadModalOpen}
+        isMinimized={uploadModalMinimized}
+        onMinimize={() => setUploadModalMinimized(true)}
         onClose={() => {
+          if (isSavingUploadQueue) {
+            setUploadModalMinimized(true);
+            return;
+          }
           setUploadModalOpen(false);
+          setUploadModalMinimized(false);
           setReplaceTargetId(null);
         }}
-        parsedItems={parsedUploadItems}
-        suggestedName={suggestedUploadName}
-        sourceFileName={uploadFileName}
+        queueItems={uploadQueue}
         existingBatches={batches}
-        onConfirmSave={handleConfirmSaveUpload}
+        onConfirmSaveQueue={handleConfirmSaveQueue}
+        isSaving={isSavingUploadQueue}
         uploadProgressMsg={uploadProgressMsg}
       />
+
+      {/* FLOATING BACKGROUND UPLOAD PROGRESS PILL (Saat Upload Modal di-Minimize) */}
+      {uploadModalOpen && uploadModalMinimized && (
+        <div className="fixed bottom-4 left-4 z-[45] max-w-sm bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-700 rounded-2xl shadow-2xl px-3.5 py-2.5 flex items-center gap-3">
+          <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+            {isSavingUploadQueue ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : (
+              <UploadCloud className="w-4 h-4" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+              {isSavingUploadQueue
+                ? `Upload Katalog Berjalan (${uploadQueue.length} file)`
+                : `Antrean Upload Katalog (${uploadQueue.length} file)`}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {uploadProgressMsg || 'Klik Buka untuk melihat rincian antrean.'}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setUploadModalMinimized(false)}
+            className="h-8 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span>Buka</span>
+          </button>
+        </div>
+      )}
 
       {/* MODAL CETAK KATALOG */}
       <KatalogA4PrintModal

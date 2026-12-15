@@ -23,9 +23,21 @@ import {
   Tag,
   Palette,
   Ruler,
+  Move,
+  Maximize2,
+  LayoutGrid,
+  ArrowUp,
+  ArrowDown,
+  Minus,
 } from 'lucide-react';
 import { ChannelStockItem, KatalogBatch, ProductItem, StockRealtimeItem, UserSession } from '../../types';
 import { DisplayBorrowCartItem } from './LiveDisplayTab';
+import {
+  DEFAULT_ONLINE_FULFILMENT_SETUP,
+  OnlineFulfilmentSetup,
+  fetchOnlineFulfilmentSetup,
+} from '../../services/onlineFulfilmentService';
+import { getAllStoreStocksForSku } from '../../utils/storePullRequestUtils';
 import {
   KATALOG_STORAGE_KEY,
   loadKatalogBatches,
@@ -34,6 +46,7 @@ import {
 import {
   STUDIO_MIXMATCH_SLOT_ORDER,
   StudioMixMatchSlot,
+  StudioStylingLook,
   StudioStylingLookItem,
   StudioStylingSession,
   createDefaultStudioLook,
@@ -53,31 +66,12 @@ import {
   getMemoryStokFisikCache,
   getPickingPriority,
 } from '../../services/supabase';
-import { getAllInventoryStocksFromLocalDb } from '../../services/localDb';
+import { getAllInventoryStocksFromLocalDb, getLocalDbMeta } from '../../services/localDb';
 import { buildProductLookupMap } from '../../utils/productLookup';
 import { cleanProductName, getSizeWeight, resolveProductDisplaySize, resolveProductName } from '../../utils/sortUtils';
 import { isCorruptedSku } from '../../utils/anomalyUtils';
 
-const DEALPOS_STORE_CODES = [
-  'LMP',
-  'MKG',
-  'BTS',
-  'CPJ',
-  'CWS',
-  'LWS',
-  'DPM',
-  'PHB',
-  'PMS',
-  'NSJ',
-  'PIM',
-  'SPM',
-  'GAIA',
-  'GST',
-  'LVL',
-  'SMS',
-  'PVJ',
-  'TP',
-];
+const IDB_FULFILMENT_SETUP_KEY = 'wms_online_fulfilment_setup_b_idb_v2';
 
 function escapeHtml(text: string): string {
   return String(text || '')
@@ -109,39 +103,30 @@ function stripSeriesPrefixForPhoto(name: string): string {
 
 function extractStoreStockFromProduct(
   master: ProductItem | undefined,
-  extraDp?: Record<string, any>
-): Array<{ store: string; qty: number }> {
-  const out = new Map<string, number>();
-  const price = Number(master?.price || 0);
+  extraDp: Record<string, any> | undefined,
+  storePriorityOrder: string[]
+): Array<{ store: string; storeFullName: string; qty: number; isPriority: boolean }> {
+  if (!master) return [];
+  const sku = String(master.k || (master as any).sku || '').trim().toUpperCase();
+  if (!sku) return [];
 
-  const readFromSource = (dp: any, isFlatB: boolean) => {
-    if (!dp || typeof dp !== 'object') return;
-    DEALPOS_STORE_CODES.forEach((code) => {
-      let rawVal = 0;
-      if (isFlatB) {
-        rawVal = Number(dp[code] ?? 0) || 0;
-      } else if (code === 'TP') {
-        const candidate =
-          dp.cabang?.TP ??
-          dp.b?.TP ??
-          (Number(dp.TP) > 0 && Number(dp.TP) < 10000 && !(price > 0 && Number(dp.TP) === price) ? dp.TP : 0);
-        rawVal = Number(candidate) || 0;
-      } else {
-        rawVal = Number(dp[code] ?? dp.cabang?.[code] ?? dp.b?.[code] ?? 0) || 0;
+  // Gunakan helper otoritatif WMS (menghormati Urutan Prioritas Store & aman dari TP Tag Price)
+  const effectiveMaster: ProductItem = extraDp
+    ? {
+        ...master,
+        dealpos_channels: {
+          ...(typeof master.dealpos_channels === 'object' ? master.dealpos_channels : {}),
+          ...extraDp,
+        },
       }
-      if (rawVal > 0) {
-        out.set(code, Math.max(out.get(code) || 0, rawVal));
-      }
-    });
-  };
+    : master;
 
-  if (master?.b) readFromSource(master.b, true);
-  if (master?.dealpos_channels) readFromSource(master.dealpos_channels, false);
-  if (extraDp) readFromSource(extraDp, false);
-
-  return Array.from(out.entries())
-    .map(([store, qty]) => ({ store, qty }))
-    .sort((a, b) => b.qty - a.qty);
+  return getAllStoreStocksForSku(sku, [effectiveMaster], storePriorityOrder).map((opt) => ({
+    store: opt.store,
+    storeFullName: opt.storeFullName,
+    qty: opt.qty,
+    isPriority: Boolean(opt.isPriority),
+  }));
 }
 
 interface KatalogPhotoRef {
@@ -234,7 +219,30 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
   const [pickerColorIdx, setPickerColorIdx] = useState<number>(0);
   const [pickerSku, setPickerSku] = useState<string>('');
   const [pickerNotes, setPickerNotes] = useState<string>('');
+  const [pickerCustomImageUrl, setPickerCustomImageUrl] = useState<string>('');
+  const [uploadingPickerImg, setUploadingPickerImg] = useState<boolean>(false);
+  const pickerFileRef = useRef<HTMLInputElement>(null);
   const [editingLookItemId, setEditingLookItemId] = useState<string | null>(null);
+
+  // Per-card manual photo replacement (Google Drive) & Free-Style canvas interaction state
+  const [uploadingCardItemId, setUploadingCardItemId] = useState<string | null>(null);
+  const cardPhotoTargetRef = useRef<{ lookId: string; item: StudioStylingLookItem } | null>(null);
+  const cardPhotoInputRef = useRef<HTMLInputElement>(null);
+  const [selectedCanvasItemId, setSelectedCanvasItemId] = useState<string | null>(null);
+  const [copyToLookTargetItem, setCopyToLookTargetItem] = useState<StudioStylingLookItem | null>(null);
+  const freestyleCanvasRef = useRef<HTMLDivElement>(null);
+  const [dragPatch, setDragPatch] = useState<{
+    itemId: string;
+    x: number;
+    y: number;
+    width: number;
+  } | null>(null);
+
+  // Store Priority Order dari Pengaturan Fulfilment (IDB local-first = 0 byte egress)
+  const [storePriorityOrder, setStorePriorityOrder] = useState<string[]>(
+    DEFAULT_ONLINE_FULFILMENT_SETUP.storePriority
+  );
+  const hasLoadedPriorityRef = useRef<boolean>(false);
 
   // Session Create / Rename modal
   const [sessionModalMode, setSessionModalMode] = useState<'create' | 'rename' | null>(null);
@@ -265,7 +273,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
   const lastFetchedWhSigRef = useRef<string>('');
   const lastFetchedDpSigRef = useRef<string>('');
 
-  // Initial load Styling Sessions
+  // Initial load Styling Sessions & Store Priority Order
   useEffect(() => {
     let active = true;
     setLoadingSessions(true);
@@ -282,6 +290,24 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
       .finally(() => {
         if (active) setLoadingSessions(false);
       });
+
+    if (!hasLoadedPriorityRef.current) {
+      hasLoadedPriorityRef.current = true;
+      getLocalDbMeta<{ setup?: OnlineFulfilmentSetup }>(IDB_FULFILMENT_SETUP_KEY)
+        .then((snap) => {
+          if (active && snap?.setup?.storePriority && snap.setup.storePriority.length > 0) {
+            setStorePriorityOrder(snap.setup.storePriority);
+            return;
+          }
+          return fetchOnlineFulfilmentSetup(false).then((remoteSetup) => {
+            if (active && remoteSetup?.storePriority && remoteSetup.storePriority.length > 0) {
+              setStorePriorityOrder(remoteSetup.storePriority);
+            }
+          });
+        })
+        .catch(() => {});
+    }
+
     return () => {
       active = false;
     };
@@ -770,7 +796,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
             bestLocation: string;
             bestPriority: number;
           } | null,
-          storeStocks: [] as Array<{ store: string; qty: number; sku: string; size: string }>,
+          storeStocks: [] as Array<{ store: string; storeFullName: string; qty: number; isPriority: boolean; sku: string; size: string }>,
           otherSizeHint: '',
         };
       }
@@ -826,31 +852,43 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
         }
       }
 
-      // 3. Store stock (SKU exact if available, else aggregate product variants)
-      const storeStocks: Array<{ store: string; qty: number; sku: string; size: string }> = [];
+      // 3. Store stock (SKU exact if available, else aggregate product variants — diurutkan sesuai Urutan Prioritas Store)
+      const storeStocks: Array<{ store: string; storeFullName: string; qty: number; isPriority: boolean; sku: string; size: string }> = [];
       if (item.sku) {
         const master = catalogSkuMap.get(item.sku);
-        const perStores = extractStoreStockFromProduct(master, extraDealposBySku[item.sku]);
-        perStores.forEach(({ store, qty }) => {
+        const perStores = extractStoreStockFromProduct(master, extraDealposBySku[item.sku], storePriorityOrder);
+        perStores.forEach(({ store, storeFullName, qty, isPriority }) => {
           storeStocks.push({
             store,
+            storeFullName,
             qty,
+            isPriority,
             sku: item.sku!,
             size: item.preferredSize || resolveProductDisplaySize(item.sku!, master?.s) || 'Default',
           });
         });
       } else {
-        const storeTotals = new Map<string, { store: string; qty: number; sku: string; size: string }>();
+        const storeTotals = new Map<string, { store: string; storeFullName: string; qty: number; isPriority: boolean; sku: string; size: string }>();
         const variants = productNameToMasterSkusMap.get(item.normalizedKey) || [];
         variants.forEach((v) => {
           const vSku = String(v.k || (v as any).sku || '').trim().toUpperCase();
-          extractStoreStockFromProduct(v, extraDealposBySku[vSku]).forEach(({ store, qty }) => {
-            const prev = storeTotals.get(store);
-            if (prev) prev.qty += qty;
-            else storeTotals.set(store, { store, qty, sku: vSku, size: String(v.s || 'Default') });
-          });
+          extractStoreStockFromProduct(v, extraDealposBySku[vSku], storePriorityOrder).forEach(
+            ({ store, storeFullName, qty, isPriority }) => {
+              const prev = storeTotals.get(store);
+              if (prev) prev.qty += qty;
+              else storeTotals.set(store, { store, storeFullName, qty, isPriority, sku: vSku, size: String(v.s || 'Default') });
+            }
+          );
         });
-        storeStocks.push(...Array.from(storeTotals.values()).sort((a, b) => b.qty - a.qty));
+        const priorityIdxMap = new Map(storePriorityOrder.map((s, idx) => [s.toUpperCase(), idx]));
+        storeStocks.push(
+          ...Array.from(storeTotals.values()).sort((a, b) => {
+            const pa = priorityIdxMap.has(a.store) ? priorityIdxMap.get(a.store)! : 9999;
+            const pb = priorityIdxMap.has(b.store) ? priorityIdxMap.get(b.store)! : 9999;
+            if (pa !== pb) return pa - pb;
+            return b.qty - a.qty;
+          })
+        );
       }
 
       let bucket: 'studio' | 'borrow_wh' | 'take_store' | 'custom_or_empty' = 'custom_or_empty';
@@ -896,6 +934,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
     productNameToMasterSkusMap,
     catalogSkuMap,
     extraDealposBySku,
+    storePriorityOrder,
   ]);
 
   const buckets = useMemo(() => {
@@ -918,11 +957,12 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
     color: MasterStyleColorGroup;
     variant: MasterStyleSizeVariant;
     notes?: string;
+    customImageUrl?: string;
     replaceItemId?: string | null;
   }) => {
     if (!currentSession || !currentLook) return;
     const skuPhoto = katalogPhotoBySkuMap.get(params.variant.sku)?.imageUrl;
-    const resolvedPhoto = skuPhoto || params.style.imageUrl || undefined;
+    const resolvedPhoto = params.customImageUrl || skuPhoto || params.style.imageUrl || undefined;
 
     if (params.replaceItemId) {
       const nextSessions = sessions.map((s) =>
@@ -962,6 +1002,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
       return;
     }
 
+    const idx = currentLook.items.length;
     const newItem: StudioStylingLookItem = {
       id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       source: 'catalog',
@@ -975,6 +1016,10 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
       imageUrl: resolvedPhoto,
       catalogBatchName: params.style.batchName || undefined,
       notes: params.notes?.trim() || undefined,
+      canvasX: (idx % 3) * 205 + 16,
+      canvasY: Math.floor(idx / 3) * 265 + 16,
+      canvasWidth: 186,
+      canvasZ: idx + 1,
       addedAt: new Date().toISOString(),
       addedBy: session?.name || session?.username,
     };
@@ -1024,6 +1069,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
     setPickerColorIdx(defaultColorIdx);
     setPickerSku(defaultSku);
     setPickerNotes('');
+    setPickerCustomImageUrl('');
   };
 
   // Reopen Variant Picker to change Color/Size on an existing Look card
@@ -1048,11 +1094,40 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
     setPickerColorIdx(cIdx);
     setPickerSku(matchedSize?.sku || '');
     setPickerNotes(item.notes || '');
+    setPickerCustomImageUrl(item.imageUrl || '');
+  };
+
+  const handlePickerCustomImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !pickerStyle) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const raw = String(reader.result || '');
+      if (!raw.startsWith('data:image')) return;
+      setUploadingPickerImg(true);
+      try {
+        const res = await uploadStylingCustomImageToGdrive(
+          raw,
+          pickerSku || pickerStyle.baseStyle,
+          currentSession?.name || 'StudioStyling'
+        );
+        if (res.success && res.url) {
+          setPickerCustomImageUrl(res.url);
+          onShowToast('Foto pribadi terunggah ke Google Drive', 'success');
+        } else {
+          onShowToast(res.error || 'Upload foto gagal', 'error');
+        }
+      } finally {
+        setUploadingPickerImg(false);
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleConfirmVariantPicker = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!pickerStyle) return;
+    if (!pickerStyle || uploadingPickerImg) return;
     const colorGroup = pickerStyle.colors[pickerColorIdx] || pickerStyle.colors[0];
     if (!colorGroup) return;
     const variant = colorGroup.sizes.find((sz) => sz.sku === pickerSku) || colorGroup.sizes[0];
@@ -1061,16 +1136,255 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
     const targetStyle = pickerStyle;
     const replaceId = editingLookItemId;
     const notesVal = pickerNotes;
+    const customImg = pickerCustomImageUrl;
     setPickerStyle(null);
     setEditingLookItemId(null);
+    setPickerCustomImageUrl('');
 
     await addOrUpdateCatalogItemInLook({
       style: targetStyle,
       color: colorGroup,
       variant,
       notes: notesVal,
+      customImageUrl: customImg || undefined,
       replaceItemId: replaceId,
     });
+  };
+
+  // Upload/Ganti Foto Manual (Google Drive) langsung dari Kartu Look manapun
+  const handleTriggerCardPhotoUpload = (lookId: string, item: StudioStylingLookItem) => {
+    cardPhotoTargetRef.current = { lookId, item };
+    cardPhotoInputRef.current?.click();
+  };
+
+  const handleCardPhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const target = cardPhotoTargetRef.current;
+    if (!file || !target || !currentSession) return;
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const rawDataUrl = String(reader.result || '');
+      if (!rawDataUrl.startsWith('data:image')) return;
+      setUploadingCardItemId(target.item.id);
+      try {
+        const res = await uploadStylingCustomImageToGdrive(
+          rawDataUrl,
+          target.item.sku || target.item.productionCode || target.item.productName,
+          currentSession.name
+        );
+        if (res.success && res.url) {
+          const nextSessions = sessions.map((s) =>
+            s.id !== currentSession.id
+              ? s
+              : {
+                  ...s,
+                  updatedAt: new Date().toISOString(),
+                  looks: s.looks.map((l) =>
+                    l.id !== target.lookId
+                      ? l
+                      : {
+                          ...l,
+                          items: l.items.map((it) =>
+                            it.id === target.item.id ? { ...it, imageUrl: res.url } : it
+                          ),
+                        }
+                  ),
+                }
+          );
+          await persistSessions(nextSessions, 'Foto produk diperbarui & disimpan ke Google Drive');
+        } else {
+          onShowToast(res.error || 'Gagal mengupload foto ke Google Drive', 'error');
+        }
+      } finally {
+        setUploadingCardItemId(null);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Duplicate item in same Look & Copy item to another Look
+  const handleDuplicateLookItem = async (lookId: string, item: StudioStylingLookItem) => {
+    if (!currentSession) return;
+    const lookObj = currentSession.looks.find((l) => l.id === lookId);
+    const maxZ = lookObj ? lookObj.items.reduce((m, it, i) => Math.max(m, it.canvasZ ?? i + 1), 1) : 1;
+    const clone: StudioStylingLookItem = {
+      ...item,
+      id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      canvasX: (item.canvasX ?? 20) + 28,
+      canvasY: (item.canvasY ?? 20) + 28,
+      canvasZ: maxZ + 1,
+      addedAt: new Date().toISOString(),
+      addedBy: session?.name || session?.username,
+    };
+    const nextSessions = sessions.map((s) =>
+      s.id !== currentSession.id
+        ? s
+        : {
+            ...s,
+            updatedAt: new Date().toISOString(),
+            looks: s.looks.map((l) =>
+              l.id !== lookId ? l : { ...l, items: [...l.items, clone] }
+            ),
+          }
+    );
+    setSelectedCanvasItemId(clone.id);
+    await persistSessions(nextSessions, `"${item.productName}" diduplikat`);
+  };
+
+  const handleCopyItemToLook = async (item: StudioStylingLookItem, targetLookId: string) => {
+    if (!currentSession) return;
+    const targetLook = currentSession.looks.find((l) => l.id === targetLookId);
+    if (!targetLook) return;
+    const idx = targetLook.items.length;
+    const clone: StudioStylingLookItem = {
+      ...item,
+      id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      canvasX: (idx % 3) * 205 + 16,
+      canvasY: Math.floor(idx / 3) * 265 + 16,
+      canvasWidth: item.canvasWidth ?? 186,
+      canvasZ: idx + 1,
+      addedAt: new Date().toISOString(),
+      addedBy: session?.name || session?.username,
+    };
+    const nextSessions = sessions.map((s) =>
+      s.id !== currentSession.id
+        ? s
+        : {
+            ...s,
+            updatedAt: new Date().toISOString(),
+            looks: s.looks.map((l) =>
+              l.id !== targetLookId ? l : { ...l, items: [...l.items, clone] }
+            ),
+          }
+    );
+    setCopyToLookTargetItem(null);
+    await persistSessions(nextSessions, `"${item.productName}" disalin ke ${targetLook.title}`);
+  };
+
+  // Free-Style Canvas layout & pointer interactions
+  const handleUpdateLookCanvasMeta = async (
+    lookId: string,
+    patch: Partial<Pick<StudioStylingLook, 'layoutMode' | 'canvasBg'>>
+  ) => {
+    if (!currentSession) return;
+    const nextSessions = sessions.map((s) =>
+      s.id !== currentSession.id
+        ? s
+        : {
+            ...s,
+            updatedAt: new Date().toISOString(),
+            looks: s.looks.map((l) => (l.id !== lookId ? l : { ...l, ...patch })),
+          }
+    );
+    await persistSessions(nextSessions);
+  };
+
+  const handleUpdateCanvasItemLayout = async (
+    lookId: string,
+    itemId: string,
+    patch: Partial<Pick<StudioStylingLookItem, 'canvasX' | 'canvasY' | 'canvasWidth' | 'canvasZ'>>
+  ) => {
+    if (!currentSession) return;
+    const nextSessions = sessions.map((s) =>
+      s.id !== currentSession.id
+        ? s
+        : {
+            ...s,
+            updatedAt: new Date().toISOString(),
+            looks: s.looks.map((l) =>
+              l.id !== lookId
+                ? l
+                : {
+                    ...l,
+                    items: l.items.map((it) => (it.id === itemId ? { ...it, ...patch } : it)),
+                  }
+            ),
+          }
+    );
+    await persistSessions(nextSessions);
+  };
+
+  const handleTidyFreestyleLayout = async () => {
+    if (!currentSession || !currentLook) return;
+    const nextSessions = sessions.map((s) =>
+      s.id !== currentSession.id
+        ? s
+        : {
+            ...s,
+            updatedAt: new Date().toISOString(),
+            looks: s.looks.map((l) =>
+              l.id !== currentLook.id
+                ? l
+                : {
+                    ...l,
+                    items: l.items.map((it, idx) => ({
+                      ...it,
+                      canvasX: (idx % 3) * 205 + 16,
+                      canvasY: Math.floor(idx / 3) * 270 + 16,
+                      canvasWidth: 186,
+                      canvasZ: idx + 1,
+                    })),
+                  }
+            ),
+          }
+    );
+    await persistSessions(nextSessions, 'Posisi kanvas dirapikan otomatis');
+  };
+
+  const handleStartCanvasPointer = (
+    e: React.PointerEvent,
+    lookId: string,
+    item: StudioStylingLookItem,
+    idx: number,
+    action: 'move' | 'resize'
+  ) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.stopPropagation();
+    e.preventDefault();
+    setSelectedCanvasItemId(item.id);
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const initX = item.canvasX ?? (idx % 3) * 205 + 16;
+    const initY = item.canvasY ?? Math.floor(idx / 3) * 270 + 16;
+    const initW = item.canvasWidth ?? 186;
+    const maxCanvasW = Math.max(320, (freestyleCanvasRef.current?.clientWidth || 720) - 20);
+
+    let latestX = initX;
+    let latestY = initY;
+    let latestW = initW;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startClientX;
+      const dy = ev.clientY - startClientY;
+      if (action === 'move') {
+        latestX = Math.max(6, Math.min(maxCanvasW - initW, Math.round(initX + dx)));
+        latestY = Math.max(6, Math.round(initY + dy));
+      } else {
+        latestW = Math.max(128, Math.min(340, Math.round(initW + dx)));
+      }
+      setDragPatch({ itemId: item.id, x: latestX, y: latestY, width: latestW });
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      setDragPatch(null);
+      const lookObj = currentSession?.looks.find((l) => l.id === lookId);
+      const maxZ = lookObj ? lookObj.items.reduce((m, it, i) => Math.max(m, it.canvasZ ?? i + 1), 1) : 1;
+      const nextZ = item.canvasZ && item.canvasZ >= maxZ ? item.canvasZ : maxZ + 1;
+      void handleUpdateCanvasItemLayout(lookId, item.id, {
+        canvasX: latestX,
+        canvasY: latestY,
+        canvasWidth: latestW,
+        canvasZ: nextZ,
+      });
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
   };
 
   const handleRemoveItemFromLook = async (lookId: string, itemId: string) => {
@@ -1847,7 +2161,35 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                 </div>
 
                 {currentLook && (
-                  <div className="flex items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {/* Switch Grid vs Free-Style Canvas */}
+                    <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5 border border-slate-200 dark:border-slate-700">
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateLookCanvasMeta(currentLook.id, { layoutMode: 'grid' })}
+                        className={`h-7 px-2 rounded-md text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                          (currentLook.layoutMode || 'grid') === 'grid'
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <LayoutGrid className="w-3 h-3" />
+                        <span>Grid</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateLookCanvasMeta(currentLook.id, { layoutMode: 'freestyle' })}
+                        className={`h-7 px-2 rounded-md text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                          currentLook.layoutMode === 'freestyle'
+                            ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-2xs'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <Move className="w-3 h-3" />
+                        <span>Free-Style</span>
+                      </button>
+                    </div>
+
                     {editingLookId === currentLook.id ? (
                       <div className="flex items-center gap-1">
                         <input
@@ -1892,7 +2234,16 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                 )}
               </div>
 
-              {/* Outfit Collage Grid */}
+              {/* Hidden shared file input for direct card photo upload (Google Drive) */}
+              <input
+                ref={cardPhotoInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleCardPhotoFileChange}
+                className="hidden"
+              />
+
+              {/* Outfit Collage: Grid Mode vs Free-Style Moodboard Canvas */}
               {!currentLook || currentLook.items.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2">
                   <Sparkles className="w-7 h-7 text-indigo-400 mx-auto" />
@@ -1902,6 +2253,276 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                   <p className="text-[11px] text-slate-500 max-w-md mx-auto">
                     Klik produk Master di panel kiri untuk memilih <strong>Warna &amp; Size (SKU)</strong>, atau klik <strong>+ Produk Baru (Non-SKU)</strong> untuk barang kode produksi.
                   </p>
+                </div>
+              ) : currentLook.layoutMode === 'freestyle' ? (
+                <div className="space-y-2">
+                  {/* Free-Style Toolbar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 text-[11px]">
+                    <span className="text-slate-600 dark:text-slate-300 font-medium">
+                      Tarik kartu untuk menggeser bebas · Tarik sudut kanan-bawah untuk ubah ukuran.
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { id: 'white', label: 'Putih' },
+                          { id: 'dots', label: 'Grid Titik' },
+                          { id: 'cream', label: 'Krem Studio' },
+                        ] as Array<{ id: 'white' | 'dots' | 'cream'; label: string }>
+                      ).map((bg) => (
+                        <button
+                          key={bg.id}
+                          type="button"
+                          onClick={() => handleUpdateLookCanvasMeta(currentLook.id, { canvasBg: bg.id })}
+                          className={`px-2 py-1 rounded-lg border font-semibold cursor-pointer ${
+                            (currentLook.canvasBg || 'white') === bg.id
+                              ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900'
+                              : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {bg.label}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={handleTidyFreestyleLayout}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold cursor-pointer"
+                      >
+                        Rapikan
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Interactive Free-Style Canvas */}
+                  {(() => {
+                    const maxBottom = currentLook.items.reduce((maxY, it, i) => {
+                      const eff = dragPatch?.itemId === it.id ? dragPatch : null;
+                      const y = eff ? eff.y : it.canvasY ?? Math.floor(i / 3) * 270 + 16;
+                      return Math.max(maxY, y + 320);
+                    }, 560);
+                    const bgMode = currentLook.canvasBg || 'white';
+                    const bgClass =
+                      bgMode === 'cream'
+                        ? 'bg-[#faf7f2] dark:bg-slate-900'
+                        : bgMode === 'dots'
+                          ? 'bg-slate-50 dark:bg-slate-950 [background-image:radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:18px_18px]'
+                          : 'bg-white dark:bg-slate-950';
+
+                    return (
+                      <div
+                        ref={freestyleCanvasRef}
+                        onClick={() => setSelectedCanvasItemId(null)}
+                        style={{ height: `${maxBottom}px` }}
+                        className={`relative w-full rounded-2xl border border-slate-200 dark:border-slate-800 overflow-x-auto overflow-y-hidden select-none ${bgClass}`}
+                      >
+                        {currentLook.items.map((it, idx) => {
+                          const eff = dragPatch?.itemId === it.id ? dragPatch : null;
+                          const posX = eff ? eff.x : it.canvasX ?? (idx % 3) * 205 + 16;
+                          const posY = eff ? eff.y : it.canvasY ?? Math.floor(idx / 3) * 270 + 16;
+                          const cardW = eff ? eff.width : it.canvasWidth ?? 186;
+                          const cardZ = it.canvasZ ?? idx + 1;
+                          const isSelected = selectedCanvasItemId === it.id;
+                          const dk =
+                            it.source === 'custom'
+                              ? `custom::${it.productionCode || it.normalizedKey}`
+                              : it.sku
+                                ? `sku::${it.sku}`
+                                : `cat::${it.normalizedKey}`;
+                          const evalNeed = evaluatedByDedupKey.get(dk);
+
+                          return (
+                            <div
+                              key={it.id}
+                              onClick={(ev) => {
+                                ev.stopPropagation();
+                                setSelectedCanvasItemId(it.id);
+                              }}
+                              style={{
+                                left: `${posX}px`,
+                                top: `${posY}px`,
+                                width: `${cardW}px`,
+                                zIndex: cardZ,
+                              }}
+                              className={`absolute rounded-2xl border bg-white dark:bg-slate-900 shadow-md transition-shadow flex flex-col overflow-hidden ${
+                                isSelected
+                                  ? 'border-indigo-500 ring-2 ring-indigo-500/30 shadow-xl'
+                                  : 'border-slate-200 dark:border-slate-700 hover:shadow-lg'
+                              }`}
+                            >
+                              {/* Drag Handle + Mini Action Strip */}
+                              <div
+                                onPointerDown={(ev) => handleStartCanvasPointer(ev, currentLook.id, it, idx, 'move')}
+                                className="px-2 py-1.5 bg-slate-50/90 dark:bg-slate-800/90 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between gap-1 cursor-grab active:cursor-grabbing touch-none"
+                                title="Tarik untuk geser posisi"
+                              >
+                                <span className="inline-flex items-center gap-1 text-[9.5px] font-bold text-slate-600 dark:text-slate-300 truncate">
+                                  <Move className="w-3 h-3 text-indigo-500 shrink-0" />
+                                  <span>{it.slot}</span>
+                                </span>
+                                <div
+                                  className="flex items-center gap-0.5 shrink-0"
+                                  onPointerDown={(ev) => ev.stopPropagation()}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTriggerCardPhotoUpload(currentLook.id, it)}
+                                    disabled={uploadingCardItemId === it.id}
+                                    className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                                    title="Upload / Ganti foto (Google Drive)"
+                                  >
+                                    {uploadingCardItemId === it.id ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Camera className="w-3 h-3" />
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDuplicateLookItem(currentLook.id, it)}
+                                    className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer"
+                                    title="Duplikat di Look ini"
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                  </button>
+                                  {(currentSession?.looks.length || 0) > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setCopyToLookTargetItem(it)}
+                                      className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-indigo-600 dark:text-indigo-400 cursor-pointer"
+                                      title="Salin ke Look lain"
+                                    >
+                                      <FolderPlus className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveItemFromLook(currentLook.id, it.id)}
+                                    className="p-1 rounded hover:bg-rose-100 dark:hover:bg-rose-950/60 text-rose-600 cursor-pointer"
+                                    title="Hapus"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Image Surface */}
+                              <div
+                                onPointerDown={(ev) => handleStartCanvasPointer(ev, currentLook.id, it, idx, 'move')}
+                                className="relative aspect-[3/4] w-full bg-slate-100 dark:bg-slate-800 cursor-grab active:cursor-grabbing touch-none overflow-hidden"
+                              >
+                                {it.imageUrl ? (
+                                  <img
+                                    src={it.imageUrl}
+                                    alt={it.productName}
+                                    draggable={false}
+                                    className="w-full h-full object-cover pointer-events-none"
+                                  />
+                                ) : (
+                                  <div className="w-full h-full flex flex-col items-center justify-center p-2 text-slate-400">
+                                    <Package className="w-6 h-6 mb-1 opacity-60" />
+                                    <span className="text-[10px] font-semibold">Klik ikon kamera untuk upload foto</span>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Compact Caption + Quick Scale & Layer Controls */}
+                              <div className="p-2 space-y-1 text-[10.5px]">
+                                <div className="font-bold text-slate-900 dark:text-white leading-tight line-clamp-2">
+                                  {it.productName}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {it.preferredSize && (
+                                    <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[9.5px] font-bold">
+                                      {it.preferredSize}
+                                    </span>
+                                  )}
+                                  {evalNeed?.bucket === 'studio' ? (
+                                    <span className="text-[9.5px] font-bold text-emerald-600">Studio ({evalNeed.studioQty})</span>
+                                  ) : evalNeed?.bucket === 'borrow_wh' ? (
+                                    <span className="text-[9.5px] font-bold text-indigo-600">WH ({evalNeed.whTotalQty})</span>
+                                  ) : evalNeed?.bucket === 'take_store' ? (
+                                    <span className="text-[9.5px] font-bold text-amber-600">Store: {evalNeed.storeStocks[0]?.store}</span>
+                                  ) : null}
+                                </div>
+
+                                {isSelected && (
+                                  <div className="flex items-center justify-between gap-1 pt-1 border-t border-slate-100 dark:border-slate-800">
+                                    <div className="flex items-center gap-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleUpdateCanvasItemLayout(currentLook.id, it.id, {
+                                            canvasWidth: Math.max(128, cardW - 22),
+                                          })
+                                        }
+                                        className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer"
+                                        title="Perkecil"
+                                      >
+                                        <Minus className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleUpdateCanvasItemLayout(currentLook.id, it.id, {
+                                            canvasWidth: Math.min(340, cardW + 22),
+                                          })
+                                        }
+                                        className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer"
+                                        title="Perbesar"
+                                      >
+                                        <Plus className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleUpdateCanvasItemLayout(currentLook.id, it.id, {
+                                            canvasZ: Math.max(1, cardZ - 1),
+                                          })
+                                        }
+                                        className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer"
+                                        title="Mundurkan layer"
+                                      >
+                                        <ArrowDown className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleUpdateCanvasItemLayout(currentLook.id, it.id, {
+                                            canvasZ: cardZ + 1,
+                                          })
+                                        }
+                                        className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer"
+                                        title="Majukan layer"
+                                      >
+                                        <ArrowUp className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                    {it.source === 'catalog' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleEditLookItemVariant(it)}
+                                        className="px-1.5 h-6 rounded border border-slate-200 dark:border-slate-700 text-[9.5px] font-semibold text-indigo-600 cursor-pointer"
+                                      >
+                                        Warna/Size
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Bottom-Right Drag Resize Handle */}
+                              <div
+                                onPointerDown={(ev) => handleStartCanvasPointer(ev, currentLook.id, it, idx, 'resize')}
+                                className="absolute bottom-0 right-0 w-5 h-5 flex items-center justify-center text-slate-400 hover:text-indigo-600 cursor-nwse-resize touch-none bg-white/80 dark:bg-slate-900/80 rounded-tl-md"
+                                title="Tarik untuk ubah ukuran kartu"
+                              >
+                                <Maximize2 className="w-2.5 h-2.5" />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -1931,14 +2552,37 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                           <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-slate-900/80 text-white text-[10px] font-bold">
                             {it.slot}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveItemFromLook(currentLook.id, it.id)}
-                            className="absolute top-2 right-2 w-7 h-7 rounded-full bg-white/90 dark:bg-slate-900/90 text-rose-600 flex items-center justify-center shadow cursor-pointer"
-                            title="Hapus dari Look"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="absolute top-2 right-2 flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleTriggerCardPhotoUpload(currentLook.id, it)}
+                              disabled={uploadingCardItemId === it.id}
+                              className="w-7 h-7 rounded-full bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 flex items-center justify-center shadow cursor-pointer"
+                              title="Upload / Ganti Foto Sendiri (Google Drive)"
+                            >
+                              {uploadingCardItemId === it.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Camera className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDuplicateLookItem(currentLook.id, it)}
+                              className="w-7 h-7 rounded-full bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 flex items-center justify-center shadow cursor-pointer"
+                              title="Duplikat item"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveItemFromLook(currentLook.id, it.id)}
+                              className="w-7 h-7 rounded-full bg-white/90 dark:bg-slate-900/90 text-rose-600 flex items-center justify-center shadow cursor-pointer"
+                              title="Hapus dari Look"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
 
                         <div className="p-2.5 space-y-1.5 flex-1 flex flex-col justify-between">
@@ -2011,16 +2655,28 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                           </div>
 
                           <div className="space-y-1.5 pt-1">
-                            {it.source === 'catalog' && (
-                              <button
-                                type="button"
-                                onClick={() => handleEditLookItemVariant(it)}
-                                className="w-full h-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 cursor-pointer"
-                              >
-                                <Palette className="w-3 h-3 text-indigo-600" />
-                                <span>{it.sku ? 'Ubah Warna / Size' : 'Pilih Warna & Size (SKU)'}</span>
-                              </button>
-                            )}
+                            <div className="flex items-center gap-1">
+                              {it.source === 'catalog' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditLookItemVariant(it)}
+                                  className="flex-1 h-7 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <Palette className="w-3 h-3 text-indigo-600" />
+                                  <span>{it.sku ? 'Ubah Warna / Size' : 'Pilih Warna & Size'}</span>
+                                </button>
+                              )}
+                              {(currentSession?.looks.length || 0) > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setCopyToLookTargetItem(it)}
+                                  className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                                  title="Salin ke Look lain"
+                                >
+                                  Salin Look
+                                </button>
+                              )}
+                            </div>
                             <input
                               type="text"
                               defaultValue={it.notes || ''}
@@ -2177,8 +2833,13 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
 
             {/* 3. Perlu Ambil dari Store */}
             <div className="bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 bg-amber-50/60 dark:bg-amber-950/20 font-bold text-xs text-amber-900 dark:text-amber-200">
-                3. Perlu Ambil dari Store ({buckets.takeStore.length})
+              <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 bg-amber-50/60 dark:bg-amber-950/20 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-amber-900 dark:text-amber-200">
+                  3. Perlu Ambil dari Store ({buckets.takeStore.length})
+                </span>
+                <span className="text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 font-mono">
+                  Prioritas: {storePriorityOrder.join(' → ')}
+                </span>
               </div>
               <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-80 overflow-y-auto">
                 {buckets.takeStore.length === 0 ? (
@@ -2199,9 +2860,14 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                         {n.storeStocks.slice(0, 5).map((s) => (
                           <span
                             key={s.store}
-                            className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[10.5px] font-mono font-bold"
+                            title={s.isPriority ? `${s.storeFullName} (Prioritas Store)` : s.storeFullName}
+                            className={`px-2 py-0.5 rounded-md border text-[10.5px] font-mono font-bold ${
+                              s.isPriority
+                                ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-700'
+                                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                            }`}
                           >
-                            {s.store}: {s.qty}
+                            {s.store}: {s.qty}{s.isPriority ? ' ★' : ''}
                           </span>
                         ))}
                       </div>
@@ -2250,11 +2916,12 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
         </div>
       )}
 
-      {/* Color & Size Variant Picker Modal (Master Produk SKU) */}
+      {/* Color & Size Variant Picker Modal (Master Produk SKU + Optional Custom GDrive Photo) */}
       {pickerStyle && (() => {
         const activeColor = pickerStyle.colors[pickerColorIdx] || pickerStyle.colors[0];
         const activeVariant = activeColor?.sizes.find((sz) => sz.sku === pickerSku) || activeColor?.sizes[0];
         const previewImg =
+          pickerCustomImageUrl ||
           (activeVariant ? katalogPhotoBySkuMap.get(activeVariant.sku)?.imageUrl : undefined) ||
           pickerStyle.imageUrl;
 
@@ -2275,6 +2942,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                   onClick={() => {
                     setPickerStyle(null);
                     setEditingLookItemId(null);
+                    setPickerCustomImageUrl('');
                   }}
                   className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer shrink-0"
                 >
@@ -2283,7 +2951,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
               </div>
 
               <form onSubmit={handleConfirmVariantPicker} className="p-5 space-y-4 overflow-y-auto">
-                {/* Preview Reference Image + Selected Product Name */}
+                {/* Preview Reference Image + Upload Foto Sendiri (GDrive) */}
                 <div className="flex items-start gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
                   {previewImg ? (
                     <img
@@ -2296,19 +2964,36 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                       <Package className="w-5 h-5" />
                     </div>
                   )}
-                  <div className="min-w-0 flex-1 space-y-1">
+                  <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="text-xs font-bold text-slate-900 dark:text-white">
                       {activeColor?.productName || pickerStyle.baseStyle}
                     </div>
                     <div className="text-[11px] font-mono text-slate-500">
                       SKU Terpilih: <strong className="text-indigo-600 dark:text-indigo-400">{activeVariant?.sku || '-'}</strong>
                     </div>
-                    {pickerStyle.batchName && (
-                      <div className="text-[10.5px] text-slate-400">
-                        Referensi Foto Katalog: {pickerStyle.batchName}
-                        {pickerStyle.katalogNomor ? ` (#${pickerStyle.katalogNomor})` : ''}
-                      </div>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={pickerFileRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handlePickerCustomImageChange}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => pickerFileRef.current?.click()}
+                        disabled={uploadingPickerImg}
+                        className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        {uploadingPickerImg ? <Loader2 className="w-3 h-3 animate-spin" /> : <Camera className="w-3 h-3 text-indigo-600" />}
+                        <span>{uploadingPickerImg ? 'Mengupload...' : 'Upload Foto Sendiri'}</span>
+                      </button>
+                      {pickerStyle.batchName && !pickerCustomImageUrl && (
+                        <span className="text-[10px] text-slate-400">
+                          Ref Katalog: {pickerStyle.batchName}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -2364,7 +3049,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                         const whInfo = canViewWarehouseStock
                           ? getExactSkuWhAvailability(sz.sku, activeColor.productName, sz.size)
                           : null;
-                        const storeTotal = extractStoreStockFromProduct(sz.master).reduce((s, r) => s + r.qty, 0);
+                        const storeTotal = extractStoreStockFromProduct(sz.master, undefined, storePriorityOrder).reduce((s, r) => s + r.qty, 0);
 
                         return (
                           <button
@@ -2418,6 +3103,7 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                     onClick={() => {
                       setPickerStyle(null);
                       setEditingLookItemId(null);
+                      setPickerCustomImageUrl('');
                     }}
                     className="h-10 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
                   >
@@ -2644,6 +3330,42 @@ export const StudioMixMatchTab: React.FC<StudioMixMatchTabProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Modal Salin Item ke Look Lain */}
+      {copyToLookTargetItem && currentSession && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4">
+          <div className="w-full sm:max-w-sm bg-white dark:bg-[#131d31] rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Salin ke Look Lain</h3>
+              <button
+                type="button"
+                onClick={() => setCopyToLookTargetItem(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Pilih tujuan Look untuk menyalin <strong>{copyToLookTargetItem.productName}</strong>
+              {copyToLookTargetItem.preferredSize ? ` (${copyToLookTargetItem.preferredSize})` : ''}:
+            </p>
+            <div className="space-y-1.5 max-h-60 overflow-y-auto">
+              {currentSession.looks
+                .filter((l) => l.id !== currentLook?.id)
+                .map((l) => (
+                  <button
+                    key={l.id}
+                    type="button"
+                    onClick={() => handleCopyItemToLook(copyToLookTargetItem, l.id)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-indigo-400 text-left text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center justify-between cursor-pointer"
+                  >
+                    <span>{l.title}</span>
+                    <span className="text-[11px] font-normal text-slate-400">{l.items.length} item</span>
+                  </button>
+                ))}
+            </div>
           </div>
         </div>
       )}
