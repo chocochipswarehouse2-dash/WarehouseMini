@@ -1,9 +1,18 @@
 import { ProductItem } from '../types';
 import { getSystemDocs, saveSystemDoc, supabaseFetch } from './supabase';
 import { buildProductLookupMap, lookupProductBySku } from '../utils/productLookup';
-import { cleanProductName } from '../utils/sortUtils';
+import { cleanProductName, inferCategoryFromProductName } from '../utils/sortUtils';
 
 export type LiveDisplayStudio = 'SHOPEE' | 'TIKTOK' | 'IGLIVE' | 'STUDIO';
+export type LiveDisplayType = 'gantung' | 'stock';
+export type LiveDisplayCategoryGroup =
+  | 'Atasan'
+  | 'Bawahan'
+  | 'Dress'
+  | 'Outer'
+  | 'Set'
+  | 'Aksesoris'
+  | 'Lainnya';
 
 export const LIVE_DISPLAY_STUDIOS: {
   id: LiveDisplayStudio;
@@ -16,10 +25,90 @@ export const LIVE_DISPLAY_STUDIOS: {
   { id: 'STUDIO', label: 'Studio', shortLabel: 'Studio' },
 ];
 
+export const LIVE_DISPLAY_TYPES: {
+  id: LiveDisplayType;
+  label: string;
+  shortLabel: string;
+}[] = [
+  { id: 'gantung', label: 'Display Gantung', shortLabel: 'Gantung' },
+  { id: 'stock', label: 'Display Stock', shortLabel: 'Stock' },
+];
+
+export function studioSupportsDisplayStock(studioId: LiveDisplayStudio): boolean {
+  return studioId !== 'STUDIO';
+}
+
+export const LIVE_DISPLAY_CATEGORY_ORDER: LiveDisplayCategoryGroup[] = [
+  'Atasan',
+  'Bawahan',
+  'Dress',
+  'Outer',
+  'Set',
+  'Aksesoris',
+  'Lainnya',
+];
+
+/**
+ * Mengelompokkan produk Display LIVE ke kategori operasional (Atasan, Bawahan, Dress, Outer, Set, Aksesoris, Lainnya)
+ * dengan prioritas kategori resmi DealPOS dari Master Produk, lalu fallback kata kunci nama produk.
+ */
+export function resolveDisplayCategoryGroup(
+  productName: string,
+  masterCategory?: string
+): LiveDisplayCategoryGroup {
+  const rawCat = String(masterCategory || '').trim().toUpperCase();
+  const effectiveCat =
+    rawCat && rawCat !== 'CLOTHING' && rawCat !== '-'
+      ? rawCat
+      : inferCategoryFromProductName(productName).toUpperCase();
+
+  if (/\b(BOTTOM|PANTS|SKIRT|SHORTS|CELANA|ROK|KULOT|CULLOTE|SKORT|JEANS|DENIM)\b/.test(effectiveCat)) {
+    return 'Bawahan';
+  }
+  if (/\b(DRESS|JUMPSUIT|ROMPER|GAMIS|MAXI|MIDI)\b/.test(effectiveCat)) {
+    return 'Dress';
+  }
+  if (/\b(OUTER|JACKET|BLAZER|VEST|COAT|CARDIGAN|BOLERO|HOODIE)\b/.test(effectiveCat)) {
+    return 'Outer';
+  }
+  if (/\b(ONE SET|ONESET|SET|SUIT)\b/.test(effectiveCat)) {
+    return 'Set';
+  }
+  if (/\b(ACCESSOR|BELT|BAG|SCARF|HIJAB|PASHMINA|HAT|SHOES|SANDAL|JEWEL|BROOCH)\b/.test(effectiveCat)) {
+    return 'Aksesoris';
+  }
+  if (/\b(TOP|BLOUSE|SHIRT|KNIT|TEE|TANK|CAMISOLE|SWEATER|TUNIK)\b/.test(effectiveCat)) {
+    return 'Atasan';
+  }
+
+  const lowerName = String(productName || '').toLowerCase();
+  if (/\b(bawahan|pants|celana|skirt|rok|kulot|cullote|shorts|skort|jeans|denim|trouser|trousers)\b/.test(lowerName)) {
+    return 'Bawahan';
+  }
+  if (/\b(dress|maxi|midi|jumpsuit|romper|overall|gamis)\b/.test(lowerName)) {
+    return 'Dress';
+  }
+  if (/\b(outer|jacket|blazer|vest|coat|cardigan|hoodie|bolero)\b/.test(lowerName)) {
+    return 'Outer';
+  }
+  if (/\b(oneset|one set|set|suit)\b/.test(lowerName)) {
+    return 'Set';
+  }
+  if (/\b(belt|bag|tas|scarf|hijab|pashmina|hat|topi|shoes|sandal|brooch|pin)\b/.test(lowerName)) {
+    return 'Aksesoris';
+  }
+  if (/\b(atasan|top|blouse|shirt|kemeja|kaos|tee|t-shirt|tank|camisole|knit|sweater|tunik)\b/.test(lowerName)) {
+    return 'Atasan';
+  }
+
+  return 'Lainnya';
+}
+
 export interface LiveDisplayProductEntry {
   id: string;
   productName: string;
   normalizedKey: string;
+  displayType: LiveDisplayType;
   sampleSku?: string;
   notes?: string;
   addedAt: string;
@@ -125,13 +214,20 @@ function sanitizeCampaignList(raw: unknown): LiveDisplayCampaign[] {
         const productName = cleanProductName(String(entry.productName || entry.nama_produk || '').trim());
         if (!productName) continue;
         const normalizedKey = normalizeDisplayProductKey(entry.normalizedKey || productName);
-        if (!normalizedKey || seenProdKeys.has(normalizedKey)) continue;
-        seenProdKeys.add(normalizedKey);
+        if (!normalizedKey) continue;
+
+        const rawType = String(entry.displayType || 'gantung').trim().toLowerCase();
+        const displayType: LiveDisplayType =
+          studioSupportsDisplayStock(studioId) && rawType === 'stock' ? 'stock' : 'gantung';
+        const dedupKey = `${displayType}::${normalizedKey}`;
+        if (seenProdKeys.has(dedupKey)) continue;
+        seenProdKeys.add(dedupKey);
 
         cleanedList.push({
-          id: String(entry.id || `disp-${studioId.toLowerCase()}-${j}-${Date.now()}`),
+          id: String(entry.id || `disp-${studioId.toLowerCase()}-${displayType}-${j}-${Date.now()}`),
           productName,
           normalizedKey,
+          displayType,
           sampleSku: entry.sampleSku ? String(entry.sampleSku).trim().toUpperCase() : undefined,
           notes: entry.notes ? String(entry.notes).trim() : undefined,
           addedAt: String(entry.addedAt || c.updatedAt || now),

@@ -4,6 +4,11 @@
 
 ---
 
+## v2.77.0 — 15 Desember 2026
+- **Pemisahan `Display Gantung` & `Display Stock` + Fitur Grup & Sort Kategori di Tab `Display LIVE` (`LiveDisplayTab.tsx`, `liveDisplayService.ts`, `WMS_FEATURE_REGISTRY.md`)**:
+  - **Pemisahan `Display Gantung` vs `Display Stock` (`Shopee`, `TikTok`, `IG Live`)**: Menambahkan field `displayType` (`'gantung' | 'stock'`, backward-compatible ke `'gantung'` untuk data lama) di `liveDisplayService.ts`; lokasi `Shopee`, `TikTok`, dan `IG Live` kini memiliki daftar terpisah untuk **Display Gantung** dan **Display Stock** lengkap dengan filter tipe (`Semua Tipe`, `Display Gantung`, `Display Stock`), toggle `Gantung | Stock` saat tambah manual maupun Import CSV, serta aksi `Kosongkan`, `Hapus Terpilih`, & `Pinjam` terpisah per tabel. Khusus lokasi **`Studio`** tetap **Display Gantung** saja (`studioSupportsDisplayStock('STUDIO') === false`).
+  - **Filter, Pengelompokan (`Grup Kategori`), & Multi-Opsi Sort (`Urutkan`) — 0 Byte Egress**: Menambahkan klasifikasi kategori $O(1)$ (`resolveDisplayCategoryGroup`: `Atasan`, `Bawahan`, `Dress`, `Outer`, `Set`, `Aksesoris`, `Lainnya` berbasis kategori resmi Master Produk dengan fallback kata kunci nama), dropdown filter kategori dengan hitungan item, tombol toggle **`Grup Kategori`** (mengelompokkan baris dalam tabel/daftar/kartu dengan sub-header jumlah tersedia vs kurang), dan menu **`Urutkan`** (`Terbaru Ditambahkan`, `Nama A → Z`, `Nama Z → A`, `Kategori`, `Perlu Dilengkapi Dulu`, `Stok Studio Terbanyak/Sedikit`, & `Stok Gudang Terbanyak` khusus Warehouse), serta menyertakan kolom `Jenis Display` & `Kategori` pada Export CSV.
+
 ## v2.76.1 — 14 Desember 2026
 - **Audit UI/UX, Hardening Egress SPS, Fitur Kosongkan/Hapus Massal Display LIVE, & CLI Audit SOP (`LiveDisplayTab.tsx`, `PeminjamanView.tsx`, `InventoryView.tsx`, `tools/wms_ui_audit.cjs`, `.agents/skills/wms-ui-ux-design-system/SKILL.md`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`, `GEMINI.md`)**:
   - **Hardening Egress SPS & `Display LIVE`**:

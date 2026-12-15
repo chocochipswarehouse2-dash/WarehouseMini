@@ -15,21 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.76.1",
-  "versionCode": 961,
-  "buildDate": "14 Desember 2026",
-  "buildHash": "wms-261214-v961-2048",
-  "releaseTitle": "WMS v2.76.1 — Audit UI, Hardening Egress SPS, Kosongkan List Display LIVE & Fix FAB Collision",
+  "version": "v2.77.0",
+  "versionCode": 970,
+  "buildDate": "15 Desember 2026",
+  "buildHash": "wms-261215-v970-0742",
+  "releaseTitle": "WMS v2.77.0 — Pemisahan Display Gantung & Stock LIVE + Grup & Sort Kategori",
   "releaseNotes": [
-    "Hardening egress SPS & Display LIVE dengan local-first WH lookup (0 byte bila cache lokal tersedia), Lazy Visited Keep-Alive, dan guard realtime listener.",
-    "Tambah Pilih Semua, Hapus Terpilih massal, serta tombol 1-klik Kosongkan per studio dan semua lokasi di Tab Display LIVE, dengan tabel lg:table-fixed dan menu ResponsiveMenuPopover.",
-    "Perbaiki bentrok tombol Order Picking dengan bubble Pesan Baru dan sejajarkan grid Form Pengajuan Peminjaman.",
-    "Perkuat skill wms-ui-ux-design-system, GEMINI.md, dan tambah CLI audit otomatis tools/wms_ui_audit.cjs."
+    "Pisahkan daftar Display Gantung dan Display Stock untuk LIVE Shopee, TikTok, dan IG Live (Studio tetap khusus Display Gantung).",
+    "Tambah filter kategori, toggle Grup Kategori (Atasan, Bawahan, Dress, Outer, Set, Aksesoris, Lainnya), dan multi-opsi Urutkan pada Tab Display LIVE dengan 0 byte egress tambahan."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.76.1",
+    "versionCode": 961,
+    "buildDate": "14 Desember 2026",
+    "buildHash": "wms-261214-v961-2048",
+    "releaseTitle": "WMS v2.76.1 — Audit UI, Hardening Egress SPS, Kosongkan List Display LIVE & Fix FAB Collision",
+    "releaseNotes": [
+      "Hardening egress SPS & Display LIVE dengan local-first WH lookup (0 byte bila cache lokal tersedia), Lazy Visited Keep-Alive, dan guard realtime listener.",
+      "Tambah Pilih Semua, Hapus Terpilih massal, serta tombol 1-klik Kosongkan per studio dan semua lokasi di Tab Display LIVE, dengan tabel lg:table-fixed dan menu ResponsiveMenuPopover.",
+      "Perbaiki bentrok tombol Order Picking dengan bubble Pesan Baru dan sejajarkan grid Form Pengajuan Peminjaman.",
+      "Perkuat skill wms-ui-ux-design-system, GEMINI.md, dan tambah CLI audit otomatis tools/wms_ui_audit.cjs."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.76.0",
     "versionCode": 960,
@@ -105,17 +117,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.74.2 — Perbaikan Nama Produk Asli DealPOS Utuh di Semua Modul",
     "releaseNotes": [
       "Perbaiki bug cleanProductName yang memotong prefix tanda hubung (SC -, EOS -, DS150 -, dll.) pada 6.287 SKU dan pulihkan cache browser otomatis hemat egress."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.74.1",
-    "versionCode": 941,
-    "buildDate": "12 Desember 2026",
-    "buildHash": "wms-261212-v941-1439",
-    "releaseTitle": "WMS v2.74.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tambah tombol Urutkan pesanan multi-opsi (No. Urut Terbaru/Terlama, Update, Batas Kirim, Waktu Order), padatkan notif Hambatan Picking menjadi strip 1-baris ringkas, dan rapikan toolbar Inventory & Pesanan agar anti-terpotong."
     ],
     "minSupportedVersion": "v2.0.0"
   }
