@@ -746,10 +746,13 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     };
   }, [currentCampaign, channelStockAggregations, productNameToCategoryMap]);
 
-  const totalTakeoutCount = useMemo(
-    () => LIVE_DISPLAY_STUDIOS.reduce((acc, s) => acc + takeoutByStudio[s.id].length, 0),
-    [takeoutByStudio]
-  );
+  const visibleTakeoutCount = useMemo(() => {
+    const scopeStudios =
+      selectedStudio === 'ALL'
+        ? LIVE_DISPLAY_STUDIOS.map((s) => s.id)
+        : [selectedStudio];
+    return scopeStudios.reduce((acc, id) => acc + takeoutByStudio[id].length, 0);
+  }, [takeoutByStudio, selectedStudio]);
 
   // Studio summary metrics for sub-tab badges
   const studioStats = useMemo(() => {
@@ -2900,9 +2903,10 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                     ? 'bg-white dark:bg-slate-800 text-amber-700 dark:text-amber-300 shadow-2xs'
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
+                title="Produk stok di lokasi aktif yang tidak ada di Daftar Display"
               >
                 <RotateCcw className="w-3 h-3 shrink-0" />
-                <span>Takeout ({totalTakeoutCount})</span>
+                <span>Takeout ({visibleTakeoutCount})</span>
               </button>
             </div>
           </div>
@@ -3277,11 +3281,13 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
 
           {visibleStudios.map((studioId) => {
             const qLow = searchQuery.trim().toLowerCase();
+            const studioHasDisplayList = (currentCampaign?.studios[studioId] || []).length > 0;
             const items = (takeoutByStudio[studioId] || []).filter((t) => {
               if (qLow && !t.productName.toLowerCase().includes(qLow)) return false;
               if (categoryFilter !== 'ALL' && t.categoryGroup !== categoryFilter) return false;
               return true;
             });
+            const totalTakeoutPcs = items.reduce((s, t) => s + t.qty, 0);
             return (
               <div
                 key={`takeout-${studioId}`}
@@ -3293,13 +3299,15 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                       Takeout {STUDIO_LABEL_MAP[studioId]}
                     </h4>
                     <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 tabular-nums">
-                      {items.length} produk
+                      {items.length} produk{totalTakeoutPcs > 0 ? ` · ${totalTakeoutPcs} pcs` : ''}
                     </span>
                   </div>
                 </div>
                 {items.length === 0 ? (
                   <div className="py-6 px-4 text-center text-xs text-slate-500">
-                    Tidak ada stok takeout yang perlu ditarik dari {STUDIO_LABEL_MAP[studioId]}.
+                    {studioHasDisplayList
+                      ? `Tidak ada stok takeout yang perlu ditarik dari ${STUDIO_LABEL_MAP[studioId]}.`
+                      : `Daftar Display ${STUDIO_LABEL_MAP[studioId]} belum diatur. Tambahkan daftar Display terlebih dahulu agar sistem bisa mendeteksi barang Takeout.`}
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100 dark:divide-slate-800">

@@ -4,6 +4,12 @@
 
 ---
 
+## v2.80.2 — 15 Desember 2026
+- **Perbaikan Cakupan & Guardrail Hitungan `Takeout` di Tab `Display LIVE` (`liveDisplayService.ts`, `LiveDisplayTab.tsx`)**:
+  - **Root-Cause Badge `Takeout (813)`**: Sebelumnya (1) `totalTakeoutCount` menjumlahkan 4 studio sekaligus (`SHOPEE + TIKTOK + IGLIVE + STUDIO`) meskipun filter aktif berada di `Shopee`, dan (2) studio yang belum pernah diisi daftar Display-nya sama sekali (`TikTok 0/0`, `IG Live 0/0`, `Studio 0/0`) ikut menganggap **100% stok fisiknya** (~605 item) sebagai Takeout.
+  - **Guard Studio Kosong (`computeStudioTakeoutItems`)**: Studio yang daftar Display-nya masih kosong (`activeKeysInStudio.size === 0`) kini langsung mengembalikan `[]` dan menampilkan pesan bahwa daftar Display studio tersebut belum diatur.
+  - **Filter Lokasi Aktif & Detail Pcs (`visibleTakeoutCount`)**: Badge `Takeout (N)` mengikuti lokasi studio yang sedang dipilih, dan header Takeout per studio menampilkan jumlah produk sekaligus total `pcs` (`N produk · M pcs`).
+
 ## v2.80.1 — 15 Desember 2026
 - **Dukungan Kode Induk SKU (Parent SKU Tanpa Size) pada Import CSV & Tambah Cepat `Display LIVE` (`liveDisplayService.ts`, `LiveDisplayTab.tsx`)**:
   - **Root-Cause**: Daftar SKU 11 karakter tanpa huruf size akhir (mis. `CF26LTN58MR` -> `Yunxi Top Maroon`, `BF26LTN21EM` -> `Pauline Top Emerald`, `BF26KBX03MR` -> `Irene Skirt Maroon`) sebelumnya tertandai `Belum cocok di Master Produk` karena parser hanya mencari SKU lengkap beserta size.

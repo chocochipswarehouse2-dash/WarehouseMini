@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.80.1",
-  "versionCode": 1001,
+  "version": "v2.80.2",
+  "versionCode": 1002,
   "buildDate": "15 Desember 2026",
-  "buildHash": "wms-261215-v1001-1606",
-  "releaseTitle": "WMS v2.80.1 — Dukungan Kode Induk SKU di Display LIVE",
+  "buildHash": "wms-261215-v1002-1908",
+  "releaseTitle": "WMS v2.80.2 — Perbaikan Cakupan Hitungan Takeout Display LIVE",
   "releaseNotes": [
-    "Dukungan import CSV dan tambah produk menggunakan Kode Induk SKU tanpa size pada Tab Display LIVE",
-    "Pencocokan otomatis ketat (hanya cocok jika 1 kode induk merujuk ke tepat 1 produk Master)",
-    "Tombol 1-klik Cocokkan Kode SKU pada header tabel Display LIVE dan ringkasan pratinjau import CSV"
+    "Badge Takeout kini mengikuti filter lokasi studio aktif (bukan lagi menjumlahkan seluruh studio)",
+    "Studio yang daftar Display-nya masih kosong tidak lagi menandai seluruh stok fisiknya sebagai Takeout",
+    "Menampilkan jumlah produk sekaligus total pcs pada header panel Takeout per studio"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.80.1",
+    "versionCode": 1001,
+    "buildDate": "15 Desember 2026",
+    "buildHash": "wms-261215-v1001-1606",
+    "releaseTitle": "WMS v2.80.1 — Dukungan Kode Induk SKU di Display LIVE",
+    "releaseNotes": [
+      "Dukungan import CSV dan tambah produk menggunakan Kode Induk SKU tanpa size pada Tab Display LIVE",
+      "Pencocokan otomatis ketat (hanya cocok jika 1 kode induk merujuk ke tepat 1 produk Master)",
+      "Tombol 1-klik Cocokkan Kode SKU pada header tabel Display LIVE dan ringkasan pratinjau import CSV"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.80.0",
     "versionCode": 1000,
@@ -109,20 +122,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Pisahkan daftar Display Gantung dan Display Stock untuk LIVE Shopee, TikTok, dan IG Live (Studio tetap khusus Display Gantung).",
       "Tambah filter kategori, toggle Grup Kategori (Atasan, Bawahan, Dress, Outer, Set, Aksesoris, Lainnya), dan multi-opsi Urutkan pada Tab Display LIVE dengan 0 byte egress tambahan."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.76.1",
-    "versionCode": 961,
-    "buildDate": "14 Desember 2026",
-    "buildHash": "wms-261214-v961-2048",
-    "releaseTitle": "WMS v2.76.1 — Audit UI, Hardening Egress SPS, Kosongkan List Display LIVE & Fix FAB Collision",
-    "releaseNotes": [
-      "Hardening egress SPS & Display LIVE dengan local-first WH lookup (0 byte bila cache lokal tersedia), Lazy Visited Keep-Alive, dan guard realtime listener.",
-      "Tambah Pilih Semua, Hapus Terpilih massal, serta tombol 1-klik Kosongkan per studio dan semua lokasi di Tab Display LIVE, dengan tabel lg:table-fixed dan menu ResponsiveMenuPopover.",
-      "Perbaiki bentrok tombol Order Picking dengan bubble Pesan Baru dan sejajarkan grid Form Pengajuan Peminjaman.",
-      "Perkuat skill wms-ui-ux-design-system, GEMINI.md, dan tambah CLI audit otomatis tools/wms_ui_audit.cjs."
     ],
     "minSupportedVersion": "v2.0.0"
   }

@@ -1,13 +1,13 @@
 {
-  "version": "v2.80.1",
-  "versionCode": 1001,
+  "version": "v2.80.2",
+  "versionCode": 1002,
   "buildDate": "15 Desember 2026",
-  "buildHash": "wms-261215-v1001-1606",
-  "releaseTitle": "WMS v2.80.1 — Dukungan Kode Induk SKU di Display LIVE",
+  "buildHash": "wms-261215-v1002-1908",
+  "releaseTitle": "WMS v2.80.2 — Perbaikan Cakupan Hitungan Takeout Display LIVE",
   "releaseNotes": [
-    "Dukungan import CSV dan tambah produk menggunakan Kode Induk SKU tanpa size pada Tab Display LIVE",
-    "Pencocokan otomatis ketat (hanya cocok jika 1 kode induk merujuk ke tepat 1 produk Master)",
-    "Tombol 1-klik Cocokkan Kode SKU pada header tabel Display LIVE dan ringkasan pratinjau import CSV"
+    "Badge Takeout kini mengikuti filter lokasi studio aktif (bukan lagi menjumlahkan seluruh studio)",
+    "Studio yang daftar Display-nya masih kosong tidak lagi menandai seluruh stok fisiknya sebagai Takeout",
+    "Menampilkan jumlah produk sekaligus total pcs pada header panel Takeout per studio"
   ],
   "minSupportedVersion": "v2.0.0"
 }

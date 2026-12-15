@@ -982,6 +982,8 @@ export function computeStudioTakeoutItems(
   const activeKeysInStudio = new Set<string>(
     (campaign.studios[studio] || []).map((e) => e.normalizedKey)
   );
+  // Jika studio ini belum memiliki daftar Display sama sekali, jangan tandai seluruh stok studio sebagai Takeout
+  if (activeKeysInStudio.size === 0) return [];
 
   // Hitung kebutuhan aktif di studio lain (jika studio lain butuh & belum punya stok)
   const neededOtherMap = new Map<string, LiveDisplayStudio[]>();
