@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.80.5",
-  "versionCode": 1005,
+  "version": "v2.80.6",
+  "versionCode": 1006,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1005-0913",
-  "releaseTitle": "WMS v2.80.5 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261216-v1006-1024",
+  "releaseTitle": "WMS v2.80.6 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Kartu Area Dashboard Kapasitas kini 100% dinamis mengikuti Setup Area dan Zona aktif di setiap gedung",
-    "Hilangkan tampilan ganda di Head Office dan gedung ber-area tunggal maupun zona 1-rak",
-    "Dukungan filter dinamis untuk Area kustom baru di Desktop dan Mobile tanpa hardcode"
+    "Perbaiki keterangan Keperluan Peminjaman agar spesifik Display Gantung atau Display Stock dan sesuai lokasi aktif (mis. Lengkapi Display Stock TikTok)",
+    "Tambahkan konfirmasi Ganti Daftar Pinjam vs Gabungkan Tanpa Gandakan SKU agar qty tidak otomatis mengganda jadi 2 pcs saat cart belum disubmit",
+    "Konsolidasikan filter Display LIVE mobile ke Slide-Up Bottom Sheet agar lebih ringkas di HP"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.80.5",
+    "versionCode": 1005,
+    "buildDate": "16 Desember 2026",
+    "buildHash": "wms-261216-v1005-0913",
+    "releaseTitle": "WMS v2.80.5 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Kartu Area Dashboard Kapasitas kini 100% dinamis mengikuti Setup Area dan Zona aktif di setiap gedung",
+      "Hilangkan tampilan ganda di Head Office dan gedung ber-area tunggal maupun zona 1-rak",
+      "Dukungan filter dinamis untuk Area kustom baru di Desktop dan Mobile tanpa hardcode"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.80.4",
     "versionCode": 1004,
@@ -116,17 +129,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.79.0 — Upload Massal + Minimize Katalog & Free-Style Canvas Studio Mix & Match",
     "releaseNotes": [
       "Tambah upload massal multi-file Excel & minimize background pada Katalog Produk; tambah mode Free-Style Canvas (drag-drop, resize, copy/duplikat, salin antar-Look, layer), upload foto manual Google Drive untuk semua produk, dan sinkronisasi Urutan Prioritas Store dari Pengaturan Fulfilment pada Studio Mix & Match."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.78.1",
-    "versionCode": 981,
-    "buildDate": "15 Desember 2026",
-    "buildHash": "wms-261215-v981-0914",
-    "releaseTitle": "WMS v2.78.1 — Studio Mix & Match Berbasis Master SKU (Pilih Warna & Size)",
-    "releaseNotes": [
-      "Jadikan Katalog Produk murni sebagai referensi gambar di Studio Mix & Match; seluruh item dipilih dari Master Produk SKU dengan pilihan Warna & Size, cek stok akurat per SKU (Studio/Gudang/Store), ubah warna/size langsung di kartu Look, dan pinjam SKU persis ke Cart."
     ],
     "minSupportedVersion": "v2.0.0"
   }

@@ -4,6 +4,12 @@
 
 ---
 
+## v2.80.6 — 16 Desember 2026
+- **Perbaikan Handoff `Ajukan Pinjam` Display LIVE → Form Peminjaman & Konsolidasi Filter Mobile (`LiveDisplayTab.tsx`, `PeminjamanView.tsx`)**:
+  - **Keterangan `Keperluan Peminjaman` Spesifik & Anti-Stale**: `handleBorrowBatchForSection` sekarang membaca tipe display aktif (`Display Gantung`, `Display Stock`, atau `Display Gantung & Stock`) beserta lokasi studio (`Shopee`, `TikTok`, `IG Live`, `Studio`), dan `formatBorrowKeperluanLabel` selalu mengisi `Keperluan` menjadi mis. `Lengkapi Display Stock TikTok` / `Lengkapi Display Gantung Shopee` (bukan tertahan pada teks lama `Lengkapi Display Shopee`).
+  - **Konfirmasi Anti-Akumulasi `2 pcs` (`pendingBorrowImport`)**: Saat Cart Form Peminjaman sebelumnya masih terisi dan belum disubmit, klik `Ajukan Pinjam` kini memunculkan konfirmasi **`Ganti Daftar Pinjam`** (mengganti isi cart agar qty tidak mengganda menjadi `2 pcs` + memperbarui `Keperluan`) vs **`Gabungkan (Tanpa Gandakan SKU)`** vs **`Batal`**. Untuk klik `Pinjam` satuan pada keperluan yang sama, SKU yang sudah ada di cart tidak lagi digandakan secara diam-diam.
+  - **Filter Mobile `Display LIVE` Lebih Rapi (`Slide-Up Bottom Sheet`)**: Menyederhanakan toolbar mobile (`sm:hidden`) agar tidak bertumpuk ramai dengan memindahkan filter `Tipe Display`, `Status Stok`, `Kategori`, `Grup Kategori`, `Urutkan`, `Batas Warna`, dan `Daftar / Campaign Baru` ke dalam **Slide-Up Bottom Sheet** tombol **`Filter`** di samping kolom pencarian, lengkap dengan ringkasan filter aktif & tombol `Reset`.
+
 ## v2.80.5 — 16 Desember 2026
 - **Kartu Area Dinamis Berbasis Setup & Penghapusan Tampilan Ganda (`RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`)**:
   - **Root-Cause Sebelumnya**: Strip Area masih *hardcoded* menjadi 4 kotak tetap (`Rak Utama (A–E)`, `Penyimpanan Koli`, `Blok F`, `OnProgress`), sehingga `Warehouse 2` menampilkan label `Rak Utama (A–E)` untuk Area kustom `Warehouse 2` (Lokasi `F` & `G`) serta memaksakan pengelompokan manual yang tidak mengikuti nama Area maupun warna dari `Setup Area & Lokasi`. Di `Head Office`, muncul pula duplikasi bertumpuk: KPI `Head Office` vs kartu `Semua di Head Office` + `Blok F`, lalu 4 kartu `Ringkasan Zona Rak` yang isinya sama persis dengan 4 kartu grid di bawahnya.

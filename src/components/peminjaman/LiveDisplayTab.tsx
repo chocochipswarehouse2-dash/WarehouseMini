@@ -29,6 +29,7 @@ import {
   Printer,
   ClipboardCheck,
   RotateCcw,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { ChannelStockItem, ProductItem, StockRealtimeItem, UserSession } from '../../types';
 import {
@@ -203,6 +204,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
   );
   const [showUtilityMenu, setShowUtilityMenu] = useState<boolean>(false);
   const [showSortMenu, setShowSortMenu] = useState<boolean>(false);
+  const [showMobileFilterSheet, setShowMobileFilterSheet] = useState<boolean>(false);
   const utilityTriggerRef = useRef<HTMLButtonElement>(null);
   const sortTriggerRef = useRef<HTMLButtonElement>(null);
   const [checklistModalOpen, setChecklistModalOpen] = useState<boolean>(false);
@@ -1651,27 +1653,57 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
 
   // Batch send ready missing items (either checked rows or all ready missing items in target section/view)
   const handleBorrowBatchForSection = (targetSection?: { studioId: LiveDisplayStudio; displayType: LiveDisplayType }) => {
-    const candidateRows: EvaluatedDisplayRow[] = targetSection
-      ? sectionDataMap.get(buildSectionKey(targetSection.studioId, targetSection.displayType))?.rows || []
-      : visibleSections.flatMap((s) => sectionDataMap.get(s.sectionKey)?.rows || []);
+    const scopeSections: Array<{ studioId: LiveDisplayStudio; displayType: LiveDisplayType; sectionKey: string }> =
+      targetSection
+        ? [
+            {
+              studioId: targetSection.studioId,
+              displayType: targetSection.displayType,
+              sectionKey: buildSectionKey(targetSection.studioId, targetSection.displayType),
+            },
+          ]
+        : visibleSections;
 
-    const checkedInScope = candidateRows.filter(
-      (r) => selectedRowKeys.has(r.rowKey) && !r.isAvailable && !r.colorExcluded && r.whReady && r.bestWhVariant
+    const candidateEntries: Array<{
+      studioId: LiveDisplayStudio;
+      displayType: LiveDisplayType;
+      row: EvaluatedDisplayRow;
+    }> = [];
+    scopeSections.forEach((s) => {
+      const rows = sectionDataMap.get(s.sectionKey)?.rows || [];
+      rows.forEach((row) => {
+        candidateEntries.push({ studioId: s.studioId, displayType: s.displayType, row });
+      });
+    });
+
+    const checkedInScope = candidateEntries.filter(
+      (x) =>
+        selectedRowKeys.has(x.row.rowKey) &&
+        !x.row.isAvailable &&
+        !x.row.colorExcluded &&
+        x.row.whReady &&
+        x.row.bestWhVariant
     );
-    const chosenRows =
+    const chosenEntries =
       checkedInScope.length > 0
         ? checkedInScope
-        : candidateRows.filter((r) => !r.isAvailable && !r.colorExcluded && r.whReady && r.bestWhVariant);
+        : candidateEntries.filter(
+            (x) => !x.row.isAvailable && !x.row.colorExcluded && x.row.whReady && x.row.bestWhVariant
+          );
 
-    if (chosenRows.length === 0) {
+    if (chosenEntries.length === 0) {
       onShowToast('Tidak ada produk kurang yang stoknya tersedia di Gudang Utama', 'info');
       return;
     }
 
     // Deduplicate SKU payload across Gantung & Stock if needed
     const payloadMap = new Map<string, DisplayBorrowCartItem>();
-    chosenRows.forEach((r) => {
-      const v = r.bestWhVariant!;
+    const chosenTypes = new Set<LiveDisplayType>();
+    const chosenStudios = new Set<LiveDisplayStudio>();
+    chosenEntries.forEach(({ studioId, displayType, row }) => {
+      chosenTypes.add(displayType);
+      chosenStudios.add(studioId);
+      const v = row.bestWhVariant!;
       const existing = payloadMap.get(v.sku);
       if (existing) {
         existing.qty += 1;
@@ -1686,11 +1718,26 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
       }
     });
 
-    const targetLabel = targetSection
-      ? `${DISPLAY_TYPE_LABEL_MAP[targetSection.displayType]} ${STUDIO_LABEL_MAP[targetSection.studioId]}`
-      : selectedStudio === 'ALL'
-      ? 'Display LIVE'
-      : STUDIO_LABEL_MAP[selectedStudio];
+    const typeLabel =
+      chosenTypes.size === 1
+        ? chosenTypes.has('stock')
+          ? 'Display Stock'
+          : 'Display Gantung'
+        : displayTypeFilter === 'stock'
+          ? 'Display Stock'
+          : displayTypeFilter === 'gantung'
+            ? 'Display Gantung'
+            : 'Display Gantung & Stock';
+
+    const studioLabel = targetSection
+      ? STUDIO_LABEL_MAP[targetSection.studioId]
+      : selectedStudio !== 'ALL'
+        ? STUDIO_LABEL_MAP[selectedStudio]
+        : chosenStudios.size === 1
+          ? STUDIO_LABEL_MAP[Array.from(chosenStudios)[0]]
+          : 'LIVE';
+
+    const targetLabel = `${typeLabel} ${studioLabel}`;
 
     setSelectedRowKeys(new Set());
     onAddProductsToBorrowCart(Array.from(payloadMap.values()), targetLabel);
@@ -2815,7 +2862,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
 
         {/* Campaign Selector Row */}
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-          <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+          <div className="flex items-center gap-2 flex-1 min-w-[160px]">
             <Layers className="w-4 h-4 text-slate-400 shrink-0" />
             <select
               value={currentCampaign?.id || ''}
@@ -2842,13 +2889,13 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
           <button
             type="button"
             onClick={handleOpenCreateCampaign}
-            className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="hidden sm:flex h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             <FolderPlus className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
             <span>Daftar / Campaign Baru</span>
           </button>
 
-          {/* Color Limit Selectors */}
+          {/* Color Limit Selectors + Sub-View Switcher */}
           <div className="flex flex-wrap items-center gap-1.5">
             <select
               value={activeColorLimits.gantung ?? ''}
@@ -2856,7 +2903,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                 const v = e.target.value ? Number(e.target.value) : null;
                 void handleUpdateColorLimit('gantung', v);
               }}
-              className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+              className="hidden sm:block h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
               title="Batasi jumlah warna per model untuk Display Gantung (otomatis pertahankan warna di studio + stok gudang terbanyak)"
               aria-label="Batas warna Display Gantung"
             >
@@ -2872,7 +2919,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                 const v = e.target.value ? Number(e.target.value) : null;
                 void handleUpdateColorLimit('stock', v);
               }}
-              className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+              className="hidden sm:block h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
               title="Batasi jumlah warna per model untuk Display Stock"
               aria-label="Batas warna Display Stock"
             >
@@ -2912,7 +2959,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
           </div>
         </div>
 
-        {/* Studio Sub-Tabs + Display Type Sub-Filter */}
+        {/* Studio Sub-Tabs + Desktop Display Type Sub-Filter */}
         <div className="flex flex-wrap items-center justify-between gap-2 pb-0.5">
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar whitespace-nowrap">
             <button
@@ -2954,7 +3001,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
           </div>
 
           {showDisplayTypeControls && (
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar whitespace-nowrap">
+            <div className="hidden sm:flex items-center gap-1 overflow-x-auto no-scrollbar whitespace-nowrap">
               {(
                 [
                   { id: 'all', label: 'Semua Tipe' },
@@ -3105,30 +3152,104 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
               )}
             </div>
 
-            {/* Search Input */}
-            <div className="lg:col-span-5 relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari produk di daftar..."
-                className="w-full h-10 pl-8 pr-7 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500/30"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
+            {/* Search Input + Mobile Filter Sheet Trigger */}
+            <div className="lg:col-span-5 flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari produk di daftar..."
+                  className="w-full h-10 pl-8 pr-7 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500/30"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {(() => {
+                const mobileFilterCount =
+                  (showDisplayTypeControls && displayTypeFilter !== 'all' ? 1 : 0) +
+                  (statusFilter !== 'all' ? 1 : 0) +
+                  (categoryFilter !== 'ALL' ? 1 : 0) +
+                  (groupByCategory ? 1 : 0) +
+                  (sortBy !== 'added_desc' ? 1 : 0) +
+                  (activeColorLimits.gantung !== null ? 1 : 0) +
+                  (activeColorLimits.stock !== null ? 1 : 0);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileFilterSheet(true)}
+                    className={`sm:hidden h-10 px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors ${
+                      mobileFilterCount > 0
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                    }`}
+                    aria-label="Buka filter dan pengaturan daftar"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <span>Filter</span>
+                    {mobileFilterCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold tabular-nums">
+                        {mobileFilterCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })()}
             </div>
           </div>
 
-          {/* Row 2: Status Filter Pills + Category Filter + Group Toggle + Sort */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Mobile Active Filter Summary Bar (Compact 1-row indicator when filters are non-default) */}
+          {(() => {
+            const chips: string[] = [];
+            if (showDisplayTypeControls && displayTypeFilter !== 'all') {
+              chips.push(DISPLAY_TYPE_LABEL_MAP[displayTypeFilter]);
+            }
+            if (statusFilter !== 'all') {
+              chips.push(
+                statusFilter === 'missing'
+                  ? 'Perlu Dilengkapi'
+                  : statusFilter === 'available'
+                    ? 'Sudah Tersedia'
+                    : 'Siap di Gudang'
+              );
+            }
+            if (categoryFilter !== 'ALL') chips.push(categoryFilter);
+            if (groupByCategory) chips.push('Grup Kategori');
+            if (sortBy !== 'added_desc') chips.push(activeSortLabel);
+            if (chips.length === 0) return null;
+            return (
+              <div className="sm:hidden flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/60 text-[11px]">
+                <span className="text-indigo-800 dark:text-indigo-200 font-semibold truncate">
+                  Filter: {chips.join(' · ')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDisplayTypeFilter('all');
+                    setStatusFilter('all');
+                    setCategoryFilter('ALL');
+                    setGroupByCategory(false);
+                    setSortBy('added_desc');
+                  }}
+                  className="text-indigo-600 dark:text-indigo-300 font-bold shrink-0 cursor-pointer"
+                >
+                  Reset
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Row 2 (Desktop): Status Filter Pills + Category Filter + Group Toggle + Sort */}
+          <div className="hidden sm:flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar whitespace-nowrap">
               {(
                 [
@@ -3625,6 +3746,226 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                 className="h-10 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
               >
                 Simpan ke {DISPLAY_TYPE_LABEL_MAP[csvSupportsStock ? csvTargetDisplayType : 'gantung']} {STUDIO_LABEL_MAP[csvTargetStudio]}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Slide-Up Bottom Sheet: Konsolidasi Filter, Batas Warna & Campaign */}
+      {showMobileFilterSheet && (
+        <div
+          className="fixed inset-0 z-50 sm:hidden bg-slate-900/50 backdrop-blur-[2px] flex items-end justify-center"
+          onClick={() => setShowMobileFilterSheet(false)}
+        >
+          <div
+            className="w-full max-h-[85vh] bg-white dark:bg-[#0E1420] rounded-t-3xl border-t border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 pt-3 pb-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  Filter &amp; Pengaturan Display
+                </h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Pilih tampilan tipe display, status stok, kategori, urutan &amp; batas warna
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMobileFilterSheet(false)}
+                className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer"
+                aria-label="Tutup filter"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-4 overflow-y-auto text-xs">
+              {showDisplayTypeControls && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Tipe Display
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: 'Semua' },
+                        { id: 'gantung', label: 'Gantung' },
+                        { id: 'stock', label: 'Stock' },
+                      ] as Array<{ id: DisplayTypeFilter; label: string }>
+                    ).map((dt) => (
+                      <button
+                        key={dt.id}
+                        type="button"
+                        onClick={() => setDisplayTypeFilter(dt.id)}
+                        className={`h-10 px-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                          displayTypeFilter === dt.id
+                            ? 'bg-indigo-50 text-indigo-700 border-indigo-300 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-700'
+                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        {dt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Status Ketersediaan
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: 'Semua' },
+                      { id: 'missing', label: 'Perlu Dilengkapi' },
+                      { id: 'available', label: 'Sudah Tersedia' },
+                      ...(canViewWarehouseStock ? [{ id: 'wh_ready', label: 'Siap di Gudang' }] : []),
+                    ] as Array<{ id: StatusFilter; label: string }>
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setStatusFilter(f.id)}
+                      className={`h-10 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                        statusFilter === f.id
+                          ? 'bg-indigo-50 text-indigo-700 border-indigo-300 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-700'
+                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                    Kategori Produk
+                  </label>
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value as 'ALL' | LiveDisplayCategoryGroup)}
+                    className="w-full h-10 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                  >
+                    <option value="ALL">Semua Kategori</option>
+                    {LIVE_DISPLAY_CATEGORY_ORDER.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat} ({categoryCounts[cat]})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                    Urutkan Daftar
+                  </label>
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as DisplaySortOption)}
+                    className="w-full h-10 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                  >
+                    {SORT_OPTIONS.filter((opt) => !opt.whOnly || canViewWarehouseStock).map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setGroupByCategory((v) => !v)}
+                className={`w-full h-10 px-3 rounded-xl border text-xs font-bold flex items-center justify-between cursor-pointer ${
+                  groupByCategory
+                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <FolderTree className="w-4 h-4" />
+                  <span>Kelompokkan per Kategori</span>
+                </span>
+                <span>{groupByCategory ? 'Aktif' : 'Nonaktif'}</span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                    Warna Display Gantung
+                  </label>
+                  <select
+                    value={activeColorLimits.gantung ?? ''}
+                    onChange={(e) => {
+                      const v = e.target.value ? Number(e.target.value) : null;
+                      void handleUpdateColorLimit('gantung', v);
+                    }}
+                    className="w-full h-10 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                  >
+                    <option value="">Full Warna</option>
+                    <option value="1">Maks. 1 Warna</option>
+                    <option value="2">Maks. 2 Warna</option>
+                    <option value="3">Maks. 3 Warna</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1">
+                    Warna Display Stock
+                  </label>
+                  <select
+                    value={activeColorLimits.stock ?? ''}
+                    onChange={(e) => {
+                      const v = e.target.value ? Number(e.target.value) : null;
+                      void handleUpdateColorLimit('stock', v);
+                    }}
+                    className="w-full h-10 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                  >
+                    <option value="">Full Warna</option>
+                    <option value="1">Maks. 1 Warna</option>
+                    <option value="2">Maks. 2 Warna</option>
+                    <option value="3">Maks. 3 Warna</option>
+                  </select>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileFilterSheet(false);
+                  handleOpenCreateCampaign();
+                }}
+                className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <FolderPlus className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <span>Daftar / Campaign Baru</span>
+              </button>
+            </div>
+
+            <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDisplayTypeFilter('all');
+                  setStatusFilter('all');
+                  setCategoryFilter('ALL');
+                  setGroupByCategory(false);
+                  setSortBy('added_desc');
+                }}
+                className="h-10 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowMobileFilterSheet(false)}
+                className="flex-1 h-10 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Terapkan Filter
               </button>
             </div>
           </div>

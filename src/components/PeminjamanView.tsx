@@ -198,6 +198,11 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
     return [];
   });
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [pendingBorrowImport, setPendingBorrowImport] = useState<{
+    displayItems: DisplayBorrowCartItem[];
+    targetStudioLabel: string;
+    formattedKeperluan: string;
+  } | null>(null);
 
   // Auto-Save active Peminjaman draft
   useEffect(() => {
@@ -801,51 +806,128 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
     onShowToast(`Ditambahkan ke daftar pinjam: ${resolvedName} (${resolvedSize})`, 'success');
   };
 
-  // Add missing Display LIVE products directly into Borrow Cart
-  const handleAddDisplayItemsToCart = (displayItems: DisplayBorrowCartItem[], targetStudioLabel: string) => {
-    if (!displayItems || displayItems.length === 0) return;
+  const formatBorrowKeperluanLabel = (targetStudioLabel: string): string => {
+    const clean = String(targetStudioLabel || '').trim();
+    if (!clean) return 'Lengkapi Display LIVE';
+    if (/^Display\b/i.test(clean)) return `Lengkapi ${clean}`;
+    if (/^Studio\s+Mix/i.test(clean)) return `Kebutuhan ${clean}`;
+    return `Lengkapi Display ${clean}`;
+  };
 
+  const applyDisplayItemsToCart = (
+    displayItems: DisplayBorrowCartItem[],
+    targetStudioLabel: string,
+    mode: 'replace' | 'merge_no_double'
+  ) => {
+    const formattedKeperluan = formatBorrowKeperluanLabel(targetStudioLabel);
+    const buildMappedItem = (d: DisplayBorrowCartItem, idx: number): PeminjamanItemForm | null => {
+      const cleanSku = String(d.sku || '').trim().toUpperCase();
+      if (!cleanSku) return null;
+      const master = catalogLookupMap.get(cleanSku);
+      const cs = channelStockSkuMap.get(cleanSku);
+      const resolvedName = resolveProductName(cleanSku, d.nama_produk, master);
+      const resolvedSize =
+        resolveProductDisplaySize(cleanSku, d.size, master?.s || (master?.size as string | undefined)) ||
+        d.size ||
+        'Default';
+      return {
+        id: `item-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 5)}`,
+        sku: cleanSku,
+        produk: resolvedName,
+        size: resolvedSize,
+        lokasi: d.lokasi || master?.lokasi || 'Warehouse',
+        qty: Math.max(1, d.qty || 1),
+        stokMap: 0,
+        stokStudio: cs?.studioQty || 0,
+        stokShp: cs?.shpQty || 0,
+        stokTtk: cs?.ttkQty || 0,
+        selected: true,
+      };
+    };
+
+    if (mode === 'replace') {
+      const nextItems = displayItems
+        .map((d, idx) => buildMappedItem(d, idx))
+        .filter((it): it is PeminjamanItemForm => it !== null);
+      setItems(nextItems);
+      setKeperluan(formattedKeperluan);
+      setActiveTab('form');
+      onShowToast(`${nextItems.length} barang (${formattedKeperluan}) siap di Form Peminjaman`, 'success');
+      return;
+    }
+
+    let addedCount = 0;
     setItems((prev) => {
       const next = [...prev];
       displayItems.forEach((d, idx) => {
-        const cleanSku = String(d.sku || '').trim().toUpperCase();
-        if (!cleanSku) return;
-        const master = catalogLookupMap.get(cleanSku);
-        const cs = channelStockSkuMap.get(cleanSku);
-        const resolvedName = resolveProductName(cleanSku, d.nama_produk, master);
-        const resolvedSize =
-          resolveProductDisplaySize(cleanSku, d.size, master?.s || (master?.size as string | undefined)) || d.size || 'Default';
-
-        const existingIdx = next.findIndex((it) => String(it.sku || '').trim().toUpperCase() === cleanSku);
+        const mapped = buildMappedItem(d, idx);
+        if (!mapped) return;
+        const existingIdx = next.findIndex(
+          (it) => String(it.sku || '').trim().toUpperCase() === mapped.sku
+        );
         if (existingIdx >= 0) {
+          const curQty = Math.max(1, Number(next[existingIdx].qty) || 1);
           next[existingIdx] = {
             ...next[existingIdx],
-            qty: (Number(next[existingIdx].qty) || 1) + Math.max(1, d.qty || 1),
+            qty: Math.max(curQty, Number(mapped.qty) || 1),
           };
         } else {
-          next.unshift({
-            id: `item-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 5)}`,
-            sku: cleanSku,
-            produk: resolvedName,
-            size: resolvedSize,
-            lokasi: d.lokasi || master?.lokasi || 'Warehouse',
-            qty: Math.max(1, d.qty || 1),
-            stokMap: 0,
-            stokStudio: cs?.studioQty || 0,
-            stokShp: cs?.shpQty || 0,
-            stokTtk: cs?.ttkQty || 0,
-            selected: true,
-          });
+          next.unshift(mapped);
+          addedCount += 1;
         }
       });
       return next;
     });
 
-    if (!keperluan.trim()) {
-      setKeperluan(`Lengkapi Display ${targetStudioLabel}`);
+    if (!keperluan.trim() || /^Lengkapi\s+/i.test(keperluan.trim())) {
+      setKeperluan(formattedKeperluan);
     }
     setActiveTab('form');
-    onShowToast(`${displayItems.length} barang dari Display ${targetStudioLabel} dimasukkan ke daftar pinjam`, 'success');
+    onShowToast(
+      addedCount > 0
+        ? `${addedCount} barang baru ditambahkan ke daftar pinjam (${formattedKeperluan})`
+        : 'Seluruh SKU terpilih sudah ada di daftar pinjam (jumlah tidak digandakan)',
+      'success'
+    );
+  };
+
+  // Add missing Display LIVE products directly into Borrow Cart
+  const handleAddDisplayItemsToCart = (displayItems: DisplayBorrowCartItem[], targetStudioLabel: string) => {
+    if (!displayItems || displayItems.length === 0) return;
+
+    const formattedKeperluan = formatBorrowKeperluanLabel(targetStudioLabel);
+    const activeCartItems = items.filter(
+      (it) => String(it.sku || '').trim() || String(it.produk || '').trim()
+    );
+
+    if (activeCartItems.length === 0) {
+      applyDisplayItemsToCart(displayItems, targetStudioLabel, 'replace');
+      return;
+    }
+
+    // Jika klik tombol Pinjam per 1 baris untuk keperluan yang sama, langsung cek anti-duplikat tanpa popup
+    if (
+      displayItems.length === 1 &&
+      keperluan.trim().toLowerCase() === formattedKeperluan.trim().toLowerCase()
+    ) {
+      const cleanSku = String(displayItems[0].sku || '').trim().toUpperCase();
+      const exists = activeCartItems.some(
+        (it) => String(it.sku || '').trim().toUpperCase() === cleanSku
+      );
+      if (exists) {
+        setActiveTab('form');
+        onShowToast('Barang tersebut sudah ada di daftar pinjam', 'info');
+        return;
+      }
+      applyDisplayItemsToCart(displayItems, targetStudioLabel, 'merge_no_double');
+      return;
+    }
+
+    setPendingBorrowImport({
+      displayItems,
+      targetStudioLabel,
+      formattedKeperluan,
+    });
   };
 
   // Submit Peminjaman Form
@@ -4619,6 +4701,101 @@ export const PeminjamanView: React.FC<PeminjamanViewProps> = React.memo(({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Confirmation Modal: Existing Unsubmitted Cart vs Incoming Display LIVE / Studio Borrow */}
+      {pendingBorrowImport && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setPendingBorrowImport(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white dark:bg-[#0E1420] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <ShoppingBag className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    Daftar Pinjam Sebelumnya Belum Dikirim
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Pilih cara memasukkan {pendingBorrowImport.displayItems.length} barang untuk{' '}
+                    <strong className="text-slate-700 dark:text-slate-200">
+                      {pendingBorrowImport.formattedKeperluan}
+                    </strong>
+                    .
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingBorrowImport(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer shrink-0"
+                aria-label="Tutup konfirmasi"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 py-3.5 text-xs text-slate-600 dark:text-slate-300 space-y-2">
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Draft saat ini:</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                    {keperluan.trim() || 'Belum diisi'} (
+                    {items.filter((it) => it.sku?.trim() || it.produk?.trim()).length} barang)
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Masuk baru:</span>
+                  <span className="font-bold text-indigo-700 dark:text-indigo-300 truncate">
+                    {pendingBorrowImport.formattedKeperluan} ({pendingBorrowImport.displayItems.length} barang)
+                  </span>
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                Memilih <strong>Ganti Daftar Pinjam</strong> akan mengosongkan daftar lama terlebih dahulu supaya qty
+                tidak menumpuk menjadi 2 pcs, dan langsung memperbarui keterangan keperluan.
+              </p>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b1324] flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingBorrowImport(null)}
+                className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const p = pendingBorrowImport;
+                  setPendingBorrowImport(null);
+                  applyDisplayItemsToCart(p.displayItems, p.targetStudioLabel, 'merge_no_double');
+                }}
+                className="h-9 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                Gabungkan (Tanpa Gandakan SKU)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const p = pendingBorrowImport;
+                  setPendingBorrowImport(null);
+                  applyDisplayItemsToCart(p.displayItems, p.targetStudioLabel, 'replace');
+                }}
+                className="h-9 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+              >
+                Ganti Daftar Pinjam
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
