@@ -4,6 +4,12 @@
 
 ---
 
+## v2.80.7 — 16 Desember 2026
+- **Pewarisan Gedung & Zona Resmi untuk Lokasi di Luar Rentang Nomor (`rackCapacityService.ts`, `RackCapacityDashboard.tsx`)**:
+  - **Root-Cause Kebocoran ke `Warehouse 1`**: Di `computeAllRackSlots()` (Step 5), lokasi fisik yang nomornya melewati rentang konfigurasi (contoh `CC011–CC022` melewati `CC 1–10`, atau `BELT002` di luar daftar statis `BELT`) sebelumnya langsung jatuh ke fallback `inferZoneForUnmappedLocation` + `getDefaultWarehouseIdForZone`, sehingga tetap masuk ke **`Warehouse 1`** dan menciptakan zona duplikat `Area Perbaikan — Cuci (CC001 - CC020)` serta `Area Aksesoris (Belt / Box / Gift)` walaupun pengguna sudah memindahkan `Area Perbaikan Noda` ke **`Warehouse 2`**.
+  - **Perbaikan `matchedZone` Step 5 (`rackCapacityService.ts`)**: Sebelum memakai fallback default, sistem mencocokkan lokasi ke `config.zones` (berdasarkan `zoneId`, prefix terpanjang, atau area zona tunggal) agar lokasi tersebut mewarisi `warehouseId`, `zoneName`, warna, dan kapasitas milik zona resmi pilihan user.
+  - **Indikator Perubahan Belum Disimpan (`RackCapacityDashboard.tsx`)**: Menambahkan teks peringatan amber dan highlight tombol **`Simpan Semua Perubahan Zona`** saat `draftZones` berbeda dari `config.zones` agar perubahan dropdown `Penempatan Gudang` di modal Setup tidak terlewat disimpan.
+
 ## v2.80.6 — 16 Desember 2026
 - **Perbaikan Handoff `Ajukan Pinjam` Display LIVE → Form Peminjaman & Konsolidasi Filter Mobile (`LiveDisplayTab.tsx`, `PeminjamanView.tsx`)**:
   - **Keterangan `Keperluan Peminjaman` Spesifik & Anti-Stale**: `handleBorrowBatchForSection` sekarang membaca tipe display aktif (`Display Gantung`, `Display Stock`, atau `Display Gantung & Stock`) beserta lokasi studio (`Shopee`, `TikTok`, `IG Live`, `Studio`), dan `formatBorrowKeperluanLabel` selalu mengisi `Keperluan` menjadi mis. `Lengkapi Display Stock TikTok` / `Lengkapi Display Gantung Shopee` (bukan tertahan pada teks lama `Lengkapi Display Shopee`).

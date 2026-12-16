@@ -6417,7 +6417,19 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
             </div>
 
             {/* Modal Footer */}
-            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2 bg-slate-50/60 dark:bg-[#0E1420]">
+            {(() => {
+              const hasUnsavedZoneChanges =
+                setupTab === 'ZONES' && JSON.stringify(draftZones) !== JSON.stringify(config.zones);
+              return (
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/60 dark:bg-[#0E1420]">
+              <div className="text-[11px] font-semibold">
+                {hasUnsavedZoneChanges ? (
+                  <span className="text-amber-600 dark:text-amber-400">
+                    Perubahan penempatan/kapasitas belum disimpan
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
               <button
                 type="button"
                 onClick={() => setIsSetupModalOpen(false)}
@@ -6430,7 +6442,11 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   type="button"
                   disabled={isSavingConfig}
                   onClick={handleSaveBulkZones}
-                  className="px-5 py-2 text-xs font-extrabold bg-slate-900 dark:bg-amber-500 text-white dark:text-black rounded-xl hover:opacity-90 flex items-center gap-1.5 cursor-pointer"
+                  className={`px-5 py-2 text-xs font-extrabold rounded-xl flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    hasUnsavedZoneChanges
+                      ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
+                      : 'bg-slate-900 dark:bg-amber-500 text-white dark:text-black hover:opacity-90'
+                  }`}
                 >
                   <Save className="w-4 h-4" />
                   <span>{isSavingConfig ? 'Menyimpan...' : 'Simpan Semua Perubahan Zona'}</span>
@@ -6458,7 +6474,10 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   <span>{isSavingConfig ? 'Menyimpan...' : 'Simpan Pengaturan Buffer ke Database'}</span>
                 </button>
               )}
+              </div>
             </div>
+              );
+            })()}
           </div>
         </div>
       )}

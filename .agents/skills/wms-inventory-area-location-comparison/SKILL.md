@@ -63,6 +63,7 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
 - `isPickingEligibleForPengecekan(area)`: Membaca `getRegisteredAreaRule(area)?.eligibleForPengecekanSJ` terlebih dahulu. Area kustom dengan `pickingPriority === 6` (DO NOT PICK) otomatis tidak pernah masuk saran picking.
 - `computeAllRackSlots()` & `RackCapacityDashboard`:
   - Lokasi `overrides` memakai `ov.warehouseId` (jika diatur) sehingga otomatis masuk ke gedung/ruko yang dipilih user.
+  - **Step 5 Inheritance (`matchedZone`)**: Lokasi berstok fisik yang berada di luar rentang nomor awal zona (`CC011–CC022` di luar `CC 1–10`, `BELT002`/`BOX`/`CARD` di Aksesoris, dll.) **WAJIB** mencocokkan terlebih dahulu ke `config.zones` (`zoneId` -> longest `prefix` -> single-zone `area`) agar mewarisi `warehouseId` (gedung pilihan user) dan `zoneName` resmi — DILARANG langsung jatuh ke `getDefaultWarehouseIdForZone` (`Warehouse 1`) atau membentuk kartu zona duplikat.
   - Area kustom berkapasitas terbatas (`isUnlimitedCapacity !== true`) otomatis masuk dalam hitungan **Kapasitas Warehouse (Total)** dan tab `Semua` di `RackCapacityDashboard` (melalui `isRakSlot`).
   - Area kustom berkapasitas tak terbatas (`isUnlimitedCapacity === true`, seperti `OnProgress` atau area virtual baru) otomatis ditandai `isUnlimitedCapacity: true` sehingga tidak merusak persentase utilisasi rak fisik.
 - `AreaBadge` (`InventoryList.tsx`) & filter Area (`InventoryView.tsx`): Warna badge dan chip filter Area dibuat dinamis dari `customAreas` + area aktif di stok fisik.

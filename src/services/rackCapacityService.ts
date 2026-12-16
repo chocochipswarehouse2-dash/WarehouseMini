@@ -1707,25 +1707,70 @@ export function computeAllRackSlots(
   }
 
   // 5. Ensure all locations currently holding physical stock are also included
+  const zonesById = new Map(config.zones.map((z) => [z.id, z]));
+  const zonesSortedByPrefixLen = [...config.zones].sort(
+    (a, b) => (b.prefix || '').trim().length - (a.prefix || '').trim().length
+  );
+
   stockByLoc.forEach((_skuMap, loc) => {
     if (!slotMetaMap.has(loc)) {
       const inferred = inferZoneForUnmappedLocation(loc);
-      slotMetaMap.set(loc, {
-        lokasi: loc,
-        area: inferred.area,
-        warehouseId: getDefaultWarehouseIdForZone({
-          id: inferred.zoneId,
+
+      // Cocokkan ke zona resmi user terlebih dahulu agar lokasi di luar rentang nomor
+      // (mis. CC011-CC022 di luar CC 1-10, atau BELT002/BOX di Aksesoris) mewarisi penempatan gedung & nama zona resmi
+      let matchedZone = zonesById.get(inferred.zoneId);
+      if (!matchedZone) {
+        matchedZone = zonesSortedByPrefixLen.find((z) => {
+          const pref = String(z.prefix || '').trim().toUpperCase();
+          if (!pref || !loc.startsWith(pref)) return false;
+          const rest = loc.slice(pref.length);
+          return /^[-]?\d*$/.test(rest);
+        });
+      }
+      if (!matchedZone && inferred.area !== 'Anomali') {
+        const inferredAreaUp = inferred.area.toUpperCase();
+        const sameAreaZones = config.zones.filter(
+          (z) => String(z.area || '').trim().toUpperCase() === inferredAreaUp
+        );
+        if (sameAreaZones.length === 1) {
+          matchedZone = sameAreaZones[0];
+        }
+      }
+
+      if (matchedZone) {
+        const isUnl = Boolean(
+          matchedZone.isUnlimitedCapacity || isUnlimitedCapacityArea(matchedZone.area, loc)
+        );
+        slotMetaMap.set(loc, {
+          lokasi: loc,
+          area: matchedZone.area,
+          warehouseId: matchedZone.warehouseId || getDefaultWarehouseIdForZone(matchedZone),
+          zoneId: matchedZone.id,
+          zoneName: matchedZone.zoneName,
+          category: matchedZone.category,
+          color: matchedZone.color,
+          maxCapacity: isUnl ? 0 : matchedZone.defaultMaxCapacity,
+          isOverridden: false,
+          isUnlimitedCapacity: isUnl,
+        });
+      } else {
+        slotMetaMap.set(loc, {
+          lokasi: loc,
           area: inferred.area,
-          prefix: loc,
-        }),
-        zoneId: inferred.zoneId,
-        zoneName: inferred.zoneName,
-        category: inferred.category,
-        color: inferred.color,
-        maxCapacity: inferred.isUnlimitedCapacity ? 0 : inferred.defaultMaxCapacity,
-        isOverridden: false,
-        isUnlimitedCapacity: Boolean(inferred.isUnlimitedCapacity || isUnlimitedCapacityArea(inferred.area, loc)),
-      });
+          warehouseId: getDefaultWarehouseIdForZone({
+            id: inferred.zoneId,
+            area: inferred.area,
+            prefix: loc,
+          }),
+          zoneId: inferred.zoneId,
+          zoneName: inferred.zoneName,
+          category: inferred.category,
+          color: inferred.color,
+          maxCapacity: inferred.isUnlimitedCapacity ? 0 : inferred.defaultMaxCapacity,
+          isOverridden: false,
+          isUnlimitedCapacity: Boolean(inferred.isUnlimitedCapacity || isUnlimitedCapacityArea(inferred.area, loc)),
+        });
+      }
     }
   });
 
