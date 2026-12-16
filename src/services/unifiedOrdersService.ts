@@ -401,7 +401,9 @@ export function normalizeOnlineToUnified(
     createdAt,
     updatedAt,
     sortTs: parseTimestampMs(updatedAt, createdAt),
-    canUpdateResi: !['cancelled', 'returned'].includes(o.wms_status),
+    canUpdateResi:
+      (channel === 'website' || channel === 'woocommerce') &&
+      !['cancelled', 'returned'].includes(o.wms_status),
     rawOnline: o,
   };
 }
@@ -837,12 +839,14 @@ export async function updateUnifiedOrderResi(params: {
   const catalogLookup = params.catalogLookup || buildProductLookupMap([]);
   const nowIso = new Date().toISOString();
 
-  if (
-    order.channel === 'shopee' ||
-    order.channel === 'tiktok' ||
-    order.channel === 'website' ||
-    order.channel === 'woocommerce'
-  ) {
+  if (order.channel === 'shopee' || order.channel === 'tiktok') {
+    return {
+      success: false,
+      message: `Pesanan ${order.channelLabel} memakai resi otomatis marketplace dan tidak mendukung input resi manual.`,
+    };
+  }
+
+  if (order.channel === 'website' || order.channel === 'woocommerce') {
     const mp = order.channel as OnlineMarketplace;
     const cached = await fetchOnlineOrders(false, mp);
     const sourceList = cached.orders.some((o) => o.id === order.rawId)

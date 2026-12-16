@@ -15,20 +15,32 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.82.0",
-  "versionCode": 1020,
+  "version": "v2.82.1",
+  "versionCode": 1021,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1020-1910",
-  "releaseTitle": "WMS v2.82.0 — Tab Gabungan Semua Pesanan Lintas Kanal & Update Resi",
+  "buildHash": "wms-261216-v1021-1945",
+  "releaseTitle": "WMS v2.82.1 — Batasi Update Resi Manual Tab Semua Pesanan",
   "releaseNotes": [
-    "Tambah tab Semua Pesanan sebagai default Halaman Pesanan untuk akun non-Store berizin multi-kanal",
-    "Gabungkan Manual, Alter, Shopee, TikTok, Website, WooCommerce, IG Live, & Retur Barang dengan filter fase & update resi langsung",
-    "Blokir mutlak tab gabungan bagi akun Store agar isolasi data dan izin tetap terjaga"
+    "Nonaktifkan tombol dan aksi update resi manual untuk pesanan Shopee dan TikTok di Tab Semua Pesanan",
+    "Pertahankan update resi langsung untuk Manual/Alter, Retur Barang, Website, WooCommerce, dan IG Live"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.82.0",
+    "versionCode": 1020,
+    "buildDate": "16 Desember 2026",
+    "buildHash": "wms-261216-v1020-1910",
+    "releaseTitle": "WMS v2.82.0 — Tab Gabungan Semua Pesanan Lintas Kanal & Update Resi",
+    "releaseNotes": [
+      "Tambah tab Semua Pesanan sebagai default Halaman Pesanan untuk akun non-Store berizin multi-kanal",
+      "Gabungkan Manual, Alter, Shopee, TikTok, Website, WooCommerce, IG Live, & Retur Barang dengan filter fase & update resi langsung",
+      "Blokir mutlak tab gabungan bagi akun Store agar isolasi data dan izin tetap terjaga"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.81.0",
     "versionCode": 1010,
@@ -116,19 +128,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Filter tombol Semua Gedung / Gudang 1 / Gudang 2 / Gudang 3 di Dashboard Kapasitas kini memperbarui KPI, Ringkasan Zona, dan daftar lokasi secara penuh",
       "Dukungan paste gambar atau screenshot (Ctrl+V) langsung ke Studio Mix & Match (upload otomatis ke Google Drive)",
       "Pembatasan akses default Studio Mix & Match untuk akun chocolive (tetap dapat diatur lewat Pengaturan Sistem)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.80.2",
-    "versionCode": 1002,
-    "buildDate": "15 Desember 2026",
-    "buildHash": "wms-261215-v1002-1908",
-    "releaseTitle": "WMS v2.80.2 — Perbaikan Cakupan Hitungan Takeout Display LIVE",
-    "releaseNotes": [
-      "Badge Takeout kini mengikuti filter lokasi studio aktif (bukan lagi menjumlahkan seluruh studio)",
-      "Studio yang daftar Display-nya masih kosong tidak lagi menandai seluruh stok fisiknya sebagai Takeout",
-      "Menampilkan jumlah produk sekaligus total pcs pada header panel Takeout per studio"
     ],
     "minSupportedVersion": "v2.0.0"
   }

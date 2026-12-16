@@ -1,13 +1,12 @@
 {
-  "version": "v2.82.0",
-  "versionCode": 1020,
+  "version": "v2.82.1",
+  "versionCode": 1021,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1020-1910",
-  "releaseTitle": "WMS v2.82.0 — Tab Gabungan Semua Pesanan Lintas Kanal & Update Resi",
+  "buildHash": "wms-261216-v1021-1945",
+  "releaseTitle": "WMS v2.82.1 — Batasi Update Resi Manual Tab Semua Pesanan",
   "releaseNotes": [
-    "Tambah tab Semua Pesanan sebagai default Halaman Pesanan untuk akun non-Store berizin multi-kanal",
-    "Gabungkan Manual, Alter, Shopee, TikTok, Website, WooCommerce, IG Live, & Retur Barang dengan filter fase & update resi langsung",
-    "Blokir mutlak tab gabungan bagi akun Store agar isolasi data dan izin tetap terjaga"
+    "Nonaktifkan tombol dan aksi update resi manual untuk pesanan Shopee dan TikTok di Tab Semua Pesanan",
+    "Pertahankan update resi langsung untuk Manual/Alter, Retur Barang, Website, WooCommerce, dan IG Live"
   ],
   "minSupportedVersion": "v2.0.0"
 }

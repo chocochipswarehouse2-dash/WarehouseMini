@@ -4,6 +4,11 @@
 
 ---
 
+## v2.82.1 — 16 Desember 2026
+- **Batasi Update Resi Manual di Tab `Semua Pesanan` Khusus Kanal Non-Otomatis (`unifiedOrdersService.ts`, `AllOrdersUnifiedTab.tsx`)**:
+  - Menyembunyikan tombol **`Isi Resi` / `Ubah Resi`** serta memblokir mutasi resi manual untuk pesanan **Shopee** dan **TikTok & Tokopedia** (karena kedua marketplace tersebut menggunakan nomor resi otomatis dari sistem ekspedisi/impor).
+  - Input/update resi manual tetap aktif penuh untuk kanal yang membutuhkannya: **Manual Shipment**, **Alter / Permak (`AR-`)**, **Retur Barang (`RTR-`)**, **Website**, **WooCommerce**, dan **IG Live**.
+
 ## v2.82.0 — 16 Desember 2026
 - **Tab Gabungan `Semua Pesanan` Lintas Kanal & Retur + Update Resi Langsung (`PesananSayaView.tsx`, `AllOrdersUnifiedTab.tsx`, `unifiedOrdersService.ts`)**:
   - **1 Layar Gabungan 8 Kanal**: Menambahkan tab **`Semua Pesanan`** di posisi paling depan Halaman Pesanan (`PesananSayaView.tsx`) yang menyatukan **Manual Shipment**, **Alter / Permak (`AR-`)**, **Shopee**, **TikTok & Tokopedia**, **Website**, **WooCommerce**, **IG Live**, dan **Retur Barang (`RTR-`)** ke dalam 1 antarmuka `Tabel` (Desktop) / `Kartu` (Mobile) berpaginasi 50 baris/halaman, lengkap dengan filter **Fase Terpadu**, filter **Kanal**, filter periode/ekspedisi/status resi, pencarian multi-kata, **Cari Arsip Lama** on-demand, Ekspor CSV gabungan, Modal Detail, & pintasan **`Buka di Tab Asli`**.

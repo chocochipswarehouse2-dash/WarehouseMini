@@ -1412,7 +1412,7 @@ export const AllOrdersUnifiedTab: React.FC<AllOrdersUnifiedTabProps> = ({
                 </p>
               )}
 
-              {['shopee', 'tiktok', 'website', 'woocommerce'].includes(resiModalOrder.channel) && (
+              {['website', 'woocommerce'].includes(resiModalOrder.channel) && (
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Resi diperbarui langsung beserta catatan riwayat tanpa melompati tahap packing.
                 </p>
