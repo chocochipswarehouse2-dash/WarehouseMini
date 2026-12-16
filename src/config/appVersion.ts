@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.80.3",
-  "versionCode": 1003,
-  "buildDate": "15 Desember 2026",
-  "buildHash": "wms-261215-v1003-2112",
-  "releaseTitle": "WMS v2.80.3 — Perbaikan Filter Gedung, Paste Screenshot & Akses Mix & Match",
+  "version": "v2.80.4",
+  "versionCode": 1004,
+  "buildDate": "16 Desember 2026",
+  "buildHash": "wms-261216-v1004-0844",
+  "releaseTitle": "WMS v2.80.4 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Filter tombol Semua Gedung / Gudang 1 / Gudang 2 / Gudang 3 di Dashboard Kapasitas kini memperbarui KPI, Ringkasan Zona, dan daftar lokasi secara penuh",
-    "Dukungan paste gambar atau screenshot (Ctrl+V) langsung ke Studio Mix & Match (upload otomatis ke Google Drive)",
-    "Pembatasan akses default Studio Mix & Match untuk akun chocolive (tetap dapat diatur lewat Pengaturan Sistem)"
+    "Fix konsistensi total filter Semua Gedung vs Gudang 1/2/3 dan 597 vs 598 rak tampil di Dashboard Kapasitas",
+    "Auto-persist langsung ke Supabase saat Tambah/Hapus Area, Zona Rak, Lokasi Spesifik, dan Gedung/Ruko",
+    "Tambahkan tombol pintasan Tambah Zona Rak pada gedung kosong seperti Gudang 3 (WH NEW)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.80.3",
+    "versionCode": 1003,
+    "buildDate": "15 Desember 2026",
+    "buildHash": "wms-261215-v1003-2112",
+    "releaseTitle": "WMS v2.80.3 — Perbaikan Filter Gedung, Paste Screenshot & Akses Mix & Match",
+    "releaseNotes": [
+      "Filter tombol Semua Gedung / Gudang 1 / Gudang 2 / Gudang 3 di Dashboard Kapasitas kini memperbarui KPI, Ringkasan Zona, dan daftar lokasi secara penuh",
+      "Dukungan paste gambar atau screenshot (Ctrl+V) langsung ke Studio Mix & Match (upload otomatis ke Google Drive)",
+      "Pembatasan akses default Studio Mix & Match untuk akun chocolive (tetap dapat diatur lewat Pengaturan Sistem)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.80.2",
     "versionCode": 1002,
@@ -112,17 +125,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.78.0 — Display LIVE Batas Warna, Takeout, Ceklis/SO & Studio Mix & Match",
     "releaseNotes": [
       "Fix grup Set, tambah pembatasan warna cerdas & panel Takeout Retur Gudang, pratinjau diff CSV, cetak ceklis & scan SO stok LIVE, modul baru Studio Mix & Match (Lookbook foto katalog + produk non-SKU upload Google Drive + rekap Studio/Gudang/Store), serta pengaturan hak akses di Pengaturan Sistem."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.77.1",
-    "versionCode": 971,
-    "buildDate": "15 Desember 2026",
-    "buildHash": "wms-261215-v971-0750",
-    "releaseTitle": "WMS v2.77.1 — Tambah Hapus Massal Riwayat Pengecekan Surat Jalan",
-    "releaseNotes": [
-      "Tambah opsi Hapus Terpilih (bulk delete) khusus Admin pada bar seleksi massal Desktop & Mobile di Pengecekan Surat Jalan, termasuk penarikan aman dari antrean Dispatched."
     ],
     "minSupportedVersion": "v2.0.0"
   }

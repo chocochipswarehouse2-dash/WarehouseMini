@@ -103,4 +103,10 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
 
 - **Fetch Konfigurasi**: `fetchRackCapacityConfig(false)` WAJIB selalu melalui **Watermark Gate `updated_at` (~150B)** + **SWR 60 detik** + **in-flight deduplication** (`inflightRackConfigPromise`). Jangan pernah memanggil fetch full payload `rack_capacity_config_v1` di dalam loop atau `useEffect` tanpa gate.
 - **Simulator, Detektor Anomali, & Discovery Channel DealPOS**: 100% berjalan di memori dari `productCatalog` dan `stockRows` yang sudah dimuat (**0 byte egress Supabase**).
-- **Simpan Perubahan**: Hanya menulis ke `wms_system_docs` (`rack_capacity_config_v1`) saat user menekan eksplisit tombol **Simpan Perubahan**, lalu langsung menyelaraskan watermark lokal agar tidak memicu re-fetch balik.
+- **Simpan Perubahan**:
+  - `InventoryAreaLocationSetupTab.tsx`: Penambahan/edit/hapus **Area kustom**, **Prefix & Zona Rak**, dan **Lokasi Spesifik (Overrides)** **WAJIB** memanggil `commitConfigChange` -> `persistRackCapacityConfig` ke `wms_system_docs` (`rack_capacity_config_v1`) **secara langsung (auto-persist)** agar perubahan tidak pernah hilang saat user berpindah tab (`InventoryView` meng-unmount tab yang tidak aktif).
+  - `RackCapacityDashboard.tsx` (Setup Modal): Penambahan Gedung/Ruko (`handleAddBuilding`) & Zona (`handleAddCustomZone`) juga wajib langsung mem-persist ke Supabase (`persistRackCapacityConfig`) dan menampilkan error eksplisit bila gagal.
+- **Konsistensi Matematika Filter Gedung di `RackCapacityDashboard.tsx`**:
+  - `summaryStats` **WAJIB** menggunakan formula total yang seragam antara `Semua Gedung` (`ALL`) dan per-gedung (semua segmen `rak + koli + blokF + onProgress` dijumlahkan identik, sehingga `Semua Gedung === Gudang 1 + Gudang 2 + Gudang 3`).
+  - `filteredSlots` dan `summaryStats` **WAJIB** memakai predikat eksklusi `Anomali` yang seragam (`Semua Lokasi` badge count === `N rak tampil` di seluruh tab gedung), dan daftar `zones` di `Ringkasan Zona Rak` wajib konsisten memakai `z.rackCount > 0`.
+  - Saat sebuah gedung spesifik belum memiliki zona kapasitas (mis. `Gudang 3 (WH NEW)` hanya punya denah 3D `warehouse_3d_layout_wh_new`), tampilkan CTA langsung `+ Tambah Zona Rak ke <Nama Gedung>` yang membuka modal Setup tab `ADD_ZONE` terarah ke gedung tersebut.

@@ -4,6 +4,12 @@
 
 ---
 
+## v2.80.4 — 16 Desember 2026
+- **Konsistensi Filter Gedung & Auto-Save Setup Area/Zona/Gedung ke Supabase (`RackCapacityDashboard.tsx`, `InventoryAreaLocationSetupTab.tsx`)**:
+  - **Root-Cause 4 Anomali Filter Kapasitas**: (1) `summaryStats` mengecualikan `Blok F` di `Semua Gedung` tetapi memasukkannya di `Gudang 2 (Blok F)` sehingga `Semua Gedung` (`34.577`) !== `Gudang 1 + Gudang 2`; (2) `filteredSlots` tidak menyaring `Anomali` saat `Gudang 1` aktif sehingga muncul `Semua Lokasi 597` vs `598 rak tampil`; (3) `summaryStats.zones` menampilkan zona 0-rak hanya saat gedung spesifik aktif (`18 + 4 = 22 Zona` vs `21 Zona`); (4) strip area masih menampilkan kartu `0%` yang tidak relevan di gedung khusus Blok F.
+  - **Perbaikan Konsistensi Filter (`RackCapacityDashboard.tsx`)**: Menyatukan perhitungan `Semua Gedung === Gudang 1 + Gudang 2 + Gudang 3`, menyamakan predikat `Anomali` antara `summaryStats` & `filteredSlots` (`597 === 597`), menyaring `zones` konsisten `z.rackCount > 0`, menyembunyikan kartu kategori `0` rak pada gedung spesifik yang sudah berisi, serta menambahkan tombol CTA `+ Tambah Zona Rak ke Gudang 3 (WH NEW)` pada empty state gedung kosong (memperjelas bahwa denah 3D `warehouse_3d_layout_wh_new` terpisah dari zona kapasitas `rack_capacity_config_v1`).
+  - **Root-Cause & Auto-Persist Setup Area/Zona/Gedung (`InventoryAreaLocationSetupTab.tsx`, `RackCapacityDashboard.tsx`)**: Sebelumnya tambah Area, Zona, Lokasi Spesifik, maupun Tambah Ruko hanya disimpan ke React draft (`draftConfig`/`draftBuildings`) dan langsung hilang saat user berpindah tab karena `InventoryView` meng-unmount tab tidak aktif. Kini `commitConfigChange` langsung mem-persist ke Supabase (`wms_system_docs` -> `rack_capacity_config_v1`) saat Area, Zona, Lokasi Spesifik, maupun Gedung ditambahkan/diedit/dihapus, lengkap dengan notifikasi error eksplisit jika gagal.
+
 ## v2.80.3 — 15 Desember 2026
 - **Perbaikan Filter Gedung (`Semua Gedung / Gudang 1 / 2 / 3`) & Sinkronisasi Zona di Dashboard Kapasitas (`RackCapacityDashboard.tsx`, `rackCapacityService.ts`)**:
   - **Root-Cause Filter Gedung Tidak Bereaksi**: `summaryStats` sebelumnya selalu menghitung seluruh slot & zona lintas gedung tanpa menyaring `selectedBuildingId`; selain itu `filteredSlots` menolak lokasi `Blok F` saat tab `Semua` dipilih meskipun gedung spesifik (`Gudang 2 (Blok F)` / `Gudang 3 (WH NEW)`) sedang aktif.

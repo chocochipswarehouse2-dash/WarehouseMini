@@ -925,46 +925,45 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     const blokFPercent =
       blokFStats.totalCapacity > 0 ? Math.round((blokFStats.totalFilled / blokFStats.totalCapacity) * 100) : 0;
 
-    // Kapasitas Total: saat Semua Gedung memisahkan Blok F; saat gedung tertentu dipilih, tampilkan seluruh kapasitas gedung tersebut (termasuk Blok F jika di Gudang 2)
-    const includeBlokFInBuildingTotal = selectedBuildingId !== 'ALL';
+    // Kapasitas Total: konsisten antara Semua Gedung dan per-gedung (Semua Gedung = Gudang 1 + Gudang 2 + Gudang 3)
     const whTotalCapacity =
       rakStats.totalCapacity +
       koliStats.totalCapacity +
-      (includeBlokFInBuildingTotal ? blokFStats.totalCapacity : 0);
+      blokFStats.totalCapacity;
     const whTotalFilled =
       rakStats.totalFilled +
       koliStats.totalFilled +
       onProgressStats.totalFilled +
-      (includeBlokFInBuildingTotal ? blokFStats.totalFilled : 0);
+      blokFStats.totalFilled;
     const whTotalSimulated =
       rakStats.totalSimulated +
       koliStats.totalSimulated +
       onProgressStats.totalSimulated +
-      (includeBlokFInBuildingTotal ? blokFStats.totalSimulated : 0);
+      blokFStats.totalSimulated;
     const whPercent = whTotalCapacity > 0 ? Math.round((whTotalFilled / whTotalCapacity) * 100) : 0;
     const whOverload =
       rakStats.overloadCount +
       koliStats.overloadCount +
-      (includeBlokFInBuildingTotal ? blokFStats.overloadCount : 0);
+      blokFStats.overloadCount;
     const whWarningFull =
       rakStats.warningFullCount +
       koliStats.warningFullCount +
-      (includeBlokFInBuildingTotal ? blokFStats.warningFullCount : 0);
+      blokFStats.warningFullCount;
     const whSafe =
       rakStats.safeCount +
       koliStats.safeCount +
       onProgressStats.safeCount +
-      (includeBlokFInBuildingTotal ? blokFStats.safeCount : 0);
+      blokFStats.safeCount;
     const whEmpty =
       rakStats.emptyCount +
       koliStats.emptyCount +
       onProgressStats.emptyCount +
-      (includeBlokFInBuildingTotal ? blokFStats.emptyCount : 0);
+      blokFStats.emptyCount;
     const whTotalRacks =
       rakStats.rackCount +
       koliStats.rackCount +
       onProgressStats.rackCount +
-      (includeBlokFInBuildingTotal ? blokFStats.rackCount : 0);
+      blokFStats.rackCount;
 
     // Determine Top KPI active numbers based on selectedArea
     let activeKpi = {
@@ -981,10 +980,23 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     let kpiTitle = activeBuildingMeta
       ? `KAPASITAS ${activeBuildingMeta.shortName.toUpperCase()}`
       : 'KAPASITAS WAREHOUSE (TOTAL)';
+    const subtitleParts: string[] = [];
+    if (rakStats.rackCount > 0 || rakStats.totalFilled > 0) {
+      subtitleParts.push(`Rak (${rakStats.totalFilled.toLocaleString('id-ID')} pcs)`);
+    }
+    if (koliStats.rackCount > 0 || koliStats.totalFilled > 0) {
+      subtitleParts.push(`Koli (${koliStats.totalFilled.toLocaleString('id-ID')} pcs)`);
+    }
+    if (blokFStats.rackCount > 0 || blokFStats.totalFilled > 0) {
+      subtitleParts.push(`Blok F (${blokFStats.totalFilled.toLocaleString('id-ID')} pcs)`);
+    }
+    if (onProgressStats.rackCount > 0 || onProgressStats.totalFilled > 0) {
+      subtitleParts.push(`OnProgress (${onProgressStats.totalFilled.toLocaleString('id-ID')} pcs)`);
+    }
     let kpiSubtitle =
-      onProgressStats.totalFilled > 0 || onProgressStats.rackCount > 0
-        ? `Rak (${rakStats.totalFilled.toLocaleString('id-ID')} pcs) + Koli (${koliStats.totalFilled.toLocaleString('id-ID')} pcs) + OnProgress (${onProgressStats.totalFilled.toLocaleString('id-ID')} pcs)${includeBlokFInBuildingTotal && blokFStats.totalFilled > 0 ? ` + Blok F (${blokFStats.totalFilled.toLocaleString('id-ID')} pcs)` : ''}`
-        : `Rak (${rakStats.totalFilled.toLocaleString('id-ID')} pcs) + Koli (${koliStats.totalFilled.toLocaleString('id-ID')} pcs)${includeBlokFInBuildingTotal && blokFStats.totalFilled > 0 ? ` + Blok F (${blokFStats.totalFilled.toLocaleString('id-ID')} pcs)` : ''}`;
+      subtitleParts.length > 0
+        ? subtitleParts.join(' + ')
+        : 'Belum ada zona rak terdaftar di gedung ini';
 
     const selAreaUp = (selectedArea || '').toUpperCase();
     if (selAreaUp === 'RAK_ABCD' || selAreaUp === 'WAREHOUSE') {
@@ -1120,7 +1132,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         rackCount: koliStats.rackCount,
         overloadCount: koliStats.overloadCount,
       },
-      zones: Array.from(zoneStatsMap.values()).filter((z) => z.rackCount > 0 || selectedBuildingId !== 'ALL'),
+      zones: Array.from(zoneStatsMap.values()).filter((z) => z.rackCount > 0),
     };
   }, [
     buildingScopedSlots,
@@ -1172,8 +1184,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       } else if (selAreaUp === 'ON_PROGRESS' || selAreaUp === 'ONPROGRESS') {
         if (!isOnProgress) return false;
       } else if (selAreaUp === 'ALL') {
-        // Di Semua Gedung, tab Semua Warehouse memisahkan Blok F; namun saat user memilih Gedung tertentu (mis. Gudang 2 / 3), tampilkan SELURUH lokasi gedung tersebut
-        if (selectedBuildingId === 'ALL' && selectedZoneId === 'ALL' && !isRak && !isKoli && !isOnProgress) {
+        // Konsisten dengan summaryStats: kecualikan lokasi Anomali tak terkategori kecuali difilter langsung per zona
+        if (selectedZoneId === 'ALL' && !isRak && !isKoli && !isOnProgress && !isBlokF) {
           return false;
         }
       } else if (selectedArea) {
@@ -1533,7 +1545,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     }
   };
 
-  const handleAddBuilding = () => {
+  const handleAddBuilding = async () => {
     const name = newBldName.trim();
     if (!name) {
       onNotify?.('Nama gedung / ruko wajib diisi.', 'warning');
@@ -1562,14 +1574,28 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       docKey: `warehouse_3d_layout_${id}`,
       storageKey: `wms3d_${id}`,
     };
-    setDraftBuildings((prev) => [...prev, newBld]);
+    const nextBuildings = [...draftBuildings, newBld];
+    setDraftBuildings(nextBuildings);
     setNewBldName('');
     setNewBldShortName('');
     setNewBldDesc('');
     setNewBldRukoCount(1);
     setNewBldWidthMult(1);
     setNewBldFloorsCount(4);
-    onNotify?.(`"${shortName}" ditambahkan ke daftar. Jangan lupa klik Simpan Pengaturan Gedung.`, 'info');
+
+    setIsSavingConfig(true);
+    try {
+      const saved = await persistRackCapacityConfig(
+        { ...config, buildings: nextBuildings, zones: draftZones },
+        session?.name || session?.username || 'Admin'
+      );
+      setConfig(saved);
+      onNotify?.(`"${shortName}" berhasil ditambahkan dan disimpan permanen!`, 'success');
+    } catch (err: any) {
+      onNotify?.(`Gagal menyimpan "${shortName}" ke server: ${err?.message || String(err)}`, 'error');
+    } finally {
+      setIsSavingConfig(false);
+    }
   };
 
   const handleSaveEvacuationRule = async (ruleToSave: AbcdToKoliRuleConfig) => {
@@ -1667,7 +1693,9 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       setNewZonePrefix('');
       setNewZoneStaticText('');
       setSetupTab('ZONES');
-      onNotify?.(`Zona baru "${newRule.zoneName}" berhasil ditambahkan & ditempatkan!`, 'success');
+      onNotify?.(`Zona baru "${newRule.zoneName}" berhasil ditambahkan & disimpan permanen!`, 'success');
+    } catch (err: any) {
+      onNotify?.(`Gagal menyimpan zona ke server: ${err?.message || String(err)}`, 'error');
     } finally {
       setIsSavingConfig(false);
     }
@@ -2426,76 +2454,97 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           })}
         </div>
 
-        {/* 5-Column Storage Area Segment Strip (Single click to filter area) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 min-w-0">
-          {(
-            [
-              {
-                key: 'ALL',
-                active: selectedArea === 'ALL',
-                title: 'Semua Warehouse',
-                subtitle: `${summaryStats.warehouseTotal.totalRacks} lokasi (Rak + Koli${summaryStats.onProgress.rackCount > 0 ? ' + OnProgress' : ''})`,
-                percent: summaryStats.warehouseTotal.overallPercent,
-                filled: summaryStats.warehouseTotal.totalFilled,
-                cap: summaryStats.warehouseTotal.totalCapacity,
-                overload: summaryStats.warehouseTotal.overloadCount,
-                isUnlimited: false,
-                barColor: 'bg-indigo-600',
-              },
-              {
-                key: 'RAK_ABCD',
-                active: selectedArea === 'RAK_ABCD' || selectedArea === 'Warehouse',
-                title: 'Rak Utama (A–E)',
-                subtitle: `${summaryStats.rak.rackCount} rak penyimpanan`,
-                percent: summaryStats.rak.overallPercent,
-                filled: summaryStats.rak.totalFilled,
-                cap: summaryStats.rak.totalCapacity,
-                overload: summaryStats.rak.overloadCount,
-                isUnlimited: false,
-                barColor: 'bg-blue-600',
-              },
-              {
-                key: 'KOLI_ALL',
-                active:
-                  selectedArea === 'KOLI_ALL' ||
-                  selectedArea === 'Kolian' ||
-                  selectedArea === 'Transit' ||
-                  selectedArea === 'Perbaikan',
-                title: 'Penyimpanan Koli',
-                subtitle: `R/V/Z, X, CC/PMK/DF/SORTIR (${summaryStats.koli.rackCount} lokasi)`,
-                percent: summaryStats.koli.overallPercent,
-                filled: summaryStats.koli.totalFilled,
-                cap: summaryStats.koli.totalCapacity,
-                overload: summaryStats.koli.overloadCount,
-                isUnlimited: false,
-                barColor: 'bg-amber-500',
-              },
-              {
-                key: 'BLOK_F',
-                active: selectedArea === 'BLOK_F' || selectedArea === 'Blok F',
-                title: 'Blok F (Live & Studio)',
-                subtitle: `Shopee, TikTok, IGlive, Studio`,
-                percent: summaryStats.blokF.overallPercent,
-                filled: summaryStats.blokF.totalFilled,
-                cap: summaryStats.blokF.totalCapacity,
-                overload: summaryStats.blokF.overloadCount,
-                isUnlimited: false,
-                barColor: 'bg-purple-600',
-              },
-              {
-                key: 'ON_PROGRESS',
-                active: selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress',
-                title: 'OnProgress (Virtual)',
-                subtitle: `${summaryStats.onProgress.rackCount} lokasi NEW/BIS`,
-                percent: 0,
-                filled: summaryStats.onProgress.totalFilled,
-                cap: 0,
-                overload: 0,
-                isUnlimited: true,
-                barColor: 'bg-sky-500',
-              },
-            ] as const
-          ).map((seg) => (
+        {/* Storage Area Segment Strip (Single click to filter area; sembunyikan kategori 0 rak pada gedung spesifik yang sudah berisi) */}
+        {(() => {
+          const rawSegments = [
+            {
+              key: 'ALL',
+              active: selectedArea === 'ALL',
+              rackCount: summaryStats.warehouseTotal.totalRacks,
+              title: activeBuildingMeta ? `Semua di ${activeBuildingMeta.shortName}` : 'Semua Gedung',
+              subtitle: `${summaryStats.warehouseTotal.totalRacks} lokasi terdaftar`,
+              percent: summaryStats.warehouseTotal.overallPercent,
+              filled: summaryStats.warehouseTotal.totalFilled,
+              cap: summaryStats.warehouseTotal.totalCapacity,
+              overload: summaryStats.warehouseTotal.overloadCount,
+              isUnlimited: false,
+              barColor: 'bg-indigo-600',
+            },
+            {
+              key: 'RAK_ABCD',
+              active: selectedArea === 'RAK_ABCD' || selectedArea === 'Warehouse',
+              rackCount: summaryStats.rak.rackCount,
+              title: 'Rak Utama (A–E)',
+              subtitle: `${summaryStats.rak.rackCount} rak penyimpanan`,
+              percent: summaryStats.rak.overallPercent,
+              filled: summaryStats.rak.totalFilled,
+              cap: summaryStats.rak.totalCapacity,
+              overload: summaryStats.rak.overloadCount,
+              isUnlimited: false,
+              barColor: 'bg-blue-600',
+            },
+            {
+              key: 'KOLI_ALL',
+              active:
+                selectedArea === 'KOLI_ALL' ||
+                selectedArea === 'Kolian' ||
+                selectedArea === 'Transit' ||
+                selectedArea === 'Perbaikan',
+              rackCount: summaryStats.koli.rackCount,
+              title: 'Penyimpanan Koli',
+              subtitle: `R/V/Z, X, CC/PMK/DF/SORTIR (${summaryStats.koli.rackCount} lokasi)`,
+              percent: summaryStats.koli.overallPercent,
+              filled: summaryStats.koli.totalFilled,
+              cap: summaryStats.koli.totalCapacity,
+              overload: summaryStats.koli.overloadCount,
+              isUnlimited: false,
+              barColor: 'bg-amber-500',
+            },
+            {
+              key: 'BLOK_F',
+              active: selectedArea === 'BLOK_F' || selectedArea === 'Blok F',
+              rackCount: summaryStats.blokF.rackCount,
+              title: 'Blok F (Live & Studio)',
+              subtitle: `Shopee, TikTok, IGlive, Studio`,
+              percent: summaryStats.blokF.overallPercent,
+              filled: summaryStats.blokF.totalFilled,
+              cap: summaryStats.blokF.totalCapacity,
+              overload: summaryStats.blokF.overloadCount,
+              isUnlimited: false,
+              barColor: 'bg-purple-600',
+            },
+            {
+              key: 'ON_PROGRESS',
+              active: selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress',
+              rackCount: summaryStats.onProgress.rackCount,
+              title: 'OnProgress (Virtual)',
+              subtitle: `${summaryStats.onProgress.rackCount} lokasi NEW/BIS`,
+              percent: 0,
+              filled: summaryStats.onProgress.totalFilled,
+              cap: 0,
+              overload: 0,
+              isUnlimited: true,
+              barColor: 'bg-sky-500',
+            },
+          ] as const;
+
+          const visibleSegments =
+            selectedBuildingId !== 'ALL' && summaryStats.warehouseTotal.totalRacks > 0
+              ? rawSegments.filter((seg) => seg.key === 'ALL' || seg.rackCount > 0 || seg.active)
+              : rawSegments;
+
+          const gridColsClass =
+            visibleSegments.length <= 2
+              ? 'grid-cols-1 sm:grid-cols-2'
+              : visibleSegments.length === 3
+                ? 'grid-cols-1 sm:grid-cols-3'
+                : visibleSegments.length === 4
+                  ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+                  : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5';
+
+          return (
+            <div className={`grid ${gridColsClass} gap-2.5 min-w-0`}>
+              {visibleSegments.map((seg) => (
             <button
               key={seg.key}
               type="button"
@@ -2546,8 +2595,10 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 )}
               </div>
             </button>
-          ))}
-        </div>
+              ))}
+            </div>
+          );
+        })()}
 
         {/* Compact Status Quick-Filter Bar */}
         <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80 overflow-x-auto no-scrollbar">
@@ -4037,18 +4088,37 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           5. MAIN RACK VISUALIZATION (GRID MODE OR TABLE MODE)
           ============================================================================ */}
       {filteredSlots.length === 0 ? (
-        <div className="py-16 text-center space-y-2 bg-white dark:bg-[#161F30] border border-slate-200 dark:border-slate-800 rounded-2xl px-4">
+        <div className="py-16 text-center space-y-3 bg-white dark:bg-[#161F30] border border-slate-200 dark:border-slate-800 rounded-2xl px-4">
           <MapPin className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto" />
           <div className="text-sm font-bold text-slate-700 dark:text-slate-300">
             {selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress'
               ? 'Belum Ada Stok Virtual di Area OnProgress'
-              : 'Tidak Ada Lokasi Rak yang Sesuai Filter'}
+              : activeBuildingMeta && buildingScopedSlots.length === 0
+                ? `Belum Ada Zona Rak di ${activeBuildingMeta.shortName}`
+                : 'Tidak Ada Lokasi Rak yang Sesuai Filter'}
           </div>
           <p className="text-xs text-slate-400 max-w-md mx-auto">
             {selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress'
               ? 'Lokasi NEW001–NEW999 dan BIS001–BIS999 memiliki kapasitas tanpa batas dan akan tampil otomatis begitu ada scan stok masuk.'
-              : 'Coba ubah filter status kapasitas, pilih "Semua Zona", atau tambahkan lokasi baru melalui tombol Setup Kapasitas.'}
+              : activeBuildingMeta && buildingScopedSlots.length === 0
+                ? `Denah 3D dan daftar kapasitas rak dikelola terpisah di pengaturan kapasitas (tersinkron ke database). Tambahkan prefix atau zona rak agar tampil di ${activeBuildingMeta.shortName}.`
+                : 'Coba ubah filter status kapasitas, pilih "Semua Zona", atau tambahkan lokasi baru melalui tombol Setup Kapasitas.'}
           </p>
+          {activeBuildingMeta && buildingScopedSlots.length === 0 && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setNewZoneWarehouseId(activeBuildingMeta.id);
+                  handleOpenSetupModal('ADD_ZONE');
+                }}
+                className="px-4 py-2 text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Tambah Zona Rak ke {activeBuildingMeta.shortName}</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : viewMode === 'GRID' ? (
         <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 2xl:grid-cols-12 min-[2200px]:grid-cols-14 gap-2">
@@ -5703,11 +5773,12 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   <div className="flex justify-end">
                     <button
                       type="button"
+                      disabled={isSavingConfig}
                       onClick={handleAddCustomZone}
-                      className="px-4 py-2 text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl flex items-center gap-1.5 cursor-pointer"
+                      className="px-4 py-2 text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white rounded-xl flex items-center gap-1.5 cursor-pointer"
                     >
                       <Plus className="w-4 h-4" />
-                      <span>Tambahkan Zona Lokasi Baru</span>
+                      <span>{isSavingConfig ? 'Menyimpan...' : 'Tambahkan Zona Lokasi Baru'}</span>
                     </button>
                   </div>
                 </div>
@@ -6224,11 +6295,12 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                       </div>
                       <button
                         type="button"
+                        disabled={isSavingConfig}
                         onClick={handleAddBuilding}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center gap-1 cursor-pointer h-[32px]"
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white flex items-center justify-center gap-1 cursor-pointer h-[32px]"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>Tambah Ruko</span>
+                        <span>{isSavingConfig ? 'Menyimpan...' : 'Tambah Ruko'}</span>
                       </button>
                     </div>
                   </div>

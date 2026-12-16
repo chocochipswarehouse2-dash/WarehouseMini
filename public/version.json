@@ -1,13 +1,13 @@
 {
-  "version": "v2.80.3",
-  "versionCode": 1003,
-  "buildDate": "15 Desember 2026",
-  "buildHash": "wms-261215-v1003-2112",
-  "releaseTitle": "WMS v2.80.3 — Perbaikan Filter Gedung, Paste Screenshot & Akses Mix & Match",
+  "version": "v2.80.4",
+  "versionCode": 1004,
+  "buildDate": "16 Desember 2026",
+  "buildHash": "wms-261216-v1004-0844",
+  "releaseTitle": "WMS v2.80.4 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Filter tombol Semua Gedung / Gudang 1 / Gudang 2 / Gudang 3 di Dashboard Kapasitas kini memperbarui KPI, Ringkasan Zona, dan daftar lokasi secara penuh",
-    "Dukungan paste gambar atau screenshot (Ctrl+V) langsung ke Studio Mix & Match (upload otomatis ke Google Drive)",
-    "Pembatasan akses default Studio Mix & Match untuk akun chocolive (tetap dapat diatur lewat Pengaturan Sistem)"
+    "Fix konsistensi total filter Semua Gedung vs Gudang 1/2/3 dan 597 vs 598 rak tampil di Dashboard Kapasitas",
+    "Auto-persist langsung ke Supabase saat Tambah/Hapus Area, Zona Rak, Lokasi Spesifik, dan Gedung/Ruko",
+    "Tambahkan tombol pintasan Tambah Zona Rak pada gedung kosong seperti Gudang 3 (WH NEW)"
   ],
   "minSupportedVersion": "v2.0.0"
 }

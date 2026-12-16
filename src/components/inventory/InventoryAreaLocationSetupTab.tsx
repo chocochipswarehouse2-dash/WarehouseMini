@@ -510,12 +510,13 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
   // ========================================================
   // HANDLERS: SIMPAN / BATAL / RESET
   // ========================================================
-  const handleSave = async () => {
+  const commitConfigChange = async (nextDraft: RackCapacityConfig, successMessage: string): Promise<boolean> => {
+    setDraftConfig(nextDraft);
     setIsSaving(true);
     try {
       const actorName = session?.name || session?.username || 'Admin';
       const normalized = normalizeAndMigrateRackConfig({
-        ...draftConfig,
+        ...nextDraft,
         updatedAt: new Date().toISOString(),
         updatedBy: actorName,
       });
@@ -523,15 +524,24 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
       setSavedConfig(saved);
       setDraftConfig(saved);
       onConfigSaved?.(saved);
-      onNotify?.(
-        'Pengaturan Area, Prefix, Lokasi & Komparasi DealPOS berhasil disimpan dan langsung aktif di seluruh WMS.',
-        'success'
-      );
+      onNotify?.(successMessage, 'success');
+      return true;
     } catch (err: any) {
-      onNotify?.(`Gagal menyimpan pengaturan: ${err?.message || String(err)}`, 'error');
+      onNotify?.(
+        `Gagal menyimpan ke Supabase (tersimpan sementara di draft, klik Simpan Pengaturan untuk coba lagi): ${err?.message || String(err)}`,
+        'error'
+      );
+      return false;
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleSave = async () => {
+    await commitConfigChange(
+      draftConfig,
+      'Pengaturan Area, Prefix, Lokasi & Komparasi DealPOS berhasil disimpan dan langsung aktif di seluruh WMS.'
+    );
   };
 
   const handleDiscard = () => {
@@ -551,8 +561,9 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
   // ========================================================
   // HANDLERS: AREA
   // ========================================================
-  const handleAddArea = (e: React.FormEvent) => {
+  const handleAddArea = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     const cleanName = newAreaName.trim();
     if (!cleanName) {
       onNotify?.('Masukkan nama Area terlebih dahulu.', 'warning');
@@ -573,13 +584,18 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
       isBuiltIn: false,
       description: newAreaDesc.trim() || 'Area kustom',
     };
-    setDraftConfig((prev) => ({
-      ...prev,
-      customAreas: [...(prev.customAreas || DEFAULT_CUSTOM_AREAS), newArea],
-    }));
-    setNewAreaName('');
-    setNewAreaDesc('');
-    onNotify?.(`Area "${cleanName}" ditambahkan ke draft. Klik Simpan Pengaturan agar aktif permanen.`, 'info');
+    const nextDraft: RackCapacityConfig = {
+      ...draftConfig,
+      customAreas: [...(draftConfig.customAreas || DEFAULT_CUSTOM_AREAS), newArea],
+    };
+    const ok = await commitConfigChange(
+      nextDraft,
+      `Area "${cleanName}" berhasil disimpan permanen & langsung aktif.`
+    );
+    if (ok) {
+      setNewAreaName('');
+      setNewAreaDesc('');
+    }
   };
 
   const handleUpdateArea = (id: string, patch: Partial<CustomAreaDefinition>) => {
@@ -596,8 +612,8 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
     }));
   };
 
-  const handleDeleteArea = (area: CustomAreaDefinition) => {
-    if (area.isBuiltIn) return;
+  const handleDeleteArea = async (area: CustomAreaDefinition) => {
+    if (area.isBuiltIn || isSaving) return;
     const usedZones = (draftConfig.zones || []).filter((z) => normArea(z.area) === normArea(area.name)).length;
     if (usedZones > 0) {
       onNotify?.(
@@ -606,14 +622,15 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
       );
       return;
     }
-    setDraftConfig((prev) => ({
-      ...prev,
-      customAreas: (prev.customAreas || DEFAULT_CUSTOM_AREAS).filter((a) => a.id !== area.id),
-      dealposComparisonGroups: (prev.dealposComparisonGroups || DEFAULT_DEALPOS_COMPARISON_GROUPS).map((g) => ({
+    const nextDraft: RackCapacityConfig = {
+      ...draftConfig,
+      customAreas: (draftConfig.customAreas || DEFAULT_CUSTOM_AREAS).filter((a) => a.id !== area.id),
+      dealposComparisonGroups: (draftConfig.dealposComparisonGroups || DEFAULT_DEALPOS_COMPARISON_GROUPS).map((g) => ({
         ...g,
         wmsAreas: (g.wmsAreas || []).filter((w) => normArea(w) !== normArea(area.name)),
       })),
-    }));
+    };
+    await commitConfigChange(nextDraft, `Area "${area.name}" dihapus permanen.`);
   };
 
   // ========================================================
@@ -654,8 +671,9 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
     setZoneColor(z.color || 'blue');
   };
 
-  const handleSaveZone = (e: React.FormEvent) => {
+  const handleSaveZone = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     const cleanName = zoneName.trim();
     const cleanArea = zoneArea.trim() || 'Warehouse';
     const areaDef = areasList.find((a) => normArea(a.name) === normArea(cleanArea));
@@ -716,34 +734,43 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
       };
     }
 
-    setDraftConfig((prev) => {
-      const list = prev.zones || [];
-      const exists = editingZoneId && list.some((z) => z.id === editingZoneId);
-      return {
-        ...prev,
-        zones: exists ? list.map((z) => (z.id === editingZoneId ? nextRule : z)) : [...list, nextRule],
-      };
-    });
-    resetZoneForm();
-    onNotify?.(
-      editingZoneId ? 'Perubahan zona rak diterapkan ke draft.' : 'Zona / prefix rak baru ditambahkan ke draft.',
-      'info'
+    const list = draftConfig.zones || [];
+    const exists = Boolean(editingZoneId && list.some((z) => z.id === editingZoneId));
+    const nextDraft: RackCapacityConfig = {
+      ...draftConfig,
+      zones: exists ? list.map((z) => (z.id === editingZoneId ? nextRule : z)) : [...list, nextRule],
+    };
+    const ok = await commitConfigChange(
+      nextDraft,
+      exists
+        ? `Perubahan zona "${nextRule.zoneName}" berhasil disimpan permanen.`
+        : `Zona "${nextRule.zoneName}" berhasil ditambahkan & langsung aktif di Kapasitas Rak.`
     );
+    if (ok) {
+      resetZoneForm();
+    }
   };
 
-  const handleDeleteZone = (id: string) => {
-    setDraftConfig((prev) => ({
-      ...prev,
-      zones: (prev.zones || []).filter((z) => z.id !== id),
-    }));
+  const handleDeleteZone = async (id: string) => {
+    if (isSaving) return;
+    const target = (draftConfig.zones || []).find((z) => z.id === id);
+    const nextDraft: RackCapacityConfig = {
+      ...draftConfig,
+      zones: (draftConfig.zones || []).filter((z) => z.id !== id),
+    };
+    await commitConfigChange(
+      nextDraft,
+      `Zona "${target?.zoneName || id}" dihapus permanen.`
+    );
     if (editingZoneId === id) resetZoneForm();
   };
 
   // ========================================================
   // HANDLERS: LOKASI SPESIFIK (OVERRIDES)
   // ========================================================
-  const handleSaveOverride = (e: React.FormEvent) => {
+  const handleSaveOverride = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     const code = ovCode.trim().toUpperCase().replace(/[,;/+]/g, '');
     if (!code) {
       onNotify?.('Masukkan kode lokasi spesifik (mis. MEJA-QC, BZR-01, A005).', 'warning');
@@ -762,17 +789,22 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
       notes: ovNotes.trim() || undefined,
     };
 
-    setDraftConfig((prev) => ({
-      ...prev,
+    const nextDraft: RackCapacityConfig = {
+      ...draftConfig,
       overrides: {
-        ...(prev.overrides || {}),
+        ...(draftConfig.overrides || {}),
         [code]: nextOv,
       },
-    }));
-    setOvCode('');
-    setOvCategory('');
-    setOvNotes('');
-    onNotify?.(`Lokasi "${code}" (${cleanArea}) disimpan ke draft.`, 'info');
+    };
+    const ok = await commitConfigChange(
+      nextDraft,
+      `Lokasi "${code}" (${cleanArea}) berhasil disimpan permanen.`
+    );
+    if (ok) {
+      setOvCode('');
+      setOvCategory('');
+      setOvNotes('');
+    }
   };
 
   const handleEditOverride = (ov: RackLocationOverride) => {
@@ -784,12 +816,15 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
     setOvNotes(ov.notes || '');
   };
 
-  const handleDeleteOverride = (code: string) => {
-    setDraftConfig((prev) => {
-      const next = { ...(prev.overrides || {}) };
-      delete next[code];
-      return { ...prev, overrides: next };
-    });
+  const handleDeleteOverride = async (code: string) => {
+    if (isSaving) return;
+    const nextOverrides = { ...(draftConfig.overrides || {}) };
+    delete nextOverrides[code];
+    const nextDraft: RackCapacityConfig = {
+      ...draftConfig,
+      overrides: nextOverrides,
+    };
+    await commitConfigChange(nextDraft, `Lokasi spesifik "${code}" dihapus permanen.`);
   };
 
   // ========================================================
@@ -1369,10 +1404,11 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
 
             <button
               type="submit"
-              className="w-full h-9 rounded-xl text-xs font-bold border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              disabled={isSaving}
+              className="w-full h-9 rounded-xl text-xs font-bold border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Tambahkan ke Daftar Area</span>
+              <span>{isSaving ? 'Menyimpan…' : 'Simpan & Aktifkan Area'}</span>
             </button>
           </form>
         </div>
@@ -1615,10 +1651,11 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
 
             <button
               type="submit"
-              className="w-full h-9 rounded-xl text-xs font-bold border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              disabled={isSaving}
+              className="w-full h-9 rounded-xl text-xs font-bold border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
             >
               {editingZoneId ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-              <span>{editingZoneId ? 'Perbarui Zona di Draft' : 'Tambahkan Zona ke Draft'}</span>
+              <span>{isSaving ? 'Menyimpan…' : editingZoneId ? 'Simpan Perubahan Zona' : 'Simpan & Aktifkan Zona'}</span>
             </button>
           </form>
 
@@ -1862,10 +1899,11 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
 
               <button
                 type="submit"
-                className="w-full h-9 rounded-xl text-xs font-bold border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                disabled={isSaving}
+                className="w-full h-9 rounded-xl text-xs font-bold border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Simpan Lokasi ke Draft</span>
+                <span>{isSaving ? 'Menyimpan…' : 'Simpan & Aktifkan Lokasi'}</span>
               </button>
             </form>
 
