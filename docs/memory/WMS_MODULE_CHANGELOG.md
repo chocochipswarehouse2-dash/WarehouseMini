@@ -4,6 +4,12 @@
 
 ---
 
+## v2.80.8 — 16 Desember 2026
+- **Sembunyikan Variasi di Luar Batas Warna & Sinkronkan Hitungan `Display LIVE` (`LiveDisplayTab.tsx`)**:
+  - **Sembunyikan Default `colorExcluded`**: Baris bertanda `Diluar Batas Warna` (seperti saat `Warna Gantung: Maks. 1`) sekarang otomatis disembunyikan secara default agar tidak membingungkan tim dengan status `Perlu Dilengkapi`.
+  - **Hitungan Akurat & Konsisten (`available / total` & `N kurang`)**: `studioStats` dan `sectionDataMap` sekarang menghitung total efektif hanya dari item yang masuk batas warna aktif (`available + missing === total`, mis. `22/31 tersedia · 9 kurang` bukannya `22/46 tersedia · 9 kurang`).
+  - **Toggle Opsional & Status Netral**: Menyediakan tombol pill `+N warna lain disembunyikan` di header tabel jika sewaktu-waktu ingin mengintip variasi lain yang disembunyikan, dan menampilkan status netral **`Diluar Batas`** (bukan `Perlu Dilengkapi`).
+
 ## v2.80.7 — 16 Desember 2026
 - **Pewarisan Gedung & Zona Resmi untuk Lokasi di Luar Rentang Nomor (`rackCapacityService.ts`, `RackCapacityDashboard.tsx`)**:
   - **Root-Cause Kebocoran ke `Warehouse 1`**: Di `computeAllRackSlots()` (Step 5), lokasi fisik yang nomornya melewati rentang konfigurasi (contoh `CC011–CC022` melewati `CC 1–10`, atau `BELT002` di luar daftar statis `BELT`) sebelumnya langsung jatuh ke fallback `inferZoneForUnmappedLocation` + `getDefaultWarehouseIdForZone`, sehingga tetap masuk ke **`Warehouse 1`** dan menciptakan zona duplikat `Area Perbaikan — Cuci (CC001 - CC020)` serta `Area Aksesoris (Belt / Box / Gift)` walaupun pengguna sudah memindahkan `Area Perbaikan Noda` ke **`Warehouse 2`**.

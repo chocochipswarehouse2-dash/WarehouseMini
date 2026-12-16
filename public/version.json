@@ -1,12 +1,13 @@
 {
-  "version": "v2.80.7",
-  "versionCode": 1007,
+  "version": "v2.80.8",
+  "versionCode": 1008,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1007-1214",
-  "releaseTitle": "WMS v2.80.7 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261216-v1008-1609",
+  "releaseTitle": "WMS v2.80.8 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Wariskan penempatan gedung dan zona resmi untuk lokasi fisik di luar rentang nomor seperti CC011-CC022 dan BELT002 agar tidak bocor ke Warehouse 1",
-    "Tambahkan indikator perubahan belum disimpan dan sorot tombol Simpan Semua Perubahan Zona di modal Setup Kapasitas"
+    "Sembunyikan secara default baris Display LIVE yang berada di luar batas warna agar tabel bersih dan tidak rancu",
+    "Selaraskan hitungan studio dan header bagian (available/total dan N kurang) agar hanya menghitung produk di dalam batas warna aktif",
+    "Tambahkan tombol pill opsional di header untuk menampilkan atau menyembunyikan variasi warna yang tersembunyi"
   ],
   "minSupportedVersion": "v2.0.0"
 }

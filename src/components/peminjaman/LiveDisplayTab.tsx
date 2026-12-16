@@ -205,6 +205,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
   const [showUtilityMenu, setShowUtilityMenu] = useState<boolean>(false);
   const [showSortMenu, setShowSortMenu] = useState<boolean>(false);
   const [showMobileFilterSheet, setShowMobileFilterSheet] = useState<boolean>(false);
+  const [showColorExcluded, setShowColorExcluded] = useState<boolean>(false);
   const utilityTriggerRef = useRef<HTMLButtonElement>(null);
   const sortTriggerRef = useRef<HTMLButtonElement>(null);
   const [checklistModalOpen, setChecklistModalOpen] = useState<boolean>(false);
@@ -756,46 +757,74 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
     return scopeStudios.reduce((acc, id) => acc + takeoutByStudio[id].length, 0);
   }, [takeoutByStudio, selectedStudio]);
 
-  // Studio summary metrics for sub-tab badges
+  // Studio summary metrics for sub-tab badges (mengikuti batas warna aktif agar angka konsisten dengan isi tabel)
   const studioStats = useMemo(() => {
-    const stats: Record<LiveDisplayStudio, { total: number; available: number; missing: number; whReady: number }> = {
-      SHOPEE: { total: 0, available: 0, missing: 0, whReady: 0 },
-      TIKTOK: { total: 0, available: 0, missing: 0, whReady: 0 },
-      IGLIVE: { total: 0, available: 0, missing: 0, whReady: 0 },
-      STUDIO: { total: 0, available: 0, missing: 0, whReady: 0 },
+    const stats: Record<
+      LiveDisplayStudio,
+      { total: number; rawTotal: number; available: number; missing: number; whReady: number }
+    > = {
+      SHOPEE: { total: 0, rawTotal: 0, available: 0, missing: 0, whReady: 0 },
+      TIKTOK: { total: 0, rawTotal: 0, available: 0, missing: 0, whReady: 0 },
+      IGLIVE: { total: 0, rawTotal: 0, available: 0, missing: 0, whReady: 0 },
+      STUDIO: { total: 0, rawTotal: 0, available: 0, missing: 0, whReady: 0 },
     };
     if (!currentCampaign) return stats;
 
     LIVE_DISPLAY_STUDIOS.forEach(({ id }) => {
       const list = currentCampaign.studios[id] || [];
+      stats[id].rawTotal = list.length;
+
+      const buildCandidate = (entry: LiveDisplayProductEntry) => {
+        const studioQty = channelStockByProductMap.get(entry.normalizedKey)?.[id]?.qty || 0;
+        const wh = whAvailabilityByProductMap.get(entry.normalizedKey);
+        const whTotalQty = wh?.totalQty || 0;
+        return { entry, studioQty, whTotalQty };
+      };
+
+      const gantungCandidates: Array<{ entry: LiveDisplayProductEntry; studioQty: number; whTotalQty: number }> = [];
+      const stockCandidates: Array<{ entry: LiveDisplayProductEntry; studioQty: number; whTotalQty: number }> = [];
+
       list.forEach((entry) => {
+        const dt: LiveDisplayType =
+          studioSupportsDisplayStock(id) && entry.displayType === 'stock' ? 'stock' : 'gantung';
+        const c = buildCandidate(entry);
+        if (dt === 'stock') stockCandidates.push(c);
+        else gantungCandidates.push(c);
+      });
+
+      const evaluated = [
+        ...applyColorLimitToRows(gantungCandidates, activeColorLimits.gantung),
+        ...applyColorLimitToRows(stockCandidates, activeColorLimits.stock),
+      ];
+
+      evaluated.forEach((r) => {
+        if (r.colorExcluded) return;
         stats[id].total += 1;
-        const qty = channelStockByProductMap.get(entry.normalizedKey)?.[id]?.qty || 0;
-        if (qty > 0) {
+        if (r.studioQty > 0) {
           stats[id].available += 1;
         } else {
           stats[id].missing += 1;
-          if (canViewWarehouseStock) {
-            const wh = whAvailabilityByProductMap.get(entry.normalizedKey);
-            if (wh && wh.totalQty > 0) stats[id].whReady += 1;
+          if (canViewWarehouseStock && r.whTotalQty > 0) {
+            stats[id].whReady += 1;
           }
         }
       });
     });
 
     return stats;
-  }, [currentCampaign, channelStockByProductMap, canViewWarehouseStock, whAvailabilityByProductMap]);
+  }, [currentCampaign, activeColorLimits, channelStockByProductMap, canViewWarehouseStock, whAvailabilityByProductMap]);
 
   const grandTotals = useMemo(() => {
     return LIVE_DISPLAY_STUDIOS.reduce(
       (acc, { id }) => {
         acc.total += studioStats[id].total;
+        acc.rawTotal += studioStats[id].rawTotal;
         acc.available += studioStats[id].available;
         acc.missing += studioStats[id].missing;
         acc.whReady += studioStats[id].whReady;
         return acc;
       },
-      { total: 0, available: 0, missing: 0, whReady: 0 }
+      { total: 0, rawTotal: 0, available: 0, missing: 0, whReady: 0 }
     );
   }, [studioStats]);
 
@@ -871,8 +900,10 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
       string,
       {
         totalInSection: number;
+        rawTotalInSection: number;
         availableInSection: number;
         missingInSection: number;
+        excludedInSection: number;
         rows: EvaluatedDisplayRow[];
       }
     >();
@@ -940,12 +971,22 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
 
       let availableInSection = 0;
       let missingInSection = 0;
+      let excludedInSection = 0;
       evaluatedAll.forEach((r) => {
-        if (r.isAvailable) availableInSection += 1;
-        else if (!r.colorExcluded) missingInSection += 1;
+        if (r.colorExcluded) {
+          excludedInSection += 1;
+        } else if (r.isAvailable) {
+          availableInSection += 1;
+        } else {
+          missingInSection += 1;
+        }
       });
+      const activeTotalInSection = availableInSection + missingInSection;
 
       const filtered = evaluatedAll.filter((r) => {
+        if (!showColorExcluded && r.colorExcluded) {
+          return false;
+        }
         if (q && !r.entry.productName.toLowerCase().includes(q) && !(r.entry.notes || '').toLowerCase().includes(q)) {
           return false;
         }
@@ -961,15 +1002,17 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
       filtered.sort(compareRows);
 
       out.set(sectionKey, {
-        totalInSection: evaluatedAll.length,
+        totalInSection: activeTotalInSection,
+        rawTotalInSection: evaluatedAll.length,
         availableInSection,
         missingInSection,
+        excludedInSection,
         rows: filtered,
       });
     });
 
     return out;
-  }, [currentCampaign, visibleSections, evaluateEntry, activeColorLimits, searchQuery, categoryFilter, statusFilter, sortBy]);
+  }, [currentCampaign, visibleSections, evaluateEntry, activeColorLimits, showColorExcluded, searchQuery, categoryFilter, statusFilter, sortBy]);
 
   // Autocomplete suggestions for Quick Add Product (grouped by product name, no size)
   const addSuggestions = useMemo(() => {
@@ -1963,11 +2006,13 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
   const renderSection = (studioId: LiveDisplayStudio, displayType: LiveDisplayType, sectionKey: string) => {
     const data = sectionDataMap.get(sectionKey) || {
       totalInSection: 0,
+      rawTotalInSection: 0,
       availableInSection: 0,
       missingInSection: 0,
+      excludedInSection: 0,
       rows: [],
     };
-    const { totalInSection, availableInSection, missingInSection, rows } = data;
+    const { totalInSection, rawTotalInSection, availableInSection, missingInSection, excludedInSection, rows } = data;
     const matchableCodeCount = rows.reduce((acc, r) => {
       if (r.isKnownInMaster) return acc;
       const hit =
@@ -2029,7 +2074,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
             </div>
           </td>
           <td className="py-2.5 px-3 align-middle">
-            {r.isAvailable ? (
+                {r.isAvailable ? (
               <div className="min-w-0">
                 <span className="inline-flex max-w-full min-w-0 items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60">
                   <CheckCircle2 className="w-3 h-3 shrink-0" />
@@ -2044,6 +2089,10 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                   </div>
                 )}
               </div>
+            ) : r.colorExcluded ? (
+              <span className="inline-flex max-w-full min-w-0 items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
+                <span className="truncate">Diluar Batas</span>
+              </span>
             ) : (
               <span className="inline-flex max-w-full min-w-0 items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60">
                 <AlertCircle className="w-3 h-3 shrink-0" />
@@ -2163,6 +2212,10 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                 <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60">
                   {r.studioSummary.qty} pcs
                 </span>
+              ) : r.colorExcluded ? (
+                <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
+                  Diluar Batas
+                </span>
               ) : (
                 <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60">
                   Kurang
@@ -2266,6 +2319,10 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
               {r.isAvailable ? (
                 <span className="shrink-0 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300">
                   Tersedia
+                </span>
+              ) : r.colorExcluded ? (
+                <span className="shrink-0 px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-slate-100 text-slate-500 border border-slate-200 dark:bg-slate-800 dark:text-slate-400">
+                  Diluar Batas
                 </span>
               ) : (
                 <span className="shrink-0 px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300">
@@ -2372,6 +2429,22 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                 {missingInSection} kurang
               </span>
             )}
+            {excludedInSection > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowColorExcluded((v) => !v)}
+                className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full border transition-colors cursor-pointer whitespace-nowrap ${
+                  showColorExcluded
+                    ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60'
+                    : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/70 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+                }`}
+                title="Tampilkan atau sembunyikan variasi warna di luar batas warna aktif"
+              >
+                {showColorExcluded
+                  ? `Sembunyikan ${excludedInSection} diluar batas`
+                  : `+${excludedInSection} warna lain disembunyikan`}
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -2386,7 +2459,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                 <span>Cocokkan {matchableCodeCount} Kode SKU</span>
               </button>
             )}
-            {totalInSection > 0 && (
+            {rawTotalInSection > 0 && (
               <button
                 type="button"
                 onClick={() => handleClearSection(studioId, displayType)}
@@ -2804,7 +2877,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                     <span>Jadikan Daftar Utama</span>
                   </button>
                 )}
-                {grandTotals.total > 0 && (
+                {grandTotals.rawTotal > 0 && (
                   <button
                     type="button"
                     onClick={handleClearAllStudios}
