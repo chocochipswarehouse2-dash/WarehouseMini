@@ -50,6 +50,7 @@ Wajib dibaca setiap kali mengubah modul `Analisa & Balancing Stok` (`src/utils/b
 - **Date-Partitioned Merge (`mergeOutboundPacks` & `mergeTransferPacks`)**: Re-upload tanggal tumpang-tindih menimpa tanggal yang sama bersih tanpa menggandakan angka.
 - **Inventory Overwrite (`parseInventoryCsvs`)**: Penimpaan berbasis `items[sku]` (bukan penjumlahan) + update dual-sync dari `UpdateDatabaseModal`.
 - **Auto-Detect Outlet**: Outlet baru pada CSV langsung dikenali oleh `inferOutletMeta()` (cluster otomatis dari nama kota/mall, status `CLOSED` bila mengandung kata `bazaar`/`gudang`/`shopee`, selain itu `Fisik ACTIVE`).
+- **Minimize-to-Floating-Bubble (`BalancingUploadModal`)**: Modal upload CSV DealPOS mendukung mode *minimize* via `createPortal(..., document.body)` + `DraggableFloatingBubble` (`wms_balancing_upload_minimized`) sehingga proses parsing, kompresi Gzip, dan unggah ke Supabase C tetap berjalan di background meski user berpindah tab desktop *keep-alive* (0 byte egress tambahan).
 
 ---
 

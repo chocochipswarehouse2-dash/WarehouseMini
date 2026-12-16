@@ -1,9 +1,9 @@
 {
-  "version": "v2.82.1",
-  "versionCode": 1021,
+  "version": "v2.82.2",
+  "versionCode": 1022,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1021-1945",
-  "releaseTitle": "WMS v2.82.1 — Batasi Update Resi Manual Tab Semua Pesanan",
+  "buildHash": "wms-261216-v1022-2117",
+  "releaseTitle": "WMS v2.82.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Nonaktifkan tombol dan aksi update resi manual untuk pesanan Shopee dan TikTok di Tab Semua Pesanan",
     "Pertahankan update resi langsung untuk Manual/Alter, Retur Barang, Website, WooCommerce, dan IG Live"

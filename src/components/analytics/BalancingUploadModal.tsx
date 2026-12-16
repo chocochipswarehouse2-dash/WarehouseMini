@@ -1,5 +1,7 @@
 import React, { useState, useRef } from 'react';
-import { X, Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, Loader2, Database, ShieldCheck } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { X, Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, Loader2, Database, ShieldCheck, Minimize2, Maximize2 } from 'lucide-react';
+import { DraggableFloatingBubble, BubbleDragHandle } from '../common/DraggableFloatingBubble';
 import {
   AnalyticsSourcePackRow,
   AnalyticsSnapshotMeta,
@@ -33,6 +35,7 @@ export const BalancingUploadModal: React.FC<BalancingUploadModalProps> = ({
 }) => {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isMinimized, setIsMinimized] = useState(false);
   const [progressMsg, setProgressMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -90,10 +93,104 @@ export const BalancingUploadModal: React.FC<BalancingUploadModalProps> = ({
   const totalRawMb = sourcePacks.reduce((s, p) => s + (Number(p.raw_bytes) || 0), 0) / 1024 / 1024;
   const totalGzMb = sourcePacks.reduce((s, p) => s + (Number(p.compressed_bytes) || 0), 0) / 1024 / 1024;
 
-  return (
+  const renderWithPortal = (content: React.ReactNode) =>
+    typeof document !== 'undefined' ? createPortal(content, document.body) : content;
+
+  if (isMinimized) {
+    return renderWithPortal(
+      <DraggableFloatingBubble
+        storageKey="wms_balancing_upload_minimized"
+        defaultAnchor="bottom-left"
+        defaultOffset={{ x: 16, y: 84 }}
+        zIndexClass="z-[60]"
+        className="max-w-[calc(100vw-1.5rem)]"
+        ariaLabel="Upload Data DealPOS (Diperkecil)"
+      >
+        <div className="flex items-center gap-1.5 sm:gap-2 p-2 sm:p-2.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 transition-all">
+          <BubbleDragHandle tone="light" className="-ml-0.5" />
+          <div
+            onClick={() => setIsMinimized(false)}
+            className="flex items-center gap-2.5 cursor-pointer hover:opacity-90 transition-opacity min-w-0"
+          >
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-sm shrink-0 ${
+                isProcessing
+                  ? 'bg-indigo-600'
+                  : errorMsg
+                  ? 'bg-rose-600'
+                  : 'bg-emerald-600'
+              }`}
+            >
+              {isProcessing ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : errorMsg ? (
+                <AlertTriangle className="w-4 h-4" />
+              ) : (
+                <Upload className="w-4 h-4" />
+              )}
+            </div>
+            <div className="flex flex-col pr-1 min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                  Upload Data DealPOS
+                </span>
+                {isProcessing ? (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 animate-pulse shrink-0">
+                    Memproses...
+                  </span>
+                ) : errorMsg ? (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400 shrink-0">
+                    Gagal
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
+                    {selectedFiles.length} file
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 max-w-[180px] sm:max-w-[260px] truncate">
+                {isProcessing
+                  ? (progressMsg || 'Memproses & mengompres data...')
+                  : errorMsg
+                  ? errorMsg
+                  : (selectedFiles.length > 0 ? 'Siap diproses · Klik untuk buka' : 'Klik untuk membuka kembali')}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 pl-1 border-l border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setIsMinimized(false)}
+              title="Buka Penuh"
+              aria-label="Buka Penuh Jendela Upload"
+              className="p-1.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+            >
+              <Maximize2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              disabled={isProcessing}
+              onClick={() => {
+                setIsMinimized(false);
+                onClose();
+              }}
+              title={isProcessing ? 'Proses sedang berjalan' : 'Tutup'}
+              aria-label="Tutup Jendela Upload"
+              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </DraggableFloatingBubble>
+    );
+  }
+
+  return renderWithPortal(
     <div className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-xs p-0 sm:p-4">
       <div className="w-full sm:max-w-2xl bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col max-h-[90vh]">
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
               Upload Data DealPOS (Terkompres Otomatis)
@@ -102,14 +199,27 @@ export const BalancingUploadModal: React.FC<BalancingUploadModalProps> = ({
               CSV Outbound & Transfer dihitung per bulan, lalu dikompres Gzip (~99% lebih hemat) ke Supabase C.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isProcessing}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsMinimized(true)}
+              title="Perkecil ke pojok layar (proses tetap berjalan)"
+              aria-label="Perkecil jendela upload"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <Minimize2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isProcessing}
+              title={isProcessing ? 'Tunggu proses selesai atau perkecil jendela' : 'Tutup'}
+              aria-label="Tutup jendela upload"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
@@ -226,12 +336,22 @@ export const BalancingUploadModal: React.FC<BalancingUploadModalProps> = ({
           </div>
         </div>
 
-        <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-2">
+        <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap justify-end gap-2">
+          {isProcessing && (
+            <button
+              type="button"
+              onClick={() => setIsMinimized(true)}
+              className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Minimize2 className="w-4 h-4" />
+              <span>Perkecil</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
             disabled={isProcessing}
-            className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-bold cursor-pointer"
+            className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-bold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
             Batal
           </button>

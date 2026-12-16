@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.82.1",
-  "versionCode": 1021,
+  "version": "v2.82.2",
+  "versionCode": 1022,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1021-1945",
-  "releaseTitle": "WMS v2.82.1 — Batasi Update Resi Manual Tab Semua Pesanan",
+  "buildHash": "wms-261216-v1022-2117",
+  "releaseTitle": "WMS v2.82.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Nonaktifkan tombol dan aksi update resi manual untuk pesanan Shopee dan TikTok di Tab Semua Pesanan",
     "Pertahankan update resi langsung untuk Manual/Alter, Retur Barang, Website, WooCommerce, dan IG Live"
@@ -28,6 +28,18 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.82.1",
+    "versionCode": 1021,
+    "buildDate": "16 Desember 2026",
+    "buildHash": "wms-261216-v1021-1945",
+    "releaseTitle": "WMS v2.82.1 — Batasi Update Resi Manual Tab Semua Pesanan",
+    "releaseNotes": [
+      "Nonaktifkan tombol dan aksi update resi manual untuk pesanan Shopee dan TikTok di Tab Semua Pesanan",
+      "Pertahankan update resi langsung untuk Manual/Alter, Retur Barang, Website, WooCommerce, dan IG Live"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.82.0",
     "versionCode": 1020,
@@ -115,19 +127,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Fix konsistensi total filter Semua Gedung vs Gudang 1/2/3 dan 597 vs 598 rak tampil di Dashboard Kapasitas",
       "Auto-persist langsung ke Supabase saat Tambah/Hapus Area, Zona Rak, Lokasi Spesifik, dan Gedung/Ruko",
       "Tambahkan tombol pintasan Tambah Zona Rak pada gedung kosong seperti Gudang 3 (WH NEW)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.80.3",
-    "versionCode": 1003,
-    "buildDate": "15 Desember 2026",
-    "buildHash": "wms-261215-v1003-2112",
-    "releaseTitle": "WMS v2.80.3 — Perbaikan Filter Gedung, Paste Screenshot & Akses Mix & Match",
-    "releaseNotes": [
-      "Filter tombol Semua Gedung / Gudang 1 / Gudang 2 / Gudang 3 di Dashboard Kapasitas kini memperbarui KPI, Ringkasan Zona, dan daftar lokasi secara penuh",
-      "Dukungan paste gambar atau screenshot (Ctrl+V) langsung ke Studio Mix & Match (upload otomatis ke Google Drive)",
-      "Pembatasan akses default Studio Mix & Match untuk akun chocolive (tetap dapat diatur lewat Pengaturan Sistem)"
     ],
     "minSupportedVersion": "v2.0.0"
   }

@@ -4,6 +4,10 @@
 
 ---
 
+## v2.82.2 — 16 Desember 2026
+- **Minimize Modal Upload Data DealPOS (`BalancingUploadModal.tsx`)**:
+  - Menambahkan tombol **Perkecil** (`Minimize2`) di header modal (selalu aktif bahkan saat upload sedang berjalan) dan tombol **`Perkecil`** di footer selama `isProcessing`, serta merender via `createPortal(..., document.body)` agar user bisa meminimalkan jendela ke **floating bubble** (`DraggableFloatingBubble`, bisa digeser & pindah tab desktop) sambil memantau progres pemrosesan/kompresi Gzip/unggah ke Supabase C secara langsung.
+
 ## v2.82.1 — 16 Desember 2026
 - **Batasi Update Resi Manual di Tab `Semua Pesanan` Khusus Kanal Non-Otomatis (`unifiedOrdersService.ts`, `AllOrdersUnifiedTab.tsx`)**:
   - Menyembunyikan tombol **`Isi Resi` / `Ubah Resi`** serta memblokir mutasi resi manual untuk pesanan **Shopee** dan **TikTok & Tokopedia** (karena kedua marketplace tersebut menggunakan nomor resi otomatis dari sistem ekspedisi/impor).
