@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.83.1",
-  "versionCode": 1031,
+  "version": "v2.83.2",
+  "versionCode": 1032,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1031-2226",
-  "releaseTitle": "WMS v2.83.1 — Perapian Visual Tampak Rak & Kartu Koli/Box Sesuai Tema WMS",
+  "buildHash": "wms-261216-v1032-2246",
+  "releaseTitle": "WMS v2.83.2 — Lipatan Baju Warna Produk Aktual & Papan Rak Hangat di Tampak Rak",
   "releaseNotes": [
-    "Desain ulang visual Tampak Rak agar menyatu dengan tema WMS (rangka rak arsitektural halus, tumpukan baju minimalis bersih tanpa clipart kartun, grid 3-4 unit proporsional, dek Koli Atas ringkas, dan kartu Koli/Box serasi dengan Grid Kapasitas)."
+    "Perkaya visual Tampak Rak v2.83.1 tanpa merombak tema WMS: kompartemen rak kini memakai papan kayu tipis dengan garis indikator kapasitas, tumpukan lipatan baju 3D bertingkat sesuai warna produk aktual dari stok (dengan toggle Warna Produk / Warna Status), serta aksen tape kraft halus & pratinjau warna isi pada kartu Koli/Box."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.83.1",
+    "versionCode": 1031,
+    "buildDate": "16 Desember 2026",
+    "buildHash": "wms-261216-v1031-2226",
+    "releaseTitle": "WMS v2.83.1 — Perapian Visual Tampak Rak & Kartu Koli/Box Sesuai Tema WMS",
+    "releaseNotes": [
+      "Desain ulang visual Tampak Rak agar menyatu dengan tema WMS (rangka rak arsitektural halus, tumpukan baju minimalis bersih tanpa clipart kartun, grid 3-4 unit proporsional, dek Koli Atas ringkas, dan kartu Koli/Box serasi dengan Grid Kapasitas)."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.83.0",
     "versionCode": 1030,
@@ -110,19 +121,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Wariskan penempatan gedung dan zona resmi untuk lokasi fisik di luar rentang nomor seperti CC011-CC022 dan BELT002 agar tidak bocor ke Warehouse 1",
       "Tambahkan indikator perubahan belum disimpan dan sorot tombol Simpan Semua Perubahan Zona di modal Setup Kapasitas"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.80.6",
-    "versionCode": 1006,
-    "buildDate": "16 Desember 2026",
-    "buildHash": "wms-261216-v1006-1024",
-    "releaseTitle": "WMS v2.80.6 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Perbaiki keterangan Keperluan Peminjaman agar spesifik Display Gantung atau Display Stock dan sesuai lokasi aktif (mis. Lengkapi Display Stock TikTok)",
-      "Tambahkan konfirmasi Ganti Daftar Pinjam vs Gabungkan Tanpa Gandakan SKU agar qty tidak otomatis mengganda jadi 2 pcs saat cart belum disubmit",
-      "Konsolidasikan filter Display LIVE mobile ke Slide-Up Bottom Sheet agar lebih ringkas di HP"
     ],
     "minSupportedVersion": "v2.0.0"
   }

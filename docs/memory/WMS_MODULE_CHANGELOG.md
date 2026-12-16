@@ -4,6 +4,12 @@
 
 ---
 
+## v2.83.2 — 16 Desember 2026
+- **Lipatan Baju Warna Produk Aktual & Papan Rak Hangat di `Tampak Rak` (`RackVisualElevationView.tsx`)**:
+  - Mempertahankan penuh arsitektur kartu & proporsi tema WMS **`v2.83.1`** sambil memadukan elemen taktil terbaik dari referensi rak storage fisik (`extractGarmentColorHex`, `buildBayFoldStacks`, `ShelfBayFoldedStack`).
+  - Kompartemen rak (`h-[50px]`) kini memiliki kedalaman rak halus, tepi papan kayu hangat (`#c29b73`/`#7c5e3f`) dengan garis indikator status kapasitas tersemat di papan, serta hingga `6` lapis lipatan kain 3D yang mewarisi **warna produk aktual** dari `slot.items` (0-byte egress).
+  - Menambahkan legenda ringkas + toggle segmen **`Warna Produk`** | **`Warna Status`** di bar atas, serta aksen tape kraft halus dan strip mini swatch warna isi produk pada kartu wadah **`Koli / Box`**.
+
 ## v2.83.1 — 16 Desember 2026
 - **Perapian Visual `Tampak Rak` & Kartu `Koli / Box` Sesuai Tema WMS (`RackVisualElevationView.tsx`)**:
   - Mendesain ulang tampilan **`Tampak Rak`** agar menyatu penuh dengan desain sistem WMS Inventory (kartu `bg-white dark:bg-[#131d31]` lembut, rangka rak arsitektural tipis `border-slate-300/600` menggantikan garis hitam keras, serta grid proporsional 2–4 unit `md:grid-cols-2 2xl:grid-cols-3 min-[2000px]:grid-cols-4`).

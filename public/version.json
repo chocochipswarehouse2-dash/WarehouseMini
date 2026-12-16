@@ -1,11 +1,11 @@
 {
-  "version": "v2.83.1",
-  "versionCode": 1031,
+  "version": "v2.83.2",
+  "versionCode": 1032,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1031-2226",
-  "releaseTitle": "WMS v2.83.1 — Perapian Visual Tampak Rak & Kartu Koli/Box Sesuai Tema WMS",
+  "buildHash": "wms-261216-v1032-2246",
+  "releaseTitle": "WMS v2.83.2 — Lipatan Baju Warna Produk Aktual & Papan Rak Hangat di Tampak Rak",
   "releaseNotes": [
-    "Desain ulang visual Tampak Rak agar menyatu dengan tema WMS (rangka rak arsitektural halus, tumpukan baju minimalis bersih tanpa clipart kartun, grid 3-4 unit proporsional, dek Koli Atas ringkas, dan kartu Koli/Box serasi dengan Grid Kapasitas)."
+    "Perkaya visual Tampak Rak v2.83.1 tanpa merombak tema WMS: kompartemen rak kini memakai papan kayu tipis dengan garis indikator kapasitas, tumpukan lipatan baju 3D bertingkat sesuai warna produk aktual dari stok (dengan toggle Warna Produk / Warna Status), serta aksen tape kraft halus & pratinjau warna isi pada kartu Koli/Box."
   ],
   "minSupportedVersion": "v2.0.0"
 }
