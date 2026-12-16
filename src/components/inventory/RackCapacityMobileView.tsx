@@ -16,9 +16,16 @@ import {
   Sliders,
   Trash2,
   MapPin,
+  Layers,
 } from 'lucide-react';
 import type { PutawayTask } from '../../types';
-import type { ComputedRackSlot, RackStatusLevel, RackZoneColor } from '../../services/rackCapacityService';
+import type {
+  ComputedRackSlot,
+  RackCapacityConfig,
+  RackStatusLevel,
+  RackZoneColor,
+} from '../../services/rackCapacityService';
+import { RackVisualElevationView } from './RackVisualElevationView';
 
 // Local structural types matching RackCapacityDashboard summaryStats
 export interface MobileZoneStat {
@@ -161,6 +168,12 @@ export interface RackCapacityMobileViewProps {
   // Putaway badge maps
   activePutawayBySource: Map<string, PutawayTask>;
   reservedDestQtyMap: Map<string, number>;
+  // Visual rack elevation props
+  config: RackCapacityConfig;
+  allSlots: ComputedRackSlot[];
+  slotByLokasi: Map<string, ComputedRackSlot>;
+  selectedBuildingId: string;
+  onOpenRackUnitsSetup?: (zoneId: string) => void;
 }
 
 function getMobileStatusStyle(status: RackStatusLevel) {
@@ -253,8 +266,13 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
   onOpenMultiPurge,
   activePutawayBySource,
   reservedDestQtyMap,
+  config,
+  allSlots,
+  slotByLokasi,
+  selectedBuildingId,
+  onOpenRackUnitsSetup,
 }) => {
-  const [mobileDisplayMode, setMobileDisplayMode] = useState<'LIST' | 'MAP'>('LIST');
+  const [mobileDisplayMode, setMobileDisplayMode] = useState<'LIST' | 'MAP' | 'VISUAL'>('LIST');
   const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false);
 
   const activeFiltersCount =
@@ -627,7 +645,7 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
             )}
           </div>
 
-          {/* Tactile Segmented Toggle: Daftar vs Peta 3-Kolom */}
+          {/* Tactile Segmented Toggle: Daftar vs Peta 3-Kolom vs Tampak Rak */}
           <div className="flex items-center p-1 bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-2xl h-11 shrink-0 shadow-2xs">
             <button
               type="button"
@@ -654,6 +672,19 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
               title="Peta Rak 3 Kolom"
             >
               <LayoutGrid className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileDisplayMode('VISUAL')}
+              className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                mobileDisplayMode === 'VISUAL'
+                  ? 'bg-slate-900 text-white dark:bg-indigo-600'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+              aria-label="Tampilan Tampak Rak"
+              title="Tampak Rak Bertingkat & Koli"
+            >
+              <Layers className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -832,7 +863,7 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
             );
           })}
         </div>
-      ) : (
+      ) : mobileDisplayMode === 'MAP' ? (
         /* 3-COLUMN COMPACT VISUAL RACK HEATMAP (15-18 racks visible per screen on phone!) */
         <div className="grid grid-cols-3 gap-2">
           {filteredSlots.map((slot) => {
@@ -902,6 +933,23 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
             );
           })}
         </div>
+      ) : (
+        <RackVisualElevationView
+          config={config}
+          filteredSlots={filteredSlots}
+          allSlots={allSlots}
+          slotByLokasi={slotByLokasi}
+          selectedBuildingId={selectedBuildingId}
+          canMultiSelectRacks={canMultiSelectRacks}
+          isMultiSelectMode={isMultiSelectMode}
+          selectedMultiLocs={selectedMultiLocs}
+          activePutawayBySource={activePutawayBySource}
+          reservedDestQtyMap={reservedDestQtyMap}
+          canManageCapacityConfig={canManageCapacityConfig}
+          onSelectRack={onSelectRack}
+          onToggleMultiRack={(loc) => onToggleMultiRack(loc)}
+          onOpenRackUnitsSetup={onOpenRackUnitsSetup}
+        />
       )}
 
       <div className="text-center text-[10.5px] text-slate-400 font-mono tabular-nums pt-1">

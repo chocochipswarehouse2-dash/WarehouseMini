@@ -227,6 +227,18 @@ export const DEFAULT_WAREHOUSE_BUILDINGS: WarehouseBuilding[] = [
   },
 ];
 
+export type StorageContainerType = 'RACK' | 'KOLI_BOX';
+
+export interface RackUnitConfig {
+  id: string;
+  zoneId: string;
+  unitIndex: number;
+  label: string;
+  columns: 3 | 4;
+  tierLocations: string[];          // Ordered top-to-bottom e.g. ['F001','F002','F003','F004']
+  overheadKoliLocations: string[];  // Ordered left-to-right e.g. ['KF001','KF002','KF003','KF004']
+}
+
 export interface RackZoneRule {
   id: string;
   area: string;         // e.g. 'Warehouse', 'Koli', 'Blok F', 'Aksesoris', 'Transit', 'Perbaikan'
@@ -241,6 +253,12 @@ export interface RackZoneRule {
   isUnlimitedCapacity?: boolean;
   color: RackZoneColor;
   warehouseId?: string; // Target building ID (e.g. 'gudang_1', 'gudang_2_blok_f', 'gudang_3_wh_new')
+  storageType?: StorageContainerType;
+  levelsPerUnit?: number;
+  defaultColumnsPerUnit?: 3 | 4;
+  tierOrder?: 'TOP_TO_BOTTOM' | 'BOTTOM_TO_TOP';
+  overheadKoliPrefix?: string;
+  overheadKoliDefaultCapacity?: number;
 }
 
 export function getDefaultWarehouseIdForZone(
@@ -284,6 +302,7 @@ export interface RackCapacityConfig {
   customAreas?: CustomAreaDefinition[];
   dealposComparisonGroups?: DealposComparisonGroup[];
   zones: RackZoneRule[];
+  rackUnits?: RackUnitConfig[];
   overrides: Record<string, RackLocationOverride>;
   evacuationRule?: AbcdToKoliRuleConfig;
   refillMaxPerSkuAbcd?: number;
@@ -323,7 +342,33 @@ export interface ComputedRackSlot {
   simulatedStatus: RackStatusLevel;
   isOverridden: boolean;
   isUnlimitedCapacity?: boolean;
+  storageType?: StorageContainerType;
   notes?: string;
+}
+
+export function isSemanticKoliCode(lokasi: string): boolean {
+  const l = String(lokasi || '').trim().toUpperCase();
+  return /^K[A-Z]-?\d{1,4}$/i.test(l);
+}
+
+export function resolveZoneStorageType(
+  zoneOrArea: Pick<RackZoneRule, 'area' | 'storageType'> | string
+): StorageContainerType {
+  if (typeof zoneOrArea === 'object' && zoneOrArea) {
+    if (zoneOrArea.storageType === 'RACK' || zoneOrArea.storageType === 'KOLI_BOX') {
+      return zoneOrArea.storageType;
+    }
+    const a = String(zoneOrArea.area || '').trim().toUpperCase();
+    if (a === 'KOLIAN' || a === 'KOLI' || a === 'PERBAIKAN' || a === 'TRANSIT') {
+      return 'KOLI_BOX';
+    }
+    return 'RACK';
+  }
+  const a = String(zoneOrArea || '').trim().toUpperCase();
+  if (a === 'KOLIAN' || a === 'KOLI' || a === 'PERBAIKAN' || a === 'TRANSIT') {
+    return 'KOLI_BOX';
+  }
+  return 'RACK';
 }
 
 export function isUnlimitedCapacityArea(area: string, lokasi?: string): boolean {
@@ -737,7 +782,7 @@ export function getDefaultRackCapacityConfig(): RackCapacityConfig {
   }));
   syncDynamicRulesFromConfig(defaultZones, {}, defaultAreas);
   return {
-    version: 11,
+    version: 12,
     updatedAt: new Date().toISOString(),
     buildings: DEFAULT_WAREHOUSE_BUILDINGS.map((b) => ({
       ...b,
@@ -746,6 +791,7 @@ export function getDefaultRackCapacityConfig(): RackCapacityConfig {
     customAreas: defaultAreas,
     dealposComparisonGroups: defaultComparison,
     zones: defaultZones,
+    rackUnits: [],
     overrides: {},
     evacuationRule: { ...DEFAULT_ABCD_TO_KOLI_RULE },
     refillMaxPerSkuAbcd: 12,
@@ -1074,14 +1120,41 @@ export function normalizeAndMigrateRackConfig(raw: RackCapacityConfig): RackCapa
   const normalizedOverrides = raw.overrides || {};
   syncDynamicRulesFromConfig(finalZones, normalizedOverrides, mergedAreas);
 
+  const normalizedUnits: RackUnitConfig[] = Array.isArray(raw.rackUnits)
+    ? raw.rackUnits
+        .filter((u) => u && String(u.zoneId || '').trim() && Array.isArray(u.tierLocations) && u.tierLocations.length > 0)
+        .map((u, idx) => {
+          const cols: 3 | 4 = Number(u.columns) === 3 ? 3 : 4;
+          const tiers = u.tierLocations
+            .map((l) => String(l || '').trim().toUpperCase())
+            .filter(Boolean);
+          const koliLocs = Array.isArray(u.overheadKoliLocations)
+            ? u.overheadKoliLocations
+                .map((l) => String(l || '').trim().toUpperCase())
+                .filter(Boolean)
+                .slice(0, cols)
+            : [];
+          return {
+            id: String(u.id || `unit_${u.zoneId}_${idx + 1}`).trim(),
+            zoneId: String(u.zoneId).trim(),
+            unitIndex: Math.max(1, Number(u.unitIndex) || idx + 1),
+            label: String(u.label || `Unit ${idx + 1}`).trim(),
+            columns: cols,
+            tierLocations: tiers,
+            overheadKoliLocations: koliLocs,
+          };
+        })
+    : [];
+
   return {
-    version: Math.max(11, raw.version || 11),
+    version: Math.max(12, raw.version || 12),
     updatedAt: raw.updatedAt || new Date().toISOString(),
     updatedBy: raw.updatedBy,
     buildings: mergedBuildings,
     customAreas: mergedAreas,
     dealposComparisonGroups: mergedComparison,
     zones: finalZones,
+    rackUnits: normalizedUnits,
     overrides: normalizedOverrides,
     evacuationRule: migratedEvac,
     refillMaxPerSkuAbcd: Math.max(1, Number(raw.refillMaxPerSkuAbcd) || 12),
@@ -1344,6 +1417,16 @@ function inferZoneForUnmappedLocation(lokasi: string): {
         category: 'Koli Z',
         defaultMaxCapacity: 100,
         color: 'emerald',
+      };
+    }
+    if (isSemanticKoliCode(loc)) {
+      return {
+        area: 'Kolian',
+        zoneId: `zone_koli_${loc.slice(0, 2)}`,
+        zoneName: `Lokasi Koli ${loc.slice(0, 2)}`,
+        category: `Koli ${loc.slice(0, 2)}`,
+        defaultMaxCapacity: 50,
+        color: 'amber',
       };
     }
     return {
@@ -1632,6 +1715,7 @@ export function computeAllRackSlots(
       maxCapacity: number;
       isOverridden: boolean;
       isUnlimitedCapacity?: boolean;
+      storageType?: StorageContainerType;
       notes?: string;
     }
   >();
@@ -1639,6 +1723,7 @@ export function computeAllRackSlots(
   for (const zone of config.zones) {
     const locs = expandZoneLocations(zone);
     const zoneWhId = zone.warehouseId || getDefaultWarehouseIdForZone(zone);
+    const zoneStorage = resolveZoneStorageType(zone);
     for (const loc of locs) {
       slotMetaMap.set(loc, {
         lokasi: loc,
@@ -1651,6 +1736,34 @@ export function computeAllRackSlots(
         maxCapacity: zone.defaultMaxCapacity,
         isOverridden: false,
         isUnlimitedCapacity: Boolean(zone.isUnlimitedCapacity || isUnlimitedCapacityArea(zone.area, loc)),
+        storageType: zoneStorage,
+      });
+    }
+  }
+
+  // 3B. Register explicitly mapped overhead Koli locations from rackUnits so semantic Koli slots (KF/KG/R/etc.)
+  // automatically appear live with stock & capacity without requiring duplicate zone setup.
+  const zonesByIdPre = new Map(config.zones.map((z) => [z.id, z]));
+  for (const unit of config.rackUnits || []) {
+    const parentZone = zonesByIdPre.get(unit.zoneId);
+    if (!parentZone) continue;
+    const parentWhId = parentZone.warehouseId || getDefaultWarehouseIdForZone(parentZone);
+    const overheadCap = Math.max(1, Number(parentZone.overheadKoliDefaultCapacity) || 50);
+    for (const kLocRaw of unit.overheadKoliLocations || []) {
+      const kLoc = String(kLocRaw || '').trim().toUpperCase();
+      if (!kLoc || slotMetaMap.has(kLoc)) continue;
+      slotMetaMap.set(kLoc, {
+        lokasi: kLoc,
+        area: 'Kolian',
+        warehouseId: parentWhId,
+        zoneId: `zone_koli_overhead_${parentZone.id}`,
+        zoneName: `Koli Atas ${parentZone.zoneName}`,
+        category: `Koli ${parentZone.category || parentZone.zoneName}`,
+        color: 'amber',
+        maxCapacity: overheadCap,
+        isOverridden: false,
+        isUnlimitedCapacity: false,
+        storageType: 'KOLI_BOX',
       });
     }
   }
@@ -1813,11 +1926,118 @@ export function computeAllRackSlots(
       simulatedStatus: getRackStatusLevel(simulatedQty, maxCap, isUnlimited),
       isOverridden: meta.isOverridden,
       isUnlimitedCapacity: isUnlimited,
+      storageType: meta.storageType || resolveZoneStorageType(meta.area),
       notes: meta.notes,
     });
   });
 
   return result.sort((a, b) => a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true }));
+}
+
+export function getDefaultOverheadKoliPrefix(zone: Pick<RackZoneRule, 'prefix' | 'overheadKoliPrefix'>): string {
+  if (zone.overheadKoliPrefix && zone.overheadKoliPrefix.trim()) {
+    return zone.overheadKoliPrefix.trim().toUpperCase();
+  }
+  const cleanPref = String(zone.prefix || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!cleanPref) return 'KR';
+  return cleanPref.startsWith('K') ? cleanPref : `K${cleanPref}`;
+}
+
+export function buildAutoRackUnitsForZone(
+  zone: RackZoneRule,
+  existingUnits: RackUnitConfig[] = [],
+  options?: {
+    levelsPerUnit?: number;
+    defaultColumns?: 3 | 4;
+    tierOrder?: 'TOP_TO_BOTTOM' | 'BOTTOM_TO_TOP';
+    overheadKoliPrefix?: string;
+  }
+): RackUnitConfig[] {
+  const expanded = expandZoneLocations(zone);
+  if (expanded.length === 0) return [];
+
+  const levels = Math.max(1, Math.min(8, Number(options?.levelsPerUnit ?? zone.levelsPerUnit) || 4));
+  const defCols: 3 | 4 =
+    Number(options?.defaultColumns ?? zone.defaultColumnsPerUnit) === 3 ? 3 : 4;
+  const order = options?.tierOrder ?? zone.tierOrder ?? 'TOP_TO_BOTTOM';
+  const koliPrefix = (
+    options?.overheadKoliPrefix || getDefaultOverheadKoliPrefix(zone)
+  )
+    .trim()
+    .toUpperCase();
+
+  const existingByIndex = new Map<number, RackUnitConfig>();
+  for (const u of existingUnits) {
+    if (u.zoneId === zone.id) {
+      existingByIndex.set(u.unitIndex, u);
+    }
+  }
+
+  const units: RackUnitConfig[] = [];
+  let koliCounter = 1;
+
+  for (let i = 0; i < expanded.length; i += levels) {
+    const unitIndex = Math.floor(i / levels) + 1;
+    const chunk = expanded.slice(i, i + levels);
+    const tierLocations = order === 'BOTTOM_TO_TOP' ? [...chunk].reverse() : chunk;
+    const prevUnit = existingByIndex.get(unitIndex);
+    const cols: 3 | 4 = prevUnit ? prevUnit.columns : defCols;
+
+    let overheadKoliLocations: string[] = [];
+    if (prevUnit && prevUnit.overheadKoliLocations.length === cols && !options?.overheadKoliPrefix) {
+      overheadKoliLocations = [...prevUnit.overheadKoliLocations];
+      koliCounter += cols;
+    } else {
+      for (let k = 0; k < cols; k++) {
+        overheadKoliLocations.push(`${koliPrefix}${String(koliCounter++).padStart(3, '0')}`);
+      }
+    }
+
+    const firstLoc = chunk[0];
+    const lastLoc = chunk[chunk.length - 1];
+    units.push({
+      id: prevUnit?.id || `unit_${zone.id}_${unitIndex}`,
+      zoneId: zone.id,
+      unitIndex,
+      label: firstLoc === lastLoc ? `Unit ${unitIndex} (${firstLoc})` : `Unit ${unitIndex} (${firstLoc}–${lastLoc})`,
+      columns: cols,
+      tierLocations,
+      overheadKoliLocations,
+    });
+  }
+
+  return units;
+}
+
+export function resolveZoneRackUnits(
+  zone: RackZoneRule,
+  config: RackCapacityConfig
+): RackUnitConfig[] {
+  const configured = (config.rackUnits || [])
+    .filter((u) => u.zoneId === zone.id && u.tierLocations.length > 0)
+    .sort((a, b) => a.unitIndex - b.unitIndex);
+  if (configured.length > 0) return configured;
+  return buildAutoRackUnitsForZone(zone);
+}
+
+export function buildRackToOverheadKoliMap(config: RackCapacityConfig): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  for (const zone of config.zones || []) {
+    if (resolveZoneStorageType(zone) !== 'RACK') continue;
+    const units = resolveZoneRackUnits(zone, config);
+    for (const unit of units) {
+      const koliList = (unit.overheadKoliLocations || [])
+        .map((k) => String(k || '').trim().toUpperCase())
+        .filter(Boolean);
+      if (koliList.length === 0) continue;
+      for (const tierLoc of unit.tierLocations || []) {
+        const key = String(tierLoc || '').trim().toUpperCase();
+        if (!key) continue;
+        map.set(key, koliList);
+      }
+    }
+  }
+  return map;
 }
 
 export const RACK_SAFE_TARGET_PERCENT = 75; // Maksimal keterisian 75% untuk rak tujuan agar barang tidak sesak dan picker leluasa
@@ -1931,7 +2151,7 @@ export function isPutawayEligibleSource(area: string, lokasi: string): boolean {
   if (a === 'TRANSIT' || l === 'X' || l === 'TRANSIT' || /^X-?\d+$/.test(l)) {
     return true;
   }
-  if (a === 'KOLIAN' || a === 'KOLI' || /^[RVZ]-?\d+$/.test(l)) {
+  if (a === 'KOLIAN' || a === 'KOLI' || /^[RVZ]-?\d+$/.test(l) || isSemanticKoliCode(l)) {
     return true;
   }
   return false;
@@ -2031,7 +2251,7 @@ export function getKoliToAbcdRefillSummary(
   for (const s of allSlots) {
     const isKoli =
       (s.area.toUpperCase() === 'KOLIAN' || s.area.toUpperCase() === 'KOLI') &&
-      /^[RVZ]\d+$/i.test(s.lokasi);
+      (/^[RVZ]-?\d+$/i.test(s.lokasi) || isSemanticKoliCode(s.lokasi));
     if (!isKoli || s.currentQty <= 0) continue;
 
     for (const it of s.items) {
@@ -2116,7 +2336,7 @@ export function generateConsolidatedKoliRefillMoves(
   for (const s of allSlots) {
     const isKoli =
       (s.area.toUpperCase() === 'KOLIAN' || s.area.toUpperCase() === 'KOLI') &&
-      /^[RVZ]\d+$/i.test(s.lokasi);
+      (/^[RVZ]-?\d+$/i.test(s.lokasi) || isSemanticKoliCode(s.lokasi));
     if (!isKoli || s.currentQty <= 0) continue;
 
     const list: RefillCandidateItem[] = [];
@@ -2310,6 +2530,7 @@ export interface TargetedReplenishItem {
   recommendedQty: number;
   urgency: 'KOSONG' | 'TIPIS';
   reasonLabel: string;
+  isOverheadOfTarget?: boolean;
 }
 
 export interface TargetedReplenishRackSummary {
@@ -2341,6 +2562,7 @@ export interface TargetedRackReplenishOptions {
   sourceMode?: 'KOLI_ONLY' | 'KOLI_AND_TRANSIT';
   categoryMode?: 'STRICT' | 'ALL';
   includeZeroOnly?: boolean;
+  overheadKoliByTargetRack?: Map<string, string[]>;
 }
 
 export interface TargetedRackReplenishPlan {
@@ -2384,7 +2606,8 @@ function isReplenishSourceLocation(
 ): boolean {
   const a = (area || '').trim().toUpperCase();
   const l = (lokasi || '').trim().toUpperCase();
-  const isKoli = a === 'KOLIAN' || a === 'KOLI' || /^[RVZ]-?\d+$/i.test(l);
+  const isKoli =
+    a === 'KOLIAN' || a === 'KOLI' || /^[RVZ]-?\d+$/i.test(l) || isSemanticKoliCode(l);
   if (isKoli) return true;
   if (sourceMode === 'KOLI_AND_TRANSIT') {
     const isTransit = a === 'TRANSIT' || l === 'X' || l === 'TRANSIT' || /^X-?\d+$/i.test(l);
@@ -2476,6 +2699,7 @@ export function generateTargetedRackReplenishPlan(
     sourceMode = 'KOLI_ONLY',
     categoryMode = 'STRICT',
     includeZeroOnly = false,
+    overheadKoliByTargetRack,
   } = options;
 
   const slotByLoc = new Map<string, ComputedRackSlot>();
@@ -2600,6 +2824,17 @@ export function generateTargetedRackReplenishPlan(
     availableQty: number;
     currentMainRackQty: number;
     existingMainRacks: string[];
+    isOverheadOfTarget: boolean;
+  }
+
+  const targetOverheadKoliSet = new Set<string>();
+  if (overheadKoliByTargetRack && overheadKoliByTargetRack.size > 0) {
+    for (const bin of targetBins) {
+      const koliList = overheadKoliByTargetRack.get(bin.slot.lokasi.toUpperCase()) || [];
+      for (const kl of koliList) {
+        targetOverheadKoliSet.add(kl.toUpperCase());
+      }
+    }
   }
 
   const rawPool: SourcePoolEntry[] = [];
@@ -2646,6 +2881,7 @@ export function generateTargetedRackReplenishPlan(
         availableQty: availQty,
         currentMainRackQty: currentMain,
         existingMainRacks: skuMainRacks.get(skuUp) || [],
+        isOverheadOfTarget: targetOverheadKoliSet.has(fromLocUp),
       });
     }
   }
@@ -2670,6 +2906,7 @@ export function generateTargetedRackReplenishPlan(
   interface ModelGroup {
     baseModel: string;
     hasZeroStock: boolean;
+    hasOverheadKoli: boolean;
     minMainRackQty: number;
     totalKoliQty: number;
     sameBuilding: boolean;
@@ -2687,6 +2924,7 @@ export function generateTargetedRackReplenishPlan(
   const modelGroups: ModelGroup[] = [];
   groupMap.forEach((entries, baseModel) => {
     let hasZero = false;
+    let hasOverhead = false;
     let minMain = Number.MAX_SAFE_INTEGER;
     let totalKoli = 0;
     let sameBldg = false;
@@ -2694,6 +2932,7 @@ export function generateTargetedRackReplenishPlan(
 
     for (const e of entries) {
       if (e.currentMainRackQty === 0) hasZero = true;
+      if (e.isOverheadOfTarget) hasOverhead = true;
       if (e.currentMainRackQty < minMain) minMain = e.currentMainRackQty;
       totalKoli += e.availableQty;
       koliLocs.add(e.fromLokasi);
@@ -2706,6 +2945,9 @@ export function generateTargetedRackReplenishPlan(
       if (a.currentMainRackQty !== b.currentMainRackQty) {
         return a.currentMainRackQty - b.currentMainRackQty;
       }
+      if (a.isOverheadOfTarget !== b.isOverheadOfTarget) {
+        return a.isOverheadOfTarget ? -1 : 1;
+      }
       const rankA = getReplenishSizeRank(a.size);
       const rankB = getReplenishSizeRank(b.size);
       if (rankA !== rankB) return rankA - rankB;
@@ -2716,6 +2958,7 @@ export function generateTargetedRackReplenishPlan(
     modelGroups.push({
       baseModel,
       hasZeroStock: hasZero,
+      hasOverheadKoli: hasOverhead,
       minMainRackQty: minMain,
       totalKoliQty: totalKoli,
       sameBuilding: sameBldg,
@@ -2726,6 +2969,7 @@ export function generateTargetedRackReplenishPlan(
 
   modelGroups.sort((a, b) => {
     if (a.hasZeroStock !== b.hasZeroStock) return a.hasZeroStock ? -1 : 1;
+    if (a.hasOverheadKoli !== b.hasOverheadKoli) return a.hasOverheadKoli ? -1 : 1;
     if (a.minMainRackQty !== b.minMainRackQty) return a.minMainRackQty - b.minMainRackQty;
     if (b.totalKoliQty !== a.totalKoliQty) return b.totalKoliQty - a.totalKoliQty;
     if (a.sameBuilding !== b.sameBuilding) return a.sameBuilding ? -1 : 1;
@@ -2763,8 +3007,17 @@ export function generateTargetedRackReplenishPlan(
       if (eligibleBins.length === 0) continue;
 
       let chosenBin: TargetRackBin | undefined;
+      const fromLocUp = entry.fromLokasi.toUpperCase();
+      // 0) Prefer selected target rack that sits directly underneath this overhead Koli box
+      if (overheadKoliByTargetRack) {
+        chosenBin = eligibleBins.find((b) =>
+          (overheadKoliByTargetRack.get(b.slot.lokasi.toUpperCase()) || []).includes(fromLocUp)
+        );
+      }
       // 1) Prefer selected rack already receiving/containing the same base product model
-      chosenBin = eligibleBins.find((b) => b.existingBaseModels.has(entry.baseModel));
+      if (!chosenBin) {
+        chosenBin = eligibleBins.find((b) => b.existingBaseModels.has(entry.baseModel));
+      }
       // 2) Else prefer earliest selected rack that can fit this item cleanly
       if (!chosenBin) {
         const wanted = Math.min(entry.availableQty, skuNeedCap);
@@ -2789,10 +3042,11 @@ export function generateTargetedRackReplenishPlan(
         entry.existingMainRacks.length > 0
           ? ` di ${entry.existingMainRacks.slice(0, 2).join(', ')}`
           : '';
+      const overheadPrefix = entry.isOverheadOfTarget ? 'Koli di atas rak · ' : '';
       const reasonLabel =
         urgency === 'KOSONG'
-          ? `Kosong di rak · Koli ada ${entry.availableQty} pcs`
-          : `Stok tipis (${entry.currentMainRackQty} pcs${existingRacksHint}) · Koli ada ${entry.availableQty} pcs`;
+          ? `${overheadPrefix}Kosong di rak · Koli ada ${entry.availableQty} pcs`
+          : `${overheadPrefix}Stok tipis (${entry.currentMainRackQty} pcs${existingRacksHint}) · Koli ada ${entry.availableQty} pcs`;
 
       const recItem: TargetedReplenishItem = {
         id: `tr_${entry.fromLokasi}_${chosenBin.slot.lokasi}_${entry.sku}`,
@@ -2813,6 +3067,7 @@ export function generateTargetedRackReplenishPlan(
         recommendedQty: take,
         urgency,
         reasonLabel,
+        isOverheadOfTarget: entry.isOverheadOfTarget,
       };
 
       chosenBin.items.push(recItem);

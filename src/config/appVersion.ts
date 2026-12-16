@@ -15,19 +15,30 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.82.2",
-  "versionCode": 1022,
+  "version": "v2.83.0",
+  "versionCode": 1030,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1022-2117",
-  "releaseTitle": "WMS v2.82.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261216-v1030-2121",
+  "releaseTitle": "WMS v2.83.0 — Tampak Rak Bertingkat, Pemetaan Koli Atas & Wadah Koli/Box",
   "releaseNotes": [
-    "Nonaktifkan tombol dan aksi update resi manual untuk pesanan Shopee dan TikTok di Tab Semua Pesanan",
-    "Pertahankan update resi langsung untuk Manual/Alter, Retur Barang, Website, WooCommerce, dan IG Live"
+    "Tambah visualisasi Tampak Rak (3/4 sekat, 4 susun atas-bawah + animasi tumpukan baju), pemetaan Koli atas per unit rak & koli semantik hibrid (KA/KF/KG + R/V/Z), tipe wadah Koli/Box untuk Perbaikan (Koli CC/DF), dan prioritas replenish dari Koli di atas rak."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.82.2",
+    "versionCode": 1022,
+    "buildDate": "16 Desember 2026",
+    "buildHash": "wms-261216-v1022-2117",
+    "releaseTitle": "WMS v2.82.2 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Nonaktifkan tombol dan aksi update resi manual untuk pesanan Shopee dan TikTok di Tab Semua Pesanan",
+      "Pertahankan update resi langsung untuk Manual/Alter, Retur Barang, Website, WooCommerce, dan IG Live"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.82.1",
     "versionCode": 1021,
@@ -114,19 +125,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Kartu Area Dashboard Kapasitas kini 100% dinamis mengikuti Setup Area dan Zona aktif di setiap gedung",
       "Hilangkan tampilan ganda di Head Office dan gedung ber-area tunggal maupun zona 1-rak",
       "Dukungan filter dinamis untuk Area kustom baru di Desktop dan Mobile tanpa hardcode"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.80.4",
-    "versionCode": 1004,
-    "buildDate": "16 Desember 2026",
-    "buildHash": "wms-261216-v1004-0844",
-    "releaseTitle": "WMS v2.80.4 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Fix konsistensi total filter Semua Gedung vs Gudang 1/2/3 dan 597 vs 598 rak tampil di Dashboard Kapasitas",
-      "Auto-persist langsung ke Supabase saat Tambah/Hapus Area, Zona Rak, Lokasi Spesifik, dan Gedung/Ruko",
-      "Tambahkan tombol pintasan Tambah Zona Rak pada gedung kosong seperti Gudang 3 (WH NEW)"
     ],
     "minSupportedVersion": "v2.0.0"
   }

@@ -28,6 +28,7 @@ import {
   loadLocalRackCapacityConfig,
   normalizeAndMigrateRackConfig,
   persistRackCapacityConfig,
+  resolveZoneStorageType,
   type CustomAreaDefinition,
   type DealposComparisonGroup,
   type PickingPriorityLevel,
@@ -35,6 +36,7 @@ import {
   type RackLocationOverride,
   type RackZoneColor,
   type RackZoneRule,
+  type StorageContainerType,
 } from '../../services/rackCapacityService';
 import { getAreaFromLokasi } from '../../services/supabase';
 import {
@@ -325,6 +327,7 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
   const [zoneMaxCap, setZoneMaxCap] = useState('30');
   const [zoneUnlimited, setZoneUnlimited] = useState(false);
   const [zoneColor, setZoneColor] = useState<RackZoneColor>('blue');
+  const [zoneStorageType, setZoneStorageType] = useState<StorageContainerType>('RACK');
 
   // Form Lokasi Spesifik (Override)
   const [ovSearch, setOvSearch] = useState('');
@@ -651,6 +654,7 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
     setZoneMaxCap('30');
     setZoneUnlimited(false);
     setZoneColor('blue');
+    setZoneStorageType('RACK');
   };
 
   const startEditZone = (z: RackZoneRule) => {
@@ -669,6 +673,7 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
     setZoneMaxCap(String(z.defaultMaxCapacity || 0));
     setZoneUnlimited(Boolean(z.isUnlimitedCapacity));
     setZoneColor(z.color || 'blue');
+    setZoneStorageType(resolveZoneStorageType(z));
   };
 
   const handleSaveZone = async (e: React.FormEvent) => {
@@ -704,6 +709,7 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
         isUnlimitedCapacity: effectiveUnlimited,
         color: zoneColor,
         warehouseId: zoneBuilding,
+        storageType: zoneStorageType,
       };
     } else {
       const cleanPref = zonePrefix.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
@@ -731,6 +737,7 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
         isUnlimitedCapacity: effectiveUnlimited,
         color: zoneColor,
         warehouseId: zoneBuilding,
+        storageType: zoneStorageType,
       };
     }
 
@@ -1368,7 +1375,21 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
             </div>
 
             <div className="space-y-2 pt-1">
-              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Tipe Wadah Penyimpanan
+              </label>
+              <select
+                value={zoneStorageType}
+                onChange={(e) => setZoneStorageType(e.target.value as StorageContainerType)}
+                className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              >
+                <option value="RACK">Rak Bertingkat (Tampilan Rak + Koli Atas)</option>
+                <option value="KOLI_BOX">Koli / Box (Kolian, Perbaikan CC/DF, Transit)</option>
+              </select>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={newAreaPriority === 6 ? false : newAreaSJ}
@@ -1378,7 +1399,21 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
                 />
                 <span>Tampilkan sebagai saran lokasi di Pengecekan SJ</span>
               </label>
-              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Tipe Wadah Penyimpanan
+              </label>
+              <select
+                value={zoneStorageType}
+                onChange={(e) => setZoneStorageType(e.target.value as StorageContainerType)}
+                className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              >
+                <option value="RACK">Rak Bertingkat (Tampilan Rak + Koli Atas)</option>
+                <option value="KOLI_BOX">Koli / Box (Kolian, Perbaikan CC/DF, Transit)</option>
+              </select>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={newAreaUnlimited}
@@ -1492,7 +1527,13 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
                 </label>
                 <select
                   value={zoneArea}
-                  onChange={(e) => setZoneArea(e.target.value)}
+                  onChange={(e) => {
+                    const nextArea = e.target.value;
+                    setZoneArea(nextArea);
+                    if (!editingZoneId) {
+                      setZoneStorageType(resolveZoneStorageType(nextArea));
+                    }
+                  }}
                   className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                 >
                   {areasList.map((a) => (
@@ -1639,6 +1680,20 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
               </div>
             </div>
 
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Tipe Wadah Penyimpanan
+              </label>
+              <select
+                value={zoneStorageType}
+                onChange={(e) => setZoneStorageType(e.target.value as StorageContainerType)}
+                className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              >
+                <option value="RACK">Rak Bertingkat (Tampilan Rak + Koli Atas)</option>
+                <option value="KOLI_BOX">Koli / Box (Kolian, Perbaikan CC/DF, Transit)</option>
+              </select>
+            </div>
+
             <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
               <input
                 type="checkbox"
@@ -1717,6 +1772,10 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
                           <strong className="font-mono text-slate-700 dark:text-slate-200">
                             {z.isUnlimitedCapacity ? 'Tanpa Batas' : `${z.defaultMaxCapacity} pcs/rak`}
                           </strong>
+                        </span>
+                        <span>·</span>
+                        <span>
+                          {resolveZoneStorageType(z) === 'KOLI_BOX' ? 'Wadah: Koli/Box' : 'Wadah: Rak'}
                         </span>
                       </div>
                     </div>

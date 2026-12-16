@@ -484,8 +484,8 @@ export function getAreaFromLokasi(lokasi: string, _area?: string): string {
   // 3. Transit: X / TRANSIT (e.g. X, X001, X017, TRANSIT)
   if (l === 'X' || /^X-?\d*$/.test(l) || l === 'TRANSIT' || l.startsWith('TRANSIT')) return 'Transit';
 
-  // 4. Kolian: R0..., V0..., Z0... (e.g. R047, R01, V003, Z005, Z105, KOLI...)
-  if (/^[RVZ]-?\d+$/.test(l) || l.startsWith('KOLI')) return 'Kolian';
+  // 4. Kolian: R0..., V0..., Z0..., maupun Koli Semantik (KA001, KF001, KG001...)
+  if (/^[RVZ]-?\d+$/.test(l) || /^K[A-Z]-?\d{1,4}$/.test(l) || l.startsWith('KOLI')) return 'Kolian';
 
   // 5. Blok F: TIKTOK, SHOPEE, STUDIO, IGLIVE
   if (/^(TIKTOK|SHOPEE|STUDIO|IGLIVE)$/.test(l) || l.includes('BLOK F') || l.includes('SHOPEE') || l.includes('TIKTOK') || l.includes('STUDIO') || l.includes('IGLIVE') || l.includes('IG LIVE')) return 'Blok F';

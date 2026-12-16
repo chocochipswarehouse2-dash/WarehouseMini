@@ -48,6 +48,7 @@ import { PutawayCreateModal } from './PutawayCreateModal';
 import { PutawayPreviewModal } from './PutawayPreviewModal';
 import { PutawayWorkspaceModal } from './PutawayWorkspaceModal';
 import { TargetedReplenishModal } from './TargetedReplenishModal';
+import { RackVisualElevationView } from './RackVisualElevationView';
 import { RackCapacityMobileView } from './RackCapacityMobileView';
 import {
   fetchPutawayTasks,
@@ -84,6 +85,8 @@ import {
   type RackCapacityConfig,
   type RackZoneRule,
   type RackZoneColor,
+  type RackUnitConfig,
+  type StorageContainerType,
   type ComputedRackSlot,
   type SimulationMove,
   type RackStatusLevel,
@@ -112,6 +115,11 @@ import {
   isPutawayEligibleSource,
   isReplenishTargetSlot,
   getSafeTargetCapacity,
+  resolveZoneStorageType,
+  resolveZoneRackUnits,
+  buildAutoRackUnitsForZone,
+  buildRackToOverheadKoliMap,
+  getDefaultOverheadKoliPrefix,
   type AbcdToKoliRuleConfig,
   DEFAULT_ABCD_TO_KOLI_RULE,
 } from '../../services/rackCapacityService';
@@ -129,9 +137,9 @@ interface RackCapacityDashboardProps {
   lastSyncedAt?: number;
 }
 
-type ViewMode = 'GRID' | 'TABLE';
+type ViewMode = 'VISUAL' | 'GRID' | 'TABLE';
 type StatusFilter = 'ALL' | 'OVERLOAD' | 'WARNING_FULL' | 'SAFE' | 'EMPTY';
-type SetupTab = 'ZONES' | 'SINGLE_OVERRIDE' | 'ADD_ZONE' | 'BUFFER_RULES' | 'BUILDINGS';
+type SetupTab = 'ZONES' | 'RACK_UNITS' | 'SINGLE_OVERRIDE' | 'ADD_ZONE' | 'BUFFER_RULES' | 'BUILDINGS';
 
 const COLOR_STYLES: Record<
   RackZoneColor,
@@ -339,6 +347,13 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   const [isSetupModalOpen, setIsSetupModalOpen] = useState(false);
   const [setupTab, setSetupTab] = useState<SetupTab>('ZONES');
   const [draftZones, setDraftZones] = useState<RackZoneRule[]>([]);
+  const [draftRackUnits, setDraftRackUnits] = useState<RackUnitConfig[]>([]);
+  const [unitSetupZoneId, setUnitSetupZoneId] = useState<string>('zone_wh_a');
+  const [unitSetupLevels, setUnitSetupLevels] = useState<number>(4);
+  const [unitSetupCols, setUnitSetupCols] = useState<3 | 4>(4);
+  const [unitSetupOrder, setUnitSetupOrder] = useState<'TOP_TO_BOTTOM' | 'BOTTOM_TO_TOP'>('TOP_TO_BOTTOM');
+  const [unitSetupKoliPrefix, setUnitSetupKoliPrefix] = useState<string>('KA');
+  const [unitSetupKoliCap, setUnitSetupKoliCap] = useState<number>(50);
   const [draftBuildings, setDraftBuildings] = useState<WarehouseBuilding[]>(() =>
     DEFAULT_WAREHOUSE_BUILDINGS.map((b) => ({ ...b, floorLabels: [...b.floorLabels] }))
   );
@@ -445,6 +460,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
 
   // Build Master Produk lookup map (shared WeakMap cache across RackCapacityDashboard & LocationRelocationModal)
   const catalogMap = useMemo(() => buildEnrichedCatalogMap(productCatalog), [productCatalog]);
+  const overheadKoliByTargetRack = useMemo(() => buildRackToOverheadKoliMap(config), [config]);
 
   // Load remote config on mount + live sync saat user menyimpan di Setup Area & Lokasi
   useEffect(() => {
@@ -1682,17 +1698,113 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     }
   };
 
-  const handleOpenSetupModal = (initialSetupTab?: SetupTab) => {
+  const syncUnitSetupFieldsForZone = (zoneId: string, zonesList: RackZoneRule[]) => {
+    const z = zonesList.find((item) => item.id === zoneId);
+    if (!z) return;
+    setUnitSetupZoneId(z.id);
+    setUnitSetupLevels(z.levelsPerUnit || 4);
+    setUnitSetupCols(z.defaultColumnsPerUnit === 3 ? 3 : 4);
+    setUnitSetupOrder(z.tierOrder || 'TOP_TO_BOTTOM');
+    setUnitSetupKoliPrefix(getDefaultOverheadKoliPrefix(z));
+    setUnitSetupKoliCap(z.overheadKoliDefaultCapacity || 50);
+  };
+
+  const handleOpenSetupModal = (initialSetupTab?: SetupTab, focusZoneId?: string) => {
     const normalized = normalizeAndMigrateRackConfig(config);
-    setDraftZones(normalized.zones.map((z) => ({ ...z })));
+    const clonedZones = normalized.zones.map((z) => ({ ...z }));
+    setDraftZones(clonedZones);
+    setDraftRackUnits(
+      (normalized.rackUnits || []).map((u) => ({
+        ...u,
+        tierLocations: [...u.tierLocations],
+        overheadKoliLocations: [...u.overheadKoliLocations],
+      }))
+    );
     setDraftBuildings(
       (normalized.buildings || DEFAULT_WAREHOUSE_BUILDINGS).map((b) => ({
         ...b,
         floorLabels: [...b.floorLabels],
       }))
     );
+    const firstRackZone =
+      (focusZoneId && clonedZones.find((z) => z.id === focusZoneId)) ||
+      clonedZones.find((z) => resolveZoneStorageType(z) === 'RACK') ||
+      clonedZones[0];
+    if (firstRackZone) {
+      syncUnitSetupFieldsForZone(firstRackZone.id, clonedZones);
+    }
     if (initialSetupTab) setSetupTab(initialSetupTab);
     setIsSetupModalOpen(true);
+  };
+
+  const handleAutoGenerateZoneUnits = () => {
+    const zIdx = draftZones.findIndex((z) => z.id === unitSetupZoneId);
+    if (zIdx === -1) return;
+    const targetZone = draftZones[zIdx];
+    const cleanPrefix = unitSetupKoliPrefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const updatedZone: RackZoneRule = {
+      ...targetZone,
+      storageType: 'RACK',
+      levelsPerUnit: Math.max(1, Math.min(8, Number(unitSetupLevels) || 4)),
+      defaultColumnsPerUnit: unitSetupCols,
+      tierOrder: unitSetupOrder,
+      overheadKoliPrefix: cleanPrefix || getDefaultOverheadKoliPrefix(targetZone),
+      overheadKoliDefaultCapacity: Math.max(1, Number(unitSetupKoliCap) || 50),
+    };
+    const nextZones = [...draftZones];
+    nextZones[zIdx] = updatedZone;
+    setDraftZones(nextZones);
+
+    const existingForZone = draftRackUnits.filter((u) => u.zoneId === updatedZone.id);
+    const generated = buildAutoRackUnitsForZone(updatedZone, existingForZone, {
+      levelsPerUnit: updatedZone.levelsPerUnit,
+      defaultColumns: updatedZone.defaultColumnsPerUnit,
+      tierOrder: updatedZone.tierOrder,
+      overheadKoliPrefix: updatedZone.overheadKoliPrefix,
+    });
+    const otherUnits = draftRackUnits.filter((u) => u.zoneId !== updatedZone.id);
+    setDraftRackUnits([...otherUnits, ...generated]);
+    onNotify?.(
+      `Berhasil menyusun ${generated.length} unit rak untuk ${updatedZone.zoneName} (${unitSetupCols} sekat/rak).`,
+      'info'
+    );
+  };
+
+  const handleSaveRackUnitsConfig = async () => {
+    setIsSavingConfig(true);
+    try {
+      const zIdx = draftZones.findIndex((z) => z.id === unitSetupZoneId);
+      const nextZones = [...draftZones];
+      if (zIdx !== -1) {
+        const cleanPrefix = unitSetupKoliPrefix.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+        nextZones[zIdx] = {
+          ...nextZones[zIdx],
+          storageType: 'RACK',
+          levelsPerUnit: Math.max(1, Math.min(8, Number(unitSetupLevels) || 4)),
+          defaultColumnsPerUnit: unitSetupCols,
+          tierOrder: unitSetupOrder,
+          overheadKoliPrefix: cleanPrefix || getDefaultOverheadKoliPrefix(nextZones[zIdx]),
+          overheadKoliDefaultCapacity: Math.max(1, Number(unitSetupKoliCap) || 50),
+        };
+      }
+      const nextConfig: RackCapacityConfig = {
+        ...config,
+        buildings: draftBuildings,
+        zones: nextZones,
+        rackUnits: draftRackUnits,
+      };
+      const saved = await persistRackCapacityConfig(
+        nextConfig,
+        session?.name || session?.username || 'Admin'
+      );
+      setConfig(saved);
+      setIsSetupModalOpen(false);
+      onNotify?.('Susunan unit rak & mapping Koli atas berhasil disimpan ke database!', 'success');
+    } catch {
+      onNotify?.('Konfigurasi unit rak disimpan di perangkat lokal.', 'warning');
+    } finally {
+      setIsSavingConfig(false);
+    }
   };
 
   const handleSaveBulkZones = async () => {
@@ -4002,6 +4114,11 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         onOpenMultiPurge={() => handleOpenMultiPurge()}
         activePutawayBySource={activePutawayBySource}
         reservedDestQtyMap={reservedDestQtyMap}
+        config={config}
+        allSlots={allSlots}
+        slotByLokasi={slotByLokasi}
+        selectedBuildingId={selectedBuildingId}
+        onOpenRackUnitsSetup={(zId) => handleOpenSetupModal('RACK_UNITS', zId)}
       />
 
       {/* ============================================================================
@@ -4051,7 +4168,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
               ))}
             </select>
 
-            {/* View Mode Toggle: Denah 2D | Grid | Tabel */}
+            {/* View Mode Toggle: Denah 2D | Tampak Rak | Grid | Tabel */}
             <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#0E1420] rounded-xl border border-slate-200 dark:border-slate-800 flex-1 sm:flex-initial">
               {onOpenFloorplan2D && (
                 <button
@@ -4064,6 +4181,19 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   <span>Denah 2D</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setViewMode('VISUAL')}
+                className={`flex-1 sm:flex-initial justify-center px-2.5 py-1 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === 'VISUAL'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-2xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+                title="Tampilan visual rak bertingkat 3/4 sekat dengan Koli atas & wadah Koli/Box"
+              >
+                <Layers className="w-3.5 h-3.5 shrink-0" />
+                <span>Tampak Rak</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setViewMode('GRID')}
@@ -4312,6 +4442,23 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
             </div>
           )}
         </div>
+      ) : viewMode === 'VISUAL' ? (
+        <RackVisualElevationView
+          config={config}
+          filteredSlots={filteredSlots}
+          allSlots={allSlots}
+          slotByLokasi={slotByLokasi}
+          selectedBuildingId={selectedBuildingId}
+          canMultiSelectRacks={canMultiSelectRacks}
+          isMultiSelectMode={isMultiSelectMode}
+          selectedMultiLocs={selectedMultiLocs}
+          activePutawayBySource={activePutawayBySource}
+          reservedDestQtyMap={reservedDestQtyMap}
+          canManageCapacityConfig={canManageCapacityConfig}
+          onSelectRack={(loc) => setSelectedRackLokasi(loc)}
+          onToggleMultiRack={(loc, shift) => handleToggleMultiRack(loc, Boolean(shift))}
+          onOpenRackUnitsSetup={(zId) => handleOpenSetupModal('RACK_UNITS', zId)}
+        />
       ) : viewMode === 'GRID' ? (
         <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 2xl:grid-cols-12 min-[2200px]:grid-cols-14 gap-2">
           {filteredSlots.map((slot) => {
@@ -4738,7 +4885,11 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xl md:text-2xl font-black font-mono text-slate-900 dark:text-white">
-                    Rak {selectedSlot.lokasi}
+                    {selectedSlot.storageType === 'KOLI_BOX'
+                      ? selectedSlot.area.toUpperCase() === 'TRANSIT'
+                        ? `Transit ${selectedSlot.lokasi}`
+                        : `Koli ${selectedSlot.lokasi}`
+                      : `Rak ${selectedSlot.lokasi}`}
                   </span>
                   <span
                     className={`text-xs md:text-sm font-extrabold ${
@@ -5424,27 +5575,33 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                     subtitle: 'Penempatan & Kapasitas',
                   },
                   {
-                    id: 'SINGLE_OVERRIDE' as const,
+                    id: 'RACK_UNITS' as const,
                     number: '2',
+                    title: 'Susunan Rak & Koli',
+                    subtitle: 'Sekat 3/4 & Koli Atas',
+                  },
+                  {
+                    id: 'SINGLE_OVERRIDE' as const,
+                    number: '3',
                     title: 'Edit Spesifik Rak',
                     subtitle: 'Per Nomor Lokasi',
                   },
                   {
                     id: 'ADD_ZONE' as const,
-                    number: '3',
+                    number: '4',
                     title: 'Tambah Prefix Baru',
                     subtitle: 'Rentang / Lokasi Baru',
                   },
                   {
                     id: 'BUFFER_RULES' as const,
-                    number: '4',
+                    number: '5',
                     title: 'Buffer & Evakuasi',
                     subtitle: 'Aturan Refill Koli',
                     badge: 'REFILL',
                   },
                   {
                     id: 'BUILDINGS' as const,
-                    number: '5',
+                    number: '6',
                     title: 'Gudang & Ruko',
                     subtitle: `${draftBuildings.length} Gedung · ${draftBuildings.reduce((s, b) => s + (b.rukoCount || 1), 0)} Ruko`,
                   },
@@ -5527,18 +5684,36 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                       >
                         <div className="sm:col-span-2">
                           <label className="block text-[10px] font-bold text-slate-400 mb-1">
-                            Nama Zona &amp; Area
+                            Nama Zona &amp; Tipe Wadah
                           </label>
-                          <input
-                            type="text"
-                            value={z.zoneName}
-                            onChange={(e) => {
-                              const next = [...draftZones];
-                              next[idx] = { ...z, zoneName: e.target.value };
-                              setDraftZones(next);
-                            }}
-                            className="w-full px-2.5 py-1.5 text-xs font-bold bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                          />
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={z.zoneName}
+                              onChange={(e) => {
+                                const next = [...draftZones];
+                                next[idx] = { ...z, zoneName: e.target.value };
+                                setDraftZones(next);
+                              }}
+                              className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-bold bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                            />
+                            <select
+                              value={resolveZoneStorageType(z)}
+                              onChange={(e) => {
+                                const next = [...draftZones];
+                                next[idx] = {
+                                  ...z,
+                                  storageType: e.target.value as StorageContainerType,
+                                };
+                                setDraftZones(next);
+                              }}
+                              className="w-28 px-2 py-1.5 text-[11px] font-semibold bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200"
+                              title="Tipe wadah penyimpanan: Rak Bertingkat atau Koli / Box"
+                            >
+                              <option value="RACK">Rak</option>
+                              <option value="KOLI_BOX">Koli/Box</option>
+                            </select>
+                          </div>
                         </div>
                         <div>
                           <label className="block text-[10px] font-bold text-slate-400 mb-1">
@@ -5690,6 +5865,207 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   </div>
                 </div>
               )}
+
+              {setupTab === 'RACK_UNITS' && (() => {
+                const rackZones = draftZones.filter((z) => resolveZoneStorageType(z) === 'RACK');
+                const selectedRackZone =
+                  rackZones.find((z) => z.id === unitSetupZoneId) || rackZones[0];
+                const zoneUnits = selectedRackZone
+                  ? (() => {
+                      const savedForZone = draftRackUnits
+                        .filter((u) => u.zoneId === selectedRackZone.id)
+                        .sort((a, b) => a.unitIndex - b.unitIndex);
+                      return savedForZone.length > 0
+                        ? savedForZone
+                        : buildAutoRackUnitsForZone(selectedRackZone);
+                    })()
+                  : [];
+
+                return (
+                  <div className="space-y-4">
+                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0E1420] border border-slate-200 dark:border-slate-800 space-y-3">
+                      <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                        Atur Susunan Tingkat Rak, Jumlah Sekat (3 / 4 Kolom), &amp; Lokasi Koli di Atas Rak
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-6 gap-2.5 items-end">
+                        <div className="sm:col-span-2">
+                          <label className="block h-4 text-[11px] font-bold text-slate-500 mb-1">
+                            Pilih Zona Rak
+                          </label>
+                          <select
+                            value={selectedRackZone?.id || ''}
+                            onChange={(e) => syncUnitSetupFieldsForZone(e.target.value, draftZones)}
+                            className="w-full px-2.5 py-1.5 text-xs font-bold bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                          >
+                            {rackZones.map((rz) => (
+                              <option key={rz.id} value={rz.id}>
+                                {rz.zoneName} ({rz.prefix}
+                                {rz.startNum}–{rz.endNum})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block h-4 text-[11px] font-bold text-slate-500 mb-1">
+                            Susun/Unit
+                          </label>
+                          <NumberInput
+                            min={1}
+                            max={8}
+                            value={unitSetupLevels}
+                            onValueChange={(v) => setUnitSetupLevels(Math.max(1, Math.min(8, v)))}
+                            className="w-full px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block h-4 text-[11px] font-bold text-slate-500 mb-1">
+                            Sekat Default
+                          </label>
+                          <select
+                            value={unitSetupCols}
+                            onChange={(e) => setUnitSetupCols(Number(e.target.value) === 3 ? 3 : 4)}
+                            className="w-full px-2 py-1.5 text-xs font-bold bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                          >
+                            <option value={4}>4 Sekat (4 Koli)</option>
+                            <option value={3}>3 Sekat (3 Koli)</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block h-4 text-[11px] font-bold text-slate-500 mb-1">
+                            Prefix Koli Atas
+                          </label>
+                          <input
+                            type="text"
+                            value={unitSetupKoliPrefix}
+                            onChange={(e) => setUnitSetupKoliPrefix(e.target.value.toUpperCase())}
+                            placeholder="KF / R"
+                            className="w-full px-2.5 py-1.5 text-xs font-mono font-bold bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block h-4 text-[11px] font-bold text-slate-500 mb-1">
+                            Maks/Koli (Pcs)
+                          </label>
+                          <NumberInput
+                            min={1}
+                            value={unitSetupKoliCap}
+                            onValueChange={(v) => setUnitSetupKoliCap(Math.max(1, v))}
+                            className="w-full px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="font-bold text-slate-500">Urutan Susun:</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setUnitSetupOrder((prev) =>
+                                prev === 'TOP_TO_BOTTOM' ? 'BOTTOM_TO_TOP' : 'TOP_TO_BOTTOM'
+                              )
+                            }
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131d31] text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                          >
+                            {unitSetupOrder === 'TOP_TO_BOTTOM'
+                              ? 'Atas → Bawah (A1 di atas)'
+                              : 'Bawah → Atas (A1 di bawah)'}
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleAutoGenerateZoneUnits}
+                          className="px-3.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>Auto-Susun Unit &amp; Koli</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {zoneUnits.map((unit) => (
+                        <div
+                          key={unit.id}
+                          className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1420] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-black text-slate-900 dark:text-white">
+                                {unit.label}
+                              </span>
+                              <span className="font-mono text-[11px] text-slate-500">
+                                Susun: {unit.tierLocations.join(' → ')}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select
+                              value={unit.columns}
+                              onChange={(e) => {
+                                const nextCols: 3 | 4 = Number(e.target.value) === 3 ? 3 : 4;
+                                const baseList =
+                                  draftRackUnits.some((u) => u.zoneId === unit.zoneId)
+                                    ? draftRackUnits
+                                    : [...draftRackUnits, ...zoneUnits];
+                                const nextUnits = baseList.map((u) => {
+                                  if (u.id !== unit.id) return u;
+                                  const nextKoli = [...u.overheadKoliLocations];
+                                  while (nextKoli.length < nextCols) {
+                                    nextKoli.push(
+                                      `${unitSetupKoliPrefix}${String(nextKoli.length + 1).padStart(3, '0')}`
+                                    );
+                                  }
+                                  return {
+                                    ...u,
+                                    columns: nextCols,
+                                    overheadKoliLocations: nextKoli.slice(0, nextCols),
+                                  };
+                                });
+                                setDraftRackUnits(nextUnits);
+                              }}
+                              className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#131d31] text-xs font-bold text-slate-800 dark:text-slate-200"
+                            >
+                              <option value={4}>4 Sekat</option>
+                              <option value={3}>3 Sekat</option>
+                            </select>
+
+                            <input
+                              type="text"
+                              value={unit.overheadKoliLocations.join(', ')}
+                              onChange={(e) => {
+                                const parsed = e.target.value
+                                  .split(',')
+                                  .map((s) => s.trim().toUpperCase())
+                                  .filter(Boolean)
+                                  .slice(0, unit.columns);
+                                const baseList =
+                                  draftRackUnits.some((u) => u.zoneId === unit.zoneId)
+                                    ? draftRackUnits
+                                    : [...draftRackUnits, ...zoneUnits];
+                                setDraftRackUnits(
+                                  baseList.map((u) =>
+                                    u.id === unit.id ? { ...u, overheadKoliLocations: parsed } : u
+                                  )
+                                );
+                              }}
+                              placeholder="KF001, KF002, KF003, KF004"
+                              className="w-56 px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/40 dark:bg-amber-950/20 font-mono text-xs font-bold text-slate-900 dark:text-white"
+                              title="Kode lokasi Koli di atas unit rak ini (pisahkan dengan koma)"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {setupTab === 'SINGLE_OVERRIDE' && (
                 <div className="space-y-4">
@@ -6598,6 +6974,17 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   <span>{isSavingConfig ? 'Menyimpan...' : 'Simpan Semua Perubahan Zona'}</span>
                 </button>
               )}
+              {setupTab === 'RACK_UNITS' && (
+                <button
+                  type="button"
+                  disabled={isSavingConfig}
+                  onClick={handleSaveRackUnitsConfig}
+                  className="px-5 py-2 text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{isSavingConfig ? 'Menyimpan...' : 'Simpan Susunan Rak & Koli'}</span>
+                </button>
+              )}
               {setupTab === 'BUILDINGS' && (
                 <button
                   type="button"
@@ -6911,6 +7298,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           reservedSourceQtyMap={reservedSourceQtyMap}
           reservedDestQtyMap={reservedDestQtyMap}
           catalogMap={catalogMap}
+          overheadKoliByTargetRack={overheadKoliByTargetRack}
           currentUser={currentOperatorName}
           canUsePutaway={canUsePutaway}
           onClose={() => setReplenishTargetLocations(null)}

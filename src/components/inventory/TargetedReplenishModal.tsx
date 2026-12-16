@@ -40,6 +40,7 @@ export interface TargetedReplenishModalProps {
   reservedSourceQtyMap: Map<string, number>;
   reservedDestQtyMap: Map<string, number>;
   catalogMap: Map<string, EnrichedCatalogEntry>;
+  overheadKoliByTargetRack?: Map<string, string[]>;
   currentUser: string;
   canUsePutaway: boolean;
   onClose: () => void;
@@ -80,6 +81,7 @@ export const TargetedReplenishModal: React.FC<TargetedReplenishModalProps> = ({
   reservedSourceQtyMap,
   reservedDestQtyMap,
   catalogMap,
+  overheadKoliByTargetRack,
   currentUser,
   canUsePutaway,
   onClose,
@@ -156,6 +158,7 @@ export const TargetedReplenishModal: React.FC<TargetedReplenishModalProps> = ({
       sourceMode,
       categoryMode,
       includeZeroOnly,
+      overheadKoliByTargetRack,
     });
   }, [
     isOpen,
@@ -171,6 +174,7 @@ export const TargetedReplenishModal: React.FC<TargetedReplenishModalProps> = ({
     sourceMode,
     categoryMode,
     includeZeroOnly,
+    overheadKoliByTargetRack,
   ]);
 
   // Reset checklist & editable qty whenever computed plan items change
@@ -461,6 +465,11 @@ export const TargetedReplenishModal: React.FC<TargetedReplenishModalProps> = ({
                   <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono font-bold text-[11px] border border-indigo-200 dark:border-indigo-800">
                     <ArrowRight className="w-3 h-3" />
                     <span>Ke {item.toLokasi}</span>
+                  </span>
+                )}
+                {item.isOverheadOfTarget && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800 text-[10px] font-bold">
+                    Koli Atas Rak
                   </span>
                 )}
                 <span className="text-xs font-bold text-slate-900 dark:text-white truncate">

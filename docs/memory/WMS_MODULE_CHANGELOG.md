@@ -4,6 +4,13 @@
 
 ---
 
+## v2.83.0 — 16 Desember 2026
+- **Visualisasi `Tampak Rak`, Pemetaan Koli Atas (3/4 Sekat), Koli Semantik Hibrid & Wadah Koli/Box (`RackVisualElevationView.tsx`, `RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`, `InventoryAreaLocationSetupTab.tsx`, `TargetedReplenishModal.tsx`, `rackCapacityService.ts`, `supabase.ts`)**:
+  - **Visualisasi `Tampak Rak` (`VISUAL`)**: Menampilkan struktur elevasi unit rak 4 susun atas-ke-bawah (`A001` paling atas -> `A004` paling bawah) dengan opsi **4 sekat** maupun **3 sekat**, baris **Koli di atas rak** (`R001–R004` atau `KF001–KF004`) sejajar di atas setiap unit, serta animasi SVG tumpukan baju terlipat (`RackBayGarmentSvg`) yang tinggi isinya proporsional terhadap persentase kapasitas.
+  - **Tipe Wadah `Koli / Box` (`StorageContainerType: 'RACK' | 'KOLI_BOX'`)**: Zona seperti `Perbaikan` (`CC`, `PMK`, `DF`, `SORTIR`), `Kolian`, dan `Transit` dapat dikonfigurasi sebagai wadah **Koli / Box** (`KoliBoxFillSvg`), tampil dengan label **`Koli CC001` / `Koli DF024`** di visualisasi `Tampak Rak` maupun panel detail rak.
+  - **Setup Susunan Rak & Koli Atas (`RackUnitConfig`, skema v12 `rack_capacity_config_v1`)**: Tab baru **`Susunan Rak & Koli`** di modal Setup Kapasitas dengan tombol **`Auto-Susun Unit & Koli`**, editor jumlah sekat (`3` atau `4` kolom per unit), dan pemetaan kode Koli di atas tiap unit rak.
+  - **Koli Semantik Hibrid (Opsi C) & Prioritas Replenish Koli Atas**: `getAreaFromLokasi` & `rackCapacityService.ts` mengenali kode koli semantik `K[A-Z]\d+` (`KA001`, `KF001`, `KG001`, dst.) sebagai `Kolian` berdampingan dengan `R/V/Z`, mendaftarkan slot Koli atas secara otomatis di `computeAllRackSlots`, serta memprioritaskan stok dari Koli yang berada tepat di atas rak target saat menghitung **`Isi dari Koli`** (`generateTargetedRackReplenishPlan` & `TargetedReplenishModal` dengan badge **`Koli Atas Rak`**).
+
 ## v2.82.2 — 16 Desember 2026
 - **Minimize Modal Upload Data DealPOS (`BalancingUploadModal.tsx`)**:
   - Menambahkan tombol **Perkecil** (`Minimize2`) di header modal (selalu aktif bahkan saat upload sedang berjalan) dan tombol **`Perkecil`** di footer selama `isProcessing`, serta merender via `createPortal(..., document.body)` agar user bisa meminimalkan jendela ke **floating bubble** (`DraggableFloatingBubble`, bisa digeser & pindah tab desktop) sambil memantau progres pemrosesan/kompresi Gzip/unggah ke Supabase C secara langsung.

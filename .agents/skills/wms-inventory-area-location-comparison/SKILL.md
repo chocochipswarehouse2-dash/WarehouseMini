@@ -130,3 +130,20 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
   - Seluruh pratinjau, pengubahan filter (`Kosong (0)`, `≤ 3/5/10`, `Batas Ambil per SKU`, `Plafon %`, `Koli Saja`/`Koli + Transit`, `Sesuai Kategori`/`Semua Kategori`), dan penyuntingan jumlah berjalan 100% di memori (`0` egress).
   - Query live (`fetchLivePutawaySourceStock`) HANYA dijalankan satu kali saat user menekan **`Mulai Tugas Putaway`** untuk memastikan `source_buckets` akurat sebelum memanggil `createPutawayTask`.
   - Di `RackCapacityDashboard` & `RackCapacityMobileView`: tersedia dari tombol **`Pilih Kosong`** + **`Isi dari Koli`** di bar multi-select maupun tombol **`Replenish dari Koli`** pada panel detail rak satuan.
+
+---
+
+## 7. Visualisasi `Tampak Rak`, Susunan Unit (3/4 Sekat + Koli Atas), Koli Semantik Hibrid & Tipe Wadah `Koli / Box` (`v2.83.0`)
+- **Penamaan Koli Hibrid (Opsi C)**:
+  - Zona lama tetap memakai prefix klasik (`R`, `V`, `Z`), sedangkan Koli yang menempel langsung di atas rak utama (`A–F`, `G`, dst.) mendukung pola semantik **`K[A-Z]\d+`** (contoh: `KF001`, `KG001`, `KA001`, dikenali otomatis oleh `isSemanticKoliCode` di `rackCapacityService.ts` dan Step 4 `Kolian` pada `getAreaFromLokasi` di `src/services/supabase.ts`).
+  - Semua helper Koli (`isPutawayEligibleSource`, `getKoliToAbcdRefillSummary`, `generateConsolidatedKoliRefillMoves`, `isReplenishSourceLocation`) wajib memperlakukan `K[A-Z]\d+` secara setara dengan `R/V/Z`.
+- **Skema `RackUnitConfig` (`rack_capacity_config_v1` v12) & Invarian Susunan Rak**:
+  - Setiap unit rak memiliki `levelsPerUnit = 4` susun vertikal berurutan **dari atas ke bawah** (nomor paling kecil di paling atas: mis. `A001` atas -> `A002` -> `A003` -> `A004` bawah), serta `columnsPerUnit: 3 | 4` sekat/kolom mendatar (`R001–R004` / `KF001–KF004` tepat di atasnya).
+  - Tab **`Susunan Rak & Koli`** di Setup Kapasitas menyediakan generator 0-egress **`Auto-Susun Unit & Koli`** (`buildAutoRackUnitsForZone`) plus penyuntingan jumlah sekat (`3` vs `4`) dan daftar Koli atas per unit.
+  - Koli atas yang dipetakan otomatis diregistrasikan ke daftar slot di `computeAllRackSlots` (Step 3B) jika belum tercantum di rentang zona agar muncul di baris atas unit `Tampak Rak` dan kalkulasi kapasitas.
+- **Tipe Wadah Penyimpanan (`StorageContainerType: 'RACK' | 'KOLI_BOX'`)**:
+  - Dapat dipilih per zona di `InventoryAreaLocationSetupTab.tsx` dan `RackCapacityDashboard.tsx`.
+  - Zona `Perbaikan` (`CC`, `PMK`, `DF`, `SORTIR`), `Kolian`, dan `Transit` default menggunakan **`KOLI_BOX`** (`resolveZoneStorageType`), sehingga di `RackVisualElevationView.tsx` (`KoliBoxFillSvg`) dan panel detail rak ditampilkan sebagai wadah kardus/koli fisik (`Koli CC001`, `Koli DF024`) bukan rak besi bertingkat.
+- **Prioritas Replenish dari Koli di Atas Rak Target**:
+  - `buildRackToOverheadKoliMap(config)` memetakan setiap slot rak dalam sebuah `RackUnitConfig` ke himpunan `overheadKoliCodes` unit tersebut dan diteruskan via prop `overheadKoliByTargetRack` ke `TargetedReplenishModal`.
+  - `generateTargetedRackReplenishPlan` mengurutkan sumber stok yang berada tepat di Koli atas rak tujuan (`isOverheadOfTarget = true`) di urutan teratas (berbadge **`Koli Atas Rak`** dan prefix alasan `Koli di atas rak · `).
