@@ -1,11 +1,11 @@
 {
-  "version": "v2.83.0",
-  "versionCode": 1030,
+  "version": "v2.83.1",
+  "versionCode": 1031,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1030-2121",
-  "releaseTitle": "WMS v2.83.0 — Tampak Rak Bertingkat, Pemetaan Koli Atas & Wadah Koli/Box",
+  "buildHash": "wms-261216-v1031-2226",
+  "releaseTitle": "WMS v2.83.1 — Perapian Visual Tampak Rak & Kartu Koli/Box Sesuai Tema WMS",
   "releaseNotes": [
-    "Tambah visualisasi Tampak Rak (3/4 sekat, 4 susun atas-bawah + animasi tumpukan baju), pemetaan Koli atas per unit rak & koli semantik hibrid (KA/KF/KG + R/V/Z), tipe wadah Koli/Box untuk Perbaikan (Koli CC/DF), dan prioritas replenish dari Koli di atas rak."
+    "Desain ulang visual Tampak Rak agar menyatu dengan tema WMS (rangka rak arsitektural halus, tumpukan baju minimalis bersih tanpa clipart kartun, grid 3-4 unit proporsional, dek Koli Atas ringkas, dan kartu Koli/Box serasi dengan Grid Kapasitas)."
   ],
   "minSupportedVersion": "v2.0.0"
 }

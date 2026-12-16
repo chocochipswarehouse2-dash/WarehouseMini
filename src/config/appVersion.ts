@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.83.0",
-  "versionCode": 1030,
+  "version": "v2.83.1",
+  "versionCode": 1031,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1030-2121",
-  "releaseTitle": "WMS v2.83.0 — Tampak Rak Bertingkat, Pemetaan Koli Atas & Wadah Koli/Box",
+  "buildHash": "wms-261216-v1031-2226",
+  "releaseTitle": "WMS v2.83.1 — Perapian Visual Tampak Rak & Kartu Koli/Box Sesuai Tema WMS",
   "releaseNotes": [
-    "Tambah visualisasi Tampak Rak (3/4 sekat, 4 susun atas-bawah + animasi tumpukan baju), pemetaan Koli atas per unit rak & koli semantik hibrid (KA/KF/KG + R/V/Z), tipe wadah Koli/Box untuk Perbaikan (Koli CC/DF), dan prioritas replenish dari Koli di atas rak."
+    "Desain ulang visual Tampak Rak agar menyatu dengan tema WMS (rangka rak arsitektural halus, tumpukan baju minimalis bersih tanpa clipart kartun, grid 3-4 unit proporsional, dek Koli Atas ringkas, dan kartu Koli/Box serasi dengan Grid Kapasitas)."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.83.0",
+    "versionCode": 1030,
+    "buildDate": "16 Desember 2026",
+    "buildHash": "wms-261216-v1030-2121",
+    "releaseTitle": "WMS v2.83.0 — Tampak Rak Bertingkat, Pemetaan Koli Atas & Wadah Koli/Box",
+    "releaseNotes": [
+      "Tambah visualisasi Tampak Rak (3/4 sekat, 4 susun atas-bawah + animasi tumpukan baju), pemetaan Koli atas per unit rak & koli semantik hibrid (KA/KF/KG + R/V/Z), tipe wadah Koli/Box untuk Perbaikan (Koli CC/DF), dan prioritas replenish dari Koli di atas rak."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.82.2",
     "versionCode": 1022,
@@ -112,19 +123,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Perbaiki keterangan Keperluan Peminjaman agar spesifik Display Gantung atau Display Stock dan sesuai lokasi aktif (mis. Lengkapi Display Stock TikTok)",
       "Tambahkan konfirmasi Ganti Daftar Pinjam vs Gabungkan Tanpa Gandakan SKU agar qty tidak otomatis mengganda jadi 2 pcs saat cart belum disubmit",
       "Konsolidasikan filter Display LIVE mobile ke Slide-Up Bottom Sheet agar lebih ringkas di HP"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.80.5",
-    "versionCode": 1005,
-    "buildDate": "16 Desember 2026",
-    "buildHash": "wms-261216-v1005-0913",
-    "releaseTitle": "WMS v2.80.5 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Kartu Area Dashboard Kapasitas kini 100% dinamis mengikuti Setup Area dan Zona aktif di setiap gedung",
-      "Hilangkan tampilan ganda di Head Office dan gedung ber-area tunggal maupun zona 1-rak",
-      "Dukungan filter dinamis untuk Area kustom baru di Desktop dan Mobile tanpa hardcode"
     ],
     "minSupportedVersion": "v2.0.0"
   }

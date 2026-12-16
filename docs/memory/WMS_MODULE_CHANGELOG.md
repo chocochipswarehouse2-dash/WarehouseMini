@@ -4,6 +4,12 @@
 
 ---
 
+## v2.83.1 — 16 Desember 2026
+- **Perapian Visual `Tampak Rak` & Kartu `Koli / Box` Sesuai Tema WMS (`RackVisualElevationView.tsx`)**:
+  - Mendesain ulang tampilan **`Tampak Rak`** agar menyatu penuh dengan desain sistem WMS Inventory (kartu `bg-white dark:bg-[#131d31]` lembut, rangka rak arsitektural tipis `border-slate-300/600` menggantikan garis hitam keras, serta grid proporsional 2–4 unit `md:grid-cols-2 2xl:grid-cols-3 min-[2000px]:grid-cols-4`).
+  - Mengganti clipart SVG tumpukan & kotak putus-putus dengan kompartemen **`ShelfBayFoldedStack`** minimalis (lapisan lipatan kain rapi bertingkat sejajar warna status `emerald`/`amber`/`rose` tanpa stroke gelap) dan progress bar kapasitas per susun.
+  - Merapikan dek **Koli Atas** agar sejajar presisi di atas unit rak serta menyelaraskan kartu wadah **`Koli / Box`** (`Perbaikan`, `Kolian`, `Transit`) dengan gaya kartu Grid Kapasitas WMS.
+
 ## v2.83.0 — 16 Desember 2026
 - **Visualisasi `Tampak Rak`, Pemetaan Koli Atas (3/4 Sekat), Koli Semantik Hibrid & Wadah Koli/Box (`RackVisualElevationView.tsx`, `RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`, `InventoryAreaLocationSetupTab.tsx`, `TargetedReplenishModal.tsx`, `rackCapacityService.ts`, `supabase.ts`)**:
   - **Visualisasi `Tampak Rak` (`VISUAL`)**: Menampilkan struktur elevasi unit rak 4 susun atas-ke-bawah (`A001` paling atas -> `A004` paling bawah) dengan opsi **4 sekat** maupun **3 sekat**, baris **Koli di atas rak** (`R001–R004` atau `KF001–KF004`) sejajar di atas setiap unit, serta animasi SVG tumpukan baju terlipat (`RackBayGarmentSvg`) yang tinggi isinya proporsional terhadap persentase kapasitas.
