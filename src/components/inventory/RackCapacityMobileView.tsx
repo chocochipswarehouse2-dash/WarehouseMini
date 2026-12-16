@@ -36,6 +36,18 @@ export interface MobileZoneStat {
   defaultMaxCapacity: number;
 }
 
+export interface MobileAreaStat {
+  key: string;
+  name: string;
+  barColor: string;
+  isUnlimited: boolean;
+  rackCount: number;
+  overallPercent: number;
+  totalFilled: number;
+  overloadCount: number;
+  prefixSummary: string;
+}
+
 export interface MobileSummaryStats {
   kpiTitle: string;
   kpiSubtitle: string;
@@ -47,6 +59,7 @@ export interface MobileSummaryStats {
   safeCount: number;
   warningFullCount: number;
   overloadCount: number;
+  areas?: MobileAreaStat[];
   warehouseTotal: {
     totalRacks: number;
     totalFilled: number;
@@ -253,73 +266,47 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
       ? 'stroke-amber-500'
       : 'stroke-indigo-600 dark:stroke-indigo-400';
 
-  const shortScopeTitle =
-    selectedArea === 'RAK_ABCD' || selectedArea === 'Warehouse'
-      ? 'Rak Utama A–E'
-      : selectedArea === 'KOLI_ALL' ||
-        selectedArea === 'Kolian' ||
-        selectedArea === 'Transit' ||
-        selectedArea === 'Perbaikan'
-      ? 'Area Koli & Transit'
-      : selectedArea === 'BLOK_F' || selectedArea === 'Blok F'
-      ? 'Blok F (Live & Studio)'
-      : selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress'
-      ? 'OnProgress (Virtual)'
-      : 'Semua Warehouse';
+  const selAreaUp = (selectedArea || '').trim().toUpperCase();
+  const dynamicAreas = summaryStats.areas || [];
+  const matchedDynamicArea =
+    selAreaUp && selAreaUp !== 'ALL'
+      ? dynamicAreas.find((a) => a.name.toUpperCase() === selAreaUp)
+      : undefined;
 
-  const isOnProgressSelected = selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress';
+  const shortScopeTitle = matchedDynamicArea
+    ? matchedDynamicArea.name
+    : selAreaUp && selAreaUp !== 'ALL'
+      ? selectedArea
+      : summaryStats.kpiTitle.replace(/^KAPASITAS\s+/i, '') || 'Semua Area';
 
-  const areaSegments = [
-    {
-      key: 'ALL',
-      label: 'Semua',
-      active: selectedArea === 'ALL',
-      pct: summaryStats.warehouseTotal.overallPercent,
-      overload: summaryStats.warehouseTotal.overloadCount,
-      isUnlimited: false,
-      bar: 'bg-indigo-600',
-    },
-    {
-      key: 'RAK_ABCD',
-      label: 'Rak A–E',
-      active: selectedArea === 'RAK_ABCD' || selectedArea === 'Warehouse',
-      pct: summaryStats.rak.overallPercent,
-      overload: summaryStats.rak.overloadCount,
-      isUnlimited: false,
-      bar: 'bg-blue-600',
-    },
-    {
-      key: 'KOLI_ALL',
-      label: 'Koli',
-      active:
-        selectedArea === 'KOLI_ALL' ||
-        selectedArea === 'Kolian' ||
-        selectedArea === 'Transit' ||
-        selectedArea === 'Perbaikan',
-      pct: summaryStats.koli.overallPercent,
-      overload: summaryStats.koli.overloadCount,
-      isUnlimited: false,
-      bar: 'bg-amber-500',
-    },
-    {
-      key: 'BLOK_F',
-      label: 'Blok F',
-      active: selectedArea === 'BLOK_F' || selectedArea === 'Blok F',
-      pct: summaryStats.blokF.overallPercent,
-      overload: summaryStats.blokF.overloadCount,
-      isUnlimited: false,
-      bar: 'bg-purple-600',
-    },
-    {
-      key: 'ON_PROGRESS',
-      label: 'OnProgress',
-      active: isOnProgressSelected,
-      pct: (summaryStats.onProgress?.totalFilled || 0) > 0 ? 100 : 0,
-      overload: 0,
-      isUnlimited: true,
-      bar: 'bg-sky-500',
-    },
-  ];
+  const isOnProgressSelected =
+    selAreaUp === 'ON_PROGRESS' ||
+    selAreaUp === 'ONPROGRESS' ||
+    Boolean(matchedDynamicArea?.isUnlimited);
+
+  const areaSegments =
+    dynamicAreas.length > 0
+      ? [
+          {
+            key: 'ALL',
+            label: 'Semua',
+            active: selectedArea === 'ALL',
+            pct: summaryStats.warehouseTotal.overallPercent,
+            overload: summaryStats.warehouseTotal.overloadCount,
+            isUnlimited: false,
+            bar: 'bg-indigo-600',
+          },
+          ...dynamicAreas.map((a) => ({
+            key: a.name,
+            label: a.name,
+            active: selAreaUp === a.name.toUpperCase(),
+            pct: a.isUnlimited ? (a.totalFilled > 0 ? 100 : 0) : a.overallPercent,
+            overload: a.overloadCount,
+            isUnlimited: a.isUnlimited,
+            bar: a.barColor || 'bg-indigo-600',
+          })),
+        ]
+      : [];
 
   const statusChips: Array<{ id: MobileStatusFilter; label: string; count: number; activeCls: string }> = [
     {
@@ -475,7 +462,8 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
           </div>
         </div>
 
-        {/* 2. HORIZONTAL SNAP AREA RAIL (52px tall instead of 360px vertical stack) */}
+        {/* 2. HORIZONTAL SNAP AREA RAIL (Hanya tampil jika gedung memiliki > 1 Area agar tidak duplikat dengan KPI Header) */}
+        {dynamicAreas.length > 1 && (
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar snap-x -mx-0.5 px-0.5 pt-0.5">
           {areaSegments.map((seg) => (
             <button
@@ -513,6 +501,7 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
             </button>
           ))}
         </div>
+        )}
 
         {/* 2B. INLINE QUICK TOOLS ROW (Zero Collision with Floating Bottom Navigation Dock) */}
         <div className="grid grid-cols-4 gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800/80">

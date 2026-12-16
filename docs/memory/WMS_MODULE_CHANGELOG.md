@@ -4,6 +4,12 @@
 
 ---
 
+## v2.80.5 — 16 Desember 2026
+- **Kartu Area Dinamis Berbasis Setup & Penghapusan Tampilan Ganda (`RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`)**:
+  - **Root-Cause Sebelumnya**: Strip Area masih *hardcoded* menjadi 4 kotak tetap (`Rak Utama (A–E)`, `Penyimpanan Koli`, `Blok F`, `OnProgress`), sehingga `Warehouse 2` menampilkan label `Rak Utama (A–E)` untuk Area kustom `Warehouse 2` (Lokasi `F` & `G`) serta memaksakan pengelompokan manual yang tidak mengikuti nama Area maupun warna dari `Setup Area & Lokasi`. Di `Head Office`, muncul pula duplikasi bertumpuk: KPI `Head Office` vs kartu `Semua di Head Office` + `Blok F`, lalu 4 kartu `Ringkasan Zona Rak` yang isinya sama persis dengan 4 kartu grid di bawahnya.
+  - **100% Dynamic Setup-Driven Area Cards (`summaryStats.areas`)**: Strip Area di Desktop & Mobile kini otomatis membaca `config.customAreas` dan `config.zones` sesuai gedung yang sedang aktif (contoh di `Warehouse 2`: tampil `Semua di Warehouse 2`, `Warehouse 2` (`F, G · 48 lok`), `Perbaikan` (`CC, DF · 40 lok`), `Transit` (`X · 25 lok`), `Kolian` (`Z · 10 lok`); area kustom baru otomatis ikut muncul beserta ringkasan prefix & warnanya), serta menyaring grid & `Ringkasan Zona Rak` tepat sesuai `Area` yang dipilih.
+  - **Anti-Duplication Layout Rules**: (1) Gedung dengan `<= 1 Area` (mis. `Head Office` yang hanya punya `Blok F`) otomatis menyembunyikan strip kartu Area karena KPI Hero di atas sudah mewakilinya; (2) bila seluruh zona yang tampil hanya terdiri dari `1/1 rak` (mis. 4 channel `Head Office`), panel `Ringkasan Zona Rak` otomatis disembunyikan agar tidak menggandakan 4 kartu Grid utama.
+
 ## v2.80.4 — 16 Desember 2026
 - **Konsistensi Filter Gedung & Auto-Save Setup Area/Zona/Gedung ke Supabase (`RackCapacityDashboard.tsx`, `InventoryAreaLocationSetupTab.tsx`)**:
   - **Root-Cause 4 Anomali Filter Kapasitas**: (1) `summaryStats` mengecualikan `Blok F` di `Semua Gedung` tetapi memasukkannya di `Gudang 2 (Blok F)` sehingga `Semua Gedung` (`34.577`) !== `Gudang 1 + Gudang 2`; (2) `filteredSlots` tidak menyaring `Anomali` saat `Gudang 1` aktif sehingga muncul `Semua Lokasi 597` vs `598 rak tampil`; (3) `summaryStats.zones` menampilkan zona 0-rak hanya saat gedung spesifik aktif (`18 + 4 = 22 Zona` vs `21 Zona`); (4) strip area masih menampilkan kartu `0%` yang tidak relevan di gedung khusus Blok F.

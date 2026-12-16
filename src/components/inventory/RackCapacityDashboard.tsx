@@ -89,6 +89,7 @@ import {
   type EnrichedCatalogEntry,
   type WarehouseBuilding,
   DEFAULT_WAREHOUSE_BUILDINGS,
+  DEFAULT_CUSTOM_AREAS,
   getDefaultWarehouseIdForZone,
   loadLocalRackCapacityConfig,
   fetchRackCapacityConfig,
@@ -180,6 +181,16 @@ const COLOR_STYLES: Record<
     bar: 'bg-slate-500',
     text: 'text-slate-600 dark:text-slate-400',
   },
+};
+
+const COLOR_BAR_CLASSES: Record<RackZoneColor, string> = {
+  rose: 'bg-rose-600',
+  blue: 'bg-blue-600',
+  emerald: 'bg-emerald-600',
+  amber: 'bg-amber-500',
+  purple: 'bg-purple-600',
+  cyan: 'bg-cyan-600',
+  slate: 'bg-slate-600',
 };
 
 function getStatusVisual(status: RackStatusLevel) {
@@ -797,6 +808,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       overloadCount: 0,
     };
 
+    const zonePrefixById = new Map<string, string>();
     const zoneStatsMap = new Map<
       string,
       {
@@ -817,6 +829,11 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
 
     // Seed configured zones first so they always appear in order (scoped by active building)
     for (const z of config.zones) {
+      const staticPref =
+        z.staticLocations && z.staticLocations.length > 0
+          ? z.staticLocations.join(', ')
+          : z.prefix || z.zoneName;
+      zonePrefixById.set(z.id, String(staticPref || z.zoneName || '').trim());
       if (selectedBuildingId !== 'ALL') {
         const zWh = z.warehouseId || getDefaultWarehouseIdForZone(z);
         if (zWh !== selectedBuildingId) continue;
@@ -837,14 +854,92 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       });
     }
 
+    // Dynamic Area accumulator seeded directly from Setup Area (config.customAreas)
+    const configuredAreas =
+      config.customAreas && config.customAreas.length > 0 ? config.customAreas : DEFAULT_CUSTOM_AREAS;
+    const areaStatsMap = new Map<
+      string,
+      {
+        key: string;
+        name: string;
+        color: RackZoneColor;
+        isUnlimited: boolean;
+        rackCount: number;
+        totalCapacity: number;
+        totalFilled: number;
+        totalSimulated: number;
+        emptyCount: number;
+        safeCount: number;
+        warningFullCount: number;
+        overloadCount: number;
+        prefixes: Set<string>;
+      }
+    >();
+    for (const ca of configuredAreas) {
+      const aKey = String(ca.name || '').trim().toUpperCase();
+      if (!aKey) continue;
+      areaStatsMap.set(aKey, {
+        key: ca.name,
+        name: ca.name,
+        color: ca.color || 'blue',
+        isUnlimited: Boolean(ca.isUnlimitedCapacity),
+        rackCount: 0,
+        totalCapacity: 0,
+        totalFilled: 0,
+        totalSimulated: 0,
+        emptyCount: 0,
+        safeCount: 0,
+        warningFullCount: 0,
+        overloadCount: 0,
+        prefixes: new Set<string>(),
+      });
+    }
+
     for (const s of buildingScopedSlots) {
       const isOnProgress = isOnProgressSlot(s);
       const isRak = !isOnProgress && isRakSlot(s);
       const isKoli = !isOnProgress && isKoliSlot(s);
       const isBlokF = !isOnProgress && isBlokFSlot(s);
 
-      const areaUpper = (s.area || '').toUpperCase();
+      const areaUpper = (s.area || '').trim().toUpperCase();
       const lokUpper = (s.lokasi || '').toUpperCase();
+
+      // Dynamic area stats (skip Anomali agar konsisten dengan jumlah lokasi resmi)
+      const isCategorizedArea = isOnProgress || isRak || isKoli || isBlokF;
+      if (isCategorizedArea && areaUpper && areaUpper !== 'ANOMALI') {
+        let aEntry = areaStatsMap.get(areaUpper);
+        if (!aEntry) {
+          aEntry = {
+            key: s.area,
+            name: s.area,
+            color: s.color || 'slate',
+            isUnlimited: Boolean(s.isUnlimitedCapacity || isOnProgress),
+            rackCount: 0,
+            totalCapacity: 0,
+            totalFilled: 0,
+            totalSimulated: 0,
+            emptyCount: 0,
+            safeCount: 0,
+            warningFullCount: 0,
+            overloadCount: 0,
+            prefixes: new Set<string>(),
+          };
+          areaStatsMap.set(areaUpper, aEntry);
+        }
+        aEntry.rackCount += 1;
+        if (!aEntry.isUnlimited) {
+          aEntry.totalCapacity += s.maxCapacity;
+        }
+        aEntry.totalFilled += s.currentQty;
+        aEntry.totalSimulated += s.simulatedQty;
+        if (s.status === 'EMPTY') aEntry.emptyCount++;
+        else if (s.status === 'SAFE') aEntry.safeCount++;
+        else if (s.status === 'WARNING' || s.status === 'FULL') aEntry.warningFullCount++;
+        else if (s.status === 'OVERLOAD') aEntry.overloadCount++;
+
+        const shortPref = zonePrefixById.get(s.zoneId) || s.zoneName;
+        if (shortPref) aEntry.prefixes.add(shortPref);
+      }
 
       if (isOnProgress) {
         onProgressStats.rackCount += 1;
@@ -965,7 +1060,35 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       onProgressStats.rackCount +
       blokFStats.rackCount;
 
-    // Determine Top KPI active numbers based on selectedArea
+    const areaStatsList = Array.from(areaStatsMap.values())
+      .filter((a) => a.rackCount > 0)
+      .map((a) => {
+        const prefArr = Array.from(a.prefixes);
+        const prefLabel =
+          prefArr.length > 5
+            ? `${prefArr.slice(0, 5).join(', ')} (+${prefArr.length - 5})`
+            : prefArr.join(', ');
+        return {
+          key: a.key,
+          name: a.name,
+          color: a.color,
+          barColor: COLOR_BAR_CLASSES[a.color] || 'bg-indigo-600',
+          isUnlimited: a.isUnlimited,
+          rackCount: a.rackCount,
+          totalCapacity: a.totalCapacity,
+          totalFilled: a.totalFilled,
+          totalSimulated: a.totalSimulated,
+          overallPercent:
+            !a.isUnlimited && a.totalCapacity > 0 ? Math.round((a.totalFilled / a.totalCapacity) * 100) : 0,
+          emptyCount: a.emptyCount,
+          safeCount: a.safeCount,
+          warningFullCount: a.warningFullCount,
+          overloadCount: a.overloadCount,
+          prefixSummary: prefLabel ? `${prefLabel} · ${a.rackCount} lok` : `${a.rackCount} lokasi`,
+        };
+      });
+
+    // Determine Top KPI active numbers based on selectedArea (100% mengikuti Area pada Setup)
     let activeKpi = {
       totalRacks: whTotalRacks,
       totalCapacity: whTotalCapacity,
@@ -979,27 +1102,40 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     };
     let kpiTitle = activeBuildingMeta
       ? `KAPASITAS ${activeBuildingMeta.shortName.toUpperCase()}`
-      : 'KAPASITAS WAREHOUSE (TOTAL)';
-    const subtitleParts: string[] = [];
-    if (rakStats.rackCount > 0 || rakStats.totalFilled > 0) {
-      subtitleParts.push(`Rak (${rakStats.totalFilled.toLocaleString('id-ID')} pcs)`);
-    }
-    if (koliStats.rackCount > 0 || koliStats.totalFilled > 0) {
-      subtitleParts.push(`Koli (${koliStats.totalFilled.toLocaleString('id-ID')} pcs)`);
-    }
-    if (blokFStats.rackCount > 0 || blokFStats.totalFilled > 0) {
-      subtitleParts.push(`Blok F (${blokFStats.totalFilled.toLocaleString('id-ID')} pcs)`);
-    }
-    if (onProgressStats.rackCount > 0 || onProgressStats.totalFilled > 0) {
-      subtitleParts.push(`OnProgress (${onProgressStats.totalFilled.toLocaleString('id-ID')} pcs)`);
-    }
+      : 'KAPASITAS SEMUA GEDUNG';
+    const dynamicSubtitleParts = areaStatsList
+      .filter((a) => a.totalFilled > 0)
+      .map((a) => `${a.name} (${a.totalFilled.toLocaleString('id-ID')} pcs)`);
     let kpiSubtitle =
-      subtitleParts.length > 0
-        ? subtitleParts.join(' + ')
-        : 'Belum ada zona rak terdaftar di gedung ini';
+      dynamicSubtitleParts.length > 0
+        ? dynamicSubtitleParts.join(' + ')
+        : areaStatsList.length > 0
+          ? areaStatsList.map((a) => `${a.name} (${a.rackCount} rak)`).join(' · ')
+          : 'Belum ada zona rak terdaftar di gedung ini';
 
-    const selAreaUp = (selectedArea || '').toUpperCase();
-    if (selAreaUp === 'RAK_ABCD' || selAreaUp === 'WAREHOUSE') {
+    const selAreaUp = (selectedArea || '').trim().toUpperCase();
+    const matchedDynamicArea =
+      selAreaUp && selAreaUp !== 'ALL'
+        ? areaStatsList.find((a) => a.name.toUpperCase() === selAreaUp)
+        : undefined;
+
+    if (matchedDynamicArea) {
+      activeKpi = {
+        totalRacks: matchedDynamicArea.rackCount,
+        totalCapacity: matchedDynamicArea.totalCapacity,
+        totalFilled: matchedDynamicArea.totalFilled,
+        totalSimulated: matchedDynamicArea.totalSimulated,
+        overallPercent: matchedDynamicArea.overallPercent,
+        emptyCount: matchedDynamicArea.emptyCount,
+        safeCount: matchedDynamicArea.safeCount,
+        warningFullCount: matchedDynamicArea.warningFullCount,
+        overloadCount: matchedDynamicArea.overloadCount,
+      };
+      kpiTitle = activeBuildingMeta
+        ? `KAPASITAS ${matchedDynamicArea.name.toUpperCase()} — ${activeBuildingMeta.shortName.toUpperCase()}`
+        : `KAPASITAS AREA ${matchedDynamicArea.name.toUpperCase()}`;
+      kpiSubtitle = matchedDynamicArea.prefixSummary;
+    } else if (selAreaUp === 'RAK_ABCD') {
       activeKpi = {
         totalRacks: rakStats.rackCount,
         totalCapacity: rakStats.totalCapacity,
@@ -1011,15 +1147,9 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         warningFullCount: rakStats.warningFullCount,
         overloadCount: rakStats.overloadCount,
       };
-      kpiTitle = 'KAPASITAS PENYIMPANAN RAK (A–E)';
-      kpiSubtitle = 'Rak Penyimpanan Utama A, B, C, D, E';
-    } else if (
-      selAreaUp === 'KOLI_ALL' ||
-      selAreaUp === 'KOLIAN' ||
-      selAreaUp === 'KOLI' ||
-      selAreaUp === 'TRANSIT' ||
-      selAreaUp === 'PERBAIKAN'
-    ) {
+      kpiTitle = 'KAPASITAS PENYIMPANAN RAK';
+      kpiSubtitle = 'Rak Penyimpanan Utama & Custom';
+    } else if (selAreaUp === 'KOLI_ALL') {
       activeKpi = {
         totalRacks: koliStats.rackCount,
         totalCapacity: koliStats.totalCapacity,
@@ -1032,8 +1162,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         overloadCount: koliStats.overloadCount,
       };
       kpiTitle = 'KAPASITAS PENYIMPANAN KOLI';
-      kpiSubtitle = 'Penampungan Koli (R, V, Z, X, CC, PMK, DF, SORTIR)';
-    } else if (selAreaUp === 'BLOK_F' || selAreaUp === 'BLOK F') {
+      kpiSubtitle = 'Penampungan Koli, Transit & Perbaikan';
+    } else if (selAreaUp === 'BLOK_F') {
       activeKpi = {
         totalRacks: blokFStats.rackCount,
         totalCapacity: blokFStats.totalCapacity,
@@ -1046,8 +1176,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         overloadCount: blokFStats.overloadCount,
       };
       kpiTitle = 'KAPASITAS BLOK F';
-      kpiSubtitle = 'Studio, Shopee, TikTok, IGlive (Area Terpisah)';
-    } else if (selAreaUp === 'ON_PROGRESS' || selAreaUp === 'ONPROGRESS') {
+      kpiSubtitle = 'Studio, Shopee, TikTok, IGlive';
+    } else if (selAreaUp === 'ON_PROGRESS') {
       activeKpi = {
         totalRacks: onProgressStats.rackCount,
         totalCapacity: 0,
@@ -1060,8 +1190,21 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         overloadCount: 0,
       };
       kpiTitle = 'STOK VIRTUAL ONPROGRESS';
-      kpiSubtitle = 'NEW001–999 & BIS001–999 · Penanda Stok On Progress (Tanpa Batas Kapasitas)';
+      kpiSubtitle = 'NEW & BIS · Tanpa Batas Kapasitas';
     }
+
+    const filteredZonesList = Array.from(zoneStatsMap.values()).filter((z) => {
+      if (z.rackCount <= 0) return false;
+      if (!selAreaUp || selAreaUp === 'ALL') return true;
+      if (selAreaUp === 'RAK_ABCD') return z.area.toUpperCase() === 'WAREHOUSE' || z.area.toUpperCase() === 'AKSESORIS';
+      if (selAreaUp === 'KOLI_ALL') {
+        const au = z.area.toUpperCase();
+        return au === 'KOLIAN' || au === 'KOLI' || au === 'TRANSIT' || au === 'PERBAIKAN';
+      }
+      if (selAreaUp === 'BLOK_F') return z.area.toUpperCase() === 'BLOK F';
+      if (selAreaUp === 'ON_PROGRESS') return z.area.toUpperCase() === 'ONPROGRESS';
+      return z.area.toUpperCase() === selAreaUp;
+    });
 
     return {
       totalRacks: activeKpi.totalRacks,
@@ -1075,6 +1218,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       overloadCount: activeKpi.overloadCount,
       kpiTitle,
       kpiSubtitle,
+      areas: areaStatsList,
       warehouseTotal: {
         totalRacks: whTotalRacks,
         rackCount: whTotalRacks,
@@ -1132,13 +1276,14 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         rackCount: koliStats.rackCount,
         overloadCount: koliStats.overloadCount,
       },
-      zones: Array.from(zoneStatsMap.values()).filter((z) => z.rackCount > 0),
+      zones: filteredZonesList,
     };
   }, [
     buildingScopedSlots,
     selectedBuildingId,
     activeBuildingMeta,
     config.zones,
+    config.customAreas,
     selectedArea,
     simulationMoves.length,
     isRakSlot,
@@ -1175,13 +1320,13 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       const isKoli = !isOnProgress && isKoliSlot(s);
       const isBlokF = !isOnProgress && isBlokFSlot(s);
 
-      if (selAreaUp === 'RAK_ABCD' || selAreaUp === 'WAREHOUSE') {
+      if (selAreaUp === 'RAK_ABCD') {
         if (!isRak) return false;
       } else if (selAreaUp === 'KOLI_ALL') {
         if (!isKoli) return false;
-      } else if (selAreaUp === 'BLOK_F' || selAreaUp === 'BLOK F') {
+      } else if (selAreaUp === 'BLOK_F') {
         if (!isBlokF) return false;
-      } else if (selAreaUp === 'ON_PROGRESS' || selAreaUp === 'ONPROGRESS') {
+      } else if (selAreaUp === 'ON_PROGRESS') {
         if (!isOnProgress) return false;
       } else if (selAreaUp === 'ALL') {
         // Konsisten dengan summaryStats: kecualikan lokasi Anomali tak terkategori kecuali difilter langsung per zona
@@ -1189,7 +1334,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           return false;
         }
       } else if (selectedArea) {
-        if (s.area.toUpperCase() !== selAreaUp) return false;
+        if ((s.area || '').trim().toUpperCase() !== selAreaUp) return false;
       }
 
       if (selectedZoneId !== 'ALL' && s.zoneId !== selectedZoneId) return false;
@@ -2227,16 +2372,25 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white tracking-tight whitespace-nowrap">
                   {summaryStats.kpiTitle}
                 </h2>
-                <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-mono font-black tabular-nums whitespace-nowrap">
-                  {selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress'
-                    ? '∞ Tanpa Batas'
-                    : `${summaryStats.overallPercent}%`}
-                </span>
-                <span className="text-xs font-mono font-bold text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap">
-                  {selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress'
-                    ? `${summaryStats.totalFilled.toLocaleString('id-ID')} pcs · ${summaryStats.totalRacks.toLocaleString('id-ID')} lokasi aktif`
-                    : `${summaryStats.totalFilled.toLocaleString('id-ID')} / ${summaryStats.totalCapacity.toLocaleString('id-ID')} pcs`}
-                </span>
+                {(() => {
+                  const selUp = (selectedArea || '').trim().toUpperCase();
+                  const isHeroUnlimited =
+                    selUp === 'ON_PROGRESS' ||
+                    selUp === 'ONPROGRESS' ||
+                    Boolean(summaryStats.areas.find((a) => a.name.toUpperCase() === selUp)?.isUnlimited);
+                  return (
+                    <>
+                      <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 text-xs font-mono font-black tabular-nums whitespace-nowrap">
+                        {isHeroUnlimited ? '∞ Tanpa Batas' : `${summaryStats.overallPercent}%`}
+                      </span>
+                      <span className="text-xs font-mono font-bold text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap">
+                        {isHeroUnlimited
+                          ? `${summaryStats.totalFilled.toLocaleString('id-ID')} pcs · ${summaryStats.totalRacks.toLocaleString('id-ID')} lokasi aktif`
+                          : `${summaryStats.totalFilled.toLocaleString('id-ID')} / ${summaryStats.totalCapacity.toLocaleString('id-ID')} pcs`}
+                      </span>
+                    </>
+                  );
+                })()}
               </div>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 min-w-0">
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate min-w-0">
@@ -2454,13 +2608,12 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           })}
         </div>
 
-        {/* Storage Area Segment Strip (Single click to filter area; sembunyikan kategori 0 rak pada gedung spesifik yang sudah berisi) */}
-        {(() => {
-          const rawSegments = [
+        {/* Dynamic Storage Area Segment Strip: 100% mengikuti Area pada Setup; sembunyikan bila gedung hanya memiliki <= 1 Area agar tidak duplikat dengan KPI Header */}
+        {summaryStats.areas.length > 1 && (() => {
+          const dynamicSegments = [
             {
               key: 'ALL',
               active: selectedArea === 'ALL',
-              rackCount: summaryStats.warehouseTotal.totalRacks,
               title: activeBuildingMeta ? `Semua di ${activeBuildingMeta.shortName}` : 'Semua Gedung',
               subtitle: `${summaryStats.warehouseTotal.totalRacks} lokasi terdaftar`,
               percent: summaryStats.warehouseTotal.overallPercent,
@@ -2470,81 +2623,34 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
               isUnlimited: false,
               barColor: 'bg-indigo-600',
             },
-            {
-              key: 'RAK_ABCD',
-              active: selectedArea === 'RAK_ABCD' || selectedArea === 'Warehouse',
-              rackCount: summaryStats.rak.rackCount,
-              title: 'Rak Utama (A–E)',
-              subtitle: `${summaryStats.rak.rackCount} rak penyimpanan`,
-              percent: summaryStats.rak.overallPercent,
-              filled: summaryStats.rak.totalFilled,
-              cap: summaryStats.rak.totalCapacity,
-              overload: summaryStats.rak.overloadCount,
-              isUnlimited: false,
-              barColor: 'bg-blue-600',
-            },
-            {
-              key: 'KOLI_ALL',
-              active:
-                selectedArea === 'KOLI_ALL' ||
-                selectedArea === 'Kolian' ||
-                selectedArea === 'Transit' ||
-                selectedArea === 'Perbaikan',
-              rackCount: summaryStats.koli.rackCount,
-              title: 'Penyimpanan Koli',
-              subtitle: `R/V/Z, X, CC/PMK/DF/SORTIR (${summaryStats.koli.rackCount} lokasi)`,
-              percent: summaryStats.koli.overallPercent,
-              filled: summaryStats.koli.totalFilled,
-              cap: summaryStats.koli.totalCapacity,
-              overload: summaryStats.koli.overloadCount,
-              isUnlimited: false,
-              barColor: 'bg-amber-500',
-            },
-            {
-              key: 'BLOK_F',
-              active: selectedArea === 'BLOK_F' || selectedArea === 'Blok F',
-              rackCount: summaryStats.blokF.rackCount,
-              title: 'Blok F (Live & Studio)',
-              subtitle: `Shopee, TikTok, IGlive, Studio`,
-              percent: summaryStats.blokF.overallPercent,
-              filled: summaryStats.blokF.totalFilled,
-              cap: summaryStats.blokF.totalCapacity,
-              overload: summaryStats.blokF.overloadCount,
-              isUnlimited: false,
-              barColor: 'bg-purple-600',
-            },
-            {
-              key: 'ON_PROGRESS',
-              active: selectedArea === 'ON_PROGRESS' || selectedArea === 'OnProgress',
-              rackCount: summaryStats.onProgress.rackCount,
-              title: 'OnProgress (Virtual)',
-              subtitle: `${summaryStats.onProgress.rackCount} lokasi NEW/BIS`,
-              percent: 0,
-              filled: summaryStats.onProgress.totalFilled,
-              cap: 0,
-              overload: 0,
-              isUnlimited: true,
-              barColor: 'bg-sky-500',
-            },
-          ] as const;
-
-          const visibleSegments =
-            selectedBuildingId !== 'ALL' && summaryStats.warehouseTotal.totalRacks > 0
-              ? rawSegments.filter((seg) => seg.key === 'ALL' || seg.rackCount > 0 || seg.active)
-              : rawSegments;
+            ...summaryStats.areas.map((a) => ({
+              key: a.name,
+              active: selectedArea.trim().toUpperCase() === a.name.toUpperCase(),
+              title: a.name,
+              subtitle: a.prefixSummary,
+              percent: a.overallPercent,
+              filled: a.totalFilled,
+              cap: a.totalCapacity,
+              overload: a.overloadCount,
+              isUnlimited: a.isUnlimited,
+              barColor: a.barColor,
+            })),
+          ];
 
           const gridColsClass =
-            visibleSegments.length <= 2
+            dynamicSegments.length <= 2
               ? 'grid-cols-1 sm:grid-cols-2'
-              : visibleSegments.length === 3
+              : dynamicSegments.length === 3
                 ? 'grid-cols-1 sm:grid-cols-3'
-                : visibleSegments.length === 4
+                : dynamicSegments.length === 4
                   ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
-                  : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5';
+                  : dynamicSegments.length === 5
+                    ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
+                    : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6';
 
           return (
             <div className={`grid ${gridColsClass} gap-2.5 min-w-0`}>
-              {visibleSegments.map((seg) => (
+              {dynamicSegments.map((seg) => (
             <button
               key={seg.key}
               type="button"
@@ -2690,8 +2796,9 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       </div>
 
       {/* ============================================================================
-          2. COLLAPSIBLE ZONE BREAKDOWN CARDS (Ringkas & Bersih per Zona)
+          2. COLLAPSIBLE ZONE BREAKDOWN CARDS (Sembunyikan bila seluruh zona hanya 1 rak tunggal agar tidak duplikat dengan Grid)
           ============================================================================ */}
+      {summaryStats.zones.length > 0 && summaryStats.zones.some((z) => z.rackCount > 1) && (
       <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-3.5 space-y-3 min-w-0">
         <div className="flex items-center justify-between gap-2 min-w-0">
           <button
@@ -2820,6 +2927,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           </div>
         )}
       </div>
+      )}
       </div>
 
       {/* ============================================================================

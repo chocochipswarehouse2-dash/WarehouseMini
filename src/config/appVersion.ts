@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.80.4",
-  "versionCode": 1004,
+  "version": "v2.80.5",
+  "versionCode": 1005,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1004-0844",
-  "releaseTitle": "WMS v2.80.4 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261216-v1005-0913",
+  "releaseTitle": "WMS v2.80.5 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Fix konsistensi total filter Semua Gedung vs Gudang 1/2/3 dan 597 vs 598 rak tampil di Dashboard Kapasitas",
-    "Auto-persist langsung ke Supabase saat Tambah/Hapus Area, Zona Rak, Lokasi Spesifik, dan Gedung/Ruko",
-    "Tambahkan tombol pintasan Tambah Zona Rak pada gedung kosong seperti Gudang 3 (WH NEW)"
+    "Kartu Area Dashboard Kapasitas kini 100% dinamis mengikuti Setup Area dan Zona aktif di setiap gedung",
+    "Hilangkan tampilan ganda di Head Office dan gedung ber-area tunggal maupun zona 1-rak",
+    "Dukungan filter dinamis untuk Area kustom baru di Desktop dan Mobile tanpa hardcode"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.80.4",
+    "versionCode": 1004,
+    "buildDate": "16 Desember 2026",
+    "buildHash": "wms-261216-v1004-0844",
+    "releaseTitle": "WMS v2.80.4 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Fix konsistensi total filter Semua Gedung vs Gudang 1/2/3 dan 597 vs 598 rak tampil di Dashboard Kapasitas",
+      "Auto-persist langsung ke Supabase saat Tambah/Hapus Area, Zona Rak, Lokasi Spesifik, dan Gedung/Ruko",
+      "Tambahkan tombol pintasan Tambah Zona Rak pada gedung kosong seperti Gudang 3 (WH NEW)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.80.3",
     "versionCode": 1003,
@@ -114,17 +127,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.78.1 — Studio Mix & Match Berbasis Master SKU (Pilih Warna & Size)",
     "releaseNotes": [
       "Jadikan Katalog Produk murni sebagai referensi gambar di Studio Mix & Match; seluruh item dipilih dari Master Produk SKU dengan pilihan Warna & Size, cek stok akurat per SKU (Studio/Gudang/Store), ubah warna/size langsung di kartu Look, dan pinjam SKU persis ke Cart."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.78.0",
-    "versionCode": 980,
-    "buildDate": "15 Desember 2026",
-    "buildHash": "wms-261215-v980-0903",
-    "releaseTitle": "WMS v2.78.0 — Display LIVE Batas Warna, Takeout, Ceklis/SO & Studio Mix & Match",
-    "releaseNotes": [
-      "Fix grup Set, tambah pembatasan warna cerdas & panel Takeout Retur Gudang, pratinjau diff CSV, cetak ceklis & scan SO stok LIVE, modul baru Studio Mix & Match (Lookbook foto katalog + produk non-SKU upload Google Drive + rekap Studio/Gudang/Store), serta pengaturan hak akses di Pengaturan Sistem."
     ],
     "minSupportedVersion": "v2.0.0"
   }
