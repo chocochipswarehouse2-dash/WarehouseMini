@@ -141,16 +141,21 @@ export interface RackCapacityMobileViewProps {
   selectedMultiStats: {
     rackCount: number;
     filledRackCount: number;
+    emptyRackCount: number;
     totalQty: number;
     putawayEligibleList: string[];
+    replenishEligibleList: string[];
   };
   filteredFilledCount: number;
+  filteredEmptyCount: number;
   onToggleMultiSelectMode: () => void;
   onToggleMultiRack: (loc: string) => void;
   onSelectFilledFiltered: () => void;
+  onSelectEmptyFiltered: () => void;
   onClearMultiSelection: () => void;
   onExitMultiSelectMode: () => void;
   onStartMultiPutaway: () => void;
+  onStartMultiReplenish: () => void;
   onOpenMultiRelocation: () => void;
   onOpenMultiPurge: () => void;
   // Putaway badge maps
@@ -235,12 +240,15 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
   selectedMultiLocs,
   selectedMultiStats,
   filteredFilledCount,
+  filteredEmptyCount,
   onToggleMultiSelectMode,
   onToggleMultiRack,
   onSelectFilledFiltered,
+  onSelectEmptyFiltered,
   onClearMultiSelection,
   onExitMultiSelectMode,
   onStartMultiPutaway,
+  onStartMultiReplenish,
   onOpenMultiRelocation,
   onOpenMultiPurge,
   activePutawayBySource,
@@ -1092,6 +1100,15 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              {filteredEmptyCount > 0 && (
+                <button
+                  type="button"
+                  onClick={onSelectEmptyFiltered}
+                  className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[10.5px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Kosong ({filteredEmptyCount})
+                </button>
+              )}
               {filteredFilledCount > 0 && (
                 <button
                   type="button"
@@ -1130,6 +1147,20 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
               >
                 <ClipboardList className="w-4 h-4 shrink-0" />
                 <span>Putaway ({selectedMultiStats.putawayEligibleList.length})</span>
+              </button>
+            )}
+            {selectedMultiStats.replenishEligibleList.length > 0 && (
+              <button
+                type="button"
+                onClick={onStartMultiReplenish}
+                className={`flex-1 min-h-[42px] px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  canUsePutaway && selectedMultiStats.putawayEligibleList.length > 0
+                    ? 'bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300'
+                    : 'bg-indigo-600 text-white'
+                }`}
+              >
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>Replenish ({selectedMultiStats.replenishEligibleList.length})</span>
               </button>
             )}
             {canRelocateRack && (

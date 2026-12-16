@@ -47,6 +47,7 @@ import { LocationRelocationModal } from './LocationRelocationModal';
 import { PutawayCreateModal } from './PutawayCreateModal';
 import { PutawayPreviewModal } from './PutawayPreviewModal';
 import { PutawayWorkspaceModal } from './PutawayWorkspaceModal';
+import { TargetedReplenishModal } from './TargetedReplenishModal';
 import { RackCapacityMobileView } from './RackCapacityMobileView';
 import {
   fetchPutawayTasks,
@@ -109,6 +110,8 @@ import {
   generateConsolidatedAbcdToKoliMoves,
   buildEnrichedCatalogMap,
   isPutawayEligibleSource,
+  isReplenishTargetSlot,
+  getSafeTargetCapacity,
   type AbcdToKoliRuleConfig,
   DEFAULT_ABCD_TO_KOLI_RULE,
 } from '../../services/rackCapacityService';
@@ -424,6 +427,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   const [isPutawayCreateOpen, setIsPutawayCreateOpen] = useState(false);
   const [putawayPanelTab, setPutawayPanelTab] = useState<'AKTIF' | 'RIWAYAT'>('AKTIF');
   const [previewPutawaySources, setPreviewPutawaySources] = useState<string[] | null>(null);
+  const [replenishTargetLocations, setReplenishTargetLocations] = useState<string[] | null>(null);
   const [activePutawayTask, setActivePutawayTask] = useState<PutawayTask | null>(() => {
     const saved = readActivePutawaySession();
     if (saved && !saved.isMinimized && saved.task?.status === 'AKTIF') {
@@ -647,6 +651,17 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     }
     return { isEligibleSource, activeTask, unclaimedQty };
   }, [selectedSlot, activePutawayTasks, reservedSourceQtyMap]);
+
+  const selectedSlotReplenishEligible = useMemo(() => {
+    if (!selectedSlot || !isReplenishTargetSlot(selectedSlot)) return false;
+    if (selectedSlot.currentQty === 0) return true;
+    const safeCap = getSafeTargetCapacity(
+      selectedSlot.maxCapacity,
+      config.safeOccupancyCapPercent ?? 75
+    );
+    const reservedDest = reservedDestQtyMap.get(selectedSlot.lokasi.toUpperCase()) || 0;
+    return selectedSlot.simulatedQty + reservedDest < safeCap;
+  }, [selectedSlot, config.safeOccupancyCapPercent, reservedDestQtyMap]);
 
   // Sync drawer quick-edit fields when a rack is selected
   useEffect(() => {
@@ -1379,19 +1394,30 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     [filteredSlots]
   );
 
+  const filteredEmptyTargetSlots = useMemo(
+    () => filteredSlots.filter((s) => s.currentQty === 0 && isReplenishTargetSlot(s)),
+    [filteredSlots]
+  );
+
   // Multi-select summary statistics
   const selectedMultiStats = useMemo(() => {
     let totalQty = 0;
     let totalSkuCount = 0;
     let filledRackCount = 0;
+    let emptyRackCount = 0;
     const allSelectedList: string[] = [];
     const filledSelectedList: string[] = [];
     const putawayEligibleList: string[] = [];
+    const replenishEligibleList: string[] = [];
+    const safeCapPercent = config.safeOccupancyCapPercent ?? 75;
 
     for (const loc of selectedMultiLocs) {
       allSelectedList.push(loc);
       const slot = slotByLokasi.get(loc);
-      if (slot && slot.currentQty > 0) {
+      if (!slot) continue;
+      const upperLoc = slot.lokasi.toUpperCase();
+
+      if (slot.currentQty > 0) {
         filledRackCount += 1;
         totalQty += slot.currentQty;
         totalSkuCount += slot.skuCount;
@@ -1399,19 +1425,31 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         if (isPutawayEligibleSource(slot.area, slot.lokasi)) {
           putawayEligibleList.push(slot.lokasi);
         }
+      } else {
+        emptyRackCount += 1;
+      }
+
+      if (isReplenishTargetSlot(slot)) {
+        const safeCap = getSafeTargetCapacity(slot.maxCapacity, safeCapPercent);
+        const reservedDest = reservedDestQtyMap.get(upperLoc) || 0;
+        if (slot.currentQty === 0 || slot.simulatedQty + reservedDest < safeCap) {
+          replenishEligibleList.push(slot.lokasi);
+        }
       }
     }
 
     return {
       rackCount: allSelectedList.length,
       filledRackCount,
+      emptyRackCount,
       totalQty,
       totalSkuCount,
       allSelectedList,
       filledSelectedList,
       putawayEligibleList,
+      replenishEligibleList,
     };
-  }, [selectedMultiLocs, slotByLokasi]);
+  }, [selectedMultiLocs, slotByLokasi, config.safeOccupancyCapPercent, reservedDestQtyMap]);
 
   // Clear multi-selection cleanly after external stock reset / relocation completes
   useEffect(() => {
@@ -1479,6 +1517,17 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       return next;
     });
   }, [filteredFilledSlots]);
+
+  const handleSelectEmptyFiltered = useCallback(() => {
+    setIsMultiSelectMode(true);
+    setSelectedMultiLocs((prev) => {
+      const next = new Set(prev);
+      for (const s of filteredEmptyTargetSlots) {
+        next.add(s.lokasi.toUpperCase());
+      }
+      return next;
+    });
+  }, [filteredEmptyTargetSlots]);
 
   const handleClearMultiSelection = useCallback(() => {
     setSelectedMultiLocs(new Set());
@@ -3929,17 +3978,24 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         selectedMultiLocs={selectedMultiLocs}
         selectedMultiStats={selectedMultiStats}
         filteredFilledCount={filteredFilledSlots.length}
+        filteredEmptyCount={filteredEmptyTargetSlots.length}
         onToggleMultiSelectMode={() => {
           if (isMultiSelectMode) handleExitMultiSelectMode();
           else setIsMultiSelectMode(true);
         }}
         onToggleMultiRack={(loc) => handleToggleMultiRack(loc, false)}
         onSelectFilledFiltered={handleSelectFilledFiltered}
+        onSelectEmptyFiltered={handleSelectEmptyFiltered}
         onClearMultiSelection={handleClearMultiSelection}
         onExitMultiSelectMode={handleExitMultiSelectMode}
         onStartMultiPutaway={() => {
           if (selectedMultiStats.putawayEligibleList.length > 0) {
             setPreviewPutawaySources(selectedMultiStats.putawayEligibleList);
+          }
+        }}
+        onStartMultiReplenish={() => {
+          if (selectedMultiStats.replenishEligibleList.length > 0) {
+            setReplenishTargetLocations(selectedMultiStats.replenishEligibleList);
           }
         }}
         onOpenMultiRelocation={handleOpenMultiRelocation}
@@ -4110,6 +4166,16 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            {filteredEmptyTargetSlots.length > 0 && (
+              <button
+                type="button"
+                onClick={handleSelectEmptyFiltered}
+                className="px-2.5 py-1.5 text-[11px] font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 rounded-xl cursor-pointer whitespace-nowrap"
+                title="Pilih semua rak kosong yang sedang tampil dan siap diisi replenish"
+              >
+                Pilih Kosong ({filteredEmptyTargetSlots.length})
+              </button>
+            )}
             {filteredFilledSlots.length > 0 && (
               <button
                 type="button"
@@ -4151,6 +4217,24 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
               >
                 <ClipboardList className="w-3.5 h-3.5 shrink-0" />
                 <span>Tugas Putaway ({selectedMultiStats.putawayEligibleList.length} rak)</span>
+              </button>
+            )}
+
+            {selectedMultiStats.replenishEligibleList.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setReplenishTargetLocations(selectedMultiStats.replenishEligibleList);
+                }}
+                className={`px-3 py-1.5 text-xs font-extrabold rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  canUsePutaway && selectedMultiStats.putawayEligibleList.length > 0
+                    ? 'bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/60'
+                    : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs'
+                }`}
+                title="Cari rekomendasi barang dari Koli yang stok rak utamanya kosong atau tipis untuk mengisi rak terpilih"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>Isi dari Koli ({selectedMultiStats.replenishEligibleList.length} rak)</span>
               </button>
             )}
 
@@ -4749,6 +4833,22 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   </>
                 )}
 
+                {selectedSlotReplenishEligible && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const loc = selectedSlot.lokasi;
+                      setSelectedRackLokasi(null);
+                      setReplenishTargetLocations([loc]);
+                    }}
+                    className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                    title={`Cari rekomendasi produk dari Koli untuk mengisi rak ${selectedSlot.lokasi}`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Replenish dari Koli</span>
+                  </button>
+                )}
+
                 {userIsSuperadmin && selectedSlot.currentQty > 0 && (
                   <button
                     type="button"
@@ -4769,7 +4869,22 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                     <span>Kosongkan (Reset 0)</span>
                   </button>
                 )}
-                {canRelocateRack && selectedSlot.currentQty > 0 && (
+                {selectedSlotReplenishEligible && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const loc = selectedSlot.lokasi;
+                    setSelectedRackLokasi(null);
+                    setReplenishTargetLocations([loc]);
+                  }}
+                  className="flex-1 min-h-[44px] px-3 rounded-xl text-xs font-extrabold bg-indigo-600 text-white flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>Replenish Koli</span>
+                </button>
+              )}
+
+              {canRelocateRack && selectedSlot.currentQty > 0 && (
                   <button
                     type="button"
                     disabled={Boolean(selectedSlotPutawayInfo.activeTask)}
@@ -5037,8 +5152,24 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                     </span>
                   </div>
                   {selectedSlot.items.length === 0 ? (
-                    <div className="p-8 text-center rounded-xl border border-slate-200 dark:border-slate-800 text-xs text-slate-400">
-                      Rak ini sedang kosong (0 pcs).
+                    <div className="p-6 text-center rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+                      <div className="text-xs text-slate-400">
+                        Rak ini sedang kosong (0 pcs).
+                      </div>
+                      {selectedSlotReplenishEligible && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const loc = selectedSlot.lokasi;
+                            setSelectedRackLokasi(null);
+                            setReplenishTargetLocations([loc]);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 text-white shadow-xs cursor-pointer"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>Cari Rekomendasi Isi dari Koli</span>
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div className="border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800 max-h-80 overflow-y-auto">
@@ -5174,6 +5305,21 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 >
                   <ClipboardList className="w-4 h-4 shrink-0" />
                   <span>{selectedSlotPutawayInfo.activeTask ? 'Bantu Putaway' : 'Ambil Putaway'}</span>
+                </button>
+              )}
+
+              {selectedSlotReplenishEligible && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const loc = selectedSlot.lokasi;
+                    setSelectedRackLokasi(null);
+                    setReplenishTargetLocations([loc]);
+                  }}
+                  className="flex-1 min-h-[44px] px-3 rounded-xl text-xs font-extrabold bg-indigo-600 text-white flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>Replenish Koli</span>
                 </button>
               )}
 
@@ -6744,6 +6890,47 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           onClose={() => setPreviewPutawaySources(null)}
           onTaskStarted={(created) => {
             setPreviewPutawaySources(null);
+            setSelectedMultiLocs(new Set());
+            setLastMultiClickedLoc(null);
+            setIsMultiSelectMode(false);
+            loadPutawayTasks(true);
+            setActivePutawayTask(created);
+          }}
+          onNotify={onNotify}
+        />
+      )}
+
+      {replenishTargetLocations && replenishTargetLocations.length > 0 && (
+        <TargetedReplenishModal
+          isOpen={true}
+          targetLocations={replenishTargetLocations}
+          allSlots={allSlots}
+          config={config}
+          activeTasks={activePutawayTasks}
+          simulationMoves={simulationMoves}
+          reservedSourceQtyMap={reservedSourceQtyMap}
+          reservedDestQtyMap={reservedDestQtyMap}
+          catalogMap={catalogMap}
+          currentUser={currentOperatorName}
+          canUsePutaway={canUsePutaway}
+          onClose={() => setReplenishTargetLocations(null)}
+          onApplyToSimulationMoves={(moves) => {
+            const totalPcs = moves.reduce((acc, m) => acc + m.qty, 0);
+            const targetCnt = new Set(moves.map((m) => m.toLokasi)).size;
+            setSimulationMoves((prev) => [...prev, ...moves]);
+            setIsSimPanelOpen(true);
+            setReplenishTargetLocations(null);
+            setSelectedMultiLocs(new Set());
+            setLastMultiClickedLoc(null);
+            setIsMultiSelectMode(false);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            onNotify?.(
+              `Berhasil menambahkan ${moves.length} baris replenish (${totalPcs} pcs) untuk ${targetCnt} rak ke daftar tugas picker.`,
+              'success'
+            );
+          }}
+          onPutawayTaskCreated={(created) => {
+            setReplenishTargetLocations(null);
             setSelectedMultiLocs(new Set());
             setLastMultiClickedLoc(null);
             setIsMultiSelectMode(false);

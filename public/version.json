@@ -1,13 +1,13 @@
 {
-  "version": "v2.80.8",
-  "versionCode": 1008,
+  "version": "v2.81.0",
+  "versionCode": 1010,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1008-1609",
-  "releaseTitle": "WMS v2.80.8 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261216-v1010-1720",
+  "releaseTitle": "WMS v2.81.0 — Rekomendasi Replenish Rak Kosong Terpilih dari Koli",
   "releaseNotes": [
-    "Sembunyikan secara default baris Display LIVE yang berada di luar batas warna agar tabel bersih dan tidak rancu",
-    "Selaraskan hitungan studio dan header bagian (available/total dan N kurang) agar hanya menghitung produk di dalam batas warna aktif",
-    "Tambahkan tombol pill opsional di header untuk menampilkan atau menyembunyikan variasi warna yang tersembunyi"
+    "Tambah pilihan rak kosong/longgar (1 rak atau Pilih Banyak) untuk meminta rekomendasi isi barang dari Koli",
+    "Prioritas otomatis produk kosong & stok tipis di rak utama serta pengelompokan serian ukuran",
+    "Dukungan eksekusi ke Tugas Putaway maupun Daftar Tugas Picker (WA / SJ A4)"
   ],
   "minSupportedVersion": "v2.0.0"
 }

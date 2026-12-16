@@ -117,3 +117,16 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
   - `summaryStats` **WAJIB** menggunakan formula total yang seragam antara `Semua Gedung` (`ALL`) dan per-gedung (semua segmen `rak + koli + blokF + onProgress` dijumlahkan identik, sehingga `Semua Gedung === Gudang 1 + Gudang 2 + Gudang 3`).
   - `filteredSlots` dan `summaryStats` **WAJIB** memakai predikat eksklusi `Anomali` yang seragam (`Semua Lokasi` badge count === `N rak tampil` di seluruh tab gedung), dan daftar `zones` di `Ringkasan Zona Rak` wajib konsisten memakai `z.rackCount > 0`.
   - Saat sebuah gedung spesifik belum memiliki zona kapasitas (mis. `Gudang 3 (WH NEW)` hanya punya denah 3D `warehouse_3d_layout_wh_new`), tampilkan CTA langsung `+ Tambah Zona Rak ke <Nama Gedung>` yang membuka modal Setup tab `ADD_ZONE` terarah ke gedung tersebut.
+
+---
+
+## 6. Rekomendasi Replenish Rak Kosong / Longgar Terpilih (`TargetedReplenishModal.tsx`)
+
+- **Predikat Target (`isReplenishTargetSlot`)**: Hanya mengizinkan rak penyimpanan fisik berkapasitas terbatas (`!isUnlimitedCapacity && maxCapacity > 0`) dan mengecualikan area sumber (`Kolian`, `Transit`) serta area non-picking (`Blok F`, `Perbaikan`, `Anomali`, `OnProgress`).
+- **Mesin Prioritas 0-Byte Egress (`generateTargetedRackReplenishPlan`)**:
+  - Menghitung kebutuhan langsung di memori (`0` byte egress Supabase) dari `allSlots` + `catalogMap` (lookup Master Produk ketat — dilarang menebak size dari SKU) sambil menghormati `reservedSourceQtyMap` (`${loc}__${sku}`), `reservedDestQtyMap`, serta `existingMoves` agar stok Koli tidak terhitung ganda.
+  - Memprioritaskan produk yang stoknya di seluruh rak picking utama **kosong (`0 pcs`)** terlebih dahulu lalu **stok tipis (`<= triggerThreshold`)**, mengelompokkan serian ukuran dari model yang sama (`normalizeBaseProductNameForGrouping`) agar masuk ke rak yang sama, serta mematuhi plafon aman rak tujuan (`safeOccupancyPercent`).
+- **Validasi Live Hanya Saat Eksekusi Putaway (`TargetedReplenishModal`)**:
+  - Seluruh pratinjau, pengubahan filter (`Kosong (0)`, `≤ 3/5/10`, `Batas Ambil per SKU`, `Plafon %`, `Koli Saja`/`Koli + Transit`, `Sesuai Kategori`/`Semua Kategori`), dan penyuntingan jumlah berjalan 100% di memori (`0` egress).
+  - Query live (`fetchLivePutawaySourceStock`) HANYA dijalankan satu kali saat user menekan **`Mulai Tugas Putaway`** untuk memastikan `source_buckets` akurat sebelum memanggil `createPutawayTask`.
+  - Di `RackCapacityDashboard` & `RackCapacityMobileView`: tersedia dari tombol **`Pilih Kosong`** + **`Isi dari Koli`** di bar multi-select maupun tombol **`Replenish dari Koli`** pada panel detail rak satuan.

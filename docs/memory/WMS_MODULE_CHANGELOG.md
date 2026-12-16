@@ -4,6 +4,12 @@
 
 ---
 
+## v2.81.0 — 16 Desember 2026
+- **Rekomendasi Replenish Rak Kosong / Longgar Terpilih dari Koli (`rackCapacityService.ts`, `TargetedReplenishModal.tsx`, `RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`)**:
+  - **Target-Rack-First Replenish Engine (`isReplenishTargetSlot`, `generateTargetedRackReplenishPlan`)**: Menghitung secara **0-byte egress** di memori produk mana saja dari **Koli (`R/V/Z`)** (opsional sertakan **Transit `X`**) yang stoknya di rak picking utama **kosong (`0 pcs`)** atau **tipis (`<= threshold`)** untuk dimasukkan khusus ke rak-rak yang dipilih user, dengan prioritas: SKU kosong rak utama didahulukan, serian ukuran dari model sama (`normalizeBaseProductNameForGrouping`) disatukan ke rak yang sama, cocok kategori zona rak, serta aman terhadap `reservedSourceQtyMap`, `reservedDestQtyMap`, dan plafon kapasitas rak tujuan.
+  - **Integrasi Multi-Select & Detail Rak (`RackCapacityDashboard`, `RackCapacityMobileView`)**: Menambahkan tombol **`Pilih Kosong`** & **`Isi dari Koli`** pada sticky multi-select action bar (Desktop & Mobile), serta tombol **`Replenish dari Koli`** pada panel detail rak satuan (header desktop, body rak kosong, dan action bar bawah mobile).
+  - **Modal Pratinjau & Eksekusi (`TargetedReplenishModal.tsx`)**: Menyediakan kontrol cepat live (`Kosong (0)` / `≤ 3` / `≤ 5` / `≤ 10`, batas per SKU, plafon `%`, toggle sumber `Koli Saja` / `Koli + Transit`, toggle `Sesuai Kategori` / `Semua Kategori`, tampilan `Per Rak Tujuan` / `Per Rak Koli`), checklist + edit qty per baris, lalu aksi **`Masuk Daftar Tugas Picker (WA / A4)`** atau **`Mulai Tugas Putaway`** (memvalidasi stok live via `fetchLivePutawaySourceStock` tepat saat tugas dibuat).
+
 ## v2.80.8 — 16 Desember 2026
 - **Sembunyikan Variasi di Luar Batas Warna & Sinkronkan Hitungan `Display LIVE` (`LiveDisplayTab.tsx`)**:
   - **Sembunyikan Default `colorExcluded`**: Baris bertanda `Diluar Batas Warna` (seperti saat `Warna Gantung: Maks. 1`) sekarang otomatis disembunyikan secara default agar tidak membingungkan tim dengan status `Perlu Dilengkapi`.

@@ -2284,6 +2284,597 @@ export function generateConsolidatedKoliRefillMoves(
   return generatedMoves;
 }
 
+export function isReplenishTargetSlot(slot: ComputedRackSlot): boolean {
+  if (!slot || slot.isUnlimitedCapacity || slot.maxCapacity <= 0) return false;
+  if (isExcludedFromWarehouseRelocation(slot.area, slot.lokasi)) return false;
+  if (isPutawayEligibleSource(slot.area, slot.lokasi)) return false;
+  return true;
+}
+
+export interface TargetedReplenishItem {
+  id: string;
+  key: string; // `${fromLokasi}::${toLokasi}::${sku}`
+  fromLokasi: string;
+  fromArea: string;
+  toLokasi: string;
+  toArea: string;
+  toCategory: string;
+  sku: string;
+  nama_produk: string;
+  size: string;
+  baseModel: string;
+  categoryLabel: string;
+  currentMainRackQty: number;
+  existingMainRacks: string[];
+  availableInKoliQty: number;
+  recommendedQty: number;
+  urgency: 'KOSONG' | 'TIPIS';
+  reasonLabel: string;
+}
+
+export interface TargetedReplenishRackSummary {
+  lokasi: string;
+  area: string;
+  category: string;
+  maxCapacity: number;
+  safeCap: number;
+  currentQty: number;
+  reservedDestQty: number;
+  beforeFreeSpace: number;
+  recommendedQty: number;
+  projectedQty: number;
+  projectedPercent: number;
+  items: TargetedReplenishItem[];
+  unfilledReason?: string;
+}
+
+export interface TargetedRackReplenishOptions {
+  targetLocations: string[];
+  allSlots: ComputedRackSlot[];
+  catalogMap?: Map<string, EnrichedCatalogEntry>;
+  existingMoves?: SimulationMove[];
+  reservedSourceQtyMap?: Map<string, number>;
+  reservedDestQtyMap?: Map<string, number>;
+  triggerThreshold?: number;
+  safeOccupancyPercent?: number;
+  maxPerSku?: number;
+  sourceMode?: 'KOLI_ONLY' | 'KOLI_AND_TRANSIT';
+  categoryMode?: 'STRICT' | 'ALL';
+  includeZeroOnly?: boolean;
+}
+
+export interface TargetedRackReplenishPlan {
+  targetRacks: TargetedReplenishRackSummary[];
+  items: TargetedReplenishItem[];
+  totalRecommendedPcs: number;
+  totalRecommendedSkus: number;
+  totalSourceKoliRacks: number;
+  totalQualifyingPoolSkus: number;
+  totalQualifyingPoolPcs: number;
+  zeroStockSkusCount: number;
+  thinStockSkusCount: number;
+  unmatchedCategories: string[];
+}
+
+const REPLENISH_SIZE_RANK: Record<string, number> = {
+  XS: 1,
+  S: 2,
+  M: 3,
+  L: 4,
+  XL: 5,
+  XXL: 6,
+  '2XL': 6,
+  '3XL': 7,
+  XXXL: 7,
+  '4XL': 8,
+  'ALL SIZE': 9,
+  'FREE SIZE': 9,
+  'ONE SIZE': 9,
+};
+
+function getReplenishSizeRank(size: string): number {
+  const s = String(size || '').trim().toUpperCase();
+  return REPLENISH_SIZE_RANK[s] ?? 50;
+}
+
+function isReplenishSourceLocation(
+  area: string,
+  lokasi: string,
+  sourceMode: 'KOLI_ONLY' | 'KOLI_AND_TRANSIT'
+): boolean {
+  const a = (area || '').trim().toUpperCase();
+  const l = (lokasi || '').trim().toUpperCase();
+  const isKoli = a === 'KOLIAN' || a === 'KOLI' || /^[RVZ]-?\d+$/i.test(l);
+  if (isKoli) return true;
+  if (sourceMode === 'KOLI_AND_TRANSIT') {
+    const isTransit = a === 'TRANSIT' || l === 'X' || l === 'TRANSIT' || /^X-?\d+$/i.test(l);
+    if (isTransit) return true;
+  }
+  return false;
+}
+
+function doesSkuMatchTargetRack(
+  inferred: ReturnType<typeof inferTargetZoneForPutaway>,
+  targetSlot: ComputedRackSlot,
+  namaProduk: string,
+  rawKategori?: string
+): boolean {
+  const targetCatUp = String(targetSlot.category || '').trim().toUpperCase();
+  const targetAreaUp = String(targetSlot.area || '').trim().toUpperCase();
+  const targetLocUp = String(targetSlot.lokasi || '').trim().toUpperCase();
+
+  if (
+    !targetCatUp ||
+    targetCatUp === 'UMUM' ||
+    targetCatUp === 'CAMPURAN' ||
+    targetCatUp === 'ALL' ||
+    targetCatUp === 'SEMUA'
+  ) {
+    return true;
+  }
+
+  if (
+    targetAreaUp === 'AKSESORIS' ||
+    /\b(AKSESORIS|ACCESSOR|BELT|CARD|GIFT|BOX)\b/.test(targetCatUp)
+  ) {
+    if (inferred.area !== 'Aksesoris') return false;
+    if (/\bBELT\b/.test(targetCatUp) || /^BELT/i.test(targetLocUp)) {
+      return !inferred.preferredAksPrefix || inferred.preferredAksPrefix === 'BELT';
+    }
+    if (/\bCARD\b/.test(targetCatUp) || /^CARD/i.test(targetLocUp)) {
+      return !inferred.preferredAksPrefix || inferred.preferredAksPrefix === 'CARD';
+    }
+    if (/\bGIFT\b/.test(targetCatUp) || /^GIFT/i.test(targetLocUp)) {
+      return !inferred.preferredAksPrefix || inferred.preferredAksPrefix === 'GIFT';
+    }
+    if (/\bBOX\b/.test(targetCatUp) || /^BOX/i.test(targetLocUp)) {
+      return !inferred.preferredAksPrefix || inferred.preferredAksPrefix === 'BOX';
+    }
+    return true;
+  }
+
+  if (/\b(DRESS|GAMIS|TUNIK)\b/.test(targetCatUp)) {
+    return inferred.area === 'Warehouse' && inferred.prefix === 'A';
+  }
+  if (/\b(BOTTOM|ROK|CELANA|PANTS|SKIRT)\b/.test(targetCatUp)) {
+    return inferred.area === 'Warehouse' && inferred.prefix === 'B';
+  }
+  if (/\b(TOP|BLOUSE|SHIRT|KEMEJA|OUTER|KNIT|CARDIGAN|VEST)\b/.test(targetCatUp)) {
+    return inferred.area === 'Warehouse' && inferred.prefix === 'C';
+  }
+  if (/\b(SALE|PROMO|CLEARANCE|DISKON)\b/.test(targetCatUp)) {
+    return inferred.area === 'Warehouse' && inferred.prefix === 'D';
+  }
+
+  const tokens = targetCatUp
+    .split(/[^A-Z0-9]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3);
+  if (tokens.length === 0) return true;
+  const hay = `${rawKategori || ''} ${namaProduk || ''}`.toUpperCase();
+  return tokens.some((tok) => hay.includes(tok));
+}
+
+/**
+ * Generates a prioritized replenish plan from Koli (and optionally Transit) ONLY into
+ * the user-selected empty/loose target picking racks, prioritizing empty (0 pcs) then thin SKUs
+ * and grouping sibling sizes of the same product model together. Runs 100% in memory (0 byte egress).
+ */
+export function generateTargetedRackReplenishPlan(
+  options: TargetedRackReplenishOptions
+): TargetedRackReplenishPlan {
+  const {
+    targetLocations,
+    allSlots,
+    catalogMap,
+    existingMoves = [],
+    reservedSourceQtyMap,
+    reservedDestQtyMap,
+    triggerThreshold = 3,
+    safeOccupancyPercent = 75,
+    maxPerSku = 12,
+    sourceMode = 'KOLI_ONLY',
+    categoryMode = 'STRICT',
+    includeZeroOnly = false,
+  } = options;
+
+  const slotByLoc = new Map<string, ComputedRackSlot>();
+  for (const s of allSlots) {
+    slotByLoc.set(s.lokasi.toUpperCase(), s);
+  }
+
+  // Dedupe and normalize target racks in natural numeric order
+  const uniqueTargetLocs = Array.from(
+    new Set(targetLocations.map((l) => String(l || '').trim().toUpperCase()).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+  interface TargetRackBin {
+    slot: ComputedRackSlot;
+    safeCap: number;
+    reservedDestQty: number;
+    beforeFreeSpace: number;
+    remainingSpace: number;
+    existingBaseModels: Set<string>;
+    items: TargetedReplenishItem[];
+    recommendedQty: number;
+  }
+
+  const targetBins: TargetRackBin[] = [];
+  const targetWarehouseIds = new Set<string>();
+
+  for (const loc of uniqueTargetLocs) {
+    const slot = slotByLoc.get(loc);
+    if (!slot || !isReplenishTargetSlot(slot)) continue;
+    const safeCap = getSafeTargetCapacity(slot.maxCapacity, safeOccupancyPercent);
+    const reservedDest = Math.max(0, reservedDestQtyMap?.get(loc) || 0);
+    const beforeFreeSpace = Math.max(0, safeCap - (slot.simulatedQty + reservedDest));
+    const existingModels = new Set<string>();
+    for (const it of slot.items || []) {
+      if (it.qty <= 0) continue;
+      const catInfo = catalogMap?.get(it.sku.toUpperCase());
+      const resolvedName =
+        (catInfo?.nama_produk && catInfo.nama_produk !== it.sku ? catInfo.nama_produk : '') ||
+        it.nama_produk ||
+        it.sku;
+      const base = normalizeBaseProductNameForGrouping(resolvedName);
+      if (base) existingModels.add(base);
+    }
+    if (slot.warehouseId) targetWarehouseIds.add(slot.warehouseId);
+    targetBins.push({
+      slot,
+      safeCap,
+      reservedDestQty: reservedDest,
+      beforeFreeSpace,
+      remainingSpace: beforeFreeSpace,
+      existingBaseModels: existingModels,
+      items: [],
+      recommendedQty: 0,
+    });
+  }
+
+  if (targetBins.length === 0) {
+    return {
+      targetRacks: [],
+      items: [],
+      totalRecommendedPcs: 0,
+      totalRecommendedSkus: 0,
+      totalSourceKoliRacks: 0,
+      totalQualifyingPoolSkus: 0,
+      totalQualifyingPoolPcs: 0,
+      zeroStockSkusCount: 0,
+      thinStockSkusCount: 0,
+      unmatchedCategories: [],
+    };
+  }
+
+  // 1. Compute live total qty and existing picking racks per SKU across all eligible main picking slots
+  const skuMainQty = new Map<string, number>();
+  const skuMainRacks = new Map<string, string[]>();
+
+  for (const s of allSlots) {
+    if (!isReplenishTargetSlot(s)) continue;
+    for (const it of s.items || []) {
+      if (it.qty <= 0) continue;
+      const skuUp = it.sku.toUpperCase();
+      skuMainQty.set(skuUp, (skuMainQty.get(skuUp) || 0) + it.qty);
+      const list = skuMainRacks.get(skuUp) || [];
+      if (!list.includes(s.lokasi)) list.push(s.lokasi);
+      skuMainRacks.set(skuUp, list);
+    }
+  }
+
+  // Track queued outgoing & incoming simulation moves so we neither double-spend Koli nor undercount main stock
+  const queuedOutgoingByLocSku = new Map<string, number>();
+  for (const m of existingMoves) {
+    const qty = Math.max(0, Number(m.qty) || 0);
+    if (!m.sku || qty <= 0) continue;
+    const skuUp = m.sku.toUpperCase();
+    const fromLoc = String(m.fromLokasi || '').trim().toUpperCase();
+    const toLoc = String(m.toLokasi || '').trim().toUpperCase();
+
+    if (fromLoc) {
+      const k = `${fromLoc}__${skuUp}`;
+      queuedOutgoingByLocSku.set(k, (queuedOutgoingByLocSku.get(k) || 0) + qty);
+    }
+
+    const toSlot = slotByLoc.get(toLoc);
+    if (toSlot && isReplenishTargetSlot(toSlot)) {
+      skuMainQty.set(skuUp, (skuMainQty.get(skuUp) || 0) + qty);
+      const list = skuMainRacks.get(skuUp) || [];
+      if (!list.includes(toSlot.lokasi)) list.push(toSlot.lokasi);
+      skuMainRacks.set(skuUp, list);
+    }
+  }
+
+  // 2. Collect qualifying source entries from Koli (and optionally Transit)
+  interface SourcePoolEntry {
+    fromLokasi: string;
+    fromArea: string;
+    fromWarehouseId?: string;
+    sku: string;
+    nama_produk: string;
+    size: string;
+    rawKategori: string;
+    baseModel: string;
+    inferred: ReturnType<typeof inferTargetZoneForPutaway>;
+    availableQty: number;
+    currentMainRackQty: number;
+    existingMainRacks: string[];
+  }
+
+  const rawPool: SourcePoolEntry[] = [];
+  const effectiveThreshold = includeZeroOnly ? 0 : Math.max(0, triggerThreshold);
+
+  for (const s of allSlots) {
+    if (!isReplenishSourceLocation(s.area, s.lokasi, sourceMode) || s.currentQty <= 0) continue;
+    const fromLocUp = s.lokasi.toUpperCase();
+
+    for (const it of s.items || []) {
+      if (it.qty <= 0) continue;
+      const skuUp = it.sku.toUpperCase();
+      const reservedQty =
+        (reservedSourceQtyMap?.get(`${fromLocUp}__${skuUp}`) ??
+          reservedSourceQtyMap?.get(`${fromLocUp}::${skuUp}`) ??
+          0) + (queuedOutgoingByLocSku.get(`${fromLocUp}__${skuUp}`) || 0);
+      const availQty = Math.max(0, it.qty - reservedQty);
+      if (availQty <= 0) continue;
+
+      const currentMain = skuMainQty.get(skuUp) || 0;
+      if (currentMain > effectiveThreshold) continue;
+
+      const catInfo = catalogMap?.get(skuUp);
+      const nama =
+        (catInfo?.nama_produk && catInfo.nama_produk !== skuUp ? catInfo.nama_produk : '') ||
+        it.nama_produk ||
+        skuUp;
+      const size =
+        (catInfo?.size && catInfo.size !== '-' ? catInfo.size : '') || it.size || '-';
+      const rawKategori = catInfo?.kategori || '';
+      const inferred = inferTargetZoneForPutaway(nama, rawKategori);
+      const baseModel = normalizeBaseProductNameForGrouping(nama) || skuUp.toLowerCase();
+
+      rawPool.push({
+        fromLokasi: s.lokasi,
+        fromArea: s.area,
+        fromWarehouseId: s.warehouseId,
+        sku: skuUp,
+        nama_produk: nama,
+        size,
+        rawKategori,
+        baseModel,
+        inferred,
+        availableQty: availQty,
+        currentMainRackQty: currentMain,
+        existingMainRacks: skuMainRacks.get(skuUp) || [],
+      });
+    }
+  }
+
+  // Filter pool to entries matching at least one selected target rack (if categoryMode === 'STRICT')
+  const matchingPool = rawPool.filter((entry) =>
+    targetBins.some(
+      (bin) =>
+        categoryMode === 'ALL' ||
+        doesSkuMatchTargetRack(entry.inferred, bin.slot, entry.nama_produk, entry.rawKategori)
+    )
+  );
+
+  const qualifyingSkuSet = new Set<string>();
+  let totalQualifyingPoolPcs = 0;
+  for (const e of matchingPool) {
+    qualifyingSkuSet.add(e.sku);
+    totalQualifyingPoolPcs += e.availableQty;
+  }
+
+  // 3. Group matching pool by baseModel for serian cohesion and rank by urgency & impact
+  interface ModelGroup {
+    baseModel: string;
+    hasZeroStock: boolean;
+    minMainRackQty: number;
+    totalKoliQty: number;
+    sameBuilding: boolean;
+    distinctKoliRacks: number;
+    entries: SourcePoolEntry[];
+  }
+
+  const groupMap = new Map<string, SourcePoolEntry[]>();
+  for (const entry of matchingPool) {
+    const arr = groupMap.get(entry.baseModel) || [];
+    arr.push(entry);
+    groupMap.set(entry.baseModel, arr);
+  }
+
+  const modelGroups: ModelGroup[] = [];
+  groupMap.forEach((entries, baseModel) => {
+    let hasZero = false;
+    let minMain = Number.MAX_SAFE_INTEGER;
+    let totalKoli = 0;
+    let sameBldg = false;
+    const koliLocs = new Set<string>();
+
+    for (const e of entries) {
+      if (e.currentMainRackQty === 0) hasZero = true;
+      if (e.currentMainRackQty < minMain) minMain = e.currentMainRackQty;
+      totalKoli += e.availableQty;
+      koliLocs.add(e.fromLokasi);
+      if (e.fromWarehouseId && targetWarehouseIds.has(e.fromWarehouseId)) {
+        sameBldg = true;
+      }
+    }
+
+    entries.sort((a, b) => {
+      if (a.currentMainRackQty !== b.currentMainRackQty) {
+        return a.currentMainRackQty - b.currentMainRackQty;
+      }
+      const rankA = getReplenishSizeRank(a.size);
+      const rankB = getReplenishSizeRank(b.size);
+      if (rankA !== rankB) return rankA - rankB;
+      if (b.availableQty !== a.availableQty) return b.availableQty - a.availableQty;
+      return a.fromLokasi.localeCompare(b.fromLokasi, undefined, { numeric: true });
+    });
+
+    modelGroups.push({
+      baseModel,
+      hasZeroStock: hasZero,
+      minMainRackQty: minMain,
+      totalKoliQty: totalKoli,
+      sameBuilding: sameBldg,
+      distinctKoliRacks: koliLocs.size,
+      entries,
+    });
+  });
+
+  modelGroups.sort((a, b) => {
+    if (a.hasZeroStock !== b.hasZeroStock) return a.hasZeroStock ? -1 : 1;
+    if (a.minMainRackQty !== b.minMainRackQty) return a.minMainRackQty - b.minMainRackQty;
+    if (b.totalKoliQty !== a.totalKoliQty) return b.totalKoliQty - a.totalKoliQty;
+    if (a.sameBuilding !== b.sameBuilding) return a.sameBuilding ? -1 : 1;
+    if (a.distinctKoliRacks !== b.distinctKoliRacks) return a.distinctKoliRacks - b.distinctKoliRacks;
+    return a.baseModel.localeCompare(b.baseModel);
+  });
+
+  // 4. Allocate into selected target racks ONLY
+  const allocatedPerSku = new Map<string, number>();
+  const allItems: TargetedReplenishItem[] = [];
+  const sourceKoliSet = new Set<string>();
+  const recSkuSet = new Set<string>();
+  const zeroRecSkus = new Set<string>();
+  const thinRecSkus = new Set<string>();
+  let totalRecommendedPcs = 0;
+
+  for (const group of modelGroups) {
+    // Stop early if every selected target rack is already full
+    if (!targetBins.some((b) => b.remainingSpace >= 1)) break;
+
+    for (const entry of group.entries) {
+      const alreadyAllocatedForSku = allocatedPerSku.get(entry.sku) || 0;
+      const skuNeedCap =
+        maxPerSku > 0
+          ? Math.max(0, maxPerSku - entry.currentMainRackQty - alreadyAllocatedForSku)
+          : entry.availableQty;
+      if (skuNeedCap <= 0) continue;
+
+      const eligibleBins = targetBins.filter(
+        (bin) =>
+          bin.remainingSpace >= 1 &&
+          (categoryMode === 'ALL' ||
+            doesSkuMatchTargetRack(entry.inferred, bin.slot, entry.nama_produk, entry.rawKategori))
+      );
+      if (eligibleBins.length === 0) continue;
+
+      let chosenBin: TargetRackBin | undefined;
+      // 1) Prefer selected rack already receiving/containing the same base product model
+      chosenBin = eligibleBins.find((b) => b.existingBaseModels.has(entry.baseModel));
+      // 2) Else prefer earliest selected rack that can fit this item cleanly
+      if (!chosenBin) {
+        const wanted = Math.min(entry.availableQty, skuNeedCap);
+        chosenBin = eligibleBins.find((b) => b.remainingSpace >= wanted);
+      }
+      // 3) Else pick selected rack with the largest remaining space
+      if (!chosenBin) {
+        chosenBin = [...eligibleBins].sort((a, b) => b.remainingSpace - a.remainingSpace)[0];
+      }
+      if (!chosenBin) continue;
+
+      const take = Math.min(entry.availableQty, skuNeedCap, chosenBin.remainingSpace);
+      if (take <= 0) continue;
+
+      chosenBin.remainingSpace -= take;
+      chosenBin.recommendedQty += take;
+      chosenBin.existingBaseModels.add(entry.baseModel);
+      allocatedPerSku.set(entry.sku, alreadyAllocatedForSku + take);
+
+      const urgency: 'KOSONG' | 'TIPIS' = entry.currentMainRackQty === 0 ? 'KOSONG' : 'TIPIS';
+      const existingRacksHint =
+        entry.existingMainRacks.length > 0
+          ? ` di ${entry.existingMainRacks.slice(0, 2).join(', ')}`
+          : '';
+      const reasonLabel =
+        urgency === 'KOSONG'
+          ? `Kosong di rak · Koli ada ${entry.availableQty} pcs`
+          : `Stok tipis (${entry.currentMainRackQty} pcs${existingRacksHint}) · Koli ada ${entry.availableQty} pcs`;
+
+      const recItem: TargetedReplenishItem = {
+        id: `tr_${entry.fromLokasi}_${chosenBin.slot.lokasi}_${entry.sku}`,
+        key: `${entry.fromLokasi.toUpperCase()}::${chosenBin.slot.lokasi.toUpperCase()}::${entry.sku}`,
+        fromLokasi: entry.fromLokasi,
+        fromArea: entry.fromArea,
+        toLokasi: chosenBin.slot.lokasi,
+        toArea: chosenBin.slot.area,
+        toCategory: chosenBin.slot.category,
+        sku: entry.sku,
+        nama_produk: entry.nama_produk,
+        size: entry.size,
+        baseModel: entry.baseModel,
+        categoryLabel: entry.inferred.categoryLabel,
+        currentMainRackQty: entry.currentMainRackQty,
+        existingMainRacks: entry.existingMainRacks,
+        availableInKoliQty: entry.availableQty,
+        recommendedQty: take,
+        urgency,
+        reasonLabel,
+      };
+
+      chosenBin.items.push(recItem);
+      allItems.push(recItem);
+      sourceKoliSet.add(entry.fromLokasi.toUpperCase());
+      recSkuSet.add(entry.sku);
+      if (urgency === 'KOSONG') zeroRecSkus.add(entry.sku);
+      else thinRecSkus.add(entry.sku);
+      totalRecommendedPcs += take;
+    }
+  }
+
+  const unmatchedCategorySet = new Set<string>();
+  const targetRacks: TargetedReplenishRackSummary[] = targetBins.map((bin) => {
+    const projectedQty = bin.slot.simulatedQty + bin.reservedDestQty + bin.recommendedQty;
+    const projectedPercent =
+      bin.slot.maxCapacity > 0 ? Math.round((projectedQty / bin.slot.maxCapacity) * 100) : 0;
+
+    let unfilledReason: string | undefined;
+    if (bin.items.length === 0) {
+      if (bin.beforeFreeSpace <= 0) {
+        unfilledReason = `Rak sudah mencapai plafon aman ${safeOccupancyPercent}% (${bin.safeCap} pcs).`;
+      } else {
+        unfilledReason =
+          categoryMode === 'STRICT'
+            ? `Belum ada produk ${bin.slot.category} di Koli yang stok rak utamanya ≤ ${effectiveThreshold} pcs.`
+            : `Belum ada stok di sumber terpilih dengan sisa rak utama ≤ ${effectiveThreshold} pcs.`;
+        if (bin.slot.category) unmatchedCategorySet.add(bin.slot.category);
+      }
+    }
+
+    return {
+      lokasi: bin.slot.lokasi,
+      area: bin.slot.area,
+      category: bin.slot.category,
+      maxCapacity: bin.slot.maxCapacity,
+      safeCap: bin.safeCap,
+      currentQty: bin.slot.currentQty,
+      reservedDestQty: bin.reservedDestQty,
+      beforeFreeSpace: bin.beforeFreeSpace,
+      recommendedQty: bin.recommendedQty,
+      projectedQty,
+      projectedPercent,
+      items: bin.items,
+      unfilledReason,
+    };
+  });
+
+  return {
+    targetRacks,
+    items: allItems,
+    totalRecommendedPcs,
+    totalRecommendedSkus: recSkuSet.size,
+    totalSourceKoliRacks: sourceKoliSet.size,
+    totalQualifyingPoolSkus: qualifyingSkuSet.size,
+    totalQualifyingPoolPcs,
+    zeroStockSkusCount: zeroRecSkus.size,
+    thinStockSkusCount: thinRecSkus.size,
+    unmatchedCategories: Array.from(unmatchedCategorySet),
+  };
+}
+
 export interface ScatteredSkuSummary {
   totalScatteredSkus: number;
   totalMoveablePcs: number;

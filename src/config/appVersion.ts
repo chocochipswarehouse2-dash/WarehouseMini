@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.80.8",
-  "versionCode": 1008,
+  "version": "v2.81.0",
+  "versionCode": 1010,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1008-1609",
-  "releaseTitle": "WMS v2.80.8 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261216-v1010-1720",
+  "releaseTitle": "WMS v2.81.0 — Rekomendasi Replenish Rak Kosong Terpilih dari Koli",
   "releaseNotes": [
-    "Sembunyikan secara default baris Display LIVE yang berada di luar batas warna agar tabel bersih dan tidak rancu",
-    "Selaraskan hitungan studio dan header bagian (available/total dan N kurang) agar hanya menghitung produk di dalam batas warna aktif",
-    "Tambahkan tombol pill opsional di header untuk menampilkan atau menyembunyikan variasi warna yang tersembunyi"
+    "Tambah pilihan rak kosong/longgar (1 rak atau Pilih Banyak) untuk meminta rekomendasi isi barang dari Koli",
+    "Prioritas otomatis produk kosong & stok tipis di rak utama serta pengelompokan serian ukuran",
+    "Dukungan eksekusi ke Tugas Putaway maupun Daftar Tugas Picker (WA / SJ A4)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.80.8",
+    "versionCode": 1008,
+    "buildDate": "16 Desember 2026",
+    "buildHash": "wms-261216-v1008-1609",
+    "releaseTitle": "WMS v2.80.8 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Sembunyikan secara default baris Display LIVE yang berada di luar batas warna agar tabel bersih dan tidak rancu",
+      "Selaraskan hitungan studio dan header bagian (available/total dan N kurang) agar hanya menghitung produk di dalam batas warna aktif",
+      "Tambahkan tombol pill opsional di header untuk menampilkan atau menyembunyikan variasi warna yang tersembunyi"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.80.7",
     "versionCode": 1007,
@@ -116,20 +129,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Dukungan import CSV dan tambah produk menggunakan Kode Induk SKU tanpa size pada Tab Display LIVE",
       "Pencocokan otomatis ketat (hanya cocok jika 1 kode induk merujuk ke tepat 1 produk Master)",
       "Tombol 1-klik Cocokkan Kode SKU pada header tabel Display LIVE dan ringkasan pratinjau import CSV"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.80.0",
-    "versionCode": 1000,
-    "buildDate": "15 Desember 2026",
-    "buildHash": "wms-261215-v1000-1007",
-    "releaseTitle": "WMS v2.80.0 — Kanban Outfit Studio Mix & Match, Drag-Drop Foto & Pill Katalog Draggable",
-    "releaseNotes": [
-      "Mode Kanban Outfit (Look 1, Look 2, dst.) di Studio Mix & Match dengan susunan vertikal Atas ke Bawah serta drag-drop pindah & salin antar Look",
-      "Drag & drop foto sendiri langsung ke kolom Look lalu pasangkan ke Master SKU atau Produk Baru Custom (upload otomatis ke Google Drive)",
-      "Pengingat pilih jumlah pinjam (1 pcs bergantian vs per Look) untuk SKU yang dipakai di beberapa Look sekaligus",
-      "Pill progres minimize Upload Katalog kini bebas digeser (draggable) dan tidak menutupi sidebar"
     ],
     "minSupportedVersion": "v2.0.0"
   }
