@@ -1,140 +1,131 @@
-# 📋 PRD & Rencana Teknis: Matriks Prioritas Picking Multi-Gedung, Mesin Alokasi & Komposisi Stok ATP (`Fisik | Dipesan | Tersedia`)
+# 📋 PRD & Rencana Teknis: Matriks Prioritas Picking Multi-Gedung, Mesin Alokasi & Komposisi Stok ATP (`Fisik · Dipesan · Tersedia`)
 
-- **Status:** `⏳ PENDING REVIEW`
-- **Tanggal Disusun:** 16 Desember 2026
+- **Status:** `⏳ PENDING REVIEW` *(Seluruh Kebutuhan Sudah Final — Siap Dieksekusi Kapan Saja)*
+- **Tanggal Diperbarui:** 16 Desember 2026
 - **Target Rilis:** Fase 1 (`v2.81.0`) & Fase 2 (`v2.82.0`)
 - **Penyimpanan Konfigurasi:** Supabase A `wms_system_docs` (`rack_capacity_config_v1` — **0 byte egress tambahan**)
 
 ---
 
-## 1. Latar Belakang & Masalah Operasional
+## Ringkasan Keputusan Final (6 Poin Kunci)
 
-Seiring bertambahnya gedung dan kanal operasional (**Warehouse 1**, **Warehouse 2**, **Head Office / Blok F**, serta **Store** sebagai cadangan akhir), sistem alokasi picking lama menemui 4 keterbatasan utama:
-
-1. **Prioritas Picking Belum Membedakan Jalur Kebutuhan:** Saat ini prioritas picking hanya berupa 1 angka global per Area (`1..6`), belum bisa dibedakan antara kebutuhan **Pesanan Online / Marketplace**, **Surat Jalan (Distribusi Store)**, **Peminjaman (LIVE / Studio)**, dan **Manual Shipment / Retur**.
-2. **Stok Terpecah vs Banyak Pesanan Bersamaan:** Jika ada beberapa permintaan untuk SKU yang sama pada waktu bersamaan sementara stok fisik terpecah di beberapa gedung/lokasi (mis. `A002`, `STUDIO`, `TIKTOK`), sistem belum membagi lokasi picking dengan saldo berjalan (*running balance*), sehingga pesanan berisiko menunjuk lokasi yang sama atau salah menentukan pesanan mana yang harus **`Tarik Store`**.
-3. **Konflik Persepsi Antar User Peminta (`Conflict One-Way`):** User melihat stok fisik berjumlah `4 pcs`, namun total permintaan lintas kanal mencapai `6 pcs`. Karena tidak ada pemisahan `Dipesan (Reserved)` vs `Tersedia (Available)`, user yang tidak kebagian lokasi merasa seharusnya tetap mendapat barang.
-4. **Kendala Nyata `#OUT` Manual di Lapangan:** Tim picking sering langsung mengeluarkan barang (`#OUT`) secara manual tanpa mengetik kode `[invoice_picking]` standar. Jika status `Dipesan` hanya mengandalkan penutupan tabel `picking_list`, stok akan **terkunci permanen ("stok nyangkut")** meskipun barangnya sudah terpotong di `stok_real_fisik` dan paketnya sudah terkirim.
+| Aspek | Keputusan Final |
+| :--- | :--- |
+| **1. Level Pengaturan Prioritas** | **Opsi A (Per Gedung)**: Admin menyusun urutan tingkat Gedung + Sumber Khusus (`Warehouse 1`, `Warehouse 2`, `Head Office`, `Tarik Store`, `Alternatif Perbaikan`, serta gedung baru otomatis). Di dalam tiap gedung, sistem otomatis memakai urutan Area dari Setup (`P1 → P2 → P3 → P4`). |
+| **2. Urutan Lokasi per Jalur** | • **Online / Marketplace:** `1. WH 1` → `2. WH 2` → `3. Head Office (Blok F)` → `4. Tarik Store` → `5. Alternatif Perbaikan (Wajib QC)`<br>• **Surat Jalan Store:** `1. WH 2` → `2. WH 1` *(HO, Store, & Perbaikan nonaktif default — bisa dinyalakan manual)*<br>• **Peminjaman (LIVE / Studio):** `1. WH 2` → `2. WH 1` → `3. Head Office` *(opsional)* → `4. Tarik Store` → `5. Alternatif Perbaikan (Wajib QC)`<br>• **Manual Shipment / Retur:** `1. WH 1` → `2. WH 2` → `3. Head Office (Blok F)` → `4. Tarik Store` → `5. Alternatif Perbaikan (Wajib QC)`<br>*(Semua urutan & toggle aktif/nonaktif per tahap bebas diatur di Pengaturan.)* |
+| **3. Posisi `Area Perbaikan` (WH 2)** | **Bukan referensi picking utama.** Ditaruh di **urutan paling akhir setelah Store** hanya sebagai **Alternatif Terakhir** dengan badge **`⚠️ Wajib QC Fisik`** untuk dicek kelayakannya oleh Admin/QC. |
+| **4. Posisi `OnProgress` (`NEW` / `BIS`)** | **Ikut masuk** prioritas terakhir di dalam gudang (`P4`) untuk **semua jalur** (termasuk Surat Jalan Store & Peminjaman). |
+| **5. Waktu Kunci & Auto-Expire `Reserved`** | • Stok mulai berstatus **`Dipesan (Reserved)`** saat **dokumen masuk proses picking** (bukan saat masih draft/pending).<br>• **3 Lapisan Anti-Stok-Nyangkut** (antisipasi `#OUT` manual): **(1)** Auto-Release dari status dokumen induk, **(2)** Auto-Expire TTL default **`1 × 24 jam` (`24 jam`)** dengan opsi pilihan di Pengaturan (`6 / 12 / 24 / 48 / 72 jam` / custom), **(3)** Tombol 1-klik **`Lepas Kunci`**. |
+| **6. Urutan Prioritas Antar Jalur** | Saat request bersamaan, default: `1. Online/Marketplace` → `2. Manual/Retur` → `3. Peminjaman` → `4. Surat Jalan Store` *(bisa diubah di Pengaturan)*. Dokumen yang lebih dulu masuk picking tetap memegang kuncinya (*First-Allocated Lock*). |
 
 ---
 
-## 2. Menu Pengaturan Khusus: Matriks Prioritas Picking per Jalur
+## 1. Masalah Operasional yang Diselesaikan
 
-Menambahkan sub-tab **`Prioritas Picking`** di **`Inventory → Setup Area & Lokasi`** ([`InventoryAreaLocationSetupTab.tsx`](../../src/components/inventory/InventoryAreaLocationSetupTab.tsx)) yang langsung ter-auto-persist ke `rack_capacity_config_v1` dan dinamis mengikuti gedung/area baru yang ditambahkan pengguna di masa depan.
+1. **Multi-Gedung Butuh Aturan Berbeda per Jalur:** **Warehouse 1**, **Warehouse 2**, **Head Office (Blok F)**, dan **Store** memiliki fungsi berbeda antara kebutuhan Online, Surat Jalan Store, Peminjaman, dan Manual/Retur.
+2. **Stok Terpecah vs Banyak Pesanan Bersamaan:** Jika 4 pesanan butuh SKU yang sama sementara stok fisik terpecah (mis. `A002`, `STUDIO`, `TIKTOK`), alokasi harus membagi lokasi secara deterministik menggunakan saldo berjalan (*running balance*) sampai menunjuk pesanan mana yang **`Tarik Store`**.
+3. **Konflik Persepsi User (`Conflict One-Way`):** User melihat `Fisik = 4`, padahal permintaan mencapai `6`. Pemecahan **`Fisik | Dipesan | Tersedia`** + rincian siapa yang mengunci membuat sisa stok bebas langsung transparan.
+4. **Kebiasaan `#OUT` Manual di Lapangan:** Jika picker `#OUT` manual tanpa format `[invoice_picking]`, antrean `picking_list` tidak otomatis tertutup. Tiga lapisan pengaman memastikan kunci `Dipesan` tidak pernah menahan stok secara permanen.
 
-### A. Matriks Urutan Lokasi per Jalur Kebutuhan (Bisa Diubah / Drag / Toggle Aktif-Nonaktif)
+---
 
-| Jalur Kebutuhan | Urutan Prioritas Default (1 → Terakhir) | Keterangan Aturan |
-| :--- | :--- | :--- |
-| **Pesanan Online / Marketplace** *(Shopee, TikTok, IG Live, Web)* | `1. Warehouse 1` → `2. Warehouse 2` *(Utama + Kolian/Transit)* → `3. Head Office (Blok F)` → `4. Area Perbaikan (WH 2)` → `5. Tarik Store` | Mendukung pembatasan/aktivasi tiap tahap secara manual & penambahan Gedung/Area kustom baru otomatis. |
-| **Surat Jalan / Distribusi Store** | `1. Warehouse 2` → `2. Warehouse 1` → *(Head Office, Perbaikan, & Store nonaktif secara default — bisa dinyalakan manual bila perlu)* | Fokus suplai toko dari gudang utama tanpa mengganggu stok display Studio/LIVE. |
-| **Peminjaman (LIVE / Studio)** | `1. Warehouse 2` → `2. Warehouse 1` → `3. Head Office` *(opsional)* → `4. Tarik Store` | Memprioritaskan Warehouse 2 terlebih dahulu sebelum Warehouse 1. |
-| **Manual Shipment / Retur** | `1. Warehouse 1` → `2. Warehouse 2` → `3. Head Office (Blok F)` → `4. Area Perbaikan (WH 2)` → `5. Tarik Store` | Urutan dapat diatur bebas oleh Admin/Warehouse. |
+## 2. Menu Pengaturan Khusus (`Inventory → Setup Area & Lokasi → Prioritas Picking`)
 
-### B. Aturan Khusus `Area Perbaikan` (`CC / PMK / DF / SORTIR`) & `Lokasi Store`
-- **`Area Perbaikan` di Warehouse 2 (Cadangan Darurat):** Dapat diaktifkan sebagai prioritas cadangan tepat sebelum Store. Setiap item yang lokasi picking-nya berasal dari `Area Perbaikan` **WAJIB menampilkan badge peringatan `⚠️ Wajib QC Fisik`** di Daftar Picking / Cetak A4 / WA Grup agar picker dan packer memeriksa kelayakan barang (noda/permak/defect/sortir) sebelum dikemas.
-- **`Lokasi Store` (Fallback Akhir):** Hanya dipilih apabila akumulasi stok `Tersedia` di Warehouse 1, Warehouse 2, Head Office, dan Area Perbaikan (jika aktif) sudah habis (`0`).
+Menambahkan sub-tab **`Prioritas Picking`** di [`InventoryAreaLocationSetupTab.tsx`](../../src/components/inventory/InventoryAreaLocationSetupTab.tsx), tersimpan langsung ke `rack_capacity_config_v1` (**0 byte egress tambahan**):
 
-### C. Pengaturan Tata Urut & Batas Kunci
-1. **Urutan Prioritas Antar Jalur (Tie-Breaker Saat Request Bersamaan):** Dapat diatur di Pengaturan; default:
-   `1. Pesanan Online / Marketplace` *(terikat SLA & penalti batal)* → `2. Manual Shipment / Retur` → `3. Peminjaman` → `4. Surat Jalan Store`.
-2. **Durasi Auto-Lepas Kunci `Reserved` (TTL):** Pilihan batas waktu (default `48 jam` atau `72 jam`, dapat diatur manual di Pengaturan) untuk melepaskan kunci antrean lama yang mengendap tanpa transaksi lanjutan.
+1. **Strategi Lokasi per Jalur (Opsi A — Per Gedung):**
+   - Pilih tab jalur (`Online / Marketplace`, `Surat Jalan Store`, `Peminjaman`, `Manual / Retur`).
+   - Geser urutan prioritas gedung & sumber (`WH 1`, `WH 2`, `Head Office`, `Tarik Store`, `Alternatif Perbaikan`, plus gedung kustom baru otomatis ikut tampil) dan toggle aktif/nonaktif.
+   - Toggle khusus di tiap jalur: **`Izinkan OnProgress (NEW/BIS) sebagai prioritas akhir gudang (P4)`** (default aktif untuk semua jalur termasuk SJ Store & Peminjaman).
+2. **Urutan Prioritas Antar Jalur (Tie-Breaker Saat Request Bersamaan):**
+   - Atur urutan menang antar jalur (default: `1. Online/Marketplace → 2. Manual/Retur → 3. Peminjaman → 4. SJ Store`).
+3. **Pengaturan `Auto-Expire TTL Reserved`:**
+   - Default: **`24 jam` (`1 × 24 jam`)**.
+   - Pilihan preset di dropdown (`6 jam`, `12 jam`, `24 jam (Disarankan)`, `48 jam`, `72 jam`, atau `Custom Jam`).
 
 ---
 
 ## 3. Flow Kerja Lengkap (*End-to-End Workflow*)
 
-### A. Diagram Alur Keputusan
+### A. Diagram Alur Keputusan (Normal & `Stok = 0`)
 
 ```mermaid
 flowchart TD
-    A["Permintaan Masuk (Online / Manual / Peminjaman / SJ Store)"] --> B["Baca Saldo Lokasi: Available = Fisik - Reserved Aktif"]
+    A["Permintaan Masuk (Online / Manual / Peminjaman / SJ Store)"] --> B["Baca Saldo Lokasi: Tersedia = Fisik - Dipesan Aktif"]
     B --> C{"Sudah Punya Kunci Lokasi Sebelumnya?"}
     C -- Ya --> D["Pertahankan Kunci Awal (First-Allocated Lock)"]
     C -- Tidak --> E["Urutkan Antrean: Prioritas Jalur -> SLA/Deadline -> FIFO"]
-    E --> F["Jalankan Alokasi Running Balance per Jalur"]
-    F --> G{"Ada Stok Tersedia di Gedung/Area Prioritas 1..3?"}
-    G -- Ya --> H["Tetapkan Lokasi Picking Utama + Kurangi Saldo Tersedia"]
-    G -- Tidak --> I{"Area Perbaikan (WH 2) Diaktifkan Sebagai Cadangan?"}
-    I -- "Ya & Tersedia > 0" --> J["Tetapkan Lokasi Perbaikan + Badge Wajib QC Fisik"]
-    I -- "Tidak / Kosong" --> K{"Fallback Tarik Store Aktif?"}
-    K -- Ya --> L["Tandai Status: Tarik Store (Rekomendasi Toko)"]
-    K -- Tidak --> M["Tandai Status: Stok Gudang Kosong / Antre"]
-    H --> N["Saat Masuk Proses Picking: Catat sebagai Dipesan (Reserved)"]
-    J --> N
-    N --> O["3 Lapisan Pengaman Anti-Stok-Nyangkut"]
-    O --> P1["1. Auto-Release saat Dokumen Induk Dikirim / Dipinjam / SELESAI / Batal"]
-    O --> P2["2. Auto-Expire TTL jika Antrean Mengendap > Batas Jam Pengaturan"]
-    O --> P3["3. Tombol 1-Klik Lepas Kunci pada Rincian Dipesan Admin/WH"]
+    E --> F["Jalankan Alokasi Running Balance (Opsi A: Per Gedung -> Area P1..P4 termasuk OnProgress)"]
+    F --> G{"Ada Stok Tersedia di Gedung Aktif (WH1 / WH2 / HO)?"}
+    G -- Ya --> H["Tetapkan Lokasi Picking + Kurangi Saldo Tersedia"]
+    G -- Tidak --> I{"Tarik Store Aktif & Ada Stok Store?"}
+    I -- Ya --> J["Tandai Status: Tarik Store + Rekomendasi Toko"]
+    I -- Tidak --> K{"Ada Stok di Area Perbaikan (WH 2)?"}
+    K -- Ya --> L["Tandai Alternatif Terakhir: Perbaikan (Wajib QC Fisik)"]
+    K -- Tidak --> M{"Semua Kosong Total (0)"}
+    M -- "Online / Manual / Retur" --> N1["Label Stok Kosong (0) -> Masuk Hambatan Picking (Tanpa Auto-Batal)"]
+    M -- "Surat Jalan / Peminjaman" --> N2["Label Kosong (0) / Info Stok 0 (Saldo Tidak Minus)"]
+    H --> O["Saat Masuk Proses Picking: Catat sebagai Dipesan (Reserved)"]
+    O --> P["3 Lapisan Anti-Stok-Nyangkut"]
+    P --> Q1["1. Auto-Release dari Status Dokumen Induk (Dikirim / Dipinjam / SELESAI / Batal)"]
+    P --> Q2["2. Auto-Expire TTL (Default 1x24 Jam, Bisa Diubah di Pengaturan)"]
+    P --> Q3["3. Tombol 1-Klik Lepas Kunci di Rincian Dipesan (Admin/WH)"]
 ```
 
 ### B. Simulasi Kasus Nyata (4 Pesanan vs 3 Pcs Terpecah + 1 Store)
-- **Kondisi Awal SKU Barang A:**
-  - `Warehouse 1` (`A002`): **1 pcs**
-  - `Head Office` (`STUDIO`): **1 pcs**
-  - `Head Office` (`TIKTOK`): **1 pcs**
-  - `Store PMS`: tersedia **3 pcs**
-  - Total permintaan masuk: **4 Pesanan Online** masing-masing `1 pcs` (urutan SLA/FIFO: `#SHP-01`, `#SHP-02`, `#SHP-03`, `#SHP-04`).
-- **Hasil Alokasi Deterministik:**
-  1. **`#SHP-01`** → mendapat **`A002`** *(Warehouse 1 — Prioritas 1)*. Sisa `A002 = 0`.
-  2. **`#SHP-02`** → WH 1 & WH 2 habis, turun ke Prioritas 3 (`Head Office`) → mendapat **`STUDIO`**. Sisa `STUDIO = 0`.
-  3. **`#SHP-03`** → mendapat **`TIKTOK`**. Sisa `TIKTOK = 0`.
-  4. **`#SHP-04`** → WH 1, WH 2, Head Office, & Perbaikan habis (`0`) → otomatis mendapat status **`Tarik Store`** disertai rekomendasi Store penarik.
-- **Kesepakatan Waktu Penguncian:** Stok baru mulai berstatus **`Dipesan (Reserved)`** pada saat **dokumen masuk ke proses picking** (sudah dibentuk rencana/alokasi lokasi), bukan sejak masih berupa draft/pending awal yang belum tentu diproses.
-
-### C. Penanganan Kendala `#OUT` Manual (3 Lapisan Anti-Stok-Nyangkut)
-1. **Lapisan 1 — Auto-Release dari Status Dokumen Induk (Utama):** Meskipun picker lupa mengetik `#OUT [invoice_picking]` (hanya `#OUT` manual) sehingga tugas `picking_list` tidak tertutup otomatis, kunci `Reserved` **langsung dianggap lepas (`0`)** begitu dokumen induknya berubah status menjadi sudah selesai/keluar:
-   - *Pesanan Online (`online_orders`)*: `dikirim` / `selesai` / `batal` / sudah scan handover.
-   - *Manual Shipment (`manual_shipment`) & Retur (`retur_barang`)*: `dikirim` / `selesai` / `batal` / `no_resi` sudah terisi.
-   - *Surat Jalan (`pengecekan_sj`)*: `SELESAI` / `DISPATCHED`.
-   - *Peminjaman (`peminjaman_stok`)*: `dipinjam` (barang sudah diserahkan) / `dikembalikan` / `batal`.
-2. **Lapisan 2 — Auto-Expire TTL:** Jika tugas picking belum di-`#OUT` standar dan status dokumen induknya belum diperbarui melewati batas jam TTL di Pengaturan, sistem otomatis mengeluarkan kunci tersebut dari hitungan `Dipesan` dan menandainya sebagai *Kedaluwarsa*.
-3. **Lapisan 3 — Rekonsiliasi 1-Klik (`Lepas Kunci`):** Pada popup rincian `Dipesan` per SKU, Admin/Warehouse dapat menekan tombol **`Lepas Kunci`** untuk menutup paksa kunci antrean yang barangnya diketahui sudah diambil manual.
+- **Stok Awal Barang A:** `Warehouse 1` (`A002`: **1 pcs**), `Head Office` (`STUDIO`: **1 pcs**, `TIKTOK`: **1 pcs**), `Store PMS`: **3 pcs**.
+- **4 Pesanan Online masuk bersamaan (`#SHP-01`..`#SHP-04`, @1 pcs):**
+  1. **`#SHP-01`** → **`A002`** *(Warehouse 1 — Prioritas 1)*. Sisa `A002 = 0`.
+  2. **`#SHP-02`** → WH 1 & WH 2 habis, turun ke Prioritas 3 (`Head Office`) → **`STUDIO`**. Sisa `STUDIO = 0`.
+  3. **`#SHP-03`** → **`TIKTOK`**. Sisa `TIKTOK = 0`.
+  4. **`#SHP-04`** → WH 1, WH 2, Head Office habis → otomatis status **`Tarik Store`** disertai rekomendasi toko penarik.
 
 ---
 
-## 4. Komposisi Stok Transparan (`Fisik | Dipesan | Tersedia`)
+## 4. Penanganan 3 Kondisi Saat `Stok Tersedia = 0` tapi Ada Permintaan
 
-Setiap SKU di modul operasional akan menampilkan komposisi 3 angka secara jelas:
-- **`Fisik (On Hand)`**: Total stok nyata pada lokasi fisik (`stok_real_fisik`).
-- **`Dipesan (Reserved)`**: Total qty yang masih terkunci oleh antrean picking aktif *(yang lolos 3 lapisan validasi)*.
-- **`Tersedia (Available / ATP)`**: `Math.max(0, Fisik - Dipesan)`.
+| Kondisi | Penyebab | Aksi Sistem Otomatis |
+| :--- | :--- | :--- |
+| **1. `Fisik > 0`, `Tersedia = 0`** *(Terkunci dokumen lain)* | Barang ada di rak, namun sedang dipegang antrean picking lain. | 1. Coba gedung/sumber berikutnya (`WH 2` / `HO` / `Tarik Store`).<br>2. Jika semua habis, tampil **`Terkunci Pesanan Lain`** + rincian siapa yang mengunci + tombol **`Lepas Kunci`** jika dokumen lama ternyata sudah `#OUT` manual. |
+| **2. `Fisik = 0` di Semua Gedung, `Store > 0`** | WH 1, WH 2, & Head Office kosong; stok ada di Store. | • **Online / Manual / Peminjaman:** otomatis diarahkan ke **`Tarik Store`**.<br>• **Surat Jalan Store:** ditandai **`Kosong di Gudang`** (tidak tarik antar-toko secara default). |
+| **3. `Fisik = 0` di Semua Gedung DAN `Store = 0`** | Kosong total di gudang maupun toko. | 1. **Cek Alternatif Terakhir (`Area Perbaikan` WH 2):** jika ada, tampil hanya sebagai info saran **`Alternatif Perbaikan (⚠️ Wajib QC)`** (bukan lokasi picking otomatis).<br>2. **Jika Perbaikan juga `0`:**<br>   • *Online / Manual / Retur:* **tidak auto-batal**; tetap masuk daftar dengan label **`Stok Kosong (0)`** (lokasi `-`) agar tertangani di **`Hambatan Picking`**.<br>   • *Surat Jalan Store:* ditandai **`Kosong (0)`** pada item tersebut.<br>   • *Peminjaman / Display LIVE:* item kosong otomatis disaring keluar dari `Ajukan Pinjam`; input manual menampilkan peringatan `Stok Gudang & Store 0`. |
 
-### UX Rincian Pengunci (Anti-Konflik User)
-Angka **`Dipesan`** bersifat interaktif (klik/tooltip) menampilkan daftar dokumen pengunci per sumber & gedung, contoh:
+> **Aturan Emas:** Permintaan pada stok `0` **tidak pernah membuat saldo negatif** dan **tidak pernah membuat mutasi `#IN`/`#OUT` bayangan** di `log_produk`.
+
+---
+
+## 5. Komposisi Stok (`Fisik · Dipesan · Tersedia`) & 3 Lapisan Anti-Stok-Nyangkut
+
+Setiap SKU menampilkan 3 metrik transparan:
+- **`Fisik (On Hand)`** = Total stok nyata di `stok_real_fisik`.
+- **`Dipesan (Reserved)`** = Total qty aktif yang terkunci saat masuk proses picking *(hanya menghitung dokumen aktif yang lolos 3 pengaman)*.
+- **`Tersedia (Available)`** = `Math.max(0, Fisik - Dipesan)`.
+
+### Rincian Pengunci Interaktif (Anti-Konflik User)
+Klik angka **`Dipesan`** untuk melihat daftar pengunci per dokumen & tombol **`Lepas Kunci`**:
 > `Terkunci 4 pcs: 2× Shopee (#SHP-01 [A002], #SHP-02 [STUDIO]) · 1× Peminjaman (#PJM-014 [B005]) · 1× SJ Store (#SJ-088 [F012])`
 
-Penempatan tampilan komposisi:
-1. Halaman **Inventory** ([`InventoryList.tsx`](../../src/components/inventory/InventoryList.tsx)).
-2. **Peminjaman / Display LIVE / Studio Mix & Match** ([`PeminjamanView.tsx`](../../src/components/PeminjamanView.tsx), [`LiveDisplayTab.tsx`](../../src/components/peminjaman/LiveDisplayTab.tsx), [`StudioMixMatchTab.tsx`](../../src/components/peminjaman/StudioMixMatchTab.tsx)).
-3. **Proses Batch Pesanan Online, Manual Shipment, Retur, & Pengecekan SJ**.
+### 3 Lapisan Pengaman untuk Antisipasi `#OUT` Manual
+1. **Lapisan 1 — Auto-Release dari Status Dokumen Induk (Utama):** Begitu dokumen induknya berstatus `dikirim` / `selesai` / `batal` / sudah handover kurir (Online/Manual/Retur), `SELESAI` / `DISPATCHED` (SJ Store), atau `dipinjam` / `dikembalikan` / `batal` (Peminjaman), kunci `Reserved` **otomatis menjadi `0`** walau `picking_list` belum tertutup.
+2. **Lapisan 2 — Auto-Expire TTL (Default `24 jam` / `1 × 24 jam`):** Antrean yang mengendap melewati batas jam pilihan di Pengaturan otomatis dilepas dari hitungan `Dipesan`.
+3. **Lapisan 3 — Tombol 1-Klik `Lepas Kunci`:** Admin/Warehouse dapat menutup paksa kunci yang barangnya diketahui sudah diambil manual.
 
 ---
 
-## 5. Arsitektur Teknis & Kontrak Zero-Tolerance Egress
+## 6. Arsitektur Teknis, Kontrak Zero-Egress & Roadmap 2 Fase
 
-1. **Skema Konfigurasi (`src/services/rackCapacityService.ts`):**
-   - Menambahkan properti `pickingStrategies` (daftar aturan prioritas berurut gedung/area + toggle Perbaikan `requireQcBadge` + fallback Store per jalur: `online`, `sj_store`, `peminjaman`, `manual_retur`), `channelPriorityOrder`, dan `reservationTtlHours` pada tipe `RackCapacityConfig`.
-   - Dinormalisasi otomatis oleh `normalizeAndMigrateRackConfig()` dengan default aman untuk seluruh akun eksisting (**0 byte egress tambahan** karena menumpang di `rack_capacity_config_v1` yang sudah watermark-gated).
-2. **Pure Allocation Engine (`src/utils/pickingAllocationEngine.ts`):**
-   - Fungsi murni berjalan 100% di memori (**0 byte egress**) yang menerima: daftar permintaan (per jalur & SLA/FIFO), snapshot `stok_real_fisik` per lokasi, peta `Reserved` aktif per `(sku, lokasi)`, dan `pickingStrategies`.
-   - Menghasilkan alokasi eksak per dokumen/baris: `{ lokasi, area, buildingId, qty, isRepairQcRequired, fallbackToStore }`.
-3. **Service Pengunci Aktif (`src/services/stockReservationService.ts`):**
-   - **Larangan Mutlak Egress:** DILARANG memindai arsip pesanan selesai (`dikirim`/`selesai`/`batal`/`SELESAI`). Query hanya menarik status aktif yang sedang diproses menggunakan `select=...` minimal + SWR cache + cooldown/in-flight dedup.
-   - Menerapkan filter status dokumen induk + batas TTL + daftar override pelepasan kunci manual (`wms_system_docs` ringan atau penanda terpusat) agar angka `Dipesan` selalu akurat.
+- **File Konfigurasi & Mesin Eksisting yang Diperluas:**
+  - [`src/services/rackCapacityService.ts`](../../src/services/rackCapacityService.ts): Tambah `pickingStrategies` (`channelId`, urutan `buildingIds`, `includeStoreFallback`, `includeRepairAlternative`, `includeOnProgress`), `channelPriorityOrder`, dan `reservationTtlHours` (default `24`) di `RackCapacityConfig` (`rack_capacity_config_v1`).
+  - [`src/services/pickingZoneAndAuditService.ts`](../../src/services/pickingZoneAndAuditService.ts) & engine baru `src/utils/pickingAllocationEngine.ts`: perluasan fungsi alokasi multi-gedung berbasis *running balance* (**0 byte egress**).
+  - *Fase 2:* `src/services/stockReservationService.ts` (hanya fetch dokumen/antrean aktif belum selesai dengan `select=...` minimal + SWR cache + watermark gate, **dilarang memindai arsip selesai**).
 
----
-
-## 6. Roadmap Implementasi & Checklist Verifikasi
-
-### Fase 1 — Pengaturan Matriks Prioritas & Mesin Alokasi Multi-Gedung (`v2.81.0`)
-- [ ] Perluas `RackCapacityConfig` di `rackCapacityService.ts` dengan `pickingStrategies`, `channelPriorityOrder`, dan `reservationTtlHours`.
-- [ ] Tambahkan sub-tab **`Prioritas Picking`** pada `InventoryAreaLocationSetupTab.tsx` (atur urutan Gedung/Area per jalur, toggle Area Perbaikan `Wajib QC`, fallback Store, prioritas antar jalur, & TTL auto-release).
-- [ ] Bangun `pickingAllocationEngine.ts` (alokasi *running balance* deterministik untuk stok terpecah + penanda `Wajib QC` untuk `Perbaikan`).
-- [ ] Integrasikan mesin alokasi ke pembuatan Tugas Picking & Pengecekan SJ (Online Marketplace, Manual Shipment, Retur, Peminjaman, SJ Store).
-- [ ] Uji simulasi kasus 4 pesanan vs stok terpecah (`A002`, `STUDIO`, `TIKTOK`) + 1 `Tarik Store`, jalankan `wms_ui_audit`, `wms_perf_audit`, `npm run lint`, `npm run build`, dan `verify-release`.
-
-### Fase 2 — Komposisi `Fisik | Dipesan | Tersedia` & 3 Lapisan Anti-Stok-Nyangkut (`v2.82.0`)
-- [ ] Bangun `stockReservationService.ts` dengan 3 lapisan pengaman (Auto-Release status dokumen induk, Auto-Expire TTL, & daftar Lepas Kunci manual) serta guard Zero-Egress.
-- [ ] Tampilkan kolom/badge **`Fisik | Dipesan | Tersedia`** + popup rincian pengunci & tombol 1-klik **`Lepas Kunci`** di Inventory, Peminjaman, Display LIVE, Studio Mix & Match, & Proses Batch Pesanan.
-- [ ] Uji langsung dengan data produksi nyata (`#OUT` manual tanpa kode picking, pesanan sudah dikirim/handover, serta bentrok stok antar jalur), verifikasi `0 byte` egress berlebih saat idle/beralih tab, lalu rilis penuh.
+### Roadmap Implementasi
+- **Fase 1 — Menu Pengaturan `Prioritas Picking` + Mesin Alokasi Multi-Gedung (`v2.81.0`)**
+  - [ ] Perluas `RackCapacityConfig` & normalisasi default di `rackCapacityService.ts`.
+  - [ ] Tambahkan sub-tab **`Prioritas Picking`** di `InventoryAreaLocationSetupTab.tsx` (Opsi A per Gedung, Prioritas Antar Jalur, TTL default `24 jam` + preset/custom, toggle `OnProgress`, & Alternatif `Perbaikan`).
+  - [ ] Bangun `pickingAllocationEngine.ts` & integrasikan ke **Pesanan Online**, **Manual Shipment / Retur**, **Peminjaman**, & **Surat Jalan Store**, termasuk handling **Stok `0`** & badge **`Alternatif Perbaikan (Wajib QC)`**.
+  - [ ] Uji simulasi kasus 4 pesanan vs stok terpecah + `Stok = 0`, audit UI/Perf, `npm run lint`, `npm run build`, dan rilis.
+- **Fase 2 — Komposisi `Fisik | Dipesan | Tersedia` + 3 Lapisan Anti-Stok-Nyangkut (`v2.82.0`)**
+  - [ ] Bangun `stockReservationService.ts` dengan 3 pengaman (`Auto-Release Status Induk`, `Auto-Expire 24 jam`, & `Lepas Kunci`) + guard Zero-Egress.
+  - [ ] Tampilkan **`Fisik · Dipesan · Tersedia`** + popup rincian pengunci & tombol **`Lepas Kunci`** di Inventory, Peminjaman, Display LIVE, Studio Mix & Match, dan Proses Batch Pesanan.
+  - [ ] Uji langsung ke data nyata di Supabase, audit UI/Perf, verifikasi egress, dan rilis.
