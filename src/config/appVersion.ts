@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.81.0",
-  "versionCode": 1010,
+  "version": "v2.82.0",
+  "versionCode": 1020,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1010-1720",
-  "releaseTitle": "WMS v2.81.0 — Rekomendasi Replenish Rak Kosong Terpilih dari Koli",
+  "buildHash": "wms-261216-v1020-1910",
+  "releaseTitle": "WMS v2.82.0 — Tab Gabungan Semua Pesanan Lintas Kanal & Update Resi",
   "releaseNotes": [
-    "Tambah pilihan rak kosong/longgar (1 rak atau Pilih Banyak) untuk meminta rekomendasi isi barang dari Koli",
-    "Prioritas otomatis produk kosong & stok tipis di rak utama serta pengelompokan serian ukuran",
-    "Dukungan eksekusi ke Tugas Putaway maupun Daftar Tugas Picker (WA / SJ A4)"
+    "Tambah tab Semua Pesanan sebagai default Halaman Pesanan untuk akun non-Store berizin multi-kanal",
+    "Gabungkan Manual, Alter, Shopee, TikTok, Website, WooCommerce, IG Live, & Retur Barang dengan filter fase & update resi langsung",
+    "Blokir mutlak tab gabungan bagi akun Store agar isolasi data dan izin tetap terjaga"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.81.0",
+    "versionCode": 1010,
+    "buildDate": "16 Desember 2026",
+    "buildHash": "wms-261216-v1010-1720",
+    "releaseTitle": "WMS v2.81.0 — Rekomendasi Replenish Rak Kosong Terpilih dari Koli",
+    "releaseNotes": [
+      "Tambah pilihan rak kosong/longgar (1 rak atau Pilih Banyak) untuk meminta rekomendasi isi barang dari Koli",
+      "Prioritas otomatis produk kosong & stok tipis di rak utama serta pengelompokan serian ukuran",
+      "Dukungan eksekusi ke Tugas Putaway maupun Daftar Tugas Picker (WA / SJ A4)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.80.8",
     "versionCode": 1008,
@@ -116,19 +129,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Badge Takeout kini mengikuti filter lokasi studio aktif (bukan lagi menjumlahkan seluruh studio)",
       "Studio yang daftar Display-nya masih kosong tidak lagi menandai seluruh stok fisiknya sebagai Takeout",
       "Menampilkan jumlah produk sekaligus total pcs pada header panel Takeout per studio"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.80.1",
-    "versionCode": 1001,
-    "buildDate": "15 Desember 2026",
-    "buildHash": "wms-261215-v1001-1606",
-    "releaseTitle": "WMS v2.80.1 — Dukungan Kode Induk SKU di Display LIVE",
-    "releaseNotes": [
-      "Dukungan import CSV dan tambah produk menggunakan Kode Induk SKU tanpa size pada Tab Display LIVE",
-      "Pencocokan otomatis ketat (hanya cocok jika 1 kode induk merujuk ke tepat 1 produk Master)",
-      "Tombol 1-klik Cocokkan Kode SKU pada header tabel Display LIVE dan ringkasan pratinjau import CSV"
     ],
     "minSupportedVersion": "v2.0.0"
   }

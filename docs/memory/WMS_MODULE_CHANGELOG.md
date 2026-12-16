@@ -4,6 +4,12 @@
 
 ---
 
+## v2.82.0 — 16 Desember 2026
+- **Tab Gabungan `Semua Pesanan` Lintas Kanal & Retur + Update Resi Langsung (`PesananSayaView.tsx`, `AllOrdersUnifiedTab.tsx`, `unifiedOrdersService.ts`)**:
+  - **1 Layar Gabungan 8 Kanal**: Menambahkan tab **`Semua Pesanan`** di posisi paling depan Halaman Pesanan (`PesananSayaView.tsx`) yang menyatukan **Manual Shipment**, **Alter / Permak (`AR-`)**, **Shopee**, **TikTok & Tokopedia**, **Website**, **WooCommerce**, **IG Live**, dan **Retur Barang (`RTR-`)** ke dalam 1 antarmuka `Tabel` (Desktop) / `Kartu` (Mobile) berpaginasi 50 baris/halaman, lengkap dengan filter **Fase Terpadu**, filter **Kanal**, filter periode/ekspedisi/status resi, pencarian multi-kata, **Cari Arsip Lama** on-demand, Ekspor CSV gabungan, Modal Detail, & pintasan **`Buka di Tab Asli`**.
+  - **Update Resi Langsung Lintas Kanal (`updateUnifiedOrderResi`)**: Mendukung input/ubah nomor resi langsung dari tab `Semua Pesanan` untuk setiap kanal (Marketplace menjaga alur 5 tahap & mencatat `manual_edit_logs`, Manual/Alter via `updateShipmentResi`, IG Live ke Supabase + GAS, dan Retur Barang ke `retur_barang` + opsional No. Invoice Return).
+  - **Tab Default & Pembatasan Ketat Akun Store**: Tab `Semua Pesanan` menjadi tab default saat membuka menu Pesanan bagi akun non-Store multi-kanal (`canAccessUnifiedAllOrdersTab`), sedangkan **akun Store (`isStoreAccountSession`) diblokir total (`[]` / `false`)** sehingga tidak pernah melihat tab gabungan maupun memuat data lintas kanal lain, serta langsung mendarat di tab `Store` (`manual_shipment`).
+
 ## v2.81.0 — 16 Desember 2026
 - **Rekomendasi Replenish Rak Kosong / Longgar Terpilih dari Koli (`rackCapacityService.ts`, `TargetedReplenishModal.tsx`, `RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`)**:
   - **Target-Rack-First Replenish Engine (`isReplenishTargetSlot`, `generateTargetedRackReplenishPlan`)**: Menghitung secara **0-byte egress** di memori produk mana saja dari **Koli (`R/V/Z`)** (opsional sertakan **Transit `X`**) yang stoknya di rak picking utama **kosong (`0 pcs`)** atau **tipis (`<= threshold`)** untuk dimasukkan khusus ke rak-rak yang dipilih user, dengan prioritas: SKU kosong rak utama didahulukan, serian ukuran dari model sama (`normalizeBaseProductNameForGrouping`) disatukan ke rak yang sama, cocok kategori zona rak, serta aman terhadap `reservedSourceQtyMap`, `reservedDestQtyMap`, dan plafon kapasitas rak tujuan.

@@ -1,13 +1,13 @@
 {
-  "version": "v2.81.0",
-  "versionCode": 1010,
+  "version": "v2.82.0",
+  "versionCode": 1020,
   "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1010-1720",
-  "releaseTitle": "WMS v2.81.0 — Rekomendasi Replenish Rak Kosong Terpilih dari Koli",
+  "buildHash": "wms-261216-v1020-1910",
+  "releaseTitle": "WMS v2.82.0 — Tab Gabungan Semua Pesanan Lintas Kanal & Update Resi",
   "releaseNotes": [
-    "Tambah pilihan rak kosong/longgar (1 rak atau Pilih Banyak) untuk meminta rekomendasi isi barang dari Koli",
-    "Prioritas otomatis produk kosong & stok tipis di rak utama serta pengelompokan serian ukuran",
-    "Dukungan eksekusi ke Tugas Putaway maupun Daftar Tugas Picker (WA / SJ A4)"
+    "Tambah tab Semua Pesanan sebagai default Halaman Pesanan untuk akun non-Store berizin multi-kanal",
+    "Gabungkan Manual, Alter, Shopee, TikTok, Website, WooCommerce, IG Live, & Retur Barang dengan filter fase & update resi langsung",
+    "Blokir mutlak tab gabungan bagi akun Store agar isolasi data dan izin tetap terjaga"
   ],
   "minSupportedVersion": "v2.0.0"
 }

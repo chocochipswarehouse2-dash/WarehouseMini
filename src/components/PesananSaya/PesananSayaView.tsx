@@ -1,17 +1,22 @@
 import React, { useState, useEffect, useMemo, startTransition } from 'react';
 import { 
   Package, Store, ShoppingBag, 
-  Globe, ShoppingCart, Tag, Radio, FileSpreadsheet 
+  Globe, ShoppingCart, Tag, Radio, FileSpreadsheet, Layers 
 } from 'lucide-react';
 import { UserSession, ProductItem } from '../../types';
 import { ManualShipmentTab } from './ManualShipmentTab';
 import { IGLiveTab } from './IGLiveTab';
+import { AllOrdersUnifiedTab } from './AllOrdersUnifiedTab';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
 import { getSavedModuleSubTab, saveModuleSubTab } from '../../utils/workspaceState';
 import {
   ALL_ONLINE_REPORT_MARKETPLACES,
   OnlineMarketplace,
 } from '../../services/onlineFulfilmentService';
+import {
+  canAccessUnifiedAllOrdersTab,
+  resolveAllowedUnifiedChannels,
+} from '../../services/unifiedOrdersService';
 import { OnlineDailyCutoffReportModal } from './OnlineFulfilment/OnlineDailyCutoffReportModal';
 
 interface PesananSayaViewProps {
@@ -23,7 +28,7 @@ interface PesananSayaViewProps {
   isDesktopViewport?: boolean;
 }
 
-type TabType = 'manual_shipment' | 'shopee' | 'iglive' | 'tiktok' | 'website' | 'woocommerce' | 'lazada';
+type TabType = 'all_orders' | 'manual_shipment' | 'shopee' | 'iglive' | 'tiktok' | 'website' | 'woocommerce' | 'lazada';
 
 import { hasPermission, isSuperadmin, isStoreAccountSession } from '../../services/permissions';
 import { ShopeeTab } from './ShopeeTab';
@@ -51,9 +56,17 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
   isDesktopViewport = true,
 }) => {
   const userIsAdmin = isSuperadmin(session);
-  
+  const allowedUnifiedChannels = useMemo(
+    () => resolveAllowedUnifiedChannels(session),
+    [session]
+  );
+  const canShowAllOrdersTab = useMemo(
+    () => canAccessUnifiedAllOrdersTab(session),
+    [session]
+  );
+
   const tabs = useMemo(() => {
-    const allTabs: TabConfig[] = [
+    const channelTabs: TabConfig[] = [
       { id: 'manual_shipment', label: 'Store', shortLabel: 'Store', icon: Store, color: 'bg-indigo-600 shadow-indigo-600/25 ring-indigo-500/50', permissionKey: 'tab_ops_pesanan_manual_shipment' },
       { id: 'shopee', label: 'Shopee', shortLabel: 'Shopee', icon: ShoppingBag, color: 'bg-orange-600 shadow-orange-600/25 ring-orange-500/50', permissionKey: 'tab_ops_pesanan_shopee' },
       { id: 'website', label: 'Website', shortLabel: 'Website', icon: Globe, color: 'bg-cyan-600 shadow-cyan-600/25 ring-cyan-500/50', permissionKey: 'tab_ops_pesanan_website' },
@@ -62,10 +75,23 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
       { id: 'woocommerce', label: 'WooCommerce', shortLabel: 'Woo', icon: ShoppingCart, color: 'bg-purple-600 shadow-purple-600/25 ring-purple-500/50', permissionKey: 'tab_ops_pesanan_woocommerce' },
       { id: 'lazada', label: 'Lazada', shortLabel: 'Lazada', icon: Tag, color: 'bg-sky-700 shadow-sky-700/25 ring-sky-600/50', isComingSoon: true, permissionKey: 'tab_ops_pesanan_lazada' },
     ];
-    return allTabs.filter(tab =>
+    const permittedChannelTabs = channelTabs.filter(tab =>
       userIsAdmin || !tab.permissionKey || hasPermission(session, tab.permissionKey)
     );
-  }, [session, userIsAdmin]);
+
+    if (!canShowAllOrdersTab) {
+      return permittedChannelTabs;
+    }
+
+    const allOrdersTab: TabConfig = {
+      id: 'all_orders',
+      label: 'Semua Pesanan',
+      shortLabel: 'Semua',
+      icon: Layers,
+      color: 'bg-slate-900 dark:bg-indigo-600 shadow-slate-900/25 ring-slate-700/40',
+    };
+    return [allOrdersTab, ...permittedChannelTabs];
+  }, [session, userIsAdmin, canShowAllOrdersTab]);
 
   const [activeTab, setActiveTab] = useState<TabType>(() => {
     if (typeof window !== 'undefined') {
@@ -73,6 +99,9 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
       if (pending?.tab && tabs.some(t => t.id === pending.tab)) {
         return pending.tab as TabType;
       }
+    }
+    if (canShowAllOrdersTab && tabs.some(t => t.id === 'all_orders')) {
+      return 'all_orders';
     }
     const saved = getSavedModuleSubTab(
       'pesanan_saya',
@@ -90,6 +119,17 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
 
   // Lazy Visited-Tab Keep-Alive hanya di Desktop (>= 1024px); di HP (< 1024px) render 1 tab aktif saja agar RAM & CPU PWA ringan
   const [mountedTabs, setMountedTabs] = useState<Set<TabType>>(() => new Set([activeTab]));
+
+  useEffect(() => {
+    if (tabs.length === 0) return;
+    if (!tabs.some(t => t.id === activeTab)) {
+      const fallback = (canShowAllOrdersTab && tabs.some(t => t.id === 'all_orders'))
+        ? 'all_orders'
+        : tabs[0].id;
+      setActiveTab(fallback);
+      setMountedTabs(new Set([fallback]));
+    }
+  }, [tabs, activeTab, canShowAllOrdersTab]);
 
   useEffect(() => {
     setMountedTabs((prev) => {
@@ -234,6 +274,32 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
               className={isVisible ? 'block w-full' : 'hidden print:hidden'}
               aria-hidden={!isVisible}
             >
+              {tab.id === 'all_orders' && canShowAllOrdersTab && (
+                <AllOrdersUnifiedTab
+                  session={session}
+                  productCatalog={productCatalog}
+                  allowedChannels={allowedUnifiedChannels}
+                  onShowToast={onShowToast}
+                  onOpenChannelTab={(tabId, opts) => {
+                    if (tabId === 'manual_shipment' && typeof window !== 'undefined') {
+                      const target = {
+                        tab: 'manual_shipment',
+                        subTab: 'manual_shipment',
+                        manualSubTab: 'rekap',
+                        filterOrderType: opts?.manualOrderType || 'all',
+                      };
+                      (window as any).__wms_pending_pesanan_target = target;
+                      window.dispatchEvent(
+                        new CustomEvent('wms_open_pesanan_target', { detail: target })
+                      );
+                    }
+                    if (tabs.some((t) => t.id === tabId)) {
+                      startTransition(() => setActiveTab(tabId));
+                    }
+                  }}
+                  isTabActive={isTabActive}
+                />
+              )}
               {tab.id === 'manual_shipment' && (
                 <ManualShipmentTab
                   session={session}
