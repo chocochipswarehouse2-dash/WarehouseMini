@@ -15,19 +15,32 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.84.1",
-  "versionCode": 1041,
+  "version": "v2.84.2",
+  "versionCode": 1042,
   "buildDate": "17 Desember 2026",
-  "buildHash": "wms-261217-v1041-1422",
-  "releaseTitle": "WMS v2.84.1 — Atomic Hard Lock Picking Multi-Jalur & Perapian Chip Staging",
+  "buildHash": "wms-261217-v1042-1432",
+  "releaseTitle": "WMS v2.84.2 — Dipesan Semua Lokasi Perbaikan & Split Cetak Picking A4 per Gedung",
   "releaseNotes": [
-    "Tambah SQL RPC Atomic Hard Lock (pg_advisory_xact_lock) dengan fallback otomatis Level 1 untuk semua 4 jalur picking (Online, SJ Store, Peminjaman, Manual/Retur)",
-    "Rapikan label chip blok lokasi Staging di Inventory agar tidak terpotong"
+    "Tampilkan status Dipesan + Lepas Kunci untuk order manual pada lokasi DF/CC/PMK/SORTIR",
+    "Perjelas pemisahan Staging OFFLINE (Refill Store/Bazaar) vs ONLINE (Marketplace) dari Keranjang Inventory",
+    "Sambungkan Split Tugas Picking per Gedung ke pengiriman tugas & cetak SJ Picking A4 terpisah per gedung"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.84.1",
+    "versionCode": 1041,
+    "buildDate": "17 Desember 2026",
+    "buildHash": "wms-261217-v1041-1422",
+    "releaseTitle": "WMS v2.84.1 — Atomic Hard Lock Picking Multi-Jalur & Perapian Chip Staging",
+    "releaseNotes": [
+      "Tambah SQL RPC Atomic Hard Lock (pg_advisory_xact_lock) dengan fallback otomatis Level 1 untuk semua 4 jalur picking (Online, SJ Store, Peminjaman, Manual/Retur)",
+      "Rapikan label chip blok lokasi Staging di Inventory agar tidak terpotong"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.84.0",
     "versionCode": 1040,
@@ -109,17 +122,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.83.1 — Perapian Visual Tampak Rak & Kartu Koli/Box Sesuai Tema WMS",
     "releaseNotes": [
       "Desain ulang visual Tampak Rak agar menyatu dengan tema WMS (rangka rak arsitektural halus, tumpukan baju minimalis bersih tanpa clipart kartun, grid 3-4 unit proporsional, dek Koli Atas ringkas, dan kartu Koli/Box serasi dengan Grid Kapasitas)."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.83.0",
-    "versionCode": 1030,
-    "buildDate": "16 Desember 2026",
-    "buildHash": "wms-261216-v1030-2121",
-    "releaseTitle": "WMS v2.83.0 — Tampak Rak Bertingkat, Pemetaan Koli Atas & Wadah Koli/Box",
-    "releaseNotes": [
-      "Tambah visualisasi Tampak Rak (3/4 sekat, 4 susun atas-bawah + animasi tumpukan baju), pemetaan Koli atas per unit rak & koli semantik hibrid (KA/KF/KG + R/V/Z), tipe wadah Koli/Box untuk Perbaikan (Koli CC/DF), dan prioritas replenish dari Koli di atas rak."
     ],
     "minSupportedVersion": "v2.0.0"
   }

@@ -249,11 +249,14 @@ export function resolveStagingTargetForPicking(
     return null;
   }
 
-  // Offline / Store Surat Jalan distribution -> OFFLINE
+  // Offline / Store Surat Jalan / Refill Store / Bazaar -> OFFLINE
   if (
     sj.startsWith('SJ') ||
     sj.startsWith('DST') ||
     sj.startsWith('DO-') ||
+    tj.includes('REFILL') ||
+    tj.includes('BAZAAR') ||
+    tj.includes('EVENT') ||
     tj.includes('DISTRIBUSI') ||
     (tj.includes('STORE') && !sj.startsWith('MS') && !sj.startsWith('SHP') && !sj.startsWith('TTK'))
   ) {
@@ -279,6 +282,7 @@ export function resolveStagingTargetForPicking(
     tj.includes('WEBSITE') ||
     tj.includes('WOOCOMMERCE') ||
     tj.includes('MARKETPLACE') ||
+    tj.includes('ONLINE') ||
     tj.includes('MANUAL') ||
     tj.includes('RETUR')
   ) {

@@ -4,6 +4,12 @@
 
 ---
 
+## v2.84.2 — 17 Desember 2026
+- **Tampilkan `Dipesan` Semua Lokasi (`DF/CC/PMK/SORTIR`), Mapping Staging Order Inventory & Split Cetak Picking A4 per Gedung (`InventoryList.tsx`, `stockReservationService.ts`, `onlineFulfilmentService.ts`)**:
+  - **Kolom `Dipesan` Semua Lokasi (`InventoryList.tsx`)**: Menampilkan angka kunci `Dipesan` (+ rincian pengunci & tombol 1-klik **`Lepas Kunci`**) untuk seluruh lokasi berstok termasuk area Perbaikan (`DF`, `CC`, `PMK`, `SORTIR`) yang diorder manual lewat Keranjang Inventory, sementara kolom `Tersedia` tetap menampilkan `Jangan Pick`.
+  - **Pemetaan Staging Order Inventory (`stockReservationService.ts`)**: Memperjelas rute `resolveStagingTargetForPicking` berdasarkan *Tujuan / Keperluan*: **`Refill Store` / `Bazaar & Event`** masuk Staging **`OFFLINE`** (keluar saat Pengecekan SJ selesai), **`Marketplace` / `Online`** masuk Staging **`ONLINE`** (keluar saat Scan Packing / Handover Kurir), sedangkan **`Peminjaman SPS`** tetap simpel tanpa auto-stage (menunggu `#IN` manual di lokasi terkait).
+  - **Split Tugas & Cetak Picking A4 per Gedung (`commitOnlineBatchPicking` di `onlineFulfilmentService.ts`)**: Ketika opsi **Split Tugas Picking per Gedung** diaktifkan, setiap gedung (`WH 1`, `WH 2 -WH2`, `Blok F -BF`, dst.) otomatis mendapat Tugas Picking tersendiri (`invoice_picking` QR `#OUT` terpisah), grup WA tujuan masing-masing, serta lembar **Cetak SJ Picking A4 terpisah per gedung** lengkap dengan batch ID, kode gedung, dan nomor urut pesanan (`#1..#N`).
+
 ## v2.84.1 — 17 Desember 2026
 - **Atomic Hard-Lock Picking Multi-Jalur (`Level 2 SQL RPC` + `Level 1 Fallback`) & Perapian Chip Blok `Staging` (`atomic_picking_reservation_rpc.sql`, `stockReservationService.ts`, `supabase.ts`, `locationFilterUtils.ts`)**:
   - **Level 2 Atomic Hard-Lock RPC (`tools/sql/atomic_picking_reservation_rpc.sql`)**: Menambahkan fungsi PostgreSQL `reserve_and_create_picking_batch` berbasis `pg_advisory_xact_lock` per-SKU berurutan alfabetis (anti-deadlock) agar balapan pembuatan tugas picking serentak antar jalur **Online**, **Manual/Retur**, **Peminjaman**, dan **Surat Jalan Store** dieksekusi atomik di server (~1–3 KB per batch, nol polling).

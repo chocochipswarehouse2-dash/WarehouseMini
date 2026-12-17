@@ -515,7 +515,7 @@ export const InventoryList: React.FC<InventoryListProps> = ({
 
                       const lockKey = buildSkuLocReservationKey(group.sku, locCode);
                       const binEntry = hasValidLoc ? binReservations?.bySkuLoc.get(lockKey) : undefined;
-                      const reservedQty = isLocationPickable ? binEntry?.totalQty || 0 : 0;
+                      const reservedQty = hasValidLoc && areaNorm !== 'STAGING' ? binEntry?.totalQty || 0 : 0;
                       const availableQty = isLocationPickable
                         ? Math.max(0, (Number(loc.qty) || 0) - reservedQty)
                         : null;
@@ -667,7 +667,7 @@ export const InventoryList: React.FC<InventoryListProps> = ({
 
                           {/* Dipesan Cell (ATP Bin Reservation + Rincian & Lepas Kunci) */}
                           <td className="py-1.5 px-2 align-middle text-center border-r border-slate-200 dark:border-slate-700/70 relative font-mono tabular-nums">
-                            {!isLocationPickable ? (
+                            {!isLocationPickable && reservedQty === 0 ? (
                               <span className="text-slate-300 dark:text-slate-600 text-[11px]">—</span>
                             ) : reservedQty > 0 ? (
                               <>
@@ -954,9 +954,10 @@ export const InventoryList: React.FC<InventoryListProps> = ({
                                       areaUp === 'ANOMALI' ||
                                       areaUp === 'SORTIR' ||
                                       getPickingPriority(locCode, row.area) >= 6;
-                                    const resQty = !isDoNotPick
-                                      ? binReservations?.bySkuLoc.get(buildSkuLocReservationKey(group.sku, locCode))?.totalQty || 0
-                                      : 0;
+                                    const resQty =
+                                      areaUp !== 'STAGING'
+                                        ? binReservations?.bySkuLoc.get(buildSkuLocReservationKey(group.sku, locCode))?.totalQty || 0
+                                        : 0;
                                     const availQty = !isDoNotPick ? Math.max(0, (Number(loc.qty) || 0) - resQty) : null;
                                     return (
                                       <button
@@ -970,7 +971,9 @@ export const InventoryList: React.FC<InventoryListProps> = ({
                                           {areaUp === 'STAGING'
                                             ? `F:${loc.qty} · Staging`
                                             : isDoNotPick
-                                              ? `F:${loc.qty}`
+                                              ? resQty > 0
+                                                ? `F:${loc.qty} · P:${resQty}`
+                                                : `F:${loc.qty}`
                                               : resQty > 0
                                                 ? `F:${loc.qty} · P:${resQty} · T:${availQty}`
                                                 : `(${loc.qty})`}

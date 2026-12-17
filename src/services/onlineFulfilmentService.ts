@@ -6112,6 +6112,94 @@ export async function commitOnlineBatchPicking(params: {
     const succeededBlockOrderIds = new Set<string>();
     for (const block of rebuilt.blocks) {
       const alloc = zoneAllocations.get(block.batchNoSj);
+      const buildingBuckets = alloc?.buildingBuckets;
+
+      // Mode Split Tugas & Cetak A4 per Gedung (ketika diaktifkan di Setup Prioritas Picking)
+      if (buildingBuckets && buildingBuckets.length > 0) {
+        for (const bucket of buildingBuckets) {
+          if (!bucket.items || bucket.items.length === 0) continue;
+          const isBlokFBucket = bucket.buildingId === 'gudang_2_blok_f';
+          const bucketPayload = sortPickingItemsByLocationPriority(
+            bucket.items.map((it) => ({
+              sku: it.sku,
+              nama_produk: it.nama_produk,
+              size: it.size || '-',
+              lokasi: it.lokasi || (isBlokFBucket ? 'BLOK F' : '-'),
+              qty_req: it.qty_req,
+            })),
+            (it) => it.lokasi
+          );
+
+          let bucketInvoicePicking: string | undefined;
+          try {
+            const bRes = await createPickingSuratJalanSupabase(
+              bucket.sjCode,
+              `[${bucket.buildingName.toUpperCase()}] ${mpLabel} - ${block.label} (No #${block.seqStart}-#${block.seqEnd})`,
+              bucketPayload
+            );
+            bucketInvoicePicking = bRes.invoice_picking;
+          } catch (pickErr) {
+            await rollbackBlockOrders(block);
+            throw pickErr;
+          }
+
+          const bucketBlock: PlannedCourierBlock = {
+            ...block,
+            batchNoSj: bucket.sjCode,
+            parentBatchNoSj: block.batchNoSj,
+            zone: isBlokFBucket ? 'BLOK_F' : 'WAREHOUSE',
+            label: `${block.label} · ${bucket.buildingName}`,
+            pickingItems: bucket.items.map((it) => ({
+              sku: it.sku,
+              nama_produk: it.nama_produk,
+              size: it.size,
+              qty_req: it.qty_req,
+              orderSeqNos: it.orderSeqNos,
+              orderNos: it.orderNos,
+            })),
+            allocatedItems: bucket.items,
+            totalPickQty: bucket.totalQty,
+          };
+          printBlocks.push(bucketBlock);
+
+          const waText = generateOnlinePickingWaMessage(bucketBlock, stockMap, bucketInvoicePicking, mp);
+          let waSent = false;
+          let waError: string | undefined;
+          const waTargetForBucket = isBlokFBucket ? blokFWaTarget : onlineWaTarget;
+
+          if (sendWaFonnte) {
+            if (waTargetForBucket) {
+              try {
+                const waRes = await sendFonnteMessage(waTargetForBucket, waText);
+                waSent = waRes.success;
+                if (!waRes.success) waError = waRes.message;
+              } catch (err: any) {
+                waError = err?.message || `Gagal kirim WhatsApp ${bucket.buildingName}`;
+              }
+            } else {
+              waError = isBlokFBucket
+                ? 'Target grup WhatsApp Blok F belum diatur'
+                : 'Target grup WhatsApp Picking Online belum diatur';
+            }
+          }
+
+          createdBatches.push({
+            batchNoSj: bucket.sjCode,
+            courierGroup: block.courierGroup,
+            seqStart: block.seqStart,
+            seqEnd: block.seqEnd,
+            invoicePicking: bucketInvoicePicking,
+            waText,
+            waSent,
+            waError,
+            waTarget: waTargetForBucket,
+          });
+        }
+
+        for (const entry of block.plannedOrders) succeededBlockOrderIds.add(entry.order.id);
+        continue;
+      }
+
       const warehouseItems = alloc?.warehouseItems || [];
       const blokFItems = alloc?.blokFItems || [];
 
