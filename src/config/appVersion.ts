@@ -15,22 +15,34 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.83.5",
-  "versionCode": 1035,
+  "version": "v2.83.6",
+  "versionCode": 1036,
   "buildDate": "17 Desember 2026",
-  "buildHash": "wms-261217-v1035-1151",
-  "releaseTitle": "WMS v2.83.5 — Format Inline Warna | Size Stiker QR Thermal",
+  "buildHash": "wms-261217-v1036-1236",
+  "releaseTitle": "WMS v2.83.6 — Tambah Opsi Cetak A6 2 QR di Cetak Lokasi Rak",
   "releaseNotes": [
-    "Ubah tampilan warna & ukuran stiker QR 50x20mm menjadi format inline rapi 'Warna",
-    "Size' (mis. Pink",
-    "S) tanpa kotak bingkai.",
-    "Sinkronkan format inline 'Warna",
-    "Size' pada SingleThermalLabel, thermalBarcodeEngine, dan KatalogBarcodeModal dengan proteksi anti-terpotong pada token ukuran."
+    "Tambahkan tombol format kertas 'A6 · 2 QR (Besar)' (2 label atas-bawah per lembar A6) pada tab Cetak Lokasi Rak.",
+    "Tambahkan aturan .a6-sheet:last-child agar tidak ada halaman kosong di akhir cetakan A6."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.83.5",
+    "versionCode": 1035,
+    "buildDate": "17 Desember 2026",
+    "buildHash": "wms-261217-v1035-1151",
+    "releaseTitle": "WMS v2.83.5 — Format Inline Warna | Size Stiker QR Thermal",
+    "releaseNotes": [
+      "Ubah tampilan warna & ukuran stiker QR 50x20mm menjadi format inline rapi 'Warna",
+      "Size' (mis. Pink",
+      "S) tanpa kotak bingkai.",
+      "Sinkronkan format inline 'Warna",
+      "Size' pada SingleThermalLabel, thermalBarcodeEngine, dan KatalogBarcodeModal dengan proteksi anti-terpotong pada token ukuran."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.83.4",
     "versionCode": 1034,
@@ -107,19 +119,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Nonaktifkan tombol dan aksi update resi manual untuk pesanan Shopee dan TikTok di Tab Semua Pesanan",
       "Pertahankan update resi langsung untuk Manual/Alter, Retur Barang, Website, WooCommerce, dan IG Live"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.82.0",
-    "versionCode": 1020,
-    "buildDate": "16 Desember 2026",
-    "buildHash": "wms-261216-v1020-1910",
-    "releaseTitle": "WMS v2.82.0 — Tab Gabungan Semua Pesanan Lintas Kanal & Update Resi",
-    "releaseNotes": [
-      "Tambah tab Semua Pesanan sebagai default Halaman Pesanan untuk akun non-Store berizin multi-kanal",
-      "Gabungkan Manual, Alter, Shopee, TikTok, Website, WooCommerce, IG Live, & Retur Barang dengan filter fase & update resi langsung",
-      "Blokir mutlak tab gabungan bagi akun Store agar isolasi data dan izin tetap terjaga"
     ],
     "minSupportedVersion": "v2.0.0"
   }

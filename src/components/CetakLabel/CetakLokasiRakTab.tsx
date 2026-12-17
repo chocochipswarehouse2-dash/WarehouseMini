@@ -790,6 +790,10 @@ export const CetakLokasiRakTab: React.FC<CetakLokasiRakTabProps> = ({ onShowToas
                 gap: 2mm;
                 box-sizing: border-box;
               }
+              .a6-sheet:last-child {
+                page-break-after: auto;
+                break-after: auto;
+              }
               .a6-sheet.grid-1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
               .a6-sheet.grid-2 { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
               .a6-sheet.grid-4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
@@ -1845,9 +1849,10 @@ export const CetakLokasiRakTab: React.FC<CetakLokasiRakTabProps> = ({ onShowToas
               </label>
               <div className="grid grid-cols-2 gap-1.5">
                 {[
+                  { key: 'a6_1', label: 'A6 · 1 QR (Jumbo)' },
+                  { key: 'a6_2', label: 'A6 · 2 QR (Besar)' },
                   { key: 'a6_4', label: 'A6 · 4 QR (Standar)' },
                   { key: 'a6_6', label: 'A6 · 6 QR (Kompak)' },
-                  { key: 'a6_1', label: 'A6 · 1 QR (Jumbo)' },
                   { key: 'thermal_50x20', label: 'Roll 50×20mm (Barcode)' },
                   { key: 'thermal_50x30', label: 'Roll 50×30mm' },
                   { key: 'thermal_70x40', label: 'Roll 70×40mm' },

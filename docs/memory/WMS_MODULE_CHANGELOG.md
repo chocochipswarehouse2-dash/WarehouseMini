@@ -4,6 +4,11 @@
 
 ---
 
+## v2.83.6 — 17 Desember 2026
+- **Tambah Opsi `A6 · 2 QR (Besar)` & Proteksi Halaman Akhir di `CetakLokasiRakTab.tsx`**:
+  - Menambahkan tombol format **`A6 · 2 QR (Besar)`** (`a6_2`, 2 label besar atas–bawah per lembar A6) dan mengurutkan 4 preset A6 (`1`, `2`, `4`, `6`) secara rapi di panel **Ukuran Kertas & Format Stiker**.
+  - Menambahkan aturan CSS `.a6-sheet:last-child { page-break-after: auto; break-after: auto; }` agar tidak ada halaman kosong di akhir cetakan A6 (**0 byte Supabase egress**).
+
 ## v2.83.5 — 17 Desember 2026
 - **Format Inline `Warna | Size` Pada Stiker QR Thermal (`thermalBarcodeEngine.ts`, `SingleThermalLabel.tsx`, `KatalogBarcodeModal.tsx`)**:
   - Mengubah baris varian & ukuran pada stiker QR 2D (`50×20mm` / `104×20mm` & potret `20×50mm`) dari tata letak terpisah dengan kotak bingkai rata kanan menjadi format inline rapi **`Warna | Size`** (contoh: `Pink | S`, atau `Size | S` bila produk tidak memiliki warna terpisah) secara 1:1 WYSIWYG di preview maupun hasil cetak thermal.
