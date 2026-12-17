@@ -15,20 +15,32 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.84.0",
-  "versionCode": 1040,
+  "version": "v2.84.1",
+  "versionCode": 1041,
   "buildDate": "17 Desember 2026",
-  "buildHash": "wms-261217-v1040-1253",
-  "releaseTitle": "WMS v2.84.0 — Prioritas Picking Multi-Gedung, Tabel Inventory ATP Per-Lokasi & Staging ONLINE/OFFLINE",
+  "buildHash": "wms-261217-v1041-1422",
+  "releaseTitle": "WMS v2.84.1 — Atomic Hard Lock Picking Multi-Jalur & Perapian Chip Staging",
   "releaseNotes": [
-    "Tambah matriks prioritas picking per gedung & jalur (OnProgress P1 per gedung, urutan rak A-Z, opsi split per gedung)",
-    "Perbarui tabel Inventory menjadi per-lokasi dengan 4 kolom produk terpisah + Fisik/Dipesan/Tersedia & Lepas Kunci",
-    "Tambah Area Staging (ONLINE/OFFLINE, Jangan Pick, masuk komparasi MAP) dengan Auto-IN Picking, Idempotent Exit Anti-Minus & Restore Point"
+    "Tambah SQL RPC Atomic Hard Lock (pg_advisory_xact_lock) dengan fallback otomatis Level 1 untuk semua 4 jalur picking (Online, SJ Store, Peminjaman, Manual/Retur)",
+    "Rapikan label chip blok lokasi Staging di Inventory agar tidak terpotong"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.84.0",
+    "versionCode": 1040,
+    "buildDate": "17 Desember 2026",
+    "buildHash": "wms-261217-v1040-1253",
+    "releaseTitle": "WMS v2.84.0 — Prioritas Picking Multi-Gedung, Tabel Inventory ATP Per-Lokasi & Staging ONLINE/OFFLINE",
+    "releaseNotes": [
+      "Tambah matriks prioritas picking per gedung & jalur (OnProgress P1 per gedung, urutan rak A-Z, opsi split per gedung)",
+      "Perbarui tabel Inventory menjadi per-lokasi dengan 4 kolom produk terpisah + Fisik/Dipesan/Tersedia & Lepas Kunci",
+      "Tambah Area Staging (ONLINE/OFFLINE, Jangan Pick, masuk komparasi MAP) dengan Auto-IN Picking, Idempotent Exit Anti-Minus & Restore Point"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.83.6",
     "versionCode": 1036,
@@ -108,18 +120,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.83.0 — Tampak Rak Bertingkat, Pemetaan Koli Atas & Wadah Koli/Box",
     "releaseNotes": [
       "Tambah visualisasi Tampak Rak (3/4 sekat, 4 susun atas-bawah + animasi tumpukan baju), pemetaan Koli atas per unit rak & koli semantik hibrid (KA/KF/KG + R/V/Z), tipe wadah Koli/Box untuk Perbaikan (Koli CC/DF), dan prioritas replenish dari Koli di atas rak."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.82.2",
-    "versionCode": 1022,
-    "buildDate": "16 Desember 2026",
-    "buildHash": "wms-261216-v1022-2117",
-    "releaseTitle": "WMS v2.82.2 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Nonaktifkan tombol dan aksi update resi manual untuk pesanan Shopee dan TikTok di Tab Semua Pesanan",
-      "Pertahankan update resi langsung untuk Manual/Alter, Retur Barang, Website, WooCommerce, dan IG Live"
     ],
     "minSupportedVersion": "v2.0.0"
   }

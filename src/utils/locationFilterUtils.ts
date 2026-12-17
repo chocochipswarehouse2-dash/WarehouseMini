@@ -129,10 +129,14 @@ export function buildDynamicLocationBlockOptions(
       if (usedIds.has(rawId)) continue;
       usedIds.add(rawId);
       uncovered.forEach((s) => coveredPrefixes.add(s));
-      const short = (z.zoneName || pref || uncovered[0]).trim().slice(0, 14);
+      const rawZone = String(z.zoneName || pref || uncovered[0] || '')
+        .replace(/\s*\([^)]*\)/g, '')
+        .replace(/^Area\s+/i, '')
+        .trim();
+      const short = (rawZone || pref || uncovered[0]).slice(0, 14);
       base.push({
         id: rawId,
-        label: z.zoneName || short,
+        label: rawZone || z.zoneName || short,
         shortLabel: short,
         description: `${z.area || 'Kustom'}: ${uncovered.slice(0, 4).join(', ')}${uncovered.length > 4 ? '…' : ''}`,
         prefixes: uncovered,

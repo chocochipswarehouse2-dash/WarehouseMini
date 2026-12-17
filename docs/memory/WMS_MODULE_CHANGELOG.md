@@ -4,6 +4,12 @@
 
 ---
 
+## v2.84.1 — 17 Desember 2026
+- **Atomic Hard-Lock Picking Multi-Jalur (`Level 2 SQL RPC` + `Level 1 Fallback`) & Perapian Chip Blok `Staging` (`atomic_picking_reservation_rpc.sql`, `stockReservationService.ts`, `supabase.ts`, `locationFilterUtils.ts`)**:
+  - **Level 2 Atomic Hard-Lock RPC (`tools/sql/atomic_picking_reservation_rpc.sql`)**: Menambahkan fungsi PostgreSQL `reserve_and_create_picking_batch` berbasis `pg_advisory_xact_lock` per-SKU berurutan alfabetis (anti-deadlock) agar balapan pembuatan tugas picking serentak antar jalur **Online**, **Manual/Retur**, **Peminjaman**, dan **Surat Jalan Store** dieksekusi atomik di server (~1–3 KB per batch, nol polling).
+  - **Dual-Mode Seamless Fallback (`tryAtomicPickingBatchRpc` + `resolveLocationsWithLevel1ReservationFallback` di `createPickingSuratJalanSupabase`)**: Otomatis memakai RPC atomik bila tersedia di Supabase dan langsung beralih ke **Level 1 Live Reservation Check** (`fetchActiveBinReservations` + pengalihan otomatis rak terbentur ke rak cadangan berikutnya) jika fungsi SQL belum dipasang.
+  - **Perapian Chip Filter Blok Lokasi `Staging` (`locationFilterUtils.ts`) & Fix Kolom `sisa_stok` (`stockReservationService.ts`)**: Membersihkan tanda kurung pada `z.zoneName` sehingga chip blok lokasi bawah tampil rapi **`Staging`** (bukan `Area Staging (`), serta memastikan query live Anti-Minus Guard Staging membaca kolom `sisa_stok` pada `stok_real_fisik`.
+
 ## v2.84.0 — 17 Desember 2026
 - **Matriks Prioritas Picking Multi-Gedung, Tabel Inventory Per-Lokasi ATP (`Fisik · Dipesan · Tersedia`) & Sistem Staging `ONLINE`/`OFFLINE` (`supabase.ts`, `rackCapacityService.ts`, `pickingAllocationEngine.ts`, `stockReservationService.ts`, `pickingZoneAndAuditService.ts`, `universalFulfilmentScanService.ts`, `DistribusiStoreTab.tsx`, `InventoryAreaLocationSetupTab.tsx`, `InventoryView.tsx`, `InventoryList.tsx`)**:
   - **Restore Point Aman Sebelum Perubahan**: Membuat dan mendorong tag Git `restore-point-pre-picking-atp-staging` + panduan rollback di `docs/blueprints/RESTORE_POINT.md` beserta *Master Kill-Switch* `enableAutoStagingTransfer`.

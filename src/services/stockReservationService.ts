@@ -1,10 +1,15 @@
 import type { LogProdukItem } from '../types';
 import {
   getAreaFromLokasi,
+  getMemoryStokFisikCache,
   insertLogProduk,
   supabaseFetch,
 } from './supabase';
 import { loadLocalRackCapacityConfig } from './rackCapacityService';
+import {
+  inferPickingChannelFromCode,
+  sortLocationsByChannelStrategy,
+} from '../utils/pickingAllocationEngine';
 
 export type StagingLocationCode = 'ONLINE' | 'OFFLINE';
 
@@ -474,15 +479,15 @@ export async function triggerIdempotentStagingExit(params: {
     const chunk = skuList.slice(i, i + CHUNK_SIZE);
     const inClause = chunk.map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
     try {
-      const rows = await supabaseFetch<Array<{ sku?: string; qty?: number }>>(
+      const rows = await supabaseFetch<Array<{ sku?: string; sisa_stok?: number }>>(
         'stok_real_fisik',
         'GET',
         null,
-        `select=sku,qty&lokasi=eq.${encodeURIComponent(params.stagingLoc)}&sku=in.(${encodeURIComponent(inClause)})&limit=500`
+        `select=sku,sisa_stok&lokasi=eq.${encodeURIComponent(params.stagingLoc)}&sku=in.(${encodeURIComponent(inClause)})&limit=500`
       );
       for (const r of Array.isArray(rows) ? rows : []) {
         const s = String(r.sku || '').trim().toUpperCase();
-        if (s) liveQtyBySku.set(s, (liveQtyBySku.get(s) || 0) + Math.max(0, Number(r.qty) || 0));
+        if (s) liveQtyBySku.set(s, (liveQtyBySku.get(s) || 0) + Math.max(0, Number(r.sisa_stok) || 0));
       }
     } catch (err) {
       console.warn('[StagingExit] Gagal membaca stok staging live (skip exit demi cegah minus):', err);
@@ -529,4 +534,225 @@ export async function triggerIdempotentStagingExit(params: {
     );
   }
   return { executed: true, exitedCount: logsOut.length, skippedInsufficientCount };
+}
+
+export interface AtomicPickingItemInput {
+  sku: string;
+  nama_produk: string;
+  lokasi: string;
+  qty_req: number;
+  candidate_locations: string[];
+}
+
+export interface AtomicPickingRpcResult {
+  usedRpc: boolean;
+  status?: 'preserved' | 'created';
+  invoice_picking?: string;
+  items?: Array<{
+    id: number;
+    invoice_picking: string;
+    no_sj: string;
+    tanggal: string;
+    tujuan: string;
+    sku: string;
+    nama_produk: string;
+    qty_req: number;
+    qty_picked: number;
+    lokasi: string;
+    status: string;
+    picker_name?: string;
+    created_at: string;
+  }>;
+  collisions?: Array<{
+    sku: string;
+    requested_lokasi: string;
+    resolved_lokasi: string;
+    reason: string;
+  }>;
+}
+
+let atomicRpcAvailability: 'unknown' | 'available' | 'missing' = 'unknown';
+
+export function buildCandidateLocationsForPickingItems(
+  items: Array<{ sku: string; lokasi?: string }>,
+  noSj: string,
+  tujuan?: string
+): Map<string, string[]> {
+  const cfg = loadLocalRackCapacityConfig();
+  const channelId = inferPickingChannelFromCode(noSj, tujuan);
+  const stockCache = getMemoryStokFisikCache() || [];
+  const bySku = new Map<string, Array<{ lokasi: string; qty: number; area?: string }>>();
+
+  for (const r of stockCache) {
+    const s = String(r?.sku || '').trim().toUpperCase();
+    const q = Number(r?.sisa_stok) || 0;
+    const lok = String(r?.lokasi || '').trim().toUpperCase();
+    if (!s || !lok || q <= 0) continue;
+    let list = bySku.get(s);
+    if (!list) {
+      list = [];
+      bySku.set(s, list);
+    }
+    list.push({ lokasi: lok, qty: q, area: r.area });
+  }
+
+  const out = new Map<string, string[]>();
+  for (const it of items) {
+    const cleanSku = String(it.sku || '').trim().toUpperCase();
+    if (!cleanSku || out.has(cleanSku)) continue;
+    const rawList = bySku.get(cleanSku) || [];
+    const sorted = sortLocationsByChannelStrategy(rawList, channelId, cfg);
+    const ordered = sorted.primaryLocs.map((l) => l.lokasi);
+    const explicitLok = String(it.lokasi || '').trim().toUpperCase();
+    if (
+      explicitLok &&
+      explicitLok !== '-' &&
+      explicitLok !== 'ONLINE' &&
+      explicitLok !== 'OFFLINE' &&
+      !ordered.includes(explicitLok)
+    ) {
+      ordered.unshift(explicitLok);
+    }
+    out.set(cleanSku, ordered);
+  }
+  return out;
+}
+
+/**
+ * Level 2 Atomic Hard-Lock RPC (`reserve_and_create_picking_batch`).
+ * Automatically remembers `missing` if SQL has not been installed on Supabase yet (0 wasted retries).
+ */
+export async function tryAtomicPickingBatchRpc(params: {
+  no_sj: string;
+  tujuan: string;
+  tanggal: string;
+  invoice_picking: string;
+  items: AtomicPickingItemInput[];
+}): Promise<AtomicPickingRpcResult> {
+  if (atomicRpcAvailability === 'missing') {
+    return { usedRpc: false };
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { usedRpc: false };
+  }
+
+  const cfg = loadLocalRackCapacityConfig();
+  const ttlHours = Math.max(1, Math.min(168, Number(cfg.reservationTtlHours) || 24));
+
+  try {
+    const res = await supabaseFetch<any>('rpc/reserve_and_create_picking_batch', 'POST', {
+      p_no_sj: params.no_sj,
+      p_tujuan: params.tujuan,
+      p_tanggal: params.tanggal,
+      p_invoice_picking: params.invoice_picking,
+      p_ttl_hours: ttlHours,
+      p_items: params.items,
+    });
+    atomicRpcAvailability = 'available';
+    if (res && Array.isArray(res.items)) {
+      invalidateBinReservationsCache();
+      return {
+        usedRpc: true,
+        status: res.status === 'preserved' ? 'preserved' : 'created',
+        invoice_picking: res.invoice_picking || params.invoice_picking,
+        items: res.items,
+        collisions: Array.isArray(res.collisions) ? res.collisions : [],
+      };
+    }
+    return { usedRpc: false };
+  } catch (err: any) {
+    const msg = String(err?.message || err || '').toLowerCase();
+    if (
+      msg.includes('404') ||
+      msg.includes('pgrst202') ||
+      msg.includes('could not find the function') ||
+      msg.includes('does not exist')
+    ) {
+      atomicRpcAvailability = 'missing';
+      console.info(
+        '[PickingATP] RPC reserve_and_create_picking_batch belum dipasang di Supabase — beralih otomatis ke Level 1 Fallback.'
+      );
+    } else {
+      console.warn('[PickingATP] RPC atomic gagal sementara, fallback ke Level 1:', err);
+    }
+    return { usedRpc: false };
+  }
+}
+
+/**
+ * Level 1 Fallback: Checks live `Dipesan` reservations across ALL channels before `picking_list` insert,
+ * rerouting any contended rack to the next available rack in Multi-Building priority order.
+ */
+export async function resolveLocationsWithLevel1ReservationFallback<
+  T extends { sku: string; lokasi: string; qty_req: number }
+>(items: T[], noSj: string, tujuan?: string): Promise<T[]> {
+  if (!Array.isArray(items) || items.length === 0) return items;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return items;
+
+  const cfg = loadLocalRackCapacityConfig();
+  const ttlHours = Math.max(1, Math.min(168, Number(cfg.reservationTtlHours) || 24));
+  const resSummary = await fetchActiveBinReservations(ttlHours, { forceRefresh: true }).catch(
+    () => null
+  );
+  if (!resSummary) return items;
+
+  const stockCache = getMemoryStokFisikCache() || [];
+  const channelId = inferPickingChannelFromCode(noSj, tujuan);
+  const physBySkuLoc = new Map<string, number>();
+  const allLocsBySku = new Map<string, Array<{ lokasi: string; qty: number; area?: string }>>();
+
+  for (const r of stockCache) {
+    const s = String(r?.sku || '').trim().toUpperCase();
+    const l = String(r?.lokasi || '').trim().toUpperCase();
+    const q = Math.max(0, Number(r?.sisa_stok) || 0);
+    if (!s || !l || q <= 0) continue;
+    const k = buildSkuLocReservationKey(s, l);
+    physBySkuLoc.set(k, (physBySkuLoc.get(k) || 0) + q);
+    let list = allLocsBySku.get(s);
+    if (!list) {
+      list = [];
+      allLocsBySku.set(s, list);
+    }
+    list.push({ lokasi: l, qty: q, area: r.area });
+  }
+
+  // Track running deductions across items inside this batch
+  const claimedInBatch = new Map<string, number>();
+
+  return items.map((it) => {
+    const cleanSku = String(it.sku || '').trim().toUpperCase();
+    const currentLok = String(it.lokasi || '').trim().toUpperCase();
+    if (!cleanSku || !currentLok || currentLok === '-' || currentLok === 'ONLINE' || currentLok === 'OFFLINE') {
+      return it;
+    }
+
+    const k = buildSkuLocReservationKey(cleanSku, currentLok);
+    const physHere = physBySkuLoc.get(k);
+    // If local stock cache isn't loaded for this SKU, don't override explicit location blindly
+    if (physHere === undefined) return it;
+
+    const existingRes = resSummary.bySkuLoc.get(k)?.totalQty || 0;
+    const batchUsed = claimedInBatch.get(k) || 0;
+    const freeHere = Math.max(0, physHere - existingRes - batchUsed);
+    if (freeHere > 0) {
+      claimedInBatch.set(k, batchUsed + Math.min(freeHere, Math.max(1, Number(it.qty_req) || 1)));
+      return it;
+    }
+
+    // Current rack is already claimed by another active picking task -> reroute along Multi-Building strategy
+    const sorted = sortLocationsByChannelStrategy(allLocsBySku.get(cleanSku) || [], channelId, cfg);
+    for (const cand of sorted.primaryLocs) {
+      const ck = buildSkuLocReservationKey(cleanSku, cand.lokasi);
+      const cPhys = physBySkuLoc.get(ck) || cand.qty;
+      const cRes = resSummary.bySkuLoc.get(ck)?.totalQty || 0;
+      const cBatch = claimedInBatch.get(ck) || 0;
+      const cFree = Math.max(0, cPhys - cRes - cBatch);
+      if (cFree > 0) {
+        claimedInBatch.set(ck, cBatch + Math.min(cFree, Math.max(1, Number(it.qty_req) || 1)));
+        return { ...it, lokasi: cand.lokasi };
+      }
+    }
+
+    return { ...it, lokasi: '-' };
+  });
 }

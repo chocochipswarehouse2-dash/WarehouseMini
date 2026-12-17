@@ -8944,6 +8944,70 @@ export async function createPickingSuratJalanSupabase(
     };
   });
 
+  // 0B. Level 2 Atomic Hard-Lock RPC (PostgreSQL pg_advisory_xact_lock) across all 4 channels
+  //     Falls back transparently to Level 1 live reservation check when SQL RPC is not yet installed.
+  let finalItemsToPersist: PickingListItem[] = newItems;
+  let resolvedFinalInvoice = finalInvoice;
+  let persistedViaAtomicRpc = false;
+
+  try {
+    const {
+      buildCandidateLocationsForPickingItems,
+      invalidateBinReservationsCache,
+      resolveLocationsWithLevel1ReservationFallback,
+      tryAtomicPickingBatchRpc,
+    } = await import('./stockReservationService');
+
+    const candidateMap = buildCandidateLocationsForPickingItems(newItems, cleanNoSj, cleanTujuan);
+    const rpcRes = await tryAtomicPickingBatchRpc({
+      no_sj: cleanNoSj,
+      tujuan: cleanTujuan,
+      tanggal: nowIso.slice(0, 10),
+      invoice_picking: finalInvoice,
+      items: newItems.map((it) => ({
+        sku: it.sku,
+        nama_produk: it.nama_produk,
+        lokasi: it.lokasi || '-',
+        qty_req: it.qty_req,
+        candidate_locations: candidateMap.get(it.sku) || [],
+      })),
+    });
+
+    if (rpcRes.usedRpc && rpcRes.items && rpcRes.items.length > 0) {
+      resolvedFinalInvoice = rpcRes.invoice_picking || finalInvoice;
+      const inputBySku = new Map(newItems.map((n) => [n.sku, n]));
+      finalItemsToPersist = rpcRes.items.map((r) => {
+        const orig = inputBySku.get(String(r.sku || '').trim().toUpperCase());
+        return {
+          id: r.id,
+          invoice_picking: r.invoice_picking || resolvedFinalInvoice,
+          no_sj: r.no_sj || cleanNoSj,
+          tanggal: r.tanggal || nowIso.slice(0, 10),
+          tujuan: r.tujuan || cleanTujuan,
+          sku: String(r.sku || '').trim().toUpperCase(),
+          nama_produk: r.nama_produk || orig?.nama_produk || r.sku,
+          size: orig?.size || '-',
+          qty_req: Number(r.qty_req) || 1,
+          qty_picked: Number(r.qty_picked) || 0,
+          lokasi: r.lokasi || '-',
+          status: (String(r.status || 'PENDING').toUpperCase() as PickingListItem['status']) || 'PENDING',
+          picker_name: r.picker_name,
+          created_at: r.created_at || nowIso,
+        };
+      });
+      persistedViaAtomicRpc = true;
+    } else {
+      finalItemsToPersist = await resolveLocationsWithLevel1ReservationFallback(
+        newItems,
+        cleanNoSj,
+        cleanTujuan
+      );
+      invalidateBinReservationsCache();
+    }
+  } catch (atpErr) {
+    console.warn('[PickingATP] Gagal evaluasi alokasi lintas jalur (lanjut mode standar):', atpErr);
+  }
+
   // 1. Immediately store to local caches so it appears in Tugas Picking right away
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -8952,42 +9016,49 @@ export async function createPickingSuratJalanSupabase(
       const filteredCache = cached.filter(
         (c) => !(c.no_sj?.toUpperCase() === cleanNoSj)
       );
-      localStorage.setItem('wms_picking_cache', JSON.stringify([...newItems, ...filteredCache]));
+      localStorage.setItem('wms_picking_cache', JSON.stringify([...finalItemsToPersist, ...filteredCache]));
 
       // Update wms_raw_picking_list_cache (used by PickingTasksView)
       const rawCached: PickingListItem[] = JSON.parse(localStorage.getItem('wms_raw_picking_list_cache') || '[]');
       const filteredRaw = rawCached.filter(
         (c) => !(c.no_sj?.toUpperCase() === cleanNoSj)
       );
-      localStorage.setItem('wms_raw_picking_list_cache', JSON.stringify([...newItems, ...filteredRaw]));
+      localStorage.setItem('wms_raw_picking_list_cache', JSON.stringify([...finalItemsToPersist, ...filteredRaw]));
     }
   } catch (cErr) {
     console.warn('Error saving picking to local cache:', cErr);
   }
 
-  // 1.5. In Supabase, delete any existing PENDING items with the same no_sj to avoid duplicates on re-send
-  //      (invoice_picking yang sudah dicetak sebelumnya tetap dipertahankan via finalInvoice!)
-  try {
-    await supabaseFetch('picking_list', 'DELETE', undefined, `no_sj=ilike.${encodeURIComponent(cleanNoSj)}`).catch(() => {});
-  } catch {}
+  if (!persistedViaAtomicRpc) {
+    // 1.5. In Supabase, delete any existing PENDING items with the same no_sj to avoid duplicates on re-send
+    //      (invoice_picking yang sudah dicetak sebelumnya tetap dipertahankan via finalInvoice!)
+    try {
+      await supabaseFetch(
+        'picking_list',
+        'DELETE',
+        undefined,
+        `no_sj=ilike.${encodeURIComponent(cleanNoSj)}&status=neq.SELESAI`
+      ).catch(() => {});
+    } catch {}
 
-  // 2. Persist to Supabase picking_list table with schema fallback
-  try {
-    await insertPickingListRowsToSupabase(newItems);
-  } catch (err: any) {
-    console.error('Error syncing picking SJ to Supabase remote:', err);
-    throw err;
+    // 2. Persist to Supabase picking_list table with schema fallback
+    try {
+      await insertPickingListRowsToSupabase(finalItemsToPersist);
+    } catch (err: any) {
+      console.error('Error syncing picking SJ to Supabase remote:', err);
+      throw err;
+    }
   }
 
   // 3. Dispatch picking update events if in browser
   if (typeof window !== 'undefined') {
     try {
-      window.dispatchEvent(new CustomEvent('picking_list_updated', { detail: newItems }));
-      window.dispatchEvent(new CustomEvent('wms_picking_list_updated', { detail: newItems }));
+      window.dispatchEvent(new CustomEvent('picking_list_updated', { detail: finalItemsToPersist }));
+      window.dispatchEvent(new CustomEvent('wms_picking_list_updated', { detail: finalItemsToPersist }));
     } catch {}
   }
 
-  return { success: true, createdItems: newItems, invoice_picking: finalInvoice };
+  return { success: true, createdItems: finalItemsToPersist, invoice_picking: resolvedFinalInvoice };
 }
 
 /**
