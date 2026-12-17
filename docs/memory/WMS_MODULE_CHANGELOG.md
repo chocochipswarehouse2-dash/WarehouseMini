@@ -4,6 +4,12 @@
 
 ---
 
+## v2.83.3 — 17 Desember 2026
+- **`Tampak Rak` Kubus Baju 3D, Filter Kepadatan Spasial & Panel Pratinjau Sekat (`RackVisualElevationView.tsx`)**:
+  - Memperbarui bingkai unit bernuansa indigo (`rounded-[20px]`, enclosure `border-indigo-500/25`), kubus sekat lebih lega (`h-[72px]`) berisi tumpukan lipatan baju 3D beraksen lipatan putih (`ShelfCubbyFoldStack`), dan slot kosong berbingkai garis putus-putus bersih.
+  - Menambahkan filter kepadatan spasial (**`Semua`** | **`≥ 75% Padat`** | **`< 50% Longgar`** | **`Kosong`**) yang meredupkan rak non-target (`opacity-20`) tanpa mengacak posisi peta rak.
+  - Menambahkan pratinjau kubus isi di kartu wadah **`Koli / Box`** (`Perbaikan`, `Kolian`, `Transit`) serta panel melayang **Pratinjau Sekat / Koli** di kiri-bawah (aman dari Bubble Chat kanan-bawah) lengkap dengan *swatch* warna produk, daftar SKU & qty, dan tombol **`Buka Detail & Aksi Rak`**.
+
 ## v2.83.2 — 16 Desember 2026
 - **Lipatan Baju Warna Produk Aktual & Papan Rak Hangat di `Tampak Rak` (`RackVisualElevationView.tsx`)**:
   - Mempertahankan penuh arsitektur kartu & proporsi tema WMS **`v2.83.1`** sambil memadukan elemen taktil terbaik dari referensi rak storage fisik (`extractGarmentColorHex`, `buildBayFoldStacks`, `ShelfBayFoldedStack`).

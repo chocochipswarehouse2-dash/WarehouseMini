@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.83.2",
-  "versionCode": 1032,
-  "buildDate": "16 Desember 2026",
-  "buildHash": "wms-261216-v1032-2246",
-  "releaseTitle": "WMS v2.83.2 — Lipatan Baju Warna Produk Aktual & Papan Rak Hangat di Tampak Rak",
+  "version": "v2.83.3",
+  "versionCode": 1033,
+  "buildDate": "17 Desember 2026",
+  "buildHash": "wms-261217-v1033-0759",
+  "releaseTitle": "WMS v2.83.3 — Tampak Rak Kubus Baju 3D, Filter Kepadatan & Panel Pratinjau Sekat",
   "releaseNotes": [
-    "Perkaya visual Tampak Rak v2.83.1 tanpa merombak tema WMS: kompartemen rak kini memakai papan kayu tipis dengan garis indikator kapasitas, tumpukan lipatan baju 3D bertingkat sesuai warna produk aktual dari stok (dengan toggle Warna Produk / Warna Status), serta aksen tape kraft halus & pratinjau warna isi pada kartu Koli/Box."
+    "Perbarui Tampak Rak dengan bingkai unit bernuansa indigo, kubus sekat lebih lega berisi tumpukan lipatan baju 3D beraksen lipatan putih, filter kepadatan spasial (Semua / >=75% / <50% / Kosong dengan efek redup non-target), pratinjau kubus isi pada kartu Koli/Box, serta panel pratinjau cepat SKU + swatch warna saat klik sekat atau Koli."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.83.2",
+    "versionCode": 1032,
+    "buildDate": "16 Desember 2026",
+    "buildHash": "wms-261216-v1032-2246",
+    "releaseTitle": "WMS v2.83.2 — Lipatan Baju Warna Produk Aktual & Papan Rak Hangat di Tampak Rak",
+    "releaseNotes": [
+      "Perkaya visual Tampak Rak v2.83.1 tanpa merombak tema WMS: kompartemen rak kini memakai papan kayu tipis dengan garis indikator kapasitas, tumpukan lipatan baju 3D bertingkat sesuai warna produk aktual dari stok (dengan toggle Warna Produk / Warna Status), serta aksen tape kraft halus & pratinjau warna isi pada kartu Koli/Box."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.83.1",
     "versionCode": 1031,
@@ -109,18 +120,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Sembunyikan secara default baris Display LIVE yang berada di luar batas warna agar tabel bersih dan tidak rancu",
       "Selaraskan hitungan studio dan header bagian (available/total dan N kurang) agar hanya menghitung produk di dalam batas warna aktif",
       "Tambahkan tombol pill opsional di header untuk menampilkan atau menyembunyikan variasi warna yang tersembunyi"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.80.7",
-    "versionCode": 1007,
-    "buildDate": "16 Desember 2026",
-    "buildHash": "wms-261216-v1007-1214",
-    "releaseTitle": "WMS v2.80.7 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Wariskan penempatan gedung dan zona resmi untuk lokasi fisik di luar rentang nomor seperti CC011-CC022 dan BELT002 agar tidak bocor ke Warehouse 1",
-      "Tambahkan indikator perubahan belum disimpan dan sorot tombol Simpan Semua Perubahan Zona di modal Setup Kapasitas"
     ],
     "minSupportedVersion": "v2.0.0"
   }
