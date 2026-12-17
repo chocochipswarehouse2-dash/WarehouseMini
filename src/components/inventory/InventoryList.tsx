@@ -282,6 +282,7 @@ export interface InventoryListProps {
   binReservations?: BinReservationSummary;
   canReleaseReservation?: boolean;
   onReleaseReservationLock?: (params: { noSj: string; sku: string; lokasi?: string }) => Promise<boolean>;
+  onReleaseFullSjLock?: (params: { noSj: string }) => Promise<boolean>;
   resetKey: string;
 }
 
@@ -323,6 +324,7 @@ export const InventoryList: React.FC<InventoryListProps> = ({
   binReservations,
   canReleaseReservation = false,
   onReleaseReservationLock,
+  onReleaseFullSjLock,
   resetKey,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -686,7 +688,7 @@ export const InventoryList: React.FC<InventoryListProps> = ({
                                 </button>
 
                                 {isLockPopoverOpen && binEntry && (
-                                  <div className="absolute right-0 top-full mt-1 z-30 w-72 bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl p-3 text-left space-y-2">
+                                  <div className="absolute right-0 top-full mt-1 z-30 w-80 bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl p-3 text-left space-y-2">
                                     <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
                                       <div className="text-[11px] font-extrabold text-slate-900 dark:text-white">
                                         Rincian Dipesan · {locCode}
@@ -699,13 +701,14 @@ export const InventoryList: React.FC<InventoryListProps> = ({
                                         <X className="w-3.5 h-3.5" />
                                       </button>
                                     </div>
-                                    <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                                    <div className="space-y-1.5 max-h-52 overflow-y-auto">
                                       {binEntry.holders.map((h) => {
                                         const lockItemId = `${h.no_sj}__${group.sku}__${locCode}`;
+                                        const fullSjLockId = `${h.no_sj}__FULL_SJ`;
                                         return (
                                           <div
                                             key={h.no_sj}
-                                            className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2"
+                                            className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 space-y-1.5"
                                           >
                                             <div className="min-w-0">
                                               <div className="font-mono text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
@@ -715,25 +718,45 @@ export const InventoryList: React.FC<InventoryListProps> = ({
                                                 {h.qty} pcs · {h.status}
                                               </div>
                                             </div>
-                                            {canReleaseReservation && onReleaseReservationLock && (
-                                              <button
-                                                type="button"
-                                                disabled={releasingLockId === lockItemId}
-                                                onClick={async () => {
-                                                  setReleasingLockId(lockItemId);
-                                                  await onReleaseReservationLock({
-                                                    noSj: h.no_sj,
-                                                    sku: group.sku,
-                                                    lokasi: locCode,
-                                                  });
-                                                  setReleasingLockId(null);
-                                                  setActiveLockCellKey(null);
-                                                }}
-                                                className="px-2 py-1 rounded-md text-[10px] font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-40"
-                                              >
-                                                <Unlock className="w-3 h-3" />
-                                                <span>Lepas Kunci</span>
-                                              </button>
+                                            {canReleaseReservation && (onReleaseReservationLock || onReleaseFullSjLock) && (
+                                              <div className="flex flex-wrap items-center gap-1.5">
+                                                {onReleaseReservationLock && (
+                                                  <button
+                                                    type="button"
+                                                    disabled={releasingLockId === lockItemId || releasingLockId === fullSjLockId}
+                                                    onClick={async () => {
+                                                      setReleasingLockId(lockItemId);
+                                                      await onReleaseReservationLock({
+                                                        noSj: h.no_sj,
+                                                        sku: group.sku,
+                                                        lokasi: locCode,
+                                                      });
+                                                      setReleasingLockId(null);
+                                                      setActiveLockCellKey(null);
+                                                    }}
+                                                    className="px-2 py-1 rounded-md text-[10px] font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                                                  >
+                                                    <Unlock className="w-3 h-3" />
+                                                    <span>Lepas SKU Ini</span>
+                                                  </button>
+                                                )}
+                                                {onReleaseFullSjLock && (
+                                                  <button
+                                                    type="button"
+                                                    disabled={releasingLockId === lockItemId || releasingLockId === fullSjLockId}
+                                                    onClick={async () => {
+                                                      setReleasingLockId(fullSjLockId);
+                                                      await onReleaseFullSjLock({ noSj: h.no_sj });
+                                                      setReleasingLockId(null);
+                                                      setActiveLockCellKey(null);
+                                                    }}
+                                                    className="px-2 py-1 rounded-md text-[10px] font-bold bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                                                  >
+                                                    <Unlock className="w-3 h-3" />
+                                                    <span>Lepas 1 SJ</span>
+                                                  </button>
+                                                )}
+                                              </div>
                                             )}
                                           </div>
                                         );

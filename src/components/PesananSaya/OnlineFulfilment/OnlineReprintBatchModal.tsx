@@ -1,16 +1,17 @@
 import React, { useState, useMemo } from 'react';
-import { X, Printer, CheckSquare, Square, Calendar, Layers } from 'lucide-react';
+import { X, Printer, CheckSquare, Square, Calendar, Layers, Lock, RefreshCw } from 'lucide-react';
 import {
   OnlineOrder,
   CourierGroup,
   COURIER_GROUP_LABELS,
 } from '../../../services/onlineFulfilmentService';
+import type { ReprintLocationMode } from '../../../services/stockReservationService';
 
 interface OnlineReprintBatchModalProps {
   mode: 'checklist' | 'picking_sj' | 'label_a6';
   orders: OnlineOrder[];
   onClose: () => void;
-  onConfirmPrint: (selectedOrders: OnlineOrder[]) => void;
+  onConfirmPrint: (selectedOrders: OnlineOrder[], locationMode?: ReprintLocationMode) => void;
 }
 
 interface BatchGroupSummary {
@@ -98,6 +99,7 @@ export const OnlineReprintBatchModal: React.FC<OnlineReprintBatchModalProps> = (
     for (const b of target) initial.add(b.batchId);
     return initial;
   });
+  const [reprintLocationMode, setReprintLocationMode] = useState<ReprintLocationMode>('locked');
 
   const toggleBatch = (batchId: string) => {
     setSelectedBatchIds((prev) => {
@@ -229,6 +231,52 @@ export const OnlineReprintBatchModal: React.FC<OnlineReprintBatchModalProps> = (
             )}
           </div>
 
+          {/* Mode Sumber Lokasi Cetak Ulang khusus SJ Picking */}
+          {mode === 'picking_sj' && (
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 text-amber-500" />
+                <span>Sumber Lokasi Rak Cetak Ulang</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReprintLocationMode('locked')}
+                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    reprintLocationMode === 'locked'
+                      ? 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-500 text-slate-900 dark:text-white'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <div className="font-bold flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span>Pakai Lokasi Terkunci (Default)</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Sesuai tugas picking &amp; status Dipesan saat ini.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReprintLocationMode('regenerate')}
+                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    reprintLocationMode === 'regenerate'
+                      ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-500 text-slate-900 dark:text-white'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <div className="font-bold flex items-center gap-1.5">
+                    <RefreshCw className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <span>Generate Ulang &amp; Update Dipesan</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Hitung ulang rak untuk batch PENDING (batch terpick tetap terkunci).
+                  </div>
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Daftar Batch */}
           {visibleBatches.length === 0 ? (
             <div className="py-10 text-center text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl">
@@ -287,7 +335,7 @@ export const OnlineReprintBatchModal: React.FC<OnlineReprintBatchModalProps> = (
           </button>
           <button
             type="button"
-            onClick={() => onConfirmPrint(selectedOrders)}
+            onClick={() => onConfirmPrint(selectedOrders, mode === 'picking_sj' ? reprintLocationMode : undefined)}
             disabled={selectedOrders.length === 0}
             className="py-2 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
           >

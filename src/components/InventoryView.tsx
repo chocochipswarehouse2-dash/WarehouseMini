@@ -69,6 +69,7 @@ import {
 import {
   fetchActiveBinReservations,
   releaseBinReservationLock,
+  releaseFullSjReservationLock,
   type BinReservationSummary,
 } from '../services/stockReservationService';
 import { isCorruptedColorCodeSize } from '../utils/sortUtils';
@@ -273,6 +274,30 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
         if (next) setBinReservations(next);
       } else {
         onNotify?.('Gagal melepas kunci Dipesan. Coba muat ulang halaman.', 'error');
+      }
+      return ok;
+    },
+    [session?.name, session?.username, rackConfig.reservationTtlHours, onNotify]
+  );
+
+  const handleReleaseFullSjLock = useCallback(
+    async (params: { noSj: string }) => {
+      const cleanSj = String(params.noSj || '').trim().toUpperCase();
+      if (!cleanSj) return false;
+      const confirmed = window.confirm(
+        `Lepas semua kunci Dipesan untuk 1 SJ penuh (${cleanSj})? Stok rak yang masih dipesan oleh SJ ini akan kembali tersedia untuk order lain.`
+      );
+      if (!confirmed) return false;
+      const actor = session?.name || session?.username || 'Admin';
+      const ok = await releaseFullSjReservationLock({ noSj: cleanSj, actor });
+      if (ok) {
+        onNotify?.(`Seluruh kunci Dipesan pada ${cleanSj} berhasil dilepas.`, 'success');
+        const next = await fetchActiveBinReservations(rackConfig.reservationTtlHours, {
+          forceRefresh: true,
+        }).catch(() => undefined);
+        if (next) setBinReservations(next);
+      } else {
+        onNotify?.(`Gagal melepas kunci SJ ${cleanSj}. Coba lagi.`, 'error');
       }
       return ok;
     },
@@ -1652,6 +1677,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
               binReservations={binReservations}
               canReleaseReservation={canManageAreaSetup}
               onReleaseReservationLock={handleReleaseReservationLock}
+              onReleaseFullSjLock={handleReleaseFullSjLock}
               resetKey={`${selectedArea}_${deferredSearch}_${deferredLocationExpr}_${selectedBlocks.join(',')}_${stockStatus}_${selectedSize}_${sortOption}`}
             />
           )}

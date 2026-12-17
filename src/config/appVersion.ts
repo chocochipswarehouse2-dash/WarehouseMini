@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.84.3",
-  "versionCode": 1043,
+  "version": "v2.84.4",
+  "versionCode": 1044,
   "buildDate": "17 Desember 2026",
-  "buildHash": "wms-261217-v1043-1439",
-  "releaseTitle": "WMS v2.84.3 — Hapus Awalan Size | Saat Produk Tanpa Warna di Stiker QR",
+  "buildHash": "wms-261217-v1044-1938",
+  "releaseTitle": "WMS v2.84.4 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Hilangkan awalan 'Size",
     "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."
@@ -28,6 +28,18 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.84.3",
+    "versionCode": 1043,
+    "buildDate": "17 Desember 2026",
+    "buildHash": "wms-261217-v1043-1439",
+    "releaseTitle": "WMS v2.84.3 — Hapus Awalan Size | Saat Produk Tanpa Warna di Stiker QR",
+    "releaseNotes": [
+      "Hilangkan awalan 'Size",
+      "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.84.2",
     "versionCode": 1042,
@@ -112,17 +124,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.83.3 — Tampak Rak Kubus Baju 3D, Filter Kepadatan & Panel Pratinjau Sekat",
     "releaseNotes": [
       "Perbarui Tampak Rak dengan bingkai unit bernuansa indigo, kubus sekat lebih lega berisi tumpukan lipatan baju 3D beraksen lipatan putih, filter kepadatan spasial (Semua / >=75% / <50% / Kosong dengan efek redup non-target), pratinjau kubus isi pada kartu Koli/Box, serta panel pratinjau cepat SKU + swatch warna saat klik sekat atau Koli."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.83.2",
-    "versionCode": 1032,
-    "buildDate": "16 Desember 2026",
-    "buildHash": "wms-261216-v1032-2246",
-    "releaseTitle": "WMS v2.83.2 — Lipatan Baju Warna Produk Aktual & Papan Rak Hangat di Tampak Rak",
-    "releaseNotes": [
-      "Perkaya visual Tampak Rak v2.83.1 tanpa merombak tema WMS: kompartemen rak kini memakai papan kayu tipis dengan garis indikator kapasitas, tumpukan lipatan baju 3D bertingkat sesuai warna produk aktual dari stok (dengan toggle Warna Produk / Warna Status), serta aksen tape kraft halus & pratinjau warna isi pada kartu Koli/Box."
     ],
     "minSupportedVersion": "v2.0.0"
   }

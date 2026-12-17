@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { X, Printer, Calendar, CheckSquare, Square, Layers } from 'lucide-react';
+import { X, Printer, Calendar, CheckSquare, Square, Layers, Lock, RefreshCw } from 'lucide-react';
+import type { ReprintLocationMode } from '../../services/stockReservationService';
 import {
   IGLiveOrder,
   IGLiveCourierGroup,
@@ -26,7 +27,11 @@ interface IgLiveReprintBatchModalProps {
   mode: IgLiveReprintDocType;
   orders: IGLiveOrder[];
   onClose: () => void;
-  onConfirmPrint: (selectedOrders: IGLiveOrder[], mode: IgLiveReprintDocType) => void;
+  onConfirmPrint: (
+    selectedOrders: IGLiveOrder[],
+    mode: IgLiveReprintDocType,
+    locationMode?: ReprintLocationMode
+  ) => void;
 }
 
 export const IgLiveReprintBatchModal: React.FC<IgLiveReprintBatchModalProps> = ({
@@ -104,6 +109,7 @@ export const IgLiveReprintBatchModal: React.FC<IgLiveReprintBatchModalProps> = (
   const [selectedBatchIds, setSelectedBatchIds] = useState<Set<string>>(
     () => new Set(filteredBatches.map((b) => b.batchId))
   );
+  const [reprintLocationMode, setReprintLocationMode] = useState<ReprintLocationMode>('locked');
 
   const applyDateFilter = (nextDate: string) => {
     setDateFilter(nextDate);
@@ -147,7 +153,7 @@ export const IgLiveReprintBatchModal: React.FC<IgLiveReprintBatchModalProps> = (
 
   const handleConfirm = () => {
     if (selectedOrders.length === 0) return;
-    onConfirmPrint(selectedOrders, mode);
+    onConfirmPrint(selectedOrders, mode, mode === 'picking_sj' ? reprintLocationMode : undefined);
     onClose();
   };
 
@@ -245,6 +251,51 @@ export const IgLiveReprintBatchModal: React.FC<IgLiveReprintBatchModalProps> = (
             Terpilih: <b>{totalSelectedBatches} batch</b> ({selectedOrders.length} pesanan)
           </span>
         </div>
+
+        {mode === 'picking_sj' && (
+          <div className="px-4 sm:px-5 py-2.5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 space-y-2 text-xs">
+            <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-amber-500" />
+              <span>Sumber Lokasi Rak Cetak Ulang</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setReprintLocationMode('locked')}
+                className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
+                  reprintLocationMode === 'locked'
+                    ? 'bg-indigo-50 dark:bg-indigo-950/40 border-indigo-500 text-slate-900 dark:text-white'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <div className="font-bold flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span>Pakai Lokasi Terkunci (Default)</span>
+                </div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Sesuai tugas picking &amp; status Dipesan saat ini.
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setReprintLocationMode('regenerate')}
+                className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
+                  reprintLocationMode === 'regenerate'
+                    ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-500 text-slate-900 dark:text-white'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <div className="font-bold flex items-center gap-1.5">
+                  <RefreshCw className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>Generate Ulang &amp; Update Dipesan</span>
+                </div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Hitung ulang rak untuk batch PENDING (terpick tetap terkunci).
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Daftar Batch */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2 text-xs">

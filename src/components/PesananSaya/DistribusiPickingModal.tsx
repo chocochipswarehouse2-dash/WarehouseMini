@@ -2,11 +2,16 @@ import React, { useState, useMemo, useEffect } from 'react';
 import {
   X, Printer, Send, Smartphone, Copy, Check, MessageSquare,
   Package, MapPin, Calendar, ArrowRight, ExternalLink, Loader2,
-  CheckCircle2, AlertTriangle, FileText, ChevronRight, Layers
+  CheckCircle2, AlertTriangle, FileText, ChevronRight, Layers, Lock, RefreshCw
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { PengecekanSJDraft, ProductItem, UserSession, ProductLocationInfo, StockRealtimeItem } from '../../types';
 import { createPickingSuratJalanSupabase, ensurePickingInvoiceForSjSupabase, fetchStockForSkus, isPickingEligibleForPengecekan, isWarehouseLocation, getPickingPriority, getAreaFromLokasi } from '../../services/supabase';
+import {
+  fetchLockedPickingLocationsForSjs,
+  type LockedPickingSjSummary,
+  type ReprintLocationMode,
+} from '../../services/stockReservationService';
 import { getWhatsAppWebUrl, getFonnteConfig, sendFonnteMessage, generateRefillPickingGroupMessage } from '../../services/whatsapp';
 import { playSaveSuccessChime, playSuccessBeep } from '../../services/audio';
 import { cleanProductName, extractCleanSizeToken } from '../../utils/sortUtils';
@@ -98,6 +103,8 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
   // Realtime warehouse stock state (stok_real_fisik dari Supabase)
   const [realtimeSkuStocks, setRealtimeSkuStocks] = useState<Record<string, StockRealtimeItem[]>>({});
   const [loadingStock, setLoadingStock] = useState<boolean>(false);
+  const [lockedPickingBySj, setLockedPickingBySj] = useState<Map<string, LockedPickingSjSummary>>(new Map());
+  const [reprintLocationMode, setReprintLocationMode] = useState<ReprintLocationMode>('locked');
 
   // Target WhatsApp group / nomor
   const fonnteCfg = getFonnteConfig();
@@ -111,8 +118,33 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
       setSentCount(0);
       setProgressStep(null);
       setSelectedPreviewDraftIdx(0);
+      setReprintLocationMode('locked');
     }
   }, [isOpen, initialTab, targetDrafts.length]);
+
+  const allDraftsNoSjKey = useMemo(
+    () => targetDrafts.map((d) => String(d.no_sj || '').trim().toUpperCase()).filter(Boolean).sort().join(','),
+    [targetDrafts]
+  );
+
+  // Fetch locked picking_list locations once when modal opens so reprint matches Dipesan 100%
+  useEffect(() => {
+    if (!isOpen || !allDraftsNoSjKey) {
+      setLockedPickingBySj(new Map());
+      return;
+    }
+    const sjList = allDraftsNoSjKey.split(',').filter(Boolean);
+    if (sjList.length === 0) return;
+    let alive = true;
+    fetchLockedPickingLocationsForSjs(sjList)
+      .then((res) => {
+        if (alive) setLockedPickingBySj(res);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [isOpen, allDraftsNoSjKey]);
 
   // Key to track all unique SKUs across all targetDrafts for a single batched Supabase query
   const allDraftsSkusKey = useMemo(() => {
@@ -359,6 +391,14 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
     const catalogMap = buildProductLookupMap(productCatalog);
 
     return targetDrafts.map((d) => {
+      const sjKey = String(d.no_sj || '').trim().toUpperCase();
+      const lockedSummary = lockedPickingBySj.get(sjKey);
+      const useLockedRows = Boolean(
+        lockedSummary &&
+          lockedSummary.rows.length > 0 &&
+          (reprintLocationMode === 'locked' || !lockedSummary.canRegenerate)
+      );
+
       const items: EnrichedPickingItem[] = (d.items || []).map((it, idx) => {
         const cleanSku = it.sku.toUpperCase().trim();
         const prod = catalogMap.get(cleanSku);
@@ -375,7 +415,21 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         let isKosong = false;
         let primaryLokasi = 'Belum Ada Rak';
 
-        if (locsWithStock.length > 0) {
+        const lockedSkuRows = useLockedRows ? lockedSummary?.bySku.get(cleanSku) : undefined;
+        if (lockedSkuRows && lockedSkuRows.length > 0) {
+          const validLocked = lockedSkuRows.filter((lr) => lr.lokasi && lr.lokasi !== '-' && lr.lokasi !== 'KOSONG');
+          if (validLocked.length > 0) {
+            lokasiDisplay = validLocked
+              .map((lr) => (validLocked.length > 1 ? `${lr.lokasi} (${lr.qty_req} pcs)` : lr.lokasi))
+              .join(', ');
+            primaryLokasi = validLocked[0].lokasi;
+            isKosong = false;
+          } else {
+            lokasiDisplay = 'KOSONG (Terkunci)';
+            primaryLokasi = '-';
+            isKosong = true;
+          }
+        } else if (locsWithStock.length > 0) {
           lokasiDisplay = locsWithStock.map((l) => `${l.lokasi} (${l.qty || 0} pcs)`).join(', ');
           primaryLokasi = locsWithStock[0].lokasi;
           isKosong = false;
@@ -479,7 +533,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         isPenerimaan: isPenerimaanDraft(d),
       };
     });
-  }, [targetDrafts, productCatalog, realtimeSkuStocks, loadingStock, session]);
+  }, [targetDrafts, productCatalog, realtimeSkuStocks, loadingStock, session, lockedPickingBySj, reprintLocationMode]);
 
   const printableGroups = useMemo(
     () => enrichedDraftGroups.filter((g) => !g.isPenerimaan),
@@ -554,20 +608,83 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
     const resolvedPages = await Promise.all(
       groupsToPrint.map(async (group) => {
         const d = group.draft;
+        const sjKey = String(d.no_sj || '').trim().toUpperCase();
+        const lockedSummary = lockedPickingBySj.get(sjKey);
         let invCode = '';
+        let printItems = group.items;
         try {
-          const ensured = await ensurePickingInvoiceForSjSupabase(
-            d.no_sj,
-            d.destination || 'Store',
-            group.items.map((it) => ({
+          if (
+            reprintLocationMode === 'regenerate' &&
+            lockedSummary &&
+            lockedSummary.rows.length > 0 &&
+            lockedSummary.canRegenerate
+          ) {
+            const regenPayload = group.items.map((it) => ({
               sku: it.sku,
               nama_produk: it.nama_produk,
               size: it.size,
-              lokasi: it.primaryLokasi || it.lokasi,
+              lokasi: it.primaryLokasi && it.primaryLokasi !== 'Belum Ada Rak' ? it.primaryLokasi : it.lokasi,
               qty_req: it.qty,
-            }))
-          );
-          invCode = ensured.invoice_picking || '';
+            }));
+            const regenRes = await createPickingSuratJalanSupabase(
+              d.no_sj,
+              d.destination || 'Store',
+              regenPayload
+            );
+            invCode = regenRes.invoice_picking || lockedSummary.invoicePicking || '';
+            if (Array.isArray(regenRes.createdItems) && regenRes.createdItems.length > 0) {
+              const bySkuCreated = new Map<string, typeof regenRes.createdItems>();
+              for (const ci of regenRes.createdItems) {
+                const k = String(ci.sku || '').trim().toUpperCase();
+                if (!bySkuCreated.has(k)) bySkuCreated.set(k, []);
+                bySkuCreated.get(k)!.push(ci);
+              }
+              printItems = group.items
+                .map((it) => {
+                  const createdForSku = bySkuCreated.get(it.sku) || [];
+                  const validLocs = createdForSku.filter(
+                    (c) => c.lokasi && c.lokasi !== '-' && c.lokasi !== 'KOSONG'
+                  );
+                  if (validLocs.length > 0) {
+                    return {
+                      ...it,
+                      primaryLokasi: validLocs[0].lokasi,
+                      lokasi:
+                        validLocs.length > 1
+                          ? validLocs.map((c) => `${c.lokasi} (${c.qty_req} pcs)`).join(', ')
+                          : validLocs[0].lokasi,
+                      isKosong: false,
+                    };
+                  }
+                  return {
+                    ...it,
+                    primaryLokasi: '-',
+                    lokasi: 'KOSONG',
+                    isKosong: true,
+                  };
+                })
+                .sort((a, b) => {
+                  const locComp = a.primaryLokasi.localeCompare(b.primaryLokasi, undefined, {
+                    numeric: true,
+                    sensitivity: 'base',
+                  });
+                  return locComp !== 0 ? locComp : a.sku.localeCompare(b.sku);
+                });
+            }
+          } else {
+            const ensured = await ensurePickingInvoiceForSjSupabase(
+              d.no_sj,
+              d.destination || 'Store',
+              group.items.map((it) => ({
+                sku: it.sku,
+                nama_produk: it.nama_produk,
+                size: it.size,
+                lokasi: it.primaryLokasi || it.lokasi,
+                qty_req: it.qty,
+              }))
+            );
+            invCode = ensured.invoice_picking || lockedSummary?.invoicePicking || '';
+          }
         } catch (err) {
           console.warn('Gagal memastikan invoice_picking SJ Refill:', err);
         }
@@ -582,9 +699,16 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         } catch (err) {
           console.warn('Gagal membuat QR lokal SJ Refill:', err);
         }
-        return { group, invCode, qrPayload, qrDataUrl };
+        return { group: { ...group, items: printItems }, invCode, qrPayload, qrDataUrl };
       })
     );
+
+    if (reprintLocationMode === 'regenerate') {
+      const sjList = groupsToPrint.map((g) => String(g.draft.no_sj || '').trim().toUpperCase()).filter(Boolean);
+      fetchLockedPickingLocationsForSjs(sjList)
+        .then((res) => setLockedPickingBySj(res))
+        .catch(() => {});
+    }
 
     const pagesHtml = resolvedPages
       .map(({ group, invCode, qrPayload, qrDataUrl }, gIdx) => {
@@ -1307,6 +1431,67 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
                       </div>
                     </div>
                   )}
+
+                  {/* Mode Lokasi Cetak Ulang jika SJ sudah terdaftar di Tugas Picking */}
+                  {(() => {
+                    const registeredSummaries = selectedPrintGroups
+                      .map((g) => lockedPickingBySj.get(String(g.draft.no_sj || '').trim().toUpperCase()))
+                      .filter((s): s is LockedPickingSjSummary => Boolean(s && s.rows.length > 0));
+                    if (registeredSummaries.length === 0) return null;
+                    const anyHasProgress = registeredSummaries.some((s) => !s.canRegenerate);
+                    return (
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 space-y-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-[11px] font-extrabold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5">
+                            <Lock className="w-3.5 h-3.5 text-amber-500" />
+                            Sumber Lokasi Rak Cetak Ulang
+                          </span>
+                          {anyHasProgress && (
+                            <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                              Sebagian SJ sudah dipick / selesai — lokasi dikunci
+                            </span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setReprintLocationMode('locked')}
+                            className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                              reprintLocationMode === 'locked'
+                                ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-500 text-slate-900 dark:text-white'
+                                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            <div className="text-xs font-bold flex items-center gap-1.5">
+                              <Lock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                              <span>Pakai Lokasi Terkunci Saat Ini</span>
+                            </div>
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              Sesuai status Dipesan di Tugas Picking (tidak menggandakan kunci).
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={anyHasProgress}
+                            onClick={() => setReprintLocationMode('regenerate')}
+                            className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                              reprintLocationMode === 'regenerate'
+                                ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-500 text-slate-900 dark:text-white'
+                                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            <div className="text-xs font-bold flex items-center gap-1.5">
+                              <RefreshCw className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                              <span>Generate Ulang Lokasi &amp; Update Dipesan</span>
+                            </div>
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              Hitung ulang rak terbaru dan perbarui kunci Dipesan (khusus PENDING).
+                            </p>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Preview item table */}
                   <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">

@@ -1,9 +1,9 @@
 {
-  "version": "v2.84.3",
-  "versionCode": 1043,
+  "version": "v2.84.4",
+  "versionCode": 1044,
   "buildDate": "17 Desember 2026",
-  "buildHash": "wms-261217-v1043-1439",
-  "releaseTitle": "WMS v2.84.3 — Hapus Awalan Size | Saat Produk Tanpa Warna di Stiker QR",
+  "buildHash": "wms-261217-v1044-1938",
+  "releaseTitle": "WMS v2.84.4 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Hilangkan awalan 'Size",
     "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."

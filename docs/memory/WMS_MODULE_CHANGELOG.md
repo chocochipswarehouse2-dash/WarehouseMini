@@ -4,6 +4,17 @@
 
 ---
 
+## v2.84.4 — 17 Desember 2026
+- **Sinkronisasi Cetak Ulang Lembar Picking A4 dengan Status `Dipesan` (Semua Modul), Opsi Generate Ulang `PENDING`, & 1-Klik `Lepas 1 SJ` (`stockReservationService.ts`, `InventoryList.tsx`, `InventoryView.tsx`, `DistribusiPickingModal.tsx`, `onlineFulfilmentService.ts`, `OnlineReprintBatchModal.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `ManualReprintBatchModal.tsx`, `ManualShipmentTab.tsx`, `IgLiveReprintBatchModal.tsx`, `IgLiveTab.tsx`)**:
+  - **Sinkron Lokasi Terkunci vs Generate Ulang di SEMUA Modul Pencetak Picking A4**:
+    1. **Pengecekan SJ / Refill Store & Keranjang Order Inventory** (`DistribusiPickingModal.tsx`)
+    2. **Marketplace Online — Shopee, TikTok, Website & WooCommerce** (`OnlineReprintBatchModal.tsx`, `resolveOnlineReprintPickingBlocks` di `onlineFulfilmentService.ts`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`)
+    3. **Manual Shipment & Alter** (`ManualReprintBatchModal.tsx`, `ManualShipmentTab.tsx`)
+    4. **IG Live** (`IgLiveReprintBatchModal.tsx`, `IgLiveTab.tsx`)
+  - Saat cetak ulang Picking A4, default **`Pakai Lokasi Terkunci Saat Ini`** langsung membaca lokasi dari `picking_list` via `fetchLockedPickingLocationsForSjs` (termasuk pecahan split gedung `-WH2` / `-BF`) sehingga kertas cetak 100% sinkron dengan status `Dipesan` tanpa menggandakan kunci.
+  - Opsi kedua **`Generate Ulang Lokasi & Update Dipesan`** (otomatis diblokir jika SJ sudah mulai dipick / `SELESAI`) menghitung ulang rak prioritas terbaru, mengganti baris `PENDING` di `picking_list` dengan tetap mempertahankan `invoice_picking` QR `#OUT`, serta memperbarui kunci `Dipesan` secara konsisten (sekaligus memperbaiki *self-collision* Level 1 Fallback di `resolveLocationsWithLevel1ReservationFallback` dengan mengecualikan kunci milik `noSj` itu sendiri).
+  - **1-Klik `Lepas 1 SJ` Penuh (`releaseFullSjReservationLock` + `InventoryList.tsx`)**: Menambahkan tombol **`Lepas 1 SJ`** di samping **`Lepas SKU Ini`** pada popover rincian `Dipesan` di Inventory untuk membebaskan seluruh kunci `Dipesan` milik satu `no_sj` aktif sekaligus (`status != SELESAI`) tanpa menghapus histori mutasi.
+
 ## v2.84.3 — 17 Desember 2026
 - **Hapus Awalan `Size |` Saat Produk Tanpa Warna di Stiker QR Thermal (`thermalBarcodeEngine.ts`, `SingleThermalLabel.tsx`, `KatalogBarcodeModal.tsx`)**:
   - Menghilangkan teks fallback **`Size | `** pada baris varian stiker QR ketika produk tidak memiliki warna terpisah (`color` kosong), sehingga varian seperti **`Cherry Blossom`**, **`Pink Ribbon`**, atau size tunggal **`S`** tampil bersih langsung tanpa imbuhan `Size |` di preview maupun hasil cetak thermal (**0 byte Supabase egress**).

@@ -87,6 +87,7 @@ import {
   resolveDisplayStoreStocksForItem,
   fetchOnlinePickingProgressWithAudit,
   buildPlannedCourierBlocks,
+  resolveOnlineReprintPickingBlocks,
   generateOnlinePickingWaMessage,
   resendOnlineBatchPickingWa,
   getOrderFinancialSummary,
@@ -105,6 +106,7 @@ import { OnlineImportHistoryModal } from './OnlineImportHistoryModal';
 import { OnlineProcessBatchModal } from './OnlineProcessBatchModal';
 import { OnlineHandoverScanModal } from './OnlineHandoverScanModal';
 import { OnlineReprintBatchModal } from './OnlineReprintBatchModal';
+import type { ReprintLocationMode } from '../../../services/stockReservationService';
 import { OnlineLabelA6PrintArea } from './OnlineLabelA6PrintArea';
 import { OnlineDeleteOrderConfirmModal } from './OnlineDeleteOrderConfirmModal';
 import { OnlinePickingObstaclesModal } from './OnlinePickingObstaclesModal';
@@ -1796,7 +1798,10 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
     });
   };
 
-  const handleReprintPickingFromProcessing = (targetOrders: OnlineOrder[]) => {
+  const handleReprintPickingFromProcessing = async (
+    targetOrders: OnlineOrder[],
+    locationMode: ReprintLocationMode = 'locked'
+  ) => {
     if (targetOrders.length === 0) return;
     const byBatch = new Map<string, OnlineOrder[]>();
     for (const o of targetOrders) {
@@ -1853,7 +1858,22 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         totalPickQty: pickingItems.reduce((s, it) => s + it.qty_req, 0),
       });
     }
-    triggerPrint({ type: 'picking_sj', blocks, invoiceMap: invMap });
+
+    try {
+      const resolved = await resolveOnlineReprintPickingBlocks({
+        blocks,
+        stockMap,
+        setup,
+        productCatalog,
+        marketplace,
+        locationMode,
+        existingInvoiceMap: invMap,
+      });
+      triggerPrint({ type: 'picking_sj', blocks: resolved.blocks, invoiceMap: resolved.invoiceMap });
+    } catch (err: any) {
+      console.warn('[OnlineMarketplaceTab] Fallback cetak ulang tanpa sinkron picking_list:', err);
+      triggerPrint({ type: 'picking_sj', blocks, invoiceMap: invMap });
+    }
   };
 
   const handlePrintLabelA6Orders = (targetOrders: OnlineOrder[]) => {
@@ -3909,12 +3929,12 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
           mode={reprintModalMode}
           orders={orders}
           onClose={() => setReprintModalMode(null)}
-          onConfirmPrint={(selectedOrders) => {
+          onConfirmPrint={(selectedOrders, locationMode) => {
             const mode = reprintModalMode;
             setReprintModalMode(null);
             if (mode === 'checklist') handleReprintChecklistFromProcessing(selectedOrders);
             else if (mode === 'label_a6') handlePrintLabelA6Orders(selectedOrders);
-            else handleReprintPickingFromProcessing(selectedOrders);
+            else void handleReprintPickingFromProcessing(selectedOrders, locationMode || 'locked');
           }}
         />
       )}

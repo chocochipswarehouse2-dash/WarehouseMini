@@ -77,7 +77,12 @@ import {
 } from '../../services/gasManualShipment';
 import { clearDeltaSyncCache } from '../../services/gasSync';
 import { sendFonnteMessage, getFonnteConfig } from '../../services/whatsapp';
-import { supabaseFetch, fetchStockForSkus, isWarehouseLocation, getPickingPriority, StockRealtimeItem, searchActiveProductsLive, syncSmartLowEgressCache } from '../../services/supabase';
+import { supabaseFetch, fetchStockForSkus, isWarehouseLocation, getPickingPriority, StockRealtimeItem, searchActiveProductsLive, syncSmartLowEgressCache, createPickingSuratJalanSupabase } from '../../services/supabase';
+import {
+  buildLockedAvailabilityMapFromPickingRows,
+  fetchLockedPickingLocationsForSjs,
+  type ReprintLocationMode,
+} from '../../services/stockReservationService';
 import { OnlinePickingObstaclesModal } from './OnlineFulfilment/OnlinePickingObstaclesModal';
 import { PickingObstaclesCompactBar } from './OnlineFulfilment/PickingObstaclesCompactBar';
 import { isKosongOrEmptyLocation, partitionPickingObstaclesForBanner } from '../../services/pickingZoneAndAuditService';
@@ -847,6 +852,7 @@ _WMS Warehouse System_`;
     blocks?: ManualPlannedCourierBlock[];
     invoiceMap?: Map<string, string>;
     stockMapOverride?: Map<string, ManualSkuAvailabilityInfo>;
+    stockMapByBatch?: Map<string, Map<string, ManualSkuAvailabilityInfo>>;
     pickingInvoice?: string;
     pickingQrDataUrl?: string;
     pickingBatchGroups?: Array<{
@@ -5786,7 +5792,8 @@ _WMS Warehouse System_`;
     blocks: ManualPlannedCourierBlock[],
     invoiceMap?: Map<string, string>,
     skipStockRefetch = false,
-    stockMapOverride?: Map<string, ManualSkuAvailabilityInfo>
+    stockMapOverride?: Map<string, ManualSkuAvailabilityInfo>,
+    stockMapByBatchOverride?: Map<string, Map<string, ManualSkuAvailabilityInfo>>
   ) => {
     const validBlocks = (blocks || []).filter((b) => b.pickingItems.length > 0);
     if (validBlocks.length === 0) {
@@ -5846,6 +5853,7 @@ _WMS Warehouse System_`;
       invoiceMap,
       qrMap,
       stockMapOverride: effectiveStockMap,
+      stockMapByBatch: stockMapByBatchOverride,
       timestamp: Date.now(),
     });
     onShowToast(`Menyiapkan cetak SJ Picking A4 ber-QR #OUT (${validBlocks.length} blok kurir)...`, 'success');
@@ -5854,7 +5862,8 @@ _WMS Warehouse System_`;
   // Handler Cetak Ulang Multi-Batch dari ManualReprintBatchModal
   const handleReprintFromModal = async (
     targetOrders: ManualShipmentOrder[],
-    mode: ManualReprintDocType
+    mode: ManualReprintDocType,
+    locationMode: ReprintLocationMode = 'locked'
   ) => {
     if (!targetOrders || targetOrders.length === 0) {
       onShowToast('Pilih minimal 1 batch untuk dicetak ulang.', 'warning');
@@ -5880,7 +5889,7 @@ _WMS Warehouse System_`;
       return;
     }
 
-    // Mode picking_sj: bangun blok per batch_id lengkap dengan invoice_picking asli (idempoten, anti kirim 2x saat cetak ulang!)
+    // Mode picking_sj: bangun blok per batch_id lengkap dengan invoice_picking asli & lokasi terkunci `Dipesan`
     const plan = buildManualPlannedCourierBlocks(
       sorted,
       orders,
@@ -5921,7 +5930,88 @@ _WMS Warehouse System_`;
       })
     );
 
-    await handlePrintPickingSjA4(resolvedBlocks);
+    const lockedMap = await fetchLockedPickingLocationsForSjs(
+      resolvedBlocks.map((b) => b.batchNoSj)
+    ).catch(() => new Map());
+
+    const invMap = new Map<string, string>();
+    const stockMapByBatch = new Map<string, Map<string, ManualSkuAvailabilityInfo>>();
+    let freshRegenStock: Map<string, ManualSkuAvailabilityInfo> | null = null;
+
+    if (locationMode === 'regenerate') {
+      const regenOrders = resolvedBlocks
+        .filter((b) => {
+          const l = lockedMap.get(b.batchNoSj.toUpperCase());
+          return !l || l.canRegenerate;
+        })
+        .flatMap((b) => b.plannedOrders.map((p) => p.order));
+      if (regenOrders.length > 0) {
+        try {
+          freshRegenStock = await fetchManualLiveAvailability(regenOrders, productCatalogRef.current, {
+            forceRefresh: true,
+          });
+        } catch (err) {
+          console.warn('[ManualReprint] Gagal refresh stok live saat regenerate:', err);
+        }
+      }
+    }
+
+    const baseAvail = freshRegenStock && freshRegenStock.size > 0 ? freshRegenStock : stockMap;
+    for (const b of resolvedBlocks) {
+      const locked = lockedMap.get(b.batchNoSj.toUpperCase());
+      if (locked?.invoicePicking) {
+        b.plannedInvoice = locked.invoicePicking;
+        invMap.set(b.batchNoSj, locked.invoicePicking);
+      }
+
+      if (locationMode === 'regenerate' && (!locked || locked.canRegenerate) && b.pickingItems.length > 0) {
+        try {
+          const payload = sortManualPickingItemsByLocation(
+            b.pickingItems.map((it) => ({
+              sku: it.sku,
+              nama_produk: it.nama_produk,
+              size: it.size || '-',
+              lokasi: baseAvail.get(it.sku)?.primaryLokasi || '-',
+              qty_req: it.qty_req,
+            })),
+            (it) => it.lokasi
+          );
+          const regenRes = await createPickingSuratJalanSupabase(
+            b.batchNoSj,
+            `Manual Shipment - ${b.label} (No #${b.seqStart}-#${b.seqEnd})`,
+            payload
+          );
+          if (regenRes.invoice_picking) {
+            b.plannedInvoice = regenRes.invoice_picking;
+            invMap.set(b.batchNoSj, regenRes.invoice_picking);
+          }
+          if (Array.isArray(regenRes.createdItems) && regenRes.createdItems.length > 0) {
+            stockMapByBatch.set(
+              b.batchNoSj,
+              buildLockedAvailabilityMapFromPickingRows(regenRes.createdItems, baseAvail) as Map<
+                string,
+                ManualSkuAvailabilityInfo
+              >
+            );
+            continue;
+          }
+        } catch (err) {
+          console.warn('[ManualReprint] Gagal regenerate lokasi PENDING:', err);
+        }
+      }
+
+      if (locked && locked.rows.length > 0) {
+        stockMapByBatch.set(
+          b.batchNoSj,
+          buildLockedAvailabilityMapFromPickingRows(locked.rows, stockMap) as Map<
+            string,
+            ManualSkuAvailabilityInfo
+          >
+        );
+      }
+    }
+
+    await handlePrintPickingSjA4(resolvedBlocks, invMap, true, stockMap, stockMapByBatch);
   };
 
   const handlePrintBatchSjStruk = (targetOrder?: ManualShipmentOrder) => {
@@ -7695,7 +7785,8 @@ _WMS Warehouse System_`;
             // Format A4 #2 (Opsional): SURAT JALAN (SJ) PICKING LIST GUDANG ber-QR #OUT [invoice_picking]
             // Hanya memuat item fulfillment Gudang/Marketplace yang diurutkan per Lokasi Rak Prioritas (A001 -> D100 -> Kolian -> Blok F)
             (printPayload.blocks || []).map((block, bIdx) => {
-              const printStockMap = printPayload.stockMapOverride || stockMap;
+              const printStockMap =
+                printPayload.stockMapByBatch?.get(block.batchNoSj) || printPayload.stockMapOverride || stockMap;
               const invCode =
                 printPayload.invoiceMap?.get(block.courierGroup) ||
                 printPayload.invoiceMap?.get(block.batchNoSj) ||
@@ -8182,10 +8273,10 @@ _WMS Warehouse System_`;
           mode={reprintModalMode}
           orders={scopedOrders}
           onClose={() => setReprintModalMode(null)}
-          onConfirmPrint={(targetOrders) => {
+          onConfirmPrint={(targetOrders, _mode, locationMode) => {
             const modeToRun = reprintModalMode;
             setReprintModalMode(null);
-            void handleReprintFromModal(targetOrders, modeToRun);
+            void handleReprintFromModal(targetOrders, modeToRun, locationMode || 'locked');
           }}
         />
       )}

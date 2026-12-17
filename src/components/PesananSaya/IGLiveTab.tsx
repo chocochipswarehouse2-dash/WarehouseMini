@@ -92,6 +92,12 @@ import { IGLiveOrderViews, getIgLiveStatusMeta, isIgLiveFinishedOrCancelled } fr
 import { IgLiveProcessBatchModal } from './IgLiveProcessBatchModal';
 import { IgLiveReprintBatchModal, IgLiveReprintDocType } from './IgLiveReprintBatchModal';
 import { lookupProductBySku } from '../../utils/productLookup';
+import { createPickingSuratJalanSupabase } from '../../services/supabase';
+import {
+  buildLockedAvailabilityMapFromPickingRows,
+  fetchLockedPickingLocationsForSjs,
+  type ReprintLocationMode,
+} from '../../services/stockReservationService';
 import { partialSearchMatch, rankProductPartialMatches } from '../../utils/sortUtils';
 import QRCode from 'qrcode';
 
@@ -112,6 +118,8 @@ interface PrintPayload {
   seqDate?: string;
   blocks?: IGLivePlannedCourierBlock[];
   invoiceMap?: Map<string, string>;
+  stockMapOverride?: Map<string, SkuAvailabilityInfo>;
+  stockMapByBatch?: Map<string, Map<string, SkuAvailabilityInfo>>;
   qrMap: Record<string, string>;
   timestamp: number;
 }
@@ -1032,7 +1040,9 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
   const handlePrintPickingSjA4 = async (
     blocks: IGLivePlannedCourierBlock[],
     invoiceMap?: Map<string, string>,
-    skipStockRefetch = false
+    skipStockRefetch = false,
+    stockMapOverride?: Map<string, SkuAvailabilityInfo>,
+    stockMapByBatchOverride?: Map<string, Map<string, SkuAvailabilityInfo>>
   ) => {
     if (blocks.length === 0) {
       onShowToast('Tidak ada blok kurir untuk dicetak di SJ Picking A4.', 'warning');
@@ -1040,7 +1050,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
     }
 
     const allBlockOrders = blocks.flatMap((b) => b.plannedOrders.map((p) => p.order));
-    if (!skipStockRefetch && allBlockOrders.length > 0) {
+    if (!skipStockRefetch && !stockMapOverride && !stockMapByBatchOverride && allBlockOrders.length > 0) {
       try {
         const freshMap = await fetchLiveWarehouseAndStoreAvailability(
           allBlockOrders as any,
@@ -1099,13 +1109,19 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       orders: allBlockOrders,
       blocks,
       invoiceMap,
+      stockMapOverride,
+      stockMapByBatch: stockMapByBatchOverride,
       qrMap,
       timestamp: Date.now(),
     });
     onShowToast(`Menyiapkan SJ Picking A4 ber-QR #OUT (${blocks.length} kurir)...`, 'info');
   };
 
-  const handleReprintFromModal = (selectedOrders: IGLiveOrder[], mode: IgLiveReprintDocType) => {
+  const handleReprintFromModal = async (
+    selectedOrders: IGLiveOrder[],
+    mode: IgLiveReprintDocType,
+    locationMode: ReprintLocationMode = 'locked'
+  ) => {
     if (selectedOrders.length === 0) return;
     setReprintModalMode(null);
 
@@ -1133,14 +1149,98 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       for (const block of plan.blocks) {
         const existingInv = block.plannedOrders.find((p) => p.order.picking_invoice)?.order.picking_invoice;
         const existingBatch = block.plannedOrders.find((p) => p.order.batch_id)?.order.batch_id;
-        if (existingInv) {
-          invoiceMap.set(block.courierGroup, existingInv);
-        }
         if (existingBatch) {
           block.batchNoSj = existingBatch;
         }
+        if (existingInv) {
+          invoiceMap.set(block.batchNoSj, existingInv);
+          invoiceMap.set(block.courierGroup, existingInv);
+        }
       }
-      handlePrintPickingSjA4(plan.blocks, invoiceMap);
+
+      const lockedMap = await fetchLockedPickingLocationsForSjs(
+        plan.blocks.map((b) => b.batchNoSj)
+      ).catch(() => new Map());
+
+      const stockMapByBatch = new Map<string, Map<string, SkuAvailabilityInfo>>();
+      let freshRegenStock: Map<string, SkuAvailabilityInfo> | null = null;
+      if (locationMode === 'regenerate') {
+        const regenOrders = plan.blocks
+          .filter((b) => {
+            const l = lockedMap.get(b.batchNoSj.toUpperCase());
+            return !l || l.canRegenerate;
+          })
+          .flatMap((b) => b.plannedOrders.map((p) => p.order));
+        if (regenOrders.length > 0) {
+          try {
+            freshRegenStock = await fetchLiveWarehouseAndStoreAvailability(
+              regenOrders as any,
+              fulfilmentSetupRef.current,
+              productCatalogRef.current,
+              { forceRefresh: true }
+            );
+          } catch (err) {
+            console.warn('[IGLiveReprint] Gagal refresh stok live saat regenerate:', err);
+          }
+        }
+      }
+
+      const baseAvail = freshRegenStock && freshRegenStock.size > 0 ? freshRegenStock : stockMap;
+      for (const block of plan.blocks) {
+        const locked = lockedMap.get(block.batchNoSj.toUpperCase());
+        if (locked?.invoicePicking) {
+          invoiceMap.set(block.batchNoSj, locked.invoicePicking);
+          invoiceMap.set(block.courierGroup, locked.invoicePicking);
+        }
+
+        if (locationMode === 'regenerate' && (!locked || locked.canRegenerate) && block.pickingItems.length > 0) {
+          try {
+            const payload = sortPickingItemsByLocationPriority(
+              block.pickingItems.map((it) => ({
+                sku: it.sku,
+                nama_produk: it.nama_produk,
+                size: it.size || '-',
+                lokasi: baseAvail.get(it.sku)?.primaryLokasi || '-',
+                qty_req: it.qty_req,
+              })),
+              (it) => it.lokasi
+            );
+            const regenRes = await createPickingSuratJalanSupabase(
+              block.batchNoSj,
+              `IG Live - ${IGLIVE_COURIER_GROUP_LABELS[block.courierGroup]} (No #${block.seqStart}-#${block.seqEnd})`,
+              payload
+            );
+            if (regenRes.invoice_picking) {
+              invoiceMap.set(block.batchNoSj, regenRes.invoice_picking);
+              invoiceMap.set(block.courierGroup, regenRes.invoice_picking);
+            }
+            if (Array.isArray(regenRes.createdItems) && regenRes.createdItems.length > 0) {
+              stockMapByBatch.set(
+                block.batchNoSj,
+                buildLockedAvailabilityMapFromPickingRows(regenRes.createdItems, baseAvail) as Map<
+                  string,
+                  SkuAvailabilityInfo
+                >
+              );
+              continue;
+            }
+          } catch (err) {
+            console.warn('[IGLiveReprint] Gagal regenerate lokasi PENDING:', err);
+          }
+        }
+
+        if (locked && locked.rows.length > 0) {
+          stockMapByBatch.set(
+            block.batchNoSj,
+            buildLockedAvailabilityMapFromPickingRows(locked.rows, stockMap) as Map<
+              string,
+              SkuAvailabilityInfo
+            >
+          );
+        }
+      }
+
+      void handlePrintPickingSjA4(plan.blocks, invoiceMap, true, stockMap, stockMapByBatch);
     }
   };
 
@@ -3630,6 +3730,8 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
       {printPayload?.mode === 'pickingSjA4' && (
         <div id="iglive-print-area" className="hidden print:block bg-white w-full text-black p-0 m-0">
           {(printPayload.blocks || []).map((block, bIdx) => {
+            const printStockMap =
+              printPayload.stockMapByBatch?.get(block.batchNoSj) || printPayload.stockMapOverride || stockMap;
             const invCode =
               printPayload.invoiceMap?.get(block.courierGroup) ||
               printPayload.invoiceMap?.get(block.batchNoSj) ||
@@ -3639,7 +3741,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
             const todayStr = new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
             const sortedItems = sortPickingItemsByLocationPriority(
               block.pickingItems,
-              (it) => stockMap.get(it.sku)?.primaryLokasi || '-'
+              (it) => printStockMap.get(it.sku)?.primaryLokasi || '-'
             );
             const totalPcs = sortedItems.reduce((s, it) => s + it.qty_req, 0);
 
@@ -3734,7 +3836,7 @@ export const IGLiveTab: React.FC<IGLiveTabProps> = ({
                   </thead>
                   <tbody>
                     {sortedItems.map((it, idx) => {
-                      const avail = stockMap.get(it.sku);
+                      const avail = printStockMap.get(it.sku);
                       const lokasiString =
                         avail && avail.locations.length > 0
                           ? avail.locations.map((l) => `${l.lokasi}[${l.qty}]`).join(', ')

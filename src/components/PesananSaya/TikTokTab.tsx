@@ -80,6 +80,7 @@ import {
   resolveDisplayStoreStocksForItem,
   fetchOnlinePickingProgressWithAudit,
   buildPlannedCourierBlocks,
+  resolveOnlineReprintPickingBlocks,
   getTikTokDeliveryBlockInfo,
   generateOnlinePickingWaMessage,
   resendOnlineBatchPickingWa,
@@ -95,6 +96,7 @@ import { OnlineImportHistoryModal } from './OnlineFulfilment/OnlineImportHistory
 import { OnlineProcessBatchModal } from './OnlineFulfilment/OnlineProcessBatchModal';
 import { OnlineHandoverScanModal } from './OnlineFulfilment/OnlineHandoverScanModal';
 import { OnlineReprintBatchModal } from './OnlineFulfilment/OnlineReprintBatchModal';
+import type { ReprintLocationMode } from '../../services/stockReservationService';
 import { OnlineLabelA6PrintArea } from './OnlineFulfilment/OnlineLabelA6PrintArea';
 import { OnlineDeleteOrderConfirmModal } from './OnlineFulfilment/OnlineDeleteOrderConfirmModal';
 import { OnlinePickingObstaclesModal } from './OnlineFulfilment/OnlinePickingObstaclesModal';
@@ -1555,7 +1557,10 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
     });
   };
 
-  const handleReprintPickingFromProcessing = (targetOrders: OnlineOrder[]) => {
+  const handleReprintPickingFromProcessing = async (
+    targetOrders: OnlineOrder[],
+    locationMode: ReprintLocationMode = 'locked'
+  ) => {
     if (targetOrders.length === 0) return;
     const byBatch = new Map<string, OnlineOrder[]>();
     for (const o of targetOrders) {
@@ -1612,7 +1617,22 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
         totalPickQty: pickingItems.reduce((s, it) => s + it.qty_req, 0),
       });
     }
-    triggerPrint({ type: 'picking_sj', blocks, invoiceMap: invMap });
+
+    try {
+      const resolved = await resolveOnlineReprintPickingBlocks({
+        blocks,
+        stockMap,
+        setup,
+        productCatalog,
+        marketplace: 'tiktok',
+        locationMode,
+        existingInvoiceMap: invMap,
+      });
+      triggerPrint({ type: 'picking_sj', blocks: resolved.blocks, invoiceMap: resolved.invoiceMap });
+    } catch (err: any) {
+      console.warn('[TikTokTab] Fallback cetak ulang tanpa sinkron picking_list:', err);
+      triggerPrint({ type: 'picking_sj', blocks, invoiceMap: invMap });
+    }
   };
 
   const handlePrintLabelA6Orders = (targetOrders: OnlineOrder[]) => {
@@ -3610,12 +3630,12 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
           mode={reprintModalMode}
           orders={orders}
           onClose={() => setReprintModalMode(null)}
-          onConfirmPrint={(selectedOrders) => {
+          onConfirmPrint={(selectedOrders, locationMode) => {
             const mode = reprintModalMode;
             setReprintModalMode(null);
             if (mode === 'checklist') handleReprintChecklistFromProcessing(selectedOrders);
             else if (mode === 'label_a6') handlePrintLabelA6Orders(selectedOrders);
-            else handleReprintPickingFromProcessing(selectedOrders);
+            else void handleReprintPickingFromProcessing(selectedOrders, locationMode || 'locked');
           }}
         />
       )}

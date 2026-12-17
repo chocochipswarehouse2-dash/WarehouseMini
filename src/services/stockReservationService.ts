@@ -1,6 +1,7 @@
 import type { LogProdukItem } from '../types';
 import {
   getAreaFromLokasi,
+  getPickingPriority,
   getMemoryStokFisikCache,
   insertLogProduk,
   supabaseFetch,
@@ -230,6 +231,306 @@ export async function releaseBinReservationLock(params: {
     window.dispatchEvent(new CustomEvent('wms_picking_list_updated'));
   }
   return true;
+}
+
+/**
+ * 1-Click `Lepas Kunci 1 SJ Penuh`: Membebaskan semua kunci `Dipesan` aktif (status != SELESAI)
+ * untuk seluruh SKU dalam satu `no_sj` tanpa menghapus histori `log_produk`.
+ */
+export async function releaseFullSjReservationLock(params: {
+  noSj: string;
+  actor: string;
+}): Promise<boolean> {
+  const noSj = String(params.noSj || '').trim().toUpperCase();
+  const actor = String(params.actor || 'Admin').trim();
+  if (!noSj) return false;
+
+  const cond = `no_sj=eq.${encodeURIComponent(noSj)}&status=neq.SELESAI`;
+  try {
+    await supabaseFetch(
+      'picking_list',
+      'PATCH',
+      {
+        status: 'SELESAI',
+        catatan: `[LEPAS KUNCI 1 SJ PENUH oleh ${actor}]`,
+      },
+      cond
+    );
+  } catch {
+    try {
+      await supabaseFetch('picking_list', 'PATCH', { status: 'SELESAI' }, cond);
+    } catch (err) {
+      console.warn('[ATP] Gagal melepas kunci 1 SJ penuh:', err);
+      return false;
+    }
+  }
+
+  invalidateBinReservationsCache();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('wms_picking_list_updated'));
+  }
+  return true;
+}
+
+export type ReprintLocationMode = 'locked' | 'regenerate';
+
+export interface LockedPickingRow {
+  no_sj: string;
+  sku: string;
+  nama_produk: string;
+  lokasi: string;
+  qty_req: number;
+  qty_picked: number;
+  status: string;
+  invoice_picking: string;
+}
+
+export interface LockedPickingSjSummary {
+  baseNoSj: string;
+  rows: LockedPickingRow[];
+  invoicePicking: string;
+  hasAnyPickedOrDone: boolean;
+  canRegenerate: boolean;
+  bySku: Map<
+    string,
+    Array<{
+      no_sj: string;
+      lokasi: string;
+      qty_req: number;
+      qty_picked: number;
+      status: string;
+      invoice_picking: string;
+    }>
+  >;
+}
+
+/**
+ * Ambil lokasi terkunci aktual dari `picking_list` untuk daftar `no_sj` (+ varian split gedung -WH2 / -BF)
+ * dalam 1 query ringan agar Cetak Ulang Picking List A4 100% sinkron dengan status `Dipesan`.
+ */
+export async function fetchLockedPickingLocationsForSjs(
+  noSjs: string[]
+): Promise<Map<string, LockedPickingSjSummary>> {
+  const result = new Map<string, LockedPickingSjSummary>();
+  const rawBaseList = Array.from(
+    new Set((noSjs || []).map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))
+  );
+  if (rawBaseList.length === 0) return result;
+
+  const cfg = loadLocalRackCapacityConfig();
+  const customSuffixes = (cfg.buildings || [])
+    .filter((b) => b.id !== 'gudang_1')
+    .map((b) =>
+      b.id === 'gudang_2_blok_f'
+        ? '-BF'
+        : b.id === 'gudang_3_wh_new'
+          ? '-WH2'
+          : `-${b.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase()}`
+    );
+  const allSuffixes = Array.from(new Set(['-BF', '-WH2', '-WH1', ...customSuffixes]));
+
+  const stripKnownSuffix = (sj: string): string => {
+    const clean = sj.trim().toUpperCase();
+    for (const sfx of allSuffixes) {
+      if (clean.endsWith(sfx)) return clean.slice(0, -sfx.length);
+    }
+    return clean;
+  };
+
+  const baseSet = new Set<string>();
+  const queryTokens = new Set<string>();
+  for (const sj of rawBaseList) {
+    const base = stripKnownSuffix(sj);
+    baseSet.add(sj);
+    baseSet.add(base);
+    queryTokens.add(sj);
+    queryTokens.add(base);
+    for (const sfx of allSuffixes) {
+      queryTokens.add(`${base}${sfx}`);
+    }
+  }
+
+  try {
+    const inValues = Array.from(queryTokens)
+      .slice(0, 200)
+      .map((t) => `"${t.replace(/"/g, '')}"`)
+      .join(',');
+    const rows = await supabaseFetch<
+      Array<{
+        no_sj?: string;
+        sku?: string;
+        nama_produk?: string;
+        lokasi?: string;
+        qty_req?: number;
+        qty_picked?: number;
+        status?: string;
+        invoice_picking?: string;
+      }>
+    >(
+      'picking_list',
+      'GET',
+      null,
+      `select=no_sj,sku,nama_produk,lokasi,qty_req,qty_picked,status,invoice_picking&no_sj=in.(${encodeURIComponent(
+        inValues
+      )})&limit=5000`
+    );
+
+    const grouped = new Map<string, LockedPickingRow[]>();
+    for (const r of Array.isArray(rows) ? rows : []) {
+      const rowNoSj = String(r.no_sj || '').trim().toUpperCase();
+      const sku = String(r.sku || '').trim().toUpperCase();
+      if (!rowNoSj || !sku) continue;
+      const baseKey = baseSet.has(rowNoSj) ? rowNoSj : stripKnownSuffix(rowNoSj);
+      const targets = new Set<string>([baseKey, stripKnownSuffix(rowNoSj)]);
+      for (const targetKey of targets) {
+        if (!baseSet.has(targetKey)) continue;
+        let list = grouped.get(targetKey);
+        if (!list) {
+          list = [];
+          grouped.set(targetKey, list);
+        }
+        list.push({
+          no_sj: rowNoSj,
+          sku,
+          nama_produk: String(r.nama_produk || sku).trim(),
+          lokasi: String(r.lokasi || '-').trim().toUpperCase() || '-',
+          qty_req: Math.max(1, Number(r.qty_req) || 1),
+          qty_picked: Math.max(0, Number(r.qty_picked) || 0),
+          status: String(r.status || 'PENDING').trim().toUpperCase() || 'PENDING',
+          invoice_picking: String(r.invoice_picking || '').trim().toUpperCase(),
+        });
+      }
+    }
+
+    for (const [baseNoSj, sjRows] of grouped.entries()) {
+      const validInv =
+        sjRows.find((r) => /^WA[A-Z0-9]{6,24}$/i.test(r.invoice_picking))?.invoice_picking ||
+        sjRows.find((r) => r.invoice_picking)?.invoice_picking ||
+        '';
+      const hasAnyPickedOrDone = sjRows.some(
+        (r) =>
+          r.qty_picked > 0 ||
+          r.status === 'SELESAI' ||
+          r.status === 'PICKING' ||
+          r.status === 'SEDANG PICKING'
+      );
+      const bySku = new Map<
+        string,
+        Array<{
+          no_sj: string;
+          lokasi: string;
+          qty_req: number;
+          qty_picked: number;
+          status: string;
+          invoice_picking: string;
+        }>
+      >();
+      for (const r of sjRows) {
+        let arr = bySku.get(r.sku);
+        if (!arr) {
+          arr = [];
+          bySku.set(r.sku, arr);
+        }
+        arr.push({
+          no_sj: r.no_sj,
+          lokasi: r.lokasi,
+          qty_req: r.qty_req,
+          qty_picked: r.qty_picked,
+          status: r.status,
+          invoice_picking: r.invoice_picking,
+        });
+      }
+      result.set(baseNoSj, {
+        baseNoSj,
+        rows: sjRows,
+        invoicePicking: validInv,
+        hasAnyPickedOrDone,
+        canRegenerate: sjRows.length === 0 || !hasAnyPickedOrDone,
+        bySku,
+      });
+    }
+  } catch (err) {
+    console.warn('[PickingLock] Gagal memuat lokasi terkunci SJ untuk cetak ulang:', err);
+  }
+
+  return result;
+}
+
+export interface LockedAvailabilityMapEntry {
+  sku: string;
+  warehouseTotalQty: number;
+  primaryLokasi: string;
+  locations: Array<{ lokasi: string; qty: number; area: string; priority: number }>;
+  storeStocks: Array<{ store: string; qty: number }>;
+}
+
+/**
+ * Konversi baris `picking_list` terkunci menjadi `Map<SKU, LockedAvailabilityMapEntry>`
+ * agar Cetak Ulang Manual Shipment & IG Live SJ Picking A4 memakai lokasi terkunci persis (`Dipesan`).
+ */
+export function buildLockedAvailabilityMapFromPickingRows<
+  T extends { storeStocks?: Array<{ store: string; qty: number }> }
+>(
+  rows: Array<{ sku: string; lokasi: string; qty_req: number }>,
+  fallbackMap?: Map<string, T>
+): Map<string, LockedAvailabilityMapEntry> {
+  const bySku = new Map<string, Array<{ lokasi: string; qty: number }>>();
+  for (const r of rows || []) {
+    const sku = String(r.sku || '').trim().toUpperCase();
+    const lok = String(r.lokasi || '-').trim().toUpperCase() || '-';
+    if (!sku) continue;
+    let list = bySku.get(sku);
+    if (!list) {
+      list = [];
+      bySku.set(sku, list);
+    }
+    const existing = list.find((l) => l.lokasi === lok);
+    const qty = Math.max(1, Number(r.qty_req) || 1);
+    if (existing) existing.qty += qty;
+    else list.push({ lokasi: lok, qty });
+  }
+
+  const out = new Map<string, LockedAvailabilityMapEntry>();
+  bySku.forEach((locs, sku) => {
+    const validLocs = locs
+      .filter((l) => l.lokasi !== '-' && l.lokasi !== 'KOSONG')
+      .map((l) => {
+        const area = getAreaFromLokasi(l.lokasi);
+        return {
+          lokasi: l.lokasi,
+          qty: l.qty,
+          area,
+          priority: getPickingPriority(l.lokasi, area),
+        };
+      })
+      .sort((a, b) => a.priority - b.priority || a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true }));
+
+    const fallback = fallbackMap?.get(sku);
+    out.set(sku, {
+      sku,
+      warehouseTotalQty: validLocs.reduce((s, l) => s + l.qty, 0),
+      primaryLokasi: validLocs[0]?.lokasi || '-',
+      locations: validLocs,
+      storeStocks: fallback?.storeStocks || [],
+    });
+  });
+
+  if (fallbackMap) {
+    fallbackMap.forEach((val, sku) => {
+      if (!out.has(sku)) {
+        const v = val as unknown as LockedAvailabilityMapEntry;
+        out.set(sku, {
+          sku,
+          warehouseTotalQty: v.warehouseTotalQty ?? 0,
+          primaryLokasi: v.primaryLokasi || '-',
+          locations: Array.isArray(v.locations) ? v.locations : [],
+          storeStocks: Array.isArray(v.storeStocks) ? v.storeStocks : [],
+        });
+      }
+    });
+  }
+
+  return out;
 }
 
 /**
@@ -720,6 +1021,20 @@ export async function resolveLocationsWithLevel1ReservationFallback<
     list.push({ lokasi: l, qty: q, area: r.area });
   }
 
+  // Hitung kunci milik `noSj` itu sendiri agar regenerate PENDING tidak bentrok dengan dirinya sendiri
+  const cleanSelfNoSj = String(noSj || '').trim().toUpperCase();
+  const selfReservedBySkuLoc = new Map<string, number>();
+  if (cleanSelfNoSj) {
+    resSummary.bySkuLoc.forEach((entry, k) => {
+      const selfQty = entry.holders
+        .filter((h) => String(h.no_sj || '').trim().toUpperCase() === cleanSelfNoSj)
+        .reduce((sum, h) => sum + (Number(h.qty) || 0), 0);
+      if (selfQty > 0) {
+        selfReservedBySkuLoc.set(k, selfQty);
+      }
+    });
+  }
+
   // Track running deductions across items inside this batch
   const claimedInBatch = new Map<string, number>();
 
@@ -735,7 +1050,8 @@ export async function resolveLocationsWithLevel1ReservationFallback<
     // If local stock cache isn't loaded for this SKU, don't override explicit location blindly
     if (physHere === undefined) return it;
 
-    const existingRes = resSummary.bySkuLoc.get(k)?.totalQty || 0;
+    const rawExistingRes = resSummary.bySkuLoc.get(k)?.totalQty || 0;
+    const existingRes = Math.max(0, rawExistingRes - (selfReservedBySkuLoc.get(k) || 0));
     const batchUsed = claimedInBatch.get(k) || 0;
     const freeHere = Math.max(0, physHere - existingRes - batchUsed);
     if (freeHere > 0) {
@@ -748,7 +1064,8 @@ export async function resolveLocationsWithLevel1ReservationFallback<
     for (const cand of sorted.primaryLocs) {
       const ck = buildSkuLocReservationKey(cleanSku, cand.lokasi);
       const cPhys = physBySkuLoc.get(ck) || cand.qty;
-      const cRes = resSummary.bySkuLoc.get(ck)?.totalQty || 0;
+      const rawCRes = resSummary.bySkuLoc.get(ck)?.totalQty || 0;
+      const cRes = Math.max(0, rawCRes - (selfReservedBySkuLoc.get(ck) || 0));
       const cBatch = claimedInBatch.get(ck) || 0;
       const cFree = Math.max(0, cPhys - cRes - cBatch);
       if (cFree > 0) {
