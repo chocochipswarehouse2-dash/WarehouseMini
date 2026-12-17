@@ -1,13 +1,12 @@
 {
-  "version": "v2.84.2",
-  "versionCode": 1042,
+  "version": "v2.84.3",
+  "versionCode": 1043,
   "buildDate": "17 Desember 2026",
-  "buildHash": "wms-261217-v1042-1432",
-  "releaseTitle": "WMS v2.84.2 — Dipesan Semua Lokasi Perbaikan & Split Cetak Picking A4 per Gedung",
+  "buildHash": "wms-261217-v1043-1439",
+  "releaseTitle": "WMS v2.84.3 — Hapus Awalan Size | Saat Produk Tanpa Warna di Stiker QR",
   "releaseNotes": [
-    "Tampilkan status Dipesan + Lepas Kunci untuk order manual pada lokasi DF/CC/PMK/SORTIR",
-    "Perjelas pemisahan Staging OFFLINE (Refill Store/Bazaar) vs ONLINE (Marketplace) dari Keranjang Inventory",
-    "Sambungkan Split Tugas Picking per Gedung ke pengiriman tugas & cetak SJ Picking A4 terpisah per gedung"
+    "Hilangkan awalan 'Size",
+    "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."
   ],
   "minSupportedVersion": "v2.0.0"
 }

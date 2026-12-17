@@ -4,6 +4,10 @@
 
 ---
 
+## v2.84.3 — 17 Desember 2026
+- **Hapus Awalan `Size |` Saat Produk Tanpa Warna di Stiker QR Thermal (`thermalBarcodeEngine.ts`, `SingleThermalLabel.tsx`, `KatalogBarcodeModal.tsx`)**:
+  - Menghilangkan teks fallback **`Size | `** pada baris varian stiker QR ketika produk tidak memiliki warna terpisah (`color` kosong), sehingga varian seperti **`Cherry Blossom`**, **`Pink Ribbon`**, atau size tunggal **`S`** tampil bersih langsung tanpa imbuhan `Size |` di preview maupun hasil cetak thermal (**0 byte Supabase egress**).
+
 ## v2.84.2 — 17 Desember 2026
 - **Tampilkan `Dipesan` Semua Lokasi (`DF/CC/PMK/SORTIR`), Mapping Staging Order Inventory & Split Cetak Picking A4 per Gedung (`InventoryList.tsx`, `stockReservationService.ts`, `onlineFulfilmentService.ts`)**:
   - **Kolom `Dipesan` Semua Lokasi (`InventoryList.tsx`)**: Menampilkan angka kunci `Dipesan` (+ rincian pengunci & tombol 1-klik **`Lepas Kunci`**) untuk seluruh lokasi berstok termasuk area Perbaikan (`DF`, `CC`, `PMK`, `SORTIR`) yang diorder manual lewat Keranjang Inventory, sementara kolom `Tersedia` tetap menampilkan `Jangan Pick`.

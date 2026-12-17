@@ -144,8 +144,9 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
                   <div class="thermal-line-variant-row">
                     ${cleanColor
                       ? `<span class="thermal-line-variant" title="${escapeHtml(cleanColor)}">${escapeHtml(cleanColor)}</span>`
-                      : `<span class="thermal-size-label">Size</span>`}
-                    ${cleanSize ? `<span class="thermal-size-sep">|</span><span class="thermal-size-value">${escapeHtml(cleanSize)}</span>` : ''}
+                      : ''}
+                    ${cleanColor && cleanSize ? `<span class="thermal-size-sep">|</span>` : ''}
+                    ${cleanSize ? `<span class="thermal-size-value">${escapeHtml(cleanSize)}</span>` : ''}
                   </div>` : ''}
                 </div>
                 <div class="thermal-info-hairline"></div>
@@ -591,36 +592,31 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
                         if (!previewColor && !previewSize) return null;
                         return (
                           <div className="flex items-baseline justify-start min-w-0" style={{ gap: '1.1mm' }}>
-                            {previewColor ? (
+                            {previewColor && (
                               <span
                                 className="font-semibold text-black truncate min-w-0"
                                 style={{ fontSize: '9.1pt', lineHeight: 1.05 }}
                               >
                                 {previewColor}
                               </span>
-                            ) : (
+                            )}
+                            {previewColor && previewSize && (
                               <span
-                                className="font-semibold text-black shrink-0 whitespace-nowrap"
+                                className="font-normal text-black shrink-0"
                                 style={{ fontSize: '9.1pt', lineHeight: 1.05 }}
                               >
-                                Size
+                                |
                               </span>
                             )}
                             {previewSize && (
-                              <>
-                                <span
-                                  className="font-normal text-black shrink-0"
-                                  style={{ fontSize: '9.1pt', lineHeight: 1.05 }}
-                                >
-                                  |
-                                </span>
-                                <span
-                                  className="font-extrabold text-black shrink-0 whitespace-nowrap"
-                                  style={{ fontSize: '9.1pt', lineHeight: 1.05 }}
-                                >
-                                  {previewSize}
-                                </span>
-                              </>
+                              <span
+                                className={`font-extrabold text-black ${
+                                  previewColor ? 'shrink-0 whitespace-nowrap' : 'truncate min-w-0'
+                                }`}
+                                style={{ fontSize: '9.1pt', lineHeight: 1.05 }}
+                              >
+                                {previewSize}
+                              </span>
                             )}
                           </div>
                         );

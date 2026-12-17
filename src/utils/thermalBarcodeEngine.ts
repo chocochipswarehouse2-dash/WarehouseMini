@@ -403,11 +403,7 @@ export function buildThermalPrintHtml(
         const variantTextForMetrics =
           color && cleanVar
             ? `${color} | ${cleanVar}`
-            : color
-              ? color
-              : cleanVar
-                ? `Size | ${cleanVar}`
-                : '';
+            : color || cleanVar || '';
         const { namePt, variantPt, skuPt, pricePt, tagPt } = getAutoQrTextMetrics({
           mainName: mainName || qrRow1,
           variantText: variantTextForMetrics,
@@ -446,16 +442,16 @@ export function buildThermalPrintHtml(
                     }; font-style: ${varStyle}; color: #000000; line-height: 1.05; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(
                       color
                     )}</span>`
-                  : cleanVar
-                    ? `<span style="font-size: ${variantPt}pt; font-weight: ${
-                        config.variantBold ? '700' : '600'
-                      }; font-style: ${varStyle}; color: #000000; line-height: 1.05; flex-shrink: 0; white-space: nowrap;">Size</span>`
-                    : '') +
+                  : '') +
+                (color && cleanVar
+                  ? `<span style="font-size: ${variantPt}pt; font-weight: 400; color: #000000; line-height: 1.05; flex-shrink: 0;">|</span>`
+                  : '') +
                 (cleanVar
-                  ? `<span style="font-size: ${variantPt}pt; font-weight: 400; color: #000000; line-height: 1.05; flex-shrink: 0;">|</span>` +
-                    `<span style="font-size: ${variantPt}pt; font-weight: 800; font-style: ${varStyle}; color: #000000; line-height: 1.05; flex-shrink: 0; white-space: nowrap;">${escapeHtml(
-                      cleanVar
-                    )}</span>`
+                  ? `<span style="font-size: ${variantPt}pt; font-weight: 800; font-style: ${varStyle}; color: #000000; line-height: 1.05; ${
+                      color
+                        ? 'flex-shrink: 0; white-space: nowrap;'
+                        : 'min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;'
+                    }">${escapeHtml(cleanVar)}</span>`
                   : '') +
                 `</div>`
               : '') +

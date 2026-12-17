@@ -113,11 +113,7 @@ export const SingleThermalLabel: React.FC<SingleThermalLabelProps> = ({
     const variantTextForMetrics =
       color && cleanVar
         ? `${color} | ${cleanVar}`
-        : color
-          ? color
-          : cleanVar
-            ? `Size | ${cleanVar}`
-            : '';
+        : color || cleanVar || '';
     const { namePt, variantPt, skuPt, pricePt, tagPt } = getAutoQrTextMetrics({
       mainName: mainName || qrRow1,
       variantText: variantTextForMetrics,
@@ -169,7 +165,7 @@ export const SingleThermalLabel: React.FC<SingleThermalLabelProps> = ({
                 }`}
                 title={variantTextForMetrics}
               >
-                {color ? (
+                {color && (
                   <span
                     style={{
                       fontSize: `${variantPt * z}pt`,
@@ -182,46 +178,33 @@ export const SingleThermalLabel: React.FC<SingleThermalLabelProps> = ({
                   >
                     {color}
                   </span>
-                ) : cleanVar ? (
+                )}
+                {color && cleanVar && (
                   <span
                     style={{
                       fontSize: `${variantPt * z}pt`,
-                      fontWeight: config.variantBold ? 700 : 600,
+                      fontWeight: 400,
+                      color: '#000000',
+                      lineHeight: 1.05,
+                    }}
+                    className="shrink-0"
+                  >
+                    |
+                  </span>
+                )}
+                {cleanVar && (
+                  <span
+                    style={{
+                      fontSize: `${variantPt * z}pt`,
+                      fontWeight: 800,
                       fontStyle: config.variantItalic ? 'italic' : 'normal',
                       color: '#000000',
                       lineHeight: 1.05,
                     }}
-                    className="shrink-0 whitespace-nowrap"
+                    className={color ? 'shrink-0 whitespace-nowrap' : 'min-w-0 truncate'}
                   >
-                    Size
+                    {cleanVar}
                   </span>
-                ) : null}
-                {cleanVar && (
-                  <>
-                    <span
-                      style={{
-                        fontSize: `${variantPt * z}pt`,
-                        fontWeight: 400,
-                        color: '#000000',
-                        lineHeight: 1.05,
-                      }}
-                      className="shrink-0"
-                    >
-                      |
-                    </span>
-                    <span
-                      style={{
-                        fontSize: `${variantPt * z}pt`,
-                        fontWeight: 800,
-                        fontStyle: config.variantItalic ? 'italic' : 'normal',
-                        color: '#000000',
-                        lineHeight: 1.05,
-                      }}
-                      className="shrink-0 whitespace-nowrap"
-                    >
-                      {cleanVar}
-                    </span>
-                  </>
                 )}
               </div>
             )}
