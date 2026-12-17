@@ -1,0 +1,532 @@
+import type { LogProdukItem } from '../types';
+import {
+  getAreaFromLokasi,
+  insertLogProduk,
+  supabaseFetch,
+} from './supabase';
+import { loadLocalRackCapacityConfig } from './rackCapacityService';
+
+export type StagingLocationCode = 'ONLINE' | 'OFFLINE';
+
+export interface BinReservationHolder {
+  no_sj: string;
+  qty: number;
+  status: string;
+  tujuan?: string;
+  created_at?: string;
+}
+
+export interface BinReservationEntry {
+  totalQty: number;
+  holders: BinReservationHolder[];
+}
+
+export interface BinReservationSummary {
+  /** Key: `${SKU}__${LOKASI}` */
+  bySkuLoc: Map<string, BinReservationEntry>;
+  /** Total reserved qty per SKU across all racks */
+  bySkuTotal: Map<string, number>;
+  /** Reservations whose lokasi was empty/comma/unscoped */
+  unscopedBySku: Map<string, BinReservationEntry>;
+  ttlHours: number;
+  fetchedAt: number;
+}
+
+const BIN_RESERVATIONS_SWR_MS = 30_000;
+let cachedBinReservations: BinReservationSummary | null = null;
+let inflightBinReservationsPromise: Promise<BinReservationSummary> | null = null;
+
+export function invalidateBinReservationsCache(): void {
+  cachedBinReservations = null;
+}
+
+export function buildSkuLocReservationKey(sku: string, lokasi: string): string {
+  return `${String(sku || '').trim().toUpperCase()}__${String(lokasi || '').trim().toUpperCase()}`;
+}
+
+/**
+ * Fetch active bin-level reservations (`Dipesan`) across ALL active picking queues (`status != SELESAI`)
+ * applying Layer 1 (status release), Layer 2 (TTL expiration default 24h), and SWR 30s cache.
+ */
+export async function fetchActiveBinReservations(
+  ttlHoursOverride?: number,
+  options?: { forceRefresh?: boolean }
+): Promise<BinReservationSummary> {
+  const cfg = loadLocalRackCapacityConfig();
+  const ttlHours = Math.max(
+    1,
+    Math.min(168, Number(ttlHoursOverride ?? cfg.reservationTtlHours) || 24)
+  );
+  const forceRefresh = Boolean(options?.forceRefresh);
+  const now = Date.now();
+
+  if (
+    !forceRefresh &&
+    cachedBinReservations &&
+    cachedBinReservations.ttlHours === ttlHours &&
+    now - cachedBinReservations.fetchedAt < BIN_RESERVATIONS_SWR_MS
+  ) {
+    return cachedBinReservations;
+  }
+
+  if (!forceRefresh && inflightBinReservationsPromise) {
+    return inflightBinReservationsPromise;
+  }
+
+  const run = (async (): Promise<BinReservationSummary> => {
+    const bySkuLoc = new Map<string, BinReservationEntry>();
+    const bySkuTotal = new Map<string, number>();
+    const unscopedBySku = new Map<string, BinReservationEntry>();
+
+    const cutoffMs = Date.now() - ttlHours * 60 * 60 * 1000;
+    const cutoffIso = new Date(cutoffMs).toISOString();
+
+    try {
+      const rows = await supabaseFetch<
+        Array<{
+          id?: number | string;
+          no_sj?: string;
+          sku?: string;
+          qty_req?: number;
+          qty_picked?: number;
+          lokasi?: string;
+          status?: string;
+          tujuan?: string;
+          created_at?: string;
+        }>
+      >(
+        'picking_list',
+        'GET',
+        null,
+        `select=id,no_sj,sku,qty_req,qty_picked,lokasi,status,tujuan,created_at&status=neq.SELESAI&created_at=gte.${encodeURIComponent(
+          cutoffIso
+        )}&order=created_at.desc&limit=1000`
+      );
+
+      for (const r of Array.isArray(rows) ? rows : []) {
+        const sku = String(r.sku || '').trim().toUpperCase();
+        const noSj = String(r.no_sj || '').trim().toUpperCase();
+        const st = String(r.status || 'PENDING').trim().toUpperCase();
+        if (!sku || !noSj) continue;
+        // Layer 1: Ignore completed / empty-mark rows
+        if (st === 'SELESAI' || st === 'KOSONG' || st === 'BATAL') continue;
+
+        // Layer 2: Strict TTL cutoff check
+        if (r.created_at) {
+          const ts = new Date(r.created_at).getTime();
+          if (Number.isFinite(ts) && ts < cutoffMs) continue;
+        }
+
+        const remaining = Math.max(0, (Number(r.qty_req) || 0) - (Number(r.qty_picked) || 0));
+        if (remaining <= 0) continue;
+
+        bySkuTotal.set(sku, (bySkuTotal.get(sku) || 0) + remaining);
+
+        const rawLok = String(r.lokasi || '').trim().toUpperCase();
+        const area = rawLok ? getAreaFromLokasi(rawLok) : 'Anomali';
+        const isValidSingleRack =
+          Boolean(rawLok) &&
+          !rawLok.includes(',') &&
+          rawLok !== '-' &&
+          area !== 'Staging' &&
+          area !== 'Anomali';
+
+        const holder: BinReservationHolder = {
+          no_sj: noSj,
+          qty: remaining,
+          status: st,
+          tujuan: r.tujuan,
+          created_at: r.created_at,
+        };
+
+        const targetMap = isValidSingleRack ? bySkuLoc : unscopedBySku;
+        const mapKey = isValidSingleRack ? buildSkuLocReservationKey(sku, rawLok) : sku;
+        let entry = targetMap.get(mapKey);
+        if (!entry) {
+          entry = { totalQty: 0, holders: [] };
+          targetMap.set(mapKey, entry);
+        }
+        entry.totalQty += remaining;
+        const existingHolder = entry.holders.find((h) => h.no_sj === noSj);
+        if (existingHolder) {
+          existingHolder.qty += remaining;
+        } else {
+          entry.holders.push(holder);
+        }
+      }
+    } catch (err) {
+      console.warn('[ATP] Gagal memuat antrean Dipesan (fail-safe):', err);
+    }
+
+    const summary: BinReservationSummary = {
+      bySkuLoc,
+      bySkuTotal,
+      unscopedBySku,
+      ttlHours,
+      fetchedAt: Date.now(),
+    };
+    cachedBinReservations = summary;
+    return summary;
+  })();
+
+  inflightBinReservationsPromise = run;
+  try {
+    return await run;
+  } finally {
+    if (inflightBinReservationsPromise === run) {
+      inflightBinReservationsPromise = null;
+    }
+  }
+}
+
+/**
+ * Layer 3 Anti-Stok-Nyangkut: 1-Click `Lepas Kunci` for Admin / Warehouse.
+ * Marks active `picking_list` hold rows for the given SJ + SKU (+ optional lokasi) as SELESAI
+ * without altering `log_produk` (safe even when operator did manual `#OUT` without `[invoice_picking]`).
+ */
+export async function releaseBinReservationLock(params: {
+  noSj: string;
+  sku: string;
+  lokasi?: string;
+  actor: string;
+}): Promise<boolean> {
+  const noSj = String(params.noSj || '').trim().toUpperCase();
+  const sku = String(params.sku || '').trim().toUpperCase();
+  const actor = String(params.actor || 'Admin').trim();
+  if (!noSj || !sku) return false;
+
+  try {
+    let cond = `no_sj=eq.${encodeURIComponent(noSj)}&sku=eq.${encodeURIComponent(sku)}&status=neq.SELESAI`;
+    const cleanLok = String(params.lokasi || '').trim().toUpperCase();
+    if (cleanLok && cleanLok !== '-') {
+      cond += `&lokasi=ilike.${encodeURIComponent(cleanLok)}`;
+    }
+    await supabaseFetch(
+      'picking_list',
+      'PATCH',
+      {
+        status: 'SELESAI',
+        catatan: `[LEPAS KUNCI ATP oleh ${actor}]`,
+      },
+      cond
+    );
+  } catch {
+    try {
+      const fallbackCond = `no_sj=eq.${encodeURIComponent(noSj)}&sku=eq.${encodeURIComponent(sku)}&status=neq.SELESAI`;
+      await supabaseFetch('picking_list', 'PATCH', { status: 'SELESAI' }, fallbackCond);
+    } catch (err) {
+      console.warn('[ATP] Gagal melepas kunci Dipesan:', err);
+      return false;
+    }
+  }
+
+  invalidateBinReservationsCache();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('wms_picking_list_updated'));
+  }
+  return true;
+}
+
+/**
+ * Determine whether a completed picking SJ should auto-transfer picked qty to Staging `ONLINE` or `OFFLINE`.
+ * Peminjaman (`PJM-`, `SPS-`) returns `null` (waits for simple manual `#IN` at Studio/LIVE).
+ */
+export function resolveStagingTargetForPicking(
+  noSj?: string | null,
+  tujuan?: string | null
+): StagingLocationCode | null {
+  const sj = String(noSj || '').trim().toUpperCase();
+  const tj = String(tujuan || '').trim().toUpperCase();
+  if (!sj && !tj) return null;
+
+  // Peminjaman stays simple: no auto staging IN
+  if (sj.startsWith('PJM') || sj.startsWith('SPS') || tj.includes('PEMINJAMAN') || tj.includes('STUDIO')) {
+    return null;
+  }
+
+  // Offline / Store Surat Jalan distribution -> OFFLINE
+  if (
+    sj.startsWith('SJ') ||
+    sj.startsWith('DST') ||
+    sj.startsWith('DO-') ||
+    tj.includes('DISTRIBUSI') ||
+    (tj.includes('STORE') && !sj.startsWith('MS') && !sj.startsWith('SHP') && !sj.startsWith('TTK'))
+  ) {
+    return 'OFFLINE';
+  }
+
+  // Online / Marketplace / Manual Shipment / Alter / Retur -> ONLINE
+  if (
+    sj.startsWith('SHP') ||
+    sj.startsWith('TTK') ||
+    sj.startsWith('TKT') ||
+    sj.startsWith('TIK') ||
+    sj.startsWith('WEB') ||
+    sj.startsWith('WOO') ||
+    sj.startsWith('IGL') ||
+    sj.startsWith('MS') ||
+    sj.startsWith('AR') ||
+    sj.startsWith('RTR') ||
+    sj.startsWith('ORD') ||
+    sj.startsWith('BATCH') ||
+    tj.includes('SHOPEE') ||
+    tj.includes('TIKTOK') ||
+    tj.includes('WEBSITE') ||
+    tj.includes('WOOCOMMERCE') ||
+    tj.includes('MARKETPLACE') ||
+    tj.includes('MANUAL') ||
+    tj.includes('RETUR')
+  ) {
+    return 'ONLINE';
+  }
+
+  return null;
+}
+
+/**
+ * Step 2A (Pick -> Staging):
+ * Immediately after picker `#OUT` completes a picking list, auto-IN the picked items to `ONLINE` or `OFFLINE`.
+ * Protected by Master Kill-Switch (`enableAutoStagingTransfer`) and `invoice=eq.STAGE-IN-...` idempotency.
+ */
+export async function triggerAutoStagingInForPicking(params: {
+  noSj: string;
+  invoicePicking?: string;
+  tujuan?: string;
+  operator: string;
+  items: Array<{ sku: string; nama_produk?: string; size?: string; qty: number; sourceLokasi?: string }>;
+}): Promise<{ executed: boolean; stagingLoc: StagingLocationCode | null; insertedCount: number }> {
+  const cfg = loadLocalRackCapacityConfig();
+  if (cfg.enableAutoStagingTransfer === false) {
+    return { executed: false, stagingLoc: null, insertedCount: 0 };
+  }
+
+  const stagingLoc = resolveStagingTargetForPicking(params.noSj, params.tujuan);
+  if (!stagingLoc) {
+    return { executed: false, stagingLoc: null, insertedCount: 0 };
+  }
+
+  const cleanRef = String(params.invoicePicking || params.noSj || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+  if (!cleanRef) return { executed: false, stagingLoc, insertedCount: 0 };
+
+  const stageInvoice = `STAGE-IN-${cleanRef}`;
+
+  // Aggregate items by SKU
+  const qtyBySku = new Map<string, { sku: string; nama_produk: string; size: string; qty: number; sources: Set<string> }>();
+  for (const it of params.items || []) {
+    const sku = String(it.sku || '').trim().toUpperCase();
+    const qty = Math.max(0, Number(it.qty) || 0);
+    if (!sku || qty <= 0) continue;
+    const prev = qtyBySku.get(sku);
+    if (prev) {
+      prev.qty += qty;
+      if (it.sourceLokasi) prev.sources.add(it.sourceLokasi);
+    } else {
+      qtyBySku.set(sku, {
+        sku,
+        nama_produk: it.nama_produk || sku,
+        size: it.size || '-',
+        qty,
+        sources: new Set(it.sourceLokasi ? [it.sourceLokasi] : []),
+      });
+    }
+  }
+  if (qtyBySku.size === 0) return { executed: false, stagingLoc, insertedCount: 0 };
+
+  // Idempotency check against log_produk
+  const alreadyStageInBySku = new Map<string, number>();
+  try {
+    const existing = await supabaseFetch<Array<{ sku?: string; qty?: number }>>(
+      'log_produk',
+      'GET',
+      null,
+      `select=sku,qty&invoice=eq.${encodeURIComponent(stageInvoice)}&type=eq.IN&limit=500`
+    );
+    for (const row of Array.isArray(existing) ? existing : []) {
+      const s = String(row.sku || '').trim().toUpperCase();
+      if (s) alreadyStageInBySku.set(s, (alreadyStageInBySku.get(s) || 0) + (Number(row.qty) || 0));
+    }
+  } catch {
+    // Proceed safely if lookup fails
+  }
+
+  const nowIso = new Date().toISOString();
+  const logsIn: LogProdukItem[] = [];
+  for (const entry of qtyBySku.values()) {
+    const already = alreadyStageInBySku.get(entry.sku) || 0;
+    const delta = Math.max(0, entry.qty - already);
+    if (delta <= 0) continue;
+    const srcText = Array.from(entry.sources).slice(0, 3).join(',');
+    logsIn.push({
+      type: 'IN',
+      invoice: stageInvoice,
+      sku: entry.sku,
+      nama_produk: entry.nama_produk,
+      size: entry.size,
+      area: 'Staging',
+      lokasi: stagingLoc,
+      qty: delta,
+      operator: params.operator || 'Picking Auto-Stage',
+      keterangan: `AUTO_STAGE_IN|${params.noSj}${srcText ? `|dari:${srcText}` : ''}`,
+      created_at: nowIso,
+    });
+  }
+
+  if (logsIn.length === 0) {
+    return { executed: true, stagingLoc, insertedCount: 0 };
+  }
+
+  await insertLogProduk(logsIn);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('wms_sku_locations_patched', {
+        detail: { skus: logsIn.map((l) => l.sku), source: 'auto_stage_in' },
+      })
+    );
+  }
+  return { executed: true, stagingLoc, insertedCount: logsIn.length };
+}
+
+/**
+ * Step 2B (Idempotent Staging Exit with Anti-Minus Guard):
+ * Exits items from Staging (`ONLINE` on Scan Packing / Handover, `OFFLINE` on Pengecekan SJ Selesai).
+ * - Idempotent: tracks `EXIT-${stagingLoc}-${refCode}` in `log_produk` so Pack + Handover never double-OUT.
+ * - Anti-Minus Guard: queries live `stok_real_fisik` at `stagingLoc` and caps exit qty to `liveQty >= 0`
+ *   so staging locations NEVER go negative even if a picker previously skipped scan picking.
+ */
+export async function triggerIdempotentStagingExit(params: {
+  stagingLoc: StagingLocationCode;
+  refCode: string;
+  operator: string;
+  items: Array<{ sku: string; nama_produk?: string; size?: string; qty: number }>;
+}): Promise<{ executed: boolean; exitedCount: number; skippedInsufficientCount: number }> {
+  const cfg = loadLocalRackCapacityConfig();
+  if (cfg.enableAutoStagingTransfer === false) {
+    return { executed: false, exitedCount: 0, skippedInsufficientCount: 0 };
+  }
+
+  const cleanRef = String(params.refCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+  if (!cleanRef) return { executed: false, exitedCount: 0, skippedInsufficientCount: 0 };
+
+  const exitInvoice = `EXIT-${params.stagingLoc}-${cleanRef}`;
+
+  const qtyBySku = new Map<string, { sku: string; nama_produk: string; size: string; qty: number }>();
+  for (const it of params.items || []) {
+    const sku = String(it.sku || '').trim().toUpperCase();
+    const qty = Math.max(0, Number(it.qty) || 0);
+    if (!sku || qty <= 0) continue;
+    const prev = qtyBySku.get(sku);
+    if (prev) {
+      prev.qty += qty;
+    } else {
+      qtyBySku.set(sku, {
+        sku,
+        nama_produk: it.nama_produk || sku,
+        size: it.size || '-',
+        qty,
+      });
+    }
+  }
+  if (qtyBySku.size === 0) {
+    return { executed: false, exitedCount: 0, skippedInsufficientCount: 0 };
+  }
+
+  // 1. Check idempotency in log_produk
+  const alreadyExitedBySku = new Map<string, number>();
+  try {
+    const existing = await supabaseFetch<Array<{ sku?: string; qty?: number }>>(
+      'log_produk',
+      'GET',
+      null,
+      `select=sku,qty&invoice=eq.${encodeURIComponent(exitInvoice)}&type=eq.OUT&limit=500`
+    );
+    for (const row of Array.isArray(existing) ? existing : []) {
+      const s = String(row.sku || '').trim().toUpperCase();
+      if (s) alreadyExitedBySku.set(s, (alreadyExitedBySku.get(s) || 0) + (Number(row.qty) || 0));
+    }
+  } catch {
+    // Continue safely
+  }
+
+  const pendingItems: Array<{ sku: string; nama_produk: string; size: string; delta: number }> = [];
+  for (const entry of qtyBySku.values()) {
+    const already = alreadyExitedBySku.get(entry.sku) || 0;
+    const delta = Math.max(0, entry.qty - already);
+    if (delta > 0) {
+      pendingItems.push({ sku: entry.sku, nama_produk: entry.nama_produk, size: entry.size, delta });
+    }
+  }
+
+  if (pendingItems.length === 0) {
+    return { executed: true, exitedCount: 0, skippedInsufficientCount: 0 };
+  }
+
+  // 2. Anti-Minus Guard: query live staging stock at `stok_real_fisik`
+  const liveQtyBySku = new Map<string, number>();
+  const skuList = pendingItems.map((p) => p.sku);
+  const CHUNK_SIZE = 50;
+  for (let i = 0; i < skuList.length; i += CHUNK_SIZE) {
+    const chunk = skuList.slice(i, i + CHUNK_SIZE);
+    const inClause = chunk.map((s) => `"${s.replace(/"/g, '""')}"`).join(',');
+    try {
+      const rows = await supabaseFetch<Array<{ sku?: string; qty?: number }>>(
+        'stok_real_fisik',
+        'GET',
+        null,
+        `select=sku,qty&lokasi=eq.${encodeURIComponent(params.stagingLoc)}&sku=in.(${encodeURIComponent(inClause)})&limit=500`
+      );
+      for (const r of Array.isArray(rows) ? rows : []) {
+        const s = String(r.sku || '').trim().toUpperCase();
+        if (s) liveQtyBySku.set(s, (liveQtyBySku.get(s) || 0) + Math.max(0, Number(r.qty) || 0));
+      }
+    } catch (err) {
+      console.warn('[StagingExit] Gagal membaca stok staging live (skip exit demi cegah minus):', err);
+      return { executed: false, exitedCount: 0, skippedInsufficientCount: pendingItems.length };
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const logsOut: LogProdukItem[] = [];
+  let skippedInsufficientCount = 0;
+
+  for (const p of pendingItems) {
+    const liveQty = liveQtyBySku.get(p.sku) || 0;
+    const safeExitQty = Math.min(p.delta, liveQty);
+    if (safeExitQty <= 0) {
+      skippedInsufficientCount++;
+      continue;
+    }
+    logsOut.push({
+      type: 'OUT',
+      invoice: exitInvoice,
+      sku: p.sku,
+      nama_produk: p.nama_produk,
+      size: p.size,
+      area: 'Staging',
+      lokasi: params.stagingLoc,
+      qty: safeExitQty,
+      operator: params.operator || 'Staging Exit',
+      keterangan: `AUTO_STAGE_EXIT|${params.refCode}`,
+      created_at: nowIso,
+    });
+  }
+
+  if (logsOut.length === 0) {
+    return { executed: true, exitedCount: 0, skippedInsufficientCount };
+  }
+
+  await insertLogProduk(logsOut);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('wms_sku_locations_patched', {
+        detail: { skus: logsOut.map((l) => l.sku), source: 'auto_stage_exit' },
+      })
+    );
+  }
+  return { executed: true, exitedCount: logsOut.length, skippedInsufficientCount };
+}

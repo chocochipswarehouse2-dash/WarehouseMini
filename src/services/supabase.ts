@@ -475,6 +475,9 @@ export function getAreaFromLokasi(lokasi: string, _area?: string): string {
     }
   }
 
+  // 0C. Staging Locations (ONLINE / OFFLINE) -> Area 'Staging' (DO NOT PICK, masuk komparasi Siap Jual)
+  if (l === 'ONLINE' || l === 'OFFLINE' || raw === 'ONLINE' || raw === 'OFFLINE') return 'Staging';
+
   // 1. Warehouse: A001-A100, B001-B100, C001-C100, D001-D100, E001-E100 (supports 1-4 digits or dash e.g. A01, A-01, B005, E001)
   if (/^[ABCDE]-?\d{1,4}$/.test(l)) return 'Warehouse';
 
@@ -593,6 +596,7 @@ export function getPickingPriority(lokasi: string, area?: string): number {
   const cleanLok = stripLocationQtySuffix(raw);
   const locArea = getAreaFromLokasi(cleanLok, area);
   if (locArea === 'Anomali') return 5;
+  if (locArea === 'Staging') return 6;
 
   // Dynamic Area Rules configured via Setup Area & Lokasi take precedence
   const dynRule = getRegisteredAreaRule(locArea);
@@ -631,7 +635,7 @@ export function isWarehouseLocation(lokasi: string, area?: string): boolean {
   }
 
   const locArea = getAreaFromLokasi(lok, area);
-  if (locArea === 'Perbaikan' || locArea === 'Anomali' || locArea === 'Sortir') {
+  if (locArea === 'Perbaikan' || locArea === 'Anomali' || locArea === 'Sortir' || locArea === 'Staging') {
     return false;
   }
   const priority = getPickingPriority(lok, area);
@@ -653,7 +657,7 @@ export function isPickingEligibleForPengecekan(lokasi: string, area?: string): b
     return false;
   }
   const locArea = getAreaFromLokasi(lok, area);
-  if (locArea === 'Perbaikan' || locArea === 'Anomali' || locArea === 'Sortir') return false;
+  if (locArea === 'Perbaikan' || locArea === 'Anomali' || locArea === 'Sortir' || locArea === 'Staging') return false;
 
   const dynRule = getRegisteredAreaRule(locArea);
   if (dynRule) {
@@ -8523,6 +8527,24 @@ export async function completePickingSuratJalanSupabase(
       }
       if (logsOut.length > 0) {
         await insertLogProduk(logsOut);
+        try {
+          const { triggerAutoStagingInForPicking } = await import('./stockReservationService');
+          await triggerAutoStagingInForPicking({
+            noSj: cleanNoSj,
+            invoicePicking: items.find((x) => x.invoice_picking)?.invoice_picking || cleanNoSj,
+            tujuan: items[0]?.tujuan,
+            operator: finalPickerName,
+            items: logsOut.map((l) => ({
+              sku: l.sku,
+              nama_produk: l.nama_produk,
+              size: l.size,
+              qty: l.qty,
+              sourceLokasi: l.lokasi,
+            })),
+          });
+        } catch (stageErr) {
+          console.warn('[AutoStaging] Gagal memindahkan stok picking ke Staging (non-blocking):', stageErr);
+        }
       }
     } catch (logErr) {
       console.warn('Error creating OUT log for picking:', logErr);

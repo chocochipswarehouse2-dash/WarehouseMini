@@ -1991,6 +1991,29 @@ export async function commitUniversalHandoverSession(params: {
     invalidateIgLiveOrdersCache(false);
   }
 
+  // 4.5. Idempotent Staging Exit (ONLINE) untuk setiap pesanan yang diserahkan ke kurir
+  import('./stockReservationService')
+    .then(({ triggerIdempotentStagingExit }) =>
+      Promise.all(
+        entries.map((e) =>
+          triggerIdempotentStagingExit({
+            stagingLoc: 'ONLINE',
+            refCode: e.order.order_no,
+            operator: params.operatorName || 'Admin',
+            items: (e.order.items || [])
+              .filter((it) => it.item_type !== 'packaging' && it.sku)
+              .map((it) => ({
+                sku: it.sku,
+                nama_produk: it.nama_produk,
+                size: it.size,
+                qty: Math.max(1, Number(it.qty) || 1),
+              })),
+          }).catch(() => {})
+        )
+      )
+    )
+    .catch(() => {});
+
   // 5. Simpan histori dokumen serah terima ke Supabase B (or system_docs fallback)
   const existing = await fetchUniversalHandoverSessions(false).catch(() => [] as UniversalHandoverSession[]);
   const updatedList = [newSession, ...existing].slice(0, MAX_HISTORY_DOCS_ROWS);
@@ -2344,6 +2367,29 @@ export async function saveUniversalPackingRecord(params: {
     ).catch((err) => {
       console.warn('[UniversalPacking] Gagal update status ready_pickup online_orders:', err);
     });
+  }
+
+  // Idempotent Staging Exit (ONLINE) saat Scan Packing selesai ('sesuai') untuk order non-manual
+  if (computedStatus === 'sesuai' && params.order.source !== 'manual_packing') {
+    import('./stockReservationService')
+      .then(({ triggerIdempotentStagingExit }) =>
+        triggerIdempotentStagingExit({
+          stagingLoc: 'ONLINE',
+          refCode: params.order.order_no,
+          operator: params.operatorName || 'Packer',
+          items: (params.expectedItems || [])
+            .filter((it) => it.item_type !== 'packaging' && it.sku)
+            .map((it) => ({
+              sku: it.sku,
+              nama_produk: it.nama_produk,
+              size: it.size,
+              qty: Math.max(1, Number(it.scanned_qty) || Number(it.expected_qty) || 1),
+            })),
+        })
+      )
+      .catch((err) => {
+        console.warn('[UniversalPacking] Gagal exit Staging ONLINE (non-blocking):', err);
+      });
   }
 
   const existing = await fetchUniversalPackingRecords(false).catch(() => [] as UniversalPackingRecord[]);

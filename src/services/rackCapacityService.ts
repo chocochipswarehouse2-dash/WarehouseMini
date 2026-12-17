@@ -135,6 +135,17 @@ export const DEFAULT_CUSTOM_AREAS: CustomAreaDefinition[] = [
     isBuiltIn: true,
     description: 'Cuci (CC), Permak (PMK), Defect (DF), Sortir — dikecualikan dari picking otomatis',
   },
+  {
+    id: 'area_staging',
+    name: 'Staging',
+    shortLabel: 'Staging',
+    color: 'slate',
+    pickingPriority: 6,
+    eligibleForPengecekanSJ: false,
+    isUnlimitedCapacity: true,
+    isBuiltIn: true,
+    description: 'Lokasi meja packing Online & cek SJ Offline (DO NOT PICK, tetap masuk komparasi DealPOS)',
+  },
 ];
 
 export const DEFAULT_DEALPOS_COMPARISON_GROUPS: DealposComparisonGroup[] = [
@@ -142,7 +153,7 @@ export const DEFAULT_DEALPOS_COMPARISON_GROUPS: DealposComparisonGroup[] = [
     id: 'comp_commercial',
     label: 'Siap Jual (Gudang Utama)',
     color: 'blue',
-    wmsAreas: ['Warehouse', 'Kolian', 'Koli', 'Blok F', 'Transit', 'Aksesoris', 'OnProgress'],
+    wmsAreas: ['Warehouse', 'Kolian', 'Koli', 'Blok F', 'Transit', 'Aksesoris', 'OnProgress', 'Staging'],
     dealposChannels: ['MAP', 'LIVE', 'STUDIO'],
     fallbackChannels: ['WH'],
     fallbackAreaOnDpOnly: 'Warehouse',
@@ -294,6 +305,130 @@ export const DEFAULT_ABCD_TO_KOLI_RULE: AbcdToKoliRuleConfig = {
   evacuatePercent: 60,
 };
 
+export type PickingChannelId = 'online' | 'sj_store' | 'peminjaman' | 'manual_retur';
+export type PickingSourceStepType = 'BUILDING' | 'STORE' | 'REPAIR';
+export type PickingRackSortOrder = 'RACK_ASC' | 'QTY_DESC' | 'QTY_ASC';
+
+export interface PickingSourceStep {
+  id: string;
+  type: PickingSourceStepType;
+  buildingId?: string;
+  label?: string;
+  enabled: boolean;
+}
+
+export interface PickingChannelStrategy {
+  channelId: PickingChannelId;
+  label: string;
+  steps: PickingSourceStep[];
+  includeOnProgressAsP1: boolean;
+  splitPickingByBuilding: boolean;
+  splitBlokF: boolean;
+  rackSortOrder: PickingRackSortOrder;
+}
+
+export const DEFAULT_PICKING_CHANNEL_PRIORITY_ORDER: PickingChannelId[] = [
+  'online',
+  'manual_retur',
+  'peminjaman',
+  'sj_store',
+];
+
+export function getDefaultPickingStrategies(
+  buildings: WarehouseBuilding[] = DEFAULT_WAREHOUSE_BUILDINGS
+): Record<PickingChannelId, PickingChannelStrategy> {
+  const bList = buildings.length > 0 ? buildings : DEFAULT_WAREHOUSE_BUILDINGS;
+  const wh1 = bList.find((b) => b.id === 'gudang_1') || bList[0];
+  const blokF = bList.find((b) => b.id === 'gudang_2_blok_f');
+  const wh2 = bList.find((b) => b.id === 'gudang_3_wh_new');
+  const extraBuildings = bList.filter(
+    (b) => b.id !== wh1?.id && b.id !== blokF?.id && b.id !== wh2?.id
+  );
+
+  const makeSteps = (
+    primaryOrder: Array<{ id: string; type: PickingSourceStepType; buildingId?: string; label: string; enabled: boolean }>
+  ): PickingSourceStep[] => {
+    const steps: PickingSourceStep[] = [...primaryOrder];
+    for (const ex of extraBuildings) {
+      steps.push({
+        id: `step_bld_${ex.id}`,
+        type: 'BUILDING',
+        buildingId: ex.id,
+        label: ex.shortName || ex.name,
+        enabled: true,
+      });
+    }
+    return steps;
+  };
+
+  const b1 = wh1 ? { id: 'step_bld_gudang_1', type: 'BUILDING' as const, buildingId: wh1.id, label: wh1.shortName || wh1.name } : null;
+  const b2 = wh2 ? { id: 'step_bld_gudang_3_wh_new', type: 'BUILDING' as const, buildingId: wh2.id, label: wh2.shortName || wh2.name } : null;
+  const bHo = blokF ? { id: 'step_bld_gudang_2_blok_f', type: 'BUILDING' as const, buildingId: blokF.id, label: blokF.shortName || blokF.name } : null;
+
+  return {
+    online: {
+      channelId: 'online',
+      label: 'Online / Marketplace',
+      steps: makeSteps([
+        ...(b1 ? [{ ...b1, enabled: true }] : []),
+        ...(b2 ? [{ ...b2, enabled: true }] : []),
+        ...(bHo ? [{ ...bHo, enabled: true }] : []),
+        { id: 'step_store', type: 'STORE', label: 'Tarik Stok Store', enabled: true },
+        { id: 'step_repair', type: 'REPAIR', label: 'Alternatif Perbaikan (Wajib QC)', enabled: true },
+      ]),
+      includeOnProgressAsP1: true,
+      splitPickingByBuilding: false,
+      splitBlokF: true,
+      rackSortOrder: 'RACK_ASC',
+    },
+    sj_store: {
+      channelId: 'sj_store',
+      label: 'Surat Jalan Store',
+      steps: makeSteps([
+        ...(b2 ? [{ ...b2, enabled: true }] : []),
+        ...(b1 ? [{ ...b1, enabled: true }] : []),
+        ...(bHo ? [{ ...bHo, enabled: false }] : []),
+        { id: 'step_store', type: 'STORE', label: 'Tarik Stok Store', enabled: false },
+        { id: 'step_repair', type: 'REPAIR', label: 'Alternatif Perbaikan (Wajib QC)', enabled: false },
+      ]),
+      includeOnProgressAsP1: true,
+      splitPickingByBuilding: false,
+      splitBlokF: false,
+      rackSortOrder: 'RACK_ASC',
+    },
+    peminjaman: {
+      channelId: 'peminjaman',
+      label: 'Peminjaman (LIVE / Studio)',
+      steps: makeSteps([
+        ...(b2 ? [{ ...b2, enabled: true }] : []),
+        ...(b1 ? [{ ...b1, enabled: true }] : []),
+        ...(bHo ? [{ ...bHo, enabled: true }] : []),
+        { id: 'step_store', type: 'STORE', label: 'Tarik Stok Store', enabled: true },
+        { id: 'step_repair', type: 'REPAIR', label: 'Alternatif Perbaikan (Wajib QC)', enabled: true },
+      ]),
+      includeOnProgressAsP1: true,
+      splitPickingByBuilding: false,
+      splitBlokF: true,
+      rackSortOrder: 'RACK_ASC',
+    },
+    manual_retur: {
+      channelId: 'manual_retur',
+      label: 'Manual Shipment / Retur',
+      steps: makeSteps([
+        ...(b1 ? [{ ...b1, enabled: true }] : []),
+        ...(b2 ? [{ ...b2, enabled: true }] : []),
+        ...(bHo ? [{ ...bHo, enabled: true }] : []),
+        { id: 'step_store', type: 'STORE', label: 'Tarik Stok Store', enabled: true },
+        { id: 'step_repair', type: 'REPAIR', label: 'Alternatif Perbaikan (Wajib QC)', enabled: true },
+      ]),
+      includeOnProgressAsP1: true,
+      splitPickingByBuilding: false,
+      splitBlokF: true,
+      rackSortOrder: 'RACK_ASC',
+    },
+  };
+}
+
 export interface RackCapacityConfig {
   version: number;
   updatedAt: string;
@@ -309,6 +444,10 @@ export interface RackCapacityConfig {
   refillTriggerThreshold?: number;          // Default 3 pcs (Refill ditrigger jika total stok SKU di ABCD <= threshold, tidak perlu tunggu 0)
   safeOccupancyCapPercent?: number;         // Default 75% (Kapasitas maksimum aman rak tujuan agar tidak sesak)
   consolidationDistanceThreshold?: number;  // Default 3 nomor rak (Toleransi jarak penyatuan SKU terpencar)
+  pickingStrategies?: Record<PickingChannelId, PickingChannelStrategy>;
+  pickingChannelPriorityOrder?: PickingChannelId[];
+  reservationTtlHours?: number;
+  enableAutoStagingTransfer?: boolean;
 }
 
 export interface RackSkuItem {
@@ -374,7 +513,9 @@ export function resolveZoneStorageType(
 export function isUnlimitedCapacityArea(area: string, lokasi?: string): boolean {
   const a = (area || '').trim().toUpperCase();
   const l = (lokasi || '').trim().toUpperCase();
-  if (a === 'ONPROGRESS' || /^(NEW|BIS)\d{3}$/.test(l)) return true;
+  if (a === 'ONPROGRESS' || a === 'STAGING' || l === 'ONLINE' || l === 'OFFLINE' || /^(NEW|BIS)\d{3}$/.test(l)) {
+    return true;
+  }
   const dyn = getRegisteredAreaRule(a);
   if (dyn?.isUnlimitedCapacity) return true;
   return false;
@@ -721,6 +862,22 @@ export const DEFAULT_RACK_ZONES: RackZoneRule[] = [
     isUnlimitedCapacity: true,
     color: 'purple',
   },
+  {
+    id: 'zone_staging',
+    area: 'Staging',
+    zoneName: 'Area Staging (Meja Packing & Cek SJ)',
+    prefix: 'STG',
+    startNum: 0,
+    endNum: 0,
+    padLength: 0,
+    staticLocations: ['ONLINE', 'OFFLINE'],
+    category: 'Staging',
+    defaultMaxCapacity: 0,
+    isUnlimitedCapacity: true,
+    color: 'slate',
+    warehouseId: 'gudang_1',
+    storageType: 'KOLI_BOX',
+  },
 ];
 
 const DEFAULT_ZONE_AREA_BY_ID = new Map<string, string>(
@@ -781,13 +938,14 @@ export function getDefaultRackCapacityConfig(): RackCapacityConfig {
     fallbackChannels: g.fallbackChannels ? [...g.fallbackChannels] : [],
   }));
   syncDynamicRulesFromConfig(defaultZones, {}, defaultAreas);
+  const defaultBuildings = DEFAULT_WAREHOUSE_BUILDINGS.map((b) => ({
+    ...b,
+    floorLabels: [...b.floorLabels],
+  }));
   return {
-    version: 12,
+    version: 13,
     updatedAt: new Date().toISOString(),
-    buildings: DEFAULT_WAREHOUSE_BUILDINGS.map((b) => ({
-      ...b,
-      floorLabels: [...b.floorLabels],
-    })),
+    buildings: defaultBuildings,
     customAreas: defaultAreas,
     dealposComparisonGroups: defaultComparison,
     zones: defaultZones,
@@ -798,6 +956,10 @@ export function getDefaultRackCapacityConfig(): RackCapacityConfig {
     refillTriggerThreshold: 3,
     safeOccupancyCapPercent: 75,
     consolidationDistanceThreshold: 3,
+    pickingStrategies: getDefaultPickingStrategies(defaultBuildings),
+    pickingChannelPriorityOrder: [...DEFAULT_PICKING_CHANNEL_PRIORITY_ORDER],
+    reservationTtlHours: 24,
+    enableAutoStagingTransfer: true,
   };
 }
 
@@ -922,6 +1084,7 @@ export function normalizeAndMigrateRackConfig(raw: RackCapacityConfig): RackCapa
       'zone_perbaikan_sortir',
       'zone_onprogress_new',
       'zone_onprogress_bis',
+      'zone_staging',
     ].includes(dz.id)
   );
 
@@ -1094,22 +1257,29 @@ export function normalizeAndMigrateRackConfig(raw: RackCapacityConfig): RackCapa
     incomingComp.length > 0
       ? incomingComp
           .filter((g) => g && String(g.label || '').trim())
-          .map((g, idx) => ({
-            id: String(g.id || `comp_custom_${idx + 1}`).trim(),
-            label: String(g.label).trim(),
-            color: (g.color || 'blue') as RackZoneColor,
-            wmsAreas: Array.isArray(g.wmsAreas)
+          .map((g, idx) => {
+            const groupId = String(g.id || `comp_custom_${idx + 1}`).trim();
+            const wmsAreas = Array.isArray(g.wmsAreas)
               ? Array.from(new Set(g.wmsAreas.map((a) => String(a || '').trim()).filter(Boolean)))
-              : [],
-            dealposChannels: Array.isArray(g.dealposChannels)
-              ? Array.from(new Set(g.dealposChannels.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)))
-              : [],
-            fallbackChannels: Array.isArray(g.fallbackChannels)
-              ? Array.from(new Set(g.fallbackChannels.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)))
-              : [],
-            fallbackAreaOnDpOnly: g.fallbackAreaOnDpOnly ? String(g.fallbackAreaOnDpOnly).trim() : undefined,
-            isDefault: Boolean(g.isDefault),
-          }))
+              : [];
+            if (groupId === 'comp_commercial' && !wmsAreas.some((a) => a.toUpperCase() === 'STAGING')) {
+              wmsAreas.push('Staging');
+            }
+            return {
+              id: groupId,
+              label: String(g.label).trim(),
+              color: (g.color || 'blue') as RackZoneColor,
+              wmsAreas,
+              dealposChannels: Array.isArray(g.dealposChannels)
+                ? Array.from(new Set(g.dealposChannels.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)))
+                : [],
+              fallbackChannels: Array.isArray(g.fallbackChannels)
+                ? Array.from(new Set(g.fallbackChannels.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)))
+                : [],
+              fallbackAreaOnDpOnly: g.fallbackAreaOnDpOnly ? String(g.fallbackAreaOnDpOnly).trim() : undefined,
+              isDefault: Boolean(g.isDefault),
+            };
+          })
       : DEFAULT_DEALPOS_COMPARISON_GROUPS.map((g) => ({
           ...g,
           wmsAreas: [...g.wmsAreas],
@@ -1119,6 +1289,97 @@ export function normalizeAndMigrateRackConfig(raw: RackCapacityConfig): RackCapa
 
   const normalizedOverrides = raw.overrides || {};
   syncDynamicRulesFromConfig(finalZones, normalizedOverrides, mergedAreas);
+
+  // Merge Multi-Building Picking Strategies & ATP Config (v13)
+  const defaultStrategies = getDefaultPickingStrategies(mergedBuildings);
+  const incomingStrategies = raw.pickingStrategies || ({} as Partial<Record<PickingChannelId, PickingChannelStrategy>>);
+  const normalizedStrategies = {} as Record<PickingChannelId, PickingChannelStrategy>;
+  const buildingMap = new Map(mergedBuildings.map((b) => [b.id, b]));
+
+  for (const chId of DEFAULT_PICKING_CHANNEL_PRIORITY_ORDER) {
+    const defStrat = defaultStrategies[chId];
+    const incStrat = incomingStrategies[chId];
+    if (!incStrat || !Array.isArray(incStrat.steps) || incStrat.steps.length === 0) {
+      normalizedStrategies[chId] = defStrat;
+      continue;
+    }
+    const cleanSteps: PickingSourceStep[] = [];
+    const seenStepKeys = new Set<string>();
+    for (const st of incStrat.steps) {
+      if (!st || !st.type) continue;
+      if (st.type === 'BUILDING') {
+        const bId = String(st.buildingId || '').trim();
+        if (!bId || !buildingMap.has(bId) || seenStepKeys.has(`B:${bId}`)) continue;
+        seenStepKeys.add(`B:${bId}`);
+        const b = buildingMap.get(bId)!;
+        cleanSteps.push({
+          id: st.id || `step_bld_${bId}`,
+          type: 'BUILDING',
+          buildingId: bId,
+          label: b.shortName || b.name,
+          enabled: typeof st.enabled === 'boolean' ? st.enabled : true,
+        });
+      } else if (st.type === 'STORE' && !seenStepKeys.has('STORE')) {
+        seenStepKeys.add('STORE');
+        cleanSteps.push({
+          id: 'step_store',
+          type: 'STORE',
+          label: st.label || 'Tarik Stok Store',
+          enabled: typeof st.enabled === 'boolean' ? st.enabled : defStrat.steps.find((s) => s.type === 'STORE')?.enabled ?? true,
+        });
+      } else if (st.type === 'REPAIR' && !seenStepKeys.has('REPAIR')) {
+        seenStepKeys.add('REPAIR');
+        cleanSteps.push({
+          id: 'step_repair',
+          type: 'REPAIR',
+          label: st.label || 'Alternatif Perbaikan (Wajib QC)',
+          enabled: typeof st.enabled === 'boolean' ? st.enabled : defStrat.steps.find((s) => s.type === 'REPAIR')?.enabled ?? true,
+        });
+      }
+    }
+    // Append any newly added custom buildings or missing STORE/REPAIR steps
+    for (const defStep of defStrat.steps) {
+      const k = defStep.type === 'BUILDING' ? `B:${defStep.buildingId}` : defStep.type;
+      if (!seenStepKeys.has(k)) {
+        seenStepKeys.add(k);
+        cleanSteps.push({ ...defStep });
+      }
+    }
+    normalizedStrategies[chId] = {
+      channelId: chId,
+      label: defStrat.label,
+      steps: cleanSteps,
+      includeOnProgressAsP1:
+        typeof incStrat.includeOnProgressAsP1 === 'boolean'
+          ? incStrat.includeOnProgressAsP1
+          : defStrat.includeOnProgressAsP1,
+      splitPickingByBuilding:
+        typeof incStrat.splitPickingByBuilding === 'boolean'
+          ? incStrat.splitPickingByBuilding
+          : defStrat.splitPickingByBuilding,
+      splitBlokF:
+        typeof incStrat.splitBlokF === 'boolean'
+          ? incStrat.splitBlokF
+          : defStrat.splitBlokF,
+      rackSortOrder:
+        incStrat.rackSortOrder === 'QTY_DESC' || incStrat.rackSortOrder === 'QTY_ASC' || incStrat.rackSortOrder === 'RACK_ASC'
+          ? incStrat.rackSortOrder
+          : defStrat.rackSortOrder,
+    };
+  }
+
+  const rawPriorityOrder = Array.isArray(raw.pickingChannelPriorityOrder)
+    ? raw.pickingChannelPriorityOrder.filter((id): id is PickingChannelId =>
+        DEFAULT_PICKING_CHANNEL_PRIORITY_ORDER.includes(id as PickingChannelId)
+      )
+    : [];
+  const normalizedChannelPriorityOrder: PickingChannelId[] = Array.from(
+    new Set([...rawPriorityOrder, ...DEFAULT_PICKING_CHANNEL_PRIORITY_ORDER])
+  );
+  const ttlRaw = Number(raw.reservationTtlHours);
+  const normalizedTtlHours = Number.isFinite(ttlRaw) && ttlRaw >= 1 && ttlRaw <= 168 ? Math.round(ttlRaw) : 24;
+  const normalizedAutoStaging =
+    typeof raw.enableAutoStagingTransfer === 'boolean' ? raw.enableAutoStagingTransfer : true;
 
   const normalizedUnits: RackUnitConfig[] = Array.isArray(raw.rackUnits)
     ? raw.rackUnits
@@ -1147,7 +1408,7 @@ export function normalizeAndMigrateRackConfig(raw: RackCapacityConfig): RackCapa
     : [];
 
   return {
-    version: Math.max(12, raw.version || 12),
+    version: Math.max(13, raw.version || 13),
     updatedAt: raw.updatedAt || new Date().toISOString(),
     updatedBy: raw.updatedBy,
     buildings: mergedBuildings,
@@ -1161,7 +1422,62 @@ export function normalizeAndMigrateRackConfig(raw: RackCapacityConfig): RackCapa
     refillTriggerThreshold: Math.max(1, Number(raw.refillTriggerThreshold) || 3),
     safeOccupancyCapPercent: Math.max(50, Math.min(95, Number(raw.safeOccupancyCapPercent) || 75)),
     consolidationDistanceThreshold: Math.max(1, Number(raw.consolidationDistanceThreshold) || 3),
+    pickingStrategies: normalizedStrategies,
+    pickingChannelPriorityOrder: normalizedChannelPriorityOrder,
+    reservationTtlHours: normalizedTtlHours,
+    enableAutoStagingTransfer: normalizedAutoStaging,
   };
+}
+
+/**
+ * Resolve exact warehouse/building ID for any rack location using:
+ * 1. Exact RackLocationOverride (`overrides[loc].warehouseId`)
+ * 2. Matching RackZoneRule (staticLocations -> prefix+numeric range -> longest prefix fallback)
+ * 3. Area default (`gudang_2_blok_f` for Blok F, otherwise `gudang_1`)
+ */
+export function resolveWarehouseIdForLocation(
+  lokasi: string,
+  config?: RackCapacityConfig
+): string {
+  const loc = String(lokasi || '').trim().toUpperCase();
+  const cfg = config || loadLocalRackCapacityConfig();
+  if (!loc) return 'gudang_1';
+
+  const ov = cfg.overrides?.[loc];
+  if (ov?.warehouseId) return ov.warehouseId;
+
+  const zones = cfg.zones || [];
+  // 2a. Static locations
+  for (const z of zones) {
+    if (Array.isArray(z.staticLocations) && z.staticLocations.some((s) => String(s || '').trim().toUpperCase() === loc)) {
+      return z.warehouseId || getDefaultWarehouseIdForZone(z);
+    }
+  }
+  // 2b. Prefix + numeric range
+  const zonesSorted = [...zones].sort((a, b) => (b.prefix || '').length - (a.prefix || '').length);
+  for (const z of zonesSorted) {
+    const pref = String(z.prefix || '').trim().toUpperCase();
+    if (!pref || !loc.startsWith(pref)) continue;
+    const rest = loc.slice(pref.length);
+    const numMatch = rest.match(/^-?(\d+)$/);
+    if (!numMatch) continue;
+    const n = parseInt(numMatch[1], 10);
+    if ((z.startNum === 0 && z.endNum === 0) || (n >= z.startNum && n <= z.endNum)) {
+      return z.warehouseId || getDefaultWarehouseIdForZone(z);
+    }
+  }
+  // 2c. Open prefix fallback (e.g. CC012 outside CC001-010)
+  for (const z of zonesSorted) {
+    const pref = String(z.prefix || '').trim().toUpperCase();
+    if (!pref || !loc.startsWith(pref)) continue;
+    const rest = loc.slice(pref.length);
+    if (/^-?\d*$/.test(rest)) {
+      return z.warehouseId || getDefaultWarehouseIdForZone(z);
+    }
+  }
+
+  const area = getAreaFromLokasi(loc);
+  return getDefaultWarehouseIdForZone({ area, prefix: '', staticLocations: [], id: '' });
 }
 
 export function loadLocalRackCapacityConfig(): RackCapacityConfig {

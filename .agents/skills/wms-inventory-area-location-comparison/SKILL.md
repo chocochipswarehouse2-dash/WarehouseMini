@@ -147,3 +147,22 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
 - **Prioritas Replenish dari Koli di Atas Rak Target**:
   - `buildRackToOverheadKoliMap(config)` memetakan setiap slot rak dalam sebuah `RackUnitConfig` ke himpunan `overheadKoliCodes` unit tersebut dan diteruskan via prop `overheadKoliByTargetRack` ke `TargetedReplenishModal`.
   - `generateTargetedRackReplenishPlan` mengurutkan sumber stok yang berada tepat di Koli atas rak tujuan (`isOverheadOfTarget = true`) di urutan teratas (berbadge **`Koli Atas Rak`** dan prefix alasan `Koli di atas rak · `).
+
+---
+
+## 8. Matriks Prioritas Picking Multi-Gedung, Tabel Inventory Per-Lokasi ATP & Staging (`ONLINE`/`OFFLINE`, Schema v13 — `v2.84.0`)
+
+- **Area `Staging` (`ONLINE`, `OFFLINE`)**:
+  - `getAreaFromLokasi` memetakan token eksak `ONLINE` dan `OFFLINE` ke Area **`Staging`**.
+  - **WAJIB DO NOT PICK (`pickingPriority = 6`, `eligibleForPengecekanSJ = false`, `isUnlimitedCapacity = true`)** dan dieksklusi permanen di `getPickingPriority`, `isWarehouseLocation`, `isPickingEligibleForPengecekan`, & `sortLocationsByChannelStrategy` agar tidak pernah memicu loop picking.
+  - Termasuk dalam grup komparasi **`comp_commercial` (`Siap Jual / MAP`)** agar total `Fisik WMS` tetap seimbang dengan DealPOS (`Selisih = 0`) selama barang berada di meja packing (`ONLINE`) atau meja cek SJ (`OFFLINE`).
+- **Strategi Picking Multi-Gedung & Jalur (`pickingStrategies` di `RackCapacityConfig` v13)**:
+  - Sub-tab **`Prioritas Picking`** di `InventoryAreaLocationSetupTab.tsx` mengatur urutan Gedung + `Tarik Store` + `Alternatif Perbaikan (Wajib QC)` per jalur (`online`, `sj_store`, `peminjaman`, `manual_retur`), `includeOnProgressAsP1` (`OnProgress` ikut Prioritas 1 di masing-masing gedung), `splitPickingByBuilding` (`buildingBuckets` di `pickingZoneAndAuditService.ts`), `splitBlokF`, `rackSortOrder` (`RACK_ASC` default natural alphanumeric `A001 → E100` / `F001 → G100`), `pickingChannelPriorityOrder`, `reservationTtlHours` (default `24h`), dan master kill-switch `enableAutoStagingTransfer`.
+  - Resolusi gedung memakai `resolveWarehouseIdForLocation(lokasi, config)` di `rackCapacityService.ts`; pengurutan & simulasi memakai `src/utils/pickingAllocationEngine.ts` (0 byte egress).
+- **ATP & Staging Lifecycle (`src/services/stockReservationService.ts`)**:
+  - `fetchActiveBinReservations`: SWR 30s + TTL cutoff + `releaseBinReservationLock` (1-klik **`Lepas Kunci`** untuk Admin/Warehouse).
+  - `triggerAutoStagingInForPicking` (dipicu dari `completePickingSuratJalanSupabase` di `supabase.ts`): otomatis `#IN` ke `ONLINE` (Online/Manual/Alter/Retur) atau `OFFLINE` (SJ Store/Distribusi); Peminjaman (`PJM`/`SPS`) tetap simpel menunggu scan `#IN` manual di lokasi tujuan.
+  - `triggerIdempotentStagingExit`: otomatis `#OUT` dari `ONLINE` saat Scan Packing / Serah Terima Kurir (`universalFulfilmentScanService.ts`) dan dari `OFFLINE` saat Pengecekan SJ Submit Selesai (`DistribusiStoreTab.tsx`, hanya item valid SJ — item salah ambil/unexpected dibiarkan tetap di `OFFLINE` untuk Putaway Balik). Dijaga idempoten (`EXIT-<STAGING>-<REF>`) dan **Anti-Minus Guard** (membaca `stok_real_fisik` live sehingga saldo Staging tidak pernah menjadi negatif).
+- **Tabel Inventory Desktop Per-Lokasi 10 Kolom (`InventoryList.tsx` + `InventoryView.tsx`)**:
+  - Kolom **`Nama Produk`**, **`Kategori`**, **`Size`**, dan **`SKU`** **WAJIB dipisah kolomnya** (dilarang menggabungkan Nama + SKU + Size ke 1 sel di Desktop), diikuti **`Area` | `DP` | `Lokasi` | `Fisik` | `Dipesan` | `Tersedia`**, dengan **1 baris per lokasi** (`rowSpan` untuk SKU, Blok DP, & Area).
+  - Baris lokasi `Staging`/`Perbaikan`/`Anomali` menampilkan badge netral (`Staging` / `Jangan Pick`) pada `Tersedia` dan `—` pada `Dipesan` agar tidak pernah disalahartikan sebagai stok siap pick.

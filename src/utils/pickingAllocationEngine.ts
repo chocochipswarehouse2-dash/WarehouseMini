@@ -1,0 +1,294 @@
+import { getAreaFromLokasi, getPickingPriority } from '../services/supabase';
+import {
+  getDefaultPickingStrategies,
+  loadLocalRackCapacityConfig,
+  resolveWarehouseIdForLocation,
+  type PickingChannelId,
+  type PickingChannelStrategy,
+  type RackCapacityConfig,
+} from '../services/rackCapacityService';
+
+export interface PickableLocCandidate {
+  lokasi: string;
+  qty: number;
+  area?: string;
+  priority?: number;
+  warehouseId?: string;
+}
+
+export interface SortedPickableLocation {
+  lokasi: string;
+  qty: number;
+  area: string;
+  warehouseId: string;
+  effectivePriority: number;
+  buildingRank: number;
+}
+
+export interface SortedChannelLocationPool {
+  primaryLocs: SortedPickableLocation[];
+  repairAlternatives: Array<{ lokasi: string; qty: number; warehouseId: string }>;
+  storeFallbackEnabled: boolean;
+  repairAlternativeEnabled: boolean;
+  strategy: PickingChannelStrategy;
+}
+
+export function resolveChannelStrategy(
+  channelId: PickingChannelId = 'online',
+  config?: RackCapacityConfig
+): PickingChannelStrategy {
+  const cfg = config || loadLocalRackCapacityConfig();
+  const defaults = getDefaultPickingStrategies(cfg.buildings);
+  return cfg.pickingStrategies?.[channelId] || defaults[channelId] || defaults.online;
+}
+
+/**
+ * Resolve picking channel from SJ / order prefix when not explicitly provided.
+ */
+export function inferPickingChannelFromCode(noSj?: string | null, tujuan?: string | null): PickingChannelId {
+  const sj = String(noSj || '').trim().toUpperCase();
+  const tj = String(tujuan || '').trim().toUpperCase();
+  if (sj.startsWith('PJM') || sj.startsWith('SPS') || tj.includes('PEMINJAMAN') || tj.includes('STUDIO')) {
+    return 'peminjaman';
+  }
+  if (sj.startsWith('SJ') || sj.startsWith('DST') || sj.startsWith('DO-') || tj.includes('STORE') || tj.includes('DISTRIBUSI')) {
+    return 'sj_store';
+  }
+  if (sj.startsWith('MS') || sj.startsWith('AR') || sj.startsWith('RTR') || tj.includes('MANUAL') || tj.includes('RETUR') || tj.includes('ALTER')) {
+    return 'manual_retur';
+  }
+  return 'online';
+}
+
+/**
+ * Sort candidate physical locations strictly according to Multi-Building Strategy:
+ * 1. Exclude Staging (ONLINE/OFFLINE), Anomali, Sortir unconditionally (DO NOT PICK).
+ * 2. Separate Perbaikan (only surfaced as Wajib QC alternative if REPAIR step is enabled).
+ * 3. Order by enabled Building Rank -> Area Priority inside building (OnProgress = P1 if enabled) -> Rack Tie-Breaker (RACK_ASC default).
+ */
+export function sortLocationsByChannelStrategy(
+  locations: PickableLocCandidate[],
+  channelId: PickingChannelId = 'online',
+  config?: RackCapacityConfig
+): SortedChannelLocationPool {
+  const cfg = config || loadLocalRackCapacityConfig();
+  const strategy = resolveChannelStrategy(channelId, cfg);
+
+  const buildingRankMap = new Map<string, number>();
+  let storeFallbackEnabled = false;
+  let repairAlternativeEnabled = false;
+
+  strategy.steps.forEach((step, idx) => {
+    if (step.type === 'BUILDING' && step.buildingId && step.enabled) {
+      buildingRankMap.set(step.buildingId, idx);
+    } else if (step.type === 'STORE' && step.enabled) {
+      storeFallbackEnabled = true;
+    } else if (step.type === 'REPAIR' && step.enabled) {
+      repairAlternativeEnabled = true;
+    }
+  });
+
+  const primaryLocs: SortedPickableLocation[] = [];
+  const repairAlternatives: Array<{ lokasi: string; qty: number; warehouseId: string }> = [];
+
+  for (const raw of locations || []) {
+    const qty = Number(raw.qty) || 0;
+    const lokasi = String(raw.lokasi || '').trim().toUpperCase();
+    if (!lokasi || qty <= 0) continue;
+
+    const area = getAreaFromLokasi(lokasi, raw.area);
+    // Hard exclusion: NEVER allow Staging, Anomali, or Sortir into picking candidates
+    if (area === 'Staging' || area === 'Anomali' || area === 'Sortir') continue;
+
+    const warehouseId = raw.warehouseId || resolveWarehouseIdForLocation(lokasi, cfg);
+
+    if (area === 'Perbaikan') {
+      if (repairAlternativeEnabled) {
+        repairAlternatives.push({ lokasi, qty, warehouseId });
+      }
+      continue;
+    }
+
+    const buildingRank = buildingRankMap.get(warehouseId);
+    if (buildingRank === undefined) {
+      // Building is disabled in this channel's strategy (e.g. Head Office disabled for SJ Store)
+      continue;
+    }
+
+    const basePriority = typeof raw.priority === 'number' ? raw.priority : getPickingPriority(lokasi, area);
+    if (basePriority > 4) continue;
+
+    const effectivePriority =
+      area === 'OnProgress' && strategy.includeOnProgressAsP1 ? 1 : basePriority;
+
+    primaryLocs.push({
+      lokasi,
+      qty,
+      area,
+      warehouseId,
+      effectivePriority,
+      buildingRank,
+    });
+  }
+
+  primaryLocs.sort((a, b) => {
+    if (a.buildingRank !== b.buildingRank) return a.buildingRank - b.buildingRank;
+    if (a.effectivePriority !== b.effectivePriority) return a.effectivePriority - b.effectivePriority;
+    if (strategy.rackSortOrder === 'QTY_DESC' && b.qty !== a.qty) return b.qty - a.qty;
+    if (strategy.rackSortOrder === 'QTY_ASC' && a.qty !== b.qty) return a.qty - b.qty;
+    return a.lokasi.localeCompare(b.lokasi, 'id', { numeric: true });
+  });
+
+  repairAlternatives.sort((a, b) => a.lokasi.localeCompare(b.lokasi, 'id', { numeric: true }));
+
+  return {
+    primaryLocs,
+    repairAlternatives,
+    storeFallbackEnabled,
+    repairAlternativeEnabled,
+    strategy,
+  };
+}
+
+export type ZeroStockState =
+  | 'ALLOCATED'
+  | 'TERKUNCI_PESANAN_LAIN'
+  | 'TARIK_STORE'
+  | 'ALTERNATIF_PERBAIKAN_QC'
+  | 'STOK_KOSONG';
+
+export interface MultiBuildingOrderRequest {
+  orderId: string;
+  channelId: PickingChannelId;
+  sku: string;
+  qtyReq: number;
+  createdAtMs?: number;
+}
+
+export interface MultiBuildingOrderResult {
+  orderId: string;
+  channelId: PickingChannelId;
+  sku: string;
+  qtyReq: number;
+  allocated: Array<{ lokasi: string; qty: number; warehouseId: string; area: string }>;
+  shortQty: number;
+  state: ZeroStockState;
+  repairHints: Array<{ lokasi: string; qty: number; warehouseId: string }>;
+  recommendedStores: Array<{ store: string; qty: number }>;
+}
+
+/**
+ * Pure multi-building running-balance allocator across concurrent requests.
+ * Respects channel priority tie-breaker, First-Allocated ordering (FIFO), and 3 Stok=0 states.
+ */
+export function allocateOrdersMultiBuilding(
+  requests: MultiBuildingOrderRequest[],
+  stockBySku: Map<
+    string,
+    {
+      locations: PickableLocCandidate[];
+      reservedTotal?: number;
+      reservedByLoc?: Map<string, number>;
+      storeStocks?: Array<{ store: string; qty: number }>;
+    }
+  >,
+  config?: RackCapacityConfig
+): MultiBuildingOrderResult[] {
+  const cfg = config || loadLocalRackCapacityConfig();
+  const channelOrder = cfg.pickingChannelPriorityOrder || ['online', 'manual_retur', 'peminjaman', 'sj_store'];
+  const channelRank = new Map<PickingChannelId, number>(channelOrder.map((c, idx) => [c, idx]));
+
+  // Sort requests by Channel Priority -> FIFO timestamp -> orderId
+  const indexed = requests.map((req, idx) => ({ req, idx }));
+  indexed.sort((a, b) => {
+    const cA = channelRank.get(a.req.channelId) ?? 99;
+    const cB = channelRank.get(b.req.channelId) ?? 99;
+    if (cA !== cB) return cA - cB;
+    const tA = a.req.createdAtMs ?? 0;
+    const tB = b.req.createdAtMs ?? 0;
+    if (tA !== tB) return tA - tB;
+    return a.req.orderId.localeCompare(b.req.orderId);
+  });
+
+  // Mutable running balance per SKU+Lokasi
+  const poolBalanceBySku = new Map<string, Map<string, number>>();
+  const ensureBalanceMap = (sku: string): Map<string, number> => {
+    const existing = poolBalanceBySku.get(sku);
+    if (existing) return existing;
+    const m = new Map<string, number>();
+    const info = stockBySku.get(sku);
+    for (const loc of info?.locations || []) {
+      const k = String(loc.lokasi || '').trim().toUpperCase();
+      if (!k) continue;
+      const phys = Math.max(0, Number(loc.qty) || 0);
+      const resLoc = info?.reservedByLoc?.get(k) || 0;
+      m.set(k, Math.max(0, phys - resLoc));
+    }
+    poolBalanceBySku.set(sku, m);
+    return m;
+  };
+
+  const resultsByOriginalIdx: MultiBuildingOrderResult[] = new Array(requests.length);
+
+  for (const { req, idx } of indexed) {
+    const sku = String(req.sku || '').trim().toUpperCase();
+    const qtyReq = Math.max(1, Number(req.qtyReq) || 1);
+    const info = stockBySku.get(sku);
+    const balMap = ensureBalanceMap(sku);
+
+    const liveCandidates: PickableLocCandidate[] = (info?.locations || []).map((l) => ({
+      ...l,
+      qty: balMap.get(String(l.lokasi || '').trim().toUpperCase()) ?? 0,
+    }));
+
+    const sortedPool = sortLocationsByChannelStrategy(liveCandidates, req.channelId, cfg);
+    let remaining = qtyReq;
+    const allocated: Array<{ lokasi: string; qty: number; warehouseId: string; area: string }> = [];
+
+    for (const cand of sortedPool.primaryLocs) {
+      if (remaining <= 0) break;
+      const avail = balMap.get(cand.lokasi) || 0;
+      if (avail <= 0) continue;
+      const take = Math.min(avail, remaining);
+      balMap.set(cand.lokasi, avail - take);
+      remaining -= take;
+      allocated.push({
+        lokasi: cand.lokasi,
+        qty: take,
+        warehouseId: cand.warehouseId,
+        area: cand.area,
+      });
+    }
+
+    const totalPhys = (info?.locations || []).reduce((s, l) => s + Math.max(0, Number(l.qty) || 0), 0);
+    const storeStocks = (info?.storeStocks || []).filter((s) => s.qty > 0);
+    const repairHints = remaining > 0 && sortedPool.repairAlternativeEnabled ? sortedPool.repairAlternatives : [];
+
+    let state: ZeroStockState = 'ALLOCATED';
+    if (remaining > 0) {
+      if ((info?.reservedTotal || 0) > 0 && totalPhys > 0 && allocated.length === 0) {
+        state = 'TERKUNCI_PESANAN_LAIN';
+      } else if (sortedPool.storeFallbackEnabled && storeStocks.length > 0) {
+        state = 'TARIK_STORE';
+      } else if (repairHints.length > 0) {
+        state = 'ALTERNATIF_PERBAIKAN_QC';
+      } else {
+        state = 'STOK_KOSONG';
+      }
+    }
+
+    resultsByOriginalIdx[idx] = {
+      orderId: req.orderId,
+      channelId: req.channelId,
+      sku,
+      qtyReq,
+      allocated,
+      shortQty: remaining,
+      state,
+      repairHints,
+      recommendedStores: sortedPool.storeFallbackEnabled ? storeStocks : [],
+    };
+  }
+
+  return resultsByOriginalIdx;
+}

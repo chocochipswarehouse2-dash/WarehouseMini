@@ -1176,6 +1176,29 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
         // Jika ini adalah Penerimaan / Mutasi Masuk, inisialisasi / perbarui QC Mutasi Job
         registerQcMutasiJobsForRecord(record, submittedBy);
 
+        // Idempotent Staging Exit (OFFLINE) hanya untuk item valid SJ (item salah ambil/unexpected tetap di OFFLINE untuk Putaway Balik)
+        if (record.status === 'selesai' && regularRows.length > 0) {
+          import('../../services/stockReservationService')
+            .then(({ triggerIdempotentStagingExit }) =>
+              triggerIdempotentStagingExit({
+                stagingLoc: 'OFFLINE',
+                refCode: record.no_sj,
+                operator: submittedBy,
+                items: regularRows
+                  .filter((r) => (Number(r.qty_scan) || 0) > 0)
+                  .map((r) => ({
+                    sku: r.sku,
+                    nama_produk: r.nama_produk,
+                    size: r.size,
+                    qty: Number(r.qty_scan) || 0,
+                  })),
+              })
+            )
+            .catch((stageErr) => {
+              console.warn('[DistribusiStore] Gagal exit Staging OFFLINE (non-blocking):', stageErr);
+            });
+        }
+
         // Hanya masukkan ke Pengiriman Store > Dispatched jika user mencentang opsi eksplisit (default OFF)
         if (record.status === 'selesai' && sendToDispatchedOnSubmit) {
           const dispatchRes = await syncPengecekanSjToPengirimanDispatched(record, {

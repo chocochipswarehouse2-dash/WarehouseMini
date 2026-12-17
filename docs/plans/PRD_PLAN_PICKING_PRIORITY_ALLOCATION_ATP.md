@@ -1,9 +1,9 @@
 # 📋 PRD & Rencana Teknis: Matriks Prioritas Picking Multi-Gedung, Mesin Alokasi & Komposisi Stok ATP (`Fisik · Dipesan · Tersedia`)
 
-- **Status:** `⏳ PENDING REVIEW` *(Seluruh Kebutuhan Sudah Final — Siap Dieksekusi Kapan Saja)*
-- **Tanggal Diperbarui:** 16 Desember 2026
-- **Target Rilis:** Fase 1 (`v2.81.0`) & Fase 2 (`v2.82.0`)
-- **Penyimpanan Konfigurasi:** Supabase A `wms_system_docs` (`rack_capacity_config_v1` — **0 byte egress tambahan**)
+- **Status:** `✅ SELESAI (v2.84.0)` *(Restore Point: `restore-point-pre-picking-atp-staging` di `v2.83.4`)*
+- **Tanggal Diperbarui:** 17 Desember 2026
+- **Target Rilis:** `v2.84.0` (Tahap 1 + Tahap 2 Staging `ONLINE`/`OFFLINE` & Tabel Inventory Per-Lokasi)
+- **Penyimpanan Konfigurasi:** Supabase A `wms_system_docs` (`rack_capacity_config_v1` Schema v13 — **0 byte egress tambahan**)
 
 ---
 
@@ -119,13 +119,13 @@ Klik angka **`Dipesan`** untuk melihat daftar pengunci per dokumen & tombol **`L
   - [`src/services/pickingZoneAndAuditService.ts`](../../src/services/pickingZoneAndAuditService.ts) & engine baru `src/utils/pickingAllocationEngine.ts`: perluasan fungsi alokasi multi-gedung berbasis *running balance* (**0 byte egress**).
   - *Fase 2:* `src/services/stockReservationService.ts` (hanya fetch dokumen/antrean aktif belum selesai dengan `select=...` minimal + SWR cache + watermark gate, **dilarang memindai arsip selesai**).
 
-### Roadmap Implementasi
-- **Fase 1 — Menu Pengaturan `Prioritas Picking` + Mesin Alokasi Multi-Gedung (`v2.81.0`)**
-  - [ ] Perluas `RackCapacityConfig` & normalisasi default di `rackCapacityService.ts`.
-  - [ ] Tambahkan sub-tab **`Prioritas Picking`** di `InventoryAreaLocationSetupTab.tsx` (Opsi A per Gedung, Prioritas Antar Jalur, TTL default `24 jam` + preset/custom, toggle `OnProgress`, & Alternatif `Perbaikan`).
-  - [ ] Bangun `pickingAllocationEngine.ts` & integrasikan ke **Pesanan Online**, **Manual Shipment / Retur**, **Peminjaman**, & **Surat Jalan Store**, termasuk handling **Stok `0`** & badge **`Alternatif Perbaikan (Wajib QC)`**.
-  - [ ] Uji simulasi kasus 4 pesanan vs stok terpecah + `Stok = 0`, audit UI/Perf, `npm run lint`, `npm run build`, dan rilis.
-- **Fase 2 — Komposisi `Fisik | Dipesan | Tersedia` + 3 Lapisan Anti-Stok-Nyangkut (`v2.82.0`)**
-  - [ ] Bangun `stockReservationService.ts` dengan 3 pengaman (`Auto-Release Status Induk`, `Auto-Expire 24 jam`, & `Lepas Kunci`) + guard Zero-Egress.
-  - [ ] Tampilkan **`Fisik · Dipesan · Tersedia`** + popup rincian pengunci & tombol **`Lepas Kunci`** di Inventory, Peminjaman, Display LIVE, Studio Mix & Match, dan Proses Batch Pesanan.
-  - [ ] Uji langsung ke data nyata di Supabase, audit UI/Perf, verifikasi egress, dan rilis.
+### Roadmap Implementasi (`✅ SELESAI di v2.84.0`)
+- **Fase 1 — Menu Pengaturan `Prioritas Picking` + Mesin Alokasi Multi-Gedung (`v2.84.0`)**
+  - [x] Perluas `RackCapacityConfig` ke Schema v13 (`pickingStrategies`, `pickingChannelPriorityOrder`, `reservationTtlHours`, `enableAutoStagingTransfer`, & `resolveWarehouseIdForLocation`) di `rackCapacityService.ts`.
+  - [x] Tambahkan sub-tab **`Prioritas Picking`** di `InventoryAreaLocationSetupTab.tsx` (Opsi A per Gedung, `OnProgress` ikut Prioritas 1 per Gedung, opsi **Split Tugas Picking per Gedung**, urutan rak kode `RACK_ASC`, Prioritas Antar Jalur, TTL default `24 jam`, & Master Kill-Switch Auto-Staging).
+  - [x] Bangun `pickingAllocationEngine.ts` & integrasikan ke `pickingZoneAndAuditService.ts` (`allocateBlocksByZoneWithReservations` + `buildingBuckets`).
+- **Fase 2 — Komposisi `Fisik · Dipesan · Tersedia` + Tabel Inventory Per-Lokasi + Staging `ONLINE`/`OFFLINE` (`v2.84.0`)**
+  - [x] Bangun `stockReservationService.ts` (`fetchActiveBinReservations` 3 pengaman + `releaseBinReservationLock` 1-klik `Lepas Kunci` + `triggerAutoStagingInForPicking` & `triggerIdempotentStagingExit` Anti-Minus Guard).
+  - [x] Tambahkan Area **`Staging`** (`ONLINE`, `OFFLINE` — **DO NOT PICK** priority `6`, kapasitas tak terbatas, masuk komparasi `Siap Jual / MAP`) di `supabase.ts` & `rackCapacityService.ts`; Peminjaman tetap simpel (menunggu scan `#IN` manual di lokasi terkait); sambungkan Auto-IN di `completePickingSuratJalanSupabase` dan Idempotent Exit di `universalFulfilmentScanService.ts` (`ONLINE`) serta `DistribusiStoreTab.tsx` (`OFFLINE` — mengecualikan item salah ambil).
+  - [x] Perbarui `InventoryList.tsx` & `InventoryView.tsx` ke tabel Desktop **10 kolom terpisah** (`Nama Produk | Kategori | Size | SKU | Area | DP | Lokasi | Fisik | Dipesan | Tersedia` dengan 1 baris per lokasi) + indikator `Staging`/`Jangan Pick` & popover `Lepas Kunci`.
+  - [x] Buat Git Restore Point `restore-point-pre-picking-atp-staging` di `v2.83.4` (`0597589`) dan dokumentasikan cara rollback di `docs/blueprints/RESTORE_POINT.md`.

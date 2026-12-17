@@ -66,6 +66,11 @@ import {
   loadLocalRackCapacityConfig,
   type RackCapacityConfig,
 } from '../services/rackCapacityService';
+import {
+  fetchActiveBinReservations,
+  releaseBinReservationLock,
+  type BinReservationSummary,
+} from '../services/stockReservationService';
 import { isCorruptedColorCodeSize } from '../utils/sortUtils';
 import {
   useInventoryStock,
@@ -153,6 +158,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
 
   // Konfigurasi dinamis Area, Prefix, Lokasi Spesifik & Komparasi DealPOS (Watermark-Gated ~150B)
   const [rackConfig, setRackConfig] = useState<RackCapacityConfig>(() => loadLocalRackCapacityConfig());
+  const [binReservations, setBinReservations] = useState<BinReservationSummary | undefined>(undefined);
 
   useEffect(() => {
     let alive = true;
@@ -221,6 +227,57 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
   useEffect(() => {
     saveModuleSubTab('inventory', activeTab, session?.username);
   }, [activeTab, session?.username]);
+
+  // Load ATP Bin Reservations (`Dipesan`) on Inventory tab active & debounced picking updates (SWR 30s)
+  useEffect(() => {
+    if (!canViewInventory || activeTab !== 'inventory') return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const loadRes = (force = false) => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchActiveBinReservations(rackConfig.reservationTtlHours, { forceRefresh: force })
+        .then((res) => {
+          if (alive) setBinReservations(res);
+        })
+        .catch(() => {});
+    };
+
+    loadRes(false);
+
+    const onPickingUpdated = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        loadRes(true);
+      }, 1000);
+    };
+
+    window.addEventListener('wms_picking_list_updated', onPickingUpdated);
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('wms_picking_list_updated', onPickingUpdated);
+    };
+  }, [canViewInventory, activeTab, rackConfig.reservationTtlHours]);
+
+  const handleReleaseReservationLock = useCallback(
+    async (params: { noSj: string; sku: string; lokasi?: string }) => {
+      const actor = session?.name || session?.username || 'Admin';
+      const ok = await releaseBinReservationLock({ ...params, actor });
+      if (ok) {
+        onNotify?.(`Kunci Dipesan ${params.noSj} (${params.sku}) berhasil dilepas.`, 'success');
+        const next = await fetchActiveBinReservations(rackConfig.reservationTtlHours, {
+          forceRefresh: true,
+        }).catch(() => undefined);
+        if (next) setBinReservations(next);
+      } else {
+        onNotify?.('Gagal melepas kunci Dipesan. Coba muat ulang halaman.', 'error');
+      }
+      return ok;
+    },
+    [session?.name, session?.username, rackConfig.reservationTtlHours, onNotify]
+  );
 
   useEffect(() => {
     if (initialTab) {
@@ -1592,6 +1649,9 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
               onLoc={handleOpenLokasiExport}
               onAddToCart={handleAddToCart}
               onNotify={onNotify}
+              binReservations={binReservations}
+              canReleaseReservation={canManageAreaSetup}
+              onReleaseReservationLock={handleReleaseReservationLock}
               resetKey={`${selectedArea}_${deferredSearch}_${deferredLocationExpr}_${selectedBlocks.join(',')}_${stockStatus}_${selectedSize}_${sortOption}`}
             />
           )}

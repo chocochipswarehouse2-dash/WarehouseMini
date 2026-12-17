@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, ExternalLink, LayoutGrid, MapPin, Package, Table2, Wrench, Boxes, ShoppingCart } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ExternalLink, LayoutGrid, Lock, MapPin, Package, Table2, Unlock, Wrench, Boxes, ShoppingCart, X } from 'lucide-react';
 import {
   type InventoryAreaRow,
   type InventorySkuGroup,
@@ -7,8 +7,12 @@ import {
   groupRowsBySku,
 } from './inventoryModel';
 import { isCorruptedColorCodeSize } from '../../utils/sortUtils';
-import { getRegisteredAreaRule } from '../../services/supabase';
+import { getPickingPriority, getRegisteredAreaRule } from '../../services/supabase';
 import type { RackZoneColor } from '../../services/rackCapacityService';
+import {
+  buildSkuLocReservationKey,
+  type BinReservationSummary,
+} from '../../services/stockReservationService';
 
 const DYNAMIC_AREA_BADGE_COLORS: Record<RackZoneColor, string> = {
   blue: 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800',
@@ -275,6 +279,9 @@ export interface InventoryListProps {
     locations: Array<{ lokasi: string; qty: number; area?: string }>;
   }, qty?: number) => void;
   onNotify?: (msg: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
+  binReservations?: BinReservationSummary;
+  canReleaseReservation?: boolean;
+  onReleaseReservationLock?: (params: { noSj: string; sku: string; lokasi?: string }) => Promise<boolean>;
   resetKey: string;
 }
 
@@ -313,10 +320,15 @@ export const InventoryList: React.FC<InventoryListProps> = ({
   onLoc,
   onAddToCart,
   onNotify,
+  binReservations,
+  canReleaseReservation = false,
+  onReleaseReservationLock,
   resetKey,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [visibleCount, setVisibleCount] = useState(CHUNK_SIZE);
+  const [activeLockCellKey, setActiveLockCellKey] = useState<string | null>(null);
+  const [releasingLockId, setReleasingLockId] = useState<string | null>(null);
   const [mobileViewMode, setMobileViewMode] = useState<'table' | 'card'>(() => {
     try {
       const saved = localStorage.getItem('wms_inventory_mobile_view_mode');
@@ -401,46 +413,66 @@ export const InventoryList: React.FC<InventoryListProps> = ({
         className="h-[calc(100dvh-285px)] sm:h-[calc(100vh-240px)] lg:h-[calc(100vh-225px)] min-h-[420px] overflow-auto border border-slate-200 dark:border-slate-700/90 rounded-2xl bg-white dark:bg-[#0E1420] relative shadow-xs"
       >
       {/* ========================================================
-          1. DESKTOP VIEW: SIDE-BY-SIDE TABLE DENGAN CELL MERGED
-          Sesuai Blueprint Blueprint Spreadsheet:
-          Product | Variant | Code | Area | DP (Merged) | Fisik | Lokasi
+          1. DESKTOP VIEW: TABEL PER LOKASI & KOLOM PRODUK TERPISAH
+          Nama Produk | Kategori | Size | SKU | Area | DP | Lokasi | Fisik | Dipesan | Tersedia
           ======================================================== */}
-      <div className="hidden md:block min-w-[880px]">
+      <div className="hidden md:block min-w-[1040px]">
         <table className="w-full border-collapse text-left lg:table-fixed">
           {/* STICKY TABLE HEADER */}
           <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-[#121824] text-slate-600 dark:text-slate-300 text-[10.5px] border-b-2 border-slate-300 dark:border-slate-600 shadow-xs backdrop-blur-xs">
             <tr>
-              <th className="py-2.5 px-3 w-[24%] min-w-[180px] border-r border-slate-300/80 dark:border-slate-700">
-                <SortHead label="Product" asc="NAME_ASC" desc="NAME_DESC" sort={sort} onSort={onSort} />
+              <th className="py-2.5 px-3 w-[19%] min-w-[160px] border-r border-slate-300/80 dark:border-slate-700">
+                <SortHead label="Nama Produk" asc="NAME_ASC" desc="NAME_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-2 text-center w-[6%] min-w-[60px] border-r border-slate-300/80 dark:border-slate-700">
-                <SortHead label="Variant" asc="SIZE_ASC" desc="SIZE_DESC" sort={sort} onSort={onSort} className="justify-center" />
+              <th className="py-2.5 px-2 w-[9%] min-w-[85px] border-r border-slate-300/80 dark:border-slate-700">
+                <SortHead label="Kategori" asc="KATEGORI_ASC" desc="KATEGORI_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-3 w-[16%] min-w-[130px] border-r border-slate-300/80 dark:border-slate-700">
-                <SortHead label="Code" asc="SKU_ASC" desc="SKU_DESC" sort={sort} onSort={onSort} />
+              <th className="py-2.5 px-2 text-center w-[6%] min-w-[55px] border-r border-slate-300/80 dark:border-slate-700">
+                <SortHead label="Size" asc="SIZE_ASC" desc="SIZE_DESC" sort={sort} onSort={onSort} className="justify-center" />
               </th>
-              <th className="py-2.5 px-2.5 w-[12%] min-w-[110px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2.5 w-[14%] min-w-[125px] border-r border-slate-300/80 dark:border-slate-700">
+                <SortHead label="SKU" asc="SKU_ASC" desc="SKU_DESC" sort={sort} onSort={onSort} />
+              </th>
+              <th className="py-2.5 px-2.5 w-[11%] min-w-[98px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Area" asc="AREA_ASC" desc="AREA_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-3 text-center w-[8%] min-w-[70px] bg-blue-50/50 dark:bg-blue-950/20 border-x border-slate-300 dark:border-slate-700">
+              <th className="py-2.5 px-2 text-center w-[6%] min-w-[56px] bg-blue-50/50 dark:bg-blue-950/20 border-x border-slate-300 dark:border-slate-700">
                 <SortHead label="DP" asc="DP_ASC" desc="DP_DESC" sort={sort} onSort={onSort} className="justify-center text-blue-700 dark:text-blue-300" />
               </th>
-              <th className="py-2.5 px-3 text-center w-[8%] min-w-[70px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2.5 w-[11%] min-w-[96px] border-r border-slate-300/80 dark:border-slate-700">
+                <span className="font-extrabold uppercase text-[10.5px] text-slate-500 dark:text-slate-400">
+                  Lokasi
+                </span>
+              </th>
+              <th className="py-2.5 px-2 text-center w-[8%] min-w-[66px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Fisik" asc="FISIK_ASC" desc="FISIK_DESC" sort={sort} onSort={onSort} className="justify-center" />
               </th>
-              <th className="py-2.5 px-3 w-[26%] min-w-[180px]">
-                <span className="font-extrabold uppercase text-[10.5px] text-slate-500 dark:text-slate-400">
-                  Lokasi Rak
+              <th className="py-2.5 px-2 text-center w-[8%] min-w-[70px] border-r border-slate-300/80 dark:border-slate-700">
+                <span className="font-extrabold uppercase text-[10.5px] text-amber-600 dark:text-amber-400">
+                  Dipesan
+                </span>
+              </th>
+              <th className="py-2.5 px-2 text-center w-[8%] min-w-[72px]">
+                <span className="font-extrabold uppercase text-[10.5px] text-emerald-600 dark:text-emerald-400">
+                  Tersedia
                 </span>
               </th>
             </tr>
           </thead>
 
-          {/* TABLE BODY (Per SKU Group — Dinamis per Kelompok Komparasi DealPOS) */}
+          {/* TABLE BODY (1 Baris = 1 Lokasi, Kolom Produk Terpisah) */}
           {displayedGroups.map((group) => {
-            const totalSkuRows = group.comparisonBlocks.reduce((acc, b) => acc + b.rows.length, 0);
+            const totalSkuLocRows = group.comparisonBlocks.reduce(
+              (acc, b) =>
+                acc +
+                b.rows.reduce(
+                  (s, r) => s + (r.locations && r.locations.length > 0 ? r.locations.length : 1),
+                  0
+                ),
+              0
+            );
             const { positiveStock, positiveLocations } = computeCartEligibleForGroup(group);
-            let emittedRows = 0;
+            let emittedSkuRows = 0;
 
             return (
               <tbody
@@ -450,153 +482,295 @@ export const InventoryList: React.FC<InventoryListProps> = ({
                 {group.comparisonBlocks.map((block) => {
                   const style = COMPARISON_BLOCK_STYLES[block.color] || COMPARISON_BLOCK_STYLES.blue;
                   const isFisikOnlyBlock = block.channelsText === 'Fisik Saja' && block.dp === 0;
+                  const blockLocRows = block.rows.reduce(
+                    (s, r) => s + (r.locations && r.locations.length > 0 ? r.locations.length : 1),
+                    0
+                  );
+                  let emittedBlockRows = 0;
 
-                  return block.rows.map((row, idx) => {
-                    const isFirstInSku = emittedRows === 0;
-                    emittedRows++;
+                  return block.rows.map((row) => {
+                    const locEntries =
+                      row.locations && row.locations.length > 0
+                        ? row.locations
+                        : [{ lokasi: '-', qty: row.qty }];
+                    const areaNorm = (row.area || '').trim().toUpperCase();
+                    const isDoNotPickArea =
+                      areaNorm === 'STAGING' ||
+                      areaNorm === 'PERBAIKAN' ||
+                      areaNorm === 'ANOMALI' ||
+                      areaNorm === 'SORTIR' ||
+                      (getRegisteredAreaRule(row.area)?.pickingPriority ?? 1) >= 6;
 
-                    return (
-                      <tr
-                        key={row.id}
-                        className={`border-b border-slate-200 dark:border-slate-700/70 ${style.rowBg}`}
-                      >
-                        {/* Kolom Product, Variant, Code SPAN across seluruh baris SKU */}
-                        {isFirstInSku && (
-                          <>
-                            <td
-                              rowSpan={totalSkuRows}
-                              className="py-2.5 px-3 align-top border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => onOpen(group.sku)}
-                                className="text-left w-full group cursor-pointer"
-                                title={`${group.produk} — Klik untuk audit SKU & riwayat mutasi`}
+                    return locEntries.map((loc, locIdx) => {
+                      const isFirstInSku = emittedSkuRows === 0;
+                      const isFirstInBlock = emittedBlockRows === 0;
+                      const isFirstInAreaRow = locIdx === 0;
+                      emittedSkuRows++;
+                      emittedBlockRows++;
+
+                      const locCode = String(loc.lokasi || '-').trim().toUpperCase();
+                      const hasValidLoc = locCode !== '-' && locCode !== '';
+                      const isLocationPickable =
+                        hasValidLoc && !isDoNotPickArea && getPickingPriority(locCode, row.area) <= 4;
+
+                      const lockKey = buildSkuLocReservationKey(group.sku, locCode);
+                      const binEntry = hasValidLoc ? binReservations?.bySkuLoc.get(lockKey) : undefined;
+                      const reservedQty = isLocationPickable ? binEntry?.totalQty || 0 : 0;
+                      const availableQty = isLocationPickable
+                        ? Math.max(0, (Number(loc.qty) || 0) - reservedQty)
+                        : null;
+                      const isLockPopoverOpen = activeLockCellKey === `${row.id}__${locCode}`;
+
+                      return (
+                        <tr
+                          key={`${row.id}__${locCode}_${locIdx}`}
+                          className={`border-b border-slate-200 dark:border-slate-700/70 ${style.rowBg}`}
+                        >
+                          {/* 4 Kolom Produk Terpisah (Nama Produk | Kategori | Size | SKU) */}
+                          {isFirstInSku && (
+                            <>
+                              <td
+                                rowSpan={totalSkuLocRows}
+                                className="py-2.5 px-3 align-top border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
                               >
-                                <div className="font-bold text-xs text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 leading-snug line-clamp-2 transition-colors">
-                                  {group.produk}
-                                </div>
-                                <div className="text-[10px] text-slate-400 font-mono uppercase tracking-tight mt-0.5 truncate">
-                                  {group.kategori}
-                                </div>
-                              </button>
-                            </td>
-
-                            <td
-                              rowSpan={totalSkuRows}
-                              className="py-2.5 px-2 align-top text-center border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
-                            >
-                              <span className="inline-block px-1.5 py-0.5 rounded font-mono text-[10.5px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                                {group.size ? group.size : '-'}
-                              </span>
-                            </td>
-
-                            <td
-                              rowSpan={totalSkuRows}
-                              className="py-2.5 px-3 align-top border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
-                            >
-                              <div className="flex items-center justify-between gap-1">
-                                <span
-                                  className="font-mono text-xs font-bold text-slate-700 dark:text-slate-300 truncate"
-                                  title={group.sku}
+                                <button
+                                  type="button"
+                                  onClick={() => onOpen(group.sku)}
+                                  className="text-left w-full group cursor-pointer"
+                                  title={`${group.produk} — Klik untuk audit SKU & riwayat mutasi`}
                                 >
-                                  {group.sku}
+                                  <div className="font-bold text-xs text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 leading-snug line-clamp-2 transition-colors">
+                                    {group.produk}
+                                  </div>
+                                </button>
+                              </td>
+
+                              <td
+                                rowSpan={totalSkuLocRows}
+                                className="py-2.5 px-2 align-top border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
+                              >
+                                <span className="text-[10.5px] font-mono font-semibold uppercase text-slate-500 dark:text-slate-400 truncate block">
+                                  {group.kategori || '-'}
                                 </span>
-                                <div className="flex items-center gap-0.5 shrink-0">
-                                  {onAddToCart && (
+                              </td>
+
+                              <td
+                                rowSpan={totalSkuLocRows}
+                                className="py-2.5 px-2 align-top text-center border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
+                              >
+                                <span className="inline-block px-1.5 py-0.5 rounded font-mono text-[10.5px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                  {group.size ? group.size : '-'}
+                                </span>
+                              </td>
+
+                              <td
+                                rowSpan={totalSkuLocRows}
+                                className="py-2.5 px-2.5 align-top border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <span
+                                    className="font-mono text-xs font-bold text-slate-700 dark:text-slate-300 truncate"
+                                    title={group.sku}
+                                  >
+                                    {group.sku}
+                                  </span>
+                                  <div className="flex items-center gap-0.5 shrink-0">
+                                    {onAddToCart && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (positiveStock <= 0) {
+                                            if (onNotify) onNotify(`Belum ada stok fisik positif untuk ${group.produk} di area yang ditampilkan`, 'warning');
+                                            return;
+                                          }
+                                          onAddToCart({
+                                            sku: group.sku,
+                                            nama_produk: group.produk,
+                                            size: group.size,
+                                            available_stock: positiveStock,
+                                            locations: positiveLocations,
+                                          }, 1);
+                                        }}
+                                        title={positiveStock > 0 ? `Tambah ke Keranjang Order Picking (${positiveStock} pcs tersedia)` : 'Belum ada stok fisik positif di rak'}
+                                        className={`p-1 rounded transition-colors ${
+                                          positiveStock > 0
+                                            ? 'text-slate-400 hover:text-emerald-500 cursor-pointer'
+                                            : 'text-slate-300 dark:text-slate-700 opacity-30 cursor-not-allowed'
+                                        }`}
+                                      >
+                                        <ShoppingCart className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        if (positiveStock <= 0) {
-                                          if (onNotify) onNotify(`Belum ada stok fisik positif untuk ${group.produk} di area yang ditampilkan`, 'warning');
-                                          return;
-                                        }
-                                        onAddToCart({
-                                          sku: group.sku,
-                                          nama_produk: group.produk,
-                                          size: group.size,
-                                          available_stock: positiveStock,
-                                          locations: positiveLocations,
-                                        }, 1);
-                                      }}
-                                      title={positiveStock > 0 ? `Tambah ke Keranjang Order Picking (${positiveStock} pcs tersedia)` : 'Belum ada stok fisik positif di rak'}
-                                      className={`p-1 rounded transition-colors ${
-                                        positiveStock > 0
-                                          ? 'text-slate-400 hover:text-emerald-500 cursor-pointer'
-                                          : 'text-slate-300 dark:text-slate-700 opacity-30 cursor-not-allowed'
-                                      }`}
+                                      onClick={() => onOpen(group.sku)}
+                                      title="Audit kartu SKU & riwayat mutasi"
+                                      className="p-1 text-slate-400 hover:text-amber-500 rounded transition-colors cursor-pointer"
                                     >
-                                      <ShoppingCart className="w-3.5 h-3.5" />
+                                      <ExternalLink className="w-3 h-3" />
                                     </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpen(group.sku)}
-                                    title="Audit kartu SKU & riwayat mutasi"
-                                    className="p-1 text-slate-400 hover:text-amber-500 rounded transition-colors cursor-pointer"
-                                  >
-                                    <ExternalLink className="w-3 h-3" />
-                                  </button>
+                                  </div>
                                 </div>
-                              </div>
+                              </td>
+                            </>
+                          )}
+
+                          {/* Area Badge (merged across locations in the same area row) */}
+                          {isFirstInAreaRow && (
+                            <td
+                              rowSpan={locEntries.length}
+                              className="py-2 px-2.5 align-middle border-r border-slate-200 dark:border-slate-700/70"
+                            >
+                              <AreaBadge area={row.area} />
                             </td>
-                          </>
-                        )}
+                          )}
 
-                        {/* Area Badge */}
-                        <td className="py-2 px-2.5 align-middle border-r border-slate-200 dark:border-slate-700/70">
-                          <AreaBadge area={row.area} />
-                        </td>
+                          {/* DealPOS Cell (merged across all location rows in this comparison block) */}
+                          {isFirstInBlock && (
+                            <td
+                              rowSpan={blockLocRows}
+                              className={`py-2 px-2 align-middle text-center font-mono text-sm font-black border-x border-slate-300/80 dark:border-slate-700 ${style.dpCellDesktop}`}
+                              title={
+                                isFisikOnlyBlock
+                                  ? `${block.label} (Fisik saja — belum dikaitkan dengan channel DealPOS)`
+                                  : `${block.label} · DealPOS (${block.channelsText}): ${block.dp.toLocaleString('id-ID')} pcs`
+                              }
+                            >
+                              {isFisikOnlyBlock ? (
+                                <span className="text-xs font-semibold opacity-50">—</span>
+                              ) : (
+                                block.dp.toLocaleString('id-ID')
+                              )}
+                            </td>
+                          )}
 
-                        {/* DealPOS Cell (MERGED SPAN across all rows in this comparison block) */}
-                        {idx === 0 && (
-                          <td
-                            rowSpan={block.rows.length}
-                            className={`py-2 px-3 align-middle text-center font-mono text-sm font-black border-x border-slate-300/80 dark:border-slate-700 ${style.dpCellDesktop}`}
-                            title={
-                              isFisikOnlyBlock
-                                ? `${block.label} (Fisik saja — belum dikaitkan dengan channel DealPOS)`
-                                : `${block.label} · DealPOS (${block.channelsText}): ${block.dp.toLocaleString('id-ID')} pcs`
-                            }
-                          >
-                            {isFisikOnlyBlock ? (
-                              <span className="text-xs font-semibold opacity-50">—</span>
-                            ) : (
-                              block.dp.toLocaleString('id-ID')
-                            )}
-                          </td>
-                        )}
-
-                        {/* Fisik Cell */}
-                        <td className="py-2 px-3 align-middle text-center border-r border-slate-200 dark:border-slate-700/70">
-                          <QtyCell v={row.qty} isBold />
-                        </td>
-
-                        {/* Lokasi Rak Cell */}
-                        <td className="py-2 px-3 align-middle">
-                          <div className="flex flex-wrap gap-1.5 items-center">
-                            {row.locations.length === 0 ? (
+                          {/* Lokasi Cell (1 lokasi per baris) */}
+                          <td className="py-1.5 px-2.5 align-middle border-r border-slate-200 dark:border-slate-700/70">
+                            {!hasValidLoc ? (
                               <span className="text-[11px] italic text-slate-300 dark:text-slate-600">-</span>
                             ) : (
-                              row.locations.map((loc) => (
-                                <button
-                                  key={loc.lokasi}
-                                  type="button"
-                                  onClick={() => onLoc(loc.lokasi)}
-                                  title={`Cetak / Ekspor Rak ${loc.lokasi} (${loc.qty} pcs)`}
-                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-bold border transition-colors shadow-2xs cursor-pointer ${style.locBtn}`}
-                                >
-                                  <span>{loc.lokasi}</span>
-                                  <span className={`text-[10px] font-extrabold ${style.locQty}`}>
-                                    ({loc.qty})
-                                  </span>
-                                </button>
-                              ))
+                              <button
+                                type="button"
+                                onClick={() => onLoc(loc.lokasi)}
+                                title={`Cetak / Ekspor Lokasi ${loc.lokasi} (${loc.qty} pcs)`}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-bold border transition-colors shadow-2xs cursor-pointer ${style.locBtn}`}
+                              >
+                                <span>{loc.lokasi}</span>
+                              </button>
                             )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
+                          </td>
+
+                          {/* Fisik Cell (per lokasi) */}
+                          <td className="py-1.5 px-2 align-middle text-center border-r border-slate-200 dark:border-slate-700/70 font-mono tabular-nums">
+                            <QtyCell v={loc.qty} isBold />
+                          </td>
+
+                          {/* Dipesan Cell (ATP Bin Reservation + Rincian & Lepas Kunci) */}
+                          <td className="py-1.5 px-2 align-middle text-center border-r border-slate-200 dark:border-slate-700/70 relative font-mono tabular-nums">
+                            {!isLocationPickable ? (
+                              <span className="text-slate-300 dark:text-slate-600 text-[11px]">—</span>
+                            ) : reservedQty > 0 ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setActiveLockCellKey((prev) =>
+                                      prev === `${row.id}__${locCode}` ? null : `${row.id}__${locCode}`
+                                    )
+                                  }
+                                  title="Klik untuk lihat rincian dokumen pengunci & Lepas Kunci"
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-xs font-black bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/60 cursor-pointer"
+                                >
+                                  <Lock className="w-3 h-3 shrink-0" />
+                                  <span>{reservedQty.toLocaleString('id-ID')}</span>
+                                </button>
+
+                                {isLockPopoverOpen && binEntry && (
+                                  <div className="absolute right-0 top-full mt-1 z-30 w-72 bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl p-3 text-left space-y-2">
+                                    <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
+                                      <div className="text-[11px] font-extrabold text-slate-900 dark:text-white">
+                                        Rincian Dipesan · {locCode}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => setActiveLockCellKey(null)}
+                                        className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                    <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                                      {binEntry.holders.map((h) => {
+                                        const lockItemId = `${h.no_sj}__${group.sku}__${locCode}`;
+                                        return (
+                                          <div
+                                            key={h.no_sj}
+                                            className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2"
+                                          >
+                                            <div className="min-w-0">
+                                              <div className="font-mono text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                                                {h.no_sj}
+                                              </div>
+                                              <div className="text-[10px] text-slate-500">
+                                                {h.qty} pcs · {h.status}
+                                              </div>
+                                            </div>
+                                            {canReleaseReservation && onReleaseReservationLock && (
+                                              <button
+                                                type="button"
+                                                disabled={releasingLockId === lockItemId}
+                                                onClick={async () => {
+                                                  setReleasingLockId(lockItemId);
+                                                  await onReleaseReservationLock({
+                                                    noSj: h.no_sj,
+                                                    sku: group.sku,
+                                                    lokasi: locCode,
+                                                  });
+                                                  setReleasingLockId(null);
+                                                  setActiveLockCellKey(null);
+                                                }}
+                                                className="px-2 py-1 rounded-md text-[10px] font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-40"
+                                              >
+                                                <Unlock className="w-3 h-3" />
+                                                <span>Lepas Kunci</span>
+                                              </button>
+                                            )}
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
+                              </>
+                            ) : (
+                              <span className="font-mono text-xs text-slate-400 dark:text-slate-500">0</span>
+                            )}
+                          </td>
+
+                          {/* Tersedia Cell (Fisik - Dipesan untuk rak pickable; '—' untuk Staging/Perbaikan) */}
+                          <td className="py-1.5 px-2 align-middle text-center font-mono tabular-nums">
+                            {availableQty === null ? (
+                              <span
+                                className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
+                                title={
+                                  areaNorm === 'STAGING'
+                                    ? 'Lokasi Staging (meja packing / cek SJ) tidak ikut stok tersedia picking'
+                                    : 'Area ini dikecualikan dari picking otomatis'
+                                }
+                              >
+                                {areaNorm === 'STAGING' ? 'Staging' : 'Jangan Pick'}
+                              </span>
+                            ) : availableQty > 0 ? (
+                              <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">
+                                {availableQty.toLocaleString('id-ID')}
+                              </span>
+                            ) : (
+                              <span className="text-xs font-bold text-rose-500 dark:text-rose-400">0</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    });
                   });
                 })}
               </tbody>
@@ -770,20 +944,40 @@ export const InventoryList: React.FC<InventoryListProps> = ({
                               {row.locations.length === 0 ? (
                                 <span className="text-[10px] text-slate-300 dark:text-slate-600">-</span>
                               ) : (
-                                <div className="flex flex-wrap gap-1">
-                                  {row.locations.map((loc) => (
-                                    <button
-                                      key={loc.lokasi}
-                                      type="button"
-                                      onClick={() => onLoc(loc.lokasi)}
-                                      className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold border active:scale-95 cursor-pointer leading-none ${style.locBtn}`}
-                                    >
-                                      <span>{loc.lokasi}</span>
-                                      <span className={`font-extrabold ${style.locQty}`}>
-                                        ({loc.qty})
-                                      </span>
-                                    </button>
-                                  ))}
+                                <div className="flex flex-col gap-1">
+                                  {row.locations.map((loc) => {
+                                    const locCode = String(loc.lokasi || '-').trim().toUpperCase();
+                                    const areaUp = (row.area || '').trim().toUpperCase();
+                                    const isDoNotPick =
+                                      areaUp === 'STAGING' ||
+                                      areaUp === 'PERBAIKAN' ||
+                                      areaUp === 'ANOMALI' ||
+                                      areaUp === 'SORTIR' ||
+                                      getPickingPriority(locCode, row.area) >= 6;
+                                    const resQty = !isDoNotPick
+                                      ? binReservations?.bySkuLoc.get(buildSkuLocReservationKey(group.sku, locCode))?.totalQty || 0
+                                      : 0;
+                                    const availQty = !isDoNotPick ? Math.max(0, (Number(loc.qty) || 0) - resQty) : null;
+                                    return (
+                                      <button
+                                        key={loc.lokasi}
+                                        type="button"
+                                        onClick={() => onLoc(loc.lokasi)}
+                                        className={`inline-flex items-center justify-between gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold border active:scale-95 cursor-pointer leading-tight ${style.locBtn}`}
+                                      >
+                                        <span className="truncate">{loc.lokasi}</span>
+                                        <span className={`font-extrabold whitespace-nowrap ${style.locQty}`}>
+                                          {areaUp === 'STAGING'
+                                            ? `F:${loc.qty} · Staging`
+                                            : isDoNotPick
+                                              ? `F:${loc.qty}`
+                                              : resQty > 0
+                                                ? `F:${loc.qty} · P:${resQty} · T:${availQty}`
+                                                : `(${loc.qty})`}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
                                 </div>
                               )}
                             </div>

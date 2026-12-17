@@ -8,11 +8,13 @@ import {
   Edit3,
   GitCompare,
   Layers,
+  ListOrdered,
   MapPin,
   Plus,
   RotateCcw,
   Save,
   Search,
+  ShieldCheck,
   Sparkles,
   Tag,
   Trash2,
@@ -23,7 +25,9 @@ import type { ProductItem, StockRealtimeItem, UserSession } from '../../types';
 import {
   DEFAULT_CUSTOM_AREAS,
   DEFAULT_DEALPOS_COMPARISON_GROUPS,
+  DEFAULT_PICKING_CHANNEL_PRIORITY_ORDER,
   fetchRackCapacityConfig,
+  getDefaultPickingStrategies,
   getDefaultRackCapacityConfig,
   loadLocalRackCapacityConfig,
   normalizeAndMigrateRackConfig,
@@ -31,7 +35,10 @@ import {
   resolveZoneStorageType,
   type CustomAreaDefinition,
   type DealposComparisonGroup,
+  type PickingChannelId,
+  type PickingChannelStrategy,
   type PickingPriorityLevel,
+  type PickingRackSortOrder,
   type RackCapacityConfig,
   type RackLocationOverride,
   type RackZoneColor,
@@ -56,7 +63,7 @@ interface InventoryAreaLocationSetupTabProps {
   onJumpToCapacity?: () => void;
 }
 
-type SetupSubTab = 'areas' | 'zones' | 'overrides' | 'dealpos';
+type SetupSubTab = 'areas' | 'zones' | 'overrides' | 'dealpos' | 'picking';
 
 const COLOR_OPTIONS: Array<{ value: RackZoneColor; label: string; dot: string; badge: string }> = [
   {
@@ -342,6 +349,9 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
   const [editingCompId, setEditingCompId] = useState<string | null>(null);
   const [customChannelInput, setCustomChannelInput] = useState<Record<string, string>>({});
   const [previewSkuQuery, setPreviewSkuQuery] = useState('');
+
+  // State Prioritas Picking Multi-Gedung & Staging
+  const [selectedPickingChannel, setSelectedPickingChannel] = useState<PickingChannelId>('online');
 
   // Sinkronisasi awal dari server (Watermark Gate ~150B — 0 byte bila tidak berubah)
   useEffect(() => {
@@ -1003,6 +1013,13 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
         shortLabel: 'DealPOS',
         desktopLabel: `Komparasi DealPOS (${comparisonGroups.length})`,
         icon: GitCompare,
+      },
+      {
+        id: 'picking',
+        label: 'Prioritas Picking & Staging',
+        shortLabel: 'Picking',
+        desktopLabel: 'Prioritas Picking',
+        icon: ListOrdered,
       },
     ],
     [areasList.length, draftConfig.zones, draftConfig.overrides, comparisonGroups.length, stockAnalysis.anomalies.length]
@@ -2430,6 +2447,390 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
           </div>
         </div>
       )}
+      {/* ========================================================
+          SUB-TAB 5: PRIORITAS PICKING MULTI-GEDUNG, ATP & STAGING
+         ======================================================== */}
+      {subTab === 'picking' && (() => {
+        const strategies =
+          draftConfig.pickingStrategies || getDefaultPickingStrategies(draftConfig.buildings);
+        const activeStrategy: PickingChannelStrategy =
+          strategies[selectedPickingChannel] || strategies.online;
+        const channelOrder =
+          draftConfig.pickingChannelPriorityOrder || DEFAULT_PICKING_CHANNEL_PRIORITY_ORDER;
+        const ttlHours = Number(draftConfig.reservationTtlHours) || 24;
+        const autoStagingEnabled = draftConfig.enableAutoStagingTransfer !== false;
+
+        const updateChannelStrategy = (
+          patch: Partial<PickingChannelStrategy>,
+          toastMsg: string
+        ) => {
+          const nextStrategies = {
+            ...strategies,
+            [selectedPickingChannel]: {
+              ...activeStrategy,
+              ...patch,
+            },
+          };
+          void commitConfigChange(
+            { ...draftConfig, pickingStrategies: nextStrategies },
+            toastMsg
+          );
+        };
+
+        const moveStep = (index: number, dir: -1 | 1) => {
+          const targetIdx = index + dir;
+          if (targetIdx < 0 || targetIdx >= activeStrategy.steps.length) return;
+          const nextSteps = [...activeStrategy.steps];
+          const [moved] = nextSteps.splice(index, 1);
+          nextSteps.splice(targetIdx, 0, moved);
+          updateChannelStrategy(
+            { steps: nextSteps },
+            `Urutan prioritas ${activeStrategy.label} diperbarui.`
+          );
+        };
+
+        const toggleStepEnabled = (stepId: string) => {
+          const nextSteps = activeStrategy.steps.map((s) =>
+            s.id === stepId ? { ...s, enabled: !s.enabled } : s
+          );
+          updateChannelStrategy(
+            { steps: nextSteps },
+            `Status sumber picking ${activeStrategy.label} diperbarui.`
+          );
+        };
+
+        const moveChannelPriority = (index: number, dir: -1 | 1) => {
+          const targetIdx = index + dir;
+          if (targetIdx < 0 || targetIdx >= channelOrder.length) return;
+          const nextOrder = [...channelOrder];
+          const [moved] = nextOrder.splice(index, 1);
+          nextOrder.splice(targetIdx, 0, moved);
+          void commitConfigChange(
+            { ...draftConfig, pickingChannelPriorityOrder: nextOrder },
+            'Prioritas antar jalur berhasil diperbarui.'
+          );
+        };
+
+        return (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
+            {/* Kiri: Strategi Lokasi Per Jalur (Opsi A — Per Gedung) */}
+            <div className="xl:col-span-7 bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-4 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    Strategi Lokasi Picking per Jalur (Per Gedung)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Atur urutan gedung, aturan OnProgress P1, pemisahan lembar picking per gedung, dan urutan rak.
+                  </p>
+                </div>
+              </div>
+
+              {/* Pilihan Jalur */}
+              <div className="flex flex-wrap gap-1.5">
+                {(['online', 'sj_store', 'peminjaman', 'manual_retur'] as PickingChannelId[]).map(
+                  (chId) => {
+                    const st = strategies[chId];
+                    const isActive = selectedPickingChannel === chId;
+                    return (
+                      <button
+                        key={chId}
+                        type="button"
+                        onClick={() => setSelectedPickingChannel(chId)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
+                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {st?.label || chId}
+                      </button>
+                    );
+                  }
+                )}
+              </div>
+
+              {/* Daftar Langkah Prioritas Gedung & Sumber */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                  Urutan Sumber Lokasi — {activeStrategy.label}
+                </div>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                  {activeStrategy.steps.map((step, idx) => {
+                    const isRepair = step.type === 'REPAIR';
+                    const isStore = step.type === 'STORE';
+                    return (
+                      <div
+                        key={step.id}
+                        className={`px-3 py-2.5 flex items-center justify-between gap-2 ${
+                          step.enabled
+                            ? 'bg-white dark:bg-[#111722]'
+                            : 'bg-slate-50/70 dark:bg-slate-900/40 opacity-65'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-6 h-6 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-mono text-xs font-extrabold inline-flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-bold text-slate-900 dark:text-white">
+                                {step.label || step.buildingId || step.type}
+                              </span>
+                              {isRepair && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[10px] font-bold">
+                                  Alternatif Terakhir · Wajib QC
+                                </span>
+                              )}
+                              {isStore && (
+                                <span className="px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-bold">
+                                  Tarik Toko
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => moveStep(idx, -1)}
+                            disabled={idx === 0}
+                            title="Naikkan prioritas"
+                            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveStep(idx, 1)}
+                            disabled={idx === activeStrategy.steps.length - 1}
+                            title="Turunkan prioritas"
+                            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleStepEnabled(step.id)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                              step.enabled
+                                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            {step.enabled ? 'Aktif' : 'Nonaktif'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Opsi Tambahan Jalur */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activeStrategy.includeOnProgressAsP1}
+                    onChange={(e) =>
+                      updateChannelStrategy(
+                        { includeOnProgressAsP1: e.target.checked },
+                        `Aturan OnProgress untuk ${activeStrategy.label} diperbarui.`
+                      )
+                    }
+                    className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      OnProgress ikut Prioritas 1 per Gedung
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      NEW/BIS diprioritaskan sejajar rak utama di gedung tempat lokasinya berada.
+                    </div>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activeStrategy.splitPickingByBuilding}
+                    onChange={(e) =>
+                      updateChannelStrategy(
+                        { splitPickingByBuilding: e.target.checked },
+                        `Split lembar picking per gedung untuk ${activeStrategy.label} diperbarui.`
+                      )
+                    }
+                    className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      Split Tugas Picking per Gedung
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Pisahkan lembar/tugas picking antar gedung (termasuk -WH2 dan Blok F).
+                    </div>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activeStrategy.splitBlokF}
+                    onChange={(e) =>
+                      updateChannelStrategy(
+                        { splitBlokF: e.target.checked },
+                        `Split Blok F (-BF) untuk ${activeStrategy.label} diperbarui.`
+                      )
+                    }
+                    className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      Split Otomatis Blok F (-BF)
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Kirim item lokasi SHOPEE/TIKTOK/STUDIO ke tugas terpisah berkode -BF.
+                    </div>
+                  </div>
+                </label>
+
+                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white mb-1">
+                    Urutan Rak di Area Sama
+                  </div>
+                  <select
+                    value={activeStrategy.rackSortOrder}
+                    onChange={(e) =>
+                      updateChannelStrategy(
+                        { rackSortOrder: e.target.value as PickingRackSortOrder },
+                        `Urutan rak ${activeStrategy.label} diperbarui.`
+                      )
+                    }
+                    className="w-full h-8 px-2 rounded-lg text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                  >
+                    <option value="RACK_ASC">Urutan Kode Rak (A001 → E100 / F001 → G100)</option>
+                    <option value="QTY_DESC">Stok Terbanyak Terlebih Dahulu</option>
+                    <option value="QTY_ASC">Stok Tersedikit (Habiskan Rak)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Kanan: Prioritas Antar Jalur, TTL Dipesan & Master Switch Staging */}
+            <div className="xl:col-span-5 space-y-3">
+              {/* Prioritas Antar Jalur */}
+              <div className="bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-3 shadow-2xs">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    Prioritas Antar Jalur Saat Request Bersamaan
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Menentukan jalur mana yang didahulukan jika stok bebas tersisa rebutan.
+                  </p>
+                </div>
+
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                  {channelOrder.map((chId, idx) => (
+                    <div
+                      key={chId}
+                      className="px-3 py-2 flex items-center justify-between gap-2 bg-white dark:bg-[#111722]"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="w-5 h-5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-mono text-[11px] font-black inline-flex items-center justify-center">
+                          {idx + 1}
+                        </span>
+                        <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                          {strategies[chId]?.label || chId}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => moveChannelPriority(idx, -1)}
+                          disabled={idx === 0}
+                          className="p-1 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveChannelPriority(idx, 1)}
+                          disabled={idx === channelOrder.length - 1}
+                          className="p-1 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Pengaman Dipesan (ATP) & Auto-Staging ONLINE / OFFLINE */}
+              <div className="bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 space-y-3.5 shadow-2xs">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    Kunci Dipesan (ATP) &amp; Auto-Staging
+                  </h3>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
+                    Batas Waktu Kunci Dipesan (Auto-Expire)
+                  </label>
+                  <select
+                    value={ttlHours}
+                    onChange={(e) => {
+                      const nextTtl = Math.max(1, Math.min(168, Number(e.target.value) || 24));
+                      void commitConfigChange(
+                        { ...draftConfig, reservationTtlHours: nextTtl },
+                        `Batas waktu kunci Dipesan diatur ke ${nextTtl} jam.`
+                      );
+                    }}
+                    className="w-full h-9 px-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white"
+                  >
+                    <option value={6}>6 jam</option>
+                    <option value={12}>12 jam</option>
+                    <option value={24}>24 jam (Disarankan)</option>
+                    <option value={48}>48 jam</option>
+                    <option value={72}>72 jam</option>
+                  </select>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    Kunci otomatis lepas jika tugas picking sudah selesai, batal, atau melewati batas jam ini (antisipasi #OUT manual).
+                  </p>
+                </div>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoStagingEnabled}
+                    onChange={(e) =>
+                      void commitConfigChange(
+                        { ...draftConfig, enableAutoStagingTransfer: e.target.checked },
+                        e.target.checked
+                          ? 'Auto-Transfer Staging (ONLINE / OFFLINE) diaktifkan.'
+                          : 'Auto-Transfer Staging (ONLINE / OFFLINE) dinonaktifkan.'
+                      )
+                    }
+                    className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      Auto-Transfer Staging (ONLINE / OFFLINE)
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed mt-0.5">
+                      Saat picker selesai #OUT: order Online otomatis masuk lokasi <strong className="font-mono">ONLINE</strong>, SJ Store masuk <strong className="font-mono">OFFLINE</strong>. Keluar otomatis saat Scan Packing / Handover / Pengecekan SJ Selesai dengan pengaman anti-minus. Lokasi Staging selalu berstatus <strong>Jangan Pick</strong> agar tidak memicu loop picking.
+                    </div>
+                  </div>
+                </label>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

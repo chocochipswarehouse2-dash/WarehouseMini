@@ -15,19 +15,32 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.83.6",
-  "versionCode": 1036,
+  "version": "v2.84.0",
+  "versionCode": 1040,
   "buildDate": "17 Desember 2026",
-  "buildHash": "wms-261217-v1036-1236",
-  "releaseTitle": "WMS v2.83.6 — Tambah Opsi Cetak A6 2 QR di Cetak Lokasi Rak",
+  "buildHash": "wms-261217-v1040-1253",
+  "releaseTitle": "WMS v2.84.0 — Prioritas Picking Multi-Gedung, Tabel Inventory ATP Per-Lokasi & Staging ONLINE/OFFLINE",
   "releaseNotes": [
-    "Tambahkan tombol format kertas 'A6 · 2 QR (Besar)' (2 label atas-bawah per lembar A6) pada tab Cetak Lokasi Rak.",
-    "Tambahkan aturan .a6-sheet:last-child agar tidak ada halaman kosong di akhir cetakan A6."
+    "Tambah matriks prioritas picking per gedung & jalur (OnProgress P1 per gedung, urutan rak A-Z, opsi split per gedung)",
+    "Perbarui tabel Inventory menjadi per-lokasi dengan 4 kolom produk terpisah + Fisik/Dipesan/Tersedia & Lepas Kunci",
+    "Tambah Area Staging (ONLINE/OFFLINE, Jangan Pick, masuk komparasi MAP) dengan Auto-IN Picking, Idempotent Exit Anti-Minus & Restore Point"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.83.6",
+    "versionCode": 1036,
+    "buildDate": "17 Desember 2026",
+    "buildHash": "wms-261217-v1036-1236",
+    "releaseTitle": "WMS v2.83.6 — Tambah Opsi Cetak A6 2 QR di Cetak Lokasi Rak",
+    "releaseNotes": [
+      "Tambahkan tombol format kertas 'A6 · 2 QR (Besar)' (2 label atas-bawah per lembar A6) pada tab Cetak Lokasi Rak.",
+      "Tambahkan aturan .a6-sheet:last-child agar tidak ada halaman kosong di akhir cetakan A6."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.83.5",
     "versionCode": 1035,
@@ -104,18 +117,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "16 Desember 2026",
     "buildHash": "wms-261216-v1022-2117",
     "releaseTitle": "WMS v2.82.2 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Nonaktifkan tombol dan aksi update resi manual untuk pesanan Shopee dan TikTok di Tab Semua Pesanan",
-      "Pertahankan update resi langsung untuk Manual/Alter, Retur Barang, Website, WooCommerce, dan IG Live"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.82.1",
-    "versionCode": 1021,
-    "buildDate": "16 Desember 2026",
-    "buildHash": "wms-261216-v1021-1945",
-    "releaseTitle": "WMS v2.82.1 — Batasi Update Resi Manual Tab Semua Pesanan",
     "releaseNotes": [
       "Nonaktifkan tombol dan aksi update resi manual untuk pesanan Shopee dan TikTok di Tab Semua Pesanan",
       "Pertahankan update resi langsung untuk Manual/Alter, Retur Barang, Website, WooCommerce, dan IG Live"

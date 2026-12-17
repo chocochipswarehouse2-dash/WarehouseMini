@@ -12,6 +12,8 @@ import {
 } from './supabase';
 import { lookupProductBySku, buildProductLookupMap } from '../utils/productLookup';
 import { sendFonnteMessage, DEFAULT_BLOK_F_PICKING_WA_GROUP } from './whatsapp';
+import { loadLocalRackCapacityConfig, type PickingChannelId } from './rackCapacityService';
+import { inferPickingChannelFromCode, sortLocationsByChannelStrategy } from '../utils/pickingAllocationEngine';
 
 export const BLOK_F_SJ_SUFFIX = '-BF';
 
@@ -96,6 +98,15 @@ export interface ZoneAllocatedPickingItem {
   storeStocks: Array<{ store: string; qty: number }>;
 }
 
+export interface BuildingZoneBucket {
+  buildingId: string;
+  buildingName: string;
+  suffix: string;
+  sjCode: string;
+  items: ZoneAllocatedPickingItem[];
+  totalQty: number;
+}
+
 export interface BlockZoneAllocation {
   parentBatchNoSj: string;
   blokFBatchNoSj: string;
@@ -107,6 +118,7 @@ export interface BlockZoneAllocation {
   totalWarehouseQty: number;
   totalBlokFQty: number;
   totalKosongQty: number;
+  buildingBuckets?: BuildingZoneBucket[];
 }
 
 export interface PickableAvailabilityLike {
@@ -374,9 +386,11 @@ export function allocateBlocksByZoneWithReservations<
 >(
   blocks: TBlock[],
   stockMap: Map<string, PickableAvailabilityLike>,
-  reservationMap: Map<string, ActiveSkuReservation>
+  reservationMap: Map<string, ActiveSkuReservation>,
+  options?: { channelId?: PickingChannelId; splitByBuilding?: boolean }
 ): Map<string, BlockZoneAllocation> {
   const result = new Map<string, BlockZoneAllocation>();
+  const rackConfig = loadLocalRackCapacityConfig();
 
   // Bangun mutable pool Stok Bebas per SKU per Lokasi (berlaku berurutan lintas blok dalam 1 commit)
   const freePoolBySku = new Map<
@@ -386,30 +400,32 @@ export function allocateBlocksByZoneWithReservations<
       reservedOther: number;
       holdingBatches: ActiveBatchHoldInfo[];
       storeStocks: Array<{ store: string; qty: number }>;
-      locs: Array<{ lokasi: string; freeQty: number; zone: PickingZoneType; priority: number }>;
+      locs: Array<{
+        lokasi: string;
+        freeQty: number;
+        zone: PickingZoneType;
+        priority: number;
+        warehouseId: string;
+      }>;
     }
   >();
 
-  const ensurePool = (sku: string) => {
+  const ensurePool = (sku: string, channelId: PickingChannelId) => {
     const cleanSku = String(sku || '').trim().toUpperCase();
-    let pool = freePoolBySku.get(cleanSku);
+    const poolKey = `${cleanSku}__${channelId}`;
+    let pool = freePoolBySku.get(poolKey);
     if (pool) return pool;
 
     const avail = stockMap.get(cleanSku);
     const res = reservationMap.get(cleanSku);
-    const rawLocs = (avail?.locations || [])
-      .filter((l) => (Number(l.qty) || 0) > 0 && l.priority <= 4 && l.area !== 'Perbaikan' && l.area !== 'Anomali' && l.area !== 'Sortir')
-      .sort((a, b) => {
-        if (a.priority !== b.priority) return a.priority - b.priority;
-        if (b.qty !== a.qty) return b.qty - a.qty;
-        return a.lokasi.localeCompare(b.lokasi);
-      });
+    const sorted = sortLocationsByChannelStrategy(avail?.locations || [], channelId, rackConfig);
 
-    const locs = rawLocs.map((l) => ({
+    const locs = sorted.primaryLocs.map((l) => ({
       lokasi: l.lokasi,
       freeQty: Math.max(0, Number(l.qty) || 0),
       zone: (isBlokFPickingLocation(l.lokasi, l.area) ? 'BLOK_F' : 'WAREHOUSE') as PickingZoneType,
-      priority: l.priority,
+      priority: l.effectivePriority,
+      warehouseId: l.warehouseId,
     }));
 
     const physicalTotal = locs.reduce((s, l) => s + l.freeQty, 0);
@@ -430,7 +446,7 @@ export function allocateBlocksByZoneWithReservations<
       }
     }
 
-    // 2. Potong sisa reservasi mengikuti urutan prioritas rak (P1 -> P2 -> P3)
+    // 2. Potong sisa reservasi mengikuti urutan prioritas rak
     if (leftoverReserved > 0) {
       for (const loc of locs) {
         if (leftoverReserved <= 0) break;
@@ -448,29 +464,34 @@ export function allocateBlocksByZoneWithReservations<
       storeStocks: avail?.storeStocks || [],
       locs,
     };
-    freePoolBySku.set(cleanSku, pool);
+    freePoolBySku.set(poolKey, pool);
     return pool;
   };
 
   for (const block of blocks) {
     const parentBatchNoSj = getParentBatchSjCode(block.batchNoSj);
     const blokFBatchNoSj = getBlokFSjCode(parentBatchNoSj);
+    const blockChannelId = options?.channelId || inferPickingChannelFromCode(parentBatchNoSj);
+    const strategy = rackConfig.pickingStrategies?.[blockChannelId];
+    const shouldSplitByBuilding = Boolean(options?.splitByBuilding ?? strategy?.splitPickingByBuilding);
+
     const warehouseItems: ZoneAllocatedPickingItem[] = [];
     const blokFItems: ZoneAllocatedPickingItem[] = [];
+    const itemsByBuildingMap = new Map<string, ZoneAllocatedPickingItem[]>();
     let hasKosong = false;
     let hasReservationConflict = false;
 
     for (const item of block.pickingItems) {
       const cleanSku = String(item.sku || '').trim().toUpperCase();
       const qtyReq = Math.max(1, Number(item.qty_req) || 1);
-      const pool = ensurePool(cleanSku);
+      const pool = ensurePool(cleanSku, blockChannelId);
       const freeBeforeQty = pool.locs.reduce((s, l) => s + l.freeQty, 0);
 
       let remaining = qtyReq;
-      const whTaken: Array<{ lokasi: string; qty: number }> = [];
-      const bfTaken: Array<{ lokasi: string; qty: number }> = [];
+      const whTaken: Array<{ lokasi: string; qty: number; warehouseId: string }> = [];
+      const bfTaken: Array<{ lokasi: string; qty: number; warehouseId: string }> = [];
 
-      // Alokasi greedy mengikuti urutan prioritas: Warehouse (P1) -> Kolian (P2) -> Blok F (P3)
+      // Alokasi greedy mengikuti urutan strategi Multi-Gedung + Area + Urutan Rak
       for (const loc of pool.locs) {
         if (remaining <= 0) break;
         if (loc.freeQty <= 0) continue;
@@ -478,9 +499,9 @@ export function allocateBlocksByZoneWithReservations<
         loc.freeQty -= take;
         remaining -= take;
         if (loc.zone === 'BLOK_F') {
-          bfTaken.push({ lokasi: loc.lokasi, qty: take });
+          bfTaken.push({ lokasi: loc.lokasi, qty: take, warehouseId: loc.warehouseId });
         } else {
-          whTaken.push({ lokasi: loc.lokasi, qty: take });
+          whTaken.push({ lokasi: loc.lokasi, qty: take, warehouseId: loc.warehouseId });
         }
       }
 
@@ -490,7 +511,7 @@ export function allocateBlocksByZoneWithReservations<
 
       if (bfQty > 0) {
         const bfDetail = bfTaken.map((x) => (bfTaken.length > 1 ? `${x.lokasi} (${x.qty})` : x.lokasi)).join(', ');
-        blokFItems.push({
+        const bfItem: ZoneAllocatedPickingItem = {
           sku: cleanSku,
           nama_produk: item.nama_produk,
           size: item.size || '-',
@@ -506,7 +527,13 @@ export function allocateBlocksByZoneWithReservations<
           freeBeforeQty,
           holdingBatches: pool.holdingBatches,
           storeStocks: pool.storeStocks,
-        });
+        };
+        blokFItems.push(bfItem);
+        if (shouldSplitByBuilding) {
+          const bId = bfTaken[0].warehouseId || 'gudang_2_blok_f';
+          if (!itemsByBuildingMap.has(bId)) itemsByBuildingMap.set(bId, []);
+          itemsByBuildingMap.get(bId)!.push(bfItem);
+        }
       }
 
       // Warehouse items: gabungan stok Warehouse/Kolian + sisa kosong (agar tetap masuk lembar Warehouse bertanda kosong)
@@ -538,7 +565,7 @@ export function allocateBlocksByZoneWithReservations<
             ? `${whDetail} · Kurang ${kosongQty} (${kosongReason === 'TERPAKAI_BATCH_LAIN' ? 'Terpakai Batch Lain' : 'Kosong'})`
             : whDetail;
 
-        warehouseItems.push({
+        const whItem: ZoneAllocatedPickingItem = {
           sku: cleanSku,
           nama_produk: item.nama_produk,
           size: item.size || '-',
@@ -555,9 +582,38 @@ export function allocateBlocksByZoneWithReservations<
           freeBeforeQty,
           holdingBatches: pool.holdingBatches,
           storeStocks: pool.storeStocks,
-        });
+        };
+        warehouseItems.push(whItem);
+
+        if (shouldSplitByBuilding) {
+          const bId = whTaken[0]?.warehouseId || 'gudang_1';
+          if (!itemsByBuildingMap.has(bId)) itemsByBuildingMap.set(bId, []);
+          itemsByBuildingMap.get(bId)!.push(whItem);
+        }
       }
     }
+
+    const buildingBuckets: BuildingZoneBucket[] | undefined = shouldSplitByBuilding
+      ? Array.from(itemsByBuildingMap.entries()).map(([buildingId, bItems]) => {
+          const bMeta = (rackConfig.buildings || []).find((b) => b.id === buildingId);
+          const suffix =
+            buildingId === 'gudang_2_blok_f'
+              ? '-BF'
+              : buildingId === 'gudang_3_wh_new'
+                ? '-WH2'
+                : buildingId === 'gudang_1'
+                  ? ''
+                  : `-${buildingId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase()}`;
+          return {
+            buildingId,
+            buildingName: bMeta?.shortName || bMeta?.name || buildingId,
+            suffix,
+            sjCode: `${parentBatchNoSj}${suffix}`,
+            items: bItems,
+            totalQty: bItems.reduce((s, it) => s + it.qty_req, 0),
+          };
+        })
+      : undefined;
 
     const totalWarehouseQty = warehouseItems.reduce((s, it) => s + it.qty_req, 0);
     const totalBlokFQty = blokFItems.reduce((s, it) => s + it.qty_req, 0);
@@ -577,6 +633,7 @@ export function allocateBlocksByZoneWithReservations<
       totalWarehouseQty,
       totalBlokFQty,
       totalKosongQty,
+      buildingBuckets,
     });
   }
 

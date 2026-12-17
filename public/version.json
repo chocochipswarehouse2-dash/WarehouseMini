@@ -1,12 +1,13 @@
 {
-  "version": "v2.83.6",
-  "versionCode": 1036,
+  "version": "v2.84.0",
+  "versionCode": 1040,
   "buildDate": "17 Desember 2026",
-  "buildHash": "wms-261217-v1036-1236",
-  "releaseTitle": "WMS v2.83.6 — Tambah Opsi Cetak A6 2 QR di Cetak Lokasi Rak",
+  "buildHash": "wms-261217-v1040-1253",
+  "releaseTitle": "WMS v2.84.0 — Prioritas Picking Multi-Gedung, Tabel Inventory ATP Per-Lokasi & Staging ONLINE/OFFLINE",
   "releaseNotes": [
-    "Tambahkan tombol format kertas 'A6 · 2 QR (Besar)' (2 label atas-bawah per lembar A6) pada tab Cetak Lokasi Rak.",
-    "Tambahkan aturan .a6-sheet:last-child agar tidak ada halaman kosong di akhir cetakan A6."
+    "Tambah matriks prioritas picking per gedung & jalur (OnProgress P1 per gedung, urutan rak A-Z, opsi split per gedung)",
+    "Perbarui tabel Inventory menjadi per-lokasi dengan 4 kolom produk terpisah + Fisik/Dipesan/Tersedia & Lepas Kunci",
+    "Tambah Area Staging (ONLINE/OFFLINE, Jangan Pick, masuk komparasi MAP) dengan Auto-IN Picking, Idempotent Exit Anti-Minus & Restore Point"
   ],
   "minSupportedVersion": "v2.0.0"
 }

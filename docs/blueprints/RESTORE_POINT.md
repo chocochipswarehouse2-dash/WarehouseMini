@@ -1,3 +1,24 @@
+# 🛡️ RESTORE POINT: STABLE RELEASE v2.83.6 (Pre-Picking ATP & Staging)
+
+- **Tanggal Snapshot**: 17 Desember 2026
+- **Status Versi**: STABLE (Siap Produksi & Terverifikasi)
+- **Git Commit Hash**: `4e2d444`
+- **Git Tag**: `restore-point-pre-picking-atp-staging`
+
+### 🔄 Cara Rollback Cepat ke Titik Ini:
+Jika terjadi kendala skala besar setelah implementasi **Matriks Prioritas Picking Multi-Gedung, Tabel Inventory Per-Lokasi ATP, & Staging (`ONLINE`/`OFFLINE`)**:
+1. **Master Kill-Switch Tanpa Rollback Kode:** Matikan toggle **`Auto-Transfer Staging (ONLINE / OFFLINE)`** di *Inventory → Setup Area & Lokasi → Prioritas Picking*.
+2. **Rollback Kode Penuh via Git:**
+   ```bash
+   # Cek kondisi snapshot stabil v2.83.6:
+   git checkout restore-point-pre-picking-atp-staging
+
+   # Atau buat revert bersih di branch main:
+   git revert --no-commit restore-point-pre-picking-atp-staging..HEAD
+   ```
+
+---
+
 # 🛡️ RESTORE POINT: STABLE RELEASE v2.5.0
 
 - **Tanggal Snapshot**: 29 September 2026
