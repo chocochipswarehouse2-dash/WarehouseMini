@@ -15,18 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.83.4",
-  "versionCode": 1034,
+  "version": "v2.83.5",
+  "versionCode": 1035,
   "buildDate": "17 Desember 2026",
-  "buildHash": "wms-261217-v1034-0811",
-  "releaseTitle": "WMS v2.83.4 — Popup Pratinjau Tampak Rak Bebas Digeser",
+  "buildHash": "wms-261217-v1035-1151",
+  "releaseTitle": "WMS v2.83.5 — Format Inline Warna | Size Stiker QR Thermal",
   "releaseNotes": [
-    "Jadikan popup Pratinjau Sekat / Koli di Tampak Rak bebas digeser ke seluruh layar (ingat posisi otomatis & klik 2x header untuk reset) tanpa menghalangi sidebar atau scroll daftar SKU."
+    "Ubah tampilan warna & ukuran stiker QR 50x20mm menjadi format inline rapi 'Warna",
+    "Size' (mis. Pink",
+    "S) tanpa kotak bingkai.",
+    "Sinkronkan format inline 'Warna",
+    "Size' pada SingleThermalLabel, thermalBarcodeEngine, dan KatalogBarcodeModal dengan proteksi anti-terpotong pada token ukuran."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.83.4",
+    "versionCode": 1034,
+    "buildDate": "17 Desember 2026",
+    "buildHash": "wms-261217-v1034-0811",
+    "releaseTitle": "WMS v2.83.4 — Popup Pratinjau Tampak Rak Bebas Digeser",
+    "releaseNotes": [
+      "Jadikan popup Pratinjau Sekat / Koli di Tampak Rak bebas digeser ke seluruh layar (ingat posisi otomatis & klik 2x header untuk reset) tanpa menghalangi sidebar atau scroll daftar SKU."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.83.3",
     "versionCode": 1033,
@@ -105,19 +120,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Tambah tab Semua Pesanan sebagai default Halaman Pesanan untuk akun non-Store berizin multi-kanal",
       "Gabungkan Manual, Alter, Shopee, TikTok, Website, WooCommerce, IG Live, & Retur Barang dengan filter fase & update resi langsung",
       "Blokir mutlak tab gabungan bagi akun Store agar isolasi data dan izin tetap terjaga"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.81.0",
-    "versionCode": 1010,
-    "buildDate": "16 Desember 2026",
-    "buildHash": "wms-261216-v1010-1720",
-    "releaseTitle": "WMS v2.81.0 — Rekomendasi Replenish Rak Kosong Terpilih dari Koli",
-    "releaseNotes": [
-      "Tambah pilihan rak kosong/longgar (1 rak atau Pilih Banyak) untuk meminta rekomendasi isi barang dari Koli",
-      "Prioritas otomatis produk kosong & stok tipis di rak utama serta pengelompokan serian ukuran",
-      "Dukungan eksekusi ke Tugas Putaway maupun Daftar Tugas Picker (WA / SJ A4)"
     ],
     "minSupportedVersion": "v2.0.0"
   }

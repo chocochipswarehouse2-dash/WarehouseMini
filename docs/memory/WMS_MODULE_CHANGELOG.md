@@ -4,6 +4,11 @@
 
 ---
 
+## v2.83.5 — 17 Desember 2026
+- **Format Inline `Warna | Size` Pada Stiker QR Thermal (`thermalBarcodeEngine.ts`, `SingleThermalLabel.tsx`, `KatalogBarcodeModal.tsx`)**:
+  - Mengubah baris varian & ukuran pada stiker QR 2D (`50×20mm` / `104×20mm` & potret `20×50mm`) dari tata letak terpisah dengan kotak bingkai rata kanan menjadi format inline rapi **`Warna | Size`** (contoh: `Pink | S`, atau `Size | S` bila produk tidak memiliki warna terpisah) secara 1:1 WYSIWYG di preview maupun hasil cetak thermal.
+  - Menambahkan auto-fit font pada `getAutoQrTextMetrics` berbasis `variantText` (minimum `5.0pt`) dengan proteksi `flex-shrink: 0` pada pemisah `|` dan token size (`font-weight: 800`) agar ukuran tidak pernah terpotong pada nama warna panjang (**0 byte Supabase egress**).
+
 ## v2.83.4 — 17 Desember 2026
 - **Popup `Pratinjau Sekat / Koli` di `Tampak Rak` Bebas Digeser (`RackVisualElevationView.tsx`, `DraggableFloatingBubble.tsx`)**:
   - Menambahkan opsi `dragFromHandleOnly` pada `DraggableFloatingBubble` sehingga drag hanya dimulai dari elemen bertanda `data-drag-handle="true"` (tombol/link/input tetap klik normal, dan `touch-none` tidak memblokir scroll daftar SKU di mobile/tablet).

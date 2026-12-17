@@ -267,6 +267,7 @@ export function getQrBoxSizeMm(
  */
 export function getAutoQrTextMetrics(params: {
   mainName: string;
+  variantText?: string;
   skuText: string;
   priceText: string;
   config: ThermalBarcodeConfig;
@@ -280,7 +281,7 @@ export function getAutoQrTextMetrics(params: {
   pricePt: number;
   tagPt: number;
 } {
-  const { mainName, skuText, priceText, config, infoWidthMm } = params;
+  const { mainName, variantText, skuText, priceText, config, infoWidthMm } = params;
   const availPt = Math.max(36, (Number(infoWidthMm) || 26) * 2.83465 * 0.94);
 
   const isUpper = config.productNameCase === 'uppercase';
@@ -291,8 +292,13 @@ export function getAutoQrTextMetrics(params: {
   const nameFit = nameLen > 0 ? Math.floor((availPt / (nameLen * nameCharFactor)) * 10) / 10 : nameBase;
   const namePt = Math.max(5.4, Math.min(nameBase, nameFit));
 
-  const variantPt = Math.min(Math.max(Number(config.variantSize) || 6.5, 5.2), 7.2);
-  const sizeBadgePt = Math.min(Math.max(Math.round((variantPt - 0.3) * 10) / 10, 5.0), 6.8);
+  const variantBase = Math.min(Math.max(Number(config.variantSize) || 6.5, 5.2), 7.2);
+  const variantLen = String(variantText || '').trim().length;
+  const variantCharFactor = config.variantBold ? 0.56 : 0.52;
+  const variantFit =
+    variantLen > 0 ? Math.floor((availPt / (variantLen * variantCharFactor)) * 10) / 10 : variantBase;
+  const variantPt = Math.max(5.0, Math.min(variantBase, variantFit));
+  const sizeBadgePt = variantPt;
 
   const skuBase = Math.min(Number(config.skuSize) || 6.2, 6.8);
   const skuLen = String(skuText || '').trim().length;
@@ -394,8 +400,17 @@ export function buildThermalPrintHtml(
         const infoWidthMm = isPortrait
           ? Math.max(15, cellWidthMm - 3.2)
           : Math.max(16, cellWidthMm - 4.0 - qrMm - 4.2);
-        const { namePt, variantPt, sizeBadgePt, skuPt, pricePt, tagPt } = getAutoQrTextMetrics({
+        const variantTextForMetrics =
+          color && cleanVar
+            ? `${color} | ${cleanVar}`
+            : color
+              ? color
+              : cleanVar
+                ? `Size | ${cleanVar}`
+                : '';
+        const { namePt, variantPt, skuPt, pricePt, tagPt } = getAutoQrTextMetrics({
           mainName: mainName || qrRow1,
+          variantText: variantTextForMetrics,
           skuText: skuDisplay,
           priceText: priceDisplay,
           config,
@@ -422,20 +437,23 @@ export function buildThermalPrintHtml(
                 }">${escapeHtml(mainName || qrRow1)}</div>`
               : '') +
             (hasTopVariant
-              ? `<div style="display: flex; align-items: center; justify-content: ${
-                  color || !isPortrait ? 'space-between' : 'center'
-                }; gap: 1.0mm; width: 100%; min-width: 0;">` +
+              ? `<div style="display: flex; align-items: baseline; justify-content: ${
+                  isPortrait ? 'center' : 'flex-start'
+                }; gap: 0.8mm; width: 100%; min-width: 0;">` +
                 (color
                   ? `<span style="font-size: ${variantPt}pt; font-weight: ${
                       config.variantBold ? '700' : '600'
                     }; font-style: ${varStyle}; color: #000000; line-height: 1.05; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(
                       color
                     )}</span>`
-                  : cleanVar && !isPortrait
-                    ? `<span style="font-size: ${Math.max(4.8, variantPt - 1.0)}pt; font-weight: 600; letter-spacing: 0.08em; color: #000000; line-height: 1.05;">SIZE</span>`
+                  : cleanVar
+                    ? `<span style="font-size: ${variantPt}pt; font-weight: ${
+                        config.variantBold ? '700' : '600'
+                      }; font-style: ${varStyle}; color: #000000; line-height: 1.05; flex-shrink: 0; white-space: nowrap;">Size</span>`
                     : '') +
                 (cleanVar
-                  ? `<span style="display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; min-width: 3.6mm; padding: 0.25mm 1.05mm; border: 0.65pt solid #000000; border-radius: 0.5mm; font-size: ${sizeBadgePt}pt; font-weight: 800; line-height: 1; color: #000000; white-space: nowrap;">${escapeHtml(
+                  ? `<span style="font-size: ${variantPt}pt; font-weight: 400; color: #000000; line-height: 1.05; flex-shrink: 0;">|</span>` +
+                    `<span style="font-size: ${variantPt}pt; font-weight: 800; font-style: ${varStyle}; color: #000000; line-height: 1.05; flex-shrink: 0; white-space: nowrap;">${escapeHtml(
                       cleanVar
                     )}</span>`
                   : '') +

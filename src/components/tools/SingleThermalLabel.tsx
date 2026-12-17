@@ -110,8 +110,17 @@ export const SingleThermalLabel: React.FC<SingleThermalLabelProps> = ({
     const infoWidthMm = isPortrait
       ? Math.max(15, baseWidthMm - 3.2)
       : Math.max(16, baseWidthMm - 4.0 - qrMm - 4.2);
-    const { namePt, variantPt, sizeBadgePt, skuPt, pricePt, tagPt } = getAutoQrTextMetrics({
+    const variantTextForMetrics =
+      color && cleanVar
+        ? `${color} | ${cleanVar}`
+        : color
+          ? color
+          : cleanVar
+            ? `Size | ${cleanVar}`
+            : '';
+    const { namePt, variantPt, skuPt, pricePt, tagPt } = getAutoQrTextMetrics({
       mainName: mainName || qrRow1,
+      variantText: variantTextForMetrics,
       skuText: skuDisplay,
       priceText: priceDisplay,
       config,
@@ -154,10 +163,11 @@ export const SingleThermalLabel: React.FC<SingleThermalLabelProps> = ({
             )}
             {hasTopVariant && (
               <div
-                style={{ gap: `${1.0 * z}mm` }}
-                className={`flex items-center w-full min-w-0 ${
-                  color || !isPortrait ? 'justify-between' : 'justify-center'
+                style={{ gap: `${0.8 * z}mm` }}
+                className={`flex items-baseline w-full min-w-0 ${
+                  isPortrait ? 'justify-center' : 'justify-start'
                 }`}
+                title={variantTextForMetrics}
               >
                 {color ? (
                   <span
@@ -169,41 +179,49 @@ export const SingleThermalLabel: React.FC<SingleThermalLabelProps> = ({
                       lineHeight: 1.05,
                     }}
                     className="min-w-0 truncate"
-                    title={color}
                   >
                     {color}
                   </span>
-                ) : cleanVar && !isPortrait ? (
+                ) : cleanVar ? (
                   <span
                     style={{
-                      fontSize: `${Math.max(4.8, variantPt - 1.0) * z}pt`,
-                      fontWeight: 600,
-                      letterSpacing: '0.08em',
+                      fontSize: `${variantPt * z}pt`,
+                      fontWeight: config.variantBold ? 700 : 600,
+                      fontStyle: config.variantItalic ? 'italic' : 'normal',
                       color: '#000000',
                       lineHeight: 1.05,
                     }}
+                    className="shrink-0 whitespace-nowrap"
                   >
-                    SIZE
+                    Size
                   </span>
                 ) : null}
                 {cleanVar && (
-                  <span
-                    style={{
-                      minWidth: `${3.6 * z}mm`,
-                      padding: `${0.25 * z}mm ${1.05 * z}mm`,
-                      borderWidth: `${0.65 * z}pt`,
-                      borderStyle: 'solid',
-                      borderColor: '#000000',
-                      borderRadius: `${0.5 * z}mm`,
-                      fontSize: `${sizeBadgePt * z}pt`,
-                      fontWeight: 800,
-                      lineHeight: 1,
-                      color: '#000000',
-                    }}
-                    className="inline-flex items-center justify-center shrink-0 whitespace-nowrap"
-                  >
-                    {cleanVar}
-                  </span>
+                  <>
+                    <span
+                      style={{
+                        fontSize: `${variantPt * z}pt`,
+                        fontWeight: 400,
+                        color: '#000000',
+                        lineHeight: 1.05,
+                      }}
+                      className="shrink-0"
+                    >
+                      |
+                    </span>
+                    <span
+                      style={{
+                        fontSize: `${variantPt * z}pt`,
+                        fontWeight: 800,
+                        fontStyle: config.variantItalic ? 'italic' : 'normal',
+                        color: '#000000',
+                        lineHeight: 1.05,
+                      }}
+                      className="shrink-0 whitespace-nowrap"
+                    >
+                      {cleanVar}
+                    </span>
+                  </>
                 )}
               </div>
             )}

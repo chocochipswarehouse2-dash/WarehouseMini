@@ -144,8 +144,8 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
                   <div class="thermal-line-variant-row">
                     ${cleanColor
                       ? `<span class="thermal-line-variant" title="${escapeHtml(cleanColor)}">${escapeHtml(cleanColor)}</span>`
-                      : `<span class="thermal-size-label">SIZE</span>`}
-                    ${cleanSize ? `<span class="thermal-size-badge">${escapeHtml(cleanSize)}</span>` : ''}
+                      : `<span class="thermal-size-label">Size</span>`}
+                    ${cleanSize ? `<span class="thermal-size-sep">|</span><span class="thermal-size-value">${escapeHtml(cleanSize)}</span>` : ''}
                   </div>` : ''}
                 </div>
                 <div class="thermal-info-hairline"></div>
@@ -308,9 +308,9 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
             }
             .thermal-line-variant-row {
               display: flex !important;
-              align-items: center !important;
-              justify-content: space-between !important;
-              gap: 1.0mm !important;
+              align-items: baseline !important;
+              justify-content: flex-start !important;
+              gap: 0.8mm !important;
               width: 100% !important;
               min-width: 0 !important;
             }
@@ -326,25 +326,29 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
               min-width: 0 !important;
             }
             .thermal-size-label {
-              font-size: 5.5pt !important;
+              font-family: 'Quicksand', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+              font-size: 6.5pt !important;
               font-weight: 600 !important;
-              letter-spacing: 0.08em !important;
               color: #000000 !important;
               line-height: 1.05 !important;
-            }
-            .thermal-size-badge {
-              display: inline-flex !important;
-              align-items: center !important;
-              justify-content: center !important;
               flex-shrink: 0 !important;
-              min-width: 3.6mm !important;
-              padding: 0.25mm 1.05mm !important;
-              border: 0.65pt solid #000000 !important;
-              border-radius: 0.5mm !important;
-              font-size: 6.2pt !important;
-              font-weight: 800 !important;
-              line-height: 1 !important;
+              white-space: nowrap !important;
+            }
+            .thermal-size-sep {
+              font-family: 'Quicksand', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+              font-size: 6.5pt !important;
+              font-weight: 400 !important;
+              line-height: 1.05 !important;
               color: #000000 !important;
+              flex-shrink: 0 !important;
+            }
+            .thermal-size-value {
+              font-family: 'Quicksand', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+              font-size: 6.5pt !important;
+              font-weight: 800 !important;
+              line-height: 1.05 !important;
+              color: #000000 !important;
+              flex-shrink: 0 !important;
               white-space: nowrap !important;
             }
             .thermal-line-sku {
@@ -581,29 +585,46 @@ export const KatalogBarcodeModal: React.FC<KatalogBarcodeModalProps> = ({
                       >
                         {entries[0].nama_produk}
                       </div>
-                      <div className="flex items-center justify-between gap-1.5 min-w-0">
-                        <span
-                          className="font-semibold text-black truncate min-w-0"
-                          style={{ fontSize: '9.1pt', lineHeight: 1.05 }}
-                        >
-                          {entries[0].warna && entries[0].warna !== '-' ? entries[0].warna : 'SIZE'}
-                        </span>
-                        {isRealSize(entries[0].size) && (
-                          <span
-                            className="inline-flex items-center justify-center shrink-0 font-extrabold text-black whitespace-nowrap"
-                            style={{
-                              minWidth: '5mm',
-                              padding: '0.35mm 1.45mm',
-                              border: '0.9pt solid #000000',
-                              borderRadius: '0.7mm',
-                              fontSize: '8.7pt',
-                              lineHeight: 1,
-                            }}
-                          >
-                            {entries[0].size}
-                          </span>
-                        )}
-                      </div>
+                      {(() => {
+                        const previewColor = entries[0].warna && entries[0].warna !== '-' ? entries[0].warna.trim() : '';
+                        const previewSize = isRealSize(entries[0].size) ? String(entries[0].size).trim() : '';
+                        if (!previewColor && !previewSize) return null;
+                        return (
+                          <div className="flex items-baseline justify-start min-w-0" style={{ gap: '1.1mm' }}>
+                            {previewColor ? (
+                              <span
+                                className="font-semibold text-black truncate min-w-0"
+                                style={{ fontSize: '9.1pt', lineHeight: 1.05 }}
+                              >
+                                {previewColor}
+                              </span>
+                            ) : (
+                              <span
+                                className="font-semibold text-black shrink-0 whitespace-nowrap"
+                                style={{ fontSize: '9.1pt', lineHeight: 1.05 }}
+                              >
+                                Size
+                              </span>
+                            )}
+                            {previewSize && (
+                              <>
+                                <span
+                                  className="font-normal text-black shrink-0"
+                                  style={{ fontSize: '9.1pt', lineHeight: 1.05 }}
+                                >
+                                  |
+                                </span>
+                                <span
+                                  className="font-extrabold text-black shrink-0 whitespace-nowrap"
+                                  style={{ fontSize: '9.1pt', lineHeight: 1.05 }}
+                                >
+                                  {previewSize}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                     <div className="w-full h-0 shrink-0" style={{ borderTop: '0.63pt solid #000000' }} />
                     <div className="flex flex-col min-w-0" style={{ gap: '0.6mm' }}>
