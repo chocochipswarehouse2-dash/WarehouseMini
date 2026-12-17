@@ -14,6 +14,7 @@ interface DraggableFloatingBubbleProps {
   defaultOffset?: { x: number; y: number };
   zIndexClass?: string;
   margin?: number;
+  dragFromHandleOnly?: boolean;
   className?: string;
   ariaLabel?: string;
   children: React.ReactNode;
@@ -84,6 +85,7 @@ export const DraggableFloatingBubble: React.FC<DraggableFloatingBubbleProps> = (
   defaultOffset = { x: 16, y: 80 },
   zIndexClass = 'z-50',
   margin = 8,
+  dragFromHandleOnly = false,
   className = '',
   ariaLabel,
   children,
@@ -178,11 +180,13 @@ export const DraggableFloatingBubble: React.FC<DraggableFloatingBubbleProps> = (
     if (!target) return;
 
     const isHandle = Boolean(target.closest('[data-drag-handle="true"]'));
-    if (!isHandle) {
-      const isInteractive = Boolean(
-        target.closest('button, a, input, select, textarea, [data-no-drag="true"]')
-      );
-      if (isInteractive) return;
+    const isInteractive = Boolean(
+      target.closest('button, a, input, select, textarea, [data-no-drag="true"]')
+    );
+    if (dragFromHandleOnly) {
+      if (!isHandle || isInteractive) return;
+    } else if (!isHandle && isInteractive) {
+      return;
     }
 
     const el = containerRef.current;
@@ -290,8 +294,12 @@ export const DraggableFloatingBubble: React.FC<DraggableFloatingBubbleProps> = (
       onClickCapture={handleClickCapture}
       onDoubleClick={handleDoubleClick}
       aria-label={ariaLabel}
-      className={`fixed ${zIndexClass} print:hidden select-none touch-none ${
-        isDragging ? 'cursor-grabbing' : 'cursor-grab'
+      className={`fixed ${zIndexClass} print:hidden ${
+        dragFromHandleOnly
+          ? isDragging
+            ? 'select-none cursor-grabbing'
+            : ''
+          : `select-none touch-none ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`
       } ${className}`}
     >
       <div

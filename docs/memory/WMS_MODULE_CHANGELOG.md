@@ -4,6 +4,11 @@
 
 ---
 
+## v2.83.4 — 17 Desember 2026
+- **Popup `Pratinjau Sekat / Koli` di `Tampak Rak` Bebas Digeser (`RackVisualElevationView.tsx`, `DraggableFloatingBubble.tsx`)**:
+  - Menambahkan opsi `dragFromHandleOnly` pada `DraggableFloatingBubble` sehingga drag hanya dimulai dari elemen bertanda `data-drag-handle="true"` (tombol/link/input tetap klik normal, dan `touch-none` tidak memblokir scroll daftar SKU di mobile/tablet).
+  - Merender popup **Pratinjau Sekat / Koli** di `RackVisualElevationView` melalui `createPortal(..., document.body)` + `DraggableFloatingBubble` (`storageKey="rack_visual_quick_inspect"`, posisi default `bottom-right` offset `{ x: 20, y: 88 }` agar tidak menutupi sidebar kiri maupun tab dok bawah, `z-[46]`, mendukung tutup tombol `Esc`), lengkap dengan `BubbleDragHandle` di header popup untuk geser bebas serta klik 2× header untuk reset posisi (**0 byte Supabase egress**).
+
 ## v2.83.3 — 17 Desember 2026
 - **`Tampak Rak` Kubus Baju 3D, Filter Kepadatan Spasial & Panel Pratinjau Sekat (`RackVisualElevationView.tsx`)**:
   - Memperbarui bingkai unit bernuansa indigo (`rounded-[20px]`, enclosure `border-indigo-500/25`), kubus sekat lebih lega (`h-[72px]`) berisi tumpukan lipatan baju 3D beraksen lipatan putih (`ShelfCubbyFoldStack`), dan slot kosong berbingkai garis putus-putus bersih.

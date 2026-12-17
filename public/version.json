@@ -1,11 +1,11 @@
 {
-  "version": "v2.83.3",
-  "versionCode": 1033,
+  "version": "v2.83.4",
+  "versionCode": 1034,
   "buildDate": "17 Desember 2026",
-  "buildHash": "wms-261217-v1033-0759",
-  "releaseTitle": "WMS v2.83.3 — Tampak Rak Kubus Baju 3D, Filter Kepadatan & Panel Pratinjau Sekat",
+  "buildHash": "wms-261217-v1034-0811",
+  "releaseTitle": "WMS v2.83.4 — Popup Pratinjau Tampak Rak Bebas Digeser",
   "releaseNotes": [
-    "Perbarui Tampak Rak dengan bingkai unit bernuansa indigo, kubus sekat lebih lega berisi tumpukan lipatan baju 3D beraksen lipatan putih, filter kepadatan spasial (Semua / >=75% / <50% / Kosong dengan efek redup non-target), pratinjau kubus isi pada kartu Koli/Box, serta panel pratinjau cepat SKU + swatch warna saat klik sekat atau Koli."
+    "Jadikan popup Pratinjau Sekat / Koli di Tampak Rak bebas digeser ke seluruh layar (ingat posisi otomatis & klik 2x header untuk reset) tanpa menghalangi sidebar atau scroll daftar SKU."
   ],
   "minSupportedVersion": "v2.0.0"
 }

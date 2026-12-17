@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.83.3",
-  "versionCode": 1033,
+  "version": "v2.83.4",
+  "versionCode": 1034,
   "buildDate": "17 Desember 2026",
-  "buildHash": "wms-261217-v1033-0759",
-  "releaseTitle": "WMS v2.83.3 — Tampak Rak Kubus Baju 3D, Filter Kepadatan & Panel Pratinjau Sekat",
+  "buildHash": "wms-261217-v1034-0811",
+  "releaseTitle": "WMS v2.83.4 — Popup Pratinjau Tampak Rak Bebas Digeser",
   "releaseNotes": [
-    "Perbarui Tampak Rak dengan bingkai unit bernuansa indigo, kubus sekat lebih lega berisi tumpukan lipatan baju 3D beraksen lipatan putih, filter kepadatan spasial (Semua / >=75% / <50% / Kosong dengan efek redup non-target), pratinjau kubus isi pada kartu Koli/Box, serta panel pratinjau cepat SKU + swatch warna saat klik sekat atau Koli."
+    "Jadikan popup Pratinjau Sekat / Koli di Tampak Rak bebas digeser ke seluruh layar (ingat posisi otomatis & klik 2x header untuk reset) tanpa menghalangi sidebar atau scroll daftar SKU."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.83.3",
+    "versionCode": 1033,
+    "buildDate": "17 Desember 2026",
+    "buildHash": "wms-261217-v1033-0759",
+    "releaseTitle": "WMS v2.83.3 — Tampak Rak Kubus Baju 3D, Filter Kepadatan & Panel Pratinjau Sekat",
+    "releaseNotes": [
+      "Perbarui Tampak Rak dengan bingkai unit bernuansa indigo, kubus sekat lebih lega berisi tumpukan lipatan baju 3D beraksen lipatan putih, filter kepadatan spasial (Semua / >=75% / <50% / Kosong dengan efek redup non-target), pratinjau kubus isi pada kartu Koli/Box, serta panel pratinjau cepat SKU + swatch warna saat klik sekat atau Koli."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.83.2",
     "versionCode": 1032,
@@ -107,19 +118,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Tambah pilihan rak kosong/longgar (1 rak atau Pilih Banyak) untuk meminta rekomendasi isi barang dari Koli",
       "Prioritas otomatis produk kosong & stok tipis di rak utama serta pengelompokan serian ukuran",
       "Dukungan eksekusi ke Tugas Putaway maupun Daftar Tugas Picker (WA / SJ A4)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.80.8",
-    "versionCode": 1008,
-    "buildDate": "16 Desember 2026",
-    "buildHash": "wms-261216-v1008-1609",
-    "releaseTitle": "WMS v2.80.8 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Sembunyikan secara default baris Display LIVE yang berada di luar batas warna agar tabel bersih dan tidak rancu",
-      "Selaraskan hitungan studio dan header bagian (available/total dan N kurang) agar hanya menghitung produk di dalam batas warna aktif",
-      "Tambahkan tombol pill opsional di header untuk menampilkan atau menyembunyikan variasi warna yang tersembunyi"
     ],
     "minSupportedVersion": "v2.0.0"
   }
