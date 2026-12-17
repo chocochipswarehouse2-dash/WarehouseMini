@@ -244,9 +244,9 @@ const ShelfCubbyFoldStack: React.FC<{
       type="button"
       onClick={onClick}
       title={title}
-      className={`h-[72px] w-full rounded-[9px] p-[5px] flex flex-col-reverse justify-start gap-[2px] transition-all duration-150 cursor-pointer text-left relative ${
+      className={`h-[54px] w-full rounded-[7px] p-[4px] flex flex-col-reverse justify-start gap-[1.5px] transition-all duration-150 cursor-pointer text-left relative ${
         hasLayers
-          ? 'bg-white dark:bg-[#1b2336] shadow-[inset_0_2px_6px_rgba(0,0,0,0.12),inset_0_-3px_0_#dde3f0] dark:shadow-[inset_0_2px_6px_rgba(0,0,0,0.35),inset_0_-3px_0_#4a3f33] hover:-translate-y-[2px]'
+          ? 'bg-white dark:bg-[#1b2336] shadow-[inset_0_1.5px_4px_rgba(0,0,0,0.12),inset_0_-2.5px_0_#dde3f0] dark:shadow-[inset_0_1.5px_4px_rgba(0,0,0,0.35),inset_0_-2.5px_0_#4a3f33] hover:-translate-y-[1.5px]'
           : 'bg-transparent border-[1.5px] border-dashed border-slate-200/90 dark:border-slate-700/70 hover:border-indigo-400/70'
       } ${isCubbySelected ? 'ring-2 ring-indigo-500 dark:ring-indigo-400' : ''}`}
     >
@@ -255,19 +255,19 @@ const ShelfCubbyFoldStack: React.FC<{
           const foldHex =
             foldColorMode === 'PRODUCT' ? swatch.hex : tone.statusLayerHex[idx % 2];
           const staggerCls =
-            idx % 3 === 1 ? 'ml-[3px]' : idx % 3 === 2 ? 'mr-[2px]' : '';
+            idx % 3 === 1 ? 'ml-[2px]' : idx % 3 === 2 ? 'mr-[1.5px]' : '';
           return (
             <span
               key={idx}
-              className={`block h-[7px] rounded-[3px] relative transition-all duration-300 ${staggerCls}`}
+              className={`block h-[5px] rounded-[2.5px] relative transition-all duration-300 ${staggerCls}`}
               style={{
                 backgroundColor: foldHex,
                 backgroundImage:
                   'linear-gradient(180deg, rgba(255,255,255,0.30), rgba(255,255,255,0) 55%, rgba(0,0,0,0.20))',
-                boxShadow: '0 1px 0 rgba(0,0,0,0.22)',
+                boxShadow: '0 0.75px 0 rgba(0,0,0,0.22)',
               }}
             >
-              <span className="pointer-events-none absolute right-[5px] top-[1.5px] bottom-[1.5px] w-[2px] rounded-full bg-white/35" />
+              <span className="pointer-events-none absolute right-[4px] top-[1px] bottom-[1px] w-[1.5px] rounded-full bg-white/35" />
             </span>
           );
         })}
@@ -555,7 +555,7 @@ export const RackVisualElevationView: React.FC<RackVisualElevationViewProps> = (
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 min-[1900px]:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 min-[2150px]:grid-cols-5 gap-3">
             {units.map(({ unit, tiers, overheadKoli, totalQty, totalMax, fillPercent, overheadQty }) => {
               const unitStatus: RackStatusLevel =
                 fillPercent > 100
@@ -574,24 +574,24 @@ export const RackVisualElevationView: React.FC<RackVisualElevationViewProps> = (
               return (
                 <div
                   key={unit.id}
-                  className="bg-white dark:bg-[#131d31] border border-slate-200/90 dark:border-slate-800 rounded-[20px] p-4 space-y-3 shadow-2xs"
+                  className="bg-white dark:bg-[#131d31] border border-slate-200/90 dark:border-slate-800 rounded-2xl p-2.5 sm:p-3 space-y-2 shadow-2xs min-w-0"
                 >
                   {/* Unit Header */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                  <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 min-w-0">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="text-[12.5px] font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
                         Unit {unit.unitIndex}
                       </span>
                       {firstTier && lastTier && (
-                        <span className="text-[11px] font-medium text-slate-400 font-mono whitespace-nowrap">
+                        <span className="text-[10px] font-medium text-slate-400 font-mono truncate">
                           ({firstTier}–{lastTier})
                         </span>
                       )}
-                      <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700 whitespace-nowrap">
+                      <span className="px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[9.5px] font-semibold text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700 whitespace-nowrap shrink-0">
                         {unit.columns} Sekat
                       </span>
                     </div>
-                    <div className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                    <div className="flex items-center gap-1 font-mono text-[10.5px] tabular-nums shrink-0">
                       <span className="text-slate-500 dark:text-slate-400 font-semibold">
                         {totalQty}/{totalMax}
                       </span>
@@ -601,21 +601,21 @@ export const RackVisualElevationView: React.FC<RackVisualElevationViewProps> = (
 
                   {/* Overhead Koli Row (Rested Directly Above Rack) */}
                   {overheadKoli.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="w-2.5 h-2.5 rounded-[3px] border-[1.5px] border-current inline-block shrink-0" />
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                        <span className="inline-flex items-center gap-1">
+                          <span className="w-2 h-2 rounded-[2.5px] border-[1.5px] border-current inline-block shrink-0" />
                           <span>Koli Atas</span>
                         </span>
                         {overheadQty > 0 && (
-                          <span className="font-mono text-[10.5px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                          <span className="font-mono text-[9.5px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
                             {overheadQty} pcs
                           </span>
                         )}
                       </div>
 
                       <div
-                        className={`grid gap-1.5 ${
+                        className={`grid gap-1 ${
                           unit.columns === 3 ? 'grid-cols-3' : 'grid-cols-4'
                         }`}
                       >
@@ -636,31 +636,31 @@ export const RackVisualElevationView: React.FC<RackVisualElevationViewProps> = (
                               key={loc}
                               type="button"
                               onClick={(e) => handleInteraction(e, upperLoc, null)}
-                              className={`rounded-[10px] border px-2 py-1.5 text-left transition-all cursor-pointer flex flex-col gap-1 bg-[#f6f8fd] dark:bg-[#131a2c] ${
+                              className={`rounded-lg border px-1.5 py-1 text-left transition-all cursor-pointer flex flex-col gap-0.5 min-w-0 bg-[#f6f8fd] dark:bg-[#131a2c] ${
                                 isSelected || isInspecting
                                   ? 'border-indigo-500 ring-2 ring-indigo-500/30'
                                   : 'border-slate-200/90 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500'
                               } ${isDenseMatch ? '' : 'opacity-25'}`}
                               title={`Koli ${upperLoc}: ${qty}/${maxCap} pcs (${pct}%)`}
                             >
-                              <div className="flex items-center justify-between gap-1 font-mono text-[10px] min-w-0">
+                              <div className="flex items-center justify-between gap-0.5 font-mono text-[9px] leading-tight min-w-0">
                                 <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
                                   {upperLoc}
                                 </span>
-                                <span className="inline-flex items-center gap-1 shrink-0">
+                                <span className="inline-flex items-center gap-0.5 shrink-0">
                                   {activeTask && (
                                     <span
                                       className="w-1.5 h-1.5 rounded-full bg-cyan-500 animate-pulse"
                                       title={`Putaway aktif: ${activeTask.invoice_putaway}`}
                                     />
                                   )}
-                                  <span className="text-slate-400 dark:text-slate-400 font-semibold tabular-nums">
+                                  <span className="text-slate-400 dark:text-slate-400 font-semibold tabular-nums text-[8.5px]">
                                     {pct}%
                                   </span>
                                 </span>
                               </div>
 
-                              <div className="h-1 w-full rounded-full bg-slate-200/90 dark:bg-slate-700/80 overflow-hidden">
+                              <div className="h-[3px] w-full rounded-full bg-slate-200/90 dark:bg-slate-700/80 overflow-hidden">
                                 <div
                                   className={`h-full rounded-full origin-left transition-transform duration-300 ${tone.koliBarBg}`}
                                   style={{
@@ -669,7 +669,7 @@ export const RackVisualElevationView: React.FC<RackVisualElevationViewProps> = (
                                 />
                               </div>
 
-                              <div className="text-right font-mono text-[9.5px] text-slate-400 tabular-nums leading-none">
+                              <div className="text-right font-mono text-[8.5px] text-slate-400 tabular-nums leading-none">
                                 {qty}/{maxCap}
                               </div>
                             </button>
@@ -680,7 +680,7 @@ export const RackVisualElevationView: React.FC<RackVisualElevationViewProps> = (
                   )}
 
                   {/* Indigo-Tinted Architectural Rack Enclosure */}
-                  <div className="border-2 border-indigo-500/25 dark:border-indigo-400/25 rounded-2xl p-2 space-y-2 bg-slate-50/40 dark:bg-[#0d1424]/70">
+                  <div className="border-[1.5px] border-indigo-500/25 dark:border-indigo-400/25 rounded-[14px] p-1.5 space-y-1.5 bg-slate-50/40 dark:bg-[#0d1424]/70">
                     {tiers.map(({ loc, slot, bayData }) => {
                       const upperLoc = loc.toUpperCase();
                       const isSelected = selectedMultiLocs.has(upperLoc);
@@ -697,7 +697,7 @@ export const RackVisualElevationView: React.FC<RackVisualElevationViewProps> = (
                       return (
                         <div
                           key={loc}
-                          className={`bg-[#f6f8fd] dark:bg-[#131a2c] border rounded-xl p-2.5 pb-2 space-y-2 transition-all duration-200 group/tier ${
+                          className={`bg-[#f6f8fd] dark:bg-[#131a2c] border rounded-[10px] p-2 pb-1.5 space-y-1.5 transition-all duration-200 group/tier ${
                             isSelected
                               ? 'border-indigo-500 ring-2 ring-indigo-500/30'
                               : isTierInspecting
@@ -709,9 +709,9 @@ export const RackVisualElevationView: React.FC<RackVisualElevationViewProps> = (
                           <button
                             type="button"
                             onClick={(e) => handleInteraction(e, upperLoc, null)}
-                            className="w-full flex items-center justify-between gap-2 min-w-0 text-left cursor-pointer"
+                            className="w-full flex items-center justify-between gap-1.5 min-w-0 text-left cursor-pointer"
                           >
-                            <div className="flex items-center gap-1.5 min-w-0">
+                            <div className="flex items-center gap-1 min-w-0">
                               {canMultiSelectRacks && (
                                 <span
                                   className={`shrink-0 transition-opacity ${
@@ -721,26 +721,26 @@ export const RackVisualElevationView: React.FC<RackVisualElevationViewProps> = (
                                   }`}
                                 >
                                   {isSelected ? (
-                                    <CheckSquare className="w-3.5 h-3.5 text-indigo-600 dark:text-amber-400" />
+                                    <CheckSquare className="w-3 h-3 text-indigo-600 dark:text-amber-400" />
                                   ) : (
-                                    <Square className="w-3.5 h-3.5 text-slate-400" />
+                                    <Square className="w-3 h-3 text-slate-400" />
                                   )}
                                 </span>
                               )}
-                              <span className="font-mono text-[13px] font-bold text-slate-900 dark:text-white tracking-tight truncate">
+                              <span className="font-mono text-[11.5px] font-bold text-slate-900 dark:text-white tracking-tight truncate">
                                 {upperLoc}
                               </span>
-                              <span className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
                                 {slot?.skuCount || 0} SKU
                               </span>
                               {reservedIncoming > 0 && (
-                                <span className="px-1.5 py-0.2 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-mono text-[9.5px] font-bold whitespace-nowrap">
+                                <span className="px-1 py-0 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-mono text-[8.5px] font-bold whitespace-nowrap">
                                   +{reservedIncoming} Putaway
                                 </span>
                               )}
                             </div>
 
-                            <div className="flex items-center gap-1.5 shrink-0 font-mono text-[11px] tabular-nums">
+                            <div className="flex items-center gap-1 shrink-0 font-mono text-[10px] tabular-nums">
                               <span className="text-slate-500 dark:text-slate-400">
                                 {qty}/{maxCap}
                               </span>
@@ -752,7 +752,7 @@ export const RackVisualElevationView: React.FC<RackVisualElevationViewProps> = (
 
                           {/* 3 or 4 Spacious Recessed Folded-Garment Cubbies */}
                           <div
-                            className={`grid gap-1.5 ${
+                            className={`grid gap-1 ${
                               unit.columns === 3 ? 'grid-cols-3' : 'grid-cols-4'
                             }`}
                           >
@@ -772,7 +772,7 @@ export const RackVisualElevationView: React.FC<RackVisualElevationViewProps> = (
                           </div>
 
                           {/* Sleek Bottom Tier Progress Bar */}
-                          <div className="h-1 w-full bg-slate-200/80 dark:bg-slate-700/80 rounded-full overflow-hidden">
+                          <div className="h-[3px] w-full bg-slate-200/80 dark:bg-slate-700/80 rounded-full overflow-hidden">
                             <div
                               className={`h-full rounded-full origin-left transition-transform duration-300 ${tone.barBg}`}
                               style={{
