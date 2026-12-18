@@ -39,6 +39,7 @@ import {
   lookupUniversalOrderByCode,
   validateOrderForHandover,
   fetchUniversalHandoverSessions,
+  searchUniversalHandoverSessions,
   commitOrQueueUniversalHandoverSession,
   getHandoverOutbox,
   syncHandoverOutbox,
@@ -153,6 +154,8 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
 
   // Rekap state
   const [sessions, setSessions] = useState<UniversalHandoverSession[]>([]);
+  const [serverSearchSessions, setServerSearchSessions] = useState<UniversalHandoverSession[] | null>(null);
+  const [searchingServer, setSearchingServer] = useState(false);
   const [loadingRekap, setLoadingRekap] = useState(false);
   const [rekapScope, setRekapScope] = useState<'packages' | 'documents'>('packages');
   const [viewMode, setViewMode] = useState<'table' | 'card'>(() =>
@@ -264,6 +267,45 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
       loadRekapSessions(false);
     }
   }, [subTab, loadRekapSessions]);
+
+  // Pencarian & filter tanggal on-demand ke seluruh riwayat Serah Terima Kurir
+  useEffect(() => {
+    if (subTab !== 'rekap') return;
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 3 && !filterDate) {
+      setServerSearchSessions(null);
+      setSearchingServer(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSearchingServer(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await searchUniversalHandoverSessions({
+          query: trimmed,
+          date: filterDate,
+          limit: 200,
+        });
+        if (!cancelled) {
+          setServerSearchSessions(res);
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          console.warn('[RekapHandover] Gagal mencari arsip serah terima:', err?.message || err);
+        }
+      } finally {
+        if (!cancelled) {
+          setSearchingServer(false);
+        }
+      }
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [subTab, searchQuery, filterDate]);
 
   const addValidatedOrderToStage = useCallback(
     (order: UniversalOrderRecord, rawCode: string) => {
@@ -450,7 +492,15 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
 
   const filteredSessions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return sessions.filter((s) => {
+    const mergedById = new Map<string, UniversalHandoverSession>();
+    for (const s of [...sessions, ...(serverSearchSessions || [])]) {
+      if (!s?.id || mergedById.has(s.id)) continue;
+      mergedById.set(s.id, s);
+    }
+    const combined = Array.from(mergedById.values()).sort((a, b) =>
+      String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || ''))
+    );
+    return combined.filter((s) => {
       if (filterDate && s.handover_date !== filterDate) return false;
       if (filterSource !== 'all' && !s.items.some((it) => it.source_type === filterSource)) return false;
       if (!q) return true;
@@ -467,7 +517,7 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
         )
       );
     });
-  }, [sessions, filterDate, filterSource, searchQuery]);
+  }, [sessions, serverSearchSessions, filterDate, filterSource, searchQuery]);
 
   const flattenedPackages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -907,6 +957,15 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
                 onChange={(e) => setFilterDate(e.target.value)}
                 className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
               />
+              {filterDate && (
+                <button
+                  type="button"
+                  onClick={() => setFilterDate('')}
+                  className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                >
+                  Semua Tanggal
+                </button>
+              )}
               <select
                 value={filterSource}
                 onChange={(e) => setFilterSource(e.target.value as any)}
@@ -995,6 +1054,17 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
               </button>
             </div>
           </div>
+
+          {searchingServer ? (
+            <div className="px-3 py-1.5 rounded-lg bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900/50 text-[11px] text-indigo-700 dark:text-indigo-300 flex items-center gap-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span>Mencari di seluruh riwayat Serah Terima Kurir...</span>
+            </div>
+          ) : serverSearchSessions !== null ? (
+            <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
+              <span>Menampilkan hasil penelusuran riwayat penuh ({filteredSessions.length} dokumen cocok).</span>
+            </div>
+          ) : null}
 
           {loadingRekap ? (
             <div className="py-10 text-center text-slate-500 flex items-center justify-center gap-2">

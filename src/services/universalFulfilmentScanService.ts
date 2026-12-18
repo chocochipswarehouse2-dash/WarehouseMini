@@ -317,7 +317,35 @@ const PACKING_OUTBOX_IDB_KEY = 'wms_universal_packing_outbox_v1';
 const HANDOVER_OUTBOX_IDB_KEY = 'wms_universal_handover_outbox_v1';
 
 const SWR_TTL_MS = 60 * 1000;
+const SEARCH_CACHE_TTL_MS = 15 * 1000;
 const MAX_HISTORY_DOCS_ROWS = 300;
+
+/**
+ * Konversi ISO timestamp ke tanggal `YYYY-MM-DD` zona waktu WIB (UTC+7).
+ * Mencegah transaksi jam 00:00–06:59 WIB terbaca mundur sebagai H-1 UTC.
+ */
+export function formatUtcToWibYmd(iso?: string): string {
+  const raw = String(iso || '').trim();
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms)) return raw.slice(0, 10);
+  return new Date(ms + 7 * 3600_000).toISOString().slice(0, 10);
+}
+
+/**
+ * Hitung batas awal & akhir hari WIB dalam format ISO UTC (`[startIso, endIso)`).
+ */
+export function getWibDateUtcRange(ymd: string): { startIso: string; endIso: string } | null {
+  const clean = String(ymd || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+  const startMs = Date.parse(`${clean}T00:00:00+07:00`);
+  if (!Number.isFinite(startMs)) return null;
+  return {
+    startIso: new Date(startMs).toISOString(),
+    endIso: new Date(startMs + 86400_000).toISOString(),
+  };
+}
 
 const HANDOVER_COLS =
   'id,handover_no,handover_date,courier_name,driver_name,vehicle_no,operator_name,operator_username,total_packages,total_pcs,channel_summary,items,notes,created_at,updated_at';
@@ -1693,13 +1721,11 @@ export async function fetchUniversalHandoverSessions(
 
     if (handoverStorageMode !== 'system_docs') {
       try {
-        if (!forceRefresh && baseList && baseWm) {
-          const wm = await fetchFulfilmentWatermark('universal_handover_sessions', 'updated_at');
-          if (wm && wm.latestMarker === baseWm && wm.totalCount === baseCount) {
-            handoverStorageMode = 'table';
-            handoverCache = { list: baseList, watermark: baseWm, count: baseCount, ts: Date.now() };
-            return baseList;
-          }
+        const wmProbe = await fetchFulfilmentWatermark('universal_handover_sessions', 'updated_at');
+        if (!forceRefresh && baseList && baseWm && wmProbe && wmProbe.latestMarker === baseWm && wmProbe.totalCount === baseCount) {
+          handoverStorageMode = 'table';
+          handoverCache = { list: baseList, watermark: baseWm, count: baseCount, ts: Date.now() };
+          return baseList;
         }
 
         const rows = await fulfilmentSupabaseFetch<any[]>(
@@ -1709,13 +1735,15 @@ export async function fetchUniversalHandoverSessions(
           `select=${HANDOVER_COLS}&order=updated_at.desc&limit=300`
         );
         const list = (Array.isArray(rows) ? rows : []).map(normalizeHandoverRow);
-        const wm = list.reduce((acc, r) => (r.updated_at > acc ? r.updated_at : acc), '');
+        const wm = wmProbe?.latestMarker || list.reduce((acc, r) => (r.updated_at > acc ? r.updated_at : acc), '');
+        const totalCount =
+          wmProbe && wmProbe.totalCount >= 0 ? wmProbe.totalCount : list.length;
         handoverStorageMode = 'table';
-        handoverCache = { list, watermark: wm, count: list.length, ts: Date.now() };
+        handoverCache = { list, watermark: wm, count: totalCount, ts: Date.now() };
         setLocalDbMeta(HANDOVER_IDB_KEY, {
           list,
           watermark: wm,
-          count: list.length,
+          count: totalCount,
           storageMode: 'table',
         } satisfies HandoverIdbSnap).catch(() => {});
         return list;
@@ -2140,13 +2168,11 @@ export async function fetchUniversalPackingRecords(
 
     if (packingStorageMode !== 'system_docs') {
       try {
-        if (!forceRefresh && baseList && baseWm) {
-          const wm = await fetchFulfilmentWatermark('universal_packing_records', 'updated_at');
-          if (wm && wm.latestMarker === baseWm && wm.totalCount === baseCount) {
-            packingStorageMode = 'table';
-            packingCache = { list: baseList, watermark: baseWm, count: baseCount, ts: Date.now() };
-            return baseList;
-          }
+        const wmProbe = await fetchFulfilmentWatermark('universal_packing_records', 'updated_at');
+        if (!forceRefresh && baseList && baseWm && wmProbe && wmProbe.latestMarker === baseWm && wmProbe.totalCount === baseCount) {
+          packingStorageMode = 'table';
+          packingCache = { list: baseList, watermark: baseWm, count: baseCount, ts: Date.now() };
+          return baseList;
         }
 
         const rows = await fulfilmentSupabaseFetch<any[]>(
@@ -2156,13 +2182,15 @@ export async function fetchUniversalPackingRecords(
           `select=${PACKING_COLS}&order=updated_at.desc&limit=300`
         );
         const list = (Array.isArray(rows) ? rows : []).map(normalizePackingRow);
-        const wm = list.reduce((acc, r) => (r.updated_at > acc ? r.updated_at : acc), '');
+        const wm = wmProbe?.latestMarker || list.reduce((acc, r) => (r.updated_at > acc ? r.updated_at : acc), '');
+        const totalCount =
+          wmProbe && wmProbe.totalCount >= 0 ? wmProbe.totalCount : list.length;
         packingStorageMode = 'table';
-        packingCache = { list, watermark: wm, count: list.length, ts: Date.now() };
+        packingCache = { list, watermark: wm, count: totalCount, ts: Date.now() };
         setLocalDbMeta(PACKING_IDB_KEY, {
           list,
           watermark: wm,
-          count: list.length,
+          count: totalCount,
           storageMode: 'table',
         } satisfies PackingIdbSnap).catch(() => {});
         return list;
@@ -2843,4 +2871,180 @@ export async function syncHandoverOutbox(
 
   await setHandoverOutbox(remaining);
   return { syncedCount, remainingCount: remaining.length, errors };
+}
+
+const packingSearchCache = new Map<string, { ts: number; data: UniversalPackingRecord[] }>();
+const handoverSearchCache = new Map<string, { ts: number; data: UniversalHandoverSession[] }>();
+
+function setBoundedSearchCache<T>(cache: Map<string, { ts: number; data: T[] }>, key: string, data: T[]) {
+  if (cache.size >= 40) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  cache.set(key, { ts: Date.now(), data });
+}
+
+/**
+ * Pencarian on-demand seluruh riwayat `universal_packing_records` di Supabase B
+ * saat user mencari No. Order / Resi / No. Packing / No. Handover / SKU / Tanggal di luar 300 data terbaru.
+ */
+export async function searchUniversalPackingRecords(params: {
+  query?: string;
+  date?: string;
+  source?: string;
+  status?: string;
+  limit?: number;
+}): Promise<UniversalPackingRecord[] | null> {
+  if (packingStorageMode === 'system_docs') return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+
+  const qRaw = String(params.query || '').trim();
+  const dateRaw = String(params.date || '').trim();
+  const sourceRaw = String(params.source || 'all').trim();
+  const statusRaw = String(params.status || 'all').trim();
+  if (qRaw.length < 2 && !dateRaw) return null;
+
+  const safeLimit = Math.max(1, Math.min(300, Number(params.limit) || 150));
+  const cacheKey = `${qRaw.toUpperCase()}|${dateRaw}|${sourceRaw}|${statusRaw}|${safeLimit}`;
+  const cached = packingSearchCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < SEARCH_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  const baseFilters: string[] = [];
+  if (dateRaw) {
+    const range = getWibDateUtcRange(dateRaw);
+    if (range) {
+      baseFilters.push(`completed_at=gte.${encodeURIComponent(range.startIso)}`);
+      baseFilters.push(`completed_at=lt.${encodeURIComponent(range.endIso)}`);
+    }
+  }
+  if (sourceRaw && sourceRaw !== 'all') {
+    baseFilters.push(`source_type=eq.${encodeURIComponent(sourceRaw)}`);
+  }
+  if (statusRaw && statusRaw !== 'all') {
+    baseFilters.push(`status=eq.${encodeURIComponent(statusRaw)}`);
+  }
+
+  const cleanQ = qRaw.replace(/[*(),]/g, '').trim();
+  const queryFilters = [...baseFilters];
+  if (cleanQ.length >= 2) {
+    const encQ = encodeURIComponent(`*${cleanQ}*`);
+    queryFilters.push(
+      `or=(order_no.ilike.${encQ},tracking_no.ilike.${encQ},packing_no.ilike.${encQ},handover_no.ilike.${encQ},recipient_name.ilike.${encQ},operator_name.ilike.${encQ})`
+    );
+  }
+
+  try {
+    let rows = await fulfilmentSupabaseFetch<any[]>(
+      'universal_packing_records',
+      'GET',
+      null,
+      `select=${PACKING_COLS}&${queryFilters.join('&')}&order=completed_at.desc&limit=${safeLimit}`
+    );
+
+    if ((!Array.isArray(rows) || rows.length === 0) && cleanQ.length >= 4 && /^[A-Z0-9._-]+$/i.test(cleanQ)) {
+      const skuJson = JSON.stringify([{ sku: cleanQ.toUpperCase() }]);
+      const skuFilters = [
+        ...baseFilters,
+        `expected_items=cs.${encodeURIComponent(skuJson)}`,
+      ];
+      rows = await fulfilmentSupabaseFetch<any[]>(
+        'universal_packing_records',
+        'GET',
+        null,
+        `select=${PACKING_COLS}&${skuFilters.join('&')}&order=completed_at.desc&limit=${safeLimit}`
+      ).catch(() => []);
+    }
+
+    const list = (Array.isArray(rows) ? rows : []).map(normalizePackingRow);
+    setBoundedSearchCache(packingSearchCache, cacheKey, list);
+    return list;
+  } catch (err) {
+    if (isFulfilmentMissingTableError(err)) {
+      packingStorageMode = 'system_docs';
+      return null;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Pencarian on-demand seluruh riwayat `universal_handover_sessions` di Supabase B
+ * saat user mencari No. SJ Kurir / No. Order / Resi / Kurir / Tanggal di luar 300 sesi terbaru.
+ */
+export async function searchUniversalHandoverSessions(params: {
+  query?: string;
+  date?: string;
+  limit?: number;
+}): Promise<UniversalHandoverSession[] | null> {
+  if (handoverStorageMode === 'system_docs') return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+
+  const qRaw = String(params.query || '').trim();
+  const dateRaw = String(params.date || '').trim();
+  if (qRaw.length < 2 && !dateRaw) return null;
+
+  const safeLimit = Math.max(1, Math.min(300, Number(params.limit) || 150));
+  const cacheKey = `${qRaw.toUpperCase()}|${dateRaw}|${safeLimit}`;
+  const cached = handoverSearchCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < SEARCH_CACHE_TTL_MS) {
+    return cached.data;
+  }
+
+  const baseFilters: string[] = [];
+  if (dateRaw && /^\d{4}-\d{2}-\d{2}$/.test(dateRaw)) {
+    baseFilters.push(`handover_date=eq.${encodeURIComponent(dateRaw)}`);
+  }
+
+  const cleanQ = qRaw.replace(/[*(),]/g, '').trim();
+  const queryFilters = [...baseFilters];
+  if (cleanQ.length >= 2) {
+    const encQ = encodeURIComponent(`*${cleanQ}*`);
+    queryFilters.push(
+      `or=(handover_no.ilike.${encQ},courier_name.ilike.${encQ},driver_name.ilike.${encQ},operator_name.ilike.${encQ})`
+    );
+  }
+
+  try {
+    let rows = await fulfilmentSupabaseFetch<any[]>(
+      'universal_handover_sessions',
+      'GET',
+      null,
+      `select=${HANDOVER_COLS}&${queryFilters.join('&')}&order=updated_at.desc&limit=${safeLimit}`
+    );
+
+    if ((!Array.isArray(rows) || rows.length === 0) && cleanQ.length >= 4 && /^[A-Z0-9._-]+$/i.test(cleanQ)) {
+      const upper = cleanQ.toUpperCase();
+      const [byOrder, byTracking] = await Promise.all([
+        fulfilmentSupabaseFetch<any[]>(
+          'universal_handover_sessions',
+          'GET',
+          null,
+          `select=${HANDOVER_COLS}&${[...baseFilters, `items=cs.${encodeURIComponent(JSON.stringify([{ order_no: upper }]))}`].join('&')}&order=updated_at.desc&limit=${safeLimit}`
+        ).catch(() => []),
+        fulfilmentSupabaseFetch<any[]>(
+          'universal_handover_sessions',
+          'GET',
+          null,
+          `select=${HANDOVER_COLS}&${[...baseFilters, `items=cs.${encodeURIComponent(JSON.stringify([{ tracking_no: upper }]))}`].join('&')}&order=updated_at.desc&limit=${safeLimit}`
+        ).catch(() => []),
+      ]);
+      const mergedMap = new Map<string, any>();
+      for (const r of [...(Array.isArray(byOrder) ? byOrder : []), ...(Array.isArray(byTracking) ? byTracking : [])]) {
+        if (r?.id && !mergedMap.has(String(r.id))) mergedMap.set(String(r.id), r);
+      }
+      rows = Array.from(mergedMap.values());
+    }
+
+    const list = (Array.isArray(rows) ? rows : []).map(normalizeHandoverRow);
+    setBoundedSearchCache(handoverSearchCache, cacheKey, list);
+    return list;
+  } catch (err) {
+    if (isFulfilmentMissingTableError(err)) {
+      handoverStorageMode = 'system_docs';
+      return null;
+    }
+    throw err;
+  }
 }

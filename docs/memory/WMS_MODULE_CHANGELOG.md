@@ -4,6 +4,12 @@
 
 ---
 
+## v2.84.5 — 18 Desember 2026
+- **Pencarian & Filter Tanggal Seluruh Arsip Rekap Scan Packing & Serah Terima Kurir + Perbaikan WIB & Watermark Count (`universalFulfilmentScanService.ts`, `UniversalPackingWorkspace.tsx`, `UniversalHandoverWorkspace.tsx`)**:
+  - **Pencarian On-Demand Seluruh Arsip (`searchUniversalPackingRecords` & `searchUniversalHandoverSessions`)**: Mengatasi keterbatasan `limit=300` pada tabel `universal_packing_records` (saat ini `2.082+` baris) dan `universal_handover_sessions` agar pencarian No. Pesanan (contoh `261213R5FJK0K3`), No. Resi, No. Packing (`PCK-...`), No. SJ Kurir (`SJ-KRR-...`), Penerima, Petugas, SKU (`expected_items=cs`), maupun filter tanggal langsung menelusuri seluruh arsip di Supabase B dengan debounce `450ms`, cache 15 detik, dan batas hasil `200` baris (tanpa polling).
+  - **Fix Filter Tanggal WIB (`formatUtcToWibYmd` & `getWibDateUtcRange`)**: Memperbaiki `completed_at.startsWith(filterDate)` (UTC) ke zona waktu WIB (`UTC+7`) sehingga paket yang selesai di-packing jam `00:00–06:59 WIB` tidak meleset ke H-1.
+  - **Fix Bug Watermark `totalCount` (`fetchUniversalPackingRecords` & `fetchUniversalHandoverSessions`)**: Menyimpan `wmProbe.totalCount` asli tabel ke cache & IndexedDB alih-alih `list.length` (`300`), sehingga *Watermark Gate* kembali hemat egress (`~150B`) saat total transaksi melebihi 300 baris.
+
 ## v2.84.4 — 17 Desember 2026
 - **Sinkronisasi Cetak Ulang Lembar Picking A4 dengan Status `Dipesan` (Semua Modul), Opsi Generate Ulang `PENDING`, & 1-Klik `Lepas 1 SJ` (`stockReservationService.ts`, `InventoryList.tsx`, `InventoryView.tsx`, `DistribusiPickingModal.tsx`, `onlineFulfilmentService.ts`, `OnlineReprintBatchModal.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `ManualReprintBatchModal.tsx`, `ManualShipmentTab.tsx`, `IgLiveReprintBatchModal.tsx`, `IgLiveTab.tsx`)**:
   - **Sinkron Lokasi Terkunci vs Generate Ulang di SEMUA Modul Pencetak Picking A4**:

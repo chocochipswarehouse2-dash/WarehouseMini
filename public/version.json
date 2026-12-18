@@ -1,9 +1,9 @@
 {
-  "version": "v2.84.4",
-  "versionCode": 1044,
-  "buildDate": "17 Desember 2026",
-  "buildHash": "wms-261217-v1044-1938",
-  "releaseTitle": "WMS v2.84.4 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v2.84.5",
+  "versionCode": 1045,
+  "buildDate": "18 Desember 2026",
+  "buildHash": "wms-261218-v1045-1840",
+  "releaseTitle": "WMS v2.84.5 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Hilangkan awalan 'Size",
     "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."

@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.84.4",
-  "versionCode": 1044,
-  "buildDate": "17 Desember 2026",
-  "buildHash": "wms-261217-v1044-1938",
-  "releaseTitle": "WMS v2.84.4 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v2.84.5",
+  "versionCode": 1045,
+  "buildDate": "18 Desember 2026",
+  "buildHash": "wms-261218-v1045-1840",
+  "releaseTitle": "WMS v2.84.5 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Hilangkan awalan 'Size",
     "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."
@@ -28,6 +28,18 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.84.4",
+    "versionCode": 1044,
+    "buildDate": "17 Desember 2026",
+    "buildHash": "wms-261217-v1044-1938",
+    "releaseTitle": "WMS v2.84.4 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Hilangkan awalan 'Size",
+      "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.84.3",
     "versionCode": 1043,
@@ -113,17 +125,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.83.4 — Popup Pratinjau Tampak Rak Bebas Digeser",
     "releaseNotes": [
       "Jadikan popup Pratinjau Sekat / Koli di Tampak Rak bebas digeser ke seluruh layar (ingat posisi otomatis & klik 2x header untuk reset) tanpa menghalangi sidebar atau scroll daftar SKU."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.83.3",
-    "versionCode": 1033,
-    "buildDate": "17 Desember 2026",
-    "buildHash": "wms-261217-v1033-0759",
-    "releaseTitle": "WMS v2.83.3 — Tampak Rak Kubus Baju 3D, Filter Kepadatan & Panel Pratinjau Sekat",
-    "releaseNotes": [
-      "Perbarui Tampak Rak dengan bingkai unit bernuansa indigo, kubus sekat lebih lega berisi tumpukan lipatan baju 3D beraksen lipatan putih, filter kepadatan spasial (Semua / >=75% / <50% / Kosong dengan efek redup non-target), pratinjau kubus isi pada kartu Koli/Box, serta panel pratinjau cepat SKU + swatch warna saat klik sekat atau Koli."
     ],
     "minSupportedVersion": "v2.0.0"
   }
