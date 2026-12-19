@@ -680,7 +680,7 @@ export const InventoryList: React.FC<InventoryListProps> = ({
                                       prev === `${row.id}__${locCode}` ? null : `${row.id}__${locCode}`
                                     )
                                   }
-                                  title="Klik untuk lihat rincian dokumen pengunci & Lepas Kunci"
+                                  title={isLockPopoverOpen ? undefined : 'Klik untuk lihat rincian dokumen pengunci & Lepas Kunci'}
                                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-xs font-black bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/60 cursor-pointer"
                                 >
                                   <Lock className="w-3 h-3 shrink-0" />

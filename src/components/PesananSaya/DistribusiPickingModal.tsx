@@ -6,12 +6,20 @@ import {
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { PengecekanSJDraft, ProductItem, UserSession, ProductLocationInfo, StockRealtimeItem } from '../../types';
-import { createPickingSuratJalanSupabase, ensurePickingInvoiceForSjSupabase, fetchStockForSkus, isPickingEligibleForPengecekan, isWarehouseLocation, getPickingPriority, getAreaFromLokasi } from '../../services/supabase';
+import { createPickingSuratJalanSupabase, ensurePickingInvoiceForSjSupabase, fetchStockForSkus, isPickingEligibleForPengecekan, isWarehouseLocation, getPickingPriority, getAreaFromLokasi, normalizeLokasi } from '../../services/supabase';
 import {
   fetchLockedPickingLocationsForSjs,
   type LockedPickingSjSummary,
   type ReprintLocationMode,
 } from '../../services/stockReservationService';
+import {
+  loadLocalRackCapacityConfig,
+  resolveWarehouseIdForLocation,
+} from '../../services/rackCapacityService';
+import {
+  inferPickingChannelFromCode,
+  resolveChannelStrategy,
+} from '../../utils/pickingAllocationEngine';
 import { getWhatsAppWebUrl, getFonnteConfig, sendFonnteMessage, generateRefillPickingGroupMessage } from '../../services/whatsapp';
 import { playSaveSuccessChime, playSuccessBeep } from '../../services/audio';
 import { cleanProductName, extractCleanSizeToken } from '../../utils/sortUtils';
@@ -42,6 +50,7 @@ export interface EnrichedPickingItem {
   locList: ProductLocationInfo[];
   emptyRacks: string[];
   isKosong: boolean;
+  isLocked?: boolean;
   qty: number;
 }
 
@@ -191,15 +200,39 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
   const isLocationEligibleForDraft = (
     loc: string,
     area?: string,
-    sourceArea?: string
+    sourceArea?: string,
+    draftMeta?: { no_sj?: string; destination?: string }
   ): boolean => {
-    const cleanSource = String(sourceArea || '').trim();
-    // Default Pengecekan SJ (tanpa source_area): ketat Priority 1 & 2 saja
-    if (!cleanSource) {
-      return isPickingEligibleForPengecekan(loc, area);
-    }
-    const cleanLoc = String(loc || '').trim().toUpperCase();
+    const rawLoc = String(loc || '').trim().toUpperCase();
+    const cleanLoc = normalizeLokasi(rawLoc) || rawLoc;
     if (!cleanLoc || cleanLoc === '-' || cleanLoc === '--') return false;
+
+    const cleanSource = String(sourceArea || '').trim();
+    // Default Pengecekan SJ (tanpa source_area): ikuti Strategi Multi-Gedung channel
+    // - sj_store: ketat P1 & P2 (+ OnProgress), Head Office (Blok F) mengikuti toggle enabled
+    // - non-sj_store (Endorsement/Peminjaman/Online/Manual): izinkan semua gedung aktif (termasuk Blok F) dengan urutan P1 -> P2 -> P3 -> P4
+    if (!cleanSource) {
+      const channelId = inferPickingChannelFromCode(draftMeta?.no_sj, draftMeta?.destination);
+      const cfg = loadLocalRackCapacityConfig();
+      const strategy = resolveChannelStrategy(channelId, cfg);
+      const enabledBuildingIds = new Set(
+        strategy.steps
+          .filter((s) => s.type === 'BUILDING' && s.enabled && s.buildingId)
+          .map((s) => s.buildingId as string)
+      );
+      const detectedArea = getAreaFromLokasi(cleanLoc, area);
+      if (detectedArea === 'Staging' || detectedArea === 'Anomali' || detectedArea === 'Sortir' || detectedArea === 'Perbaikan') {
+        return false;
+      }
+      const whId = resolveWarehouseIdForLocation(cleanLoc, cfg);
+      if (enabledBuildingIds.size > 0 && !enabledBuildingIds.has(whId)) {
+        return false;
+      }
+      if (channelId === 'sj_store') {
+        return isPickingEligibleForPengecekan(cleanLoc, area);
+      }
+      return isWarehouseLocation(cleanLoc, area);
+    }
 
     const upperSource = cleanSource.toUpperCase();
     // Keranjang Order: Semua Area Normal (Warehouse, Aksesoris, Transit, Kolian & Blok F; tanpa Perbaikan/Anomali)
@@ -239,7 +272,12 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
   };
 
   // Helper: Extract all warehouse locations for a given item / SKU across realtime stock, master catalog, and draft items
-  const getProductLocations = (sku: string, itemLokasi?: string, sourceArea?: string): ProductLocationInfo[] => {
+  const getProductLocations = (
+    sku: string,
+    itemLokasi?: string,
+    sourceArea?: string,
+    draftMeta?: { no_sj?: string; destination?: string }
+  ): ProductLocationInfo[] => {
     const cleanSku = String(sku || '').trim().toUpperCase();
     if (!cleanSku) return [];
     const map = new Map<string, ProductLocationInfo>();
@@ -249,9 +287,10 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
     if (isRealtimeChecked) {
       const realtimeList = realtimeSkuStocks[cleanSku] || [];
       realtimeList.forEach((stk) => {
-        const loc = String(stk.lokasi || '').trim().toUpperCase();
+        const rawLoc = String(stk.lokasi || '').trim().toUpperCase();
+        const loc = normalizeLokasi(rawLoc) || rawLoc;
         const qty = Number(stk.sisa_stok) || 0;
-        if (loc && loc !== '-' && loc !== '--' && isLocationEligibleForDraft(loc, stk.area, sourceArea) && qty > 0) {
+        if (loc && loc !== '-' && loc !== '--' && isLocationEligibleForDraft(loc, stk.area, sourceArea, draftMeta) && qty > 0) {
           const existing = map.get(loc);
           if (existing) {
             existing.qty = (existing.qty || 0) + qty;
@@ -261,7 +300,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
               qty: qty,
               isPrimary: false,
               source: 'REALTIME_STOCK',
-              area: stk.area || getAreaFromLokasi(loc),
+              area: getAreaFromLokasi(loc, stk.area),
             });
           }
         }
@@ -289,9 +328,9 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
           if (typeof itemLoc === 'object' && itemLoc && itemLoc.lokasi) {
             const rawLocStr = String(itemLoc.lokasi || '').trim();
             const qty = Number(itemLoc.qty) || 0;
-            const parts = rawLocStr.split(/[,/;\n|]+/).map((s) => s.trim().toUpperCase()).filter(Boolean);
+            const parts = rawLocStr.split(/[,/;\n|]+/).map((s) => normalizeLokasi(s.trim().toUpperCase()) || s.trim().toUpperCase()).filter(Boolean);
             parts.forEach((loc) => {
-              if (loc && isLocationEligibleForDraft(loc, undefined, sourceArea) && qty > 0 && !map.has(loc)) {
+              if (loc && isLocationEligibleForDraft(loc, undefined, sourceArea, draftMeta) && qty > 0 && !map.has(loc)) {
                 map.set(loc, {
                   lokasi: loc,
                   qty: parts.length === 1 ? qty : 0,
@@ -302,9 +341,9 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
               }
             });
           } else if (typeof itemLoc === 'string') {
-            const parts = itemLoc.split(/[,/;\n|]+/).map((s) => s.trim().toUpperCase()).filter(Boolean);
+            const parts = itemLoc.split(/[,/;\n|]+/).map((s) => normalizeLokasi(s.trim().toUpperCase()) || s.trim().toUpperCase()).filter(Boolean);
             parts.forEach((loc) => {
-              if (loc && isLocationEligibleForDraft(loc, undefined, sourceArea) && !map.has(loc)) {
+              if (loc && isLocationEligibleForDraft(loc, undefined, sourceArea, draftMeta) && !map.has(loc)) {
                 map.set(loc, {
                   lokasi: loc,
                   qty: 0,
@@ -318,9 +357,9 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         });
       }
       if (catMatch.lokasi && map.size === 0) {
-        const parts = String(catMatch.lokasi).split(/[,/;\n|]+/).map((s) => s.trim().toUpperCase()).filter(Boolean);
+        const parts = String(catMatch.lokasi).split(/[,/;\n|]+/).map((s) => normalizeLokasi(s.trim().toUpperCase()) || s.trim().toUpperCase()).filter(Boolean);
         parts.forEach((loc) => {
-          if (loc && isLocationEligibleForDraft(loc, undefined, sourceArea) && !map.has(loc)) {
+          if (loc && isLocationEligibleForDraft(loc, undefined, sourceArea, draftMeta) && !map.has(loc)) {
             map.set(loc, {
               lokasi: loc,
               qty: 0,
@@ -338,8 +377,11 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
     if (strItemLokasi && strItemLokasi !== '-' && strItemLokasi !== '--' && map.size === 0) {
       const parts = strItemLokasi
         .split(/[,/;\n|]+/)
-        .map((s) => String(s || '').trim().toUpperCase())
-        .filter((loc) => loc && isLocationEligibleForDraft(loc, undefined, sourceArea));
+        .map((s) => {
+          const up = String(s || '').trim().toUpperCase();
+          return up ? normalizeLokasi(up) || up : '';
+        })
+        .filter((loc) => loc && isLocationEligibleForDraft(loc, undefined, sourceArea, draftMeta));
       parts.forEach((loc) => {
         if (!map.has(loc)) {
           map.set(loc, {
@@ -353,7 +395,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
       });
     }
 
-    const allLocs = Array.from(map.values()).filter((l) => l && l.lokasi && isLocationEligibleForDraft(l.lokasi, l.area, sourceArea));
+    const allLocs = Array.from(map.values()).filter((l) => l && l.lokasi && isLocationEligibleForDraft(l.lokasi, l.area, sourceArea, draftMeta));
     allLocs.sort((a, b) => {
       const pA = getPickingPriority(a.lokasi, a.area);
       const pB = getPickingPriority(b.lokasi, b.area);
@@ -369,15 +411,20 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
   };
 
   // Helper: Retrieve all recorded warehouse locations that currently have 0 stock
-  const getRecordedEmptyLocations = (sku: string, sourceArea?: string): string[] => {
+  const getRecordedEmptyLocations = (
+    sku: string,
+    sourceArea?: string,
+    draftMeta?: { no_sj?: string; destination?: string }
+  ): string[] => {
     const cleanSku = String(sku || '').trim().toUpperCase();
     if (!cleanSku || !(cleanSku in realtimeSkuStocks)) return [];
     const list = realtimeSkuStocks[cleanSku] || [];
     const emptyLocs: string[] = [];
     list.forEach((stk) => {
-      const loc = String(stk.lokasi || '').trim().toUpperCase();
+      const rawLoc = String(stk.lokasi || '').trim().toUpperCase();
+      const loc = normalizeLokasi(rawLoc) || rawLoc;
       const qty = Number(stk.sisa_stok) || 0;
-      if (loc && isLocationEligibleForDraft(loc, stk.area, sourceArea) && qty <= 0) {
+      if (loc && isLocationEligibleForDraft(loc, stk.area, sourceArea, draftMeta) && qty <= 0) {
         if (!emptyLocs.includes(loc)) emptyLocs.push(loc);
       }
     });
@@ -406,23 +453,46 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         const lookup = lookupProductBySku(cleanSku, productCatalog, it.nama_produk, (it as any).size);
         let size = lookup.found ? (lookup.size || '-') : '-';
 
-        const locs = getProductLocations(cleanSku, (it as any).lokasi, d.source_area);
+        const draftMeta = { no_sj: d.no_sj, destination: d.destination };
+        const locs = getProductLocations(cleanSku, (it as any).lokasi, d.source_area, draftMeta);
         const locsWithStock = locs.filter((l) => (l.qty || 0) > 0);
-        const recordedEmpty = getRecordedEmptyLocations(cleanSku, d.source_area);
+        const recordedEmpty = getRecordedEmptyLocations(cleanSku, d.source_area, draftMeta);
         const isRealtimeChecked = cleanSku in realtimeSkuStocks;
 
         let lokasiDisplay = '-';
         let isKosong = false;
+        let isLocked = false;
         let primaryLokasi = 'Belum Ada Rak';
 
         const lockedSkuRows = useLockedRows ? lockedSummary?.bySku.get(cleanSku) : undefined;
         if (lockedSkuRows && lockedSkuRows.length > 0) {
-          const validLocked = lockedSkuRows.filter((lr) => lr.lokasi && lr.lokasi !== '-' && lr.lokasi !== 'KOSONG');
-          if (validLocked.length > 0) {
-            lokasiDisplay = validLocked
-              .map((lr) => (validLocked.length > 1 ? `${lr.lokasi} (${lr.qty_req} pcs)` : lr.lokasi))
+          isLocked = true;
+          const liveQtyByNormLok = new Map<string, number>();
+          (realtimeSkuStocks[cleanSku] || []).forEach((stk) => {
+            const rl = String(stk.lokasi || '').trim().toUpperCase();
+            const nl = normalizeLokasi(rl) || rl;
+            const q = Number(stk.sisa_stok) || 0;
+            if (nl && q > 0) liveQtyByNormLok.set(nl, (liveQtyByNormLok.get(nl) || 0) + q);
+          });
+          const validLockedParts: string[] = [];
+          const seenLocked = new Set<string>();
+          for (const lr of lockedSkuRows) {
+            for (const part of String(lr.lokasi || '').split(/[,/;\n|]+/)) {
+              const up = part.trim().toUpperCase();
+              const cleanPart = up ? normalizeLokasi(up) || up : '';
+              if (!cleanPart || cleanPart === '-' || cleanPart === 'KOSONG' || seenLocked.has(cleanPart)) continue;
+              seenLocked.add(cleanPart);
+              validLockedParts.push(cleanPart);
+            }
+          }
+          if (validLockedParts.length > 0) {
+            lokasiDisplay = validLockedParts
+              .map((lk) => {
+                const liveQ = liveQtyByNormLok.get(lk);
+                return typeof liveQ === 'number' && liveQ > 0 ? `${lk} (${liveQ} pcs)` : lk;
+              })
               .join(', ');
-            primaryLokasi = validLocked[0].lokasi;
+            primaryLokasi = validLockedParts[0];
             isKosong = false;
           } else {
             lokasiDisplay = 'KOSONG (Terkunci)';
@@ -480,6 +550,7 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
           locList: locs,
           emptyRacks: recordedEmpty,
           isKosong,
+          isLocked,
           qty: it.qty_sj || 1,
         };
       });
@@ -501,16 +572,20 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
         tanggal_sj: dateStr,
         operatorName: session?.name || session?.username || 'Admin Warehouse',
         items: items.map((it) => {
-          const activeStockLocs = (it.locList || []).filter((l) => (l.qty || 0) > 0);
           let locTag = '';
-          if (activeStockLocs.length > 0) {
-            locTag = activeStockLocs.map((l) => `${l.lokasi} (${l.qty || 0} pcs)`).join(', ');
-          } else if (it.primaryLokasi && it.primaryLokasi !== '-' && it.primaryLokasi !== 'Warehouse') {
-            locTag = it.primaryLokasi;
-          } else if (it.lokasi && it.lokasi !== '-' && it.lokasi !== 'Belum Ada Rak') {
-            locTag = it.lokasi;
+          if (it.isLocked) {
+            locTag = !it.isKosong && it.lokasi && it.lokasi !== '-' ? it.lokasi : 'KOSONG (0 pcs)';
           } else {
-            locTag = 'Belum Ada Rak';
+            const activeStockLocs = (it.locList || []).filter((l) => (l.qty || 0) > 0);
+            if (activeStockLocs.length > 0) {
+              locTag = activeStockLocs.map((l) => `${l.lokasi} (${l.qty || 0} pcs)`).join(', ');
+            } else if (it.primaryLokasi && it.primaryLokasi !== '-' && it.primaryLokasi !== 'Warehouse') {
+              locTag = it.primaryLokasi;
+            } else if (it.lokasi && it.lokasi !== '-' && it.lokasi !== 'Belum Ada Rak') {
+              locTag = it.lokasi;
+            } else {
+              locTag = 'Belum Ada Rak';
+            }
           }
 
           return {
@@ -679,11 +754,52 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
                 sku: it.sku,
                 nama_produk: it.nama_produk,
                 size: it.size,
-                lokasi: it.primaryLokasi || it.lokasi,
+                lokasi: it.primaryLokasi && it.primaryLokasi !== 'Belum Ada Rak' ? it.primaryLokasi : it.lokasi,
                 qty_req: it.qty,
               }))
             );
             invCode = ensured.invoice_picking || lockedSummary?.invoicePicking || '';
+            if (ensured.created && Array.isArray(ensured.createdItems) && ensured.createdItems.length > 0) {
+              const bySkuCreated = new Map<string, typeof ensured.createdItems>();
+              for (const ci of ensured.createdItems) {
+                const k = String(ci.sku || '').trim().toUpperCase();
+                if (!bySkuCreated.has(k)) bySkuCreated.set(k, []);
+                bySkuCreated.get(k)!.push(ci);
+              }
+              printItems = group.items
+                .map((it) => {
+                  const createdForSku = bySkuCreated.get(it.sku) || [];
+                  const validLocs = createdForSku.filter(
+                    (c) => c.lokasi && c.lokasi !== '-' && c.lokasi !== 'KOSONG'
+                  );
+                  if (validLocs.length > 0) {
+                    return {
+                      ...it,
+                      primaryLokasi: normalizeLokasi(validLocs[0].lokasi) || validLocs[0].lokasi,
+                      lokasi:
+                        validLocs.length > 1
+                          ? validLocs
+                              .map((c) => `${normalizeLokasi(c.lokasi) || c.lokasi} (${c.qty_req} pcs)`)
+                              .join(', ')
+                          : normalizeLokasi(validLocs[0].lokasi) || validLocs[0].lokasi,
+                      isKosong: false,
+                    };
+                  }
+                  return {
+                    ...it,
+                    primaryLokasi: '-',
+                    lokasi: 'KOSONG',
+                    isKosong: true,
+                  };
+                })
+                .sort((a, b) => {
+                  const locComp = a.primaryLokasi.localeCompare(b.primaryLokasi, undefined, {
+                    numeric: true,
+                    sensitivity: 'base',
+                  });
+                  return locComp !== 0 ? locComp : a.sku.localeCompare(b.sku);
+                });
+            }
           }
         } catch (err) {
           console.warn('Gagal memastikan invoice_picking SJ Refill:', err);
@@ -1082,7 +1198,57 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
             onSuccessSentToApp(d.id, res.invoice_picking);
           }
 
-          // Jika opsi "Sekaligus Kirim WA Grup (Fonnte)" dicentang, kirim WA lengkap dengan invoice_picking
+          // Map lokasi terkunci aktual hasil createPickingSuratJalanSupabase agar WA & Preview 100% sinkron dengan picking_list & Dipesan
+          const createdItems = Array.isArray(res.createdItems) ? res.createdItems : [];
+          const createdBySku = new Map<string, string[]>();
+          if (createdItems.length > 0) {
+            const bySkuLocked: LockedPickingSjSummary['bySku'] = new Map();
+            const lockedRows: LockedPickingSjSummary['rows'] = [];
+            for (const ci of createdItems) {
+              const cSku = String(ci.sku || '').trim().toUpperCase();
+              const rawLok = String(ci.lokasi || '-').trim().toUpperCase();
+              const normLok = rawLok && !/[,/;\n|]/.test(rawLok) ? normalizeLokasi(rawLok) || rawLok : rawLok;
+              if (!cSku) continue;
+              if (normLok && normLok !== '-' && normLok !== 'KOSONG') {
+                const arr = createdBySku.get(cSku) || [];
+                if (!arr.includes(normLok)) arr.push(normLok);
+                createdBySku.set(cSku, arr);
+              }
+              const rowObj = {
+                no_sj: String(ci.no_sj || d.no_sj).trim().toUpperCase(),
+                sku: cSku,
+                nama_produk: String(ci.nama_produk || cSku),
+                lokasi: normLok || '-',
+                qty_req: Math.max(1, Number(ci.qty_req) || 1),
+                qty_picked: Math.max(0, Number(ci.qty_picked) || 0),
+                status: String(ci.status || 'PENDING').trim().toUpperCase(),
+                invoice_picking: String(ci.invoice_picking || res.invoice_picking || '').trim().toUpperCase(),
+              };
+              lockedRows.push(rowObj);
+              const skuList = bySkuLocked.get(cSku) || [];
+              skuList.push(rowObj);
+              bySkuLocked.set(cSku, skuList);
+            }
+            const sjKey = String(d.no_sj || '').trim().toUpperCase();
+            setLockedPickingBySj((prev) => {
+              const next = new Map(prev);
+              next.set(sjKey, {
+                baseNoSj: sjKey,
+                rows: lockedRows,
+                invoicePicking: String(res.invoice_picking || '').trim().toUpperCase(),
+                hasAnyPickedOrDone: lockedRows.some(
+                  (r) => r.qty_picked > 0 || r.status === 'SELESAI' || r.status === 'PICKING' || r.status === 'SEDANG PICKING'
+                ),
+                canRegenerate: !lockedRows.some(
+                  (r) => r.qty_picked > 0 || r.status === 'SELESAI' || r.status === 'PICKING' || r.status === 'SEDANG PICKING'
+                ),
+                bySku: bySkuLocked,
+              });
+              return next;
+            });
+          }
+
+          // Jika opsi "Sekaligus Kirim WA Grup (Fonnte)" dicentang, kirim WA lengkap dengan invoice_picking & lokasi terkunci aktual
           if (canSendWa) {
             try {
               const dateStr = d.tanggal_sj || new Date().toISOString().slice(0, 10);
@@ -1094,20 +1260,53 @@ export const DistribusiPickingModal: React.FC<DistribusiPickingModalProps> = ({
                 operatorName: session?.name || session?.username || 'Admin Warehouse',
                 invoice_picking: res.invoice_picking,
                 items: group.items.map((it) => {
-                  const activeStockLocs = (it.locList || []).filter((l) => (l.qty || 0) > 0);
-                  const locTag =
-                    activeStockLocs.length > 0
-                      ? activeStockLocs.map((l) => `${l.lokasi} (${l.qty || 0} pcs)`).join(', ')
-                      : it.primaryLokasi && it.primaryLokasi !== '-' && it.primaryLokasi !== 'Warehouse'
-                      ? it.primaryLokasi
-                      : it.lokasi || 'Belum Ada Rak';
+                  const cleanSku = String(it.sku || '').trim().toUpperCase();
+                  const lockedLocs = createdBySku.get(cleanSku);
+                  const liveQtyMap = new Map<string, number>();
+                  (realtimeSkuStocks[cleanSku] || []).forEach((stk) => {
+                    const rl = String(stk.lokasi || '').trim().toUpperCase();
+                    const nl = normalizeLokasi(rl) || rl;
+                    const q = Number(stk.sisa_stok) || 0;
+                    if (nl && q > 0) liveQtyMap.set(nl, (liveQtyMap.get(nl) || 0) + q);
+                  });
+
+                  let locTag = '';
+                  let itemIsKosong = it.isKosong;
+                  if (createdItems.length > 0) {
+                    if (lockedLocs && lockedLocs.length > 0) {
+                      const formatted: string[] = [];
+                      const seen = new Set<string>();
+                      for (const rawEntry of lockedLocs) {
+                        for (const part of rawEntry.split(/[,/;\n|]+/)) {
+                          const cleanPart = normalizeLokasi(part.trim().toUpperCase()) || part.trim().toUpperCase();
+                          if (!cleanPart || cleanPart === '-' || cleanPart === 'KOSONG' || seen.has(cleanPart)) continue;
+                          seen.add(cleanPart);
+                          const liveQty = liveQtyMap.get(cleanPart);
+                          formatted.push(typeof liveQty === 'number' && liveQty > 0 ? `${cleanPart} (${liveQty} pcs)` : cleanPart);
+                        }
+                      }
+                      locTag = formatted.join(', ') || 'KOSONG (0 pcs)';
+                      itemIsKosong = formatted.length === 0;
+                    } else {
+                      locTag = 'KOSONG (0 pcs)';
+                      itemIsKosong = true;
+                    }
+                  } else {
+                    const activeStockLocs = (it.locList || []).filter((l) => (l.qty || 0) > 0);
+                    locTag =
+                      activeStockLocs.length > 0
+                        ? activeStockLocs.map((l) => `${l.lokasi} (${l.qty || 0} pcs)`).join(', ')
+                        : it.primaryLokasi && it.primaryLokasi !== '-' && it.primaryLokasi !== 'Warehouse'
+                        ? it.primaryLokasi
+                        : it.lokasi || 'Belum Ada Rak';
+                  }
                   return {
                     sku: it.sku,
                     nama_produk: it.nama_produk,
                     size: it.size,
                     qty: it.qty,
                     lokasi: locTag,
-                    isKosong: it.isKosong,
+                    isKosong: itemIsKosong,
                   };
                 }),
               });

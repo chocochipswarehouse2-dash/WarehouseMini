@@ -95,6 +95,7 @@ import {
   isWarehouseLocation,
   getPickingPriority,
   getAreaFromLokasi,
+  normalizeLokasi,
   resolvePrimarySingleLocation,
   isNoRackLocationToken,
   getSupabaseClient,
@@ -2170,10 +2171,40 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
         const stkList = liveMap[cleanSku];
         let locText = it.lokasi || '-';
         let isKosong = false;
+
+        // Prioritaskan lokasi terkunci yang tersimpan di picking_list (agar 100% sinkron dengan Dipesan & A4)
+        const lockedParts = String(it.lokasi || '')
+          .split(/[,/;\n|]+/)
+          .map((part) => {
+            const up = part.trim().toUpperCase();
+            return up ? normalizeLokasi(up) || up : '';
+          })
+          .filter((p) => p && p !== '-' && p !== '--' && p !== 'KOSONG');
+
+        const liveQtyMap = new Map<string, number>();
         if (Array.isArray(stkList)) {
+          stkList.forEach((stk) => {
+            const rawL = String(stk.lokasi || '').trim().toUpperCase();
+            const normL = normalizeLokasi(rawL) || rawL;
+            const q = Number(stk.sisa_stok) || 0;
+            if (normL && q > 0) liveQtyMap.set(normL, (liveQtyMap.get(normL) || 0) + q);
+          });
+        }
+
+        if (lockedParts.length > 0) {
+          const uniqueLocked = Array.from(new Set(lockedParts));
+          locText = uniqueLocked
+            .map((lk) => {
+              const liveQty = liveQtyMap.get(lk);
+              return typeof liveQty === 'number' && liveQty > 0 ? `${lk} (${liveQty} pcs)` : lk;
+            })
+            .join(', ');
+          isKosong = false;
+        } else if (Array.isArray(stkList)) {
           const locMap = new Map<string, { lokasi: string; qty: number; area?: string }>();
           stkList.forEach((stk) => {
-            const loc = String(stk.lokasi || '').trim().toUpperCase();
+            const rawLoc = String(stk.lokasi || '').trim().toUpperCase();
+            const loc = normalizeLokasi(rawLoc) || rawLoc;
             const qty = Number(stk.sisa_stok) || 0;
             if (loc && loc !== '-' && loc !== '--' && isWarehouseLocation(loc, stk.area) && qty > 0) {
               const existing = locMap.get(loc);
@@ -2197,7 +2228,10 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
               new Set(
                 stkList
                   .filter((stk) => stk.lokasi && isWarehouseLocation(stk.lokasi, stk.area) && (Number(stk.sisa_stok) || 0) <= 0)
-                  .map((stk) => String(stk.lokasi).trim().toUpperCase())
+                  .map((stk) => {
+                    const rl = String(stk.lokasi).trim().toUpperCase();
+                    return normalizeLokasi(rl) || rl;
+                  })
               )
             );
             locText = emptyLocs.length > 0 ? `KOSONG (Rak: ${emptyLocs.join(', ')})` : 'KOSONG (0 pcs)';

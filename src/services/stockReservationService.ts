@@ -4,6 +4,7 @@ import {
   getPickingPriority,
   getMemoryStokFisikCache,
   insertLogProduk,
+  normalizeLokasi,
   supabaseFetch,
 } from './supabase';
 import { loadLocalRackCapacityConfig } from './rackCapacityService';
@@ -47,7 +48,9 @@ export function invalidateBinReservationsCache(): void {
 }
 
 export function buildSkuLocReservationKey(sku: string, lokasi: string): string {
-  return `${String(sku || '').trim().toUpperCase()}__${String(lokasi || '').trim().toUpperCase()}`;
+  const rawLok = String(lokasi || '').trim().toUpperCase();
+  const normLok = rawLok && !rawLok.includes(',') ? normalizeLokasi(rawLok) || rawLok : rawLok;
+  return `${String(sku || '').trim().toUpperCase()}__${normLok}`;
 }
 
 /**
@@ -129,11 +132,12 @@ export async function fetchActiveBinReservations(
         bySkuTotal.set(sku, (bySkuTotal.get(sku) || 0) + remaining);
 
         const rawLok = String(r.lokasi || '').trim().toUpperCase();
-        const area = rawLok ? getAreaFromLokasi(rawLok) : 'Anomali';
+        const normLok = rawLok && !rawLok.includes(',') ? normalizeLokasi(rawLok) || rawLok : rawLok;
+        const area = normLok ? getAreaFromLokasi(normLok) : 'Anomali';
         const isValidSingleRack =
-          Boolean(rawLok) &&
-          !rawLok.includes(',') &&
-          rawLok !== '-' &&
+          Boolean(normLok) &&
+          !normLok.includes(',') &&
+          normLok !== '-' &&
           area !== 'Staging' &&
           area !== 'Anomali';
 
@@ -146,7 +150,7 @@ export async function fetchActiveBinReservations(
         };
 
         const targetMap = isValidSingleRack ? bySkuLoc : unscopedBySku;
-        const mapKey = isValidSingleRack ? buildSkuLocReservationKey(sku, rawLok) : sku;
+        const mapKey = isValidSingleRack ? buildSkuLocReservationKey(sku, normLok) : sku;
         let entry = targetMap.get(mapKey);
         if (!entry) {
           entry = { totalQty: 0, holders: [] };
@@ -205,7 +209,23 @@ export async function releaseBinReservationLock(params: {
     let cond = `no_sj=eq.${encodeURIComponent(noSj)}&sku=eq.${encodeURIComponent(sku)}&status=neq.SELESAI`;
     const cleanLok = String(params.lokasi || '').trim().toUpperCase();
     if (cleanLok && cleanLok !== '-') {
-      cond += `&lokasi=ilike.${encodeURIComponent(cleanLok)}`;
+      const normLok = normalizeLokasi(cleanLok) || cleanLok;
+      const variants = new Set<string>([cleanLok, normLok]);
+      if (normLok === 'TIKTOK') {
+        variants.add('TIK TOK');
+        variants.add('TIK-TOK');
+      } else if (normLok === 'IGLIVE') {
+        variants.add('IG LIVE');
+        variants.add('IG-LIVE');
+      }
+      if (variants.size > 1) {
+        const inClause = Array.from(variants)
+          .map((v) => `"${v.replace(/"/g, '""')}"`)
+          .join(',');
+        cond += `&lokasi=in.(${encodeURIComponent(inClause)})`;
+      } else {
+        cond += `&lokasi=ilike.${encodeURIComponent(cleanLok)}`;
+      }
     }
     await supabaseFetch(
       'picking_list',
@@ -545,8 +565,14 @@ export function resolveStagingTargetForPicking(
   const tj = String(tujuan || '').trim().toUpperCase();
   if (!sj && !tj) return null;
 
-  // Peminjaman stays simple: no auto staging IN
-  if (sj.startsWith('PJM') || sj.startsWith('SPS') || tj.includes('PEMINJAMAN') || tj.includes('STUDIO')) {
+  // Peminjaman / Endorsement stays simple: no auto staging IN
+  if (
+    sj.startsWith('PJM') ||
+    sj.startsWith('SPS') ||
+    tj.includes('PEMINJAMAN') ||
+    tj.includes('STUDIO') ||
+    tj.includes('ENDORSE')
+  ) {
     return null;
   }
 
@@ -555,6 +581,7 @@ export function resolveStagingTargetForPicking(
     sj.startsWith('SJ') ||
     sj.startsWith('DST') ||
     sj.startsWith('DO-') ||
+    sj.startsWith('TO.') ||
     tj.includes('REFILL') ||
     tj.includes('BAZAAR') ||
     tj.includes('EVENT') ||
@@ -891,7 +918,8 @@ export function buildCandidateLocationsForPickingItems(
   for (const r of stockCache) {
     const s = String(r?.sku || '').trim().toUpperCase();
     const q = Number(r?.sisa_stok) || 0;
-    const lok = String(r?.lokasi || '').trim().toUpperCase();
+    const rawLok = String(r?.lokasi || '').trim().toUpperCase();
+    const lok = normalizeLokasi(rawLok) || rawLok;
     if (!s || !lok || q <= 0) continue;
     let list = bySku.get(s);
     if (!list) {
@@ -908,15 +936,18 @@ export function buildCandidateLocationsForPickingItems(
     const rawList = bySku.get(cleanSku) || [];
     const sorted = sortLocationsByChannelStrategy(rawList, channelId, cfg);
     const ordered = sorted.primaryLocs.map((l) => l.lokasi);
-    const explicitLok = String(it.lokasi || '').trim().toUpperCase();
-    if (
-      explicitLok &&
-      explicitLok !== '-' &&
-      explicitLok !== 'ONLINE' &&
-      explicitLok !== 'OFFLINE' &&
-      !ordered.includes(explicitLok)
-    ) {
-      ordered.unshift(explicitLok);
+    const explicitParts = String(it.lokasi || '')
+      .split(/[,/;\n|]+/)
+      .map((part) => {
+        const up = part.trim().toUpperCase();
+        return up ? normalizeLokasi(up) || up : '';
+      })
+      .filter((p) => p && p !== '-' && p !== 'KOSONG' && p !== 'ONLINE' && p !== 'OFFLINE');
+    for (let i = explicitParts.length - 1; i >= 0; i--) {
+      const ep = explicitParts[i];
+      if (!ordered.includes(ep)) {
+        ordered.unshift(ep);
+      }
     }
     out.set(cleanSku, ordered);
   }
@@ -1008,7 +1039,8 @@ export async function resolveLocationsWithLevel1ReservationFallback<
 
   for (const r of stockCache) {
     const s = String(r?.sku || '').trim().toUpperCase();
-    const l = String(r?.lokasi || '').trim().toUpperCase();
+    const rawL = String(r?.lokasi || '').trim().toUpperCase();
+    const l = normalizeLokasi(rawL) || rawL;
     const q = Math.max(0, Number(r?.sisa_stok) || 0);
     if (!s || !l || q <= 0) continue;
     const k = buildSkuLocReservationKey(s, l);
@@ -1040,23 +1072,40 @@ export async function resolveLocationsWithLevel1ReservationFallback<
 
   return items.map((it) => {
     const cleanSku = String(it.sku || '').trim().toUpperCase();
-    const currentLok = String(it.lokasi || '').trim().toUpperCase();
-    if (!cleanSku || !currentLok || currentLok === '-' || currentLok === 'ONLINE' || currentLok === 'OFFLINE') {
+    const rawCurrentLok = String(it.lokasi || '').trim().toUpperCase();
+    if (!cleanSku || !rawCurrentLok || rawCurrentLok === '-' || rawCurrentLok === 'KOSONG' || rawCurrentLok === 'ONLINE' || rawCurrentLok === 'OFFLINE') {
       return it;
     }
 
-    const k = buildSkuLocReservationKey(cleanSku, currentLok);
-    const physHere = physBySkuLoc.get(k);
-    // If local stock cache isn't loaded for this SKU, don't override explicit location blindly
-    if (physHere === undefined) return it;
+    // Jika input lokasi berisi multi-rak dipisah koma (mis. "F012, F013"), pecah & pilih rak tunggal bebas pertama agar ATP bin-level tracking akurat
+    const explicitParts = rawCurrentLok
+      .split(/[,/;\n|]+/)
+      .map((part) => {
+        const up = part.trim().toUpperCase();
+        return up ? normalizeLokasi(up) || up : '';
+      })
+      .filter((p) => p && p !== '-' && p !== 'KOSONG' && p !== 'ONLINE' && p !== 'OFFLINE');
 
-    const rawExistingRes = resSummary.bySkuLoc.get(k)?.totalQty || 0;
-    const existingRes = Math.max(0, rawExistingRes - (selfReservedBySkuLoc.get(k) || 0));
-    const batchUsed = claimedInBatch.get(k) || 0;
-    const freeHere = Math.max(0, physHere - existingRes - batchUsed);
-    if (freeHere > 0) {
-      claimedInBatch.set(k, batchUsed + Math.min(freeHere, Math.max(1, Number(it.qty_req) || 1)));
-      return it;
+    let anyCacheMatch = false;
+    for (const partLok of explicitParts) {
+      const k = buildSkuLocReservationKey(cleanSku, partLok);
+      const physHere = physBySkuLoc.get(k);
+      if (physHere === undefined) continue;
+      anyCacheMatch = true;
+      const rawExistingRes = resSummary.bySkuLoc.get(k)?.totalQty || 0;
+      const existingRes = Math.max(0, rawExistingRes - (selfReservedBySkuLoc.get(k) || 0));
+      const batchUsed = claimedInBatch.get(k) || 0;
+      const freeHere = Math.max(0, physHere - existingRes - batchUsed);
+      if (freeHere > 0) {
+        claimedInBatch.set(k, batchUsed + Math.min(freeHere, Math.max(1, Number(it.qty_req) || 1)));
+        return partLok === it.lokasi ? it : { ...it, lokasi: partLok };
+      }
+    }
+
+    // If local stock cache isn't loaded for this SKU, preserve single normalized location without overriding blindly
+    if (!anyCacheMatch && !allLocsBySku.has(cleanSku)) {
+      const firstClean = explicitParts[0] || rawCurrentLok;
+      return firstClean === it.lokasi ? it : { ...it, lokasi: firstClean };
     }
 
     // Current rack is already claimed by another active picking task -> reroute along Multi-Building strategy

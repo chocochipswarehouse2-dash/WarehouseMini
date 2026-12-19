@@ -2,6 +2,7 @@ import {
   getSystemDocs,
   saveSystemDoc,
   getAreaFromLokasi,
+  normalizeLokasi,
   registerDynamicAreaAndLocationRules,
   getRegisteredAreaRule,
   supabaseFetch,
@@ -1439,7 +1440,8 @@ export function resolveWarehouseIdForLocation(
   lokasi: string,
   config?: RackCapacityConfig
 ): string {
-  const loc = String(lokasi || '').trim().toUpperCase();
+  const rawLoc = String(lokasi || '').trim().toUpperCase();
+  const loc = normalizeLokasi(rawLoc) || rawLoc;
   const cfg = config || loadLocalRackCapacityConfig();
   if (!loc) return 'gudang_1';
 

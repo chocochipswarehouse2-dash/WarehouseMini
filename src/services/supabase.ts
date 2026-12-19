@@ -8917,14 +8917,9 @@ export async function createPickingSuratJalanSupabase(
     const isStoreTujuan = !isWarehousePickingTujuan && /store|toko|outlet/i.test(cleanTujuan);
     let itemLokasi = (it.lokasi || '').trim();
     if (!itemLokasi || itemLokasi === '-' || itemLokasi === '--' || itemLokasi === 'KOSONG' || itemLokasi === 'A-01') {
-      if (isStoreTujuan) {
-        itemLokasi = cleanTujuan || 'STORE';
-      } else {
-        const cachedCat = memoryProductCache?.find(p => (p.k && p.k.trim().toUpperCase() === cleanSku) || ((p as any).sku && String((p as any).sku).trim().toUpperCase() === cleanSku));
-        const locItem = Array.isArray(cachedCat?.locList) ? cachedCat?.locList[0] : null;
-        const locStr = typeof locItem === 'string' ? locItem : locItem?.lokasi;
-        itemLokasi = cachedCat?.lokasi || locStr || '-';
-      }
+      itemLokasi = isStoreTujuan ? (cleanTujuan || 'STORE') : '-';
+    } else if (!/[,/;\n|]/.test(itemLokasi)) {
+      itemLokasi = normalizeLokasi(itemLokasi) || itemLokasi.toUpperCase();
     }
 
     return {
@@ -8957,8 +8952,59 @@ export async function createPickingSuratJalanSupabase(
       resolveLocationsWithLevel1ReservationFallback,
       tryAtomicPickingBatchRpc,
     } = await import('./stockReservationService');
+    const { inferPickingChannelFromCode, sortLocationsByChannelStrategy } = await import(
+      '../utils/pickingAllocationEngine'
+    );
 
     const candidateMap = buildCandidateLocationsForPickingItems(newItems, cleanNoSj, cleanTujuan);
+    const channelIdForFallback = inferPickingChannelFromCode(cleanNoSj, cleanTujuan);
+
+    // Isi lokasi kosong ('-') secara deterministik mengikuti Strategi Multi-Gedung channel
+    // agar tidak pernah membocorkan/mengunci rak Blok F saat gedung tersebut dinonaktifkan,
+    // sekaligus menghindari string multi-rak koma yang merusak pelacakan ATP bin-level.
+    for (const item of newItems) {
+      if (item.lokasi && item.lokasi !== '-' && item.lokasi !== 'KOSONG') continue;
+      const strategyCandidates = candidateMap.get(item.sku) || [];
+      if (strategyCandidates.length > 0) {
+        item.lokasi = strategyCandidates[0];
+        continue;
+      }
+      const cachedCat = memoryProductCache?.find(
+        (p) =>
+          (p.k && p.k.trim().toUpperCase() === item.sku) ||
+          ((p as any).sku && String((p as any).sku).trim().toUpperCase() === item.sku)
+      );
+      if (cachedCat) {
+        const catLocs: Array<{ lokasi: string; qty: number }> = [];
+        if (Array.isArray(cachedCat.locList)) {
+          for (const entry of cachedCat.locList) {
+            const rawStr = typeof entry === 'string' ? entry : entry?.lokasi || '';
+            const qty = typeof entry === 'object' && entry ? Math.max(1, Number(entry.qty) || 1) : 1;
+            for (const part of String(rawStr).split(/[,/;\n|]+/)) {
+              const cleanPart = normalizeLokasi(part.trim().toUpperCase()) || part.trim().toUpperCase();
+              if (cleanPart && cleanPart !== '-' && cleanPart !== 'KOSONG') {
+                catLocs.push({ lokasi: cleanPart, qty });
+              }
+            }
+          }
+        }
+        if (catLocs.length === 0 && cachedCat.lokasi) {
+          for (const part of String(cachedCat.lokasi).split(/[,/;\n|]+/)) {
+            const cleanPart = normalizeLokasi(part.trim().toUpperCase()) || part.trim().toUpperCase();
+            if (cleanPart && cleanPart !== '-' && cleanPart !== 'KOSONG') {
+              catLocs.push({ lokasi: cleanPart, qty: 1 });
+            }
+          }
+        }
+        if (catLocs.length > 0) {
+          const sortedCat = sortLocationsByChannelStrategy(catLocs, channelIdForFallback);
+          if (sortedCat.primaryLocs.length > 0) {
+            item.lokasi = sortedCat.primaryLocs[0].lokasi;
+          }
+        }
+      }
+    }
+
     const rpcRes = await tryAtomicPickingBatchRpc({
       no_sj: cleanNoSj,
       tujuan: cleanTujuan,
@@ -9070,14 +9116,14 @@ export async function createPickingSuratJalanSupabase(
  */
 const inflightEnsurePickingInvoiceMap = new Map<
   string,
-  Promise<{ invoice_picking: string; created: boolean }>
+  Promise<{ invoice_picking: string; created: boolean; createdItems?: PickingListItem[] }>
 >();
 
 export async function ensurePickingInvoiceForSjSupabase(
   no_sj: string,
   tujuan: string,
   items?: Array<{ sku: string; nama_produk: string; size?: string; lokasi?: string; qty_req: number }>
-): Promise<{ invoice_picking: string; created: boolean }> {
+): Promise<{ invoice_picking: string; created: boolean; createdItems?: PickingListItem[] }> {
   const cleanNoSj = String(no_sj || '').trim().toUpperCase();
   if (!cleanNoSj) return { invoice_picking: '', created: false };
 
@@ -9086,7 +9132,7 @@ export async function ensurePickingInvoiceForSjSupabase(
     return existingInflight;
   }
 
-  const runPromise = (async (): Promise<{ invoice_picking: string; created: boolean }> => {
+  const runPromise = (async (): Promise<{ invoice_picking: string; created: boolean; createdItems?: PickingListItem[] }> => {
     let lookupSucceeded = false;
     try {
       const existingRows = await supabaseFetch<Array<{ id: number; invoice_picking?: string }>>(
@@ -9132,7 +9178,7 @@ export async function ensurePickingInvoiceForSjSupabase(
       try {
         const res = await createPickingSuratJalanSupabase(cleanNoSj, tujuan, items);
         if (res.invoice_picking) {
-          return { invoice_picking: res.invoice_picking, created: true };
+          return { invoice_picking: res.invoice_picking, created: true, createdItems: res.createdItems };
         }
       } catch (err) {
         console.warn('[ensurePickingInvoiceForSjSupabase] Auto-create warning:', err);

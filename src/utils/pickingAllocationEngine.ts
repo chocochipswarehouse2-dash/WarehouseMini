@@ -1,4 +1,4 @@
-import { getAreaFromLokasi, getPickingPriority } from '../services/supabase';
+import { getAreaFromLokasi, getPickingPriority, normalizeLokasi } from '../services/supabase';
 import {
   getDefaultPickingStrategies,
   loadLocalRackCapacityConfig,
@@ -48,14 +48,58 @@ export function resolveChannelStrategy(
 export function inferPickingChannelFromCode(noSj?: string | null, tujuan?: string | null): PickingChannelId {
   const sj = String(noSj || '').trim().toUpperCase();
   const tj = String(tujuan || '').trim().toUpperCase();
-  if (sj.startsWith('PJM') || sj.startsWith('SPS') || tj.includes('PEMINJAMAN') || tj.includes('STUDIO')) {
+  if (
+    sj.startsWith('PJM') ||
+    sj.startsWith('SPS') ||
+    tj.includes('PEMINJAMAN') ||
+    tj.includes('STUDIO') ||
+    tj.includes('ENDORSE')
+  ) {
     return 'peminjaman';
   }
-  if (sj.startsWith('SJ') || sj.startsWith('DST') || sj.startsWith('DO-') || tj.includes('STORE') || tj.includes('DISTRIBUSI')) {
-    return 'sj_store';
-  }
-  if (sj.startsWith('MS') || sj.startsWith('AR') || sj.startsWith('RTR') || tj.includes('MANUAL') || tj.includes('RETUR') || tj.includes('ALTER')) {
+  if (
+    sj.startsWith('MS') ||
+    sj.startsWith('AR') ||
+    sj.startsWith('RTR') ||
+    tj.includes('MANUAL') ||
+    tj.includes('RETUR') ||
+    tj.includes('ALTER')
+  ) {
     return 'manual_retur';
+  }
+  if (
+    sj.startsWith('SHP') ||
+    sj.startsWith('TTK') ||
+    sj.startsWith('TKT') ||
+    sj.startsWith('TIK') ||
+    sj.startsWith('WEB') ||
+    sj.startsWith('WOO') ||
+    sj.startsWith('IGL') ||
+    sj.startsWith('ORD') ||
+    sj.startsWith('BATCH') ||
+    tj.includes('SHOPEE') ||
+    tj.includes('TIKTOK') ||
+    tj.includes('WEBSITE') ||
+    tj.includes('WOOCOMMERCE') ||
+    tj.includes('MARKETPLACE') ||
+    tj.includes('ONLINE')
+  ) {
+    return 'online';
+  }
+  if (
+    sj.startsWith('SJ') ||
+    sj.startsWith('DST') ||
+    sj.startsWith('DO-') ||
+    sj.startsWith('TO.') ||
+    tj.includes('STORE') ||
+    tj.includes('DISTRIBUSI') ||
+    tj.includes('REFILL') ||
+    tj.includes('TOKO') ||
+    tj.includes('OUTLET') ||
+    tj.includes('BAZAAR') ||
+    tj.includes('MALL')
+  ) {
+    return 'sj_store';
   }
   return 'online';
 }
@@ -93,7 +137,8 @@ export function sortLocationsByChannelStrategy(
 
   for (const raw of locations || []) {
     const qty = Number(raw.qty) || 0;
-    const lokasi = String(raw.lokasi || '').trim().toUpperCase();
+    const rawLok = String(raw.lokasi || '').trim().toUpperCase();
+    const lokasi = normalizeLokasi(rawLok) || rawLok;
     if (!lokasi || qty <= 0) continue;
 
     const area = getAreaFromLokasi(lokasi, raw.area);
@@ -218,11 +263,12 @@ export function allocateOrdersMultiBuilding(
     const m = new Map<string, number>();
     const info = stockBySku.get(sku);
     for (const loc of info?.locations || []) {
-      const k = String(loc.lokasi || '').trim().toUpperCase();
+      const rawK = String(loc.lokasi || '').trim().toUpperCase();
+      const k = normalizeLokasi(rawK) || rawK;
       if (!k) continue;
       const phys = Math.max(0, Number(loc.qty) || 0);
-      const resLoc = info?.reservedByLoc?.get(k) || 0;
-      m.set(k, Math.max(0, phys - resLoc));
+      const resLoc = info?.reservedByLoc?.get(k) || info?.reservedByLoc?.get(rawK) || 0;
+      m.set(k, (m.get(k) || 0) + Math.max(0, phys - resLoc));
     }
     poolBalanceBySku.set(sku, m);
     return m;
@@ -236,10 +282,15 @@ export function allocateOrdersMultiBuilding(
     const info = stockBySku.get(sku);
     const balMap = ensureBalanceMap(sku);
 
-    const liveCandidates: PickableLocCandidate[] = (info?.locations || []).map((l) => ({
-      ...l,
-      qty: balMap.get(String(l.lokasi || '').trim().toUpperCase()) ?? 0,
-    }));
+    const liveCandidates: PickableLocCandidate[] = (info?.locations || []).map((l) => {
+      const rawK = String(l.lokasi || '').trim().toUpperCase();
+      const normK = normalizeLokasi(rawK) || rawK;
+      return {
+        ...l,
+        lokasi: normK,
+        qty: balMap.get(normK) ?? 0,
+      };
+    });
 
     const sortedPool = sortLocationsByChannelStrategy(liveCandidates, req.channelId, cfg);
     let remaining = qtyReq;
