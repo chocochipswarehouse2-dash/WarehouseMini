@@ -239,7 +239,7 @@ export async function decompressGzipJson<T>(buf: ArrayBuffer): Promise<T> {
   return JSON.parse(text) as T;
 }
 
-async function uploadBlobToAnalyticsStorage(path: string, blob: Blob, isGzip: boolean): Promise<void> {
+export async function uploadBlobToAnalyticsStorage(path: string, blob: Blob, isGzip: boolean): Promise<void> {
   const { url, key } = getAnalyticsSupabaseConfig();
   const cleanPath = path.replace(/^\/+/, '');
   const endpoint = `${url}/storage/v1/object/${ANALYTICS_BUCKET}/${cleanPath}`;
@@ -260,7 +260,7 @@ async function uploadBlobToAnalyticsStorage(path: string, blob: Blob, isGzip: bo
   }
 }
 
-async function downloadJsonFromAnalyticsStorage<T>(path: string, versionTag?: string): Promise<T> {
+export async function downloadJsonFromAnalyticsStorage<T>(path: string, versionTag?: string): Promise<T> {
   const { url, key } = getAnalyticsSupabaseConfig();
   const cleanPath = path.replace(/^\/+/, '');
   const bust = versionTag ? `?v=${encodeURIComponent(versionTag)}` : '';

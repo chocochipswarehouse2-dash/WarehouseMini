@@ -17,6 +17,40 @@ import {
 } from './onlineFulfilmentService';
 import { fetchManualShipments } from './gasManualShipment';
 import { fetchIgLiveOrdersFromSupabase, IGLiveOrder } from './igLiveService';
+import { getLocalDbMeta, setLocalDbMeta } from './localDb';
+import {
+  compressJsonToGzipBlob,
+  downloadJsonFromAnalyticsStorage,
+  getAnalyticsSupabaseConfig,
+  uploadBlobToAnalyticsStorage,
+} from './balancingAnalyticsService';
+import {
+  categorizeCancelReason,
+  classifyShippingServiceTier,
+  CompactOrderAnalyticsSnapshotV1,
+  decodeCompactSnapshotToRecords,
+  encodeOnlineRecordsToCompactSnapshot,
+  getWibParts,
+  IDB_ORDER_ANALYTICS_SNAPSHOT_KEY,
+  normalizeBuyerKey,
+  normalizeCityLabel,
+  normalizeCourierBrand,
+  normalizeOnlineRowToAnalyticsCore,
+  ONLINE_ANALYTICS_SELECT,
+  ORDER_ANALYTICS_SNAPSHOT_ID,
+  ORDER_ANALYTICS_SNAPSHOT_PATH,
+  parseFlexibleTimestampMs,
+} from '../utils/orderAnalyticsSnapshotCodec';
+
+export {
+  categorizeCancelReason,
+  classifyShippingServiceTier,
+  normalizeCourierBrand,
+  ORDER_ANALYTICS_SNAPSHOT_ID,
+  ORDER_ANALYTICS_SNAPSHOT_PATH,
+  IDB_ORDER_ANALYTICS_SNAPSHOT_KEY,
+};
+export type { CompactOrderAnalyticsSnapshotV1 };
 
 export type AnalyticsChannel =
   | 'shopee'
@@ -305,6 +339,12 @@ export interface AnalyticsDatasetResult {
   igLiveRowsCount: number;
   duplicateRowsSkipped: number;
   truncatedOnlineCap: boolean;
+  sourceMode: 'snapshot_delta' | 'direct_query';
+  snapshotVersionTag?: string;
+  snapshotCompressedBytes?: number;
+  snapshotMaxUpdatedAt?: string;
+  deltaRowsMerged: number;
+  latestOnlineUpdatedAt?: string;
 }
 
 export const ALL_ANALYTICS_CHANNELS: AnalyticsChannel[] = [
@@ -404,35 +444,6 @@ export function canAccessOrderAnalyticsTab(session: UserSession | null): boolean
   return resolveAllowedAnalyticsChannels(session).length >= 1;
 }
 
-function getWibParts(ms: number): {
-  dateKeyWib: string;
-  monthKeyWib: string;
-  yearWib: number;
-  monthIndexWib: number;
-  dayOfMonthWib: number;
-  dayOfWeekWib: number; // 0=Mon..6=Sun
-  hourWib: number;
-} {
-  const shifted = new Date(ms + WIB_OFFSET_MS);
-  const yearWib = shifted.getUTCFullYear();
-  const monthIndexWib = shifted.getUTCMonth();
-  const dayOfMonthWib = shifted.getUTCDate();
-  const hourWib = shifted.getUTCHours();
-  const jsDow = shifted.getUTCDay(); // 0=Sun..6=Sat
-  const dayOfWeekWib = jsDow === 0 ? 6 : jsDow - 1;
-  const mm = String(monthIndexWib + 1).padStart(2, '0');
-  const dd = String(dayOfMonthWib).padStart(2, '0');
-  return {
-    dateKeyWib: `${yearWib}-${mm}-${dd}`,
-    monthKeyWib: `${yearWib}-${mm}`,
-    yearWib,
-    monthIndexWib,
-    dayOfMonthWib,
-    dayOfWeekWib,
-    hourWib,
-  };
-}
-
 export function getTodayWibDateKey(nowMs = Date.now()): string {
   return getWibParts(nowMs).dateKeyWib;
 }
@@ -450,258 +461,8 @@ function shiftDateKey(dateKey: string, deltaDays: number): string {
   return getWibParts(ms + deltaDays * DAY_MS).dateKeyWib;
 }
 
-function parseFlexibleTimestampMs(...candidates: Array<string | null | undefined>): number {
-  for (const raw of candidates) {
-    if (!raw) continue;
-    const str = String(raw).trim();
-    if (!str || str === '-') continue;
-
-    // Format DD/MM/YYYY HH:mm(:ss) atau DD-MM-YYYY
-    const idMatch = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[\sT](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
-    if (idMatch) {
-      const dd = Number(idMatch[1]);
-      const mm = Number(idMatch[2]);
-      const yyyy = Number(idMatch[3]);
-      const hh = Number(idMatch[4] || 0);
-      const min = Number(idMatch[5] || 0);
-      const sec = Number(idMatch[6] || 0);
-      if (yyyy >= 2018 && yyyy <= 2100 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
-        return Date.UTC(yyyy, mm - 1, dd, hh, min, sec) - WIB_OFFSET_MS;
-      }
-    }
-
-    // Format YYYY-MM-DD HH:mm:ss tanpa timezone -> anggap WIB
-    const bareIso = str.match(/^(\d{4})-(\d{2})-(\d{2})(?:[\sT](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
-    if (bareIso) {
-      const yyyy = Number(bareIso[1]);
-      const mm = Number(bareIso[2]);
-      const dd = Number(bareIso[3]);
-      const hh = Number(bareIso[4] || 12);
-      const min = Number(bareIso[5] || 0);
-      const sec = Number(bareIso[6] || 0);
-      return Date.UTC(yyyy, mm - 1, dd, hh, min, sec) - WIB_OFFSET_MS;
-    }
-
-    const parsed = Date.parse(str.includes(' ') && !str.includes('T') ? str.replace(' ', 'T') : str);
-    if (!Number.isNaN(parsed) && parsed > Date.UTC(2018, 0, 1)) {
-      return parsed;
-    }
-  }
-  return 0;
-}
-
-export function classifyShippingServiceTier(
-  serviceTierRaw?: string | null,
-  courierGroupRaw?: string | null,
-  courierTextRaw?: string | null,
-  extraServiceRaw?: string | null
-): ShippingServiceTierKey {
-  const combined = `${serviceTierRaw || ''} ${courierGroupRaw || ''} ${courierTextRaw || ''} ${extraServiceRaw || ''}`
-    .toLowerCase()
-    .replace(/[_-]+/g, ' ');
-
-  if (
-    /\b(instant|instan|lalamove|go\s*send\s*instant|grab\s*express\s*instant|spx\s*instant|shopee\s*express\s*instant|instant\s*car|instant\s*2\s*jam|instant\s*prioritas)\b/.test(
-      combined
-    )
-  ) {
-    return 'instant';
-  }
-  if (
-    /\b(same\s*day|sameday|paxel|go\s*send\s*same|grab\s*same|anteraja\s*same|spx\s*same|same\s*day\s*delivery)\b/.test(
-      combined
-    )
-  ) {
-    return 'sameday';
-  }
-  if (
-    /\b(next\s*day|nextday|jne\s*yes|\byes\b|\bons\b|sicepat\s*best|j&t\s*super|jnt\s*super|tiki\s*ons|besok\s*sampai|express\s*1\s*hari)\b/.test(
-      combined
-    )
-  ) {
-    return 'nextday';
-  }
-  if (/\b(kargo|cargo|\bjtr\b|trucking|gokil|sentral\s*cargo|jne\s*trucking|rex|dakota|indah\s*cargo)\b/.test(combined)) {
-    return 'kargo';
-  }
-  if (/\b(hemat|ekonomi|economy|\beco\b|jne\s*oke|halu|spx\s*hemat|j&t\s*eco)\b/.test(combined)) {
-    return 'hemat';
-  }
-  if (
-    /\b(ambil\s*di|self\s*pickup|pick\s*up\s*store|ambil\s*toko|kirim\s*ke\s*store|outlet|store\s*pickup|diambil\s*sendiri)\b/.test(
-      combined
-    )
-  ) {
-    return 'pickup_other';
-  }
-  if (
-    /\b(reguler|regular|\breg\b|standard|standar|std|ctc|ez|spx|jne|j&t|jnt|sicepat|anteraja|ninja|id\s*express|pos\s*indonesia|lion\s*parcel|wahana|tiki|sap|jt)\b/.test(
-      combined
-    )
-  ) {
-    return 'reguler';
-  }
-  return 'pickup_other';
-}
-
-export function normalizeCourierBrand(rawCourier?: string | null, rawService?: string | null): string {
-  const s = `${rawCourier || ''} ${rawService || ''}`.toLowerCase();
-  if (!s.trim()) return 'Belum Diisi / Store';
-  if (s.includes('spx') || s.includes('shopee express') || s.includes('shopee xpress')) return 'SPX Express';
-  if (s.includes('j&t') || s.includes('jnt') || s.includes('j & t')) return 'J&T Express';
-  if (s.includes('jne')) return 'JNE';
-  if (s.includes('gosend') || s.includes('go-send') || s.includes('gojek') || s.includes('go send')) return 'GoSend';
-  if (s.includes('grab')) return 'GrabExpress';
-  if (s.includes('lalamove')) return 'Lalamove';
-  if (s.includes('paxel')) return 'Paxel';
-  if (s.includes('sicepat') || s.includes('si cepat')) return 'SiCepat';
-  if (s.includes('anteraja') || s.includes('anter aja')) return 'AnterAja';
-  if (s.includes('ninja')) return 'Ninja Xpress';
-  if (s.includes('id express') || s.includes('idx')) return 'ID Express';
-  if (s.includes('lion')) return 'Lion Parcel';
-  if (s.includes('pos indonesia') || s.includes('pos kilat') || /\bpos\b/.test(s)) return 'Pos Indonesia';
-  if (s.includes('tiki')) return 'TIKI';
-  if (s.includes('wahana')) return 'Wahana';
-  if (s.includes('sap')) return 'SAP Express';
-  if (s.includes('ambil') || s.includes('store') || s.includes('outlet') || s.includes('pickup')) {
-    return 'Ambil / Kirim Store';
-  }
-  const clean = String(rawCourier || '').trim();
-  return clean ? clean.slice(0, 28) : 'Lainnya';
-}
-
-export function categorizeCancelReason(rawReason?: string | null): string {
-  const s = String(rawReason || '').trim().toLowerCase();
-  if (!s || s === '-') return 'Tanpa Keterangan / Sistem';
-  if (/(stok|stock|habis|kosong|sold|out of stock|varian tidak tersedia|barang kosong)/.test(s)) {
-    return 'Stok / Varian Kosong';
-  }
-  if (/(bayar|unpaid|payment|pembayaran|kadaluarsa|expired|belum dibayar|otomatis oleh sistem|auto.?cancel)/.test(s)) {
-    return 'Pembayaran Gagal / Kadaluarsa';
-  }
-  if (/(pembeli|buyer|berubah pikiran|ubah pesanan|salah pilih|ganti alamat|pesan ulang|duplikat|double|tidak jadi|cancel by customer|permintaan)/.test(s)) {
-    return 'Dibatalkan Pembeli';
-  }
-  if (/(kurir|pickup|pick.?up|alamat|tidak terjangkau|gagal kirim|pengiriman|ekspedisi|driver)/.test(s)) {
-    return 'Kendala Kurir / Alamat';
-  }
-  if (/(terlambat|telat|pre.?order|melewati batas|overdue|late|waktu habis)/.test(s)) {
-    return 'Keterlambatan / Pre-Order';
-  }
-  return 'Alasan Lainnya';
-}
-
-function normalizeBuyerKey(username?: string | null, phone?: string | null, name?: string | null): string {
-  const cleanUser = String(username || '').trim().toLowerCase();
-  if (cleanUser && cleanUser !== '-' && !cleanUser.includes('***')) {
-    return `u:${cleanUser}`;
-  }
-  const cleanPhone = String(phone || '').replace(/[^0-9]/g, '');
-  if (cleanPhone.length >= 8) {
-    return `p:${cleanPhone.slice(-10)}`;
-  }
-  const cleanName = String(name || '').trim().toLowerCase();
-  if (cleanName && cleanName.length >= 3 && !cleanName.includes('***')) {
-    return `n:${cleanName}`;
-  }
-  return '';
-}
-
-function normalizeCityLabel(city?: string | null, province?: string | null, fallbackAddress?: string | null): {
-  city: string;
-  province: string;
-} {
-  let c = String(city || '').trim();
-  const p = String(province || '').trim();
-  if (!c && fallbackAddress) {
-    const addr = String(fallbackAddress);
-    const match = addr.match(/\b(Jakarta\s+\w+|Bandung|Surabaya|Medan|Semarang|Makassar|Tangerang(?:\s+Selatan)?|Bekasi|Depok|Bogor|Yogyakarta|Denpasar|Bali|Malang|Palembang|Batam|Balikpapan|Samarinda|Pekanbaru|Solo|Surakarta)\b/i);
-    if (match) c = match[1];
-  }
-  c = c.replace(/^(kota|kab\.?|kabupaten)\s+/i, '').trim();
-  if (!c) return { city: '', province: p };
-  const titled = c
-    .toLowerCase()
-    .split(/\s+/)
-    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
-    .join(' ');
-  return { city: titled, province: p };
-}
-
 function normalizeOnlineRowToAnalytics(row: any): AnalyticsOrderRecord | null {
-  const mpRaw = String(row.marketplace || 'shopee').toLowerCase().trim();
-  const channel: AnalyticsChannel =
-    mpRaw === 'tiktok' || mpRaw === 'website' || mpRaw === 'woocommerce' ? mpRaw : 'shopee';
-
-  const createdMs = parseFlexibleTimestampMs(row.order_created_at, row.paid_at, row.created_at);
-  if (!createdMs) return null;
-
-  const wib = getWibParts(createdMs);
-  const wmsStatus = String(row.wms_status || 'new').toLowerCase().trim();
-  let outcome: AnalyticsOrderOutcome = 'active_open';
-  if (wmsStatus === 'cancelled') outcome = 'cancelled';
-  else if (wmsStatus === 'returned') outcome = 'returned';
-  else if (
-    wmsStatus === 'shipped' ||
-    wmsStatus === 'handed_over' ||
-    wmsStatus === 'completed' ||
-    wmsStatus === 'delivered'
-  ) {
-    outcome = 'completed';
-  }
-
-  const rawItems: any[] = Array.isArray(row.items) ? row.items : [];
-  const saleItems: AnalyticsOrderItem[] = [];
-  let totalQty = 0;
-
-  for (const it of rawItems) {
-    const itemType =
-      it?.item_type === 'gift' || it?.item_type === 'packaging' ? it.item_type : 'sale';
-    const qty = Math.max(1, Number(it?.qty || 1));
-    if (itemType === 'sale') {
-      totalQty += qty;
-    }
-    saleItems.push({
-      sku: String(it?.sku || it?.sku_raw || '-').trim().toUpperCase(),
-      nama_produk: String(it?.nama_produk || it?.sku || 'Produk').trim(),
-      size: String(it?.size || '-').trim(),
-      qty,
-      item_type: itemType,
-    });
-  }
-
-  const cancelRaw = String(row.cancel_reason || row.hold_reason || '').trim();
-  const loc = normalizeCityLabel(row.city, row.province);
-
-  return {
-    uid: `online:${row.id || row.order_no}`,
-    orderNo: String(row.order_no || row.id || ''),
-    channel,
-    createdMs,
-    dateKeyWib: wib.dateKeyWib,
-    monthKeyWib: wib.monthKeyWib,
-    yearWib: wib.yearWib,
-    monthIndexWib: wib.monthIndexWib,
-    dayOfWeekWib: wib.dayOfWeekWib,
-    hourWib: wib.hourWib,
-    outcome,
-    rawStatus: wmsStatus,
-    cancelReasonRaw: cancelRaw,
-    cancelCategory: outcome === 'cancelled' ? categorizeCancelReason(cancelRaw) : '',
-    serviceTier: classifyShippingServiceTier(
-      row.service_tier,
-      row.courier_group,
-      row.courier_name,
-      row.courier_raw
-    ),
-    courierNormalized: normalizeCourierBrand(row.courier_name || row.courier_raw, row.service_tier),
-    isPreorder: Boolean(row.is_preorder),
-    buyerKey: normalizeBuyerKey(row.buyer_username, row.recipient_phone, row.recipient_name),
-    city: loc.city,
-    province: loc.province,
-    totalQty: totalQty || saleItems.reduce((s, x) => s + x.qty, 0),
-    items: saleItems,
-  };
+  return normalizeOnlineRowToAnalyticsCore(row) as AnalyticsOrderRecord | null;
 }
 
 function normalizeManualRowToAnalytics(o: ManualShipmentOrder): AnalyticsOrderRecord | null {
@@ -818,32 +579,271 @@ function normalizeIgLiveRowToAnalytics(o: IGLiveOrder): AnalyticsOrderRecord | n
 // ── SWR Cache & Progressive Window Loader (Zero-Tolerance Egress) ─────────────
 
 const ANALYTICS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 menit
-const ONLINE_ANALYTICS_SELECT = [
-  'id',
-  'marketplace',
-  'order_no',
-  'wms_status',
-  'order_created_at',
-  'paid_at',
-  'created_at',
-  'courier_name',
-  'courier_raw',
-  'courier_group',
-  'service_tier',
-  'cancel_reason',
-  'hold_reason',
-  'buyer_username',
-  'recipient_name',
-  'recipient_phone',
-  'city',
-  'province',
-  'is_preorder',
-  'items',
-].join(',');
-
 const ONLINE_PAGE_SIZE = 1000;
-const ONLINE_MAX_PAGES_RECENT = 25; // maks 25.000 baris untuk jendela tanggal aktif (termasuk lonjakan 12/12)
-const ONLINE_MAX_PAGES_FULL = 65; // maks 65.000 baris untuk YoY multi-tahun (seluruh arsip 54rb+)
+const ONLINE_MAX_PAGES_RECENT = 25; // maks 25.000 baris untuk jendela tanggal aktif (fallback)
+const ONLINE_MAX_PAGES_FULL = 150; // maks 150.000 baris untuk YoY multi-tahun (fallback)
+const ONLINE_MAX_PAGES_DELTA = 40; // maks 40.000 baris delta sejak snapshot terakhir
+
+export interface OrderAnalyticsSnapshotMeta {
+  id: string;
+  version_tag: string;
+  reference_date: string;
+  generated_at: string;
+  generated_by: string;
+  core_path: string;
+  core_bytes: number;
+  summary_json?: {
+    online_rows?: number;
+    max_updated_at?: string;
+    raw_bytes?: number;
+    compressed_bytes?: number;
+    [k: string]: any;
+  };
+  updated_at?: string;
+}
+
+interface CachedOrderAnalyticsSnapshotIdb {
+  versionTag: string;
+  meta: OrderAnalyticsSnapshotMeta;
+  snapshot: CompactOrderAnalyticsSnapshotV1;
+  savedAt: number;
+}
+
+let memOnlineSnapshot: {
+  versionTag: string;
+  meta: OrderAnalyticsSnapshotMeta;
+  maxOnlineUpdatedAt: string;
+  records: AnalyticsOrderRecord[];
+} | null = null;
+
+export async function fetchOrderAnalyticsSnapshotMeta(): Promise<OrderAnalyticsSnapshotMeta | null> {
+  const { url, key } = getAnalyticsSupabaseConfig();
+  const endpoint =
+    `${url}/rest/v1/analytics_snapshots` +
+    `?select=id,version_tag,reference_date,generated_at,generated_by,core_path,core_bytes,summary_json,updated_at` +
+    `&id=eq.${encodeURIComponent(ORDER_ANALYTICS_SNAPSHOT_ID)}&limit=1`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch(endpoint, {
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const rows = (await res.json()) as OrderAnalyticsSnapshotMeta[];
+    return Array.isArray(rows) && rows[0] ? rows[0] : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchOnlineOrdersLatestUpdatedAt(): Promise<string> {
+  try {
+    const rows = await fulfilmentSupabaseFetch<Array<{ updated_at?: string }>>(
+      'online_orders',
+      'GET',
+      null,
+      'select=updated_at&order=updated_at.desc&limit=1'
+    );
+    return Array.isArray(rows) && rows[0]?.updated_at ? String(rows[0].updated_at) : '';
+  } catch {
+    return '';
+  }
+}
+
+export async function fetchOnlineOrdersDeltaSince(
+  sinceUpdatedAt: string,
+  marketplaces: OnlineMarketplace[]
+): Promise<{ rows: any[]; maxUpdatedAt: string; truncated: boolean }> {
+  if (!sinceUpdatedAt || marketplaces.length === 0) {
+    return { rows: [], maxUpdatedAt: sinceUpdatedAt, truncated: false };
+  }
+  const mpFilter =
+    marketplaces.length === 1
+      ? `marketplace=eq.${encodeURIComponent(marketplaces[0])}`
+      : `marketplace=in.(${marketplaces.map((m) => encodeURIComponent(m)).join(',')})`;
+  // Wajib encodeURIComponent karena timestamp berisi '+' (mis. +07:00)
+  const deltaFilter = `&updated_at=gt.${encodeURIComponent(sinceUpdatedAt)}`;
+  const res = await fetchOnlineMarketplacePaged(
+    `${mpFilter}${deltaFilter}`,
+    ONLINE_MAX_PAGES_DELTA
+  );
+  let maxUpdatedAt = sinceUpdatedAt;
+  const maxMs = Date.parse(sinceUpdatedAt) || 0;
+  let bestMs = maxMs;
+  for (const r of res.rows) {
+    const u = String(r?.updated_at || '');
+    const uMs = Date.parse(u);
+    if (u && !Number.isNaN(uMs) && uMs > bestMs) {
+      bestMs = uMs;
+      maxUpdatedAt = u;
+    }
+  }
+  return { rows: res.rows, maxUpdatedAt, truncated: res.truncated };
+}
+
+export async function loadOrderAnalyticsSnapshotFromCacheOrStorage(
+  meta: OrderAnalyticsSnapshotMeta
+): Promise<{
+  records: AnalyticsOrderRecord[];
+  maxOnlineUpdatedAt: string;
+  compressedBytes: number;
+}> {
+  if (memOnlineSnapshot && memOnlineSnapshot.versionTag === meta.version_tag) {
+    return {
+      records: memOnlineSnapshot.records,
+      maxOnlineUpdatedAt: memOnlineSnapshot.maxOnlineUpdatedAt,
+      compressedBytes: meta.core_bytes || meta.summary_json?.compressed_bytes || 0,
+    };
+  }
+
+  const idb = await getLocalDbMeta<CachedOrderAnalyticsSnapshotIdb>(
+    IDB_ORDER_ANALYTICS_SNAPSHOT_KEY
+  ).catch(() => null);
+  if (idb && idb.versionTag === meta.version_tag && idb.snapshot?.schemaVersion === 1) {
+    const decoded = decodeCompactSnapshotToRecords(idb.snapshot) as AnalyticsOrderRecord[];
+    const maxUpd = idb.snapshot.maxOnlineUpdatedAt || meta.summary_json?.max_updated_at || '';
+    memOnlineSnapshot = {
+      versionTag: meta.version_tag,
+      meta,
+      maxOnlineUpdatedAt: maxUpd,
+      records: decoded,
+    };
+    return {
+      records: decoded,
+      maxOnlineUpdatedAt: maxUpd,
+      compressedBytes: meta.core_bytes || meta.summary_json?.compressed_bytes || 0,
+    };
+  }
+
+  const path = meta.core_path || ORDER_ANALYTICS_SNAPSHOT_PATH;
+  const snapshot = await downloadJsonFromAnalyticsStorage<CompactOrderAnalyticsSnapshotV1>(
+    path,
+    meta.version_tag
+  );
+  if (!snapshot || snapshot.schemaVersion !== 1 || !Array.isArray(snapshot.orders)) {
+    throw new Error('Format snapshot analisa pesanan tidak valid.');
+  }
+
+  const decoded = decodeCompactSnapshotToRecords(snapshot) as AnalyticsOrderRecord[];
+  const maxUpd = snapshot.maxOnlineUpdatedAt || meta.summary_json?.max_updated_at || '';
+  memOnlineSnapshot = {
+    versionTag: meta.version_tag,
+    meta,
+    maxOnlineUpdatedAt: maxUpd,
+    records: decoded,
+  };
+  setLocalDbMeta(IDB_ORDER_ANALYTICS_SNAPSHOT_KEY, {
+    versionTag: meta.version_tag,
+    meta,
+    snapshot,
+    savedAt: Date.now(),
+  } as CachedOrderAnalyticsSnapshotIdb).catch(() => {});
+
+  return {
+    records: decoded,
+    maxOnlineUpdatedAt: maxUpd,
+    compressedBytes: meta.core_bytes || meta.summary_json?.compressed_bytes || 0,
+  };
+}
+
+/**
+ * Meng-compact seluruh record online (termasuk delta terbaru) menjadi `.json.gz`
+ * lalu mengunggah ke Supabase C Storage dan memperbarui watermark `order_analytics_latest`.
+ */
+export async function rebuildAndUploadOrderAnalyticsSnapshot(params: {
+  records: AnalyticsOrderRecord[];
+  maxOnlineUpdatedAt: string;
+  actorName?: string;
+}): Promise<OrderAnalyticsSnapshotMeta> {
+  const { records, maxOnlineUpdatedAt, actorName = 'Admin' } = params;
+  const onlineOnly = records.filter(
+    (r) =>
+      r.channel === 'shopee' ||
+      r.channel === 'tiktok' ||
+      r.channel === 'website' ||
+      r.channel === 'woocommerce'
+  );
+  const generatedAt = new Date().toISOString();
+  const compact = encodeOnlineRecordsToCompactSnapshot(
+    onlineOnly,
+    maxOnlineUpdatedAt || generatedAt,
+    generatedAt
+  );
+  const { blob, rawBytes, compressedBytes, isGzip } = await compressJsonToGzipBlob(compact);
+  await uploadBlobToAnalyticsStorage(ORDER_ANALYTICS_SNAPSHOT_PATH, blob, isGzip);
+
+  const versionTag = `oa-${Date.now()}`;
+  const todayWib = getTodayWibDateKey();
+  const metaRow: OrderAnalyticsSnapshotMeta = {
+    id: ORDER_ANALYTICS_SNAPSHOT_ID,
+    version_tag: versionTag,
+    reference_date: todayWib,
+    generated_at: generatedAt,
+    generated_by: actorName,
+    core_path: ORDER_ANALYTICS_SNAPSHOT_PATH,
+    core_bytes: compressedBytes,
+    summary_json: {
+      online_rows: compact.onlineRowCount,
+      max_updated_at: compact.maxOnlineUpdatedAt,
+      raw_bytes: rawBytes,
+      compressed_bytes: compressedBytes,
+      is_gzip: isGzip,
+    },
+    updated_at: generatedAt,
+  };
+
+  const { url, key } = getAnalyticsSupabaseConfig();
+  const res = await fetch(
+    `${url}/rest/v1/analytics_snapshots?on_conflict=id`,
+    {
+      method: 'POST',
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal,resolution=merge-duplicates',
+      },
+      body: JSON.stringify({
+        id: metaRow.id,
+        version_tag: metaRow.version_tag,
+        reference_date: metaRow.reference_date,
+        generated_at: metaRow.generated_at,
+        generated_by: metaRow.generated_by,
+        core_path: metaRow.core_path,
+        heavy_path: '',
+        history_path: '',
+        core_bytes: metaRow.core_bytes,
+        heavy_bytes: 0,
+        history_bytes: 0,
+        summary_json: metaRow.summary_json,
+        updated_at: metaRow.updated_at,
+      }),
+    }
+  );
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(`Gagal memperbarui watermark snapshot analisa (${res.status}): ${txt}`);
+  }
+
+  memOnlineSnapshot = {
+    versionTag,
+    meta: metaRow,
+    maxOnlineUpdatedAt: compact.maxOnlineUpdatedAt,
+    records: onlineOnly,
+  };
+  await setLocalDbMeta(IDB_ORDER_ANALYTICS_SNAPSHOT_KEY, {
+    versionTag,
+    meta: metaRow,
+    snapshot: compact,
+    savedAt: Date.now(),
+  } as CachedOrderAnalyticsSnapshotIdb).catch(() => {});
+  invalidateOrderAnalyticsCache();
+
+  return metaRow;
+}
 
 interface AnalyticsCacheEntry {
   key: string;
@@ -1019,8 +1019,16 @@ export async function fetchOrderAnalyticsDataset(params: {
   startKey?: string;
   endKey?: string;
   forceRefresh?: boolean;
+  checkWatermark?: boolean;
 }): Promise<AnalyticsDatasetResult> {
-  const { allowedChannels, mode, startKey = '', endKey = '', forceRefresh = false } = params;
+  const {
+    allowedChannels,
+    mode,
+    startKey = '',
+    endKey = '',
+    forceRefresh = false,
+    checkWatermark = false,
+  } = params;
   const sortedChannels = [...allowedChannels].sort();
   const channelSig = sortedChannels.join(',');
   const effectiveStart = mode === 'full_history' ? '' : startKey;
@@ -1028,28 +1036,34 @@ export async function fetchOrderAnalyticsDataset(params: {
   const cacheKey = `${channelSig}::${mode}::${effectiveStart}..${effectiveEnd}`;
   const now = Date.now();
 
-  if (!forceRefresh) {
-    // Reuse cache yang sudah mencakup seluruh rentang yang diminta (0 byte egress!)
-    for (const entry of analyticsMemoryCache.values()) {
-      if (entry.channelSig !== channelSig || entry.expiresAt <= now) continue;
-      if (entry.mode === 'full_history') {
-        return entry.data;
-      }
-      if (
-        mode !== 'full_history' &&
-        effectiveStart &&
-        effectiveEnd &&
-        entry.loadedStartKey &&
-        entry.loadedEndKey &&
-        entry.loadedStartKey <= effectiveStart &&
-        entry.loadedEndKey >= effectiveEnd
-      ) {
-        return entry.data;
-      }
+  let existingCached: AnalyticsDatasetResult | null = null;
+  for (const entry of analyticsMemoryCache.values()) {
+    if (entry.channelSig !== channelSig || entry.expiresAt <= now) continue;
+    if (entry.mode === 'full_history') {
+      existingCached = entry.data;
+      break;
     }
-    const pending = analyticsInflight.get(cacheKey);
-    if (pending) return pending;
+    if (
+      mode !== 'full_history' &&
+      effectiveStart &&
+      effectiveEnd &&
+      entry.loadedStartKey &&
+      entry.loadedEndKey &&
+      entry.loadedStartKey <= effectiveStart &&
+      entry.loadedEndKey >= effectiveEnd
+    ) {
+      existingCached = entry.data;
+      break;
+    }
   }
+
+  if (!forceRefresh && !checkWatermark && existingCached) {
+    return existingCached;
+  }
+
+  const inflightKey = checkWatermark ? `${cacheKey}::wm` : cacheKey;
+  const pending = analyticsInflight.get(inflightKey);
+  if (pending && !forceRefresh) return pending;
 
   const run = (async (): Promise<AnalyticsDatasetResult> => {
     const onlineMarketplaces: OnlineMarketplace[] = sortedChannels.filter(
@@ -1058,9 +1072,94 @@ export async function fetchOrderAnalyticsDataset(params: {
     );
     const needManual = sortedChannels.includes('manual') || sortedChannels.includes('alter');
     const needIgLive = sortedChannels.includes('iglive');
+    const allowedSet = new Set<AnalyticsChannel>(sortedChannels);
 
-    const [onlineRes, manualRows, igLiveRows] = await Promise.all([
-      onlineMarketplaces.length > 0
+    // 1. Jalur Utama: Snapshot Terkompresi Gzip (Supabase C) + Auto-Delta online_orders (Supabase B)
+    let snapshotUsed = false;
+    let onlineRecords: AnalyticsOrderRecord[] = [];
+    let onlineRowsCount = 0;
+    let duplicateRowsSkipped = 0;
+    let truncatedOnlineCap = false;
+    let snapshotVersionTag: string | undefined;
+    let snapshotCompressedBytes: number | undefined;
+    let snapshotMaxUpdatedAt: string | undefined;
+    let latestOnlineUpdatedAt = '';
+    let deltaRowsMerged = 0;
+
+    if (onlineMarketplaces.length > 0) {
+      const [snapMeta, liveMaxUpd] = await Promise.all([
+        fetchOrderAnalyticsSnapshotMeta(),
+        fetchOnlineOrdersLatestUpdatedAt(),
+      ]);
+      latestOnlineUpdatedAt = liveMaxUpd;
+
+      // Watermark tidak berubah sama sekali -> langsung kembalikan cache (biaya ~350B, 0 flicker!)
+      if (
+        !forceRefresh &&
+        checkWatermark &&
+        existingCached &&
+        existingCached.sourceMode === 'snapshot_delta' &&
+        snapMeta?.version_tag &&
+        existingCached.snapshotVersionTag === snapMeta.version_tag &&
+        (!liveMaxUpd ||
+          (existingCached.latestOnlineUpdatedAt || '') >= liveMaxUpd)
+      ) {
+        return existingCached;
+      }
+
+      if (snapMeta?.version_tag) {
+        try {
+          const loaded = await loadOrderAnalyticsSnapshotFromCacheOrStorage(snapMeta);
+          snapshotVersionTag = snapMeta.version_tag;
+          snapshotCompressedBytes = loaded.compressedBytes;
+          snapshotMaxUpdatedAt = loaded.maxOnlineUpdatedAt;
+
+          const onlineMap = new Map<string, AnalyticsOrderRecord>();
+          for (const rec of loaded.records) {
+            if (!allowedSet.has(rec.channel)) continue;
+            const k = `${rec.channel}:${rec.orderNo}`;
+            if (rec.orderNo) onlineMap.set(k, rec);
+          }
+
+          const baseMs = Date.parse(loaded.maxOnlineUpdatedAt || '') || 0;
+          const liveMs = Date.parse(liveMaxUpd || '') || 0;
+          const needDelta =
+            Boolean(liveMaxUpd) &&
+            Boolean(loaded.maxOnlineUpdatedAt) &&
+            liveMs > baseMs;
+
+          if (needDelta) {
+            const deltaRes = await fetchOnlineOrdersDeltaSince(
+              loaded.maxOnlineUpdatedAt,
+              onlineMarketplaces
+            );
+            if (deltaRes.truncated) truncatedOnlineCap = true;
+            if (deltaRes.maxUpdatedAt) latestOnlineUpdatedAt = deltaRes.maxUpdatedAt;
+            for (const row of deltaRes.rows) {
+              const rec = normalizeOnlineRowToAnalytics(row);
+              if (!rec || !allowedSet.has(rec.channel)) continue;
+              const k = `${rec.channel}:${rec.orderNo}`;
+              if (rec.orderNo) onlineMap.set(k, rec);
+              deltaRowsMerged += 1;
+            }
+          } else if (!latestOnlineUpdatedAt) {
+            latestOnlineUpdatedAt = loaded.maxOnlineUpdatedAt;
+          }
+
+          onlineRecords = Array.from(onlineMap.values());
+          onlineRowsCount = onlineRecords.length;
+          snapshotUsed = true;
+        } catch (err) {
+          console.warn(
+            '[OrderAnalytics] Snapshot terkompresi gagal dimuat, fallback ke query langsung:',
+            err
+          );
+        }
+      }
+    }
+
+    const [fallbackOnlineRes, manualRows, igLiveRows] = await Promise.all([
+      onlineMarketplaces.length > 0 && !snapshotUsed
         ? fetchSlimOnlineOrdersForAnalytics(
             onlineMarketplaces,
             mode,
@@ -1070,7 +1169,7 @@ export async function fetchOrderAnalyticsDataset(params: {
             console.warn('[OrderAnalytics] Gagal memuat online_orders:', err);
             return { rows: [] as any[], truncated: false };
           })
-        : Promise.resolve({ rows: [] as any[], truncated: false }),
+        : Promise.resolve(null),
       needManual
         ? fetchManualShipments(forceRefresh).catch((err) => {
             console.warn('[OrderAnalytics] Gagal memuat manual_shipment:', err);
@@ -1086,20 +1185,32 @@ export async function fetchOrderAnalyticsDataset(params: {
     ]);
 
     const records: AnalyticsOrderRecord[] = [];
-    const allowedSet = new Set<AnalyticsChannel>(sortedChannels);
     const seenOrderKeys = new Set<string>();
-    let duplicateRowsSkipped = 0;
 
-    for (const row of onlineRes.rows) {
-      const rec = normalizeOnlineRowToAnalytics(row);
-      if (!rec || !allowedSet.has(rec.channel)) continue;
-      const dedupKey = `${rec.channel}:${rec.orderNo}`;
-      if (rec.orderNo && seenOrderKeys.has(dedupKey)) {
-        duplicateRowsSkipped += 1;
-        continue;
+    if (snapshotUsed) {
+      for (const rec of onlineRecords) {
+        const dedupKey = `${rec.channel}:${rec.orderNo}`;
+        if (rec.orderNo && seenOrderKeys.has(dedupKey)) {
+          duplicateRowsSkipped += 1;
+          continue;
+        }
+        if (rec.orderNo) seenOrderKeys.add(dedupKey);
+        records.push(rec);
       }
-      if (rec.orderNo) seenOrderKeys.add(dedupKey);
-      records.push(rec);
+    } else if (fallbackOnlineRes) {
+      onlineRowsCount = fallbackOnlineRes.rows.length;
+      if (fallbackOnlineRes.truncated) truncatedOnlineCap = true;
+      for (const row of fallbackOnlineRes.rows) {
+        const rec = normalizeOnlineRowToAnalytics(row);
+        if (!rec || !allowedSet.has(rec.channel)) continue;
+        const dedupKey = `${rec.channel}:${rec.orderNo}`;
+        if (rec.orderNo && seenOrderKeys.has(dedupKey)) {
+          duplicateRowsSkipped += 1;
+          continue;
+        }
+        if (rec.orderNo) seenOrderKeys.add(dedupKey);
+        records.push(rec);
+      }
     }
 
     for (const o of manualRows) {
@@ -1126,36 +1237,47 @@ export async function fetchOrderAnalyticsDataset(params: {
       records.push(rec);
     }
 
+    const effectiveMode: 'recent_190d' | 'full_history' = snapshotUsed
+      ? 'full_history'
+      : mode;
+
     const result: AnalyticsDatasetResult = {
       records,
-      loadedMode: mode,
-      loadedStartKey: effectiveStart,
-      loadedEndKey: effectiveEnd,
+      loadedMode: effectiveMode,
+      loadedStartKey: snapshotUsed ? '' : effectiveStart,
+      loadedEndKey: snapshotUsed ? '' : effectiveEnd,
       fetchedAt: Date.now(),
-      onlineRowsCount: onlineRes.rows.length,
+      onlineRowsCount,
       manualRowsCount: manualRows.length,
       igLiveRowsCount: igLiveRows.length,
       duplicateRowsSkipped,
-      truncatedOnlineCap: onlineRes.truncated,
+      truncatedOnlineCap,
+      sourceMode: snapshotUsed ? 'snapshot_delta' : 'direct_query',
+      snapshotVersionTag,
+      snapshotCompressedBytes,
+      snapshotMaxUpdatedAt,
+      deltaRowsMerged,
+      latestOnlineUpdatedAt,
     };
 
-    analyticsMemoryCache.set(cacheKey, {
-      key: cacheKey,
+    const storeKey = snapshotUsed ? `${channelSig}::full_history::..` : cacheKey;
+    analyticsMemoryCache.set(storeKey, {
+      key: storeKey,
       channelSig,
-      mode,
-      loadedStartKey: effectiveStart,
-      loadedEndKey: effectiveEnd,
+      mode: effectiveMode,
+      loadedStartKey: snapshotUsed ? '' : effectiveStart,
+      loadedEndKey: snapshotUsed ? '' : effectiveEnd,
       data: result,
       expiresAt: Date.now() + ANALYTICS_CACHE_TTL_MS,
     });
     return result;
   })();
 
-  analyticsInflight.set(cacheKey, run);
+  analyticsInflight.set(inflightKey, run);
   try {
     return await run;
   } finally {
-    analyticsInflight.delete(cacheKey);
+    analyticsInflight.delete(inflightKey);
   }
 }
 
@@ -2075,7 +2197,7 @@ export function computeOrderAnalytics(
     channels,
     cancelReasons,
     highCancelSkus,
-    topProducts: allProductsWithAbc.slice(0, 120),
+    topProducts: allProductsWithAbc,
     abcSummary,
     categoryMix,
     sizeMix,

@@ -15,21 +15,35 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.85.1",
-  "versionCode": 1051,
+  "version": "v2.86.0",
+  "versionCode": 1060,
   "buildDate": "20 Desember 2026",
-  "buildHash": "wms-261220-v1051-2300",
-  "releaseTitle": "WMS v2.85.1 — Fix Audit 12/12, 100% Qty-Only Analisa & Balancing, Indikator Pack ✓",
+  "buildHash": "wms-261220-v1060-2319",
+  "releaseTitle": "WMS v2.86.0 — Snapshot Terkompresi Gzip & Auto-Delta Analisa Pesanan",
   "releaseNotes": [
-    "Analisa Pesanan: filter server-side by order_created_at (fix lonjakan 2026-12-12 827 pesanan terpotong), order=id.asc anti-duplikat, handed_over -> completed, dan kategori Master Produk lookup.category",
-    "100% Qty-Only: hapus analisa Value/Rp/AOV dari Analisa Pesanan & hapus toggle Nilai Rp dari Analisa & Balancing Stok",
-    "Manual/Alter: tambahkan indikator Pack ✓ pada baris progres dan rapikan tampilan PCK-... di Menunggu Pickup/Drop",
-    "Fix TS/runtime v2.85.0: PickingTasksView onNotify & onlineFulfilmentService mergeParsedOnlineWorkbooks"
+    "Kompresi lossless seluruh arsip online_orders ke .json.gz (Supabase C analytics-blobs, ~1.9 MB) tanpa mengubah data operasional Supabase B",
+    "Auto-Delta Sync: cek watermark ringan (~350B), cache IndexedDB, dan update otomatis saat ada impor pesanan baru",
+    "Single Source of Truth codec (orderAnalyticsSnapshotCodec.ts) + CLI tools/build_order_analytics_snapshot.cjs",
+    "Tombol 1-klik Kompresi Snapshot di tab Analisa saat ada update baru (tetap 100% Qty-Only)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.85.1",
+    "versionCode": 1051,
+    "buildDate": "20 Desember 2026",
+    "buildHash": "wms-261220-v1051-2300",
+    "releaseTitle": "WMS v2.85.1 — Fix Audit 12/12, 100% Qty-Only Analisa & Balancing, Indikator Pack ✓",
+    "releaseNotes": [
+      "Analisa Pesanan: filter server-side by order_created_at (fix lonjakan 2026-12-12 827 pesanan terpotong), order=id.asc anti-duplikat, handed_over -> completed, dan kategori Master Produk lookup.category",
+      "100% Qty-Only: hapus analisa Value/Rp/AOV dari Analisa Pesanan & hapus toggle Nilai Rp dari Analisa & Balancing Stok",
+      "Manual/Alter: tambahkan indikator Pack ✓ pada baris progres dan rapikan tampilan PCK-... di Menunggu Pickup/Drop",
+      "Fix TS/runtime v2.85.0: PickingTasksView onNotify & onlineFulfilmentService mergeParsedOnlineWorkbooks"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.85.0",
     "versionCode": 1050,
@@ -115,18 +129,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Tambah matriks prioritas picking per gedung & jalur (OnProgress P1 per gedung, urutan rak A-Z, opsi split per gedung)",
       "Perbarui tabel Inventory menjadi per-lokasi dengan 4 kolom produk terpisah + Fisik/Dipesan/Tersedia & Lepas Kunci",
       "Tambah Area Staging (ONLINE/OFFLINE, Jangan Pick, masuk komparasi MAP) dengan Auto-IN Picking, Idempotent Exit Anti-Minus & Restore Point"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.83.6",
-    "versionCode": 1036,
-    "buildDate": "17 Desember 2026",
-    "buildHash": "wms-261217-v1036-1236",
-    "releaseTitle": "WMS v2.83.6 — Tambah Opsi Cetak A6 2 QR di Cetak Lokasi Rak",
-    "releaseNotes": [
-      "Tambahkan tombol format kertas 'A6 · 2 QR (Besar)' (2 label atas-bawah per lembar A6) pada tab Cetak Lokasi Rak.",
-      "Tambahkan aturan .a6-sheet:last-child agar tidak ada halaman kosong di akhir cetakan A6."
     ],
     "minSupportedVersion": "v2.0.0"
   }

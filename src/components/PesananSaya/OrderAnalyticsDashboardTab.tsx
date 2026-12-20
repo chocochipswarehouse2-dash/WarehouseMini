@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useDeferredValue, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue, useCallback, useRef } from 'react';
 import {
   Download,
   RefreshCw,
@@ -25,6 +25,7 @@ import {
   getTodayWibDateKey,
   invalidateOrderAnalyticsCache,
   OrderAnalyticsFilter,
+  rebuildAndUploadOrderAnalyticsSnapshot,
   resolveAllowedAnalyticsChannels,
   resolveFetchWindowForFilter,
   SERVICE_TIER_LABELS,
@@ -472,8 +473,20 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
 
     const [dataset, setDataset] = useState<AnalyticsDatasetResult | null>(null);
     const [loading, setLoading] = useState<boolean>(false);
+    const [isRebuildingSnapshot, setIsRebuildingSnapshot] = useState<boolean>(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
     const [isExporting, setIsExporting] = useState<boolean>(false);
+
+    const loadedCoverageRef = useRef<{
+      channelSig: string;
+      mode: 'recent_190d' | 'full_history';
+      startKey: string;
+      endKey: string;
+    } | null>(null);
+    const lastWatermarkCheckRef = useRef<number>(0);
+    const needsDeltaSyncRef = useRef<boolean>(false);
+    const prevTabActiveRef = useRef<boolean>(Boolean(isTabActive));
+    const eventDebounceTimerRef = useRef<number | null>(null);
 
     const activeFilter = useMemo<OrderAnalyticsFilter>(
       () => ({
@@ -514,12 +527,16 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
         mode: 'recent_190d' | 'full_history',
         startKey: string,
         endKey: string,
-        forceRefresh = false
+        forceRefresh = false,
+        checkWatermark = false
       ) => {
         if (!allowedChannelsSig) return;
         const channelsList = allowedChannelsSig.split(',').filter(Boolean) as AnalyticsChannel[];
         if (channelsList.length === 0) return;
 
+        if (checkWatermark) {
+          lastWatermarkCheckRef.current = Date.now();
+        }
         setLoading(true);
         setErrorMsg(null);
         try {
@@ -529,7 +546,15 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
             startKey: mode === 'full_history' ? '' : startKey,
             endKey: mode === 'full_history' ? '' : endKey,
             forceRefresh,
+            checkWatermark,
           });
+          loadedCoverageRef.current = {
+            channelSig: allowedChannelsSig,
+            mode: res.loadedMode,
+            startKey: res.loadedStartKey,
+            endKey: res.loadedEndKey,
+          };
+          needsDeltaSyncRef.current = false;
           setDataset(res);
         } catch (err: any) {
           const msg = err?.message || 'Gagal memuat data analisa pesanan.';
@@ -542,31 +567,78 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
       [allowedChannelsSig, onShowToast]
     );
 
-    // Lazy fetch hanya saat tab Analisa aktif & rentang/mode/kanal belum tercakup cache (TANPA productCatalog di dependency!)
+    // Refs agar listener event tidak re-register berulang
+    const latestQueryRef = useRef({ requiredMode, startKey: fetchWindow.startKey, endKey: fetchWindow.endKey, isTabActive });
+    latestQueryRef.current = { requiredMode, startKey: fetchWindow.startKey, endKey: fetchWindow.endKey, isTabActive };
+
+    // Dengarkan event pembaruan pesanan lintas tab -> tandai delta & auto-sync debounced (0 egress saat tab tertutup)
     useEffect(() => {
+      if (!allowedChannelsSig) return;
+      const onOrdersChanged = () => {
+        needsDeltaSyncRef.current = true;
+        invalidateOrderAnalyticsCache();
+        if (!latestQueryRef.current.isTabActive) return;
+        if (eventDebounceTimerRef.current !== null) {
+          window.clearTimeout(eventDebounceTimerRef.current);
+        }
+        eventDebounceTimerRef.current = window.setTimeout(() => {
+          eventDebounceTimerRef.current = null;
+          if (!latestQueryRef.current.isTabActive) return;
+          loadDataset(
+            latestQueryRef.current.requiredMode,
+            latestQueryRef.current.startKey,
+            latestQueryRef.current.endKey,
+            false,
+            true
+          );
+        }, 800);
+      };
+
+      const events = [
+        'wms_online_orders_updated',
+        'wms_manual_shipment_updated',
+        'wms_ig_live_orders_updated',
+      ];
+      events.forEach((ev) => window.addEventListener(ev, onOrdersChanged));
+      return () => {
+        events.forEach((ev) => window.removeEventListener(ev, onOrdersChanged));
+        if (eventDebounceTimerRef.current !== null) {
+          window.clearTimeout(eventDebounceTimerRef.current);
+          eventDebounceTimerRef.current = null;
+        }
+      };
+    }, [allowedChannelsSig, loadDataset]);
+
+    // Lazy fetch & watermark check ~350B saat tab Analisa aktif (TANPA dataset/productCatalog di dependency!)
+    useEffect(() => {
+      const wasActive = prevTabActiveRef.current;
+      prevTabActiveRef.current = Boolean(isTabActive);
       if (!isTabActive || !allowedChannelsSig) return;
-      if (dataset) {
-        if (dataset.loadedMode === 'full_history') return;
-        if (
-          requiredMode !== 'full_history' &&
-          dataset.loadedStartKey &&
-          dataset.loadedEndKey &&
-          dataset.loadedStartKey <= fetchWindow.startKey &&
-          dataset.loadedEndKey >= fetchWindow.endKey
-        ) {
-          return;
+
+      const cov = loadedCoverageRef.current;
+      const covered =
+        cov &&
+        cov.channelSig === allowedChannelsSig &&
+        (cov.mode === 'full_history' ||
+          (requiredMode !== 'full_history' &&
+            cov.startKey &&
+            cov.endKey &&
+            cov.startKey <= fetchWindow.startKey &&
+            cov.endKey >= fetchWindow.endKey));
+
+      if (!covered) {
+        loadDataset(requiredMode, fetchWindow.startKey, fetchWindow.endKey, false, false);
+        return;
+      }
+
+      // Saat user berpindah kembali ke tab Analisa (Keep-Alive), cek watermark ringan jika ada event / lewat cooldown 20 dtk
+      if (!wasActive) {
+        const cooldownElapsed = Date.now() - lastWatermarkCheckRef.current > 20_000;
+        if (needsDeltaSyncRef.current || cooldownElapsed) {
+          loadDataset(requiredMode, fetchWindow.startKey, fetchWindow.endKey, false, true);
         }
       }
-      loadDataset(requiredMode, fetchWindow.startKey, fetchWindow.endKey, false);
-    }, [
-      isTabActive,
-      allowedChannelsSig,
-      requiredMode,
-      fetchWindow.startKey,
-      fetchWindow.endKey,
-      dataset,
-      loadDataset,
-    ]);
+    }, [isTabActive, allowedChannelsSig, requiredMode, fetchWindow.startKey, fetchWindow.endKey, loadDataset]);
 
     // Auto-sesuaikan granularitas yang paling masuk akal saat berpindah preset
     const handleSelectPreset = (next: AnalyticsPresetRange) => {
@@ -623,7 +695,30 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
 
     const handleRefresh = () => {
       invalidateOrderAnalyticsCache();
-      loadDataset(requiredMode, fetchWindow.startKey, fetchWindow.endKey, true);
+      loadDataset(requiredMode, fetchWindow.startKey, fetchWindow.endKey, true, false);
+    };
+
+    const handleRebuildSnapshot = async () => {
+      if (!dataset || isRebuildingSnapshot || loading) return;
+      setIsRebuildingSnapshot(true);
+      try {
+        const actorName = session?.name || session?.username || 'Admin';
+        const meta = await rebuildAndUploadOrderAnalyticsSnapshot({
+          records: dataset.records,
+          maxOnlineUpdatedAt: dataset.latestOnlineUpdatedAt || dataset.snapshotMaxUpdatedAt || new Date().toISOString(),
+          actorName,
+        });
+        const kb = Math.round((meta.core_bytes || 0) / 1024);
+        onShowToast(
+          `Snapshot terkompresi diperbarui (${fmtInt(meta.summary_json?.online_rows || 0)} pesanan · ${fmtInt(kb)} KB).`,
+          'success'
+        );
+        await loadDataset(requiredMode, fetchWindow.startKey, fetchWindow.endKey, false, false);
+      } catch (err: any) {
+        onShowToast(err?.message || 'Gagal memperbarui snapshot terkompresi.', 'error');
+      } finally {
+        setIsRebuildingSnapshot(false);
+      }
     };
 
     const handleExportExcel = async () => {
@@ -664,10 +759,20 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                 <span>{fmtInt(analytics.totalRecordsAnalyzed)} pesanan dianalisa</span>
                 <span className="mx-1.5" aria-hidden="true">·</span>
                 <span>
-                  {dataset?.loadedMode === 'full_history'
-                    ? 'Histori penuh multi-tahun aktif'
-                    : 'Mode Qty & Volume (berdasarkan tgl pesanan)'}
+                  {dataset?.sourceMode === 'snapshot_delta'
+                    ? `Snapshot terkompresi (${fmtInt(Math.round((dataset.snapshotCompressedBytes || 0) / 1024))} KB)`
+                    : dataset?.loadedMode === 'full_history'
+                      ? 'Histori penuh multi-tahun aktif'
+                      : 'Mode Qty & Volume (berdasarkan tgl pesanan)'}
                 </span>
+                {dataset && dataset.sourceMode === 'snapshot_delta' && dataset.deltaRowsMerged > 0 && (
+                  <>
+                    <span className="mx-1.5" aria-hidden="true">·</span>
+                    <span className="text-indigo-700 dark:text-indigo-300 font-semibold">
+                      +{fmtInt(dataset.deltaRowsMerged)} update baru
+                    </span>
+                  </>
+                )}
                 {dataset && dataset.duplicateRowsSkipped > 0 && (
                   <>
                     <span className="mx-1.5" aria-hidden="true">·</span>
@@ -680,7 +785,7 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                   <>
                     <span className="mx-1.5" aria-hidden="true">·</span>
                     <span className="text-amber-700 dark:text-amber-400">
-                      Batas 65.000 baris online tercapai
+                      Batas penarikan online tercapai
                     </span>
                   </>
                 )}
@@ -688,6 +793,18 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {dataset &&
+                ((dataset.sourceMode === 'snapshot_delta' && dataset.deltaRowsMerged > 0) ||
+                  (dataset.sourceMode === 'direct_query' && dataset.loadedMode === 'full_history')) && (
+                  <button
+                    type="button"
+                    onClick={handleRebuildSnapshot}
+                    disabled={loading || isRebuildingSnapshot}
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {isRebuildingSnapshot ? 'Mengompresi...' : 'Kompresi Snapshot'}
+                  </button>
+                )}
               {dataset?.loadedMode !== 'full_history' && (
                 <button
                   type="button"

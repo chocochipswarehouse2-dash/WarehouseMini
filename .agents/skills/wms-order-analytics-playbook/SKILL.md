@@ -105,8 +105,14 @@ Ekspor dinamis via `exceljs` menghasilkan 7 sheet siap pakai untuk manajemen:
    - **WAJIB** memakai `order=id.asc` (Primary Key unik) + dedup client-side `${channel}:${orderNo}` agar PostgREST offset pagination tidak pernah menggandakan baris saat timestamp sama.
    - **Progressive Window & Smart Cache Coverage**: Preset `7D`, `30D`, `90D`, `MTD`, `Custom` hanya menarik jendela `[prevStart..end]` yang dibutuhkan (buffer ±1 hari WIB) dan di-reuse otomatis saat rentang baru tercakup cache (0 byte egress). Histori multi-tahun (`YTD`, `Semua Tahun / YoY`) tetap *on-demand*.
    - **Detektor Bulan Kosong (`missingMonthsByChannel`)**: Tampilkan peringatan otomatis (0 byte egress) bila ada bulan arsip belum terimpor agar YoY tidak menyesatkan.
-5. **10-Menit SWR Cache & In-Flight Dedup**: Dataset analisa disimpan di cache memori 10 menit; `manual_shipment` dan `ig_live_orders` memanfaatkan SWR + IndexedDB + Watermark ~150B yang sudah ada.
-6. **DILARANG menaruh `productCatalog` di dependency `useEffect` fetch Supabase** — enrichment Master Produk dijalankan murni via `useMemo` di client.
+5. **Arsitektur Snapshot Gzip Lossless + Auto-Delta (`v2.86.0`)**:
+   - **NOL modifikasi/penghapusan di tabel operasional `online_orders` (Supabase B)** agar seluruh flow impor, picking, lokasi rak, packing, handover, & retur tetap utuh 100%.
+   - Pure codec Single Source of Truth berada di `src/utils/orderAnalyticsSnapshotCodec.ts` (format dictionary-interned compact tuples `CompactOrderAnalyticsSnapshotV1`, 100% lossless Qty-Only) dan di-bundle langsung oleh CLI `tools/build_order_analytics_snapshot.cjs` via `esbuild`.
+   - Snapshot terkompresi disimpan di **Supabase C Storage** (`analytics-blobs/snapshots/order_analytics_records_v1.json.gz`, ~1,92 MB untuk `74.329` baris) dengan watermark **`analytics_snapshots` (`id = 'order_analytics_latest'`)** — terpisah dari baris Balancing (`id = 'latest'`).
+   - Saat tab `Analisa` aktif: cek watermark ringan (~350B total: `analytics_snapshots?id=eq.order_analytics_latest` + `online_orders?select=updated_at&order=updated_at.desc&limit=1`), baca `.json.gz` dari IndexedDB (`wms_order_analytics_snapshot_v1`, 0B jika `version_tag` sama), lalu tarik **hanya delta** `updated_at=gt.${encodeURIComponent(maxOnlineUpdatedAt)}&order=id.asc` (merge overwrite by `${channel}:${orderNo}`).
+   - Event listener (`wms_online_orders_updated`, `wms_manual_shipment_updated`, `wms_ig_live_orders_updated`) + cooldown 20 dtk saat kembali ke tab Keep-Alive memicu auto-delta tanpa klik manual; tombol **`Kompresi Snapshot`** memadatkan delta ke Supabase C dari browser.
+6. **10-Menit SWR Cache & In-Flight Dedup**: Dataset analisa disimpan di cache memori 10 menit; `manual_shipment` dan `ig_live_orders` memanfaatkan SWR + IndexedDB + Watermark ~150B yang sudah ada.
+7. **DILARANG menaruh `productCatalog` atau `dataset` di dependency `useEffect` fetch Supabase** — gunakan `useRef` untuk tracking cakupan cache/watermark; enrichment Master Produk dijalankan murni via `useMemo` di client.
 
 ---
 
