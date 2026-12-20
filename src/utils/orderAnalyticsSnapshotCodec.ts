@@ -336,33 +336,70 @@ export function normalizeCourierBrand(rawCourier?: string | null, rawService?: s
   return clean ? clean.slice(0, 28) : 'Lainnya';
 }
 
+export type CancelResponsibility = 'internal' | 'buyer_payment' | 'courier_other';
+
 export function categorizeCancelReason(rawReason?: string | null): string {
   const s = String(rawReason || '').trim().toLowerCase();
   if (!s || s === '-') return 'Tanpa Keterangan / Sistem';
-  if (/(stok|stock|habis|kosong|sold|out of stock|varian tidak tersedia|barang kosong)/.test(s)) {
+  // 1. Internal — Stok / Varian Kosong
+  if (/(produk habis|stok|stock|habis|kosong|sold|out of stock|varian tidak tersedia|barang kosong)/.test(s)) {
     return 'Stok / Varian Kosong';
   }
+  // 2. Internal — Keterlambatan / SLA Penjual (WAJIB dicek SEBELUM "otomatis oleh sistem"!)
   if (
-    /(bayar|unpaid|payment|pembayaran|kadaluarsa|expired|belum dibayar|otomatis oleh sistem|auto.?cancel)/.test(
+    /(penjual gagal mengirim|penjual tidak mengatur pengiriman|gagal mengirimkan pesanan tepat waktu|tidak mengatur pengiriman tepat waktu|melewati batas pengiriman|telat kirim|terlambat kirim|terlambat|telat|pre.?order|overdue|late|waktu habis)/.test(
       s
     )
   ) {
+    return 'Keterlambatan / SLA Penjual';
+  }
+  // 3. Internal — Dibatalkan Penjual / CS
+  if (/(dibatalkan oleh penjual|seller cancel|paket ditarik|diamankan oleh cs|kesalahan penjual)/.test(s)) {
+    return 'Dibatalkan Penjual / Internal';
+  }
+  // 4. Pembayaran Gagal / Kadaluarsa
+  if (/(belum dibayar|terlambat membayar|bayar|unpaid|payment|pembayaran|kadaluarsa|expired|auto.?cancel)/.test(s)) {
     return 'Pembayaran Gagal / Kadaluarsa';
   }
+  // 5. Dibatalkan Pembeli
   if (
-    /(pembeli|buyer|berubah pikiran|ubah pesanan|salah pilih|ganti alamat|pesan ulang|duplikat|double|tidak jadi|cancel by customer|permintaan)/.test(
+    /(dibatalkan oleh pembeli|pembeli|buyer|\(user\)|need to change|berubah pikiran|ubah pesanan|salah pilih|ganti alamat|pesan ulang|duplikat|double|tidak jadi|tidak perlu lagi|menemukan yang lebih murah|harga yang lebih terjangkau|voucher|cancel by customer|permintaan)/.test(
       s
     )
   ) {
     return 'Dibatalkan Pembeli';
   }
-  if (/(kurir|pickup|pick.?up|alamat|tidak terjangkau|gagal kirim|pengiriman|ekspedisi|driver)/.test(s)) {
+  // 6. Kendala Kurir / Alamat
+  if (/(kurir|pickup|pick.?up|alamat tidak|tidak terjangkau|gagal kirim|pengiriman|ekspedisi|driver)/.test(s)) {
     return 'Kendala Kurir / Alamat';
   }
-  if (/(terlambat|telat|pre.?order|melewati batas|overdue|late|waktu habis)/.test(s)) {
-    return 'Keterlambatan / Pre-Order';
-  }
   return 'Alasan Lainnya';
+}
+
+export function classifyCancelResponsibility(
+  category: string,
+  rawReason?: string | null
+): CancelResponsibility {
+  if (
+    category === 'Stok / Varian Kosong' ||
+    category === 'Keterlambatan / SLA Penjual' ||
+    category === 'Dibatalkan Penjual / Internal' ||
+    category === 'Keterlambatan / Pre-Order'
+  ) {
+    return 'internal';
+  }
+  if (category === 'Pembayaran Gagal / Kadaluarsa' || category === 'Dibatalkan Pembeli') {
+    return 'buyer_payment';
+  }
+  const s = String(rawReason || '').toLowerCase();
+  if (
+    /(produk habis|stok|habis|dibatalkan oleh penjual|penjual gagal mengirim|penjual tidak mengatur pengiriman|paket ditarik|diamankan oleh cs|kesalahan penjual)/.test(
+      s
+    )
+  ) {
+    return 'internal';
+  }
+  return 'courier_other';
 }
 
 export function normalizeBuyerKey(

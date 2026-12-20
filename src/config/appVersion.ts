@@ -15,21 +15,34 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.86.0",
-  "versionCode": 1060,
+  "version": "v2.86.1",
+  "versionCode": 1061,
   "buildDate": "20 Desember 2026",
-  "buildHash": "wms-261220-v1060-2319",
-  "releaseTitle": "WMS v2.86.0 — Snapshot Terkompresi Gzip & Auto-Delta Analisa Pesanan",
+  "buildHash": "wms-261220-v1061-2335",
+  "releaseTitle": "WMS v2.86.1 — Drill-Down Pembatalan/Retur, Batal Internal Kurir & Semua Kota",
   "releaseNotes": [
-    "Kompresi lossless seluruh arsip online_orders ke .json.gz (Supabase C analytics-blobs, ~1.9 MB) tanpa mengubah data operasional Supabase B",
-    "Auto-Delta Sync: cek watermark ringan (~350B), cache IndexedDB, dan update otomatis saat ada impor pesanan baru",
-    "Single Source of Truth codec (orderAnalyticsSnapshotCodec.ts) + CLI tools/build_order_analytics_snapshot.cjs",
-    "Tombol 1-klik Kompresi Snapshot di tab Analisa saat ada update baru (tetap 100% Qty-Only)"
+    "Analisa Pesanan: breakdown pembatalan & retur per Hari/Minggu/Bulan, expand variasi alasan, popup daftar pesanan + Export CSV (0 byte egress)",
+    "Fix klasifikasi Keterlambatan/SLA Penjual (1.249 kasus tidak lagi masuk Pembayaran Gagal) & pemisahan Internal vs Pembeli di Layanan & Kurir",
+    "Popup Semua Kota Tujuan (559+ kota) dengan pencarian, filter provinsi, dan pagination 50/hal"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.86.0",
+    "versionCode": 1060,
+    "buildDate": "20 Desember 2026",
+    "buildHash": "wms-261220-v1060-2319",
+    "releaseTitle": "WMS v2.86.0 — Snapshot Terkompresi Gzip & Auto-Delta Analisa Pesanan",
+    "releaseNotes": [
+      "Kompresi lossless seluruh arsip online_orders ke .json.gz (Supabase C analytics-blobs, ~1.9 MB) tanpa mengubah data operasional Supabase B",
+      "Auto-Delta Sync: cek watermark ringan (~350B), cache IndexedDB, dan update otomatis saat ada impor pesanan baru",
+      "Single Source of Truth codec (orderAnalyticsSnapshotCodec.ts) + CLI tools/build_order_analytics_snapshot.cjs",
+      "Tombol 1-klik Kompresi Snapshot di tab Analisa saat ada update baru (tetap 100% Qty-Only)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.85.1",
     "versionCode": 1051,
@@ -116,19 +129,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Tambah SQL RPC Atomic Hard Lock (pg_advisory_xact_lock) dengan fallback otomatis Level 1 untuk semua 4 jalur picking (Online, SJ Store, Peminjaman, Manual/Retur)",
       "Rapikan label chip blok lokasi Staging di Inventory agar tidak terpotong"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.84.0",
-    "versionCode": 1040,
-    "buildDate": "17 Desember 2026",
-    "buildHash": "wms-261217-v1040-1253",
-    "releaseTitle": "WMS v2.84.0 — Prioritas Picking Multi-Gedung, Tabel Inventory ATP Per-Lokasi & Staging ONLINE/OFFLINE",
-    "releaseNotes": [
-      "Tambah matriks prioritas picking per gedung & jalur (OnProgress P1 per gedung, urutan rak A-Z, opsi split per gedung)",
-      "Perbarui tabel Inventory menjadi per-lokasi dengan 4 kolom produk terpisah + Fisik/Dipesan/Tersedia & Lepas Kunci",
-      "Tambah Area Staging (ONLINE/OFFLINE, Jangan Pick, masuk komparasi MAP) dengan Auto-IN Picking, Idempotent Exit Anti-Minus & Restore Point"
     ],
     "minSupportedVersion": "v2.0.0"
   }

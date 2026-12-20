@@ -8,6 +8,7 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   ChevronRight,
+  ChevronDown,
   Filter,
 } from 'lucide-react';
 import { ProductItem, UserSession } from '../../types';
@@ -17,7 +18,10 @@ import {
   AnalyticsChannel,
   AnalyticsDatasetResult,
   AnalyticsGranularity,
+  AnalyticsOrderRecord,
   AnalyticsPresetRange,
+  CancelResponsibility,
+  categorizeCancelReason,
   computeOrderAnalytics,
   doesFilterRequireFullHistory,
   exportOrderAnalyticsToExcel,
@@ -33,6 +37,7 @@ import {
   TrendBucketPoint,
   YoYMonthRow,
 } from '../../services/orderAnalyticsService';
+import { AllRegionsModal, OrderDrilldownModal } from './OrderAnalyticsDrilldownModals';
 
 interface OrderAnalyticsDashboardTabProps {
   session: UserSession | null;
@@ -476,6 +481,16 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
     const [isRebuildingSnapshot, setIsRebuildingSnapshot] = useState<boolean>(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
     const [isExporting, setIsExporting] = useState<boolean>(false);
+    const [expandedCancelCat, setExpandedCancelCat] = useState<string | null>(null);
+    const [showAllRegionsModal, setShowAllRegionsModal] = useState<boolean>(false);
+    const [drilldownModal, setDrilldownModal] = useState<{
+      open: boolean;
+      title: string;
+      subtitle?: string;
+      records: AnalyticsOrderRecord[];
+      mode: 'cancel' | 'return' | 'cancel_and_return';
+      initialResponsibility?: 'all' | CancelResponsibility;
+    }>({ open: false, title: '', records: [], mode: 'cancel' });
 
     const loadedCoverageRef = useRef<{
       channelSig: string;
@@ -1512,17 +1527,46 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                             style={{ width: `${Math.min(100, Math.max(row.totalOrders > 0 ? 1.5 : 0, row.sharePct))}%` }}
                           />
                         </div>
-                        <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                           <span>Qty bersih: {fmtInt(row.netQty)} pcs</span>
-                          <span
-                            className={
-                              row.cancelRatePct >= 10
-                                ? 'text-rose-700 dark:text-rose-400 font-semibold'
-                                : ''
-                            }
-                          >
-                            Batal: {fmtInt(row.cancelledOrders)} ({fmtDec(row.cancelRatePct, 1)}%)
-                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={
+                                row.cancelRatePct >= 10
+                                  ? 'text-rose-700 dark:text-rose-400 font-semibold'
+                                  : ''
+                              }
+                            >
+                              Batal: {fmtInt(row.cancelledOrders)} ({fmtDec(row.cancelRatePct, 1)}%)
+                              {row.cancelledOrders > 0 && (
+                                <span className="font-normal text-slate-500 dark:text-slate-400">
+                                  {' '}· Internal {fmtInt(row.internalCancelledOrders)} ({fmtDec(row.internalCancelRatePct, 1)}%)
+                                </span>
+                              )}
+                            </span>
+                            {row.cancelledOrders > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDrilldownModal({
+                                    open: true,
+                                    title: `Rincian Pembatalan · Layanan ${row.label}`,
+                                    subtitle: `${formatDateIdShort(kpi.periodStartKey)} – ${formatDateIdShort(kpi.periodEndKey)}`,
+                                    records: analytics.scopedPeriodRecords.filter(
+                                      (rec) =>
+                                        rec.serviceTier === row.tier &&
+                                        rec.outcome === 'cancelled'
+                                    ),
+                                    mode: 'cancel',
+                                    initialResponsibility: 'all',
+                                  })
+                                }
+                                className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline cursor-pointer"
+                              >
+                                Rincian Batal
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -1548,13 +1592,14 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                           <th className="py-2 px-2 font-semibold text-right">Pesanan</th>
                           <th className="py-2 px-2 font-semibold text-right">Pangsa</th>
                           <th className="py-2 px-2 font-semibold text-right">Qty</th>
-                          <th className="py-2 pl-2 font-semibold text-right">Batal %</th>
+                          <th className="py-2 px-2 font-semibold text-right">Batal %</th>
+                          <th className="py-2 pl-2 font-semibold text-right">Internal</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                         {analytics.couriers.length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="py-8 text-center text-slate-400">
+                            <td colSpan={7} className="py-8 text-center text-slate-400">
                               Belum ada data kurir pada periode ini.
                             </td>
                           </tr>
@@ -1565,7 +1610,29 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                               className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                             >
                               <td className="py-2.5 pr-3 font-semibold text-slate-800 dark:text-slate-100">
-                                {c.courier}
+                                <div>{c.courier}</div>
+                                {c.cancelledOrders > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDrilldownModal({
+                                        open: true,
+                                        title: `Rincian Pembatalan · Kurir ${c.courier}`,
+                                        subtitle: `${formatDateIdShort(kpi.periodStartKey)} – ${formatDateIdShort(kpi.periodEndKey)}`,
+                                        records: analytics.scopedPeriodRecords.filter(
+                                          (rec) =>
+                                            rec.courierNormalized === c.courier &&
+                                            rec.outcome === 'cancelled'
+                                        ),
+                                        mode: 'cancel',
+                                        initialResponsibility: 'all',
+                                      })
+                                    }
+                                    className="text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                                  >
+                                    Rincian Batal ({fmtInt(c.cancelledOrders)})
+                                  </button>
+                                )}
                               </td>
                               <td className="py-2.5 px-2 text-slate-500 dark:text-slate-400">
                                 {c.dominantTierLabel}
@@ -1580,13 +1647,25 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                                 {fmtInt(c.netQty)}
                               </td>
                               <td
-                                className={`py-2.5 pl-2 text-right font-mono tabular-nums ${
+                                className={`py-2.5 px-2 text-right font-mono tabular-nums ${
                                   c.cancelRatePct >= 10
                                     ? 'text-rose-700 dark:text-rose-400 font-semibold'
                                     : 'text-slate-600 dark:text-slate-300'
                                 }`}
                               >
                                 {fmtDec(c.cancelRatePct, 1)}%
+                              </td>
+                              <td
+                                className={`py-2.5 pl-2 text-right font-mono tabular-nums ${
+                                  c.internalCancelledOrders > 0
+                                    ? 'text-rose-700 dark:text-rose-400 font-semibold'
+                                    : 'text-slate-400'
+                                }`}
+                              >
+                                {fmtInt(c.internalCancelledOrders)}
+                                {c.internalCancelledOrders > 0
+                                  ? ` (${fmtDec(c.internalCancelRatePct, 1)}%)`
+                                  : ''}
                               </td>
                             </tr>
                           ))
@@ -1600,6 +1679,236 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
 
             {/* ── VIEW 3: FORENSIK PEMBATALAN & RETUR ───────────────────────────── */}
             {sectionView === 'cancellations' && (
+              <div className="space-y-4">
+                {/* Ringkasan Tanggung Jawab Pembatalan & Retur (4 Kolom Datar Klik-Drilldown) */}
+                <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-100 dark:divide-slate-800 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDrilldownModal({
+                        open: true,
+                        title: 'Pembatalan Faktor Internal / Tim',
+                        subtitle: 'Stok habis, keterlambatan/SLA penjual, & pembatalan penjual/CS',
+                        records: analytics.scopedPeriodRecords.filter((rec) => rec.outcome === 'cancelled'),
+                        mode: 'cancel',
+                        initialResponsibility: 'internal',
+                      })
+                    }
+                    className="p-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer space-y-1"
+                  >
+                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Faktor Internal / Tim
+                    </div>
+                    <div className="text-xl font-bold text-rose-700 dark:text-rose-400 tabular-nums">
+                      {fmtInt(analytics.internalCancelTotalOrders)}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {kpi.cancelledOrders.current > 0
+                        ? `${fmtDec((analytics.internalCancelTotalOrders / kpi.cancelledOrders.current) * 100, 1)}% dari total batal · Klik rincian`
+                        : '0 pembatalan internal'}
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDrilldownModal({
+                        open: true,
+                        title: 'Pembatalan Pembeli & Pembayaran',
+                        subtitle: 'Belum bayar, kadaluarsa sistem, atau diubah/dibatalkan pembeli',
+                        records: analytics.scopedPeriodRecords.filter((rec) => rec.outcome === 'cancelled'),
+                        mode: 'cancel',
+                        initialResponsibility: 'buyer_payment',
+                      })
+                    }
+                    className="p-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer space-y-1"
+                  >
+                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Pembeli &amp; Pembayaran
+                    </div>
+                    <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">
+                      {fmtInt(analytics.buyerPaymentCancelTotalOrders)}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {kpi.cancelledOrders.current > 0
+                        ? `${fmtDec((analytics.buyerPaymentCancelTotalOrders / kpi.cancelledOrders.current) * 100, 1)}% dari total batal · Klik rincian`
+                        : '0 pembatalan'}
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDrilldownModal({
+                        open: true,
+                        title: 'Pembatalan Kendala Kurir / Lainnya',
+                        subtitle: 'Kendala pickup/alamat, alasan lainnya, atau tanpa keterangan',
+                        records: analytics.scopedPeriodRecords.filter((rec) => rec.outcome === 'cancelled'),
+                        mode: 'cancel',
+                        initialResponsibility: 'courier_other',
+                      })
+                    }
+                    className="p-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer space-y-1"
+                  >
+                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Kurir / Lainnya
+                    </div>
+                    <div className="text-xl font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+                      {fmtInt(analytics.otherCancelTotalOrders)}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {kpi.cancelledOrders.current > 0
+                        ? `${fmtDec((analytics.otherCancelTotalOrders / kpi.cancelledOrders.current) * 100, 1)}% dari total batal · Klik rincian`
+                        : '0 pembatalan'}
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDrilldownModal({
+                        open: true,
+                        title: 'Daftar Pengembalian / Retur',
+                        subtitle: `${formatDateIdShort(kpi.periodStartKey)} – ${formatDateIdShort(kpi.periodEndKey)}`,
+                        records: analytics.scopedPeriodRecords.filter((rec) => rec.outcome === 'returned'),
+                        mode: 'return',
+                      })
+                    }
+                    className="p-4 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer space-y-1"
+                  >
+                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Pengembalian / Retur
+                    </div>
+                    <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">
+                      {fmtInt(kpi.returnedOrders.current)}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {fmtDec(kpi.returnRatePct, 1)}% dari total pesanan · Klik rincian
+                    </div>
+                  </button>
+                </section>
+
+                {/* Tren Pembatalan & Retur per Hari / Minggu / Bulan */}
+                <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                        Breakdown Pembatalan &amp; Retur per {granularity === 'daily' ? 'Hari' : granularity === 'weekly' ? 'Minggu' : 'Bulan'}
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Klik baris tanggal/periode untuk melihat daftar lengkap nomor pesanan, SKU, dan alasan batalnya
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                      {GRANULARITY_OPTIONS.map((g) => (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => {
+                            setGranularity(g.id);
+                            setSelectedTrendIdx(null);
+                          }}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                            granularity === g.id
+                              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          {g.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto max-h-[340px]">
+                    <table className="w-full text-xs text-left border-collapse">
+                      <thead className="sticky top-0 bg-white dark:bg-slate-900 z-10">
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                          <th className="py-2 pr-3 font-semibold">Periode</th>
+                          <th className="py-2 px-2 font-semibold text-right">Total</th>
+                          <th className="py-2 px-2 font-semibold text-right">Batal</th>
+                          <th className="py-2 px-2 font-semibold text-right">Internal</th>
+                          <th className="py-2 px-2 font-semibold text-right">Pembeli/Bayar</th>
+                          <th className="py-2 px-2 font-semibold text-right">Retur</th>
+                          <th className="py-2 px-2 font-semibold text-right">Rasio Batal</th>
+                          <th className="py-2 pl-2 font-semibold text-right">Aksi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                        {analytics.cancelReturnTrend.filter((pt) => pt.cancelledOrders > 0 || pt.returnedOrders > 0).length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="py-8 text-center text-slate-400">
+                              Tidak ada pembatalan atau retur pada periode ini.
+                            </td>
+                          </tr>
+                        ) : (
+                          analytics.cancelReturnTrend
+                            .filter((pt) => pt.cancelledOrders > 0 || pt.returnedOrders > 0)
+                            .slice(0, 60)
+                            .map((pt) => (
+                              <tr
+                                key={pt.key}
+                                className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                              >
+                                <td className="py-2 pr-3 font-medium text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                                  {pt.label}
+                                  {pt.isPartial ? ' *' : ''}
+                                </td>
+                                <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                  {fmtInt(pt.totalOrders)}
+                                </td>
+                                <td className="py-2 px-2 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-white">
+                                  {fmtInt(pt.cancelledOrders)}
+                                </td>
+                                <td className={`py-2 px-2 text-right font-mono tabular-nums ${pt.cancelledInternalOrders > 0 ? 'text-rose-700 dark:text-rose-400 font-semibold' : 'text-slate-400'}`}>
+                                  {fmtInt(pt.cancelledInternalOrders)}
+                                </td>
+                                <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                  {fmtInt(pt.cancelledBuyerPaymentOrders)}
+                                </td>
+                                <td className="py-2 px-2 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                                  {fmtInt(pt.returnedOrders)}
+                                </td>
+                                <td className={`py-2 px-2 text-right font-mono tabular-nums ${pt.cancelRatePct >= 25 ? 'text-rose-700 dark:text-rose-400 font-semibold' : 'text-slate-600 dark:text-slate-300'}`}>
+                                  {fmtDec(pt.cancelRatePct, 1)}%
+                                </td>
+                                <td className="py-2 pl-2 text-right whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const matching = analytics.scopedPeriodRecords.filter((rec) => {
+                                        if (rec.outcome !== 'cancelled' && rec.outcome !== 'returned') return false;
+                                        if (granularity === 'monthly') return rec.monthKeyWib === pt.key;
+                                        if (granularity === 'daily') return rec.dateKeyWib === pt.key;
+                                        // weekly bucket: compare within [pt.key .. pt.key + 6d]
+                                        return rec.dateKeyWib >= pt.key && rec.dateKeyWib <= (() => {
+                                          const d = new Date(`${pt.key}T00:00:00Z`);
+                                          d.setUTCDate(d.getUTCDate() + 6);
+                                          return d.toISOString().slice(0, 10);
+                                        })();
+                                      });
+                                      setDrilldownModal({
+                                        open: true,
+                                        title: `Rincian Batal & Retur · ${pt.label}`,
+                                        subtitle: `${fmtInt(pt.cancelledOrders)} batal · ${fmtInt(pt.returnedOrders)} retur`,
+                                        records: matching,
+                                        mode: 'cancel_and_return',
+                                        initialResponsibility: 'all',
+                                      });
+                                    }}
+                                    className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline cursor-pointer"
+                                  >
+                                    Lihat
+                                  </button>
+                                </td>
+                              </tr>
+                            ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
                 <section className="xl:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
                   <div>
@@ -1618,29 +1927,90 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                     </div>
                   ) : (
                     <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {analytics.cancelReasons.map((r) => (
-                        <div key={r.category} className="py-3 first:pt-0 last:pb-0 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="font-semibold text-slate-800 dark:text-slate-100">
-                              {r.category}
-                            </span>
-                            <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
-                              {fmtInt(r.orders)} pesanan ({fmtDec(r.sharePct, 1)}%)
-                            </span>
+                      {analytics.cancelReasons.map((r) => {
+                        const isExpanded = expandedCancelCat === r.category;
+                        return (
+                          <div key={r.category} className="py-3 first:pt-0 last:pb-0 space-y-1.5">
+                            <div className="flex items-start justify-between gap-2 text-xs">
+                              <div className="min-w-0">
+                                <span className="font-semibold text-slate-800 dark:text-slate-100">
+                                  {r.category}
+                                </span>
+                                <span
+                                  className={`ml-2 text-[10.5px] font-semibold ${
+                                    r.responsibility === 'internal'
+                                      ? 'text-rose-700 dark:text-rose-400'
+                                      : r.responsibility === 'courier_other'
+                                        ? 'text-amber-700 dark:text-amber-400'
+                                        : 'text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  · {r.responsibility === 'internal' ? 'Internal' : r.responsibility === 'buyer_payment' ? 'Pembeli/Bayar' : 'Kurir/Lain'}
+                                </span>
+                              </div>
+                              <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200 shrink-0">
+                                {fmtInt(r.orders)} ({fmtDec(r.sharePct, 1)}%)
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  r.responsibility === 'internal'
+                                    ? 'bg-rose-600 dark:bg-rose-400'
+                                    : r.responsibility === 'courier_other'
+                                      ? 'bg-amber-500 dark:bg-amber-400'
+                                      : 'bg-slate-500 dark:bg-slate-400'
+                                }`}
+                                style={{ width: `${Math.min(100, Math.max(2, r.sharePct))}%` }}
+                              />
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedCancelCat(isExpanded ? null : r.category)}
+                                className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                              >
+                                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                                <span>{isExpanded ? 'Sembunyikan alasan' : `${r.topRawReasons.length} variasi alasan`}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDrilldownModal({
+                                    open: true,
+                                    title: `Pesanan Batal · ${r.category}`,
+                                    subtitle: `${fmtInt(r.orders)} pesanan (${fmtDec(r.sharePct, 1)}% dari total batal)`,
+                                    records: analytics.scopedPeriodRecords.filter((rec) => {
+                                      if (rec.outcome !== 'cancelled') return false;
+                                      const cat = rec.cancelReasonRaw
+                                        ? categorizeCancelReason(rec.cancelReasonRaw)
+                                        : rec.cancelCategory || 'Tanpa Keterangan / Sistem';
+                                      return cat === r.category;
+                                    }),
+                                    mode: 'cancel',
+                                    initialResponsibility: 'all',
+                                  })
+                                }
+                                className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                              >
+                                Lihat Pesanan ({fmtInt(r.orders)})
+                              </button>
+                            </div>
+                            {isExpanded && r.topRawReasons.length > 0 && (
+                              <ul className="mt-1.5 pl-2 border-l border-slate-200 dark:border-slate-700 space-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                                {r.topRawReasons.map((tr) => (
+                                  <li key={tr.text} className="flex items-start justify-between gap-2">
+                                    <span className="leading-snug">{tr.text}</span>
+                                    <span className="font-mono tabular-nums font-semibold shrink-0">
+                                      {fmtInt(tr.count)}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
                           </div>
-                          <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-rose-500 dark:bg-rose-400 rounded-full"
-                              style={{ width: `${Math.min(100, Math.max(2, r.sharePct))}%` }}
-                            />
-                          </div>
-                          {r.sampleRaw && (
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                              Contoh catatan: {r.sampleRaw}
-                            </p>
-                          )}
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </section>
@@ -1710,6 +2080,7 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                     </table>
                   </div>
                 </section>
+              </div>
               </div>
             )}
 
@@ -1910,9 +2281,25 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                   </section>
 
                   <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                      Kota Tujuan Teratas
-                    </h3>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                          Kota Tujuan Teratas
+                        </h3>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                          Menampilkan {Math.min(10, analytics.allRegions.length)} dari {fmtInt(analytics.allRegions.length)} kota
+                        </p>
+                      </div>
+                      {analytics.allRegions.length > 10 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllRegionsModal(true)}
+                          className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline shrink-0 cursor-pointer"
+                        >
+                          Lihat Semua ({fmtInt(analytics.allRegions.length)})
+                        </button>
+                      )}
+                    </div>
                     <div className="space-y-2.5">
                       {analytics.regionMix.length === 0 ? (
                         <div className="text-xs text-slate-400 py-4">
@@ -2103,6 +2490,25 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
             )}
           </>
         )}
+
+        <OrderDrilldownModal
+          open={drilldownModal.open}
+          title={drilldownModal.title}
+          subtitle={drilldownModal.subtitle}
+          records={drilldownModal.records}
+          mode={drilldownModal.mode}
+          initialResponsibility={drilldownModal.initialResponsibility}
+          onClose={() => setDrilldownModal((prev) => ({ ...prev, open: false }))}
+          onShowToast={onShowToast}
+        />
+
+        <AllRegionsModal
+          open={showAllRegionsModal}
+          regions={analytics.allRegions}
+          ordersWithCityCount={analytics.ordersWithCityCount}
+          ordersWithoutCityCount={analytics.ordersWithoutCityCount}
+          onClose={() => setShowAllRegionsModal(false)}
+        />
       </div>
     );
   }

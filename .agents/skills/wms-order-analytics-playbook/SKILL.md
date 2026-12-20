@@ -52,13 +52,16 @@ Metrik wajib per tier & per kurir: Total Pesanan, Pangsa %, Total Qty, Rasio Bat
 ### Pilar 3: Forensik Pembatalan & Pengembalian
 - **Rasio Pembatalan (`Cancel Rate`)** = `Cancelled / Total Orders × 100%`.
 - **Rasio Pengembalian (`Return Rate`)** = `Returned / Total Orders × 100%`.
-- **Klaster Alasan Batal Otomatis**:
-  - `Stok / Varian Kosong` (`stok`, `habis`, `sold`, `kosong`, `out of stock`, `varian`)
-  - `Dibatalkan Pembeli` (`pembeli`, `buyer`, `ubah pesanan`, `ganti alamat`, `berubah pikiran`, `pesan ulang`, `salah pilih`)
-  - `Pembayaran Gagal / Kadaluarsa` (`belum bayar`, `unpaid`, `payment`, `pembayaran`, `expired`, `otomatis oleh sistem`)
-  - `Kendala Kurir / Alamat` (`kurir`, `pickup`, `alamat`, `tidak terjangkau`, `gagal kirim`, `pengiriman`)
-  - `Pre-Order / Keterlambatan` (`terlambat`, `telat`, `pre-order`, `po`, `melewati batas`)
-  - `Lainnya / Tanpa Keterangan`
+- **Klaster Alasan Batal Otomatis (Prioritas Wajib `v2.86.1`)**:
+  1. `Stok / Varian Kosong` (**Internal**) — `produk habis`, `stok`, `habis`, `kosong`, `sold`, `out of stock`
+  2. `Keterlambatan / SLA Penjual` (**Internal**) — WAJIB dicek **SEBELUM** `otomatis oleh sistem` agar `Dibatalkan secara otomatis oleh sistem Shopee. Alasan: Penjual gagal mengirimkan pesanan tepat waktu` tidak salah masuk ke `Pembayaran Gagal`!
+  3. `Dibatalkan Penjual / Internal` (**Internal**) — `dibatalkan oleh penjual`, `paket ditarik`, `diamankan oleh cs`
+  4. `Pembayaran Gagal / Kadaluarsa` (**Pembeli & Bayar**) — `belum dibayar`, `terlambat membayar`, `unpaid`, `expired`
+  5. `Dibatalkan Pembeli` (**Pembeli & Bayar**) — `dibatalkan oleh pembeli`, `(user)`, `need to change`, `ubah pesanan`, `tidak perlu lagi`, `voucher`
+  6. `Kendala Kurir / Alamat` (**Kurir / Lainnya**) — `kurir`, `pickup`, `alamat tidak`, `tidak terjangkau`, `gagal kirim`
+  7. `Alasan Lainnya` / `Tanpa Keterangan / Sistem` (**Kurir / Lainnya**)
+- **Atribusi Tanggung Jawab (`classifyCancelResponsibility`) & Drill-Down 0-Egress**: Pisahkan **`Internal / Tim`** vs **`Pembeli & Bayar`** vs **`Kurir / Lainnya`** di tab `Pembatalan & Retur` (breakdown per Hari/Minggu/Bulan + expand variasi alasan + popup pesanan + Export CSV) dan di tab `Layanan & Kurir` (kolom/sub-baris `Internal` + tombol `Rincian Batal`).
+- **Daftar Semua Kota Tujuan (`AllRegionsModal`)**: Kartu `Kota Tujuan Teratas` menampilkan 10 teratas + tombol **`Lihat Semua (N)`** dengan pencarian, filter provinsi, dan pagination 50/hal.
 - **Watchlist SKU Batal Tinggi**: Daftar SKU dengan jumlah batal tertinggi & persentase batal terhadap total pesanan SKU tersebut (untuk audit akurasi stok/deskripsi produk).
 
 ### Pilar 4: Analisa Produk, Kategori, Size Mix & ABC Pareto (Fashion Retail)

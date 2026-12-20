@@ -4,6 +4,13 @@
 
 ---
 
+## v2.86.1 — 20 Desember 2026
+- **Drill-Down Pembatalan/Retur (Harian/Mingguan/Bulanan), Atribusi Batal Internal vs Pembeli di Layanan/Kurir, & Popup Semua Kota Tujuan (`orderAnalyticsSnapshotCodec.ts`, `orderAnalyticsService.ts`, `OrderAnalyticsDrilldownModals.tsx`, `OrderAnalyticsDashboardTab.tsx`, `.agents/skills/wms-order-analytics-playbook/SKILL.md`)**:
+  - **Fix Prioritas Klasifikasi Alasan Batal (`categorizeCancelReason` + `classifyCancelResponsibility`)**: Menangkap **`1.249` pembatalan `Keterlambatan / SLA Penjual`** yang sebelumnya terserap ke `Pembayaran Gagal / Kadaluarsa` karena cek `otomatis oleh sistem` terlalu awal; kini terpisah akurat antara **`Internal / Tim`** (`1.436`: `1.249` SLA penjual, `156` stok habis, `31` dibatalkan penjual/CS), **`Pembeli & Pembayaran`** (`16.722`), dan **`Kurir / Lainnya`** (`290`) — berlaku instan pada snapshot lama tanpa rebuild (**0 byte egress**).
+  - **Tab `Pembatalan & Retur`**: Menambahkan strip 4 kolom klik-drilldown (`Internal / Tim`, `Pembeli & Pembayaran`, `Kurir / Lainnya`, `Pengembalian / Retur`), tabel **Breakdown Pembatalan & Retur per Hari / Minggu / Bulan**, expand variasi alasan mentah di tiap klaster, serta **Popup Modal Rincian Pesanan (`OrderDrilldownModal`)** ber-pagination 50/hal, pencarian, filter pihak, & **Export CSV (0 byte egress)**.
+  - **Tab `Layanan & Kurir`**: Menambahkan rasio & jumlah batal **`Internal`** serta tombol **`Rincian Batal`** pada setiap baris **7 Tier Layanan** dan **Peringkat Ekspedisi / Kurir** untuk evaluasi performa tim vs pembeli/kurir.
+  - **Semua Kota Tujuan (`AllRegionsModal`)**: Memperjelas kartu `Kota Tujuan Teratas` (`Menampilkan 10 dari N kota`) dengan tombol **`Lihat Semua (N)`** membuka popup seluruh **`559+` kota** lengkap dengan pencarian, filter provinsi, sortir, dan pagination 50/hal.
+
 ## v2.86.0 — 20 Desember 2026
 - **Kompresi Snapshot Gzip Lossless Analisa Pesanan (`.json.gz`) + Auto-Delta Sync (`orderAnalyticsSnapshotCodec.ts`, `orderAnalyticsService.ts`, `OrderAnalyticsDashboardTab.tsx`, `balancingAnalyticsService.ts`, `tools/build_order_analytics_snapshot.cjs`)**:
   - **Zero-Risk & 0 Data Hilang**: Tabel operasional `online_orders` (Supabase B) **tidak diubah/dihapus 1 baris pun** sehingga seluruh flow impor, picking, lokasi rak, packing, handover kurir, pencarian arsip, dan retur tetap utuh 100%.

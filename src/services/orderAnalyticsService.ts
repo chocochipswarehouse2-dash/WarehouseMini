@@ -25,7 +25,9 @@ import {
   uploadBlobToAnalyticsStorage,
 } from './balancingAnalyticsService';
 import {
+  CancelResponsibility,
   categorizeCancelReason,
+  classifyCancelResponsibility,
   classifyShippingServiceTier,
   CompactOrderAnalyticsSnapshotV1,
   decodeCompactSnapshotToRecords,
@@ -44,13 +46,14 @@ import {
 
 export {
   categorizeCancelReason,
+  classifyCancelResponsibility,
   classifyShippingServiceTier,
   normalizeCourierBrand,
   ORDER_ANALYTICS_SNAPSHOT_ID,
   ORDER_ANALYTICS_SNAPSHOT_PATH,
   IDB_ORDER_ANALYTICS_SNAPSHOT_KEY,
 };
-export type { CompactOrderAnalyticsSnapshotV1 };
+export type { CancelResponsibility, CompactOrderAnalyticsSnapshotV1 };
 
 export type AnalyticsChannel =
   | 'shopee'
@@ -194,15 +197,52 @@ export interface YoYYearTotal {
   fairYtdPrevOrders: number | null;
 }
 
+export interface CancelBreakdownMiniRow {
+  category: string;
+  responsibility: CancelResponsibility;
+  orders: number;
+  shareOfCancelledPct: number;
+}
+
+export interface CancelReturnTrendPoint {
+  key: string;
+  label: string;
+  shortLabel: string;
+  totalOrders: number;
+  cancelledOrders: number;
+  cancelledInternalOrders: number;
+  cancelledBuyerPaymentOrders: number;
+  cancelledOtherOrders: number;
+  returnedOrders: number;
+  cancelledQty: number;
+  returnedQty: number;
+  cancelRatePct: number;
+  returnRatePct: number;
+  isPartial: boolean;
+}
+
+export interface RegionMixRow {
+  city: string;
+  province: string;
+  orders: number;
+  qty: number;
+  sharePct: number;
+}
+
 export interface ServiceTierRow {
   tier: ShippingServiceTierKey;
   label: string;
   totalOrders: number;
   netOrders: number;
   cancelledOrders: number;
+  internalCancelledOrders: number;
+  buyerPaymentCancelledOrders: number;
+  otherCancelledOrders: number;
   netQty: number;
   sharePct: number;
   cancelRatePct: number;
+  internalCancelRatePct: number;
+  cancelBreakdown: CancelBreakdownMiniRow[];
 }
 
 export interface CourierPerformanceRow {
@@ -212,9 +252,14 @@ export interface CourierPerformanceRow {
   totalOrders: number;
   netOrders: number;
   cancelledOrders: number;
+  internalCancelledOrders: number;
+  buyerPaymentCancelledOrders: number;
+  otherCancelledOrders: number;
   netQty: number;
   sharePct: number;
   cancelRatePct: number;
+  internalCancelRatePct: number;
+  cancelBreakdown: CancelBreakdownMiniRow[];
 }
 
 export interface ChannelComparisonRow {
@@ -234,10 +279,12 @@ export interface ChannelComparisonRow {
 
 export interface CancelReasonRow {
   category: string;
+  responsibility: CancelResponsibility;
   orders: number;
   qty: number;
   sharePct: number;
   sampleRaw: string;
+  topRawReasons: Array<{ text: string; count: number }>;
 }
 
 export interface HighCancelSkuRow {
@@ -310,12 +357,20 @@ export interface OrderAnalyticsResult {
   couriers: CourierPerformanceRow[];
   channels: ChannelComparisonRow[];
   cancelReasons: CancelReasonRow[];
+  cancelReturnTrend: CancelReturnTrendPoint[];
+  internalCancelTotalOrders: number;
+  buyerPaymentCancelTotalOrders: number;
+  otherCancelTotalOrders: number;
   highCancelSkus: HighCancelSkuRow[];
   topProducts: ProductAnalyticsRow[];
   abcSummary: AbcClassSummary[];
   categoryMix: DimensionMixRow[];
   sizeMix: DimensionMixRow[];
   regionMix: DimensionMixRow[];
+  allRegions: RegionMixRow[];
+  ordersWithCityCount: number;
+  ordersWithoutCityCount: number;
+  scopedPeriodRecords: AnalyticsOrderRecord[];
   dayOfWeek: DayOfWeekRow[];
   hourOfDay: HourOfDayRow[];
   peakDayLabel: string;
@@ -1705,12 +1760,43 @@ export function computeOrderAnalytics(
   });
 
   // ── 4. Service Tiers (7 Tier), Couriers, Channels, Cancellations ────────────
+  const buildCancelBreakdownMini = (
+    catCounts: Map<string, { responsibility: CancelResponsibility; orders: number }>,
+    totalCancelled: number
+  ): CancelBreakdownMiniRow[] =>
+    Array.from(catCounts.entries())
+      .map(([category, v]) => ({
+        category,
+        responsibility: v.responsibility,
+        orders: v.orders,
+        shareOfCancelledPct: totalCancelled > 0 ? (v.orders / totalCancelled) * 100 : 0,
+      }))
+      .sort((a, b) => b.orders - a.orders);
+
   const tierMap = new Map<
     ShippingServiceTierKey,
-    { total: number; net: number; cancelled: number; qty: number }
+    {
+      total: number;
+      net: number;
+      cancelled: number;
+      internalCancelled: number;
+      buyerPaymentCancelled: number;
+      otherCancelled: number;
+      qty: number;
+      cancelCats: Map<string, { responsibility: CancelResponsibility; orders: number }>;
+    }
   >();
   for (const t of ALL_SERVICE_TIERS) {
-    tierMap.set(t, { total: 0, net: 0, cancelled: 0, qty: 0 });
+    tierMap.set(t, {
+      total: 0,
+      net: 0,
+      cancelled: 0,
+      internalCancelled: 0,
+      buyerPaymentCancelled: 0,
+      otherCancelled: 0,
+      qty: 0,
+      cancelCats: new Map(),
+    });
   }
 
   const courierMap = new Map<
@@ -1719,8 +1805,12 @@ export function computeOrderAnalytics(
       total: number;
       net: number;
       cancelled: number;
+      internalCancelled: number;
+      buyerPaymentCancelled: number;
+      otherCancelled: number;
       qty: number;
       tierCounts: Record<ShippingServiceTierKey, number>;
+      cancelCats: Map<string, { responsibility: CancelResponsibility; orders: number }>;
     }
   >();
 
@@ -1736,7 +1826,23 @@ export function computeOrderAnalytics(
     }
   >();
 
-  const cancelReasonMap = new Map<string, { orders: number; qty: number; sampleRaw: string }>();
+  const cancelReasonMap = new Map<
+    string,
+    {
+      responsibility: CancelResponsibility;
+      orders: number;
+      qty: number;
+      sampleRaw: string;
+      rawCounts: Map<string, number>;
+    }
+  >();
+
+  const cancelReturnTrendMap = new Map<string, CancelReturnTrendPoint>();
+  let internalCancelTotalOrders = 0;
+  let buyerPaymentCancelTotalOrders = 0;
+  let otherCancelTotalOrders = 0;
+  let ordersWithCityCount = 0;
+  let ordersWithoutCityCount = 0;
 
   const skuMap = new Map<
     string,
@@ -1756,7 +1862,7 @@ export function computeOrderAnalytics(
 
   const categoryMap = new Map<string, { orders: number; qty: number }>();
   const sizeMap = new Map<string, { orders: number; qty: number }>();
-  const regionMap = new Map<string, { orders: number; qty: number }>();
+  const regionMap = new Map<string, { city: string; province: string; orders: number; qty: number }>();
   const dowAcc = DAY_LABELS_ID.map((d, idx) => ({
     dayIndex: idx,
     label: d.label,
@@ -1772,12 +1878,89 @@ export function computeOrderAnalytics(
     instantSamedayOrders: 0,
   }));
 
-  for (const r of currentRecords) {
+  const normalizedPeriodRecords: AnalyticsOrderRecord[] = [];
+
+  for (const rawRec of currentRecords) {
+    // Re-klasifikasi alasan batal dari teks mentah agar snapshot lama ikut akurat (0 byte egress)
+    const effectiveCancelCat =
+      rawRec.outcome === 'cancelled'
+        ? rawRec.cancelReasonRaw
+          ? categorizeCancelReason(rawRec.cancelReasonRaw)
+          : rawRec.cancelCategory || 'Tanpa Keterangan / Sistem'
+        : '';
+    const r: AnalyticsOrderRecord =
+      rawRec.outcome === 'cancelled' && effectiveCancelCat !== rawRec.cancelCategory
+        ? { ...rawRec, cancelCategory: effectiveCancelCat }
+        : rawRec;
+    normalizedPeriodRecords.push(r);
+
+    const cancelResp: CancelResponsibility =
+      r.outcome === 'cancelled'
+        ? classifyCancelResponsibility(effectiveCancelCat, r.cancelReasonRaw)
+        : 'courier_other';
+
+    // Cancel/Return Trend Bucket (mengikuti filter.granularity: daily / weekly / monthly)
+    let crKey = r.dateKeyWib;
+    let crLabel = formatShortDateId(r.dateKeyWib);
+    let crShortLabel = r.dateKeyWib.slice(8) + '/' + r.dateKeyWib.slice(5, 7);
+    let crPartial = r.dateKeyWib === todayKey;
+    if (filter.granularity === 'weekly') {
+      const ws = getWeekStartDateKey(r.dateKeyWib);
+      const we = shiftDateKey(ws, 6);
+      crKey = ws;
+      crLabel = `${formatShortDateId(ws)} – ${formatShortDateId(we)}`;
+      crShortLabel = formatShortDateId(ws);
+      crPartial = todayKey >= ws && todayKey <= we;
+    } else if (filter.granularity === 'monthly') {
+      crKey = r.monthKeyWib;
+      crLabel = formatMonthLabelId(r.monthKeyWib);
+      crShortLabel = `${MONTH_LABELS_ID[r.monthIndexWib]} '${String(r.yearWib).slice(2)}`;
+      crPartial = r.yearWib === todayParts.yearWib && r.monthIndexWib === todayParts.monthIndexWib;
+    }
+    let crPt = cancelReturnTrendMap.get(crKey);
+    if (!crPt) {
+      crPt = {
+        key: crKey,
+        label: crLabel,
+        shortLabel: crShortLabel,
+        totalOrders: 0,
+        cancelledOrders: 0,
+        cancelledInternalOrders: 0,
+        cancelledBuyerPaymentOrders: 0,
+        cancelledOtherOrders: 0,
+        returnedOrders: 0,
+        cancelledQty: 0,
+        returnedQty: 0,
+        cancelRatePct: 0,
+        returnRatePct: 0,
+        isPartial: crPartial,
+      };
+      cancelReturnTrendMap.set(crKey, crPt);
+    }
+    crPt.totalOrders += 1;
+    if (r.outcome === 'cancelled') {
+      crPt.cancelledOrders += 1;
+      crPt.cancelledQty += r.totalQty;
+      if (cancelResp === 'internal') crPt.cancelledInternalOrders += 1;
+      else if (cancelResp === 'buyer_payment') crPt.cancelledBuyerPaymentOrders += 1;
+      else crPt.cancelledOtherOrders += 1;
+    } else if (r.outcome === 'returned') {
+      crPt.returnedOrders += 1;
+      crPt.returnedQty += r.totalQty;
+    }
+
     // Tier
     const tAcc = tierMap.get(r.serviceTier)!;
     tAcc.total += 1;
-    if (r.outcome === 'cancelled') tAcc.cancelled += 1;
-    else if (r.outcome !== 'returned') {
+    if (r.outcome === 'cancelled') {
+      tAcc.cancelled += 1;
+      if (cancelResp === 'internal') tAcc.internalCancelled += 1;
+      else if (cancelResp === 'buyer_payment') tAcc.buyerPaymentCancelled += 1;
+      else tAcc.otherCancelled += 1;
+      const tc = tAcc.cancelCats.get(effectiveCancelCat) || { responsibility: cancelResp, orders: 0 };
+      tc.orders += 1;
+      tAcc.cancelCats.set(effectiveCancelCat, tc);
+    } else if (r.outcome !== 'returned') {
       tAcc.net += 1;
       tAcc.qty += r.totalQty;
     }
@@ -1789,6 +1972,9 @@ export function computeOrderAnalytics(
         total: 0,
         net: 0,
         cancelled: 0,
+        internalCancelled: 0,
+        buyerPaymentCancelled: 0,
+        otherCancelled: 0,
         qty: 0,
         tierCounts: {
           instant: 0,
@@ -1799,13 +1985,21 @@ export function computeOrderAnalytics(
           kargo: 0,
           pickup_other: 0,
         },
+        cancelCats: new Map(),
       };
       courierMap.set(r.courierNormalized, cAcc);
     }
     cAcc.total += 1;
     cAcc.tierCounts[r.serviceTier] += 1;
-    if (r.outcome === 'cancelled') cAcc.cancelled += 1;
-    else if (r.outcome !== 'returned') {
+    if (r.outcome === 'cancelled') {
+      cAcc.cancelled += 1;
+      if (cancelResp === 'internal') cAcc.internalCancelled += 1;
+      else if (cancelResp === 'buyer_payment') cAcc.buyerPaymentCancelled += 1;
+      else cAcc.otherCancelled += 1;
+      const cc = cAcc.cancelCats.get(effectiveCancelCat) || { responsibility: cancelResp, orders: 0 };
+      cc.orders += 1;
+      cAcc.cancelCats.set(effectiveCancelCat, cc);
+    } else if (r.outcome !== 'returned') {
       cAcc.net += 1;
       cAcc.qty += r.totalQty;
     }
@@ -1834,12 +2028,23 @@ export function computeOrderAnalytics(
 
     // Cancel reasons
     if (r.outcome === 'cancelled') {
-      const cat = r.cancelCategory || 'Tanpa Keterangan / Sistem';
-      const cr = cancelReasonMap.get(cat) || { orders: 0, qty: 0, sampleRaw: '' };
+      if (cancelResp === 'internal') internalCancelTotalOrders += 1;
+      else if (cancelResp === 'buyer_payment') buyerPaymentCancelTotalOrders += 1;
+      else otherCancelTotalOrders += 1;
+
+      const cr = cancelReasonMap.get(effectiveCancelCat) || {
+        responsibility: cancelResp,
+        orders: 0,
+        qty: 0,
+        sampleRaw: '',
+        rawCounts: new Map<string, number>(),
+      };
       cr.orders += 1;
       cr.qty += r.totalQty;
+      const rawLabel = r.cancelReasonRaw || '(Tanpa keterangan alasan)';
       if (!cr.sampleRaw && r.cancelReasonRaw) cr.sampleRaw = r.cancelReasonRaw;
-      cancelReasonMap.set(cat, cr);
+      cr.rawCounts.set(rawLabel, (cr.rawCounts.get(rawLabel) || 0) + 1);
+      cancelReasonMap.set(effectiveCancelCat, cr);
     }
 
     // Day of week & Hour of day
@@ -1858,11 +2063,22 @@ export function computeOrderAnalytics(
     }
 
     // Region (net orders)
-    if (r.outcome !== 'cancelled' && r.outcome !== 'returned' && r.city) {
-      const reg = regionMap.get(r.city) || { orders: 0, qty: 0 };
-      reg.orders += 1;
-      reg.qty += r.totalQty;
-      regionMap.set(r.city, reg);
+    if (r.outcome !== 'cancelled' && r.outcome !== 'returned') {
+      if (r.city) {
+        ordersWithCityCount += 1;
+        const reg = regionMap.get(r.city) || {
+          city: r.city,
+          province: r.province || '',
+          orders: 0,
+          qty: 0,
+        };
+        if (!reg.province && r.province) reg.province = r.province;
+        reg.orders += 1;
+        reg.qty += r.totalQty;
+        regionMap.set(r.city, reg);
+      } else {
+        ordersWithoutCityCount += 1;
+      }
     }
 
     // Items -> SKU, Category, Size Mix
@@ -1956,9 +2172,14 @@ export function computeOrderAnalytics(
       totalOrders: a.total,
       netOrders: a.net,
       cancelledOrders: a.cancelled,
+      internalCancelledOrders: a.internalCancelled,
+      buyerPaymentCancelledOrders: a.buyerPaymentCancelled,
+      otherCancelledOrders: a.otherCancelled,
       netQty: a.qty,
       sharePct: cur.totalOrders > 0 ? (a.total / cur.totalOrders) * 100 : 0,
       cancelRatePct: a.total > 0 ? (a.cancelled / a.total) * 100 : 0,
+      internalCancelRatePct: a.total > 0 ? (a.internalCancelled / a.total) * 100 : 0,
+      cancelBreakdown: buildCancelBreakdownMini(a.cancelCats, a.cancelled),
     };
   }).sort((a, b) => b.totalOrders - a.totalOrders);
 
@@ -1979,9 +2200,14 @@ export function computeOrderAnalytics(
         totalOrders: a.total,
         netOrders: a.net,
         cancelledOrders: a.cancelled,
+        internalCancelledOrders: a.internalCancelled,
+        buyerPaymentCancelledOrders: a.buyerPaymentCancelled,
+        otherCancelledOrders: a.otherCancelled,
         netQty: a.qty,
         sharePct: cur.totalOrders > 0 ? (a.total / cur.totalOrders) * 100 : 0,
         cancelRatePct: a.total > 0 ? (a.cancelled / a.total) * 100 : 0,
+        internalCancelRatePct: a.total > 0 ? (a.internalCancelled / a.total) * 100 : 0,
+        cancelBreakdown: buildCancelBreakdownMini(a.cancelCats, a.cancelled),
       };
     })
     .sort((a, b) => b.totalOrders - a.totalOrders);
@@ -2006,12 +2232,25 @@ export function computeOrderAnalytics(
   const cancelReasons: CancelReasonRow[] = Array.from(cancelReasonMap.entries())
     .map(([category, a]) => ({
       category,
+      responsibility: a.responsibility,
       orders: a.orders,
       qty: a.qty,
       sharePct: cur.cancelledOrders > 0 ? (a.orders / cur.cancelledOrders) * 100 : 0,
       sampleRaw: a.sampleRaw,
+      topRawReasons: Array.from(a.rawCounts.entries())
+        .map(([text, count]) => ({ text, count }))
+        .sort((x, y) => y.count - x.count)
+        .slice(0, 6),
     }))
     .sort((a, b) => b.orders - a.orders);
+
+  const cancelReturnTrend: CancelReturnTrendPoint[] = Array.from(cancelReturnTrendMap.values())
+    .map((pt) => ({
+      ...pt,
+      cancelRatePct: pt.totalOrders > 0 ? (pt.cancelledOrders / pt.totalOrders) * 100 : 0,
+      returnRatePct: pt.totalOrders > 0 ? (pt.returnedOrders / pt.totalOrders) * 100 : 0,
+    }))
+    .sort((a, b) => b.key.localeCompare(a.key));
 
   const allSkuRows = Array.from(skuMap.values());
 
@@ -2112,15 +2351,21 @@ export function computeOrderAnalytics(
     .slice(0, 14);
 
   const totalRegOrders = Array.from(regionMap.values()).reduce((s, x) => s + x.orders, 0);
-  const regionMix: DimensionMixRow[] = Array.from(regionMap.entries())
-    .map(([label, a]) => ({
-      label,
+  const allRegions: RegionMixRow[] = Array.from(regionMap.values())
+    .map((a) => ({
+      city: a.city,
+      province: a.province,
       orders: a.orders,
       qty: a.qty,
       sharePct: totalRegOrders > 0 ? (a.orders / totalRegOrders) * 100 : 0,
     }))
-    .sort((a, b) => b.orders - a.orders)
-    .slice(0, 10);
+    .sort((a, b) => b.orders - a.orders);
+  const regionMix: DimensionMixRow[] = allRegions.slice(0, 10).map((r) => ({
+    label: r.city,
+    orders: r.orders,
+    qty: r.qty,
+    sharePct: r.sharePct,
+  }));
 
   const dayOfWeek: DayOfWeekRow[] = dowAcc.map((d) => ({
     ...d,
@@ -2196,12 +2441,20 @@ export function computeOrderAnalytics(
     couriers,
     channels,
     cancelReasons,
+    cancelReturnTrend,
+    internalCancelTotalOrders,
+    buyerPaymentCancelTotalOrders,
+    otherCancelTotalOrders,
     highCancelSkus,
     topProducts: allProductsWithAbc,
     abcSummary,
     categoryMix,
     sizeMix,
     regionMix,
+    allRegions,
+    ordersWithCityCount,
+    ordersWithoutCityCount,
+    scopedPeriodRecords: normalizedPeriodRecords,
     dayOfWeek,
     hourOfDay,
     peakDayLabel: peakDay && peakDay.totalOrders > 0 ? peakDay.label : '-',
@@ -2438,6 +2691,94 @@ export async function exportOrderAnalyticsToExcel(
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
   const fileName = `Analisa_Pesanan_${kpi.periodStartKey}_sd_${kpi.periodEndKey}_${filter.granularity}.xlsx`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return fileName;
+}
+
+/**
+ * Ekspor CSV daftar pesanan hasil drill-down (0 byte egress, 100% Qty-Only).
+ */
+export function exportDrilldownOrdersCsv(title: string, records: AnalyticsOrderRecord[]): string {
+  const esc = (v: unknown) => {
+    const s = String(v ?? '').replace(/\r?\n/g, ' ');
+    return /[",;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const header = [
+    'Tanggal WIB',
+    'No. Pesanan',
+    'Kanal',
+    'Status Outcome',
+    'Kurir',
+    'Tier Layanan',
+    'Qty (pcs)',
+    'SKU Ringkas',
+    'Kategori Alasan',
+    'Tanggung Jawab',
+    'Alasan Lengkap',
+  ];
+  const respLabel: Record<CancelResponsibility, string> = {
+    internal: 'Internal / Tim',
+    buyer_payment: 'Pembeli & Pembayaran',
+    courier_other: 'Kurir / Lainnya',
+  };
+  const lines = [header.map(esc).join(',')];
+  for (const r of records) {
+    const cat =
+      r.outcome === 'cancelled'
+        ? r.cancelReasonRaw
+          ? categorizeCancelReason(r.cancelReasonRaw)
+          : r.cancelCategory || 'Tanpa Keterangan / Sistem'
+        : r.outcome === 'returned'
+          ? 'Pengembalian / Retur'
+          : '-';
+    const resp =
+      r.outcome === 'cancelled'
+        ? respLabel[classifyCancelResponsibility(cat, r.cancelReasonRaw)]
+        : '-';
+    const skus = r.items
+      .filter((it) => it.item_type === 'sale')
+      .map((it) => `${it.sku} (${it.qty})`)
+      .join(' | ');
+    lines.push(
+      [
+        r.dateKeyWib,
+        r.orderNo,
+        ANALYTICS_CHANNEL_LABELS[r.channel],
+        r.outcome === 'cancelled'
+          ? 'Batal'
+          : r.outcome === 'returned'
+            ? 'Retur'
+            : r.outcome === 'completed'
+              ? 'Selesai'
+              : 'Aktif',
+        r.courierNormalized,
+        SERVICE_TIER_LABELS[r.serviceTier],
+        r.totalQty,
+        skus || '-',
+        cat,
+        resp,
+        r.cancelReasonRaw || '-',
+      ]
+        .map(esc)
+        .join(',')
+    );
+  }
+  const safeName = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  const fileName = `Rincian_${safeName || 'pesanan'}.csv`;
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], {
+    type: 'text/csv;charset=utf-8;',
+  });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

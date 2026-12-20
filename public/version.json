@@ -1,14 +1,13 @@
 {
-  "version": "v2.86.0",
-  "versionCode": 1060,
+  "version": "v2.86.1",
+  "versionCode": 1061,
   "buildDate": "20 Desember 2026",
-  "buildHash": "wms-261220-v1060-2319",
-  "releaseTitle": "WMS v2.86.0 — Snapshot Terkompresi Gzip & Auto-Delta Analisa Pesanan",
+  "buildHash": "wms-261220-v1061-2335",
+  "releaseTitle": "WMS v2.86.1 — Drill-Down Pembatalan/Retur, Batal Internal Kurir & Semua Kota",
   "releaseNotes": [
-    "Kompresi lossless seluruh arsip online_orders ke .json.gz (Supabase C analytics-blobs, ~1.9 MB) tanpa mengubah data operasional Supabase B",
-    "Auto-Delta Sync: cek watermark ringan (~350B), cache IndexedDB, dan update otomatis saat ada impor pesanan baru",
-    "Single Source of Truth codec (orderAnalyticsSnapshotCodec.ts) + CLI tools/build_order_analytics_snapshot.cjs",
-    "Tombol 1-klik Kompresi Snapshot di tab Analisa saat ada update baru (tetap 100% Qty-Only)"
+    "Analisa Pesanan: breakdown pembatalan & retur per Hari/Minggu/Bulan, expand variasi alasan, popup daftar pesanan + Export CSV (0 byte egress)",
+    "Fix klasifikasi Keterlambatan/SLA Penjual (1.249 kasus tidak lagi masuk Pembayaran Gagal) & pemisahan Internal vs Pembeli di Layanan & Kurir",
+    "Popup Semua Kota Tujuan (559+ kota) dengan pencarian, filter provinsi, dan pagination 50/hal"
   ],
   "minSupportedVersion": "v2.0.0"
 }
