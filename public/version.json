@@ -1,14 +1,14 @@
 {
-  "version": "v2.85.0",
-  "versionCode": 1050,
+  "version": "v2.85.1",
+  "versionCode": 1051,
   "buildDate": "20 Desember 2026",
-  "buildHash": "wms-261220-v1050-1224",
-  "releaseTitle": "WMS v2.85.0 — Analisa Pesanan Menyeluruh, Impor ZIP/RAR & Auto-Tutup Picking Kadaluarsa",
+  "buildHash": "wms-261220-v1051-2300",
+  "releaseTitle": "WMS v2.85.1 — Fix Audit 12/12, 100% Qty-Only Analisa & Balancing, Indikator Pack ✓",
   "releaseNotes": [
-    "Dashboard Analisa Pesanan lintas kanal (Harian, Mingguan, Bulanan, YoY, Layanan Kirim, Pembatalan, Produk & Size Mix, Export Excel)",
-    "Dukungan impor pesanan langsung dari arsip .zip dan .rar di Shopee, TikTok/Tokopedia, Website, WooCommerce, dan IG Live",
-    "Auto-tutup tugas picking kadaluarsa (aturan 3 kondisi tanpa #OUT palsu), freeze hambatan picking, dan aksi Bersihkan Kadaluarsa",
-    "Pemisahan kolom SKU/Produk/Size/Qty di Rekap Cut-Off dan tahap Menunggu Pickup/Drop Manual/Alter"
+    "Analisa Pesanan: filter server-side by order_created_at (fix lonjakan 2026-12-12 827 pesanan terpotong), order=id.asc anti-duplikat, handed_over -> completed, dan kategori Master Produk lookup.category",
+    "100% Qty-Only: hapus analisa Value/Rp/AOV dari Analisa Pesanan & hapus toggle Nilai Rp dari Analisa & Balancing Stok",
+    "Manual/Alter: tambahkan indikator Pack ✓ pada baris progres dan rapikan tampilan PCK-... di Menunggu Pickup/Drop",
+    "Fix TS/runtime v2.85.0: PickingTasksView onNotify & onlineFulfilmentService mergeParsedOnlineWorkbooks"
   ],
   "minSupportedVersion": "v2.0.0"
 }

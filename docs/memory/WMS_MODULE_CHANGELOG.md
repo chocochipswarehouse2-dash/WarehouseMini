@@ -4,6 +4,17 @@
 
 ---
 
+## v2.85.1 — 20 Desember 2026
+- **Audit & Fix Lonjakan `12/12`, Klasifikasi `handed_over`, & Aturan Mutlak 100% Qty-Only Analisa Pesanan (`orderAnalyticsService.ts`, `OrderAnalyticsDashboardTab.tsx`, `.agents/skills/wms-order-analytics-playbook/SKILL.md`)**:
+  - **Root cause data `12/12` terpotong**: `online_orders` berisi `54.046` baris dan `49.352` arsip historis di-import pada `2026-12-20` (`created_at`). Query lama memfilter & mengurutkan dengan `created_at` dan membatasi `8.000`/`20.000` baris sehingga seluruh lonjakan nyata **`2026-12-12` (`827` pesanan: `761` Shopee, `58` TikTok, `8` Website; `~5×` hari normal)** terpotong menjadi `0` baris. Kini query memfilter server-side memakai **`order_created_at`** (ISO `gte`/`lt` untuk Shopee/Website/WooCommerce; `like */MM/YYYY*` untuk TikTok `DD/MM/YYYY`), memakai pagination **`order=id.asc`** (tiebreaker PK unik + dedup `${channel}:${orderNo}` untuk mencegah duplikat PostgREST), dan reuse cache otomatis saat rentang baru tercakup cache (**0 byte egress**).
+  - **Fix `wms_status = 'handed_over'`**: Sebanyak `39.332` baris `handed_over` sebelumnya salah dihitung sebagai `active_open`; kini diklasifikasikan akurat sebagai `completed` bersama `shipped`, `completed`, & `delivered`.
+  - **100% Qty-Only (tanpa analisa Value/Rp/AOV)**: Menghapus `revenue`, `netRevenue`, `aov`, `revenueCoveragePct`, tab grafik `Nilai`, dan kolom `Nilai Transaksi (Rp)` / `AOV (Rp)` dari layanan, UI, dan Excel export; mengganti kartu KPI ke-3 dengan **`Rata-rata / Hari`** (`ord` & `pcs/hari`).
+  - **Detektor Cakupan Arsip (`missingMonthsByChannel`)**: Menampilkan peringatan otomatis (0 byte egress) bila ada bulan arsip belum terimpor (audit live menemukan Shopee kosong di `2025-02` & `2026-02..2026-09`) agar perbandingan YoY tidak menyesatkan.
+- **Lock 100% Qty-Only di Analisa & Balancing Stok (`BalancingAnalyticsView.tsx`, `.agents/skills/wms-balancing-analytics-guardrails/SKILL.md`)**:
+  - Menghapus tombol toggle `Nilai Rp: Tampil/Tersembunyi` serta seluruh cabang `formatIdr` / `Omzet 2026` / `Growth Omzet` / `Nilai Stok` / `Harga`, sehingga seluruh modul Analisa & Balancing fokus murni pada Qty (`pcs`), pertumbuhan Qty (`growth_qty`), & rasio distribusi (`%`). Audit live Supabase C `dry-run` lolos (`ReturnCauseSum=52427 === ReturnYTD`, `core=92.8 KB`).
+- **Kejelasan Indikator Packing di Manual/Alter (`RekapOrderViews.tsx`)**:
+  - Menambahkan indikator **`Pack ✓`** pada baris progres Tabel Desktop (`Pick ✓ · Label ✓ · Pack ✓`) dan merapikan baris `Sudah Packing · HH.mm` + kode `PCK-...` (tidak lagi terpotong `PCK-... ·...`) di tampilan Tabel & Kartu. Verifikasi live memastikan pesanan `#MSCPJ-261211-Z9XD` (`PCK-261211-8794`) dan `#MSLMP-261210-79S2` (`PCK-261211-6094`) sah berpindah ke **`Menunggu Pickup/Drop`** karena memiliki record packing `sesuai` di `universal_packing_records`.
+
 ## v2.85.0 — 20 Desember 2026
 - **Dashboard Analisa Pesanan Menyeluruh Anti-SLOP + Playbook Permanen (`OrderAnalyticsDashboardTab.tsx`, `orderAnalyticsService.ts`, `PesananSayaView.tsx`, `.agents/skills/wms-order-analytics-playbook/SKILL.md`)**:
   - Menambahkan tab lazy-mounted **`Analisa`** di Halaman `Pesanan Saya` (diblokir mutlak untuk akun Store lewat `canAccessOrderAnalyticsTab`, 0 byte egress sampai tab dibuka).

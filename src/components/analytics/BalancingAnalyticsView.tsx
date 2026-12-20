@@ -84,7 +84,6 @@ type SortDir = 'asc' | 'desc';
 type RecSortKey = 'default' | 'qty' | 'value' | 'days' | 'sku' | 'donor' | 'receiver';
 
 const PAGE_SIZE = 50;
-const formatIdr = (v: unknown) => `Rp ${Math.round(Number(v) || 0).toLocaleString('id-ID')}`;
 const formatNum = (v: unknown) => Math.round(Number(v) || 0).toLocaleString('id-ID');
 
 const formatIsoDateTime = (iso?: string): string => {
@@ -181,32 +180,8 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
       return next;
     });
   };
-  const [showValue, setShowValue] = useState<boolean>(() => {
-    try {
-      return typeof window !== 'undefined' && window.localStorage.getItem('wms_balancing_show_value_v1') === '1';
-    } catch {
-      return false;
-    }
-  });
-  const toggleShowValue = () => {
-    setShowValue((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem('wms_balancing_show_value_v1', next ? '1' : '0');
-      } catch {
-        // ignore storage error
-      }
-      if (!next) {
-        if (balSort.key === 'value') setBalSort({ key: 'default', dir: 'desc' });
-        if (repSort.key === 'value') setRepSort({ key: 'default', dir: 'desc' });
-        if (pullSort.key === 'value') setPullSort({ key: 'default', dir: 'desc' });
-        if (catSort.key === 'price') setCatSort({ key: 'tot_sales_ytd', dir: 'desc' });
-        if (perfSort.key === 'amt_2026') setPerfSort({ key: 'qty_2026', dir: 'desc' });
-        if (perfSort.key === 'growth_amt') setPerfSort({ key: 'growth_qty', dir: 'desc' });
-      }
-      return next;
-    });
-  };
+  // Aturan permanen: Analisa & Balancing fokus murni Qty produk (tanpa analisa value / Rp)
+  const showValue = false;
 
   // Supabase C data state
   const [loadingCore, setLoadingCore] = useState(true);
@@ -671,33 +646,16 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
           </div>
 
           {core && (
-            <>
-              <button
-                type="button"
-                onClick={toggleShowValue}
-                className={`h-9 px-3 rounded-lg border font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                  showValue
-                    ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
-                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-                }`}
-                title={showValue ? 'Sembunyikan nilai Rp agar fokus pada Qty' : 'Tampilkan nilai Rp pada ringkasan & tabel'}
-              >
-                {showValue ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                <span className="hidden sm:inline">{showValue ? 'Nilai Rp: Tampil' : 'Nilai Rp: Tersembunyi'}</span>
-                <span className="sm:hidden">{showValue ? 'Rp: On' : 'Rp: Off'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={toggleHideSummary}
-                className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold flex items-center gap-1.5 cursor-pointer"
-                title={hideSummary ? 'Tampilkan ringkasan' : 'Sembunyikan ringkasan agar tabel lebih luas'}
-              >
-                {hideSummary ? <Eye className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" /> : <EyeOff className="w-3.5 h-3.5 text-slate-500" />}
-                <span className="hidden sm:inline">{hideSummary ? 'Tampilkan Ringkasan' : 'Sembunyikan Ringkasan'}</span>
-                {hideSummary ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={toggleHideSummary}
+              className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold flex items-center gap-1.5 cursor-pointer"
+              title={hideSummary ? 'Tampilkan ringkasan' : 'Sembunyikan ringkasan agar tabel lebih luas'}
+            >
+              {hideSummary ? <Eye className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" /> : <EyeOff className="w-3.5 h-3.5 text-slate-500" />}
+              <span className="hidden sm:inline">{hideSummary ? 'Tampilkan Ringkasan' : 'Sembunyikan Ringkasan'}</span>
+              {hideSummary ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+            </button>
           )}
 
           <button
@@ -806,7 +764,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                     <span className="text-xs font-semibold text-slate-400">/ {formatNum(interstoreSkus)} SKU</span>
                   </div>
                   <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    {showValue ? formatIdr(summary?.interstore_value) : `${formatNum(summary?.interstore_lines)} rute mutasi`}
+                    {`${formatNum(summary?.interstore_lines)} rute mutasi`}
                   </div>
                 </button>
 
@@ -823,7 +781,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                     </span>
                   </div>
                   <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    {showValue ? formatIdr(summary?.replenish_mp_value) : `${formatNum(summary?.replenish_mp_lines)} rute replenish`}
+                    {`${formatNum(summary?.replenish_mp_lines)} rute replenish`}
                   </div>
                 </button>
 
@@ -838,7 +796,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                     <span className="text-xs font-semibold text-slate-400">/ {formatNum(pullSkus)} SKU</span>
                   </div>
                   <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    {showValue ? formatIdr(summary?.pull_value) : `${formatNum(summary?.pull_lines)} rute penarikan`}
+                    {`${formatNum(summary?.pull_lines)} rute penarikan`}
                   </div>
                 </button>
 
@@ -848,17 +806,15 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                   className="p-3.5 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
                 >
                   <div className="text-[11px] font-semibold text-slate-500">
-                    {showValue ? 'Omzet & Terjual Tahun Ini' : 'Supply Gudang & Terjual (YTD)'}
+                    Supply Gudang &amp; Terjual (YTD)
                   </div>
                   <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">
                     {formatNum(core.metadata.total_sales_2026?.qty)} pcs
                   </div>
                   <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    {showValue
-                      ? formatIdr(core.metadata.total_sales_2026?.amount)
-                      : core.distribution_analytics
-                        ? `Supply Store ${formatNum(core.distribution_analytics.summary.supply_ytd_qty)} pcs`
-                        : 'Cakupan qty penjualan YTD'}
+                    {core.distribution_analytics
+                      ? `Supply Store ${formatNum(core.distribution_analytics.summary.supply_ytd_qty)} pcs`
+                      : 'Cakupan qty penjualan YTD'}
                   </div>
                 </button>
               </div>
@@ -1125,7 +1081,6 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                   {storeComp && (
                     <div className="flex flex-wrap gap-3 font-bold">
                       <span>Total Stok: <b className="font-mono text-indigo-600">{formatNum(storeComp.total_stock)} pcs</b></span>
-                      {showValue && <span>Nilai Stok: <b className="font-mono">{formatIdr(storeComp.total_value)}</b></span>}
                       <span>Penjualan Periode: <b className="font-mono text-emerald-600">{formatNum(storeComp[totSalesField])} pcs</b></span>
                     </div>
                   )}
@@ -1298,9 +1253,6 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                               <SortableTh label="SKU" colKey="sku" sortState={catSort} defaultDir="asc" onSort={(k, d) => { setCatSort(toggleSort(catSort.key, catSort.dir, k, d)); setCatPage(1); }} />
                               <SortableTh label="Produk & Varian" colKey="product_name" sortState={catSort} defaultDir="asc" onSort={(k, d) => { setCatSort(toggleSort(catSort.key, catSort.dir, k, d)); setCatPage(1); }} />
                               <th className="p-2.5">Kategori / Warna</th>
-                              {showValue && (
-                                <SortableTh label="Harga" colKey="price" align="right" sortState={catSort} onSort={(k, d) => { setCatSort(toggleSort(catSort.key, catSort.dir, k, d)); setCatPage(1); }} />
-                              )}
                               <SortableTh label="Total Stok" colKey="tot_stock" align="right" sortState={catSort} onSort={(k, d) => { setCatSort(toggleSort(catSort.key, catSort.dir, k, d)); setCatPage(1); }} />
                               <SortableTh label="Jual 30 Hr" colKey="tot_sales_l30" align="right" sortState={catSort} onSort={(k, d) => { setCatSort(toggleSort(catSort.key, catSort.dir, k, d)); setCatPage(1); }} />
                               <SortableTh label="Jual YTD" colKey="tot_sales_ytd" align="right" sortState={catSort} onSort={(k, d) => { setCatSort(toggleSort(catSort.key, catSort.dir, k, d)); setCatPage(1); }} />
@@ -1312,7 +1264,6 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                                 <td className="p-2.5 font-mono font-bold text-indigo-600 dark:text-indigo-400">{c.sku}</td>
                                 <td className="p-2.5 font-semibold">{c.product_name} <span className="text-slate-400">({c.variant})</span></td>
                                 <td className="p-2.5 text-[11px] text-slate-500">{c.macro_category} · {c.color_group}</td>
-                                {showValue && <td className="p-2.5 text-right font-mono">{formatIdr(c.price)}</td>}
                                 <td className="p-2.5 text-right font-mono font-bold">{formatNum(c.tot_stock)}</td>
                                 <td className="p-2.5 text-right font-mono">{formatNum(c.tot_sales_l30)}</td>
                                 <td className="p-2.5 text-right font-mono font-bold text-emerald-600">{formatNum(c.tot_sales_ytd)}</td>
@@ -1511,7 +1462,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                     <div>
                       <div className="font-extrabold">Performa Penjualan Outlet &amp; Kesehatan SKU ({perfSorted.length})</div>
                       <div className="text-[11px] text-slate-500">
-                        Angka 2025 adalah setahun penuh (12 bulan), sedangkan 2026 berjalan s/d {formatIsoDateShort(freshnessInfo.outMax)}. Growth dihitung dari kenaikan {showValue ? 'omzet Rp' : 'qty pcs terjual'}.
+                        Angka 2025 adalah setahun penuh (12 bulan), sedangkan 2026 berjalan s/d {formatIsoDateShort(freshnessInfo.outMax)}. Growth dihitung dari kenaikan qty pcs terjual.
                       </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full lg:w-auto">
@@ -1544,14 +1495,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                           <SortableTh label="Outlet" colKey="outlet" sortState={perfSort} defaultDir="asc" onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                           <SortableTh label="Jual 2025 (12 Bln)" colKey="qty_2025" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                           <SortableTh label="Jual 2026 (YTD)" colKey="qty_2026" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
-                          {showValue && (
-                            <SortableTh label="Omzet 2026" colKey="amt_2026" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
-                          )}
-                          {showValue ? (
-                            <SortableTh label="Growth Omzet" colKey="growth_amt" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
-                          ) : (
-                            <SortableTh label="Growth Qty" colKey="growth_qty" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
-                          )}
+                          <SortableTh label="Growth Qty" colKey="growth_qty" align="right" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                           <SortableTh label="Healthy / Fresh" colKey="healthy" align="center" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                           <SortableTh label="Overstock / Dead" colKey="overstock_dead" align="center" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
                           <SortableTh label="Stockout" colKey="stockout" align="center" sortState={perfSort} onSort={(k, d) => setPerfSort(toggleSort(perfSort.key, perfSort.dir, k, d))} />
@@ -1559,7 +1503,7 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                         {perfSorted.map((o: any) => {
-                          const growthVal = showValue ? Number(o.growth_amt) || 0 : Number(o.growth_qty) || 0;
+                          const growthVal = Number(o.growth_qty) || 0;
                           return (
                             <tr key={o.outlet}>
                               <td className="p-2.5">
@@ -1573,7 +1517,6 @@ export const BalancingAnalyticsView: React.FC<BalancingAnalyticsViewProps> = ({
                               </td>
                               <td className="p-2.5 text-right font-mono">{formatNum(o.qty_2025)}</td>
                               <td className="p-2.5 text-right font-mono font-bold">{formatNum(o.qty_2026)}</td>
-                              {showValue && <td className="p-2.5 text-right font-mono">{formatIdr(o.amt_2026)}</td>}
                               <td className={`p-2.5 text-right font-mono font-bold ${growthVal >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
                                 {growthVal > 0 ? `+${growthVal}%` : `${growthVal}%`}
                               </td>
@@ -1932,7 +1875,6 @@ const RecSortSelect: React.FC<{
       <option value="default:desc">Urut: Prioritas Sistem</option>
       <option value="qty:desc">Urut: Qty Terbanyak</option>
       <option value="qty:asc">Urut: Qty Terkecil</option>
-      {showValue && <option value="value:desc">Urut: Nilai Rp Terbesar</option>}
       <option value="days:desc">Urut: Umur Stok Terlama</option>
       <option value="days:asc">Urut: Umur Stok Terbaru</option>
       <option value="sku:asc">Urut: SKU A–Z</option>
@@ -2111,7 +2053,6 @@ const RecommendationSection: React.FC<{
                       <div className="font-semibold text-slate-900 dark:text-white">{r.product_name} ({r.variant})</div>
                       <div className="text-[10px] text-slate-500">
                         {r.macro_category}
-                        {showValue ? ` · ${formatIdr(r.price)}` : ''}
                       </div>
                     </td>
                     <td className="p-2.5">

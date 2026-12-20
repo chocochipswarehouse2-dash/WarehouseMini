@@ -13,9 +13,7 @@ import { isStandaloneArOrder } from '../utils/alterationUtils';
 import { hasPermission, isStoreAccountSession, isSuperadmin } from './permissions';
 import {
   fulfilmentSupabaseFetch,
-  getOrderFinancialSummary,
   OnlineMarketplace,
-  OnlineOrder,
 } from './onlineFulfilmentService';
 import { fetchManualShipments } from './gasManualShipment';
 import { fetchIgLiveOrdersFromSupabase, IGLiveOrder } from './igLiveService';
@@ -48,7 +46,6 @@ export interface AnalyticsOrderItem {
   nama_produk: string;
   size: string;
   qty: number;
-  revenue: number;
   item_type: 'sale' | 'gift' | 'packaging';
 }
 
@@ -74,8 +71,6 @@ export interface AnalyticsOrderRecord {
   city: string;
   province: string;
   totalQty: number;
-  revenue: number;
-  hasRevenue: boolean;
   items: AnalyticsOrderItem[];
 }
 
@@ -104,16 +99,14 @@ export interface AnalyticsKpiSummary {
   returnedOrders: AnalyticsDeltaMetric;
   totalQty: AnalyticsDeltaMetric;
   netQty: AnalyticsDeltaMetric;
-  netRevenue: AnalyticsDeltaMetric;
-  revenueOrdersCount: number;
-  revenueCoveragePct: number;
+  avgDailyOrders: number;
+  avgDailyNetQty: number;
   cancelRatePct: number;
   prevCancelRatePct: number;
   returnRatePct: number;
   fulfilmentCompletionPct: number;
   instantSamedaySharePct: number;
   upt: number;
-  aov: number;
   multiItemOrderPct: number;
   preorderSharePct: number;
   uniqueBuyers: number;
@@ -136,7 +129,6 @@ export interface TrendBucketPoint {
   cancelledOrders: number;
   returnedOrders: number;
   netQty: number;
-  netRevenue: number;
   instantSamedayOrders: number;
   movingAvg7Orders: number | null;
   isPartial: boolean;
@@ -147,7 +139,6 @@ export interface YoYMonthRow {
   monthLabel: string;
   byYearOrders: Record<number, number>;
   byYearQty: Record<number, number>;
-  byYearRevenue: Record<number, number>;
   byYearCancelRate: Record<number, number>;
   latestYear: number;
   prevYear: number | null;
@@ -163,7 +154,6 @@ export interface YoYYearTotal {
   cancelledOrders: number;
   returnedOrders: number;
   netQty: number;
-  netRevenue: number;
   cancelRatePct: number;
   isCurrentYear: boolean;
   fairYtdDeltaPct: number | null; // vs same-YTD prior year
@@ -177,7 +167,6 @@ export interface ServiceTierRow {
   netOrders: number;
   cancelledOrders: number;
   netQty: number;
-  netRevenue: number;
   sharePct: number;
   cancelRatePct: number;
 }
@@ -202,11 +191,8 @@ export interface ChannelComparisonRow {
   cancelledOrders: number;
   returnedOrders: number;
   netQty: number;
-  netRevenue: number;
-  revenueOrdersCount: number;
   sharePct: number;
   upt: number;
-  aov: number;
   instantSamedayPct: number;
   cancelRatePct: number;
   returnRatePct: number;
@@ -241,7 +227,6 @@ export interface ProductAnalyticsRow {
   netOrders: number;
   cancelledOrders: number;
   cancelRatePct: number;
-  netRevenue: number;
   qtySharePct: number;
   cumulativeQtySharePct: number;
   abcClass: 'A' | 'B' | 'C';
@@ -302,15 +287,23 @@ export interface OrderAnalyticsResult {
   peakDayLabel: string;
   peakHourLabel: string;
   totalRecordsAnalyzed: number;
+  missingMonthsByChannel: Array<{
+    channel: AnalyticsChannel;
+    label: string;
+    months: string[];
+  }>;
 }
 
 export interface AnalyticsDatasetResult {
   records: AnalyticsOrderRecord[];
   loadedMode: 'recent_190d' | 'full_history';
+  loadedStartKey: string; // '' berarti full history
+  loadedEndKey: string;
   fetchedAt: number;
   onlineRowsCount: number;
   manualRowsCount: number;
   igLiveRowsCount: number;
+  duplicateRowsSkipped: number;
   truncatedOnlineCap: boolean;
 }
 
@@ -648,38 +641,34 @@ function normalizeOnlineRowToAnalytics(row: any): AnalyticsOrderRecord | null {
   let outcome: AnalyticsOrderOutcome = 'active_open';
   if (wmsStatus === 'cancelled') outcome = 'cancelled';
   else if (wmsStatus === 'returned') outcome = 'returned';
-  else if (wmsStatus === 'shipped') outcome = 'completed';
+  else if (
+    wmsStatus === 'shipped' ||
+    wmsStatus === 'handed_over' ||
+    wmsStatus === 'completed' ||
+    wmsStatus === 'delivered'
+  ) {
+    outcome = 'completed';
+  }
 
   const rawItems: any[] = Array.isArray(row.items) ? row.items : [];
   const saleItems: AnalyticsOrderItem[] = [];
   let totalQty = 0;
-  let itemSumRevenue = 0;
 
   for (const it of rawItems) {
     const itemType =
       it?.item_type === 'gift' || it?.item_type === 'packaging' ? it.item_type : 'sale';
     const qty = Math.max(1, Number(it?.qty || 1));
-    const sub =
-      Number(it?.subtotal || 0) ||
-      (Number(it?.discounted_price || it?.original_price || 0) * qty);
     if (itemType === 'sale') {
       totalQty += qty;
-      if (sub > 0) itemSumRevenue += sub;
     }
     saleItems.push({
       sku: String(it?.sku || it?.sku_raw || '-').trim().toUpperCase(),
       nama_produk: String(it?.nama_produk || it?.sku || 'Produk').trim(),
       size: String(it?.size || '-').trim(),
       qty,
-      revenue: sub > 0 ? sub : 0,
       item_type: itemType,
     });
   }
-
-  const fin = getOrderFinancialSummary(row as OnlineOrder);
-  const finTotal =
-    fin && (Number(fin.order_total || 0) || Number(fin.buyer_paid || 0) || Number(fin.product_subtotal || 0));
-  const revenue = Math.max(0, Number(finTotal || itemSumRevenue || 0));
 
   const cancelRaw = String(row.cancel_reason || row.hold_reason || '').trim();
   const loc = normalizeCityLabel(row.city, row.province);
@@ -711,8 +700,6 @@ function normalizeOnlineRowToAnalytics(row: any): AnalyticsOrderRecord | null {
     city: loc.city,
     province: loc.province,
     totalQty: totalQty || saleItems.reduce((s, x) => s + x.qty, 0),
-    revenue,
-    hasRevenue: revenue > 0,
     items: saleItems,
   };
 }
@@ -737,7 +724,6 @@ function normalizeManualRowToAnalytics(o: ManualShipmentOrder): AnalyticsOrderRe
     nama_produk: String(it?.nama_produk || it?.namaProduk || it?.sku || 'Produk').trim(),
     size: String(it?.size || '-').trim(),
     qty: Math.max(1, Number(it?.qty || 1)),
-    revenue: 0,
     item_type: 'sale',
   }));
   const totalQty = items.reduce((s, it) => s + it.qty, 0);
@@ -775,8 +761,6 @@ function normalizeManualRowToAnalytics(o: ManualShipmentOrder): AnalyticsOrderRe
     city: loc.city,
     province: loc.province,
     totalQty,
-    revenue: 0,
-    hasRevenue: false,
     items,
   };
 }
@@ -794,19 +778,15 @@ function normalizeIgLiveRowToAnalytics(o: IGLiveOrder): AnalyticsOrderRecord | n
   const rawItems = Array.isArray(o.items) ? o.items : [];
   const items: AnalyticsOrderItem[] = rawItems.map((it) => {
     const qty = Math.max(1, Number(it?.qty || 1));
-    const harga = Math.max(0, Number(it?.harga || 0));
     return {
       sku: String(it?.sku || '-').trim().toUpperCase(),
       nama_produk: String(it?.nama_produk || it?.sku || 'Produk').trim(),
       size: String(it?.size || '-').trim(),
       qty,
-      revenue: harga * qty,
       item_type: 'sale',
     };
   });
   const totalQty = items.reduce((s, it) => s + it.qty, 0);
-  const itemsRev = items.reduce((s, it) => s + it.revenue, 0);
-  const revenue = Math.max(0, Number(o.total_bayar || 0) || itemsRev);
   const loc = normalizeCityLabel(o.kota_kabupaten, o.provinsi, o.alamat_lengkap);
 
   return {
@@ -831,8 +811,6 @@ function normalizeIgLiveRowToAnalytics(o: IGLiveOrder): AnalyticsOrderRecord | n
     city: loc.city,
     province: loc.province,
     totalQty,
-    revenue,
-    hasRevenue: revenue > 0,
     items,
   };
 }
@@ -864,12 +842,15 @@ const ONLINE_ANALYTICS_SELECT = [
 ].join(',');
 
 const ONLINE_PAGE_SIZE = 1000;
-const ONLINE_MAX_PAGES_RECENT = 8; // maks 8.000 baris untuk 190 hari
-const ONLINE_MAX_PAGES_FULL = 20; // maks 20.000 baris untuk YoY multi-tahun
+const ONLINE_MAX_PAGES_RECENT = 25; // maks 25.000 baris untuk jendela tanggal aktif (termasuk lonjakan 12/12)
+const ONLINE_MAX_PAGES_FULL = 65; // maks 65.000 baris untuk YoY multi-tahun (seluruh arsip 54rb+)
 
 interface AnalyticsCacheEntry {
   key: string;
+  channelSig: string;
   mode: 'recent_190d' | 'full_history';
+  loadedStartKey: string;
+  loadedEndKey: string;
   data: AnalyticsDatasetResult;
   expiresAt: number;
 }
@@ -890,68 +871,189 @@ export function doesFilterRequireFullHistory(filter: OrderAnalyticsFilter, nowMs
   return false;
 }
 
-async function fetchSlimOnlineOrdersForAnalytics(
-  marketplaces: OnlineMarketplace[],
-  mode: 'recent_190d' | 'full_history'
-): Promise<{ rows: any[]; truncated: boolean }> {
-  if (marketplaces.length === 0) return { rows: [], truncated: false };
+/**
+ * Hitung jendela tanggal [startKey..endKey] yang diperlukan untuk menarik data online_orders
+ * termasuk periode pembanding sebelumnya (PoP).
+ */
+export function resolveFetchWindowForFilter(
+  filter: OrderAnalyticsFilter,
+  nowMs = Date.now()
+): { startKey: string; endKey: string; isFullHistory: boolean } {
+  if (doesFilterRequireFullHistory(filter, nowMs)) {
+    return { startKey: '', endKey: '', isFullHistory: true };
+  }
+  const todayKey = getTodayWibDateKey(nowMs);
+  const todayParts = getWibParts(nowMs);
+  let startKey = shiftDateKey(todayKey, -29);
+  let endKey = todayKey;
 
-  const mpFilter =
-    marketplaces.length === 1
-      ? `marketplace=eq.${encodeURIComponent(marketplaces[0])}`
-      : `marketplace=in.(${marketplaces.map((m) => encodeURIComponent(m)).join(',')})`;
-
-  let dateFilter = '';
-  if (mode === 'recent_190d') {
-    const cutoffIso = new Date(Date.now() - 190 * DAY_MS).toISOString();
-    dateFilter = `&created_at=gte.${encodeURIComponent(cutoffIso)}`;
+  if (filter.preset === '7d') {
+    startKey = shiftDateKey(todayKey, -6);
+  } else if (filter.preset === '30d') {
+    startKey = shiftDateKey(todayKey, -29);
+  } else if (filter.preset === '90d') {
+    startKey = shiftDateKey(todayKey, -89);
+  } else if (filter.preset === 'mtd') {
+    startKey = `${todayParts.yearWib}-${String(todayParts.monthIndexWib + 1).padStart(2, '0')}-01`;
+  } else if (filter.preset === 'custom') {
+    if (filter.customStartDate) startKey = filter.customStartDate;
+    if (filter.customEndDate) endKey = filter.customEndDate;
+    if (startKey > endKey) {
+      const tmp = startKey;
+      startKey = endKey;
+      endKey = tmp;
+    }
   }
 
-  const maxPages = mode === 'full_history' ? ONLINE_MAX_PAGES_FULL : ONLINE_MAX_PAGES_RECENT;
-  const allRows: any[] = [];
+  const startMs = dateKeyToWibStartMs(startKey);
+  const endMs = dateKeyToWibStartMs(endKey);
+  const periodDays = Math.max(1, Math.round((endMs - startMs) / DAY_MS) + 1);
+  // Tambahkan periode pembanding sebelumnya + buffer 1 hari untuk batas timezone WIB/UTC
+  const fetchStartKey = shiftDateKey(startKey, -(periodDays + 1));
+  const fetchEndKey = shiftDateKey(endKey, 1);
+  return { startKey: fetchStartKey, endKey: fetchEndKey, isFullHistory: false };
+}
+
+function buildMonthYearTokensInRange(startKey: string, endKey: string): string[] {
+  const sm = startKey.match(/^(\d{4})-(\d{2})/);
+  const em = endKey.match(/^(\d{4})-(\d{2})/);
+  if (!sm || !em) return [];
+  let y = Number(sm[1]);
+  let m = Number(sm[2]);
+  const endY = Number(em[1]);
+  const endM = Number(em[2]);
+  const tokens: string[] = [];
+  let guard = 0;
+  while ((y < endY || (y === endY && m <= endM)) && guard < 36) {
+    tokens.push(`${String(m).padStart(2, '0')}/${y}`);
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+    guard += 1;
+  }
+  return tokens;
+}
+
+async function fetchOnlineMarketplacePaged(
+  queryBase: string,
+  maxPages: number
+): Promise<{ rows: any[]; truncated: boolean }> {
+  const rows: any[] = [];
   let truncated = false;
 
   for (let page = 0; page < maxPages; page++) {
     const offset = page * ONLINE_PAGE_SIZE;
-    const query = `select=${ONLINE_ANALYTICS_SELECT}&${mpFilter}${dateFilter}&order=created_at.desc&limit=${ONLINE_PAGE_SIZE}&offset=${offset}`;
+    // Wajib urutkan by `id.asc` (Primary Key unik) agar PostgREST offset pagination tidak pernah duplikat/terlewat
+    const query = `select=${ONLINE_ANALYTICS_SELECT}&${queryBase}&order=id.asc&limit=${ONLINE_PAGE_SIZE}&offset=${offset}`;
     const batch = await fulfilmentSupabaseFetch<any[]>('online_orders', 'GET', null, query);
     if (!Array.isArray(batch) || batch.length === 0) break;
-    allRows.push(...batch);
+    rows.push(...batch);
     if (batch.length < ONLINE_PAGE_SIZE) break;
     if (page === maxPages - 1) truncated = true;
   }
 
-  return { rows: allRows, truncated };
+  return { rows, truncated };
+}
+
+/**
+ * Mengambil online_orders berdasarkan `order_created_at` (bukan `created_at` waktu impor!),
+ * sehingga bulk-import arsip historis tidak pernah memotong lonjakan tanggal terbaru (mis. 12/12).
+ */
+async function fetchSlimOnlineOrdersForAnalytics(
+  marketplaces: OnlineMarketplace[],
+  mode: 'recent_190d' | 'full_history',
+  startKey = '',
+  endKey = ''
+): Promise<{ rows: any[]; truncated: boolean }> {
+  if (marketplaces.length === 0) return { rows: [], truncated: false };
+
+  const maxPages = mode === 'full_history' ? ONLINE_MAX_PAGES_FULL : ONLINE_MAX_PAGES_RECENT;
+  const isoMarketplaces = marketplaces.filter((m) => m !== 'tiktok');
+  const needTiktok = marketplaces.includes('tiktok');
+
+  if (mode === 'full_history' || !startKey || !endKey) {
+    const mpFilter =
+      marketplaces.length === 1
+        ? `marketplace=eq.${encodeURIComponent(marketplaces[0])}`
+        : `marketplace=in.(${marketplaces.map((m) => encodeURIComponent(m)).join(',')})`;
+    return fetchOnlineMarketplacePaged(mpFilter, maxPages);
+  }
+
+  const endExclusiveKey = shiftDateKey(endKey, 1);
+  const tasks: Array<Promise<{ rows: any[]; truncated: boolean }>> = [];
+
+  if (isoMarketplaces.length > 0) {
+    const mpFilter =
+      isoMarketplaces.length === 1
+        ? `marketplace=eq.${encodeURIComponent(isoMarketplaces[0])}`
+        : `marketplace=in.(${isoMarketplaces.map((m) => encodeURIComponent(m)).join(',')})`;
+    const dateFilter = `&order_created_at=gte.${encodeURIComponent(startKey)}&order_created_at=lt.${encodeURIComponent(endExclusiveKey)}`;
+    tasks.push(fetchOnlineMarketplacePaged(`${mpFilter}${dateFilter}`, maxPages));
+  }
+
+  if (needTiktok) {
+    // TikTok menyimpan order_created_at dalam format DD/MM/YYYY HH:mm:ss
+    const monthTokens = buildMonthYearTokensInRange(startKey, endKey);
+    const tiktokDateFilter =
+      monthTokens.length > 0 && monthTokens.length <= 14
+        ? `&or=(${monthTokens.map((t) => `order_created_at.like.*${encodeURIComponent(`/${t}`)}*`).join(',')})`
+        : '';
+    tasks.push(fetchOnlineMarketplacePaged(`marketplace=eq.tiktok${tiktokDateFilter}`, maxPages));
+  }
+
+  const settled = await Promise.all(tasks);
+  const combined: any[] = [];
+  let truncated = false;
+  for (const res of settled) {
+    combined.push(...res.rows);
+    if (res.truncated) truncated = true;
+  }
+  return { rows: combined, truncated };
 }
 
 export async function fetchOrderAnalyticsDataset(params: {
   allowedChannels: AnalyticsChannel[];
   mode: 'recent_190d' | 'full_history';
+  startKey?: string;
+  endKey?: string;
   forceRefresh?: boolean;
 }): Promise<AnalyticsDatasetResult> {
-  const { allowedChannels, mode, forceRefresh = false } = params;
+  const { allowedChannels, mode, startKey = '', endKey = '', forceRefresh = false } = params;
   const sortedChannels = [...allowedChannels].sort();
   const channelSig = sortedChannels.join(',');
-  const cacheKey = `${channelSig}::${mode}`;
-  const fullKey = `${channelSig}::full_history`;
+  const effectiveStart = mode === 'full_history' ? '' : startKey;
+  const effectiveEnd = mode === 'full_history' ? '' : endKey;
+  const cacheKey = `${channelSig}::${mode}::${effectiveStart}..${effectiveEnd}`;
+  const now = Date.now();
 
   if (!forceRefresh) {
-    // Jika full_history sudah ada di cache & belum kedaluwarsa, pakai langsung bahkan untuk mode recent_190d (0 byte egress!)
-    const fullCached = analyticsMemoryCache.get(fullKey);
-    if (fullCached && fullCached.expiresAt > Date.now()) {
-      return fullCached.data;
-    }
-    const cached = analyticsMemoryCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.data;
+    // Reuse cache yang sudah mencakup seluruh rentang yang diminta (0 byte egress!)
+    for (const entry of analyticsMemoryCache.values()) {
+      if (entry.channelSig !== channelSig || entry.expiresAt <= now) continue;
+      if (entry.mode === 'full_history') {
+        return entry.data;
+      }
+      if (
+        mode !== 'full_history' &&
+        effectiveStart &&
+        effectiveEnd &&
+        entry.loadedStartKey &&
+        entry.loadedEndKey &&
+        entry.loadedStartKey <= effectiveStart &&
+        entry.loadedEndKey >= effectiveEnd
+      ) {
+        return entry.data;
+      }
     }
     const pending = analyticsInflight.get(cacheKey);
     if (pending) return pending;
   }
 
   const run = (async (): Promise<AnalyticsDatasetResult> => {
-    const onlineMarketplaces = sortedChannels.filter(
-      (c): c is OnlineMarketplace =>
+    const onlineMarketplaces: OnlineMarketplace[] = sortedChannels.filter(
+      (c): c is 'shopee' | 'tiktok' | 'website' | 'woocommerce' =>
         c === 'shopee' || c === 'tiktok' || c === 'website' || c === 'woocommerce'
     );
     const needManual = sortedChannels.includes('manual') || sortedChannels.includes('alter');
@@ -959,7 +1061,12 @@ export async function fetchOrderAnalyticsDataset(params: {
 
     const [onlineRes, manualRows, igLiveRows] = await Promise.all([
       onlineMarketplaces.length > 0
-        ? fetchSlimOnlineOrdersForAnalytics(onlineMarketplaces, mode).catch((err) => {
+        ? fetchSlimOnlineOrdersForAnalytics(
+            onlineMarketplaces,
+            mode,
+            effectiveStart,
+            effectiveEnd
+          ).catch((err) => {
             console.warn('[OrderAnalytics] Gagal memuat online_orders:', err);
             return { rows: [] as any[], truncated: false };
           })
@@ -980,35 +1087,64 @@ export async function fetchOrderAnalyticsDataset(params: {
 
     const records: AnalyticsOrderRecord[] = [];
     const allowedSet = new Set<AnalyticsChannel>(sortedChannels);
+    const seenOrderKeys = new Set<string>();
+    let duplicateRowsSkipped = 0;
 
     for (const row of onlineRes.rows) {
       const rec = normalizeOnlineRowToAnalytics(row);
-      if (rec && allowedSet.has(rec.channel)) records.push(rec);
+      if (!rec || !allowedSet.has(rec.channel)) continue;
+      const dedupKey = `${rec.channel}:${rec.orderNo}`;
+      if (rec.orderNo && seenOrderKeys.has(dedupKey)) {
+        duplicateRowsSkipped += 1;
+        continue;
+      }
+      if (rec.orderNo) seenOrderKeys.add(dedupKey);
+      records.push(rec);
     }
 
     for (const o of manualRows) {
       const rec = normalizeManualRowToAnalytics(o);
-      if (rec && allowedSet.has(rec.channel)) records.push(rec);
+      if (!rec || !allowedSet.has(rec.channel)) continue;
+      const dedupKey = `${rec.channel}:${rec.orderNo}`;
+      if (rec.orderNo && seenOrderKeys.has(dedupKey)) {
+        duplicateRowsSkipped += 1;
+        continue;
+      }
+      if (rec.orderNo) seenOrderKeys.add(dedupKey);
+      records.push(rec);
     }
 
     for (const o of igLiveRows) {
       const rec = normalizeIgLiveRowToAnalytics(o);
-      if (rec && allowedSet.has(rec.channel)) records.push(rec);
+      if (!rec || !allowedSet.has(rec.channel)) continue;
+      const dedupKey = `${rec.channel}:${rec.orderNo}`;
+      if (rec.orderNo && seenOrderKeys.has(dedupKey)) {
+        duplicateRowsSkipped += 1;
+        continue;
+      }
+      if (rec.orderNo) seenOrderKeys.add(dedupKey);
+      records.push(rec);
     }
 
     const result: AnalyticsDatasetResult = {
       records,
       loadedMode: mode,
+      loadedStartKey: effectiveStart,
+      loadedEndKey: effectiveEnd,
       fetchedAt: Date.now(),
       onlineRowsCount: onlineRes.rows.length,
       manualRowsCount: manualRows.length,
       igLiveRowsCount: igLiveRows.length,
+      duplicateRowsSkipped,
       truncatedOnlineCap: onlineRes.truncated,
     };
 
     analyticsMemoryCache.set(cacheKey, {
       key: cacheKey,
+      channelSig,
       mode,
+      loadedStartKey: effectiveStart,
+      loadedEndKey: effectiveEnd,
       data: result,
       expiresAt: Date.now() + ANALYTICS_CACHE_TTL_MS,
     });
@@ -1148,8 +1284,6 @@ export function computeOrderAnalytics(
     let returnedOrders = 0;
     let totalQty = 0;
     let netQty = 0;
-    let netRevenue = 0;
-    let revenueOrdersCount = 0;
     let instantSamedayOrders = 0;
     let multiItemNetOrders = 0;
     let preorderOrders = 0;
@@ -1173,10 +1307,6 @@ export function computeOrderAnalytics(
         if (r.totalQty >= 2) multiItemNetOrders += 1;
         if (r.outcome === 'completed') completedOrders += 1;
         else activeOpenOrders += 1;
-        if (r.hasRevenue && r.revenue > 0) {
-          netRevenue += r.revenue;
-          revenueOrdersCount += 1;
-        }
         if (r.buyerKey) {
           buyerCounts.set(r.buyerKey, (buyerCounts.get(r.buyerKey) || 0) + 1);
         }
@@ -1197,8 +1327,6 @@ export function computeOrderAnalytics(
       returnedOrders,
       totalQty,
       netQty,
-      netRevenue,
-      revenueOrdersCount,
       instantSamedayOrders,
       multiItemNetOrders,
       preorderOrders,
@@ -1219,9 +1347,8 @@ export function computeOrderAnalytics(
     returnedOrders: computeDelta(cur.returnedOrders, prev.returnedOrders),
     totalQty: computeDelta(cur.totalQty, prev.totalQty),
     netQty: computeDelta(cur.netQty, prev.netQty),
-    netRevenue: computeDelta(cur.netRevenue, prev.netRevenue),
-    revenueOrdersCount: cur.revenueOrdersCount,
-    revenueCoveragePct: cur.netOrders > 0 ? (cur.revenueOrdersCount / cur.netOrders) * 100 : 0,
+    avgDailyOrders: cur.totalOrders / Math.max(1, range.periodDays),
+    avgDailyNetQty: cur.netQty / Math.max(1, range.periodDays),
     cancelRatePct: cur.totalOrders > 0 ? (cur.cancelledOrders / cur.totalOrders) * 100 : 0,
     prevCancelRatePct: prev.totalOrders > 0 ? (prev.cancelledOrders / prev.totalOrders) * 100 : 0,
     returnRatePct: cur.totalOrders > 0 ? (cur.returnedOrders / cur.totalOrders) * 100 : 0,
@@ -1229,7 +1356,6 @@ export function computeOrderAnalytics(
     instantSamedaySharePct:
       cur.totalOrders > 0 ? (cur.instantSamedayOrders / cur.totalOrders) * 100 : 0,
     upt: cur.netOrders > 0 ? cur.netQty / cur.netOrders : 0,
-    aov: cur.revenueOrdersCount > 0 ? cur.netRevenue / cur.revenueOrdersCount : 0,
     multiItemOrderPct: cur.netOrders > 0 ? (cur.multiItemNetOrders / cur.netOrders) * 100 : 0,
     preorderSharePct: cur.totalOrders > 0 ? (cur.preorderOrders / cur.totalOrders) * 100 : 0,
     uniqueBuyers: cur.uniqueBuyers,
@@ -1258,7 +1384,6 @@ export function computeOrderAnalytics(
         cancelledOrders: 0,
         returnedOrders: 0,
         netQty: 0,
-        netRevenue: 0,
         instantSamedayOrders: 0,
         movingAvg7Orders: null,
         isPartial: key === todayKey,
@@ -1305,7 +1430,6 @@ export function computeOrderAnalytics(
         cancelledOrders: 0,
         returnedOrders: 0,
         netQty: 0,
-        netRevenue: 0,
         instantSamedayOrders: 0,
         movingAvg7Orders: null,
         isPartial,
@@ -1324,7 +1448,6 @@ export function computeOrderAnalytics(
     } else {
       b.netOrders += 1;
       b.netQty += r.totalQty;
-      b.netRevenue += r.revenue;
     }
   }
 
@@ -1347,7 +1470,7 @@ export function computeOrderAnalytics(
   const yearSet = new Set<number>();
   const yearMonthAcc = new Map<
     string,
-    { total: number; net: number; cancelled: number; returned: number; qty: number; rev: number }
+    { total: number; net: number; cancelled: number; returned: number; qty: number }
   >();
   const yearYtdSameDayAcc = new Map<number, number>();
   const todayMmDd = todayKey.slice(5); // MM-DD
@@ -1357,7 +1480,7 @@ export function computeOrderAnalytics(
     const ymKey = `${r.yearWib}-${r.monthIndexWib}`;
     let acc = yearMonthAcc.get(ymKey);
     if (!acc) {
-      acc = { total: 0, net: 0, cancelled: 0, returned: 0, qty: 0, rev: 0 };
+      acc = { total: 0, net: 0, cancelled: 0, returned: 0, qty: 0 };
       yearMonthAcc.set(ymKey, acc);
     }
     acc.total += 1;
@@ -1366,7 +1489,6 @@ export function computeOrderAnalytics(
     else {
       acc.net += 1;
       acc.qty += r.totalQty;
-      acc.rev += r.revenue;
     }
     if (r.dateKeyWib.slice(5) <= todayMmDd) {
       yearYtdSameDayAcc.set(r.yearWib, (yearYtdSameDayAcc.get(r.yearWib) || 0) + 1);
@@ -1380,14 +1502,12 @@ export function computeOrderAnalytics(
   const yoyMonthlyRows: YoYMonthRow[] = MONTH_LABELS_ID.map((monthLabel, mIdx) => {
     const byYearOrders: Record<number, number> = {};
     const byYearQty: Record<number, number> = {};
-    const byYearRevenue: Record<number, number> = {};
     const byYearCancelRate: Record<number, number> = {};
 
     for (const yr of yoyYears) {
       const acc = yearMonthAcc.get(`${yr}-${mIdx}`);
       byYearOrders[yr] = acc ? acc.total : 0;
       byYearQty[yr] = acc ? acc.qty : 0;
-      byYearRevenue[yr] = acc ? acc.rev : 0;
       byYearCancelRate[yr] = acc && acc.total > 0 ? (acc.cancelled / acc.total) * 100 : 0;
     }
 
@@ -1401,7 +1521,6 @@ export function computeOrderAnalytics(
       monthLabel,
       byYearOrders,
       byYearQty,
-      byYearRevenue,
       byYearCancelRate,
       latestYear,
       prevYear,
@@ -1419,7 +1538,6 @@ export function computeOrderAnalytics(
     let cancelledOrders = 0;
     let returnedOrders = 0;
     let netQty = 0;
-    let netRevenue = 0;
     for (let mIdx = 0; mIdx < 12; mIdx++) {
       const acc = yearMonthAcc.get(`${yr}-${mIdx}`);
       if (!acc) continue;
@@ -1428,7 +1546,6 @@ export function computeOrderAnalytics(
       cancelledOrders += acc.cancelled;
       returnedOrders += acc.returned;
       netQty += acc.qty;
-      netRevenue += acc.rev;
     }
     const isCurrentYear = yr === todayParts.yearWib;
     const priorYr = idx > 0 ? yoyYears[idx - 1] : null;
@@ -1458,7 +1575,6 @@ export function computeOrderAnalytics(
       cancelledOrders,
       returnedOrders,
       netQty,
-      netRevenue,
       cancelRatePct: totalOrders > 0 ? (cancelledOrders / totalOrders) * 100 : 0,
       isCurrentYear,
       fairYtdDeltaPct,
@@ -1469,10 +1585,10 @@ export function computeOrderAnalytics(
   // ── 4. Service Tiers (7 Tier), Couriers, Channels, Cancellations ────────────
   const tierMap = new Map<
     ShippingServiceTierKey,
-    { total: number; net: number; cancelled: number; qty: number; rev: number }
+    { total: number; net: number; cancelled: number; qty: number }
   >();
   for (const t of ALL_SERVICE_TIERS) {
-    tierMap.set(t, { total: 0, net: 0, cancelled: 0, qty: 0, rev: 0 });
+    tierMap.set(t, { total: 0, net: 0, cancelled: 0, qty: 0 });
   }
 
   const courierMap = new Map<
@@ -1494,8 +1610,6 @@ export function computeOrderAnalytics(
       cancelled: number;
       returned: number;
       qty: number;
-      rev: number;
-      revOrders: number;
       instantSameday: number;
     }
   >();
@@ -1515,7 +1629,6 @@ export function computeOrderAnalytics(
       cancelledOrders: number;
       returnedOrders: number;
       cancelledQty: number;
-      netRevenue: number;
     }
   >();
 
@@ -1545,7 +1658,6 @@ export function computeOrderAnalytics(
     else if (r.outcome !== 'returned') {
       tAcc.net += 1;
       tAcc.qty += r.totalQty;
-      tAcc.rev += r.revenue;
     }
 
     // Courier
@@ -1585,8 +1697,6 @@ export function computeOrderAnalytics(
         cancelled: 0,
         returned: 0,
         qty: 0,
-        rev: 0,
-        revOrders: 0,
         instantSameday: 0,
       };
       channelMap.set(r.channel, chAcc);
@@ -1598,10 +1708,6 @@ export function computeOrderAnalytics(
     else {
       chAcc.net += 1;
       chAcc.qty += r.totalQty;
-      if (r.hasRevenue && r.revenue > 0) {
-        chAcc.rev += r.revenue;
-        chAcc.revOrders += 1;
-      }
     }
 
     // Cancel reasons
@@ -1659,8 +1765,9 @@ export function computeOrderAnalytics(
         .trim()
         .toUpperCase();
       const rawCat =
-        (lookup?.found && lookup.product?.kategori ? String(lookup.product.kategori).trim() : '') ||
-        'Lainnya';
+        (lookup?.found
+          ? String(lookup.category || lookup.masterItem?.kategori || '').trim()
+          : '') || 'Lainnya';
       // Ambil level kategori yang ringkas (mis. CLOTHING/TOP/BLOUSE -> TOP / BLOUSE atau segmen utama)
       const catSegments = rawCat.split('/').map((s) => s.trim()).filter(Boolean);
       const displayCat =
@@ -1679,7 +1786,6 @@ export function computeOrderAnalytics(
           cancelledOrders: 0,
           returnedOrders: 0,
           cancelledQty: 0,
-          netRevenue: 0,
         };
         skuMap.set(cleanSku, sAcc);
       }
@@ -1696,7 +1802,6 @@ export function computeOrderAnalytics(
         sAcc.cancelledQty += it.qty;
       } else if (r.outcome !== 'returned') {
         sAcc.netQty += it.qty;
-        sAcc.netRevenue += it.revenue;
 
         // Category mix
         const cm = categoryMap.get(displayCat) || { orders: 0, qty: 0 };
@@ -1730,7 +1835,6 @@ export function computeOrderAnalytics(
       netOrders: a.net,
       cancelledOrders: a.cancelled,
       netQty: a.qty,
-      netRevenue: a.rev,
       sharePct: cur.totalOrders > 0 ? (a.total / cur.totalOrders) * 100 : 0,
       cancelRatePct: a.total > 0 ? (a.cancelled / a.total) * 100 : 0,
     };
@@ -1769,11 +1873,8 @@ export function computeOrderAnalytics(
       cancelledOrders: a.cancelled,
       returnedOrders: a.returned,
       netQty: a.qty,
-      netRevenue: a.rev,
-      revenueOrdersCount: a.revOrders,
       sharePct: cur.totalOrders > 0 ? (a.total / cur.totalOrders) * 100 : 0,
       upt: a.net > 0 ? a.qty / a.net : 0,
-      aov: a.revOrders > 0 ? a.rev / a.revOrders : 0,
       instantSamedayPct: a.total > 0 ? (a.instantSameday / a.total) * 100 : 0,
       cancelRatePct: a.total > 0 ? (a.cancelled / a.total) * 100 : 0,
       returnRatePct: a.total > 0 ? (a.returned / a.total) * 100 : 0,
@@ -1840,7 +1941,6 @@ export function computeOrderAnalytics(
       netOrders: s.netOrders,
       cancelledOrders: s.cancelledOrders,
       cancelRatePct: s.totalOrders > 0 ? (s.cancelledOrders / s.totalOrders) * 100 : 0,
-      netRevenue: s.netRevenue,
       qtySharePct: totalSkuNetQty > 0 ? (s.netQty / totalSkuNetQty) * 100 : 0,
       cumulativeQtySharePct: cumPct,
       abcClass,
@@ -1913,6 +2013,57 @@ export function computeOrderAnalytics(
   const peakDay = [...dayOfWeek].sort((a, b) => b.totalOrders - a.totalOrders)[0];
   const peakHour = [...hourOfDay].sort((a, b) => b.totalOrders - a.totalOrders)[0];
 
+  // Deteksi bulan kosong per kanal dalam rentang tahun yang tersedia (0 byte egress)
+  const channelMonthPresence = new Map<AnalyticsChannel, Set<string>>();
+  const channelRange = new Map<AnalyticsChannel, { min: string; max: string }>();
+  for (const r of scopedRecords) {
+    let mSet = channelMonthPresence.get(r.channel);
+    if (!mSet) {
+      mSet = new Set<string>();
+      channelMonthPresence.set(r.channel, mSet);
+    }
+    mSet.add(r.monthKeyWib);
+    const rg = channelRange.get(r.channel);
+    if (!rg) {
+      channelRange.set(r.channel, { min: r.monthKeyWib, max: r.monthKeyWib });
+    } else {
+      if (r.monthKeyWib < rg.min) rg.min = r.monthKeyWib;
+      if (r.monthKeyWib > rg.max) rg.max = r.monthKeyWib;
+    }
+  }
+  const missingMonthsByChannel: Array<{
+    channel: AnalyticsChannel;
+    label: string;
+    months: string[];
+  }> = [];
+  for (const [ch, rg] of channelRange.entries()) {
+    const mSet = channelMonthPresence.get(ch)!;
+    if (mSet.size < 2) continue;
+    const sm = rg.min.split('-').map(Number);
+    const em = rg.max.split('-').map(Number);
+    let y = sm[0];
+    let m = sm[1];
+    const missing: string[] = [];
+    let guard = 0;
+    while ((y < em[0] || (y === em[0] && m <= em[1])) && guard < 48) {
+      const mk = `${y}-${String(m).padStart(2, '0')}`;
+      if (!mSet.has(mk)) missing.push(mk);
+      m += 1;
+      if (m > 12) {
+        m = 1;
+        y += 1;
+      }
+      guard += 1;
+    }
+    if (missing.length > 0) {
+      missingMonthsByChannel.push({
+        channel: ch,
+        label: ANALYTICS_CHANNEL_LABELS[ch],
+        months: missing,
+      });
+    }
+  }
+
   return {
     kpi,
     trendSeries,
@@ -1937,6 +2088,7 @@ export function computeOrderAnalytics(
         ? `${String(peakHour.hour).padStart(2, '0')}:00–${String((peakHour.hour + 1) % 24).padStart(2, '0')}:00 WIB`
         : '-',
     totalRecordsAnalyzed: currentRecords.length,
+    missingMonthsByChannel,
   };
 }
 
@@ -1985,11 +2137,11 @@ export async function exportOrderAnalyticsToExcel(
     { metric: 'Pesanan Batal', current: kpi.cancelledOrders.current, previous: kpi.cancelledOrders.previous, delta: kpi.cancelledOrders.deltaPct !== null ? `${kpi.cancelledOrders.deltaPct.toFixed(1)}%` : '-' },
     { metric: 'Pesanan Pengembalian / Retur', current: kpi.returnedOrders.current, previous: kpi.returnedOrders.previous, delta: kpi.returnedOrders.deltaPct !== null ? `${kpi.returnedOrders.deltaPct.toFixed(1)}%` : '-' },
     { metric: 'Total Qty Bersih (pcs)', current: kpi.netQty.current, previous: kpi.netQty.previous, delta: kpi.netQty.deltaPct !== null ? `${kpi.netQty.deltaPct.toFixed(1)}%` : '-' },
-    { metric: 'Nilai Transaksi Tercatat (Rp)', current: Math.round(kpi.netRevenue.current), previous: Math.round(kpi.netRevenue.previous), delta: kpi.netRevenue.deltaPct !== null ? `${kpi.netRevenue.deltaPct.toFixed(1)}%` : '-' },
+    { metric: 'Rata-rata Pesanan / Hari', current: Number(kpi.avgDailyOrders.toFixed(1)), previous: '-', delta: `${kpi.periodDays} hari` },
+    { metric: 'Rata-rata Qty Bersih / Hari (pcs)', current: Number(kpi.avgDailyNetQty.toFixed(1)), previous: '-', delta: `${kpi.periodDays} hari` },
     { metric: 'Rasio Pembatalan (%)', current: Number(kpi.cancelRatePct.toFixed(2)), previous: Number(kpi.prevCancelRatePct.toFixed(2)), delta: `${(kpi.cancelRatePct - kpi.prevCancelRatePct).toFixed(2)} pp` },
     { metric: 'Porsi Instan + Same Day (%)', current: Number(kpi.instantSamedaySharePct.toFixed(2)), previous: '-', delta: '-' },
     { metric: 'Units Per Transaction (UPT)', current: Number(kpi.upt.toFixed(2)), previous: '-', delta: '-' },
-    { metric: 'Average Order Value / AOV (Rp)', current: Math.round(kpi.aov), previous: '-', delta: `Cakupan ${kpi.revenueCoveragePct.toFixed(0)}%` },
     { metric: 'Pesanan Multi-Item (>= 2 pcs) %', current: Number(kpi.multiItemOrderPct.toFixed(2)), previous: '-', delta: '-' },
     { metric: 'Repeat Buyer (%)', current: Number(kpi.repeatBuyerPct.toFixed(2)), previous: '-', delta: `${kpi.uniqueBuyers} pembeli unik` },
     { metric: 'Hari Puncak', current: analytics.peakDayLabel, previous: '-', delta: '-' },
@@ -2007,7 +2159,6 @@ export async function exportOrderAnalyticsToExcel(
     { header: 'Retur', key: 'returnedOrders', width: 12 },
     { header: 'Qty Bersih (pcs)', key: 'netQty', width: 16 },
     { header: 'Instan + Same Day', key: 'instantSamedayOrders', width: 18 },
-    { header: 'Nilai Transaksi (Rp)', key: 'netRevenue', width: 20 },
     { header: 'Status Periode', key: 'status', width: 16 },
   ];
   wsTrend.addRows(
@@ -2019,11 +2170,10 @@ export async function exportOrderAnalyticsToExcel(
       returnedOrders: pt.returnedOrders,
       netQty: pt.netQty,
       instantSamedayOrders: pt.instantSamedayOrders,
-      netRevenue: Math.round(pt.netRevenue),
       status: pt.isPartial ? 'Berjalan (*)' : 'Penuh',
     }))
   );
-  styleHeaderRow(wsTrend, 9);
+  styleHeaderRow(wsTrend, 8);
 
   // Sheet 3: Perbandingan YoY
   const wsYoy = wb.addWorksheet('Perbandingan YoY');
@@ -2122,7 +2272,6 @@ export async function exportOrderAnalyticsToExcel(
     { header: 'Pangsa Qty (%)', key: 'qtySharePct', width: 15 },
     { header: 'Kumulatif (%)', key: 'cumulativeQtySharePct', width: 15 },
     { header: 'Rasio Batal (%)', key: 'cancelRatePct', width: 15 },
-    { header: 'Nilai Transaksi (Rp)', key: 'netRevenue', width: 20 },
   ];
   wsProd.addRows(
     analytics.topProducts.map((p) => ({
@@ -2130,10 +2279,9 @@ export async function exportOrderAnalyticsToExcel(
       qtySharePct: Number(p.qtySharePct.toFixed(2)),
       cumulativeQtySharePct: Number(p.cumulativeQtySharePct.toFixed(2)),
       cancelRatePct: Number(p.cancelRatePct.toFixed(2)),
-      netRevenue: Math.round(p.netRevenue),
     }))
   );
-  styleHeaderRow(wsProd, 11);
+  styleHeaderRow(wsProd, 10);
 
   // Sheet 7: Perbandingan Kanal
   const wsCh = wb.addWorksheet('Perbandingan Kanal');
@@ -2144,7 +2292,6 @@ export async function exportOrderAnalyticsToExcel(
     { header: 'Pesanan Bersih', key: 'netOrders', width: 15 },
     { header: 'Qty Bersih', key: 'netQty', width: 13 },
     { header: 'UPT', key: 'upt', width: 10 },
-    { header: 'AOV (Rp)', key: 'aov', width: 16 },
     { header: 'Instan+SameDay (%)', key: 'instantSamedayPct', width: 18 },
     { header: 'Rasio Batal (%)', key: 'cancelRatePct', width: 15 },
     { header: 'Rasio Retur (%)', key: 'returnRatePct', width: 15 },
@@ -2157,13 +2304,12 @@ export async function exportOrderAnalyticsToExcel(
       netOrders: c.netOrders,
       netQty: c.netQty,
       upt: Number(c.upt.toFixed(2)),
-      aov: Math.round(c.aov),
       instantSamedayPct: Number(c.instantSamedayPct.toFixed(2)),
       cancelRatePct: Number(c.cancelRatePct.toFixed(2)),
       returnRatePct: Number(c.returnRatePct.toFixed(2)),
     }))
   );
-  styleHeaderRow(wsCh, 10);
+  styleHeaderRow(wsCh, 9);
 
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], {

@@ -542,18 +542,18 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
       if (totalClosed > 0) {
         invalidatePickingListCache();
         await loadPickingList(true);
-        showToast(
-          'success',
-          `${totalClosed} batch kadaluarsa dibersihkan (${res.closedPackedBatches} sudah packing/kirim, ${res.closedCancelledBatches} dibatalkan).`
+        onNotify(
+          `${totalClosed} batch kadaluarsa dibersihkan (${res.closedPackedBatches} sudah packing/kirim, ${res.closedCancelledBatches} dibatalkan).`,
+          'success'
         );
       } else {
-        showToast(
-          'info',
-          `Semua ${res.checkedActiveBatches} batch pesanan aktif masih valid (belum ada yang kadaluarsa).`
+        onNotify(
+          `Semua ${res.checkedActiveBatches} batch pesanan aktif masih valid (belum ada yang kadaluarsa).`,
+          'info'
         );
       }
     } catch (err: any) {
-      showToast('error', err?.message || 'Gagal membersihkan tugas picking kadaluarsa.');
+      onNotify(err?.message || 'Gagal membersihkan tugas picking kadaluarsa.', 'error');
     } finally {
       setIsSweepingExpired(false);
     }

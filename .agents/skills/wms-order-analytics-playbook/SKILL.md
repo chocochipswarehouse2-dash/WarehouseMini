@@ -10,19 +10,18 @@ Skill ini mendefinisikan metodologi analisa pesanan menyeluruh, definisi rumus b
 
 ---
 
-## 1. Sumber Data & Filosofi Qty-First + Revenue Parsial-Aware
+## 1. Sumber Data & Filosofi 100% Qty-Only (TANPA Analisa Value/Rp)
 1. **Lintas Kanal Terpadu**:
    - **Supabase B (`online_orders`)**: `shopee`, `tiktok` (TikTok & Tokopedia), `website`, `woocommerce`.
    - **Supabase A (`manual_shipment`)**: `manual` (Manual Shipment Store) & `alter` (Alter/Permak) — mengecualikan baris `DELETED` dan `RTR-` / `[RETUR_BARANG]:`.
    - **Supabase A (`ig_live_orders`)**: `iglive`.
-2. **Qty-First & Transparansi Nominal**:
-   - Semua metrik inti dihitung berbasis **Jumlah Pesanan** dan **Total Qty (pcs)** agar akurat lintas seluruh kanal (termasuk Manual Shipment / Alter yang secara alami tidak menyimpan nominal rupiah).
-   - **Nilai Transaksi (GMV/Omzet)** dan **AOV** hanya dihitung dari pesanan yang benar-benar memiliki data harga/subtotal valid (`revenue > 0`), disertai indikator cakupan data nominal (`revenueCoveragePct`) agar pengambil keputusan tidak terkecoh oleh nol palsu.
+2. **Aturan Mutlak Qty-Only (DILARANG Analisa Value/Rp/AOV)**:
+   - Seluruh metrik, grafik, KPI, tabel, dan ekspor Excel **WAJIB** berbasis **Jumlah Pesanan**, **Qty Produk (`pcs`)**, **Rata-rata/Hari**, **UPT**, serta rasio operasional (`%`). **DILARANG** menampilkan atau menghitung `GMV`, `Omzet`, `Nilai Transaksi (Rp)`, maupun `AOV`.
 3. **Klasifikasi Outcome Pesanan (Baku)**:
    - `cancelled`: `wms_status === 'cancelled'` atau `status === 'batal'`.
    - `returned`: `wms_status === 'returned'`.
-   - `completed`: `wms_status === 'shipped'` atau `status` termasuk `dikirim` / `selesai` / `diambil`.
-   - `active_open`: pesanan aktif dalam proses (`new`, `preorder`, `processing`, `packed`, `ready_pickup`, `hold_cancel`, `check`, `pending`, `diterima`, `diproses`, `siap_diproses`, `siap_kirim`).
+   - `completed`: `wms_status === 'shipped'` / **`'handed_over'`** / `'completed'` / `'delivered'` (wajib mencakup `handed_over` — pada audit live 20 Des 2026 terdapat `39.332` baris `handed_over`!), atau `status` termasuk `dikirim` / `selesai` / `diambil`.
+   - `active_open`: pesanan aktif dalam proses (`new`, `preorder`, `processing`, `packed`, `ready_pickup`, `hold_cancel`, `hold`, `check`, `pending`, `diterima`, `diproses`, `siap_diproses`, `siap_kirim`).
    - **Pesanan Bersih (Net Orders)** = `Total Pesanan - Cancelled - Returned`.
 
 ---
@@ -100,9 +99,12 @@ Ekspor dinamis via `exceljs` menghasilkan 7 sheet siap pakai untuk manajemen:
 1. **Isolasi Akun Store (Mutlak)**: `canAccessOrderAnalyticsTab(session)` WAJIB mengembalikan `false` untuk `isStoreAccountSession(session)`. Akun Store tidak pernah melihat tab Analisa dan memicu **0 byte egress**.
 2. **Lazy-Mount Strict**: Data analisa HANYA ditarik ketika user mengklik tab `Analisa`.
 3. **Slim Column Projection (`online_orders`)**: Hanya menarik kolom analitik inti — DILARANG `select=*` (buang `shipping_address`, `manual_edit_logs`, `buyer_note`, `seller_note`, `ship_by_deadline`, dll.).
-4. **Progressive Window Loading**:
-   - Preset `7D`, `30D`, `90D`, `MTD` hanya menarik jendela `190 hari terakhir` (cukup untuk perbandingan periode sebelumnya) — hemat egress harian.
-   - Histori multi-tahun (`YTD`, `YoY / Semua Tahun`, atau tanggal custom > 180 hari) hanya ditarik *on-demand* saat pengguna memilihnya.
+4. **Server-Side Filter by `order_created_at` & Unique Tiebreaker Pagination (Lesson Insiden 12/12 `v2.85.1`)**:
+   - **DILARANG** memfilter atau mengurutkan `online_orders` dengan `created_at` (waktu impor DB)! Saat arsip historis di-bulk-import (`49.352` baris pada `2026-12-20`), `created_at` meleset dan membuat batas halaman memotong habis lonjakan **`2026-12-12` (`827` pesanan nyata -> `0` terbaca!)**.
+   - **WAJIB** memfilter server-side memakai **`order_created_at`**: ISO (`gte.YYYY-MM-DD&lt.YYYY-MM-DD+1`) untuk `shopee`/`website`/`woocommerce`, dan `or=(order_created_at.like.*%2FMM%2FYYYY*,...)` untuk `tiktok` (`DD/MM/YYYY HH:mm:ss`).
+   - **WAJIB** memakai `order=id.asc` (Primary Key unik) + dedup client-side `${channel}:${orderNo}` agar PostgREST offset pagination tidak pernah menggandakan baris saat timestamp sama.
+   - **Progressive Window & Smart Cache Coverage**: Preset `7D`, `30D`, `90D`, `MTD`, `Custom` hanya menarik jendela `[prevStart..end]` yang dibutuhkan (buffer ±1 hari WIB) dan di-reuse otomatis saat rentang baru tercakup cache (0 byte egress). Histori multi-tahun (`YTD`, `Semua Tahun / YoY`) tetap *on-demand*.
+   - **Detektor Bulan Kosong (`missingMonthsByChannel`)**: Tampilkan peringatan otomatis (0 byte egress) bila ada bulan arsip belum terimpor agar YoY tidak menyesatkan.
 5. **10-Menit SWR Cache & In-Flight Dedup**: Dataset analisa disimpan di cache memori 10 menit; `manual_shipment` dan `ig_live_orders` memanfaatkan SWR + IndexedDB + Watermark ~150B yang sudah ada.
 6. **DILARANG menaruh `productCatalog` di dependency `useEffect` fetch Supabase** — enrichment Master Produk dijalankan murni via `useMemo` di client.
 

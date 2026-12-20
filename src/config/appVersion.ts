@@ -15,21 +15,35 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.85.0",
-  "versionCode": 1050,
+  "version": "v2.85.1",
+  "versionCode": 1051,
   "buildDate": "20 Desember 2026",
-  "buildHash": "wms-261220-v1050-1224",
-  "releaseTitle": "WMS v2.85.0 — Analisa Pesanan Menyeluruh, Impor ZIP/RAR & Auto-Tutup Picking Kadaluarsa",
+  "buildHash": "wms-261220-v1051-2300",
+  "releaseTitle": "WMS v2.85.1 — Fix Audit 12/12, 100% Qty-Only Analisa & Balancing, Indikator Pack ✓",
   "releaseNotes": [
-    "Dashboard Analisa Pesanan lintas kanal (Harian, Mingguan, Bulanan, YoY, Layanan Kirim, Pembatalan, Produk & Size Mix, Export Excel)",
-    "Dukungan impor pesanan langsung dari arsip .zip dan .rar di Shopee, TikTok/Tokopedia, Website, WooCommerce, dan IG Live",
-    "Auto-tutup tugas picking kadaluarsa (aturan 3 kondisi tanpa #OUT palsu), freeze hambatan picking, dan aksi Bersihkan Kadaluarsa",
-    "Pemisahan kolom SKU/Produk/Size/Qty di Rekap Cut-Off dan tahap Menunggu Pickup/Drop Manual/Alter"
+    "Analisa Pesanan: filter server-side by order_created_at (fix lonjakan 2026-12-12 827 pesanan terpotong), order=id.asc anti-duplikat, handed_over -> completed, dan kategori Master Produk lookup.category",
+    "100% Qty-Only: hapus analisa Value/Rp/AOV dari Analisa Pesanan & hapus toggle Nilai Rp dari Analisa & Balancing Stok",
+    "Manual/Alter: tambahkan indikator Pack ✓ pada baris progres dan rapikan tampilan PCK-... di Menunggu Pickup/Drop",
+    "Fix TS/runtime v2.85.0: PickingTasksView onNotify & onlineFulfilmentService mergeParsedOnlineWorkbooks"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.85.0",
+    "versionCode": 1050,
+    "buildDate": "20 Desember 2026",
+    "buildHash": "wms-261220-v1050-1224",
+    "releaseTitle": "WMS v2.85.0 — Analisa Pesanan Menyeluruh, Impor ZIP/RAR & Auto-Tutup Picking Kadaluarsa",
+    "releaseNotes": [
+      "Dashboard Analisa Pesanan lintas kanal (Harian, Mingguan, Bulanan, YoY, Layanan Kirim, Pembatalan, Produk & Size Mix, Export Excel)",
+      "Dukungan impor pesanan langsung dari arsip .zip dan .rar di Shopee, TikTok/Tokopedia, Website, WooCommerce, dan IG Live",
+      "Auto-tutup tugas picking kadaluarsa (aturan 3 kondisi tanpa #OUT palsu), freeze hambatan picking, dan aksi Bersihkan Kadaluarsa",
+      "Pemisahan kolom SKU/Produk/Size/Qty di Rekap Cut-Off dan tahap Menunggu Pickup/Drop Manual/Alter"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.84.5",
     "versionCode": 1045,
@@ -113,21 +127,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Tambahkan tombol format kertas 'A6 · 2 QR (Besar)' (2 label atas-bawah per lembar A6) pada tab Cetak Lokasi Rak.",
       "Tambahkan aturan .a6-sheet:last-child agar tidak ada halaman kosong di akhir cetakan A6."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.83.5",
-    "versionCode": 1035,
-    "buildDate": "17 Desember 2026",
-    "buildHash": "wms-261217-v1035-1151",
-    "releaseTitle": "WMS v2.83.5 — Format Inline Warna | Size Stiker QR Thermal",
-    "releaseNotes": [
-      "Ubah tampilan warna & ukuran stiker QR 50x20mm menjadi format inline rapi 'Warna",
-      "Size' (mis. Pink",
-      "S) tanpa kotak bingkai.",
-      "Sinkronkan format inline 'Warna",
-      "Size' pada SingleThermalLabel, thermalBarcodeEngine, dan KatalogBarcodeModal dengan proteksi anti-terpotong pada token ukuran."
     ],
     "minSupportedVersion": "v2.0.0"
   }

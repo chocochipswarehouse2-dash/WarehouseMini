@@ -1130,14 +1130,20 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                   : '';
                                 return (
                                   <div
-                                    className="text-[10px] text-amber-700 dark:text-amber-300 flex items-center gap-1 min-w-0"
+                                    className="text-[10px] text-amber-700 dark:text-amber-300 space-y-0.5 min-w-0"
                                     title={`Sudah Packing${packInfo.packing_no ? ` (${packInfo.packing_no})` : ''}${packInfo.packed_by ? ` oleh ${packInfo.packed_by}` : ''}`}
                                   >
-                                    <PackageCheck className="w-3 h-3 shrink-0" />
-                                    <span className="truncate font-mono tabular-nums">
-                                      {packInfo.packing_no || 'Sudah Packing'}
-                                      {packTime ? ` · ${packTime}` : ''}
-                                    </span>
+                                    <div className="flex items-center gap-1 font-semibold">
+                                      <PackageCheck className="w-3 h-3 shrink-0" />
+                                      <span>
+                                        Sudah Packing{packTime ? ` · ${packTime}` : ''}
+                                      </span>
+                                    </div>
+                                    {packInfo.packing_no && (
+                                      <div className="font-mono text-[9.5px] opacity-85 truncate tabular-nums">
+                                        {packInfo.packing_no}
+                                      </div>
+                                    )}
                                   </div>
                                 );
                               })()}
@@ -1263,18 +1269,25 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                 )}
                               </div>
 
-                              {/* Print progress indicator */}
-                              {!isStoreUser && (
-                                <div className="flex items-center gap-1.5 text-[9.5px] font-semibold text-slate-400">
-                                  <span className={order.is_picking_printed ? 'text-emerald-600 dark:text-emerald-400' : ''}>
-                                    Pick {order.is_picking_printed ? '✓' : '–'}
-                                  </span>
-                                  <span>·</span>
-                                  <span className={order.is_label_printed ? 'text-emerald-600 dark:text-emerald-400' : ''}>
-                                    Label {order.is_label_printed ? '✓' : '–'}
-                                  </span>
-                                </div>
-                              )}
+                              {/* Print & Packing progress indicator */}
+                              {!isStoreUser && (() => {
+                                const isPacked = Boolean(getOrderPackingInfo?.(order));
+                                return (
+                                  <div className="flex items-center gap-1.5 flex-wrap text-[9.5px] font-semibold text-slate-400">
+                                    <span className={order.is_picking_printed ? 'text-emerald-600 dark:text-emerald-400' : ''}>
+                                      Pick {order.is_picking_printed ? '✓' : '–'}
+                                    </span>
+                                    <span>·</span>
+                                    <span className={order.is_label_printed ? 'text-emerald-600 dark:text-emerald-400' : ''}>
+                                      Label {order.is_label_printed ? '✓' : '–'}
+                                    </span>
+                                    <span>·</span>
+                                    <span className={isPacked ? 'text-emerald-600 dark:text-emerald-400' : ''}>
+                                      Pack {isPacked ? '✓' : '–'}
+                                    </span>
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </td>
 
@@ -1779,9 +1792,18 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                   {(() => {
                     const packInfo = getOrderPackingInfo?.(order);
                     if (!packInfo || order.status === 'batal') return null;
+                    const packTime = packInfo.packed_at
+                      ? new Date(packInfo.packed_at).toLocaleTimeString('id-ID', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : '';
                     return (
-                      <span className="text-[9.5px] font-mono text-amber-700 dark:text-amber-300 tabular-nums">
-                        {packInfo.packing_no || 'Sudah Packing'}
+                      <span
+                        className="text-[9.5px] font-mono text-amber-700 dark:text-amber-300 tabular-nums"
+                        title={`Sudah Packing${packInfo.packed_by ? ` oleh ${packInfo.packed_by}` : ''}`}
+                      >
+                        Pack ✓ {packInfo.packing_no || ''}{packTime ? ` · ${packTime}` : ''}
                       </span>
                     );
                   })()}

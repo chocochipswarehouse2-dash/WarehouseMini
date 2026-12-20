@@ -19,11 +19,10 @@ Wajib dibaca setiap kali mengubah modul `Analisa & Balancing Stok` (`src/utils/b
 
 ---
 
-## 2. Aturan Wajib Copy, Qty-First & Hide-Value Default
-1. **Default Qty-First (`showValue = false`)**:
-   - Seluruh angka analisa, grafik, KPI ringkasan, tabel, CSV ranking, dan modal basis SKU wajib menampilkan **Qty (`pcs`)**, pertumbuhan Qty (`growth_qty`), serta rasio alokasi (`%`).
-   - Seluruh nilai `Rp` (`formatIdr`, `Harga`, `Omzet`, `Nilai Stok`, sort `Nilai Rp Terbesar`) disembunyikan secara default (`wms_balancing_show_value_v1 !== '1'`), dan hanya muncul jika user mengaktifkan tombol **"Nilai Rp: Tampil"**.
-   - Ketika `showValue` dimatikan kembali, sort yang sedang mengarah ke `value`, `price`, `amt_2026`, atau `growth_amt` wajib auto-fallback ke sort berbasis Qty/default.
+## 2. Aturan Wajib Copy & 100% Qty-Only (DILARANG Analisa Value/Rp)
+1. **Strict Qty-Only (`showValue = false` dikunci permanen di UI)**:
+   - Seluruh angka analisa, grafik, KPI ringkasan, tabel, CSV ranking, dan modal basis SKU **WAJIB** menampilkan **Qty (`pcs`)**, pertumbuhan Qty (`growth_qty`), serta rasio alokasi (`%`).
+   - Toggle `Nilai Rp: Tampil/Tersembunyi` telah dihapus sejak `v2.85.1` agar seluruh modul Analisa & Balancing mematuhi aturan bisnis **murni Qty produk (tanpa analisa value/Rp)**. Kolom `price`/`value` tetap dipertahankan opsional di skema snapshot agar kompatibel ke belakang tanpa membocorkan nilai `Rp` ke UI.
 2. **Bebas AI Slop**: Ikuti `.agents/skills/wms-antislop-copy/SKILL.md`. Tulis `pcs / SKU`, hindari singkatan kaku seperti `brs`, hindari judul teknis (`Intelligence`, `Storage Terkompres`), dan hindari warna kartu KPI pelangi berlebihan.
 
 ---

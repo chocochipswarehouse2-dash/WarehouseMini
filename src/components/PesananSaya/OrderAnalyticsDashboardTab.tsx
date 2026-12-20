@@ -26,6 +26,7 @@ import {
   invalidateOrderAnalyticsCache,
   OrderAnalyticsFilter,
   resolveAllowedAnalyticsChannels,
+  resolveFetchWindowForFilter,
   SERVICE_TIER_LABELS,
   ShippingServiceTierKey,
   TrendBucketPoint,
@@ -46,7 +47,7 @@ type AnalyticsSectionView =
   | 'products_size'
   | 'channels_ops';
 
-type TrendMetricMode = 'orders' | 'qty' | 'revenue';
+type TrendMetricMode = 'orders' | 'qty';
 
 const PRESET_OPTIONS: Array<{ id: AnalyticsPresetRange; label: string }> = [
   { id: '7d', label: '7 Hari' },
@@ -83,17 +84,6 @@ function fmtDec(n: number, digits = 1): string {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   });
-}
-
-function fmtRupiahCompact(n: number): string {
-  const v = Math.round(n || 0);
-  if (v >= 1_000_000_000) return `Rp ${fmtDec(v / 1_000_000_000, 2)} M`;
-  if (v >= 1_000_000) return `Rp ${fmtDec(v / 1_000_000, 1)} Jt`;
-  return `Rp ${v.toLocaleString('id-ID')}`;
-}
-
-function fmtRupiahFull(n: number): string {
-  return `Rp ${Math.round(n || 0).toLocaleString('id-ID')}`;
 }
 
 function formatDateIdShort(dateKey: string): string {
@@ -160,7 +150,6 @@ const TrendChartSvg: React.FC<{
 
   const getValue = (pt: TrendBucketPoint) => {
     if (metric === 'qty') return pt.netQty;
-    if (metric === 'revenue') return pt.netRevenue;
     return includeCancelled ? pt.totalOrders : pt.netOrders;
   };
 
@@ -215,14 +204,7 @@ const TrendChartSvg: React.FC<{
         {gridTicks.map((t) => {
           const y = padTop + innerH - t * innerH;
           const val = maxVal * t;
-          const tickText =
-            metric === 'revenue'
-              ? val >= 1_000_000
-                ? `${fmtDec(val / 1_000_000, 1)}Jt`
-                : val >= 1000
-                  ? `${Math.round(val / 1000)}rb`
-                  : `${Math.round(val)}`
-              : fmtInt(val);
+          const tickText = fmtInt(val);
           return (
             <g key={t}>
               <line
@@ -515,15 +497,25 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
       ]
     );
 
+    const fetchWindow = useMemo(
+      () => resolveFetchWindowForFilter(activeFilter),
+      [activeFilter]
+    );
+
     const requiredMode = useMemo<'recent_190d' | 'full_history'>(() => {
-      if (requestFullHistory || doesFilterRequireFullHistory(activeFilter)) {
+      if (requestFullHistory || fetchWindow.isFullHistory || doesFilterRequireFullHistory(activeFilter)) {
         return 'full_history';
       }
       return 'recent_190d';
-    }, [requestFullHistory, activeFilter]);
+    }, [requestFullHistory, fetchWindow.isFullHistory, activeFilter]);
 
     const loadDataset = useCallback(
-      async (mode: 'recent_190d' | 'full_history', forceRefresh = false) => {
+      async (
+        mode: 'recent_190d' | 'full_history',
+        startKey: string,
+        endKey: string,
+        forceRefresh = false
+      ) => {
         if (!allowedChannelsSig) return;
         const channelsList = allowedChannelsSig.split(',').filter(Boolean) as AnalyticsChannel[];
         if (channelsList.length === 0) return;
@@ -534,6 +526,8 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
           const res = await fetchOrderAnalyticsDataset({
             allowedChannels: channelsList,
             mode,
+            startKey: mode === 'full_history' ? '' : startKey,
+            endKey: mode === 'full_history' ? '' : endKey,
             forceRefresh,
           });
           setDataset(res);
@@ -548,17 +542,31 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
       [allowedChannelsSig, onShowToast]
     );
 
-    // Lazy fetch hanya saat tab Analisa aktif & mode/kanal berubah (TANPA productCatalog di dependency!)
+    // Lazy fetch hanya saat tab Analisa aktif & rentang/mode/kanal belum tercakup cache (TANPA productCatalog di dependency!)
     useEffect(() => {
       if (!isTabActive || !allowedChannelsSig) return;
-      if (
-        dataset &&
-        (dataset.loadedMode === 'full_history' || dataset.loadedMode === requiredMode)
-      ) {
-        return;
+      if (dataset) {
+        if (dataset.loadedMode === 'full_history') return;
+        if (
+          requiredMode !== 'full_history' &&
+          dataset.loadedStartKey &&
+          dataset.loadedEndKey &&
+          dataset.loadedStartKey <= fetchWindow.startKey &&
+          dataset.loadedEndKey >= fetchWindow.endKey
+        ) {
+          return;
+        }
       }
-      loadDataset(requiredMode, false);
-    }, [isTabActive, allowedChannelsSig, requiredMode, dataset, loadDataset]);
+      loadDataset(requiredMode, fetchWindow.startKey, fetchWindow.endKey, false);
+    }, [
+      isTabActive,
+      allowedChannelsSig,
+      requiredMode,
+      fetchWindow.startKey,
+      fetchWindow.endKey,
+      dataset,
+      loadDataset,
+    ]);
 
     // Auto-sesuaikan granularitas yang paling masuk akal saat berpindah preset
     const handleSelectPreset = (next: AnalyticsPresetRange) => {
@@ -615,7 +623,7 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
 
     const handleRefresh = () => {
       invalidateOrderAnalyticsCache();
-      loadDataset(requiredMode, true);
+      loadDataset(requiredMode, fetchWindow.startKey, fetchWindow.endKey, true);
     };
 
     const handleExportExcel = async () => {
@@ -658,13 +666,21 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                 <span>
                   {dataset?.loadedMode === 'full_history'
                     ? 'Histori penuh multi-tahun aktif'
-                    : 'Jendela cepat 190 hari'}
+                    : 'Mode Qty & Volume (berdasarkan tgl pesanan)'}
                 </span>
+                {dataset && dataset.duplicateRowsSkipped > 0 && (
+                  <>
+                    <span className="mx-1.5" aria-hidden="true">·</span>
+                    <span className="text-slate-500">
+                      {fmtInt(dataset.duplicateRowsSkipped)} duplikat disaring
+                    </span>
+                  </>
+                )}
                 {dataset?.truncatedOnlineCap && (
                   <>
                     <span className="mx-1.5" aria-hidden="true">·</span>
                     <span className="text-amber-700 dark:text-amber-400">
-                      Batas 20.000 baris online tercapai
+                      Batas 65.000 baris online tercapai
                     </span>
                   </>
                 )}
@@ -895,17 +911,18 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
 
               <div className="p-4 space-y-1">
                 <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  Nilai Tercatat
+                  Rata-rata / Hari
                 </div>
                 <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">
-                  {kpi.netRevenue.current > 0 ? fmtRupiahCompact(kpi.netRevenue.current) : '–'}
+                  {fmtDec(kpi.avgDailyOrders, 1)}{' '}
+                  <span className="text-xs font-normal text-slate-400">ord</span>
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                  {kpi.aov > 0
-                    ? `AOV ${fmtRupiahCompact(kpi.aov)} · Cakupan ${fmtDec(kpi.revenueCoveragePct, 0)}%`
-                    : 'Kanal tanpa nominal'}
+                  {fmtDec(kpi.avgDailyNetQty, 1)} pcs/hari · {kpi.periodDays} hari
                 </div>
-                <DeltaText deltaPct={kpi.netRevenue.deltaPct} />
+                <div className="text-xs text-slate-400 dark:text-slate-500 tabular-nums">
+                  Basis murni qty produk
+                </div>
               </div>
 
               <div className="p-4 space-y-1">
@@ -1022,7 +1039,6 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                           [
                             { id: 'orders', label: 'Pesanan' },
                             { id: 'qty', label: 'Qty' },
-                            { id: 'revenue', label: 'Nilai' },
                           ] as Array<{ id: TrendMetricMode; label: string }>
                         ).map((m) => (
                           <button
@@ -1078,9 +1094,6 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                         </span>
                         <span>Qty: <strong>{fmtInt(inspectedPoint.netQty)} pcs</strong></span>
                         <span>Kilat: <strong>{fmtInt(inspectedPoint.instantSamedayOrders)}</strong></span>
-                        {inspectedPoint.netRevenue > 0 && (
-                          <span>Nilai: <strong>{fmtRupiahCompact(inspectedPoint.netRevenue)}</strong></span>
-                        )}
                       </div>
                     </div>
                   )}
@@ -1135,6 +1148,24 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                   </div>
 
                   {/* Ringkasan Tahunan */}
+                  {analytics.missingMonthsByChannel.length > 0 && (
+                    <div className="rounded-lg border border-amber-200 dark:border-amber-900/70 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
+                      <strong>Cakupan arsip belum penuh:</strong>{' '}
+                      {analytics.missingMonthsByChannel.map((g, i) => (
+                        <span key={g.channel}>
+                          {i > 0 ? ' · ' : ''}
+                          {g.label} belum memiliki data bulan{' '}
+                          <span className="font-mono">
+                            {g.months.length > 4
+                              ? `${g.months[0]} s/d ${g.months[g.months.length - 1]} (${g.months.length} bln)`
+                              : g.months.join(', ')}
+                          </span>
+                        </span>
+                      ))}
+                      . Perbandingan YoY perlu dibaca dengan mempertimbangkan bulan yang belum diimpor.
+                    </div>
+                  )}
+
                   {analytics.yoyYearTotals.length > 0 && (
                     <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pb-3 border-b border-slate-100 dark:border-slate-800 text-xs tabular-nums">
                       {analytics.yoyYearTotals.slice(-4).map((yt, idx, arr) => {
@@ -1643,14 +1674,13 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                           <th className="py-2 px-2 font-semibold text-right">Qty Bersih</th>
                           <th className="py-2 px-2 font-semibold text-right">Pesanan</th>
                           <th className="py-2 px-2 font-semibold text-right">Pangsa</th>
-                          <th className="py-2 px-2 font-semibold text-right">Batal %</th>
-                          <th className="py-2 pl-2 font-semibold text-right">Nilai Tercatat</th>
+                          <th className="py-2 pl-2 font-semibold text-right">Batal %</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                         {filteredTopProducts.length === 0 ? (
                           <tr>
-                            <td colSpan={8} className="py-8 text-center text-slate-400">
+                            <td colSpan={7} className="py-8 text-center text-slate-400">
                               Tidak ada produk yang cocok dengan pencarian.
                             </td>
                           </tr>
@@ -1684,16 +1714,13 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                                 {fmtDec(p.qtySharePct, 1)}%
                               </td>
                               <td
-                                className={`py-2.5 px-2 text-right font-mono tabular-nums ${
+                                className={`py-2.5 pl-2 text-right font-mono tabular-nums ${
                                   p.cancelRatePct >= 15
                                     ? 'text-rose-700 dark:text-rose-400 font-semibold'
                                     : 'text-slate-500 dark:text-slate-400'
                                 }`}
                               >
                                 {fmtDec(p.cancelRatePct, 1)}%
-                              </td>
-                              <td className="py-2.5 pl-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
-                                {p.netRevenue > 0 ? fmtRupiahFull(p.netRevenue) : '–'}
                               </td>
                             </tr>
                           ))
@@ -1810,7 +1837,7 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                       Perbandingan Kinerja Antar Kanal
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Volume, pangsa, UPT, AOV, porsi pengiriman kilat, dan rasio batal lintas kanal penjualan
+                      Volume pesanan, pangsa, qty bersih, UPT, porsi pengiriman kilat, dan rasio batal lintas kanal penjualan
                     </p>
                   </div>
 
@@ -1823,7 +1850,6 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                           <th className="py-2 px-2 font-semibold text-right">Pangsa</th>
                           <th className="py-2 px-2 font-semibold text-right">Qty Bersih</th>
                           <th className="py-2 px-2 font-semibold text-right">UPT</th>
-                          <th className="py-2 px-2 font-semibold text-right">AOV</th>
                           <th className="py-2 px-2 font-semibold text-right">Instan+SD</th>
                           <th className="py-2 px-2 font-semibold text-right">Batal %</th>
                           <th className="py-2 pl-2 font-semibold text-right">Retur %</th>
@@ -1832,7 +1858,7 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                         {analytics.channels.length === 0 ? (
                           <tr>
-                            <td colSpan={9} className="py-8 text-center text-slate-400">
+                            <td colSpan={8} className="py-8 text-center text-slate-400">
                               Belum ada data kanal pada periode ini.
                             </td>
                           </tr>
@@ -1856,9 +1882,6 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                               </td>
                               <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
                                 {fmtDec(ch.upt, 2)}
-                              </td>
-                              <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                                {ch.aov > 0 ? fmtRupiahCompact(ch.aov) : '–'}
                               </td>
                               <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
                                 {fmtDec(ch.instantSamedayPct, 1)}%

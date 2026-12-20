@@ -393,13 +393,15 @@ export function mergeParsedOnlineWorkbooks(
       } else {
         // Prioritaskan data lebih lengkap (status terminal / resi / alamat terisi)
         const prevTerm =
-          prev.normalized_status === 'cancelled' ||
-          prev.normalized_status === 'completed' ||
-          prev.normalized_status === 'returned';
+          prev.normalized_status === 'batal' ||
+          prev.normalized_status === 'selesai' ||
+          prev.normalized_status === 'telah_dikirim' ||
+          prev.normalized_status === 'pengembalian';
         const nextTerm =
-          ord.normalized_status === 'cancelled' ||
-          ord.normalized_status === 'completed' ||
-          ord.normalized_status === 'returned';
+          ord.normalized_status === 'batal' ||
+          ord.normalized_status === 'selesai' ||
+          ord.normalized_status === 'telah_dikirim' ||
+          ord.normalized_status === 'pengembalian';
         const merged: ParsedShopeeOrder = {
           ...(nextTerm && !prevTerm ? ord : prev),
           tracking_no: ord.tracking_no || prev.tracking_no,
@@ -417,8 +419,8 @@ export function mergeParsedOnlineWorkbooks(
   }
 
   let detectedMode: ShopeeImportMode = results[0].detectedMode;
-  if (modes.has('all_orders') || modes.size > 1) {
-    detectedMode = 'all_orders';
+  if (modes.has('semua_audit') || modes.size > 1) {
+    detectedMode = 'semua_audit';
   }
 
   return {
