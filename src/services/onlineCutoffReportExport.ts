@@ -180,6 +180,12 @@ export function getReportableItems(order: OnlineOrder): DailyCutoffReportItem[] 
   }));
 }
 
+export function formatProductDisplaySize(size?: string): string {
+  const sz = String(size || '').trim();
+  if (!sz || sz === '-' || sz.toUpperCase() === 'DEFAULT') return '-';
+  return sz;
+}
+
 export function formatProductNameSize(item: Pick<DailyCutoffReportItem, 'nama_produk' | 'size'>): string {
   const name = String(item.nama_produk || '-').trim();
   const sz = String(item.size || '').trim();
@@ -437,8 +443,9 @@ export async function exportDailyCutoffReportExcel(
   wsSummary.getRow(1).height = 24;
 
   wsSummary.mergeCells('A2:H2');
-  wsSummary.getCell('A2').value =
-    'Rekap pesanan yang berhasil diimpor ke WMS dan telah berpindah dari status Siap Diproses (tanpa kolom lokasi picking).';
+  wsSummary.getCell('A2').value = summary.includeCancelledOrReturned
+    ? 'Rekap seluruh pesanan yang diproses pada tanggal cut-off (termasuk Batal / Retur, tanpa kolom lokasi picking).'
+    : 'Rekap pesanan yang diproses pada tanggal cut-off di luar status Batal / Retur (tanpa kolom lokasi picking).';
   wsSummary.getCell('A2').font = { name: 'Calibri', size: 9.5, italic: true, color: { argb: 'FF475569' } };
   wsSummary.getRow(2).height = 17;
 
@@ -490,7 +497,7 @@ export async function exportDailyCutoffReportExcel(
     'Selesai',
     'Menunggu Pickup',
     'Sedang Diproses',
-    'Pending / Hold / Cek',
+    'Batal / Retur / Kendala',
   ];
   mpHeaders.forEach((h, idx) => {
     const cell = wsSummary.getRow(mpHeaderRow).getCell(idx + 1);
@@ -624,7 +631,7 @@ export async function exportDailyCutoffReportExcel(
   });
 
   // =========================================================================
-  // SHEET 2: DETAIL PESANAN (12 KOLOM — TANPA LOKASI PICKING)
+  // SHEET 2: DETAIL PESANAN (13 KOLOM — SKU, NAMA PRODUK, SIZE, QTY TERPISAH)
   // =========================================================================
   const wsDetail = workbook.addWorksheet('Detail Pesanan', {
     views: [{ state: 'frozen', ySplit: 5, showGridLines: true }],
@@ -648,26 +655,29 @@ export async function exportDailyCutoffReportExcel(
     { key: 'resi', width: 21 },
     { key: 'ekspedisi', width: 17 },
     { key: 'penerima', width: 22 },
-    { key: 'sku', width: 17 },
-    { key: 'produk', width: 34 },
+    { key: 'sku', width: 18 },
+    { key: 'produk', width: 32 },
+    { key: 'size', width: 9 },
     { key: 'qty', width: 8 },
     { key: 'status', width: 16 },
   ];
 
-  wsDetail.mergeCells('A1:L1');
+  wsDetail.mergeCells('A1:M1');
   wsDetail.getCell('A1').value = `DETAIL PESANAN DIPROSES CUT-OFF — ${dateLabel.toUpperCase()}`;
   wsDetail.getCell('A1').font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FF0F172A' } };
   wsDetail.getRow(1).height = 22;
 
-  wsDetail.mergeCells('A2:L2');
+  wsDetail.mergeCells('A2:M2');
   wsDetail.getCell('A2').value = `Kanal: ${scopeLabel}   |   Total: ${summary.totalOrders} Pesanan · ${summary.totalProductQty} Pcs   |   Dicetak: ${printedAtLabel}`;
   wsDetail.getCell('A2').font = { name: 'Calibri', size: 9.5, color: { argb: 'FF475569' } };
   wsDetail.getRow(2).height = 17;
 
-  wsDetail.mergeCells('A3:L3');
+  wsDetail.mergeCells('A3:M3');
   wsDetail.getCell('A3').value = cutoffNote
     ? `Catatan: ${cutoffNote}`
-    : 'Tanpa kolom lokasi picking · Hanya pesanan yang sudah berpindah dari status Siap Diproses.';
+    : summary.includeCancelledOrReturned
+      ? 'Tanpa kolom lokasi picking · Mencakup seluruh pesanan yang diproses pada tanggal cut-off termasuk Batal / Retur.'
+      : 'Tanpa kolom lokasi picking · Pesanan yang diproses pada tanggal cut-off di luar status Batal / Retur.';
   wsDetail.getCell('A3').font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF64748B' } };
   wsDetail.getRow(3).height = 16;
 
@@ -682,7 +692,8 @@ export async function exportDailyCutoffReportExcel(
     'Ekspedisi',
     'Penerima & Kota',
     'SKU',
-    'Nama Produk & Size',
+    'Nama Produk',
+    'Size',
     'Qty',
     'Status WMS',
   ];
@@ -694,7 +705,7 @@ export async function exportDailyCutoffReportExcel(
     cell.border = cellBorder;
     cell.alignment = {
       vertical: 'middle',
-      horizontal: idx === 0 || idx === 2 || idx === 10 ? 'center' : 'left',
+      horizontal: idx === 0 || idx === 2 || idx === 10 || idx === 11 ? 'center' : 'left',
       wrapText: true,
     };
   });
@@ -706,7 +717,11 @@ export async function exportDailyCutoffReportExcel(
 
   for (const ord of summary.orders) {
     orderCounter += 1;
-    const items = getReportableItems(ord);
+    const rawItems = getReportableItems(ord);
+    const items: DailyCutoffReportItem[] =
+      rawItems.length > 0
+        ? rawItems
+        : [{ sku: '-', nama_produk: '-', size: '', qty: 0, item_type: 'sale' }];
     const channelLabel = getDisplayChannelLabel(ord);
     const seqText = typeof ord.daily_seq_no === 'number' ? `#${ord.daily_seq_no}` : '-';
     const batchText = ord.batch_id || '-';
@@ -733,18 +748,19 @@ export async function exportDailyCutoffReportExcel(
         itemIdx === 0 ? courierText : '',
         itemIdx === 0 ? recipientText : '',
         String(it.sku || '-'),
-        formatProductNameSize(it),
+        String(it.nama_produk || '-'),
+        formatProductDisplaySize(it.size),
         it.item_type === 'packaging' ? 0 : it.qty,
         itemIdx === 0 ? statusLabel : '',
       ];
       row.height = 19;
 
-      for (let c = 1; c <= 12; c++) {
+      for (let c = 1; c <= 13; c++) {
         const cell = row.getCell(c);
         cell.font = {
           name: c === 4 || c === 5 || c === 6 || c === 9 ? 'Consolas' : 'Calibri',
           size: c === 4 || c === 5 || c === 6 || c === 9 ? 9 : 9.5,
-          bold: c === 1 || c === 3 || c === 11,
+          bold: c === 1 || c === 3 || c === 12,
           color: { argb: 'FF0F172A' },
         };
         cell.border = cellBorder;
@@ -752,10 +768,10 @@ export async function exportDailyCutoffReportExcel(
         if (c === 5 || c === 6 || c === 9) {
           cell.numFmt = '@';
         }
-        if (c === 11) {
+        if (c === 12) {
           cell.numFmt = '#,##0';
           cell.alignment = { vertical: 'middle', horizontal: 'center' };
-        } else if (c === 1 || c === 3) {
+        } else if (c === 1 || c === 3 || c === 11) {
           cell.alignment = { vertical: 'middle', horizontal: 'center' };
         } else {
           cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: c === 8 || c === 10 };
@@ -766,13 +782,13 @@ export async function exportDailyCutoffReportExcel(
   }
 
   const lastDataRow = curRow - 1;
-  wsDetail.mergeCells(`A${curRow}:J${curRow}`);
+  wsDetail.mergeCells(`A${curRow}:K${curRow}`);
   wsDetail.getCell(`A${curRow}`).value = `TOTAL (${summary.totalOrders.toLocaleString('id-ID')} PESANAN · ${summary.totalBatches} BATCH)`;
-  wsDetail.getCell(`K${curRow}`).value =
-    lastDataRow >= firstDataRow ? { formula: `SUM(K${firstDataRow}:K${lastDataRow})` } : 0;
-  wsDetail.getCell(`L${curRow}`).value = `${summary.totalProductQty.toLocaleString('id-ID')} pcs`;
+  wsDetail.getCell(`L${curRow}`).value =
+    lastDataRow >= firstDataRow ? { formula: `SUM(L${firstDataRow}:L${lastDataRow})` } : 0;
+  wsDetail.getCell(`M${curRow}`).value = `${summary.totalProductQty.toLocaleString('id-ID')} pcs`;
 
-  for (let c = 1; c <= 12; c++) {
+  for (let c = 1; c <= 13; c++) {
     const cell = wsDetail.getRow(curRow).getCell(c);
     cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
     cell.fill = subtotalFill;
@@ -781,13 +797,13 @@ export async function exportDailyCutoffReportExcel(
       top: { style: 'medium' as const, color: darkBorderColor },
       bottom: { style: 'medium' as const, color: darkBorderColor },
     };
-    cell.alignment = { vertical: 'middle', horizontal: c === 11 || c === 12 ? 'center' : 'right' };
-    if (c === 11) cell.numFmt = '#,##0';
+    cell.alignment = { vertical: 'middle', horizontal: c === 12 || c === 13 ? 'center' : 'right' };
+    if (c === 12) cell.numFmt = '#,##0';
   }
   wsDetail.getRow(curRow).height = 22;
 
   const noteRow = curRow + 2;
-  wsDetail.mergeCells(`A${noteRow}:L${noteRow}`);
+  wsDetail.mergeCells(`A${noteRow}:M${noteRow}`);
   wsDetail.getCell(`A${noteRow}`).value =
     '* Item kemasan non-SKU (mis. paperbag) tidak dihitung dalam total qty produk. Lokasi picking sengaja dikecualikan sesuai standar rekap cut-off.';
   wsDetail.getCell(`A${noteRow}`).font = { name: 'Calibri', size: 8.5, italic: true, color: { argb: 'FF64748B' } };
@@ -875,7 +891,12 @@ export async function exportDailyCutoffReportPdf(
 
   const metaLines: Array<[string, string]> = [
     ['Cakupan Kanal', scopeLabel],
-    ['Kriteria Data', 'Pesanan terimpor WMS yang sudah keluar dari status Siap Diproses (tanpa lokasi picking)'],
+    [
+      'Kriteria Data',
+      summary.includeCancelledOrReturned
+        ? 'Seluruh pesanan diproses pada tanggal cut-off termasuk Batal / Retur (tanpa lokasi picking)'
+        : 'Pesanan diproses pada tanggal cut-off di luar Batal / Retur (tanpa lokasi picking)',
+    ],
     ['Disiapkan Oleh', `${preparedBy}${cutoffNote ? `   |   Catatan: ${cutoffNote}` : ''}`],
   ];
   let my = boxY + 5.2;
@@ -897,11 +918,17 @@ export async function exportDailyCutoffReportPdf(
   doc.setFillColor(255, 255, 255);
   doc.rect(rightX, boxY, rightW, boxH, 'FD');
 
+  const cancelReturnCount = summary.byStatus.cancelled + summary.byStatus.returned;
   const kpiCells: Array<[string, string]> = [
     ['Total Pesanan', `${summary.totalOrders.toLocaleString('id-ID')} pesanan`],
     ['Total Qty Produk', `${summary.totalProductQty.toLocaleString('id-ID')} pcs`],
     ['Total Batch', `${summary.totalBatches.toLocaleString('id-ID')} batch`],
-    ['Selesai / Pickup', `${summary.byStatus.handed_over} selesai · ${summary.byStatus.ready_pickup} pickup`],
+    [
+      cancelReturnCount > 0 ? 'Selesai / Pickup / Batal' : 'Selesai / Pickup',
+      cancelReturnCount > 0
+        ? `${summary.byStatus.handed_over} · ${summary.byStatus.ready_pickup} · ${cancelReturnCount} btl`
+        : `${summary.byStatus.handed_over} selesai · ${summary.byStatus.ready_pickup} pickup`,
+    ],
   ];
   kpiCells.forEach(([k, v], idx) => {
     const col = idx % 2;
@@ -931,7 +958,7 @@ export async function exportDailyCutoffReportPdf(
       'Selesai',
       'Menunggu Pickup',
       'Sedang Diproses',
-      'Pending / Hold / Cek',
+      'Batal / Retur / Kendala',
     ]],
     body: [
       ...summary.byMarketplace.map((m) => [
@@ -989,10 +1016,16 @@ export async function exportDailyCutoffReportPdf(
 
   const detailStartY = ((doc as any).lastAutoTable?.finalY || 72) + 4;
 
-  // 4. Main Detail Table (9 Columns = 273mm exact — ZERO Lokasi Picking)
-  const detailRows = summary.orders.map((ord, idx) => {
-    const items = getReportableItems(ord);
-    const qtySum = items.reduce((s, it) => s + (it.item_type === 'packaging' ? 0 : it.qty), 0);
+  // 4. Main Detail Table (11 Columns = 273mm exact — SKU, Nama Produk, Size, Qty terpisah, ZERO Lokasi Picking)
+  const detailRows: string[][] = [];
+  const rowOrderIdxMap: number[] = [];
+
+  summary.orders.forEach((ord, idx) => {
+    const rawItems = getReportableItems(ord);
+    const items: DailyCutoffReportItem[] =
+      rawItems.length > 0
+        ? rawItems
+        : [{ sku: '-', nama_produk: '-', size: '', qty: 0, item_type: 'sale' }];
     const seqLine = typeof ord.daily_seq_no === 'number' ? `#${ord.daily_seq_no}` : '-';
     const batchLine = ord.batch_id ? `${seqLine}\n${ord.batch_id}` : seqLine;
     const courierLine = ord.courier_name || COURIER_GROUP_LABELS[ord.courier_group] || '-';
@@ -1000,21 +1033,25 @@ export async function exportDailyCutoffReportPdf(
     const recipientLine = [ord.recipient_name || ord.buyer_username || '-', ord.city || '']
       .filter(Boolean)
       .join('\n');
-    const itemsText = items
-      .map((it) => `• ${it.sku} — ${formatProductNameSize(it)} ×${it.qty}`)
-      .join('\n');
+    const channelLabel = getDisplayChannelLabel(ord);
+    const statusLabel = formatWmsStatusLabel(ord.wms_status);
 
-    return [
-      String(idx + 1),
-      getDisplayChannelLabel(ord),
-      batchLine,
-      String(ord.order_no || '-'),
-      resiLine,
-      recipientLine,
-      itemsText || '-',
-      String(qtySum),
-      formatWmsStatusLabel(ord.wms_status),
-    ];
+    items.forEach((it, itemIdx) => {
+      detailRows.push([
+        itemIdx === 0 ? String(idx + 1) : '',
+        itemIdx === 0 ? channelLabel : '',
+        itemIdx === 0 ? batchLine : '',
+        itemIdx === 0 ? String(ord.order_no || '-') : '',
+        itemIdx === 0 ? resiLine : '',
+        itemIdx === 0 ? recipientLine : '',
+        String(it.sku || '-'),
+        String(it.nama_produk || '-'),
+        formatProductDisplaySize(it.size),
+        String(it.item_type === 'packaging' ? 0 : it.qty),
+        itemIdx === 0 ? statusLabel : '',
+      ]);
+      rowOrderIdxMap.push(idx);
+    });
   });
 
   autoTable(doc, {
@@ -1028,7 +1065,9 @@ export async function exportDailyCutoffReportPdf(
       'No. Pesanan',
       'Ekspedisi & Resi',
       'Penerima',
-      'Rincian Produk (SKU · Nama · Qty)',
+      'SKU',
+      'Nama Produk',
+      'Size',
       'Qty',
       'Status',
     ]],
@@ -1037,7 +1076,7 @@ export async function exportDailyCutoffReportPdf(
       [
         {
           content: `GRAND TOTAL: ${summary.totalOrders.toLocaleString('id-ID')} PESANAN · ${summary.totalBatches} BATCH`,
-          colSpan: 7,
+          colSpan: 9,
           styles: { halign: 'right', fontStyle: 'bold', fillColor: [241, 245, 249] },
         },
         {
@@ -1052,8 +1091,8 @@ export async function exportDailyCutoffReportPdf(
     ],
     styles: {
       font: 'helvetica',
-      fontSize: 7,
-      cellPadding: 1.5,
+      fontSize: 6.8,
+      cellPadding: 1.4,
       valign: 'top',
       textColor: [15, 23, 42],
       lineColor: [203, 213, 225],
@@ -1064,23 +1103,30 @@ export async function exportDailyCutoffReportPdf(
       fillColor: [30, 41, 59],
       textColor: [255, 255, 255],
       fontStyle: 'bold',
-      fontSize: 7.2,
+      fontSize: 7,
       valign: 'middle',
       halign: 'center',
     },
-    alternateRowStyles: {
-      fillColor: [248, 250, 252],
-    },
     columnStyles: {
-      0: { cellWidth: 9, halign: 'center', fontStyle: 'bold' },
-      1: { cellWidth: 21, halign: 'left', fontStyle: 'bold' },
-      2: { cellWidth: 34, halign: 'left' },
-      3: { cellWidth: 33, halign: 'left' },
-      4: { cellWidth: 36, halign: 'left' },
-      5: { cellWidth: 28, halign: 'left' },
-      6: { cellWidth: 74, halign: 'left' },
-      7: { cellWidth: 11, halign: 'center', fontStyle: 'bold' },
-      8: { cellWidth: 27, halign: 'center' },
+      0: { cellWidth: 8, halign: 'center', fontStyle: 'bold' },
+      1: { cellWidth: 17, halign: 'left', fontStyle: 'bold' },
+      2: { cellWidth: 29, halign: 'left' },
+      3: { cellWidth: 29, halign: 'left' },
+      4: { cellWidth: 31, halign: 'left' },
+      5: { cellWidth: 24, halign: 'left' },
+      6: { cellWidth: 27, halign: 'left', font: 'courier', fontStyle: 'bold', fontSize: 6.5 },
+      7: { cellWidth: 59, halign: 'left' },
+      8: { cellWidth: 13, halign: 'center', fontStyle: 'bold' },
+      9: { cellWidth: 11, halign: 'center', fontStyle: 'bold' },
+      10: { cellWidth: 25, halign: 'center' },
+    },
+    didParseCell: (hookData: any) => {
+      if (hookData.section === 'body' && hookData.row.index < rowOrderIdxMap.length) {
+        const orderIdx = rowOrderIdxMap[hookData.row.index];
+        if (orderIdx % 2 === 1) {
+          hookData.cell.styles.fillColor = [248, 250, 252];
+        }
+      }
     },
   });
 

@@ -83,6 +83,11 @@ import {
   fetchLockedPickingLocationsForSjs,
   type ReprintLocationMode,
 } from '../../services/stockReservationService';
+import {
+  fetchManualAlterPackingIndex,
+  lookupManualAlterPackingInfo,
+  type ManualAlterPackingInfo,
+} from '../../services/universalFulfilmentScanService';
 import { OnlinePickingObstaclesModal } from './OnlineFulfilment/OnlinePickingObstaclesModal';
 import { PickingObstaclesCompactBar } from './OnlineFulfilment/PickingObstaclesCompactBar';
 import { isKosongOrEmptyLocation, partitionPickingObstaclesForBanner } from '../../services/pickingZoneAndAuditService';
@@ -279,7 +284,9 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
   const deferredSearchTerm = useDeferredValue(searchTerm);
   
   // Tahap Utama Rekap Pesanan: 'baru' | 'diproses' | 'selesai' | 'batal' | 'semua'
-  const [stageTab, setStageTab] = useState<'baru' | 'diproses' | 'selesai' | 'batal' | 'semua'>('semua');
+  const [stageTab, setStageTab] = useState<'baru' | 'diproses' | 'menunggu_pickup' | 'selesai' | 'batal' | 'semua'>('semua');
+  const [manualPackingMap, setManualPackingMap] = useState<Map<string, ManualAlterPackingInfo>>(() => new Map());
+  const hasFetchedManualPackingRef = useRef(false);
 
   // Modal Input Jadwal Kirim ke Store
   const [jadwalModalOrder, setJadwalModalOrder] = useState<ManualShipmentOrder | null>(null);
@@ -1266,7 +1273,7 @@ _WMS Warehouse System_`;
         applyManualShipmentDraft(target.draft);
       }
       if (targetSubTab === 'rekap') {
-        const validStages = ['baru', 'diproses', 'selesai', 'batal', 'semua'];
+        const validStages = ['baru', 'diproses', 'menunggu_pickup', 'selesai', 'batal', 'semua'];
         const validOrderTypes = ['all', 'manual_shipment', 'manual_with_alter', 'alteration_repair'];
         setStageTab(validStages.includes(target.stageTab) ? target.stageTab : 'semua');
         setFilterOrderType(validOrderTypes.includes(target.filterOrderType) ? target.filterOrderType : 'all');
@@ -1353,6 +1360,32 @@ _WMS Warehouse System_`;
     setOutlets(data);
   };
 
+  // Sinkronkan indeks ringan data Scan Packing Universal (Manual/Alter) dengan SWR+watermark (~150B),
+  // hanya untuk akun Admin/Gudang saat di tab Rekap (0 egress ekstra untuk akun Store).
+  useEffect(() => {
+    if (isStoreUser || activeTab !== 'rekap') return;
+    if (!hasFetchedManualPackingRef.current) {
+      hasFetchedManualPackingRef.current = true;
+      fetchManualAlterPackingIndex(false)
+        .then((m) => setManualPackingMap(m))
+        .catch(() => {});
+    }
+
+    const handlePackingUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail;
+      const src = String(detail?.source_type || detail?.record?.source_type || '');
+      if (src && src !== 'manual_shipment' && src !== 'alteration_repair') return;
+      fetchManualAlterPackingIndex(false)
+        .then((m) => setManualPackingMap(m))
+        .catch(() => {});
+    };
+
+    window.addEventListener('wms_universal_packing_updated', handlePackingUpdated);
+    return () => {
+      window.removeEventListener('wms_universal_packing_updated', handlePackingUpdated);
+    };
+  }, [isStoreUser, activeTab]);
+
   const loadOrders = async (forceRefresh = false, refreshLiveStock = false) => {
     setLoading(true);
     try {
@@ -1388,6 +1421,11 @@ _WMS Warehouse System_`;
         if (canViewPickingObstacles) {
           fetchManualPickingProgress(reversed)
             .then((p) => setPickingProgress(p))
+            .catch(() => {});
+        }
+        if (!isStoreUser) {
+          fetchManualAlterPackingIndex(forceRefresh)
+            .then((m) => setManualPackingMap(m))
             .catch(() => {});
         }
       }
@@ -4573,6 +4611,41 @@ _WMS Warehouse System_`;
     }
   };
 
+  // Helper: Resolve info packing dari metadata [STORE_METADATA] manual_shipment atau indeks Scan Packing Universal
+  const getOrderPackingInfo = (order: ManualShipmentOrder): {
+    packing_no?: string;
+    packed_at?: string;
+    packed_by?: string;
+    packing_station?: string;
+  } | null => {
+    if (order.is_packed || order.packed_at || order.packing_no) {
+      return {
+        packing_no: order.packing_no,
+        packed_at: order.packed_at,
+        packed_by: order.packed_by,
+        packing_station: order.packing_station,
+      };
+    }
+    const idxHit = lookupManualAlterPackingInfo(manualPackingMap, order);
+    if (idxHit) {
+      return {
+        packing_no: idxHit.packing_no,
+        packed_at: idxHit.completed_at,
+        packed_by: idxHit.operator_name,
+        packing_station: idxHit.station_name,
+      };
+    }
+    return null;
+  };
+
+  // Helper: Tahap Menunggu Pickup/Drop
+  // Pesanan Manual/Alter yang sudah memiliki data Scan Packing (sesuai) namun belum masuk tahap Selesai/Batal
+  const isOrderMenungguPickup = (order: ManualShipmentOrder): boolean => {
+    if (order.status === 'batal') return false;
+    if (isOrderSelesai(order)) return false;
+    return Boolean(getOrderPackingInfo(order));
+  };
+
   // Helper: Tahap Sedang Diproses (Prinsip Manual/Alter tetap dipertahankan)
   // Pindah dari Pesanan Baru ke Sedang Diproses saat:
   // 1. Cetak Picking List A4 & Cetak Label Paket A6 keduanya sudah dicetak (batch_id/daily_seq_no tetap jadi penanda batch)
@@ -4580,6 +4653,7 @@ _WMS Warehouse System_`;
   const isOrderSedangDiproses = (order: ManualShipmentOrder): boolean => {
     if (order.status === 'batal') return false;
     if (isOrderSelesai(order)) return false;
+    if (isOrderMenungguPickup(order)) return false;
 
     const hasExplicitDiproses = order.status === 'diproses';
     const hasBothPrinted = !!(order.is_picking_printed && order.is_label_printed);
@@ -4595,13 +4669,14 @@ _WMS Warehouse System_`;
   const isOrderPesananBaru = (order: ManualShipmentOrder): boolean => {
     if (order.status === 'batal') return false;
     if (isOrderSelesai(order)) return false;
+    if (isOrderMenungguPickup(order)) return false;
     if (isOrderSedangDiproses(order)) return false;
     return true;
   };
 
-  // Helper: Status efektif & konfigurasi badge yang selalu sinkron dengan 3 Tahap Utama (Aturan 2 Klik Cetak)
+  // Helper: Status efektif & konfigurasi badge yang selalu sinkron dengan 4 Tahap Proses (Baru -> Diproses -> Menunggu Pickup/Drop -> Selesai)
   const getOrderStatusBadgeInfo = (order: ManualShipmentOrder): {
-    effectiveStatus: 'batal' | 'dikirim' | 'diproses' | 'diterima';
+    effectiveStatus: 'batal' | 'dikirim' | 'menunggu_pickup' | 'diproses' | 'diterima';
     label: string;
     badgeClass: string;
   } => {
@@ -4617,6 +4692,13 @@ _WMS Warehouse System_`;
         effectiveStatus: 'dikirim',
         label: order.status === 'selesai' ? 'Selesai' : 'Dikirim',
         badgeClass: 'border-emerald-400 dark:border-emerald-600/70 text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40',
+      };
+    }
+    if (isOrderMenungguPickup(order)) {
+      return {
+        effectiveStatus: 'menunggu_pickup',
+        label: 'Menunggu Pickup/Drop',
+        badgeClass: 'border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60',
       };
     }
     if (isOrderSedangDiproses(order)) {
@@ -4734,12 +4816,12 @@ _WMS Warehouse System_`;
     );
   };
 
-  // Helper: Cek apakah item yang difulfill dari Store sudah diterima fisik di Gudang (atau otomatis dianggap Sudah Terima saat status pesanan Terkirim / Selesai)
+  // Helper: Cek apakah item yang difulfill dari Store sudah diterima fisik di Gudang (otomatis dianggap Sudah Terima saat sudah Packing / Terkirim / Selesai)
   const isStoreItemReceived = (order: ManualShipmentOrder, it: ManualShipmentItem): boolean => {
     if (!isStoreFulfilledItem(order, it)) return false;
     if (it.received_at_warehouse) return true;
-    // AUTO-RECEIVE RULE: Sekalipun Admin belum klik Tandai Terima, begitu status pesanan Terkirim / Selesai, otomatis dianggap Sudah Terima
-    if (isOrderSelesai(order)) return true;
+    // AUTO-RECEIVE RULE: Sekalipun Admin belum klik Tandai Terima, begitu pesanan sudah dipacking (Menunggu Pickup/Drop) atau Terkirim / Selesai, otomatis dianggap Sudah Terima
+    if (isOrderSelesai(order) || isOrderMenungguPickup(order)) return true;
     const ar = order?.alteration_repair_data;
     if (ar?.tgl_terima_warehouse) return true;
     const flowStr = (ar?.status_flow || '').toLowerCase();
@@ -4769,8 +4851,8 @@ _WMS Warehouse System_`;
       onShowToast('Akses ditolak: Hanya Admin Gudang / Superadmin yang dapat menandai penerimaan barang dari Store.', 'error');
       return;
     }
-    if (!markAsReceived && isOrderSelesai(order)) {
-      onShowToast('Pesanan yang sudah berstatus Terkirim / Selesai otomatis tercatat Sudah Terima di Gudang.', 'info');
+    if (!markAsReceived && (isOrderSelesai(order) || isOrderMenungguPickup(order))) {
+      onShowToast('Pesanan yang sudah dipacking atau Terkirim / Selesai otomatis tercatat Sudah Terima di Gudang.', 'info');
       return;
     }
 
@@ -4899,7 +4981,7 @@ _WMS Warehouse System_`;
 
   // Helper (Admin): Cek apakah pesanan memiliki item fulfillment Store / AR fisik Store yang BELUM diterima di Gudang
   const hasPendingStoreFulfillment = (order: ManualShipmentOrder): boolean => {
-    if (!order || order.status === 'batal' || isOrderSelesai(order)) return false;
+    if (!order || order.status === 'batal' || isOrderSelesai(order) || isOrderMenungguPickup(order)) return false;
     const activeStoreItems = (order.items || []).filter(
       (it) =>
         isStoreFulfilledItem(order, it) &&
@@ -5074,9 +5156,10 @@ _WMS Warehouse System_`;
   }, [scopedOrders, filterStoreDirection, userAssignedStore]);
 
   // Hitung jumlah pesanan per tahap untuk badges pada Tab Rekap (konsisten dengan directionScopedOrders)
-  const { countBaru, countDiproses, countSelesai, countBatal } = useMemo(() => {
+  const { countBaru, countDiproses, countMenungguPickup, countSelesai, countBatal } = useMemo(() => {
     let baru = 0;
     let diproses = 0;
+    let menungguPickup = 0;
     let selesai = 0;
     let batal = 0;
 
@@ -5086,12 +5169,19 @@ _WMS Warehouse System_`;
         return;
       }
       if (isOrderSelesai(o)) selesai++;
+      else if (isOrderMenungguPickup(o)) menungguPickup++;
       else if (isOrderSedangDiproses(o)) diproses++;
       else if (isOrderPesananBaru(o)) baru++;
     });
 
-    return { countBaru: baru, countDiproses: diproses, countSelesai: selesai, countBatal: batal };
-  }, [directionScopedOrders]);
+    return {
+      countBaru: baru,
+      countDiproses: diproses,
+      countMenungguPickup: menungguPickup,
+      countSelesai: selesai,
+      countBatal: batal,
+    };
+  }, [directionScopedOrders, manualPackingMap]);
 
   // Switch filter arah toko sekaligus set stageTab ke 'semua' agar semua pesanan arah tersebut langsung tampil
   const handleSelectStoreDirection = (dir: 'all' | 'outgoing' | 'incoming') => {
@@ -5353,11 +5443,13 @@ _WMS Warehouse System_`;
   const filteredOrders = useMemo(() => {
     let result = scopedOrders;
 
-    // Tahap Utama Rekap Pesanan: 'baru' | 'diproses' | 'selesai' | 'batal' | 'semua'
+    // Tahap Utama Rekap Pesanan: 'baru' | 'diproses' | 'menunggu_pickup' | 'selesai' | 'batal' | 'semua'
     if (stageTab === 'baru') {
       result = result.filter(o => isOrderPesananBaru(o));
     } else if (stageTab === 'diproses') {
       result = result.filter(o => isOrderSedangDiproses(o));
+    } else if (stageTab === 'menunggu_pickup') {
+      result = result.filter(o => isOrderMenungguPickup(o));
     } else if (stageTab === 'selesai') {
       result = result.filter(o => isOrderSelesai(o));
     } else if (stageTab === 'batal') {
@@ -5426,6 +5518,9 @@ _WMS Warehouse System_`;
         }
         if (targetStatus === 'dikirim') {
           return isOrderSelesai(o);
+        }
+        if (targetStatus === 'menunggu_pickup') {
+          return isOrderMenungguPickup(o);
         }
         if (targetStatus === 'diproses') {
           return isOrderSedangDiproses(o);
@@ -5609,8 +5704,14 @@ _WMS Warehouse System_`;
         }
         case 'newest':
         default: {
-          // Jika di tab Diproses dan tanggal urut sama, tampilkan berdasarkan #SeqNo jika ada
-          if (stageTab === 'diproses' && a.daily_seq_date && a.daily_seq_date === b.daily_seq_date && a.daily_seq_no && b.daily_seq_no) {
+          // Jika di tab Diproses / Menunggu Pickup/Drop dan tanggal urut sama, tampilkan berdasarkan #SeqNo jika ada
+          if (
+            (stageTab === 'diproses' || stageTab === 'menunggu_pickup') &&
+            a.daily_seq_date &&
+            a.daily_seq_date === b.daily_seq_date &&
+            a.daily_seq_no &&
+            b.daily_seq_no
+          ) {
             return Number(a.daily_seq_no) - Number(b.daily_seq_no);
           }
           return timeB - timeA;
@@ -5621,6 +5722,7 @@ _WMS Warehouse System_`;
     return sorted;
   }, [
     scopedOrders,
+    manualPackingMap,
     stageTab,
     deferredSearchTerm,
     filterCourierGroup,
@@ -6168,6 +6270,7 @@ _WMS Warehouse System_`;
     const stageScopedOrders = directionScopedOrders.filter(o => {
       if (stageTab === 'baru') return isOrderPesananBaru(o);
       if (stageTab === 'diproses') return isOrderSedangDiproses(o);
+      if (stageTab === 'menunggu_pickup') return isOrderMenungguPickup(o);
       if (stageTab === 'selesai') return isOrderSelesai(o);
       if (stageTab === 'batal') return o.status === 'batal';
       return true;
@@ -6216,6 +6319,7 @@ _WMS Warehouse System_`;
           userAssignedStore={userAssignedStore}
           countBaru={countBaru}
           countDiproses={countDiproses}
+          countMenungguPickup={countMenungguPickup}
           countSelesai={countSelesai}
           countBatal={countBatal}
           countOutgoing={countOutgoing}
@@ -6389,6 +6493,8 @@ _WMS Warehouse System_`;
             isOrderIncomingFulfillment={isOrderIncomingFulfillment}
             isStoreFulfilledItem={isStoreFulfilledItem}
             isStoreItemReceived={isStoreItemReceived}
+            isOrderMenungguPickup={isOrderMenungguPickup}
+            getOrderPackingInfo={getOrderPackingInfo}
             isOrderSelesai={isOrderSelesai}
             isKirimKeStore={isKirimKeStore}
             isOrderSentToWarehouse={isOrderSentToWarehouse}

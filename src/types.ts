@@ -730,6 +730,12 @@ export interface ManualShipmentOrder {
   is_label_printed?: boolean;
   tgl_cetak_picking?: string;
   tgl_cetak_label?: string;
+  // Status Packing Universal -> menandai pesanan siap di tahap Menunggu Pickup/Drop
+  is_packed?: boolean;
+  packed_at?: string;
+  packing_no?: string;
+  packed_by?: string;
+  packing_station?: string;
   // Batch Processing & Daily Sequence Numbering (Seragam Marketplace Fulfilment)
   daily_seq_no?: number;
   daily_seq_date?: string;

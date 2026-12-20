@@ -41,6 +41,7 @@ import {
   isRealAlterItem,
   getItemAlterationSummary,
   getOrderAlterationPhotos,
+  orderNeedsResi,
 } from '../../utils/alterationUtils';
 import { lookupProductBySku } from '../../utils/productLookup';
 import { isCorruptedColorCodeSize } from '../../utils/sortUtils';
@@ -107,6 +108,13 @@ export interface RekapOrderViewsProps {
   isOrderIncomingFulfillment: (o: ManualShipmentOrder) => boolean;
   isStoreFulfilledItem: (o: ManualShipmentOrder, it: ManualShipmentItem) => boolean;
   isStoreItemReceived: (o: ManualShipmentOrder, it: ManualShipmentItem) => boolean;
+  isOrderMenungguPickup?: (o: ManualShipmentOrder) => boolean;
+  getOrderPackingInfo?: (o: ManualShipmentOrder) => {
+    packing_no?: string;
+    packed_at?: string;
+    packed_by?: string;
+    packing_station?: string;
+  } | null;
   isOrderSelesai: (o: ManualShipmentOrder) => boolean;
   isKirimKeStore: (o: ManualShipmentOrder) => boolean;
   isOrderSentToWarehouse: (o: ManualShipmentOrder) => boolean;
@@ -177,6 +185,8 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   isOrderIncomingFulfillment,
   isStoreFulfilledItem,
   isStoreItemReceived,
+  isOrderMenungguPickup,
+  getOrderPackingInfo,
   isOrderSelesai,
   isKirimKeStore,
   isOrderSentToWarehouse,
@@ -295,6 +305,26 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
         }
       }
       if (!isStoreUser) {
+        const isPackedReady = Boolean(isOrderMenungguPickup?.(order));
+        const needsResi = orderNeedsResi(order);
+        if (isPackedReady && userIsAdmin && needsResi && !order.no_resi) {
+          return {
+            label: 'Input Resi',
+            shortLabel: 'Input Resi',
+            icon: <Truck className="w-3.5 h-3.5 shrink-0" />,
+            variant: 'primary',
+            onClick: () => onInputResi(order),
+          };
+        }
+        if (isPackedReady && userIsAdmin && !needsResi && !order.tgl_jadwal_kirim_store) {
+          return {
+            label: 'Atur Jadwal',
+            shortLabel: 'Jadwal',
+            icon: <Calendar className="w-3.5 h-3.5 shrink-0" />,
+            variant: 'primary',
+            onClick: () => onOpenJadwal(order),
+          };
+        }
         if (!order.is_picking_printed) {
           return {
             label: 'Cetak Picking A4',
@@ -374,15 +404,37 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
     if (!canViewPickingObstacles || isStoreUser || order.status === 'batal') return null;
     const key = String(order.no_pesanan || order.id || '').trim();
     const prog = pickingProgress.orderStatusMap.get(key);
-    if (!prog || prog.status === 'store_only' || prog.status === 'untracked') return null;
+    const isPackedReady = Boolean(isOrderMenungguPickup?.(order));
 
-    if (prog.status === 'picked') {
+    if (prog?.status === 'picked') {
       return (
         <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700 inline-block">
           ✓ Picked Lengkap
         </span>
       );
     }
+
+    if (isPackedReady) {
+      const hasActiveWarehouseItems = (order.items || []).some(
+        (it) =>
+          isMarketplaceFulfillmentItem(it) &&
+          it.item_status !== 'sold_out' &&
+          it.item_status !== 'cancelled'
+      );
+      if (hasActiveWarehouseItems) {
+        return (
+          <span
+            title="Seluruh item sudah diverifikasi pada Scan Packing Universal"
+            className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700 inline-block"
+          >
+            ✓ Picked (Sudah Packing)
+          </span>
+        );
+      }
+      return null;
+    }
+
+    if (!prog || prog.status === 'store_only' || prog.status === 'untracked') return null;
     if (prog.status === 'short') {
       return (
         <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-600 text-white border border-rose-600 inline-block">
@@ -429,6 +481,8 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                 ? 'Pesanan Baru'
                 : stageTab === 'diproses'
                 ? 'Sedang Diproses'
+                : stageTab === 'menunggu_pickup'
+                ? 'Menunggu Pickup/Drop'
                 : stageTab === 'batal'
                 ? 'Dibatalkan'
                 : 'Selesai'}
@@ -1065,6 +1119,29 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                 {renderOrderPickingBadge(order)}
                               </div>
 
+                              {(() => {
+                                const packInfo = getOrderPackingInfo?.(order);
+                                if (!packInfo || order.status === 'batal') return null;
+                                const packTime = packInfo.packed_at
+                                  ? new Date(packInfo.packed_at).toLocaleTimeString('id-ID', {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })
+                                  : '';
+                                return (
+                                  <div
+                                    className="text-[10px] text-amber-700 dark:text-amber-300 flex items-center gap-1 min-w-0"
+                                    title={`Sudah Packing${packInfo.packing_no ? ` (${packInfo.packing_no})` : ''}${packInfo.packed_by ? ` oleh ${packInfo.packed_by}` : ''}`}
+                                  >
+                                    <PackageCheck className="w-3 h-3 shrink-0" />
+                                    <span className="truncate font-mono tabular-nums">
+                                      {packInfo.packing_no || 'Sudah Packing'}
+                                      {packTime ? ` · ${packTime}` : ''}
+                                    </span>
+                                  </div>
+                                );
+                              })()}
+
                               {/* Resi or Jadwal Kirim Store */}
                               {isKirimKeStore(order) ? (
                                 <div className="text-[10.5px]">
@@ -1372,12 +1449,12 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        if (userIsAdmin && !isOrderSelesai(order)) {
+                                        if (userIsAdmin && !isOrderSelesai(order) && !isOrderMenungguPickup?.(order)) {
                                           onToggleStoreItemReceived(order, it, idx, false);
                                         }
                                       }}
                                       className={`max-w-full min-w-0 text-[9.5px] font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-0.5 ${
-                                        userIsAdmin && !isOrderSelesai(order)
+                                        userIsAdmin && !isOrderSelesai(order) && !isOrderMenungguPickup?.(order)
                                           ? 'cursor-pointer hover:underline'
                                           : 'cursor-default'
                                       }`}
@@ -1424,6 +1501,10 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                   Boolean(order.is_picking_printed) &&
                                   isStockEmptyOrNoRack;
                                 const isPickedDone = showAdminPickingInfo && pickProg?.status === 'picked';
+                                const isPackedItemDone =
+                                  Boolean(isOrderMenungguPickup?.(order)) &&
+                                  it.item_status !== 'sold_out' &&
+                                  it.item_status !== 'cancelled';
                                 const isPartialPicked =
                                   showAdminPickingInfo &&
                                   Boolean(pickProg && pickProg.pickedQty > 0 && pickProg.status !== 'picked');
@@ -1450,6 +1531,20 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                         </div>
                                       )}
                                     </>
+                                  );
+                                }
+
+                                if (isPackedItemDone) {
+                                  return (
+                                    <div className="min-w-0 max-w-full">
+                                      <span
+                                        title="Produk sudah diverifikasi pada Scan Packing Universal"
+                                        className="inline-flex max-w-full min-w-0 items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold border bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
+                                      >
+                                        <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                                        <span className="truncate min-w-0">✓ Picked (Packing)</span>
+                                      </span>
+                                    </div>
                                   );
                                 }
 
@@ -1668,17 +1763,28 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  {isOrderIncomingFulfillment(order) && (
-                    <span className="px-1.5 py-0.5 rounded-md bg-orange-50 dark:bg-orange-950/60 border border-orange-200 dark:border-orange-800 text-orange-700 dark:text-orange-300 text-[9.5px] font-bold">
-                      Ambil Toko
+                <div className="flex flex-col items-end gap-0.5 shrink-0">
+                  <div className="flex items-center gap-1">
+                    {isOrderIncomingFulfillment(order) && (
+                      <span className="px-1.5 py-0.5 rounded-md bg-orange-50 dark:bg-orange-950/60 border border-orange-200 dark:border-orange-800 text-orange-700 dark:text-orange-300 text-[9.5px] font-bold">
+                        Ambil Toko
+                      </span>
+                    )}
+                    <span
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded-md border ${badgeInfo.badgeClass}`}
+                    >
+                      {badgeInfo.label}
                     </span>
-                  )}
-                  <span
-                    className={`px-2 py-0.5 text-[10px] font-bold rounded-md border ${badgeInfo.badgeClass}`}
-                  >
-                    {badgeInfo.label}
-                  </span>
+                  </div>
+                  {(() => {
+                    const packInfo = getOrderPackingInfo?.(order);
+                    if (!packInfo || order.status === 'batal') return null;
+                    return (
+                      <span className="text-[9.5px] font-mono text-amber-700 dark:text-amber-300 tabular-nums">
+                        {packInfo.packing_no || 'Sudah Packing'}
+                      </span>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -1804,6 +1910,16 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                   >
                                     <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
                                     <span>✓ Diambil ({pickProg.pickedQty}/{pickProg.requiredQty})</span>
+                                  </span>
+                                ) : Boolean(isOrderMenungguPickup?.(order)) &&
+                                  it.item_status !== 'sold_out' &&
+                                  it.item_status !== 'cancelled' ? (
+                                  <span
+                                    title="Produk sudah diverifikasi pada Scan Packing Universal"
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-bold border bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
+                                  >
+                                    <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                                    <span>✓ Picked (Packing)</span>
                                   </span>
                                 ) : (
                                   <>

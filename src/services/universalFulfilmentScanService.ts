@@ -24,7 +24,11 @@ import {
   lookupProductBySku,
 } from '../utils/productLookup';
 import { uploadImageToGdrive } from './gdriveUpload';
-import { invalidateManualShipmentsCache, parseManualShipmentRow } from './gasManualShipment';
+import {
+  invalidateManualShipmentsCache,
+  markManualOrderPackedInDb,
+  parseManualShipmentRow,
+} from './gasManualShipment';
 import { invalidateReturOrdersCache } from './returBarangService';
 import { invalidateIgLiveOrdersCache } from './igLiveService';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
@@ -563,6 +567,14 @@ function normalizeManualOrAlterRow(
   const referenceOrderNo =
     refRaw && refRaw.toUpperCase() !== orderNo.toUpperCase() ? refRaw : undefined;
 
+  const rawSt = String(parsed?.status || 'diterima').toLowerCase().trim();
+  const isReadyPickup =
+    Boolean(parsed?.is_packed || parsed?.packed_at || parsed?.packing_no) &&
+    rawSt !== 'batal' &&
+    rawSt !== 'dikirim' &&
+    rawSt !== 'selesai' &&
+    rawSt !== 'diambil';
+
   return {
     uid: `${isAlter ? 'alter' : 'manual'}:${parsed?.id || parsed?.no_pesanan}`,
     source: isAlter ? 'alteration_repair' : 'manual_shipment',
@@ -576,8 +588,8 @@ function normalizeManualOrAlterRow(
     recipient_name: String(parsed?.nama_tujuan || '-').trim(),
     recipient_phone: String(parsed?.no_telp_tujuan || '').trim(),
     shipping_address: String(parsed?.alamat_tujuan || '').trim(),
-    current_status: String(parsed?.status || 'diterima'),
-    status_label: String(parsed?.status || 'diterima').toUpperCase(),
+    current_status: isReadyPickup ? 'menunggu_pickup' : String(parsed?.status || 'diterima'),
+    status_label: isReadyPickup ? 'MENUNGGU PICKUP/DROP' : String(parsed?.status || 'diterima').toUpperCase(),
     items,
   };
 }
@@ -2042,6 +2054,33 @@ export async function commitUniversalHandoverSession(params: {
     )
     .catch(() => {});
 
+  // 4.6. Auto-Tutup Tugas Picking Kadaluarsa (Kondisi 1: >= 1 pesanan batch sudah Diserahkan Kurir -> tutup seluruh zona batch tanpa #OUT palsu)
+  const handoverCloseBatchTargets = Array.from(
+    new Set(
+      entries
+        .flatMap((e) => {
+          const targets: string[] = [];
+          if (e.order.batch_id) targets.push(e.order.batch_id);
+          if (
+            e.order.source === 'manual_shipment' ||
+            e.order.source === 'alteration_repair' ||
+            e.order.source === 'retur_barang'
+          ) {
+            if (e.order.order_no) targets.push(e.order.order_no);
+          }
+          return targets;
+        })
+        .filter(Boolean)
+    )
+  );
+  if (handoverCloseBatchTargets.length > 0) {
+    import('./pickingZoneAndAuditService')
+      .then(({ autoClosePickingTasksForBatches }) =>
+        autoClosePickingTasksForBatches(handoverCloseBatchTargets, 'packed_or_shipped')
+      )
+      .catch(() => {});
+  }
+
   // 5. Simpan histori dokumen serah terima ke Supabase B (or system_docs fallback)
   const existing = await fetchUniversalHandoverSessions(false).catch(() => [] as UniversalHandoverSession[]);
   const updatedList = [newSession, ...existing].slice(0, MAX_HISTORY_DOCS_ROWS);
@@ -2229,6 +2268,226 @@ export async function fetchUniversalPackingRecords(
   return inflightPacking;
 }
 
+export interface ManualAlterPackingInfo {
+  packing_no: string;
+  source_type: 'manual_shipment' | 'alteration_repair';
+  order_id: string;
+  order_no: string;
+  tracking_no: string;
+  completed_at: string;
+  operator_name: string;
+  station_name: string;
+  handover_no?: string;
+  handed_over_at?: string;
+}
+
+interface ManualAlterPackingIdxSnap {
+  rows: ManualAlterPackingInfo[];
+  watermark: string;
+  count: number;
+}
+
+const MANUAL_ALTER_PACKING_IDX_IDB_KEY = 'wms_manual_alter_packing_idx_v1';
+const MANUAL_ALTER_PACKING_IDX_COLS =
+  'packing_no,source_type,order_id,order_no,tracking_no,status,completed_at,operator_name,station_name,handover_no,handed_over_at,updated_at';
+
+let manualAlterPackingIdxCache: {
+  map: Map<string, ManualAlterPackingInfo>;
+  watermark: string;
+  count: number;
+  ts: number;
+} | null = null;
+let inflightManualAlterPackingIdx: Promise<Map<string, ManualAlterPackingInfo>> | null = null;
+
+function buildManualAlterPackingMap(rows: ManualAlterPackingInfo[]): Map<string, ManualAlterPackingInfo> {
+  const map = new Map<string, ManualAlterPackingInfo>();
+  for (const r of rows) {
+    const orderNoKey = String(r.order_no || '').trim().toUpperCase();
+    const orderIdKey = String(r.order_id || '').trim().toUpperCase();
+    const resiKey = String(r.tracking_no || '').trim().toUpperCase();
+    if (orderNoKey && !map.has(orderNoKey)) map.set(orderNoKey, r);
+    if (orderIdKey && !map.has(orderIdKey)) map.set(orderIdKey, r);
+    if (resiKey && resiKey !== '-' && !map.has(resiKey)) map.set(resiKey, r);
+  }
+  return map;
+}
+
+function extractManualAlterPackingRows(list: UniversalPackingRecord[]): ManualAlterPackingInfo[] {
+  return list
+    .filter(
+      (r) =>
+        (r.source_type === 'manual_shipment' || r.source_type === 'alteration_repair') &&
+        r.status === 'sesuai'
+    )
+    .map((r) => ({
+      packing_no: r.packing_no,
+      source_type: r.source_type as 'manual_shipment' | 'alteration_repair',
+      order_id: r.order_id,
+      order_no: r.order_no,
+      tracking_no: r.tracking_no,
+      completed_at: r.completed_at || r.updated_at || r.created_at,
+      operator_name: r.operator_name,
+      station_name: r.station_name,
+      handover_no: r.handover_no || undefined,
+      handed_over_at: r.handed_over_at || undefined,
+    }));
+}
+
+/**
+ * Mengambil indeks ringan pesanan Manual Shipment & Alteration yang sudah memiliki data packing 'sesuai'.
+ * Menggunakan SWR 60 dtk + IDB cache + watermark probe ~150B agar 0 egress sia-sia.
+ */
+export async function fetchManualAlterPackingIndex(
+  forceRefresh = false
+): Promise<Map<string, ManualAlterPackingInfo>> {
+  // 1. Jika packingCache penuh masih segar, turunkan langsung (0 byte egress)
+  if (!forceRefresh && packingCache && Date.now() - packingCache.ts < SWR_TTL_MS) {
+    const derived = buildManualAlterPackingMap(extractManualAlterPackingRows(packingCache.list));
+    manualAlterPackingIdxCache = {
+      map: derived,
+      watermark: packingCache.watermark,
+      count: packingCache.count,
+      ts: packingCache.ts,
+    };
+    return derived;
+  }
+
+  // 2. SWR in-memory cache untuk indeks khusus Manual/Alter
+  if (
+    !forceRefresh &&
+    manualAlterPackingIdxCache &&
+    Date.now() - manualAlterPackingIdxCache.ts < SWR_TTL_MS
+  ) {
+    return manualAlterPackingIdxCache.map;
+  }
+
+  if (!forceRefresh && inflightManualAlterPackingIdx) {
+    return inflightManualAlterPackingIdx;
+  }
+
+  const run = async (): Promise<Map<string, ManualAlterPackingInfo>> => {
+    let baseMap = manualAlterPackingIdxCache?.map || null;
+    let baseWm = manualAlterPackingIdxCache?.watermark || '';
+    let baseCount = manualAlterPackingIdxCache?.count || 0;
+
+    if ((!baseMap || !baseWm) && !forceRefresh) {
+      const snap = await getLocalDbMeta<ManualAlterPackingIdxSnap>(MANUAL_ALTER_PACKING_IDX_IDB_KEY).catch(() => null);
+      if (snap && Array.isArray(snap.rows)) {
+        baseMap = buildManualAlterPackingMap(snap.rows);
+        baseWm = snap.watermark || '';
+        baseCount = Number(snap.count) || 0;
+        manualAlterPackingIdxCache = {
+          map: baseMap,
+          watermark: baseWm,
+          count: baseCount,
+          ts: Date.now() - 10000,
+        };
+      }
+    }
+
+    if (packingStorageMode !== 'system_docs') {
+      try {
+        const wmProbe = await fetchFulfilmentWatermark('universal_packing_records', 'updated_at');
+        if (
+          !forceRefresh &&
+          baseMap &&
+          baseWm &&
+          wmProbe &&
+          wmProbe.latestMarker === baseWm &&
+          wmProbe.totalCount === baseCount
+        ) {
+          manualAlterPackingIdxCache = {
+            map: baseMap,
+            watermark: baseWm,
+            count: baseCount,
+            ts: Date.now(),
+          };
+          return baseMap;
+        }
+
+        const rows = await fulfilmentSupabaseFetch<any[]>(
+          'universal_packing_records',
+          'GET',
+          null,
+          `select=${MANUAL_ALTER_PACKING_IDX_COLS}&source_type=in.(manual_shipment,alteration_repair)&status=eq.sesuai&order=completed_at.desc&limit=300`
+        );
+        const normalized: ManualAlterPackingInfo[] = (Array.isArray(rows) ? rows : []).map((r) => ({
+          packing_no: String(r.packing_no || ''),
+          source_type: (r.source_type === 'alteration_repair' ? 'alteration_repair' : 'manual_shipment'),
+          order_id: String(r.order_id || ''),
+          order_no: String(r.order_no || ''),
+          tracking_no: String(r.tracking_no || ''),
+          completed_at: String(r.completed_at || r.updated_at || ''),
+          operator_name: String(r.operator_name || ''),
+          station_name: String(r.station_name || ''),
+          handover_no: String(r.handover_no || '') || undefined,
+          handed_over_at: String(r.handed_over_at || '') || undefined,
+        }));
+
+        const map = buildManualAlterPackingMap(normalized);
+        const wm =
+          wmProbe?.latestMarker ||
+          (Array.isArray(rows) ? rows.reduce((acc, r) => (String(r?.updated_at || '') > acc ? String(r.updated_at) : acc), '') : '');
+        const totalCount = wmProbe && wmProbe.totalCount >= 0 ? wmProbe.totalCount : normalized.length;
+
+        packingStorageMode = 'table';
+        manualAlterPackingIdxCache = { map, watermark: wm, count: totalCount, ts: Date.now() };
+        setLocalDbMeta(MANUAL_ALTER_PACKING_IDX_IDB_KEY, {
+          rows: normalized,
+          watermark: wm,
+          count: totalCount,
+        } satisfies ManualAlterPackingIdxSnap).catch(() => {});
+        return map;
+      } catch (err) {
+        if (!isFulfilmentMissingTableError(err)) {
+          return baseMap || new Map();
+        }
+        packingStorageMode = 'system_docs';
+      }
+    }
+
+    // Fallback system_docs jika tabel dedikasi belum tersedia
+    const allRecords = await fetchUniversalPackingRecords(forceRefresh).catch(() => [] as UniversalPackingRecord[]);
+    const extracted = extractManualAlterPackingRows(allRecords);
+    const map = buildManualAlterPackingMap(extracted);
+    manualAlterPackingIdxCache = {
+      map,
+      watermark: packingCache?.watermark || '',
+      count: packingCache?.count || extracted.length,
+      ts: Date.now(),
+    };
+    return map;
+  };
+
+  inflightManualAlterPackingIdx = run().finally(() => {
+    inflightManualAlterPackingIdx = null;
+  });
+  return inflightManualAlterPackingIdx;
+}
+
+export function lookupManualAlterPackingInfo(
+  packingMap: Map<string, ManualAlterPackingInfo> | null | undefined,
+  order: { id?: string; no_pesanan?: string; no_resi?: string }
+): ManualAlterPackingInfo | null {
+  if (!packingMap || packingMap.size === 0) return null;
+  const noKey = String(order.no_pesanan || '').trim().toUpperCase();
+  if (noKey) {
+    const hit = packingMap.get(noKey);
+    if (hit) return hit;
+  }
+  const idKey = String(order.id || '').trim().toUpperCase();
+  if (idKey) {
+    const hit = packingMap.get(idKey);
+    if (hit) return hit;
+  }
+  const resiKey = String(order.no_resi || '').trim().toUpperCase();
+  if (resiKey && resiKey !== '-') {
+    const hit = packingMap.get(resiKey);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 export async function findExistingPackingByCode(
   orderNo: string,
   trackingNo?: string
@@ -2397,6 +2656,23 @@ export async function saveUniversalPackingRecord(params: {
     });
   }
 
+  // Manual Shipment / Alteration & Repair: tandai metadata packing di manual_shipment ([STORE_METADATA])
+  // agar otomatis berpindah ke tahap "Menunggu Pickup/Drop" tanpa melanggar CHECK constraint status DB.
+  if (
+    (params.order.source === 'manual_shipment' || params.order.source === 'alteration_repair') &&
+    computedStatus === 'sesuai'
+  ) {
+    markManualOrderPackedInDb({
+      idOrNoPesanan: params.order.order_no || params.order.raw_id,
+      packingNo: newRecord.packing_no,
+      packedAt: nowIso,
+      packedBy: params.operatorName || 'Admin',
+      packingStation: params.stationName || '',
+    }).catch((err) => {
+      console.warn('[UniversalPacking] Gagal sinkron status Menunggu Pickup/Drop manual_shipment:', err);
+    });
+  }
+
   // Idempotent Staging Exit (ONLINE) saat Scan Packing selesai ('sesuai') untuk order non-manual
   if (computedStatus === 'sesuai' && params.order.source !== 'manual_packing') {
     import('./stockReservationService')
@@ -2418,6 +2694,26 @@ export async function saveUniversalPackingRecord(params: {
       .catch((err) => {
         console.warn('[UniversalPacking] Gagal exit Staging ONLINE (non-blocking):', err);
       });
+  }
+
+  // Auto-Tutup Tugas Picking Kadaluarsa (Kondisi 1: >= 1 pesanan batch selesai Packing -> tutup seluruh zona batch tanpa #OUT palsu)
+  if (computedStatus === 'sesuai' && params.order.source !== 'manual_packing') {
+    const closeTargets: string[] = [];
+    if (params.order.batch_id) closeTargets.push(params.order.batch_id);
+    if (
+      params.order.source === 'manual_shipment' ||
+      params.order.source === 'alteration_repair' ||
+      params.order.source === 'retur_barang'
+    ) {
+      if (params.order.order_no) closeTargets.push(params.order.order_no);
+    }
+    if (closeTargets.length > 0) {
+      import('./pickingZoneAndAuditService')
+        .then(({ autoClosePickingTasksForBatches }) =>
+          autoClosePickingTasksForBatches(closeTargets, 'packed_or_shipped')
+        )
+        .catch(() => {});
+    }
   }
 
   const existing = await fetchUniversalPackingRecords(false).catch(() => [] as UniversalPackingRecord[]);
@@ -2451,6 +2747,12 @@ export async function saveUniversalPackingRecord(params: {
     count: updatedList.length,
     ts: Date.now(),
   };
+  manualAlterPackingIdxCache = {
+    map: buildManualAlterPackingMap(extractManualAlterPackingRows(updatedList)),
+    watermark: nowIso,
+    count: updatedList.length,
+    ts: Date.now(),
+  };
   setLocalDbMeta(PACKING_IDB_KEY, {
     list: updatedList,
     watermark: nowIso,
@@ -2458,19 +2760,53 @@ export async function saveUniversalPackingRecord(params: {
     storageMode: packingStorageMode === 'system_docs' ? 'system_docs' : 'table',
   } satisfies PackingIdbSnap).catch(() => {});
 
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('wms_universal_packing_updated', {
+        detail: {
+          record: newRecord,
+          source_type: newRecord.source_type,
+          order_no: newRecord.order_no,
+        },
+      })
+    );
+  }
+
   return newRecord;
 }
 
 export async function deleteUniversalPackingRecord(id: string, actor: string): Promise<void> {
   const existing = await fetchUniversalPackingRecords(false).catch(() => [] as UniversalPackingRecord[]);
+  const deletedRec = existing.find((r) => r.id === id);
   const updatedList = existing.filter((r) => r.id !== id);
   const nowIso = new Date().toISOString();
+
+  const syncManualIdxAndNotify = () => {
+    manualAlterPackingIdxCache = {
+      map: buildManualAlterPackingMap(extractManualAlterPackingRows(updatedList)),
+      watermark: nowIso,
+      count: updatedList.length,
+      ts: Date.now(),
+    };
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('wms_universal_packing_updated', {
+          detail: {
+            deleted_id: id,
+            source_type: deletedRec?.source_type,
+            order_no: deletedRec?.order_no,
+          },
+        })
+      );
+    }
+  };
 
   if (packingStorageMode !== 'system_docs') {
     try {
       await fulfilmentSupabaseFetch('universal_packing_records', 'DELETE', null, `id=eq.${encodeURIComponent(id)}`);
       packingStorageMode = 'table';
       packingCache = { list: updatedList, watermark: nowIso, count: updatedList.length, ts: Date.now() };
+      syncManualIdxAndNotify();
       setLocalDbMeta(PACKING_IDB_KEY, {
         list: updatedList,
         watermark: nowIso,
@@ -2491,6 +2827,7 @@ export async function deleteUniversalPackingRecord(id: string, actor: string): P
     updated_at: nowIso,
   });
   packingCache = { list: updatedList, watermark: nowIso, count: updatedList.length, ts: Date.now() };
+  syncManualIdxAndNotify();
   setLocalDbMeta(PACKING_IDB_KEY, {
     list: updatedList,
     watermark: nowIso,

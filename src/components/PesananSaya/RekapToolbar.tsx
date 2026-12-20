@@ -29,7 +29,7 @@ import { MANUAL_COURIER_GROUP_LABELS, MANUAL_COURIER_GROUP_ORDER } from '../../s
 import { OutletContactInfo } from '../../services/gasManualShipment';
 import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
 
-export type RekapStageTab = 'baru' | 'diproses' | 'selesai' | 'batal' | 'semua';
+export type RekapStageTab = 'baru' | 'diproses' | 'menunggu_pickup' | 'selesai' | 'batal' | 'semua';
 export type RekapStoreDirection = 'all' | 'outgoing' | 'incoming';
 export type RekapOrderTypeFilter = 'all' | 'manual_shipment' | 'manual_pure' | 'manual_with_alter' | 'alteration_repair';
 export type RekapPrintStatusFilter =
@@ -70,6 +70,7 @@ export interface RekapToolbarProps {
   // Stage & counts
   countBaru: number;
   countDiproses: number;
+  countMenungguPickup: number;
   countSelesai: number;
   countBatal: number;
   countOutgoing: number;
@@ -177,6 +178,7 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
   userAssignedStore,
   countBaru,
   countDiproses,
+  countMenungguPickup,
   countSelesai,
   countBatal,
   countOutgoing,
@@ -281,6 +283,7 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
   const statusTabs: Array<{ key: RekapStageTab; label: string; count: number }> = [
     { key: 'baru', label: 'Baru', count: countBaru },
     { key: 'diproses', label: 'Diproses', count: countDiproses },
+    { key: 'menunggu_pickup', label: 'Menunggu Pickup/Drop', count: countMenungguPickup },
     { key: 'selesai', label: 'Selesai', count: countSelesai },
     { key: 'batal', label: 'Batal', count: countBatal },
     { key: 'semua', label: 'Semua', count: directionScopedOrdersCount },
@@ -312,8 +315,9 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
                 'Pantau pesanan toko Anda, cetak SJ Struk, tandai pengiriman ke gudang, dan bagikan resi ke customer.'
               ) : (
                 <>
-                  Alur Manual/Alter: <b>Cetak Picking A4</b> (auto-kirim Tugas Picking App, anti-duplikat) +{' '}
-                  <b>Label A6</b> ➔ otomatis ke <b>Diproses</b> dengan penanda <b>Batch &amp; #Urut Harian</b>
+                  Alur Manual/Alter: <b>Cetak Picking A4</b> + <b>Label A6</b> ➔ <b>Diproses</b> ➔{' '}
+                  <b>Scan Packing</b> ➔ otomatis ke <b>Menunggu Pickup/Drop</b> ➔ <b>Input Resi / Jadwal Store</b> ➔{' '}
+                  <b>Selesai</b>
                 </>
               )}
             </span>
@@ -1113,7 +1117,7 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
       </div>
 
       {/* 5. MARKETPLACE-STYLE CONTEXTUAL BATCH ACTION BAR */}
-      {((!isStoreUser && (stageTab === 'baru' || stageTab === 'diproses' || selectedCount > 0)) ||
+      {((!isStoreUser && (stageTab === 'baru' || stageTab === 'diproses' || stageTab === 'menunggu_pickup' || selectedCount > 0)) ||
         (isStoreUser && selectedCount > 0)) &&
         filteredOrdersCount > 0 && (
           <div className="rounded-xl border border-indigo-200 dark:border-indigo-900/70 bg-indigo-50/70 dark:bg-indigo-950/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1240,6 +1244,31 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
                           Cetak Picking A4 ({selectedCount > 0 ? selectedCount : filteredOrdersCount})
                         </span>
                       </button>
+                    </>
+                  ) : stageTab === 'menunggu_pickup' ? (
+                    <>
+                      {selectedCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={onBatchPrintLabel}
+                          className="py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 font-semibold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5 text-slate-400" />
+                          <span>Label A6 ({selectedCount})</span>
+                        </button>
+                      )}
+
+                      {userIsAdmin && (
+                        <button
+                          type="button"
+                          onClick={onOpenBulkResi}
+                          className="py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                          title="Input atau scan nomor resi ekspedisi secara massal"
+                        >
+                          <Barcode className="w-3.5 h-3.5" />
+                          <span>Input Resi Massal</span>
+                        </button>
+                      )}
                     </>
                   ) : (
                     <>

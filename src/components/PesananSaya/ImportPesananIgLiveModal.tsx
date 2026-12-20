@@ -1,7 +1,9 @@
 import React, { useState, useRef } from 'react';
 import { X, Download, UploadCloud, CheckCircle2, Link as LinkIcon, RefreshCw } from 'lucide-react';
 import Papa from 'papaparse';
+import * as XLSX from 'xlsx';
 import { IGLiveOrder, IGLiveOrderStatus } from '../../services/igLiveService';
+import { IG_LIVE_IMPORT_ACCEPT, expandImportFilesWithArchives } from '../../utils/archiveFileExtractor';
 
 interface ImportPesananIgLiveModalProps {
   isOpen: boolean;
@@ -130,7 +132,7 @@ export const ImportPesananIgLiveModal: React.FC<ImportPesananIgLiveModalProps> =
 
     const finalOrders = Array.from(ordersMap.values());
     if (finalOrders.length === 0) {
-      onShowToast('Tidak ada data pesanan yang berhasil diparsing', 'warning');
+      onShowToast('Tidak ada data pesanan yang berhasil dibaca', 'warning');
     } else {
       setParsedOrders(finalOrders);
       onShowToast(`Berhasil membaca ${finalOrders.length} pesanan`, 'success');
@@ -158,30 +160,74 @@ export const ImportPesananIgLiveModal: React.FC<ImportPesananIgLiveModalProps> =
       complete: (results) => {
         processCsvData(results.data as any[][]);
       },
-      error: (err) => {
+      error: () => {
         onShowToast('Gagal menarik data dari URL. Pastikan sheet bersifat publik (Anyone with the link can view)', 'error');
         setLoading(false);
       }
     });
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const readSpreadsheetRows = async (file: File): Promise<any[][]> => {
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const firstSheet = wb.SheetNames[0];
+      if (!firstSheet) return [];
+      const ws = wb.Sheets[firstSheet];
+      return XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' }) as any[][];
+    }
+    return new Promise<any[][]>((resolve, reject) => {
+      Papa.parse(file, {
+        header: false,
+        skipEmptyLines: true,
+        complete: (results) => resolve((results.data as any[][]) || []),
+        error: (err) => reject(err),
+      });
+    });
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const rawFiles = e.target.files ? Array.from(e.target.files) : [];
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (rawFiles.length === 0) return;
     setLoading(true);
 
-    Papa.parse(file, {
-      header: false,
-      skipEmptyLines: true,
-      complete: (results) => {
-        processCsvData(results.data as any[][]);
-        if (fileInputRef.current) fileInputRef.current.value = '';
-      },
-      error: () => {
-        onShowToast('Gagal membaca file CSV', 'error');
-        setLoading(false);
+    try {
+      const expanded = await expandImportFilesWithArchives(rawFiles, {
+        allowedExtensions: ['.csv', '.xlsx', '.xls'],
+      });
+      const combinedRows: any[][] = [];
+      let headerCaptured = false;
+      for (const f of expanded.files) {
+        const rows = await readSpreadsheetRows(f);
+        let headerIdx = -1;
+        for (let i = 0; i < Math.min(rows.length, 10); i++) {
+          if (rows[i]?.[0] && typeof rows[i][0] === 'string' && rows[i][0].toUpperCase().includes('NAMA PEMESAN')) {
+            headerIdx = i;
+            break;
+          }
+        }
+        if (headerIdx === -1) continue;
+        if (!headerCaptured) {
+          combinedRows.push(rows[headerIdx]);
+          headerCaptured = true;
+        }
+        for (let i = headerIdx + 1; i < rows.length; i++) {
+          combinedRows.push(rows[i]);
+        }
       }
-    });
+      if (expanded.extractedCount > 0) {
+        onShowToast(
+          `Berhasil mengekstrak ${expanded.extractedCount} file dari arsip ${expanded.sourceArchiveNames.join(', ')}.`,
+          'info'
+        );
+      }
+      processCsvData(combinedRows);
+    } catch (err: any) {
+      onShowToast(err?.message || 'Gagal membaca file pesanan IG Live', 'error');
+      setLoading(false);
+    }
   };
 
   const handleSave = () => {
@@ -253,7 +299,8 @@ export const ImportPesananIgLiveModal: React.FC<ImportPesananIgLiveModalProps> =
               <div className="p-4 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors text-center">
                 <input
                   type="file"
-                  accept=".csv"
+                  multiple
+                  accept={IG_LIVE_IMPORT_ACCEPT}
                   className="hidden"
                   ref={fileInputRef}
                   onChange={handleFileUpload}
@@ -264,10 +311,10 @@ export const ImportPesananIgLiveModal: React.FC<ImportPesananIgLiveModalProps> =
                   className="inline-flex items-center gap-2 px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-semibold rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-all cursor-pointer shadow-sm"
                 >
                   <UploadCloud className="w-5 h-5 text-emerald-500" />
-                  Upload File CSV GSheet
+                  Upload File CSV / Excel / ZIP / RAR
                 </button>
                 <p className="text-xs text-slate-500 mt-2">
-                  Jika link gagal ditarik, download GSheet sebagai CSV (File &gt; Download &gt; Comma Separated Values) lalu upload kesini.
+                  Mendukung file .csv, .xlsx, .xls, serta arsip .zip dan .rar langsung tanpa perlu ekstrak manual.
                 </p>
               </div>
             </div>
@@ -276,7 +323,7 @@ export const ImportPesananIgLiveModal: React.FC<ImportPesananIgLiveModalProps> =
               <div className="flex items-center justify-between p-3 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-800/30 rounded-xl">
                 <div className="flex items-center gap-3 text-emerald-700 dark:text-emerald-400 font-medium">
                   <CheckCircle2 className="w-5 h-5" />
-                  {parsedOrders.length} pesanan berhasil diparsing
+                  {parsedOrders.length} pesanan siap disimpan
                 </div>
                 <button
                   onClick={() => setParsedOrders([])}

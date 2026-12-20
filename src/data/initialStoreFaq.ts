@@ -133,32 +133,34 @@ export const INITIAL_STORE_FAQS: StoreFaqItem[] = [
     target_audience: 'all',
 
     // PERSPEKTIF ADMIN GUDANG
-    answer_admin: 'Admin Gudang bertugas menginput nomor resi ekspedisi setelah seluruh barang pesanan terkumpul, dipacking, dan ditempel label pengiriman. WMS menyediakan dua metode input resi: Satuan dan Massal (Bulk Update Resi via scan barcode).',
+    answer_admin: 'Admin Gudang bertugas menginput nomor resi ekspedisi setelah seluruh barang pesanan terkumpul, melewati Scan Packing Universal (otomatis berpindah ke tab "Menunggu Pickup/Drop"), dan ditempel label pengiriman. WMS menyediakan dua metode input resi: Satuan dan Massal (Bulk Update Resi via scan barcode).',
     action_steps_admin: [
-      { step: 1, title: 'Input Satuan (Per-Pesanan)', desc: 'Pada baris pesanan di tab Manual Shipment, klik tombol biru "+ Input Resi" / "Update Resi", ketik nomor resi kurir, lalu klik Simpan.' },
-      { step: 2, title: 'Input Massal (Bulk Update Resi)', desc: 'Klik tombol "⚡ Bulk Update Resi" di header tabel. Pilih kurir, lalu scan atau ketik nomor resi pada tabel "Belum Ada Resi" atau unggah CSV.' },
-      { step: 3, title: 'Perubahan Status Otomatis ke Dikirim', desc: 'Pesanan dengan jasa kirim ekspedisi wajib memiliki No. Resi untuk berstatus "Dikirim". Selama resi belum diinput, status pesanan tetap "Diterima" atau "Diproses" (jika Label A6 & Picking List sudah dicetak).' }
+      { step: 1, title: 'Selesaikan Scan Packing -> Menunggu Pickup/Drop', desc: 'Setelah pesanan Manual/Alter selesai di-scan di Scan Packing Universal dengan status Sesuai, pesanan otomatis masuk ke tab "Menunggu Pickup/Drop" di Rekap Manual Shipment.' },
+      { step: 2, title: 'Input Satuan atau Massal (Bulk Update Resi)', desc: 'Pada tab "Menunggu Pickup/Drop", klik tombol "Input Resi" pada baris pesanan (atau klik "Input Resi Massal" di toolbar), lalu scan/ketik nomor resi kurir dan Simpan.' },
+      { step: 3, title: 'Perubahan Status Otomatis ke Selesai / Dikirim', desc: 'Pesanan dengan jasa kirim ekspedisi wajib memiliki No. Resi untuk masuk tahap "Selesai". Selama resi belum diinput, pesanan yang sudah dipacking tetap berada di tahap "Menunggu Pickup/Drop".' }
     ],
     button_badges_admin: [
-      { label: 'Update Resi (Satuan)', color: 'blue', icon: 'Truck' },
-      { label: 'Bulk Update Resi (Scan Barcode)', color: 'indigo', icon: 'Sparkles' }
+      { label: 'Menunggu Pickup/Drop', color: 'amber', icon: 'PackageCheck' },
+      { label: 'Input Resi (Satuan)', color: 'blue', icon: 'Truck' },
+      { label: 'Input Resi Massal', color: 'indigo', icon: 'Sparkles' }
     ],
-    admin_notes: '💡 Selama No. Resi belum diisi, pesanan ekspedisi tidak akan masuk ke tahap Dikirim/Selesai. Begitu resi tersimpan, status pesanan otomatis menjadi Dikirim dan item fulfillment Store otomatis tercatat Sudah Terima.',
+    admin_notes: '💡 Selama No. Resi belum diisi (atau Jadwal Kirim Store belum diatur untuk opsi drop store), pesanan yang sudah di-packing akan tertahan rapi di tab "Menunggu Pickup/Drop". Begitu resi tersimpan, status pesanan otomatis masuk Selesai/Dikirim dan item fulfillment Store otomatis tercatat Sudah Terima.',
 
     // PERSPEKTIF TIM STORE / OUTLET
-    answer_store: 'Tim Store TIDAK PERLU menginput nomor resi kurir pengiriman ke customer. Saat mendaftarkan pesanan manual, staf toko cukup memilih jenis kurir yang diminta customer (misal: JNE REG, J&T, SiCepat). Nomor resi akan diisi oleh Gudang Pusat setelah barang selesai dipacking.',
+    answer_store: 'Tim Store TIDAK PERLU menginput nomor resi kurir pengiriman ke customer. Saat mendaftarkan pesanan manual, staf toko cukup memilih jenis kurir yang diminta customer (misal: JNE REG, J&T, SiCepat). Setelah selesai dipacking di Gudang Pusat, status pesanan akan otomatis menampilkan "Menunggu Pickup/Drop" hingga resi diisi Admin Gudang.',
     action_steps_store: [
       { step: 1, title: 'Isi PIC Store & Pilih Jasa Kirim', desc: 'Saat membuat pesanan manual, kolom Store Pengirim sudah terkunci sesuai cabang toko Anda. Pada kolom "PIC Store", wajib ketik manual nama PIC yang menginput (bukan nama toko), lalu pilih Jasa Kirim customer.' },
-      { step: 2, title: 'Pantau Status di Rekap Toko', desc: 'Buka tab Manual Shipment toko Anda. Pesanan yang sedang disiapkan berstatus "Diproses".' },
-      { step: 3, title: 'Dapatkan Resi Otomatis', desc: 'Setelah Gudang Pusat menyerahkan paket ke kurir, status pesanan otomatis berganti menjadi "Dikirim" dan nomor resi kurir akan tampil di layar Anda untuk dibagikan ke customer.' }
+      { step: 2, title: 'Pantau Status di Rekap Toko', desc: 'Buka tab Manual Shipment toko Anda. Pesanan yang sedang disiapkan berstatus "Diproses", lalu otomatis berubah menjadi "Menunggu Pickup/Drop" setelah selesai dipacking oleh Gudang Pusat.' },
+      { step: 3, title: 'Dapatkan Resi Otomatis', desc: 'Setelah Gudang Pusat menyerahkan paket ke kurir dan mengisi resi, status pesanan otomatis berganti menjadi "Dikirim" (tab Selesai) dan nomor resi kurir akan tampil di layar Anda untuk dibagikan ke customer.' }
     ],
     button_badges_store: [
+      { label: 'Menunggu Pickup/Drop (View Only)', color: 'amber', icon: 'Clock' },
       { label: 'Pilih Jasa Kirim Customer', color: 'emerald', icon: 'Truck' },
       { label: 'Pantau Status Pesanan', color: 'slate', icon: 'Clock' }
     ],
-    store_notes: 'ℹ️ Jika customer menanyakan nomor resi sebelum status berubah "Dikirim", jelaskan bahwa paket sedang dalam antrean packing di Gudang Pusat.',
+    store_notes: 'ℹ️ Jika status pesanan sudah "Menunggu Pickup/Drop", artinya paket sudah selesai dipacking di Gudang Pusat dan sedang menunggu penjemputan kurir / jadwal drop store.',
 
-    keywords: ['resi', 'no resi', 'kurir', 'jne', 'jnt', 'sicepat', 'gosend', 'ekspedisi', 'tracking', 'lacak', 'admin resi', 'bulk resi'],
+    keywords: ['resi', 'no resi', 'kurir', 'jne', 'jnt', 'sicepat', 'gosend', 'ekspedisi', 'tracking', 'lacak', 'admin resi', 'bulk resi', 'menunggu pickup', 'pickup', 'drop', 'packing'],
     view_count: 112
   },
 

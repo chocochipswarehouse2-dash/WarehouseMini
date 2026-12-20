@@ -2,7 +2,13 @@ import React, { useState, useEffect, useRef, useDeferredValue, useMemo, useCallb
 import confetti from 'canvas-confetti';
 import QRCode from 'qrcode';
 import { NumberInput } from './common/NumberInput';
-import { isBlokFSjCode, isKosongOrEmptyLocation } from '../services/pickingZoneAndAuditService';
+import {
+  isBlokFSjCode,
+  isKosongOrEmptyLocation,
+  isAutoClosedPickingTask,
+  getAutoClosedPickingMeta,
+  sweepExpiredPickingTasksSupabase,
+} from '../services/pickingZoneAndAuditService';
 import {
   Package,
   Search,
@@ -520,6 +526,38 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
   const [viewCompletedSJ, setViewCompletedSJ] = useState<PickingSuratJalanGroup | null>(null);
   const [isReopeningSj, setIsReopeningSj] = useState<string | null>(null);
   const [isRefreshingLiveLocs, setIsRefreshingLiveLocs] = useState(false);
+  const [isSweepingExpired, setIsSweepingExpired] = useState(false);
+
+  const getGroupAutoClosedMeta = useCallback((group: PickingSuratJalanGroup) => {
+    const itemTag = group.items.find((it) => isAutoClosedPickingTask(it.picker_name))?.picker_name;
+    return getAutoClosedPickingMeta(itemTag || group.picker_name);
+  }, []);
+
+  const handleSweepExpiredPickingTasks = async () => {
+    if (isSweepingExpired) return;
+    setIsSweepingExpired(true);
+    try {
+      const res = await sweepExpiredPickingTasksSupabase();
+      const totalClosed = res.closedPackedBatches + res.closedCancelledBatches;
+      if (totalClosed > 0) {
+        invalidatePickingListCache();
+        await loadPickingList(true);
+        showToast(
+          'success',
+          `${totalClosed} batch kadaluarsa dibersihkan (${res.closedPackedBatches} sudah packing/kirim, ${res.closedCancelledBatches} dibatalkan).`
+        );
+      } else {
+        showToast(
+          'info',
+          `Semua ${res.checkedActiveBatches} batch pesanan aktif masih valid (belum ada yang kadaluarsa).`
+        );
+      }
+    } catch (err: any) {
+      showToast('error', err?.message || 'Gagal membersihkan tugas picking kadaluarsa.');
+    } finally {
+      setIsSweepingExpired(false);
+    }
+  };
 
   // Modal Buat SJ Baru
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -7704,7 +7742,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between sm:justify-end gap-3">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <input
                 type="checkbox"
                 checked={selectedSJs.length === filteredSJs.length && filteredSJs.length > 0}
@@ -7716,6 +7754,20 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
               <label htmlFor="select-all-sjs-chk" className="text-xs font-semibold text-slate-500 cursor-pointer select-none">
                 Pilih Semua
               </label>
+              <button
+                type="button"
+                onClick={handleSweepExpiredPickingTasks}
+                disabled={isSweepingExpired}
+                className="ml-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
+                title="Tutup otomatis tugas picking aktif yang pesanannya sudah packing, dikirim, selesai, atau batal (tanpa menulis #OUT palsu)"
+              >
+                {isSweepingExpired ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ShieldCheck className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                )}
+                <span>{isSweepingExpired ? 'Memeriksa...' : 'Bersihkan Kadaluarsa'}</span>
+              </button>
             </div>
 
             {/* Multiple Actions */}
@@ -7929,33 +7981,44 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                           BLOK F
                         </span>
                       )}
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
-                          isDone
-                            ? group.total_qty_picked === group.total_qty_req && group.total_qty_req > 0
-                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-700/50'
-                              : group.total_qty_picked === 0
-                              ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-400 border border-rose-300 dark:border-rose-700/50'
-                              : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400 border border-amber-300 dark:border-amber-700/50'
-                            : isBeingWorkedOn
-                            ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400 border border-blue-200'
-                            : hasSavedProgress
-                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 border border-amber-300 dark:border-amber-700/60'
-                            : 'bg-primary-500/10 text-primary-500 border border-primary-500/20'
-                        }`}
-                      >
-                        {isDone
-                          ? group.total_qty_picked === group.total_qty_req && group.total_qty_req > 0
-                            ? 'SELESAI (LENGKAP)'
-                            : group.total_qty_picked === 0
-                            ? 'SELESAI (0 PCS)'
-                            : 'SELESAI (SEBAGIAN)'
-                          : isBeingWorkedOn
-                          ? 'SEDANG PICKING'
-                          : hasSavedProgress
-                          ? 'PENDING (PROGRES TERSIMPAN)'
-                          : 'PENDING'}
-                      </span>
+                      {(() => {
+                        const autoClosedMeta = isDone ? getGroupAutoClosedMeta(group) : { isAutoClosed: false, kind: null, badgeLabel: '' };
+                        return (
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                              isDone
+                                ? autoClosedMeta.isAutoClosed
+                                  ? autoClosedMeta.kind === 'all_cancelled'
+                                    ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300 border border-slate-300 dark:border-slate-700'
+                                    : 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300 border border-sky-300 dark:border-sky-700/60'
+                                  : group.total_qty_picked === group.total_qty_req && group.total_qty_req > 0
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-700/50'
+                                  : group.total_qty_picked === 0
+                                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-400 border border-rose-300 dark:border-rose-700/50'
+                                  : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-400 border border-amber-300 dark:border-amber-700/50'
+                                : isBeingWorkedOn
+                                ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-400 border border-blue-200'
+                                : hasSavedProgress
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 border border-amber-300 dark:border-amber-700/60'
+                                : 'bg-primary-500/10 text-primary-500 border border-primary-500/20'
+                            }`}
+                          >
+                            {isDone
+                              ? autoClosedMeta.isAutoClosed
+                                ? autoClosedMeta.badgeLabel
+                                : group.total_qty_picked === group.total_qty_req && group.total_qty_req > 0
+                                ? 'SELESAI (LENGKAP)'
+                                : group.total_qty_picked === 0
+                                ? 'SELESAI (0 PCS)'
+                                : 'SELESAI (SEBAGIAN)'
+                              : isBeingWorkedOn
+                              ? 'SEDANG PICKING'
+                              : hasSavedProgress
+                              ? 'PENDING (PROGRES TERSIMPAN)'
+                              : 'PENDING'}
+                          </span>
+                        );
+                      })()}
                       {isBeingWorkedOn && (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-indigo-100 dark:bg-indigo-950/80 text-indigo-800 dark:text-indigo-200 border border-indigo-300 dark:border-indigo-700 shadow-xs">
                           <span className="w-2 h-2 rounded-full bg-indigo-500 animate-ping" />
@@ -8047,6 +8110,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                     {isDone && (
                       <>
                         {(() => {
+                          if (getGroupAutoClosedMeta(group).isAutoClosed) return null;
                           const remPcs = group.items.reduce(
                             (sum, it) => sum + Math.max(0, (Number(it.qty_req) || 0) - (Number(it.qty_picked) || 0)),
                             0
@@ -8388,6 +8452,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
 
             <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f172a] flex flex-wrap items-center justify-end gap-2">
               {(() => {
+                if (getGroupAutoClosedMeta(viewCompletedSJ).isAutoClosed) return null;
                 const remPcs = viewCompletedSJ.items.reduce(
                   (sum, it) => sum + Math.max(0, (Number(it.qty_req) || 0) - (Number(it.qty_picked) || 0)),
                   0

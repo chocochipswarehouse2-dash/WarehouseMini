@@ -1,0 +1,117 @@
+---
+name: wms-order-analytics-playbook
+description: >
+  Playbook permanen analisa pesanan lintas kanal WMS Chocochips (Harian, Mingguan, Bulanan, YoY, Layanan Pengiriman 7 Tier, Forensik Pembatalan & Retur, Analisa Produk/Kategori/Size Mix/ABC Pareto, Perilaku Keranjang & Retensi, Pola Jam Puncak) beserta standar UI Anti-SLOP dan Zero-Tolerance Egress.
+---
+
+# WMS Order Analytics Playbook (Cross-Channel & Anti-SLOP)
+
+Skill ini mendefinisikan metodologi analisa pesanan menyeluruh, definisi rumus baku, isolasi peran, guardrail egress, dan standar penyajian UI Anti-SLOP untuk modul **Pesanan Saya → Tab Analisa** (`OrderAnalyticsDashboardTab.tsx` + `orderAnalyticsService.ts`).
+
+---
+
+## 1. Sumber Data & Filosofi Qty-First + Revenue Parsial-Aware
+1. **Lintas Kanal Terpadu**:
+   - **Supabase B (`online_orders`)**: `shopee`, `tiktok` (TikTok & Tokopedia), `website`, `woocommerce`.
+   - **Supabase A (`manual_shipment`)**: `manual` (Manual Shipment Store) & `alter` (Alter/Permak) — mengecualikan baris `DELETED` dan `RTR-` / `[RETUR_BARANG]:`.
+   - **Supabase A (`ig_live_orders`)**: `iglive`.
+2. **Qty-First & Transparansi Nominal**:
+   - Semua metrik inti dihitung berbasis **Jumlah Pesanan** dan **Total Qty (pcs)** agar akurat lintas seluruh kanal (termasuk Manual Shipment / Alter yang secara alami tidak menyimpan nominal rupiah).
+   - **Nilai Transaksi (GMV/Omzet)** dan **AOV** hanya dihitung dari pesanan yang benar-benar memiliki data harga/subtotal valid (`revenue > 0`), disertai indikator cakupan data nominal (`revenueCoveragePct`) agar pengambil keputusan tidak terkecoh oleh nol palsu.
+3. **Klasifikasi Outcome Pesanan (Baku)**:
+   - `cancelled`: `wms_status === 'cancelled'` atau `status === 'batal'`.
+   - `returned`: `wms_status === 'returned'`.
+   - `completed`: `wms_status === 'shipped'` atau `status` termasuk `dikirim` / `selesai` / `diambil`.
+   - `active_open`: pesanan aktif dalam proses (`new`, `preorder`, `processing`, `packed`, `ready_pickup`, `hold_cancel`, `check`, `pending`, `diterima`, `diproses`, `siap_diproses`, `siap_kirim`).
+   - **Pesanan Bersih (Net Orders)** = `Total Pesanan - Cancelled - Returned`.
+
+---
+
+## 2. Delapan Pilar Analisa Pesanan Menyeluruh
+
+### Pilar 1: Tren Waktu Multi-Skala & Year-over-Year (YoY)
+- **Harian**: Volume pesanan, pesanan bersih, batal, Qty, dan nilai transaksi per tanggal WIB (`YYYY-MM-DD`), dilengkapi garis **Rata-rata Bergerak 7 Hari (7-Day Moving Average)** untuk meredam lonjakan akhir pekan / tanggal kembar.
+- **Mingguan**: Agregasi per minggu ISO (mulai Senin) untuk membaca momentum mingguan.
+- **Bulanan**: Agregasi per `YYYY-MM`.
+- **Tahun-ke-Tahun (YoY)**:
+  - Matriks 12 bulan (`Jan`–`Des`) membandingkan setiap tahun yang tersedia pada dataset.
+  - **Fair YTD Comparison**: Untuk tahun berjalan yang belum penuh 12 bulan, pertumbuhan YoY dihitung secara adil (**YTD Tahun Ini vs YTD Periode Tanggal Sama Tahun Lalu**), dan periode belum tuntas diberi penanda `*` agar penurunan ujung periode tidak disalahartikan sebagai penurunan tren.
+- **Period-over-Period (PoP)**: Setiap KPI kartu utama membandingkan rentang terpilih terhadap rentang sebelumnya dengan durasi hari persis sama (mis. 30 hari terakhir vs 30 hari sebelumnya).
+
+### Pilar 2: Analisa Layanan Pengiriman (7 Tier Baku) & Kinerja Kurir
+Normalisasi otomatis dari kombinasi `service_tier`, `courier_group`, `courier_raw`, `courier_name`, `jasa_kirim`, `layanan` menjadi **7 tier operasional**:
+1. **Instan** (`instant`, `instan`, `gosend instant`, `grabexpress instant`, `lalamove`, `spx instant`)
+2. **Same Day** (`same day`, `sameday`, `paxel`, `anteraja sameday`, `gosend sameday`, `grab sameday`)
+3. **Next Day** (`next day`, `nextday`, `yes`, `ons`, `best`, `j&t super`, `sicepat best`)
+4. **Reguler** (`reguler`, `regular`, `reg`, `standard`, `standar`, `spx standard`, `jne reg`, `j&t ez`)
+5. **Hemat / Ekonomi** (`hemat`, `ekonomi`, `eco`, `oke`, `halu`, `spx hemat`)
+6. **Kargo** (`kargo`, `cargo`, `jtr`, `trucking`, `gokil`, `sentral cargo`)
+7. **Ambil Toko / Lainnya** (`ambil di tempat`, `pickup store`, `kirim ke store`, atau belum teridentifikasi)
+
+Metrik wajib per tier & per kurir: Total Pesanan, Pangsa %, Total Qty, Rasio Batal %, dan layanan dominan per ekspedisi.
+
+### Pilar 3: Forensik Pembatalan & Pengembalian
+- **Rasio Pembatalan (`Cancel Rate`)** = `Cancelled / Total Orders × 100%`.
+- **Rasio Pengembalian (`Return Rate`)** = `Returned / Total Orders × 100%`.
+- **Klaster Alasan Batal Otomatis**:
+  - `Stok / Varian Kosong` (`stok`, `habis`, `sold`, `kosong`, `out of stock`, `varian`)
+  - `Dibatalkan Pembeli` (`pembeli`, `buyer`, `ubah pesanan`, `ganti alamat`, `berubah pikiran`, `pesan ulang`, `salah pilih`)
+  - `Pembayaran Gagal / Kadaluarsa` (`belum bayar`, `unpaid`, `payment`, `pembayaran`, `expired`, `otomatis oleh sistem`)
+  - `Kendala Kurir / Alamat` (`kurir`, `pickup`, `alamat`, `tidak terjangkau`, `gagal kirim`, `pengiriman`)
+  - `Pre-Order / Keterlambatan` (`terlambat`, `telat`, `pre-order`, `po`, `melewati batas`)
+  - `Lainnya / Tanpa Keterangan`
+- **Watchlist SKU Batal Tinggi**: Daftar SKU dengan jumlah batal tertinggi & persentase batal terhadap total pesanan SKU tersebut (untuk audit akurasi stok/deskripsi produk).
+
+### Pilar 4: Analisa Produk, Kategori, Size Mix & ABC Pareto (Fashion Retail)
+- Seluruh SKU wajib diperkaya menggunakan **Master Produk (`lookupProductBySku`)** dari `productCatalog` yang sudah ada di memori (0 byte egress tambahan).
+- **Klasifikasi ABC Pareto** (berbasis kontribusi Qty bersih kumulatif):
+  - **Kelas A**: SKU teratas penyumbang `0%–80%` volume (prioritas stok & penempatan rak P1).
+  - **Kelas B**: Penyumbang `80%–95%` volume.
+  - **Kelas C**: Penyumbang `95%–100%` volume (ekor panjang / evaluasi clearance).
+- **Size Mix Fashion**: Distribusi Qty bersih terurut logis (`XXS`, `XS`, `S`, `M`, `L`, `XL`, `XXL`, `3XL`, `All Size / Default`, lainnya) untuk panduan rasio produksi/restock.
+- **Category Mix** & **Konsentrasi Wilayah** (Kota/Provinsi teratas).
+
+### Pilar 5: Perbandingan Lintas Kanal
+Tabel perbandingan kanal (Shopee, TikTok & Tokopedia, Website, WooCommerce, Manual Shipment, Alter/Permak, IG Live) menampilkan: Pesanan, Pangsa %, Qty, UPT, AOV (jika bernominal), Porsi Instan+SameDay %, dan Rasio Batal %.
+
+### Pilar 6: Perilaku Keranjang & Retensi Pembeli
+- **UPT (Units Per Transaction)** = `Net Qty / Net Orders`.
+- **AOV (Average Order Value)** = `Net Revenue / Net Orders Dengan Nominal`.
+- **Multi-Item Order %** = persentase pesanan bersih dengan `qty >= 2 pcs` (indikator efektivitas bundling/cross-sell).
+- **Pre-Order Share %** = persentase pesanan bertanda `is_preorder`.
+- **Repeat Buyer %** = persentase pembeli unik (berdasarkan `buyer_username` atau `recipient_phone` ter-normalisasi) yang memesan `>= 2` kali dalam periode terpilih.
+
+### Pilar 7: Pola Operasional (Hari dalam Minggu & Jam Puncak 24 Jam WIB)
+- Distribusi pesanan **Senin s/d Minggu** dan **00:00 s/d 23:00 WIB** untuk menentukan jam cut-off, alokasi shift tim picking/packing, dan penjadwalan pickup kurir Instan/Same Day.
+
+### Pilar 8: Ekspor Laporan Excel Multi-Sheet (`.xlsx`)
+Ekspor dinamis via `exceljs` menghasilkan 7 sheet siap pakai untuk manajemen:
+1. `Ringkasan KPI`
+2. `Tren Periode`
+3. `Perbandingan YoY`
+4. `Layanan & Kurir`
+5. `Pembatalan & Retur`
+6. `Produk & ABC Pareto`
+7. `Perbandingan Kanal`
+
+---
+
+## 3. Guardrail Zero-Tolerance Egress & Isolasi Role
+1. **Isolasi Akun Store (Mutlak)**: `canAccessOrderAnalyticsTab(session)` WAJIB mengembalikan `false` untuk `isStoreAccountSession(session)`. Akun Store tidak pernah melihat tab Analisa dan memicu **0 byte egress**.
+2. **Lazy-Mount Strict**: Data analisa HANYA ditarik ketika user mengklik tab `Analisa`.
+3. **Slim Column Projection (`online_orders`)**: Hanya menarik kolom analitik inti — DILARANG `select=*` (buang `shipping_address`, `manual_edit_logs`, `buyer_note`, `seller_note`, `ship_by_deadline`, dll.).
+4. **Progressive Window Loading**:
+   - Preset `7D`, `30D`, `90D`, `MTD` hanya menarik jendela `190 hari terakhir` (cukup untuk perbandingan periode sebelumnya) — hemat egress harian.
+   - Histori multi-tahun (`YTD`, `YoY / Semua Tahun`, atau tanggal custom > 180 hari) hanya ditarik *on-demand* saat pengguna memilihnya.
+5. **10-Menit SWR Cache & In-Flight Dedup**: Dataset analisa disimpan di cache memori 10 menit; `manual_shipment` dan `ig_live_orders` memanfaatkan SWR + IndexedDB + Watermark ~150B yang sudah ada.
+6. **DILARANG menaruh `productCatalog` di dependency `useEffect` fetch Supabase** — enrichment Master Produk dijalankan murni via `useMemo` di client.
+
+---
+
+## 4. Standar UI Penyajian "Anti-SLOP"
+- **Single-Elevation Flat Surfaces**: Gunakan container datar `bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl`. **DILARANG** membungkus kartu di dalam kartu (*nested cards*).
+- **Zero-Pill Metadata**: Metadata statis (tanggal, satuan, perbandingan, kelas ABC, keterangan cakupan) disajikan sebagai teks bersih dengan pemisah `·` atau `/` — bukan kapsul/pill warna-warni.
+- **Anti-Pelangi Tombol**: Maksimal **1 tombol solid primary** (`bg-indigo-600 text-white`, yaitu `Export Excel`); semua kontrol filter/refresh berupa segmented tab atau outline netral.
+- **Larangan Mutlak Cliché AI**: Nol `border-l-4`, nol titik berkedip (`animate-pulse` dot), nol skor buatan AI (`Skor Kesehatan 94/100`), nol header kode (`// 01_ANALYTICS`), nol kata slop (`diparsing`, `staging`, `upsert`).
+- **Tabular Discipline**: Semua angka KPI, persentase, tabel, dan sumbu grafik wajib memakai `tabular-nums`; SKU wajib `font-mono`.
+- **Fluid Desktop & Native Mobile**: Header toolbar menggunakan `flex-wrap` + `min-w-[240px] flex-1` (tanpa `shrink-0` pada grup tombol) agar anti-potong di layar sempit maupun zoom-out.

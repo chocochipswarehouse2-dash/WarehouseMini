@@ -202,8 +202,10 @@ export const AllOrdersUnifiedTab: React.FC<AllOrdersUnifiedTabProps> = ({
       }, 1000);
     };
     window.addEventListener('wms_online_orders_mutated', handleMutated);
+    window.addEventListener('wms_universal_packing_updated', handleMutated);
     return () => {
       window.removeEventListener('wms_online_orders_mutated', handleMutated);
+      window.removeEventListener('wms_universal_packing_updated', handleMutated);
       if (timer) clearTimeout(timer);
     };
   }, [isStoreUser, isTabActive, loadUnifiedData]);

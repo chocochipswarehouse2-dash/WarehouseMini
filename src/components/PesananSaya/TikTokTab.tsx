@@ -52,6 +52,7 @@ import {
   COURIER_GROUP_LABELS,
   DEFAULT_ONLINE_FULFILMENT_SETUP,
   parseTikTokArrayBuffer,
+  mergeParsedOnlineWorkbooks,
   buildOnlineImportPreview,
   buildCachedHandedOverResiSet,
   commitOnlineImportPreview,
@@ -98,6 +99,7 @@ import { OnlineHandoverScanModal } from './OnlineFulfilment/OnlineHandoverScanMo
 import { OnlineReprintBatchModal } from './OnlineFulfilment/OnlineReprintBatchModal';
 import type { ReprintLocationMode } from '../../services/stockReservationService';
 import { OnlineLabelA6PrintArea } from './OnlineFulfilment/OnlineLabelA6PrintArea';
+import { ORDER_IMPORT_ACCEPT, expandImportFilesWithArchives } from '../../utils/archiveFileExtractor';
 import { OnlineDeleteOrderConfirmModal } from './OnlineFulfilment/OnlineDeleteOrderConfirmModal';
 import { OnlinePickingObstaclesModal } from './OnlineFulfilment/OnlinePickingObstaclesModal';
 import { OnlineStorePullModal } from './OnlineFulfilment/OnlineStorePullModal';
@@ -1131,13 +1133,25 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
     (canViewPickingObstacles && !isArchiveTab && storePullFilter !== 'ALL' ? 1 : 0);
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const rawFiles = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (!file) return;
+    if (rawFiles.length === 0) return;
 
     try {
-      const buf = await file.arrayBuffer();
-      const parsed = parseTikTokArrayBuffer(buf, setup, productCatalog, file.name);
+      const expanded = await expandImportFilesWithArchives(rawFiles);
+      const parsedList: ParsedShopeeWorkbookResult[] = [];
+      for (const f of expanded.files) {
+        const buf = await f.arrayBuffer();
+        parsedList.push(parseTikTokArrayBuffer(buf, setup, productCatalog, f.name));
+      }
+      const parsed =
+        parsedList.length === 1 ? parsedList[0] : mergeParsedOnlineWorkbooks(parsedList);
+      if (expanded.extractedCount > 0) {
+        onShowToast(
+          `Berhasil mengekstrak ${expanded.extractedCount} file spreadsheet dari arsip ${expanded.sourceArchiveNames.join(', ')}.`,
+          'info'
+        );
+      }
       // Pre-import server delta sync (~150B jika tak ada perubahan) agar data admin lain tidak tertimpa
       const synced = await syncLatestOrdersBeforeImport(
         parsed.orders.map((o) => o.order_no),
@@ -1150,9 +1164,9 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
         syncArchiveCountsFromOrders(latestOrders, synced.archiveCounts);
         setStorageMode(synced.storageMode);
       }
-      setLastParsedFile({ fileName: file.name, parsed });
+      setLastParsedFile({ fileName: expanded.displayFileName, parsed });
       const preview = buildOnlineImportPreview(parsed, latestOrders, {
-        fileName: file.name,
+        fileName: expanded.displayFileName,
         actor: actorName,
         archiveDaysLimit,
         handedOverResiSet: buildCachedHandedOverResiSet(),
@@ -1884,7 +1898,8 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".xlsx,.xls,.csv"
+        multiple
+        accept={ORDER_IMPORT_ACCEPT}
         onChange={handleFileSelected}
         className="hidden"
       />

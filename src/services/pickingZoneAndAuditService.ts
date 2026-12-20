@@ -2086,4 +2086,390 @@ export async function deltaSyncLiveStockForSkus<T extends PickableAvailabilityLi
   };
 }
 
+// ============================================================================
+// AUTO-TUTUP TUGAS PICKING KADALUARSA (ATURAN 3 KONDISI) & FREEZE HAMBATAN
+// Zero Fake #OUT: HANYA mengubah status picking_list -> 'SELESAI' tanpa pernah
+// menyisipkan baris palsu ke log_produk maupun memicu Auto-Staging.
+// ============================================================================
+
+export const AUTO_CLOSED_PACKED_PICKER_TAG = 'Auto-Selesai (Packing/Kirim)';
+export const AUTO_CLOSED_CANCELLED_PICKER_TAG = 'Auto-Batal (Pesanan Batal)';
+
+export type PickingAutoCloseReason = 'packed_or_shipped' | 'all_cancelled';
+
+export function isAutoClosedPickingTask(pickerName?: string | null): boolean {
+  const clean = String(pickerName || '').trim().toLowerCase();
+  return (
+    clean.startsWith('auto-selesai') ||
+    clean.startsWith('auto-batal') ||
+    clean === AUTO_CLOSED_PACKED_PICKER_TAG.toLowerCase() ||
+    clean === AUTO_CLOSED_CANCELLED_PICKER_TAG.toLowerCase()
+  );
+}
+
+export function getAutoClosedPickingMeta(pickerName?: string | null): {
+  isAutoClosed: boolean;
+  kind: 'packed_or_shipped' | 'all_cancelled' | null;
+  badgeLabel: string;
+} {
+  const clean = String(pickerName || '').trim().toLowerCase();
+  if (clean.startsWith('auto-batal')) {
+    return {
+      isAutoClosed: true,
+      kind: 'all_cancelled',
+      badgeLabel: 'DIBATALKAN',
+    };
+  }
+  if (clean.startsWith('auto-selesai')) {
+    return {
+      isAutoClosed: true,
+      kind: 'packed_or_shipped',
+      badgeLabel: 'SELESAI (MANUAL #OUT)',
+    };
+  }
+  return { isAutoClosed: false, kind: null, badgeLabel: '' };
+}
+
+const recentAutoClosedBatchTimestamps = new Map<string, number>();
+const AUTO_CLOSE_DEDUP_WINDOW_MS = 30 * 1000;
+
+/**
+ * Menutup otomatis SELURUH baris aktif (`status != SELESAI`) di `picking_list` untuk daftar batch/SJ
+ * termasuk seluruh zona pecahan (`<batch_id>`, `<batch_id>-BF`, `<batch_id>-WH2`, dll.).
+ *
+ * ATURAN KETAT:
+ * - DILARANG keras menulis baris `#OUT` ke `log_produk` (ZERO fake #OUT).
+ * - DILARANG menimpa `qty_picked` atau memicu Auto-Staging `ONLINE`/`OFFLINE`.
+ * - Dilengkapi dedup 30 detik in-memory agar hemat Supabase egress.
+ */
+export async function autoClosePickingTasksForBatches(
+  batchOrSjCodes: string[],
+  reason: PickingAutoCloseReason = 'packed_or_shipped',
+  options?: { force?: boolean }
+): Promise<{ closedBatchCount: number; closedRowCount: number }> {
+  const now = Date.now();
+  const force = Boolean(options?.force);
+
+  const uniqueParents = Array.from(
+    new Set(
+      (batchOrSjCodes || [])
+        .map((c) => getParentBatchSjCode(c))
+        .filter((c) => c.length >= 3)
+    )
+  ).filter((parent) => {
+    if (force) return true;
+    const lastTs = recentAutoClosedBatchTimestamps.get(parent);
+    return !lastTs || now - lastTs > AUTO_CLOSE_DEDUP_WINDOW_MS;
+  });
+
+  if (uniqueParents.length === 0) {
+    return { closedBatchCount: 0, closedRowCount: 0 };
+  }
+
+  for (const parent of uniqueParents) {
+    recentAutoClosedBatchTimestamps.set(parent, now);
+  }
+  if (recentAutoClosedBatchTimestamps.size > 300) {
+    for (const [k, ts] of recentAutoClosedBatchTimestamps.entries()) {
+      if (now - ts > AUTO_CLOSE_DEDUP_WINDOW_MS * 4) {
+        recentAutoClosedBatchTimestamps.delete(k);
+      }
+    }
+  }
+
+  const pickerTag =
+    reason === 'all_cancelled' ? AUTO_CLOSED_CANCELLED_PICKER_TAG : AUTO_CLOSED_PACKED_PICKER_TAG;
+
+  let closedRowCount = 0;
+  const closedParents = new Set<string>();
+
+  try {
+    // Cari baris aktif di picking_list yang no_sj-nya cocok dengan parent atau suffix zona (-BF, -WH2, dst.)
+    const activeRows: Array<{ id: number | string; no_sj: string }> = [];
+    const chunkSize = 12;
+    for (let i = 0; i < uniqueParents.length; i += chunkSize) {
+      const chunk = uniqueParents.slice(i, i + chunkSize);
+      const orConditions = chunk
+        .flatMap((parent) => {
+          const safe = parent.replace(/[(),*]/g, '');
+          if (!safe) return [];
+          return [
+            `no_sj.ilike.${encodeURIComponent(safe)}`,
+            `no_sj.ilike.${encodeURIComponent(`${safe}-*`)}`,
+          ];
+        })
+        .join(',');
+      if (!orConditions) continue;
+      const rows = await supabaseFetch<Array<{ id: number | string; no_sj: string }>>(
+        'picking_list',
+        'GET',
+        null,
+        `select=id,no_sj&status=neq.SELESAI&or=(${orConditions})&limit=500`
+      ).catch(() => []);
+      if (Array.isArray(rows) && rows.length > 0) {
+        activeRows.push(...rows);
+      }
+    }
+
+    if (activeRows.length === 0) {
+      return { closedBatchCount: 0, closedRowCount: 0 };
+    }
+
+    const rowIds = Array.from(new Set(activeRows.map((r) => r.id).filter(Boolean)));
+    for (const r of activeRows) {
+      closedParents.add(getParentBatchSjCode(r.no_sj));
+    }
+
+    // Batch PATCH per 60 ID (hanya ubah status -> SELESAI & picker_name tag; qty_picked dibiarkan apa adanya)
+    const patchChunkSize = 60;
+    for (let i = 0; i < rowIds.length; i += patchChunkSize) {
+      const idChunk = rowIds.slice(i, i + patchChunkSize);
+      await supabaseFetch(
+        'picking_list',
+        'PATCH',
+        { status: 'SELESAI', picker_name: pickerTag },
+        `id=in.(${idChunk.join(',')})&status=neq.SELESAI`
+      );
+      closedRowCount += idChunk.length;
+    }
+
+    if (closedRowCount > 0 && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('wms_picking_list_updated', {
+          detail: { autoClosedBatches: Array.from(closedParents), reason },
+        })
+      );
+      window.dispatchEvent(
+        new CustomEvent('picking_list_updated', {
+          detail: { autoClosedBatches: Array.from(closedParents), reason },
+        })
+      );
+    }
+  } catch (err) {
+    console.warn('[PickingAutoClose] Gagal menutup otomatis tugas picking kadaluarsa:', err);
+  }
+
+  return { closedBatchCount: closedParents.size, closedRowCount };
+}
+
+export interface SweepExpiredPickingResult {
+  checkedActiveBatches: number;
+  closedPackedBatches: number;
+  closedCancelledBatches: number;
+  closedRowCount: number;
+}
+
+/**
+ * Pembersihan ON-DEMAND tugas picking aktif yang status pesanannya sudah kadaluarsa
+ * (hanya dipanggil saat user klik tombol "Bersihkan Kadaluarsa" di Tugas Picking — NOL auto-sweep saat mount).
+ *
+ * Menerapkan Aturan 3 Kondisi lintas Supabase B (`online_orders`) & Supabase A (`manual_shipment`, `ig_live_orders`):
+ * 1. >= 1 pesanan dalam batch sudah `packed`/`ready_pickup`/`handed_over`/`dikirim`/`selesai` -> tutup seluruh zona batch (`Auto-Selesai (Packing/Kirim)`).
+ * 2. 100% pesanan dalam batch `cancelled`/`returned`/`batal` -> tutup seluruh zona batch (`Auto-Batal (Pesanan Batal)`).
+ * 3. Batal parsial saja -> biarkan tugas tetap aktif.
+ */
+export async function sweepExpiredPickingTasksSupabase(): Promise<SweepExpiredPickingResult> {
+  const activeRows = await supabaseFetch<Array<{ id: number | string; no_sj: string }>>(
+    'picking_list',
+    'GET',
+    null,
+    `select=id,no_sj&status=neq.SELESAI&limit=1500`
+  ).catch(() => []);
+
+  if (!Array.isArray(activeRows) || activeRows.length === 0) {
+    return {
+      checkedActiveBatches: 0,
+      closedPackedBatches: 0,
+      closedCancelledBatches: 0,
+      closedRowCount: 0,
+    };
+  }
+
+  // Pisahkan batch berdasarkan prefix kanal pesanan
+  const onlineBatchParents = new Set<string>();
+  const manualBatchOrOrderParents = new Set<string>();
+  const igLiveBatchParents = new Set<string>();
+
+  for (const r of activeRows) {
+    const parent = getParentBatchSjCode(r.no_sj);
+    if (!parent) continue;
+    if (/^(SHP|TTK|TKT|TIK|WEB|WOO|LZD)-/i.test(parent)) {
+      onlineBatchParents.add(parent);
+    } else if (/^(MS|AR|SO|MAN|ALT)-/i.test(parent)) {
+      manualBatchOrOrderParents.add(parent);
+    } else if (/^IGL-/i.test(parent)) {
+      igLiveBatchParents.add(parent);
+    }
+  }
+
+  const packedToClose: string[] = [];
+  const cancelledToClose: string[] = [];
+
+  // 1. Cek batch Marketplace Online (Supabase B: online_orders)
+  if (onlineBatchParents.size > 0) {
+    try {
+      const { fulfilmentSupabaseFetch } = await import('./onlineFulfilmentService');
+      const onlineArr = Array.from(onlineBatchParents);
+      const byBatch = new Map<string, Array<{ wms_status?: string }>>();
+      for (let i = 0; i < onlineArr.length; i += 40) {
+        const chunk = onlineArr.slice(i, i + 40);
+        const inClause = chunk.map((b) => `"${b.replace(/"/g, '')}"`).join(',');
+        const rows = await fulfilmentSupabaseFetch<Array<{ batch_id?: string; wms_status?: string }>>(
+          'online_orders',
+          'GET',
+          null,
+          `select=batch_id,wms_status&batch_id=in.(${encodeURIComponent(inClause)})&limit=1500`
+        ).catch(() => []);
+        for (const row of Array.isArray(rows) ? rows : []) {
+          const p = getParentBatchSjCode(row.batch_id);
+          if (!p) continue;
+          if (!byBatch.has(p)) byBatch.set(p, []);
+          byBatch.get(p)!.push(row);
+        }
+      }
+
+      for (const [parent, list] of byBatch.entries()) {
+        if (list.length === 0) continue;
+        const hasAnyPackedOrShipped = list.some((o) => {
+          const st = String(o.wms_status || '').toLowerCase();
+          return st === 'packed' || st === 'ready_pickup' || st === 'handed_over';
+        });
+        if (hasAnyPackedOrShipped) {
+          packedToClose.push(parent);
+          continue;
+        }
+        const allCancelledOrReturned = list.every((o) => {
+          const st = String(o.wms_status || '').toLowerCase();
+          return st === 'cancelled' || st === 'returned';
+        });
+        if (allCancelledOrReturned) {
+          cancelledToClose.push(parent);
+        }
+      }
+    } catch (err) {
+      console.warn('[SweepExpiredPicking] Gagal cek online_orders:', err);
+    }
+  }
+
+  // 2. Cek batch/order Manual Shipment & Alter (Supabase A: manual_shipment)
+  if (manualBatchOrOrderParents.size > 0) {
+    try {
+      const manualArr = Array.from(manualBatchOrOrderParents);
+      const sinceIso = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString();
+      const rows = await supabaseFetch<
+        Array<{ no_pesanan?: string; status?: string; notes_paket?: string }>
+      >(
+        'manual_shipment',
+        'GET',
+        null,
+        `select=no_pesanan,status,notes_paket&updated_at=gte.${encodeURIComponent(sinceIso)}&limit=1500`
+      ).catch(() => []);
+
+      const byParent = new Map<
+        string,
+        Array<{ status: string; isPackedOrShipped: boolean; isCancelled: boolean }>
+      >();
+      const wantedSet = new Set(manualArr);
+
+      for (const row of Array.isArray(rows) ? rows : []) {
+        const noPesanan = String(row.no_pesanan || '').trim().toUpperCase();
+        const notes = String(row.notes_paket || '');
+        const st = String(row.status || '').toLowerCase().trim();
+        let batchId = '';
+        const metaIdx = notes.indexOf('[STORE_METADATA]:');
+        let isPackedMeta = false;
+        if (metaIdx >= 0) {
+          try {
+            const parsed = JSON.parse(notes.slice(metaIdx + '[STORE_METADATA]:'.length).trim());
+            if (parsed?.batch_id) batchId = getParentBatchSjCode(parsed.batch_id);
+            if (parsed?.is_packed || parsed?.packed_at) isPackedMeta = true;
+          } catch {}
+        }
+        const isPackedOrShipped =
+          isPackedMeta ||
+          st === 'dikirim' ||
+          st === 'selesai' ||
+          notes.includes('[SERAH_KURIR:');
+        const isCancelled = st === 'batal';
+
+        const keys = [batchId, getParentBatchSjCode(noPesanan)].filter((k) => k && wantedSet.has(k));
+        for (const k of keys) {
+          if (!byParent.has(k)) byParent.set(k, []);
+          byParent.get(k)!.push({ status: st, isPackedOrShipped, isCancelled });
+        }
+      }
+
+      for (const [parent, list] of byParent.entries()) {
+        if (list.length === 0) continue;
+        if (list.some((o) => o.isPackedOrShipped)) {
+          packedToClose.push(parent);
+        } else if (list.every((o) => o.isCancelled)) {
+          cancelledToClose.push(parent);
+        }
+      }
+    } catch (err) {
+      console.warn('[SweepExpiredPicking] Gagal cek manual_shipment:', err);
+    }
+  }
+
+  // 3. Cek batch IG Live (Supabase A: ig_live_orders)
+  if (igLiveBatchParents.size > 0) {
+    try {
+      const igArr = Array.from(igLiveBatchParents);
+      const inClause = igArr.map((b) => `"${b.replace(/"/g, '')}"`).join(',');
+      const rows = await supabaseFetch<Array<{ batch_id?: string; status?: string }>>(
+        'ig_live_orders',
+        'GET',
+        null,
+        `select=batch_id,status&batch_id=in.(${encodeURIComponent(inClause)})&limit=1000`
+      ).catch(() => []);
+      const byBatch = new Map<string, Array<{ status?: string }>>();
+      for (const row of Array.isArray(rows) ? rows : []) {
+        const p = getParentBatchSjCode(row.batch_id);
+        if (!p) continue;
+        if (!byBatch.has(p)) byBatch.set(p, []);
+        byBatch.get(p)!.push(row);
+      }
+      for (const [parent, list] of byBatch.entries()) {
+        if (list.length === 0) continue;
+        if (
+          list.some((o) => {
+            const st = String(o.status || '').toLowerCase();
+            return st === 'dikirim' || st === 'selesai' || st === 'packed' || st === 'ready_pickup';
+          })
+        ) {
+          packedToClose.push(parent);
+        } else if (
+          list.every((o) => {
+            const st = String(o.status || '').toLowerCase();
+            return st === 'batal' || st === 'cancelled';
+          })
+        ) {
+          cancelledToClose.push(parent);
+        }
+      }
+    } catch (err) {
+      console.warn('[SweepExpiredPicking] Gagal cek ig_live_orders:', err);
+    }
+  }
+
+  const [packedRes, cancelledRes] = await Promise.all([
+    packedToClose.length > 0
+      ? autoClosePickingTasksForBatches(packedToClose, 'packed_or_shipped', { force: true })
+      : Promise.resolve({ closedBatchCount: 0, closedRowCount: 0 }),
+    cancelledToClose.length > 0
+      ? autoClosePickingTasksForBatches(cancelledToClose, 'all_cancelled', { force: true })
+      : Promise.resolve({ closedBatchCount: 0, closedRowCount: 0 }),
+  ]);
+
+  return {
+    checkedActiveBatches:
+      onlineBatchParents.size + manualBatchOrOrderParents.size + igLiveBatchParents.size,
+    closedPackedBatches: packedRes.closedBatchCount,
+    closedCancelledBatches: cancelledRes.closedBatchCount,
+    closedRowCount: packedRes.closedRowCount + cancelledRes.closedRowCount,
+  };
+}
+
+
 

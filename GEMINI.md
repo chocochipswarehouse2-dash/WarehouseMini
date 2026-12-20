@@ -60,6 +60,7 @@ Setelah modifikasi selesai, jalankan siklus rilis penuh:
 - **Explicit Picking Correlation**: Korelasi scan WA (`#OUT [invoice_picking]`) wajib menggunakan `invoice_picking` unik — DILARANG menebak dari `no_sj`, lokasi, atau timestamp.
 - **Human Accountability**: Sistem dilarang menutup anomali under-pick/over-pick otomatis; operator wajib menyelesaikan lewat scan fisik.
 - **Picking Completion & Continuation Guardrails**: Setiap perubahan `PickingTasksView`, `completePickingSuratJalanSupabase`, `reopenRemainingPickingSJSupabase`, atau outbox picking WAJIB mematuhi `.agents/skills/wms-picking-completion-sync-guardrails/SKILL.md` (parallel chunk `PATCH` + SJ-wide sweep `status=neq.SELESAI`, regenerasi lokasi live `stok_real_fisik`, serta anti-double `#OUT` delta).
+- **Auto-Tutup Tugas Picking Kadaluarsa (Aturan 3 Kondisi — `v2.85.0`)**: Operator gudang sering melakukan `#OUT` via WA format biasa sehingga antrean `picking_list` tidak terdeteksi selesai. Untuk mencegah antrean kadaluarsa & hambatan palsu: (1) begitu **≥ 1 pesanan** dalam 1 batch mencapai tahap **Sudah Packing / Menunggu Pickup/Drop / Selesai / Dikirim**, seluruh tugas picking aktif batch tersebut di semua zona (`<batch_id>`, `-BF`, `-WH2`, dst.) **WAJIB otomatis ditutup ke `SELESAI`** (`picker_name = 'Auto-Selesai (Packing/Kirim)'`, **NOL baris `#OUT` palsu di `log_produk`**, nol auto-staging) & seluruh hambatan picking batch dibekukan (`frozenBatchIds`); (2) bila **100% pesanan** dalam batch berstatus `Batal`/`Pengembalian`, seluruh batch otomatis ditutup (`Auto-Batal (Pesanan Batal)`) & hambatan dibekukan; (3) bila baru sebagian pesanan batal (belum ada yang packing/kirim), tugas picking batch tetap aktif dan hanya pesanan batal/hold yang dikecualikan dari hambatan.
 
 ---
 
@@ -108,6 +109,7 @@ Patuhi skills di `.agents/skills/`:
   - Desktop (`>= 768px`): Web-based, fluid elastis (`w-full max-w-full`, anti dead-zone saat zoom-out), default mode `Tabel`.
   - Mobile (`< 640px`): Rasa aplikasi seluler native, target sentuh `40–48px`, tab navigasi horizontal swipe (`overflow-x-auto no-scrollbar`), filter sekunder via **Slide-Up Bottom Sheet**, mode Tabel compact pas layar (zero horizontal scroll), default mode `Kartu`.
 - **2-Mode Standard**: Hanya `Tabel` & `Kartu` (`split` dideprekasi). Gunakan $O(1)$ `Map` lookups.
+- **Analisa Pesanan Anti-SLOP (`.agents/skills/wms-order-analytics-playbook/SKILL.md`)**: Dashboard `Pesanan Saya → Analisa` wajib mengikuti playbook analisa 8 pilar (Harian/Mingguan/Bulanan/YoY, 7 tier pengiriman, forensik pembatalan, produk/size/ABC Pareto, kanal & jam puncak), lazy-load slim query hemat egress, isolasi mutlak akun Store, dan permukaan datar Anti-SLOP tanpa nested cards/pill clutter/fake score.
 - **5 Format Cetak**: A4 Picking/SJ, WA Grup Tree, Picking Task QR, Label Thermal A6, Struk Thermal 58/80mm.
 
 ---

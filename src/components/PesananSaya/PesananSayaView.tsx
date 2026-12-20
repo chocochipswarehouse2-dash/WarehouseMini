@@ -1,12 +1,13 @@
 import React, { useState, useEffect, useMemo, startTransition } from 'react';
 import { 
   Package, Store, ShoppingBag, 
-  Globe, ShoppingCart, Tag, Radio, FileSpreadsheet, Layers 
+  Globe, ShoppingCart, Tag, Radio, FileSpreadsheet, Layers, BarChart3 
 } from 'lucide-react';
 import { UserSession, ProductItem } from '../../types';
 import { ManualShipmentTab } from './ManualShipmentTab';
 import { IGLiveTab } from './IGLiveTab';
 import { AllOrdersUnifiedTab } from './AllOrdersUnifiedTab';
+import { OrderAnalyticsDashboardTab } from './OrderAnalyticsDashboardTab';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
 import { getSavedModuleSubTab, saveModuleSubTab } from '../../utils/workspaceState';
 import {
@@ -18,6 +19,7 @@ import {
   resolveAllowedUnifiedChannels,
 } from '../../services/unifiedOrdersService';
 import { OnlineDailyCutoffReportModal } from './OnlineFulfilment/OnlineDailyCutoffReportModal';
+import { canAccessOrderAnalyticsTab } from '../../services/orderAnalyticsService';
 
 interface PesananSayaViewProps {
   session: UserSession | null;
@@ -28,7 +30,7 @@ interface PesananSayaViewProps {
   isDesktopViewport?: boolean;
 }
 
-type TabType = 'all_orders' | 'manual_shipment' | 'shopee' | 'iglive' | 'tiktok' | 'website' | 'woocommerce' | 'lazada';
+type TabType = 'all_orders' | 'analisa' | 'manual_shipment' | 'shopee' | 'iglive' | 'tiktok' | 'website' | 'woocommerce' | 'lazada';
 
 import { hasPermission, isSuperadmin, isStoreAccountSession } from '../../services/permissions';
 import { ShopeeTab } from './ShopeeTab';
@@ -64,6 +66,10 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
     () => canAccessUnifiedAllOrdersTab(session),
     [session]
   );
+  const canShowAnalyticsTab = useMemo(
+    () => canAccessOrderAnalyticsTab(session),
+    [session]
+  );
 
   const tabs = useMemo(() => {
     const channelTabs: TabConfig[] = [
@@ -79,19 +85,27 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
       userIsAdmin || !tab.permissionKey || hasPermission(session, tab.permissionKey)
     );
 
-    if (!canShowAllOrdersTab) {
-      return permittedChannelTabs;
+    const leadingTabs: TabConfig[] = [];
+    if (canShowAllOrdersTab) {
+      leadingTabs.push({
+        id: 'all_orders',
+        label: 'Semua Pesanan',
+        shortLabel: 'Semua',
+        icon: Layers,
+        color: 'bg-slate-900 dark:bg-indigo-600 shadow-slate-900/25 ring-slate-700/40',
+      });
     }
-
-    const allOrdersTab: TabConfig = {
-      id: 'all_orders',
-      label: 'Semua Pesanan',
-      shortLabel: 'Semua',
-      icon: Layers,
-      color: 'bg-slate-900 dark:bg-indigo-600 shadow-slate-900/25 ring-slate-700/40',
-    };
-    return [allOrdersTab, ...permittedChannelTabs];
-  }, [session, userIsAdmin, canShowAllOrdersTab]);
+    if (canShowAnalyticsTab) {
+      leadingTabs.push({
+        id: 'analisa',
+        label: 'Analisa',
+        shortLabel: 'Analisa',
+        icon: BarChart3,
+        color: 'bg-indigo-600 shadow-indigo-600/25 ring-indigo-500/50',
+      });
+    }
+    return [...leadingTabs, ...permittedChannelTabs];
+  }, [session, userIsAdmin, canShowAllOrdersTab, canShowAnalyticsTab]);
 
   const [activeTab, setActiveTab] = useState<TabType>(() => {
     if (typeof window !== 'undefined') {
@@ -297,6 +311,14 @@ export const PesananSayaView: React.FC<PesananSayaViewProps> = React.memo(({
                       startTransition(() => setActiveTab(tabId));
                     }
                   }}
+                  isTabActive={isTabActive}
+                />
+              )}
+              {tab.id === 'analisa' && canShowAnalyticsTab && (
+                <OrderAnalyticsDashboardTab
+                  session={session}
+                  productCatalog={productCatalog}
+                  onShowToast={onShowToast}
                   isTabActive={isTabActive}
                 />
               )}

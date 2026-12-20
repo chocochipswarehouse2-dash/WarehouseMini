@@ -31,6 +31,11 @@ import {
   ReturBarangOrder,
   updateReturOrder,
 } from './returBarangService';
+import {
+  fetchManualAlterPackingIndex,
+  lookupManualAlterPackingInfo,
+  ManualAlterPackingInfo,
+} from './universalFulfilmentScanService';
 
 export type UnifiedOrderChannel =
   | 'manual'
@@ -410,7 +415,8 @@ export function normalizeOnlineToUnified(
 
 export function normalizeManualToUnified(
   o: ManualShipmentOrder,
-  catalogLookup: Map<string, ProductItem>
+  catalogLookup: Map<string, ProductItem>,
+  packingIndex?: Map<string, ManualAlterPackingInfo> | null
 ): UnifiedOrderRecord | null {
   const orderNo = String(o.no_pesanan || o.id || '').trim();
   const upperNo = orderNo.toUpperCase();
@@ -419,17 +425,30 @@ export function normalizeManualToUnified(
 
   const isAlter = isStandaloneArOrder(o);
   const channel: UnifiedOrderChannel = isAlter ? 'alter' : 'manual';
+  const hasPackingData =
+    Boolean(o.is_packed || o.packed_at || o.packing_no) ||
+    Boolean(lookupManualAlterPackingInfo(packingIndex, o));
 
   let phase: UnifiedOrderPhase = 'siap_diproses';
   let statusLabel = 'Belum Terima WH';
   switch (rawStatus) {
     case 'diterima':
-      phase = 'siap_diproses';
-      statusLabel = 'Belum Terima WH';
+      if (hasPackingData) {
+        phase = 'menunggu_pickup';
+        statusLabel = 'Menunggu Pickup/Drop';
+      } else {
+        phase = 'siap_diproses';
+        statusLabel = 'Belum Terima WH';
+      }
       break;
     case 'diproses':
-      phase = 'sedang_diproses';
-      statusLabel = 'Sedang Diproses';
+      if (hasPackingData) {
+        phase = 'menunggu_pickup';
+        statusLabel = 'Menunggu Pickup/Drop';
+      } else {
+        phase = 'sedang_diproses';
+        statusLabel = 'Sedang Diproses';
+      }
       break;
     case 'dikirim':
       phase = 'selesai';
@@ -445,8 +464,8 @@ export function normalizeManualToUnified(
       statusLabel = 'Batal';
       break;
     default:
-      phase = 'siap_diproses';
-      statusLabel = o.status || 'Diterima';
+      phase = hasPackingData ? 'menunggu_pickup' : 'siap_diproses';
+      statusLabel = hasPackingData ? 'Menunggu Pickup/Drop' : (o.status || 'Diterima');
   }
 
   const rawItems = Array.isArray(o.items) ? o.items : [];
@@ -666,10 +685,13 @@ export async function fetchUnifiedOrders(params: {
 
   if (allowedSet.has('manual') || allowedSet.has('alter')) {
     tasks.push(
-      fetchManualShipments(forceRefresh)
-        .then((rows) => {
+      Promise.all([
+        fetchManualShipments(forceRefresh),
+        fetchManualAlterPackingIndex(forceRefresh).catch(() => new Map<string, ManualAlterPackingInfo>()),
+      ])
+        .then(([rows, packingIndex]) => {
           for (const row of rows) {
-            const norm = normalizeManualToUnified(row, catalogLookup);
+            const norm = normalizeManualToUnified(row, catalogLookup, packingIndex);
             if (!norm) continue;
             if (allowedSet.has(norm.channel)) {
               records.push(norm);

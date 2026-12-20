@@ -1,12 +1,14 @@
 {
-  "version": "v2.84.5",
-  "versionCode": 1045,
-  "buildDate": "18 Desember 2026",
-  "buildHash": "wms-261218-v1045-1840",
-  "releaseTitle": "WMS v2.84.5 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v2.85.0",
+  "versionCode": 1050,
+  "buildDate": "20 Desember 2026",
+  "buildHash": "wms-261220-v1050-1224",
+  "releaseTitle": "WMS v2.85.0 — Analisa Pesanan Menyeluruh, Impor ZIP/RAR & Auto-Tutup Picking Kadaluarsa",
   "releaseNotes": [
-    "Hilangkan awalan 'Size",
-    "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."
+    "Dashboard Analisa Pesanan lintas kanal (Harian, Mingguan, Bulanan, YoY, Layanan Kirim, Pembatalan, Produk & Size Mix, Export Excel)",
+    "Dukungan impor pesanan langsung dari arsip .zip dan .rar di Shopee, TikTok/Tokopedia, Website, WooCommerce, dan IG Live",
+    "Auto-tutup tugas picking kadaluarsa (aturan 3 kondisi tanpa #OUT palsu), freeze hambatan picking, dan aksi Bersihkan Kadaluarsa",
+    "Pemisahan kolom SKU/Produk/Size/Qty di Rekap Cut-Off dan tahap Menunggu Pickup/Drop Manual/Alter"
   ],
   "minSupportedVersion": "v2.0.0"
 }

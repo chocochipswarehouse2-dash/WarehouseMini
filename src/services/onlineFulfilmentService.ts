@@ -32,6 +32,7 @@ import {
   fetchPickingLogAuditForPickingRows,
   fetchPickingObstacleResolutionsMap,
   recordChannelStockSyncTimestamp,
+  autoClosePickingTasksForBatches,
   type PickingZoneType,
   type ZoneAllocatedPickingItem,
   type OverPickAlertEntry,
@@ -357,6 +358,77 @@ export interface ParsedShopeeWorkbookResult {
   totalRows: number;
   orders: ParsedShopeeOrder[];
   hasCancelReasonColumn: boolean;
+}
+
+/**
+ * Menggabungkan beberapa hasil parse file spreadsheet (mis. dari arsip .zip/.rar atau multi-file upload)
+ * menjadi satu ParsedShopeeWorkbookResult terdeduplikasi berdasarkan `order_no`.
+ */
+export function mergeParsedOnlineWorkbooks(
+  results: ParsedShopeeWorkbookResult[]
+): ParsedShopeeWorkbookResult {
+  if (!Array.isArray(results) || results.length === 0) {
+    throw new Error('Tidak ada file pesanan yang valid untuk digabungkan.');
+  }
+  if (results.length === 1) return results[0];
+
+  const orderMap = new Map<string, ParsedShopeeOrder>();
+  let totalRows = 0;
+  let hasCancelReasonColumn = false;
+  const sheetNames: string[] = [];
+  const modes = new Set<ShopeeImportMode>();
+
+  for (const res of results) {
+    totalRows += Number(res.totalRows) || 0;
+    if (res.hasCancelReasonColumn) hasCancelReasonColumn = true;
+    if (res.sheetName && !sheetNames.includes(res.sheetName)) sheetNames.push(res.sheetName);
+    if (res.detectedMode) modes.add(res.detectedMode);
+
+    for (const ord of res.orders || []) {
+      const key = String(ord.order_no || '').trim().toUpperCase();
+      if (!key) continue;
+      const prev = orderMap.get(key);
+      if (!prev) {
+        orderMap.set(key, ord);
+      } else {
+        // Prioritaskan data lebih lengkap (status terminal / resi / alamat terisi)
+        const prevTerm =
+          prev.normalized_status === 'cancelled' ||
+          prev.normalized_status === 'completed' ||
+          prev.normalized_status === 'returned';
+        const nextTerm =
+          ord.normalized_status === 'cancelled' ||
+          ord.normalized_status === 'completed' ||
+          ord.normalized_status === 'returned';
+        const merged: ParsedShopeeOrder = {
+          ...(nextTerm && !prevTerm ? ord : prev),
+          tracking_no: ord.tracking_no || prev.tracking_no,
+          recipient_name: ord.recipient_name || prev.recipient_name,
+          recipient_phone: ord.recipient_phone || prev.recipient_phone,
+          shipping_address: ord.shipping_address || prev.shipping_address,
+          city: ord.city || prev.city,
+          province: ord.province || prev.province,
+          cancel_reason: ord.cancel_reason || prev.cancel_reason,
+          items: (ord.items?.length || 0) >= (prev.items?.length || 0) ? ord.items : prev.items,
+        };
+        orderMap.set(key, merged);
+      }
+    }
+  }
+
+  let detectedMode: ShopeeImportMode = results[0].detectedMode;
+  if (modes.has('all_orders') || modes.size > 1) {
+    detectedMode = 'all_orders';
+  }
+
+  return {
+    marketplace: results[0].marketplace,
+    sheetName: sheetNames.slice(0, 3).join(', ') + (sheetNames.length > 3 ? ` +${sheetNames.length - 3}` : ''),
+    detectedMode,
+    totalRows,
+    orders: Array.from(orderMap.values()),
+    hasCancelReasonColumn,
+  };
 }
 
 export interface PreviewOrderDiffItem {
@@ -4617,7 +4689,65 @@ export async function commitOnlineImportPreview(
     );
   }
 
+  // Auto-tutup tugas picking kadaluarsa (Aturan 3 Kondisi) secara fire-and-forget
+  scheduleBatchPickingAutoCloseForOnlineOrders(preview.ordersToUpsert, allMerged);
+
   return { orders: allMerged, job, storageMode, archiveCounts: memSnap?.archiveCounts };
+}
+
+/**
+ * Evaluasi Aturan 3 Kondisi untuk auto-tutup tugas picking batch pesanan online:
+ * 1. >= 1 pesanan pada batch sudah packed / ready_pickup / handed_over -> tutup seluruh zona batch (`packed_or_shipped`)
+ * 2. 100% pesanan pada batch cancelled / returned -> tutup seluruh zona batch (`all_cancelled`)
+ * 3. Batal parsial saja -> biarkan tugas picking tetap aktif.
+ */
+function scheduleBatchPickingAutoCloseForOnlineOrders(
+  changedOrders: OnlineOrder[],
+  allOrdersContext: OnlineOrder[]
+): void {
+  const touchedBatches = new Set<string>();
+  for (const ord of changedOrders) {
+    const b = getParentBatchSjCode(ord.batch_id);
+    if (!b) continue;
+    if (
+      isOnlineOrderFulfilledForPicking(ord.wms_status) ||
+      ord.wms_status === 'cancelled' ||
+      ord.wms_status === 'returned'
+    ) {
+      touchedBatches.add(b);
+    }
+  }
+  if (touchedBatches.size === 0) return;
+
+  const packedBatches: string[] = [];
+  const cancelledBatches: string[] = [];
+
+  for (const batchParent of touchedBatches) {
+    const batchOrders = allOrdersContext.filter(
+      (o) => getParentBatchSjCode(o.batch_id) === batchParent
+    );
+    const sourceList =
+      batchOrders.length > 0
+        ? batchOrders
+        : changedOrders.filter((o) => getParentBatchSjCode(o.batch_id) === batchParent);
+    if (sourceList.length === 0) continue;
+
+    if (sourceList.some((o) => isOnlineOrderFulfilledForPicking(o.wms_status))) {
+      packedBatches.push(batchParent);
+    } else if (
+      batchOrders.length > 0 &&
+      batchOrders.every((o) => o.wms_status === 'cancelled' || o.wms_status === 'returned')
+    ) {
+      cancelledBatches.push(batchParent);
+    }
+  }
+
+  if (packedBatches.length > 0) {
+    autoClosePickingTasksForBatches(packedBatches, 'packed_or_shipped').catch(() => {});
+  }
+  if (cancelledBatches.length > 0) {
+    autoClosePickingTasksForBatches(cancelledBatches, 'all_cancelled').catch(() => {});
+  }
 }
 
 export async function patchOnlineOrderFields(
@@ -4649,6 +4779,9 @@ export async function patchOnlineOrderFields(
         ts: Date.now(),
       });
       await writeIdbOrdersSnapshot(nextAll, preservedWm, preservedCount, preservedArchiveCounts, mp);
+      if (targetOrd) {
+        scheduleBatchPickingAutoCloseForOnlineOrders([targetOrd], nextAll);
+      }
       return nextAll;
     } catch (err) {
       if (!isMissingTableError(err)) throw err;
@@ -4657,6 +4790,9 @@ export async function patchOnlineOrderFields(
   }
 
   await persistOrdersBatch([], nextAll, actor);
+  if (targetOrd) {
+    scheduleBatchPickingAutoCloseForOnlineOrders([targetOrd], nextAll);
+  }
   return nextAll;
 }
 
@@ -4679,6 +4815,7 @@ export async function updateOnlineOrdersBatchFields(
 
   if (changedOrders.length === 0) return allOrders;
   await persistOrdersBatch(changedOrders, nextAll, actor);
+  scheduleBatchPickingAutoCloseForOnlineOrders(changedOrders, nextAll);
   return nextAll;
 }
 
@@ -6552,12 +6689,23 @@ export function isOnlineOrderFulfilledForPicking(status?: OnlineWmsStatus | stri
 export async function fetchOnlinePickingProgressWithAudit(
   processingOrders: OnlineOrder[]
 ): Promise<OnlinePickingProgressResult> {
-  // Hanya batch yang masih memiliki minimal 1 pesanan aktif belum packing/kirim yang perlu ditarik ke Supabase (0-egress utk batch yg sudah beres semua)
+  // Kondisi 1 (Batch Freeze): jika >= 1 pesanan dalam batch sudah Packing / Menunggu Pickup / Selesai,
+  // seluruh batch tersebut dibekukan (picking sudah selesai via manual #OUT) -> 0-egress, tidak perlu ditarik.
+  const frozenBatchIds = new Set<string>();
+  for (const o of processingOrders) {
+    if (o.batch_id && isOnlineOrderFulfilledForPicking(o.wms_status)) {
+      frozenBatchIds.add(getParentBatchSjCode(o.batch_id));
+    }
+  }
+
+  // Hanya batch aktif yang belum beku dan masih punya >= 1 pesanan non-batal/non-retur yang perlu ditarik ke Supabase
   const unfulfilledOrders = processingOrders.filter(
     (o) =>
       !isOnlineOrderFulfilledForPicking(o.wms_status) &&
       o.wms_status !== 'cancelled' &&
-      o.wms_status !== 'returned'
+      o.wms_status !== 'returned' &&
+      o.wms_status !== 'hold' &&
+      !(o.batch_id && frozenBatchIds.has(getParentBatchSjCode(o.batch_id)))
   );
   const batchIds = Array.from(new Set(unfulfilledOrders.map((o) => o.batch_id).filter(Boolean)));
   if (batchIds.length === 0) {
@@ -6607,20 +6755,32 @@ export function computeOrderPickingProgress(
   >();
   const shortPickAlerts: ShortPickAlertEntry[] = [];
 
-  // Batch yang masih memiliki minimal 1 pesanan belum packing/terkirim/selesai
-  const activeUnfulfilledBatchIds = new Set<string>();
+  // Kondisi 1 (Batch Freeze): >= 1 pesanan dalam batch sudah Packing / Menunggu Pickup / Selesai
+  // -> seluruh hambatan batch dibekukan (picking sudah dilakukan secara manual #OUT)
+  const frozenBatchIds = new Set<string>();
   for (const o of processingOrders) {
-    if (
-      !isOnlineOrderFulfilledForPicking(o.wms_status) &&
-      o.wms_status !== 'cancelled' &&
-      o.wms_status !== 'returned' &&
-      o.batch_id
-    ) {
-      activeUnfulfilledBatchIds.add(getParentBatchSjCode(o.batch_id));
+    if (o.batch_id && isOnlineOrderFulfilledForPicking(o.wms_status)) {
+      frozenBatchIds.add(getParentBatchSjCode(o.batch_id));
     }
   }
 
-  // Auto-resolve hambatan Over-Pick & Wrong-SKU bila seluruh pesanan di batch tersebut sudah Packing / Menunggu Pickup / Terkirim / Selesai
+  // Batch yang masih aktif & tidak beku (Kondisi 2: 100% batal/retur juga otomatis tidak masuk set ini)
+  const activeUnfulfilledBatchIds = new Set<string>();
+  for (const o of processingOrders) {
+    const parentBatch = o.batch_id ? getParentBatchSjCode(o.batch_id) : '';
+    if (
+      parentBatch &&
+      !frozenBatchIds.has(parentBatch) &&
+      !isOnlineOrderFulfilledForPicking(o.wms_status) &&
+      o.wms_status !== 'cancelled' &&
+      o.wms_status !== 'returned' &&
+      o.wms_status !== 'hold'
+    ) {
+      activeUnfulfilledBatchIds.add(parentBatch);
+    }
+  }
+
+  // Freeze Over-Pick & Wrong-SKU bila batch sudah beku (Kondisi 1) atau seluruh pesanan batch batal/retur (Kondisi 2)
   const overPickAlerts: OverPickAlertEntry[] = (logAudit?.overPickAlerts || []).filter((al) =>
     activeUnfulfilledBatchIds.has(getParentBatchSjCode(al.parentBatchId || al.batchNoSj))
   );
@@ -6755,8 +6915,12 @@ export function computeOrderPickingProgress(
 
   for (const order of sortedOrders) {
     const isOrderFulfilled = isOnlineOrderFulfilledForPicking(order.wms_status);
-    const isOrderCanceledOrReturned = order.wms_status === 'cancelled' || order.wms_status === 'returned';
+    const isOrderCanceledOrReturned =
+      order.wms_status === 'cancelled' ||
+      order.wms_status === 'returned' ||
+      order.wms_status === 'hold';
     const batchKey = getParentBatchSjCode(order.batch_id);
+    const isBatchFrozen = Boolean(batchKey && frozenBatchIds.has(batchKey));
     const hasTrackedBatch = Boolean(batchKey && allRowsByParent.has(batchKey));
 
     order.items.forEach((item, idx) => {
@@ -6774,8 +6938,8 @@ export function computeOrderPickingProgress(
       const sku = String(item.sku || '').trim().toUpperCase();
       const pool = hasTrackedBatch ? remainingByBatchSku.get(`${batchKey}::${sku}`) : undefined;
 
-      // Auto-Picked & Auto-Resolve hambatan untuk pesanan yang sudah Packing / Menunggu Pickup / Terkirim / Selesai
-      if (isOrderFulfilled) {
+      // Auto-Picked & Freeze hambatan bila pesanan sudah Packing/Pickup/Selesai ATAU batch-nya sudah beku (Kondisi 1)
+      if (isOrderFulfilled || (isBatchFrozen && !isOrderCanceledOrReturned)) {
         if (pool && pool.remainingPicked > 0) {
           const consumed = Math.min(item.qty, pool.remainingPicked);
           pool.remainingPicked = Math.max(0, pool.remainingPicked - consumed);
@@ -7382,6 +7546,20 @@ export async function patchOnlineOrdersStatusDirect(
             detail: { marketplaces: uniqueMarketplaces, wmsStatus, orderIds: uniqueIds },
           })
         );
+      }
+
+      // Auto-tutup tugas picking batch jika status berubah ke packed / ready_pickup / handed_over
+      if (isOnlineOrderFulfilledForPicking(wmsStatus)) {
+        const directBatchIds: string[] = [];
+        for (const mp of uniqueMarketplaces) {
+          const idbAfter = await readIdbOrdersSnapshot(mp).catch(() => null);
+          for (const ord of idbAfter?.orders || []) {
+            if (idSet.has(ord.id) && ord.batch_id) directBatchIds.push(ord.batch_id);
+          }
+        }
+        if (directBatchIds.length > 0) {
+          autoClosePickingTasksForBatches(directBatchIds, 'packed_or_shipped').catch(() => {});
+        }
       }
       return;
     } catch (err) {

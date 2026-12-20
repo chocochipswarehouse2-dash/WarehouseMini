@@ -47,6 +47,7 @@ import {
   allocateBlocksByZoneWithReservations,
   fetchPickingObstacleResolutionsMap,
   recordChannelStockSyncTimestamp,
+  autoClosePickingTasksForBatches,
   OverPickAlertEntry,
   WrongSkuAlertEntry,
   PickingObstacleResolutionsMap,
@@ -1516,6 +1517,16 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
   const isPickingPrinted = !!(store_metadata?.is_picking_printed || (item as any).is_picking_printed);
   const isLabelPrinted = !!(store_metadata?.is_label_printed || (item as any).is_label_printed);
   const bothPrinted = isPickingPrinted && isLabelPrinted;
+  const parsedPackedAt = String(store_metadata?.packed_at || (item as any).packed_at || '').trim();
+  const parsedPackingNo = String(store_metadata?.packing_no || (item as any).packing_no || '').trim();
+  const parsedPackedBy = String(store_metadata?.packed_by || (item as any).packed_by || '').trim();
+  const parsedPackingStation = String(store_metadata?.packing_station || (item as any).packing_station || '').trim();
+  const isPackedMeta = Boolean(
+    store_metadata?.is_packed ||
+    (item as any).is_packed ||
+    parsedPackedAt ||
+    parsedPackingNo
+  );
   const parsedDailySeqNo =
     typeof store_metadata?.daily_seq_no === 'number'
       ? store_metadata.daily_seq_no
@@ -1549,12 +1560,12 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
   const isFlowAktif = ['dalam_pengerjaan', 'selesai_qc', 'diterima_warehouse', 'siap_dikirim'].includes(flowStageStr);
 
   // Prinsip Manual/Alter: batch_id & #daily_seq_no berfungsi sebagai penanda batch;
-  // perpindahan dari Baru ('diterima') ke 'diproses' otomatis saat Picking A4 & Label A6 keduanya dicetak (atau flow alterasi aktif).
+  // perpindahan dari Baru ('diterima') ke 'diproses' otomatis saat Picking A4 & Label A6 keduanya dicetak (atau sudah dipacking / flow alterasi aktif).
   let normalizedStatus: ManualShipmentOrder['status'] = item.status;
   if (rawOrderStatus !== 'batal') {
     if (isOrderShippedOrDone) {
       normalizedStatus = rawOrderStatus === 'selesai' ? 'selesai' : 'dikirim';
-    } else if (rawOrderStatus === 'diproses' || bothPrinted || isFlowAktif || isOrderWarehouseReceived) {
+    } else if (rawOrderStatus === 'diproses' || bothPrinted || isPackedMeta || isFlowAktif || isOrderWarehouseReceived) {
       normalizedStatus = 'diproses';
     } else if (rawOrderStatus === 'dikirim' || rawOrderStatus === 'selesai') {
       normalizedStatus = 'diterima';
@@ -1578,14 +1589,16 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
       !fulLower.includes('gudang') &&
       !fulLower.includes('warehouse');
 
-    const wasAutoMarkedBefore = it?.received_by === 'Otomatis (Pesanan Terkirim)';
+    const wasAutoMarkedBefore =
+      it?.received_by === 'Otomatis (Pesanan Terkirim)' ||
+      it?.received_by === 'Otomatis (Sudah Packing)';
     const explicitAdminReceived = Boolean(it?.received_at_warehouse) && !wasAutoMarkedBefore;
 
     const autoReceived =
       isStoreFulfill &&
       it?.item_status !== 'sold_out' &&
       it?.item_status !== 'cancelled' &&
-      (explicitAdminReceived || isOrderShippedOrDone || isOrderWarehouseReceived);
+      (explicitAdminReceived || isOrderShippedOrDone || isPackedMeta || isOrderWarehouseReceived);
 
     const cleanSku = String(it?.sku || '').trim().toUpperCase();
     const master = cleanSku ? lookupProductBySku(cleanSku, undefined, it?.nama_produk, it?.size) : null;
@@ -1593,7 +1606,7 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
     const resolvedSize = (master && master.found && master.size && master.size !== '-') ? master.size : (it?.size || '-');
 
     const cleanedItem: any = { ...it, nama_produk: resolvedNamaProduk, size: resolvedSize };
-    if (wasAutoMarkedBefore && !isOrderShippedOrDone && !isOrderWarehouseReceived) {
+    if (wasAutoMarkedBefore && !isOrderShippedOrDone && !isPackedMeta && !isOrderWarehouseReceived) {
       delete cleanedItem.received_at_warehouse;
       delete cleanedItem.received_by;
     }
@@ -1644,7 +1657,9 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
               (explicitAdminReceived ? it?.received_by : '') ||
               (isOrderShippedOrDone
                 ? 'Otomatis (Pesanan Terkirim)'
-                : alteration_repair_data?.pic_terima_warehouse || 'Warehouse'),
+                : isPackedMeta
+                  ? 'Otomatis (Sudah Packing)'
+                  : alteration_repair_data?.pic_terima_warehouse || 'Warehouse'),
           }
         : {}),
     };
@@ -1669,12 +1684,14 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
       size: resolvedFallbackSize,
       qty: Number(item.qty) || 1,
       fulfillment: fallbackFul,
-      ...(isFallbackStore && (isOrderShippedOrDone || isOrderWarehouseReceived)
+      ...(isFallbackStore && (isOrderShippedOrDone || isPackedMeta || isOrderWarehouseReceived)
         ? {
             received_at_warehouse: true,
             received_by: isOrderShippedOrDone
               ? 'Otomatis (Pesanan Terkirim)'
-              : alteration_repair_data?.pic_terima_warehouse || 'Warehouse',
+              : isPackedMeta
+                ? 'Otomatis (Sudah Packing)'
+                : alteration_repair_data?.pic_terima_warehouse || 'Warehouse',
           }
         : {}),
     }];
@@ -1723,6 +1740,11 @@ export function parseManualShipmentRow(item: any): ManualShipmentOrder {
     is_label_printed: isLabelPrinted,
     tgl_cetak_picking: store_metadata?.tgl_cetak_picking || (item as any).tgl_cetak_picking || '',
     tgl_cetak_label: store_metadata?.tgl_cetak_label || (item as any).tgl_cetak_label || '',
+    is_packed: isPackedMeta,
+    packed_at: parsedPackedAt || undefined,
+    packing_no: parsedPackingNo || undefined,
+    packed_by: parsedPackedBy || undefined,
+    packing_station: parsedPackingStation || undefined,
     daily_seq_no: parsedDailySeqNo,
     daily_seq_date: parsedDailySeqDate || undefined,
     batch_id: parsedBatchId || undefined,
@@ -1776,6 +1798,11 @@ export async function updateShipmentStatus(idOrNoPesanan: string, status: string
     const dbStatus = status === 'selesai' ? 'dikirim' : (status === 'pending' ? 'diterima' : status);
     await supabaseFetch('manual_shipment', 'PATCH', { status: dbStatus, updated_at: new Date().toISOString() }, filter);
     invalidateManualShipmentsCache();
+    if (dbStatus === 'dikirim' || dbStatus === 'selesai') {
+      autoClosePickingTasksForBatches([idOrNoPesanan], 'packed_or_shipped').catch(() => {});
+    } else if (dbStatus === 'batal') {
+      autoClosePickingTasksForBatches([idOrNoPesanan], 'all_cancelled').catch(() => {});
+    }
     return true;
   } catch (err) {
     console.warn('Error updateShipmentStatus', err);
@@ -1794,7 +1821,7 @@ export async function updateShipmentResi(idOrNoPesanan: string, resi: string, ti
     if (timestamp) {
       payload.tanggal_scan = timestamp;
     }
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrNoPesanan);
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrNoPesanan);
     const filter = isUuid ? `id=eq.${idOrNoPesanan}` : `no_pesanan=eq.${encodeURIComponent(idOrNoPesanan)}`;
     try {
       await supabaseFetch('manual_shipment', 'PATCH', payload, filter);
@@ -1807,6 +1834,16 @@ export async function updateShipmentResi(idOrNoPesanan: string, resi: string, ti
       }
     }
     invalidateManualShipmentsCache();
+    if (cleanResi) {
+      fetchManualShipmentByOrderId(idOrNoPesanan)
+        .then((ord) => {
+          const targets = [ord?.batch_id || '', ord?.no_pesanan || idOrNoPesanan].filter(Boolean);
+          if (targets.length > 0) autoClosePickingTasksForBatches(targets, 'packed_or_shipped').catch(() => {});
+        })
+        .catch(() => {
+          autoClosePickingTasksForBatches([idOrNoPesanan], 'packed_or_shipped').catch(() => {});
+        });
+    }
     return true;
   } catch (err) {
     console.warn('Error updateShipmentResi', err);
@@ -1882,6 +1919,13 @@ export async function bulkUpdateShipmentResi(
 
   if (successCount > 0) {
     invalidateManualShipmentsCache();
+    const shippedTargets = items
+      .filter((it) => Boolean((it.no_resi || '').trim()) && (it.update_status_to_dikirim || it.status === 'dikirim'))
+      .map((it) => it.no_pesanan)
+      .filter(Boolean);
+    if (shippedTargets.length > 0) {
+      autoClosePickingTasksForBatches(shippedTargets, 'packed_or_shipped').catch(() => {});
+    }
   }
 
   return { successCount, failCount, errors };
@@ -1955,6 +1999,11 @@ export function serializeNotesPaketWithMetadata(payload: ManualShipmentOrder): s
   if (payload.is_label_printed !== undefined) storeMeta.is_label_printed = payload.is_label_printed;
   if (payload.tgl_cetak_picking) storeMeta.tgl_cetak_picking = payload.tgl_cetak_picking;
   if (payload.tgl_cetak_label) storeMeta.tgl_cetak_label = payload.tgl_cetak_label;
+  if (payload.is_packed) storeMeta.is_packed = true;
+  if (payload.packed_at) storeMeta.packed_at = payload.packed_at;
+  if (payload.packing_no) storeMeta.packing_no = payload.packing_no;
+  if (payload.packed_by) storeMeta.packed_by = payload.packed_by;
+  if (payload.packing_station) storeMeta.packing_station = payload.packing_station;
   if (typeof payload.daily_seq_no === 'number' && payload.daily_seq_no > 0) {
     storeMeta.daily_seq_no = payload.daily_seq_no;
   }
@@ -2034,6 +2083,11 @@ export async function editManualShipment(payload: ManualShipmentOrder): Promise<
     delete patchPayload.is_label_printed;
     delete patchPayload.tgl_cetak_picking;
     delete patchPayload.tgl_cetak_label;
+    delete patchPayload.is_packed;
+    delete patchPayload.packed_at;
+    delete patchPayload.packing_no;
+    delete patchPayload.packed_by;
+    delete patchPayload.packing_station;
     delete patchPayload.daily_seq_no;
     delete patchPayload.daily_seq_date;
     delete patchPayload.batch_id;
@@ -2053,6 +2107,96 @@ export async function editManualShipment(payload: ManualShipmentOrder): Promise<
     return { success: true, message: 'Berhasil mengupdate data' };
   } catch (err: any) {
     return { success: false, message: err.message || 'Gagal mengupdate data' };
+  }
+}
+
+/**
+ * Menandai metadata packing (is_packed/packed_at/packing_no/packed_by/packing_station) ke [STORE_METADATA]
+ * di tabel manual_shipment agar pesanan Manual/Alter otomatis berpindah ke tahap "Menunggu Pickup/Drop"
+ * sambil menjaga kolom `status` tetap valid sesuai PostgreSQL CHECK constraint ('diproses' / 'dikirim').
+ */
+export async function markManualOrderPackedInDb(params: {
+  idOrNoPesanan: string;
+  packingNo: string;
+  packedAt: string;
+  packedBy: string;
+  packingStation?: string;
+}): Promise<boolean> {
+  const cleanKey = String(params.idOrNoPesanan || '').trim();
+  if (!cleanKey) return false;
+  try {
+    const order = await fetchManualShipmentByOrderId(cleanKey);
+    if (!order) return false;
+    const rawStatus = String(order.status || '').toLowerCase().trim();
+    if (rawStatus === 'batal') return false;
+
+    // Item fulfillment Store yang aktif otomatis tercatat Diterima WH saat paket sudah dipacking
+    let hasStoreReceiveUpdate = false;
+    const nextItems = (order.items || []).map((it) => {
+      const ful = String(it?.fulfillment || '').trim().toLowerCase();
+      const isStoreFul =
+        Boolean(ful) &&
+        !ful.includes('marketplace') &&
+        !ful.includes('gudang') &&
+        !ful.includes('warehouse');
+      if (
+        isStoreFul &&
+        it.item_status !== 'sold_out' &&
+        it.item_status !== 'cancelled' &&
+        !it.received_at_warehouse
+      ) {
+        hasStoreReceiveUpdate = true;
+        return {
+          ...it,
+          received_at_warehouse: true,
+          received_at: params.packedAt,
+          received_by: 'Otomatis (Sudah Packing)',
+        };
+      }
+      return it;
+    });
+
+    const updatedOrder: ManualShipmentOrder = {
+      ...order,
+      items: nextItems,
+      is_packed: true,
+      packed_at: params.packedAt,
+      packing_no: params.packingNo,
+      packed_by: params.packedBy,
+      packing_station: params.packingStation || order.packing_station || '',
+    };
+    const nextNotes = serializeNotesPaketWithMetadata(updatedOrder);
+    const nextDbStatus =
+      rawStatus === 'diterima' || !rawStatus
+        ? 'diproses'
+        : rawStatus === 'selesai'
+          ? 'dikirim'
+          : rawStatus;
+
+    const idOrNo = order.id || order.no_pesanan || cleanKey;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrNo);
+    const filter = isUuid ? `id=eq.${idOrNo}` : `no_pesanan=eq.${encodeURIComponent(idOrNo)}`;
+
+    const patchBody: Record<string, any> = {
+      notes_paket: nextNotes,
+      status: nextDbStatus,
+      updated_at: params.packedAt || new Date().toISOString(),
+    };
+    if (hasStoreReceiveUpdate) {
+      patchBody.items = nextItems;
+    }
+
+    await supabaseFetch('manual_shipment', 'PATCH', patchBody, filter);
+    invalidateManualShipmentsCache(false);
+    // Kondisi 1: >= 1 pesanan batch selesai Packing -> auto-tutup seluruh zona tugas picking batch tanpa #OUT palsu
+    const closeTargets = [order.batch_id || '', order.no_pesanan || ''].filter(Boolean);
+    if (closeTargets.length > 0) {
+      autoClosePickingTasksForBatches(closeTargets, 'packed_or_shipped').catch(() => {});
+    }
+    return true;
+  } catch (err) {
+    console.warn('[gasManualShipment] markManualOrderPackedInDb error:', err);
+    return false;
   }
 }
 
@@ -2096,6 +2240,12 @@ export async function updateJadwalKirimStore(
     };
 
     const res = await editManualShipment(updatedOrder);
+    if (res.success) {
+      const closeTargets = [updatedOrder.batch_id || '', updatedOrder.no_pesanan || ''].filter(Boolean);
+      if (closeTargets.length > 0) {
+        autoClosePickingTasksForBatches(closeTargets, 'packed_or_shipped').catch(() => {});
+      }
+    }
     return { success: res.success, message: res.message, updatedOrder };
   } catch (err: any) {
     return { success: false, message: err.message || 'Gagal menyimpan jadwal kirim ke store' };
@@ -4149,10 +4299,28 @@ export async function fetchManualPickingProgress(
     invoicePicking?: string;
   }> = [];
 
-  // Kumpulkan baik batch_id (MS-YYMMDD-B1-...) maupun no_pesanan (untuk order individual yang dibuat sebelum batch)
+  const isManualOrderPackedOrShipped = (ord: ManualShipmentOrder): boolean =>
+    Boolean(ord.is_packed || ord.packed_at) ||
+    ord.status === 'dikirim' ||
+    ord.status === 'selesai' ||
+    String(ord.notes_paket || '').includes('[SERAH_KURIR:');
+
+  // Kondisi 1 (Batch Freeze): >= 1 pesanan dalam batch sudah Packing/Menunggu Pickup/Dikirim/Selesai -> bekukan batch
+  const frozenSjSet = new Set<string>();
+  for (const ord of orders) {
+    if (!isManualOrderPackedOrShipped(ord)) continue;
+    if (ord.batch_id) frozenSjSet.add(getParentBatchSjCode(ord.batch_id));
+    if (ord.no_pesanan) frozenSjSet.add(getParentBatchSjCode(ord.no_pesanan));
+  }
+
+  // Kumpulkan baik batch_id (MS-YYMMDD-B1-...) maupun no_pesanan yang belum beku & belum batal
   const sjCandidates = new Set<string>();
   for (const ord of orders) {
-    if (ord.status === 'dikirim' || ord.status === 'selesai' || ord.status === 'batal') continue;
+    if (isManualOrderPackedOrShipped(ord) || ord.status === 'batal') continue;
+    const bKey = ord.batch_id ? getParentBatchSjCode(ord.batch_id) : '';
+    const sKey = ord.no_pesanan ? getParentBatchSjCode(ord.no_pesanan) : '';
+    if (bKey && frozenSjSet.has(bKey)) continue;
+    if (sKey && frozenSjSet.has(sKey)) continue;
     if (ord.batch_id) sjCandidates.add(String(ord.batch_id).trim().toUpperCase());
     if (ord.no_pesanan) sjCandidates.add(String(ord.no_pesanan).trim().toUpperCase());
   }
@@ -4301,15 +4469,15 @@ export async function fetchManualPickingProgress(
   }
 
   const isManualOrderFulfilled = (ord: ManualShipmentOrder): boolean =>
-    ord.status === 'dikirim' ||
-    ord.status === 'selesai' ||
-    String(ord.notes_paket || '').includes('[SERAH_KURIR:');
+    isManualOrderPackedOrShipped(ord);
 
   const activeUnfulfilledSjSet = new Set<string>();
   for (const ord of orders) {
     if (isManualOrderFulfilled(ord) || ord.status === 'batal') continue;
-    if (ord.batch_id) activeUnfulfilledSjSet.add(getParentBatchSjCode(ord.batch_id));
-    if (ord.no_pesanan) activeUnfulfilledSjSet.add(getParentBatchSjCode(ord.no_pesanan));
+    const bKey = ord.batch_id ? getParentBatchSjCode(ord.batch_id) : '';
+    const sKey = ord.no_pesanan ? getParentBatchSjCode(ord.no_pesanan) : '';
+    if (bKey && !frozenSjSet.has(bKey)) activeUnfulfilledSjSet.add(bKey);
+    if (sKey && !frozenSjSet.has(sKey)) activeUnfulfilledSjSet.add(sKey);
   }
 
   const sortedOrders = [...orders].sort((a, b) => {
@@ -4334,6 +4502,8 @@ export async function fetchManualPickingProgress(
         : singleSj && allRowsByParent.has(singleSj)
         ? singleSj
         : '';
+
+    const isBatchFrozen = Boolean((batchSj && frozenSjSet.has(batchSj)) || (singleSj && frozenSjSet.has(singleSj)));
 
     let orderReqTotal = 0;
     let orderPickedTotal = 0;
@@ -4363,8 +4533,8 @@ export async function fetchManualPickingProgress(
       const sku = String(item.sku || '').trim().toUpperCase();
       const pool = activeSj ? remainingBySjSku.get(`${activeSj}::${sku}`) : undefined;
 
-      // Auto-Picked & Auto-Resolve hambatan bila pesanan Manual Shipment sudah Dikirim / Selesai / Serah Kurir
-      if (isOrderFulfilled) {
+      // Auto-Picked & Freeze hambatan bila pesanan sudah Packing/Pickup/Dikirim/Selesai ATAU batch-nya sudah beku (Kondisi 1)
+      if (isOrderFulfilled || (isBatchFrozen && !isOrderCancelled)) {
         hasTrackedWarehouseItem = true;
         if (pool) {
           if (pool.invoicePicking) orderInvoicePicking = pool.invoicePicking;

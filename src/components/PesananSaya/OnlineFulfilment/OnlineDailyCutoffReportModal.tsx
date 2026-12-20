@@ -20,10 +20,11 @@ import {
   OnlineOrder,
 } from '../../../services/onlineFulfilmentService';
 import {
+  DailyCutoffReportItem,
   exportDailyCutoffReportExcel,
   exportDailyCutoffReportPdf,
   formatCutoffDateId,
-  formatProductNameSize,
+  formatProductDisplaySize,
   formatWmsStatusLabel,
   getDisplayChannelLabel,
   getReportableItems,
@@ -77,7 +78,7 @@ export const OnlineDailyCutoffReportModal: React.FC<OnlineDailyCutoffReportModal
 
   const [reportDate, setReportDate] = useState<string>(getTodayWibDateString);
   const [selectedMarketplaces, setSelectedMarketplaces] = useState<OnlineMarketplace[]>(effectiveAllowed);
-  const [includeCancelledOrReturned, setIncludeCancelledOrReturned] = useState<boolean>(false);
+  const [includeCancelledOrReturned, setIncludeCancelledOrReturned] = useState<boolean>(true);
   const [cutoffNote, setCutoffNote] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
@@ -220,7 +221,7 @@ export const OnlineDailyCutoffReportModal: React.FC<OnlineDailyCutoffReportModal
       onClick={onClose}
     >
       <div
-        className="w-full h-full sm:h-auto sm:max-h-[92vh] sm:max-w-5xl bg-white dark:bg-slate-900 sm:rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full h-full sm:h-auto sm:max-h-[92vh] sm:max-w-6xl xl:max-w-7xl bg-white dark:bg-slate-900 sm:rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -231,7 +232,7 @@ export const OnlineDailyCutoffReportModal: React.FC<OnlineDailyCutoffReportModal
               Rekap Laporan Cut-Off Harian Pesanan
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Seluruh pesanan yang terimpor dan sudah keluar dari status Siap Diproses pada tanggal terpilih (tanpa lokasi picking).
+              Seluruh pesanan yang diproses oleh tim operasional pada tanggal cut-off terpilih (termasuk Batal / Retur bila dicentang, tanpa kolom lokasi picking).
             </p>
           </div>
           <button
@@ -401,9 +402,17 @@ export const OnlineDailyCutoffReportModal: React.FC<OnlineDailyCutoffReportModal
               <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                 Selesai / Pickup / Diproses
               </div>
-              <div className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 font-mono mt-1">
+              <div className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 font-mono mt-1 tabular-nums">
                 {summary.byStatus.handed_over} · {summary.byStatus.ready_pickup} · {summary.byStatus.processing + summary.byStatus.packed}
               </div>
+              {(summary.byStatus.cancelled + summary.byStatus.returned + summary.byStatus.pending + summary.byStatus.hold + summary.byStatus.check) > 0 && (
+                <div className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                  Batal/Retur: <span className="font-bold text-slate-700 dark:text-slate-200">{summary.byStatus.cancelled + summary.byStatus.returned}</span>
+                  {(summary.byStatus.pending + summary.byStatus.hold + summary.byStatus.check) > 0 && (
+                    <> · Kendala: <span className="font-bold text-amber-700 dark:text-amber-300">{summary.byStatus.pending + summary.byStatus.hold + summary.byStatus.check}</span></>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -438,101 +447,137 @@ export const OnlineDailyCutoffReportModal: React.FC<OnlineDailyCutoffReportModal
             </div>
           ) : (
             <>
-              {/* Desktop Table (Tanpa Kolom Lokasi Picking) */}
+              {/* Desktop Table (SKU, Nama Produk, Size, Qty Terpisah — Tanpa Kolom Lokasi Picking) */}
               <div className="hidden md:block border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-                <div className="max-h-[42vh] overflow-y-auto overflow-x-auto">
+                <div className="max-h-[44vh] overflow-y-auto overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
-                    <thead className="bg-slate-100 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 sticky top-0 z-10 border-b border-slate-200 dark:border-slate-700">
+                    <thead className="bg-slate-100 dark:bg-slate-800/95 text-slate-700 dark:text-slate-200 sticky top-0 z-10 border-b border-slate-200 dark:border-slate-700">
                       <tr>
-                        <th className="py-2 px-2.5 font-bold w-10 text-center">No</th>
-                        <th className="py-2 px-2.5 font-bold">Kanal</th>
-                        <th className="py-2 px-2.5 font-bold">Urut / Batch</th>
-                        <th className="py-2 px-2.5 font-bold">No. Pesanan</th>
-                        <th className="py-2 px-2.5 font-bold">Ekspedisi & Resi</th>
-                        <th className="py-2 px-2.5 font-bold">Penerima</th>
-                        <th className="py-2 px-2.5 font-bold">Produk (Tanpa Lokasi)</th>
-                        <th className="py-2 px-2.5 font-bold text-center w-14">Qty</th>
-                        <th className="py-2 px-2.5 font-bold">Status</th>
+                        <th className="py-2 px-2 font-bold w-9 text-center">No</th>
+                        <th className="py-2 px-2 font-bold whitespace-nowrap">Kanal</th>
+                        <th className="py-2 px-2 font-bold whitespace-nowrap">Urut / Batch</th>
+                        <th className="py-2 px-2 font-bold whitespace-nowrap">No. Pesanan</th>
+                        <th className="py-2 px-2 font-bold whitespace-nowrap">Ekspedisi & Resi</th>
+                        <th className="py-2 px-2 font-bold whitespace-nowrap">Penerima</th>
+                        <th className="py-2 px-2 font-bold whitespace-nowrap border-l border-slate-200 dark:border-slate-700">SKU</th>
+                        <th className="py-2 px-2 font-bold">Nama Produk</th>
+                        <th className="py-2 px-2 font-bold text-center w-14 whitespace-nowrap">Size</th>
+                        <th className="py-2 px-2 font-bold text-center w-12 whitespace-nowrap">Qty</th>
+                        <th className="py-2 px-2 font-bold whitespace-nowrap border-l border-slate-200 dark:border-slate-700">Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    <tbody>
                       {visibleOrders.map((ord, idx) => {
-                        const items = getReportableItems(ord);
-                        const qtySum = items.reduce(
-                          (s, it) => s + (it.item_type === 'packaging' ? 0 : it.qty),
-                          0
-                        );
+                        const rawItems = getReportableItems(ord);
+                        const items: DailyCutoffReportItem[] =
+                          rawItems.length > 0
+                            ? rawItems
+                            : [{ sku: '-', nama_produk: '-', size: '', qty: 0, item_type: 'sale' }];
                         const badgeCls =
                           STATUS_BADGE_CLS[ord.wms_status] ||
                           'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-200';
-                        return (
-                          <tr
-                            key={ord.id}
-                            className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 align-top"
-                          >
-                            <td className="py-2 px-2.5 text-center font-mono font-bold text-slate-500">
-                              {idx + 1}
-                            </td>
-                            <td className="py-2 px-2.5 font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">
-                              {getDisplayChannelLabel(ord)}
-                            </td>
-                            <td className="py-2 px-2.5">
-                              <div className="font-mono font-bold text-slate-800 dark:text-slate-100">
-                                {typeof ord.daily_seq_no === 'number' ? `#${ord.daily_seq_no}` : '-'}
-                              </div>
-                              <div className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
-                                {ord.batch_id || '-'}
-                              </div>
-                            </td>
-                            <td className="py-2 px-2.5 font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-100">
-                              {ord.order_no}
-                            </td>
-                            <td className="py-2 px-2.5">
-                              <div className="font-semibold text-slate-700 dark:text-slate-200">
-                                {ord.courier_name || ord.courier_group || '-'}
-                              </div>
-                              <div className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
-                                {ord.tracking_no || '-'}
-                              </div>
-                            </td>
-                            <td className="py-2 px-2.5">
-                              <div className="font-medium text-slate-800 dark:text-slate-100">
-                                {ord.recipient_name || ord.buyer_username || '-'}
-                              </div>
-                              {ord.city && (
-                                <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                                  {ord.city}
-                                </div>
+                        const rowBg =
+                          idx % 2 === 1
+                            ? 'bg-slate-50/70 dark:bg-slate-800/30'
+                            : 'bg-white dark:bg-slate-900';
+
+                        return items.map((it, itemIdx) => {
+                          const isFirstItem = itemIdx === 0;
+                          const rowBorderCls = isFirstItem
+                            ? idx === 0
+                              ? ''
+                              : 'border-t border-slate-200 dark:border-slate-700'
+                            : 'border-t border-slate-100 dark:border-slate-800/80';
+
+                          return (
+                            <tr
+                              key={`${ord.id}-${it.sku}-${itemIdx}`}
+                              className={`${rowBg} ${rowBorderCls} hover:bg-indigo-50/35 dark:hover:bg-indigo-950/20 align-top transition-colors`}
+                            >
+                              {isFirstItem && (
+                                <>
+                                  <td
+                                    rowSpan={items.length}
+                                    className="py-2 px-2 text-center font-mono font-bold text-slate-500 tabular-nums"
+                                  >
+                                    {idx + 1}
+                                  </td>
+                                  <td
+                                    rowSpan={items.length}
+                                    className="py-2 px-2 font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap"
+                                  >
+                                    {getDisplayChannelLabel(ord)}
+                                  </td>
+                                  <td rowSpan={items.length} className="py-2 px-2 whitespace-nowrap">
+                                    <div className="font-mono font-bold text-slate-800 dark:text-slate-100">
+                                      {typeof ord.daily_seq_no === 'number' ? `#${ord.daily_seq_no}` : '-'}
+                                    </div>
+                                    <div className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+                                      {ord.batch_id || '-'}
+                                    </div>
+                                  </td>
+                                  <td
+                                    rowSpan={items.length}
+                                    className="py-2 px-2 font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap"
+                                  >
+                                    {ord.order_no}
+                                  </td>
+                                  <td rowSpan={items.length} className="py-2 px-2">
+                                    <div className="font-semibold text-slate-700 dark:text-slate-200">
+                                      {ord.courier_name || ord.courier_group || '-'}
+                                    </div>
+                                    <div className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+                                      {ord.tracking_no || '-'}
+                                    </div>
+                                  </td>
+                                  <td rowSpan={items.length} className="py-2 px-2">
+                                    <div className="font-medium text-slate-800 dark:text-slate-100">
+                                      {ord.recipient_name || ord.buyer_username || '-'}
+                                    </div>
+                                    {ord.city && (
+                                      <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                                        {ord.city}
+                                      </div>
+                                    )}
+                                  </td>
+                                </>
                               )}
-                            </td>
-                            <td className="py-2 px-2.5 space-y-0.5">
-                              {items.map((it, i) => (
-                                <div key={`${it.sku}-${i}`} className="text-[11px] text-slate-700 dark:text-slate-200">
-                                  <span className="font-mono text-slate-500 dark:text-slate-400">{it.sku}</span>{' '}
-                                  — {formatProductNameSize(it)}{' '}
-                                  <span className="font-bold font-mono">×{it.qty}</span>
-                                </div>
-                              ))}
-                            </td>
-                            <td className="py-2 px-2.5 text-center font-mono font-extrabold text-slate-900 dark:text-white">
-                              {qtySum}
-                            </td>
-                            <td className="py-2 px-2.5 whitespace-nowrap">
-                              <span
-                                className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeCls}`}
-                              >
-                                {formatWmsStatusLabel(ord.wms_status)}
-                              </span>
-                            </td>
-                          </tr>
-                        );
+
+                              <td className="py-2 px-2 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap border-l border-slate-100 dark:border-slate-800">
+                                {it.sku || '-'}
+                              </td>
+                              <td className="py-2 px-2 text-[11.5px] text-slate-800 dark:text-slate-100 min-w-[170px]">
+                                {it.nama_produk || '-'}
+                              </td>
+                              <td className="py-2 px-2 text-center font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                {formatProductDisplaySize(it.size)}
+                              </td>
+                              <td className="py-2 px-2 text-center font-mono font-extrabold text-slate-900 dark:text-white tabular-nums">
+                                {it.item_type === 'packaging' ? 0 : it.qty}
+                              </td>
+
+                              {isFirstItem && (
+                                <td
+                                  rowSpan={items.length}
+                                  className="py-2 px-2 whitespace-nowrap border-l border-slate-100 dark:border-slate-800"
+                                >
+                                  <span
+                                    className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeCls}`}
+                                  >
+                                    {formatWmsStatusLabel(ord.wms_status)}
+                                  </span>
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        });
                       })}
                     </tbody>
                   </table>
                 </div>
               </div>
 
-              {/* Mobile Compact Cards (Tanpa Lokasi Picking) */}
+              {/* Mobile Compact Cards (Kolom SKU, Produk & Size, Qty Terpisah — Tanpa Lokasi Picking) */}
               <div className="md:hidden space-y-2">
                 {visibleOrders.map((ord, idx) => {
                   const items = getReportableItems(ord);
@@ -546,7 +591,7 @@ export const OnlineDailyCutoffReportModal: React.FC<OnlineDailyCutoffReportModal
                   return (
                     <div
                       key={ord.id}
-                      className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1.5 text-xs"
+                      className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2 text-xs"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -566,15 +611,37 @@ export const OnlineDailyCutoffReportModal: React.FC<OnlineDailyCutoffReportModal
                         {ord.recipient_name || ord.buyer_username || '-'} · {ord.courier_name || '-'}
                         {ord.tracking_no ? ` (${ord.tracking_no})` : ''}
                       </div>
-                      <div className="pt-1 border-t border-slate-100 dark:border-slate-800 space-y-0.5">
-                        {items.map((it, i) => (
-                          <div key={`${it.sku}-${i}`} className="text-[11px] text-slate-700 dark:text-slate-200">
-                            <span className="font-mono text-slate-500">{it.sku}</span> —{' '}
-                            {formatProductNameSize(it)} <span className="font-bold font-mono">×{it.qty}</span>
-                          </div>
-                        ))}
-                        <div className="text-[11px] font-bold text-slate-900 dark:text-white pt-0.5">
-                          Total Qty: {qtySum} pcs
+                      <div className="rounded-lg border border-slate-100 dark:border-slate-800 overflow-hidden">
+                        <div className="grid grid-cols-12 gap-1 px-2 py-1 bg-slate-50 dark:bg-slate-800/70 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                          <span className="col-span-4">SKU</span>
+                          <span className="col-span-5">Produk</span>
+                          <span className="col-span-2 text-center">Size</span>
+                          <span className="col-span-1 text-right">Qty</span>
+                        </div>
+                        <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                          {items.map((it, i) => (
+                            <div
+                              key={`${it.sku}-${i}`}
+                              className="grid grid-cols-12 gap-1 px-2 py-1.5 text-[11px] items-start"
+                            >
+                              <span className="col-span-4 font-mono text-[10.5px] text-slate-600 dark:text-slate-300 break-all">
+                                {it.sku || '-'}
+                              </span>
+                              <span className="col-span-5 text-slate-800 dark:text-slate-100 leading-snug">
+                                {it.nama_produk || '-'}
+                              </span>
+                              <span className="col-span-2 text-center font-mono text-[10.5px] text-slate-600 dark:text-slate-300">
+                                {formatProductDisplaySize(it.size)}
+                              </span>
+                              <span className="col-span-1 text-right font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                                {it.item_type === 'packaging' ? 0 : it.qty}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="px-2 py-1 bg-slate-50/70 dark:bg-slate-800/40 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-slate-900 dark:text-white">
+                          <span>Total Qty</span>
+                          <span className="font-mono tabular-nums">{qtySum} pcs</span>
                         </div>
                       </div>
                     </div>

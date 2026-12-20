@@ -15,19 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.84.5",
-  "versionCode": 1045,
-  "buildDate": "18 Desember 2026",
-  "buildHash": "wms-261218-v1045-1840",
-  "releaseTitle": "WMS v2.84.5 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v2.85.0",
+  "versionCode": 1050,
+  "buildDate": "20 Desember 2026",
+  "buildHash": "wms-261220-v1050-1224",
+  "releaseTitle": "WMS v2.85.0 — Analisa Pesanan Menyeluruh, Impor ZIP/RAR & Auto-Tutup Picking Kadaluarsa",
   "releaseNotes": [
-    "Hilangkan awalan 'Size",
-    "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."
+    "Dashboard Analisa Pesanan lintas kanal (Harian, Mingguan, Bulanan, YoY, Layanan Kirim, Pembatalan, Produk & Size Mix, Export Excel)",
+    "Dukungan impor pesanan langsung dari arsip .zip dan .rar di Shopee, TikTok/Tokopedia, Website, WooCommerce, dan IG Live",
+    "Auto-tutup tugas picking kadaluarsa (aturan 3 kondisi tanpa #OUT palsu), freeze hambatan picking, dan aksi Bersihkan Kadaluarsa",
+    "Pemisahan kolom SKU/Produk/Size/Qty di Rekap Cut-Off dan tahap Menunggu Pickup/Drop Manual/Alter"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.84.5",
+    "versionCode": 1045,
+    "buildDate": "18 Desember 2026",
+    "buildHash": "wms-261218-v1045-1840",
+    "releaseTitle": "WMS v2.84.5 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Hilangkan awalan 'Size",
+      "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.84.4",
     "versionCode": 1044,
@@ -114,17 +128,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "S) tanpa kotak bingkai.",
       "Sinkronkan format inline 'Warna",
       "Size' pada SingleThermalLabel, thermalBarcodeEngine, dan KatalogBarcodeModal dengan proteksi anti-terpotong pada token ukuran."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.83.4",
-    "versionCode": 1034,
-    "buildDate": "17 Desember 2026",
-    "buildHash": "wms-261217-v1034-0811",
-    "releaseTitle": "WMS v2.83.4 — Popup Pratinjau Tampak Rak Bebas Digeser",
-    "releaseNotes": [
-      "Jadikan popup Pratinjau Sekat / Koli di Tampak Rak bebas digeser ke seluruh layar (ingat posisi otomatis & klik 2x header untuk reset) tanpa menghalangi sidebar atau scroll daftar SKU."
     ],
     "minSupportedVersion": "v2.0.0"
   }

@@ -54,6 +54,7 @@ import {
   DEFAULT_ONLINE_FULFILMENT_SETUP,
   parseWebsiteArrayBuffer,
   parseWooCommerceArrayBuffer,
+  mergeParsedOnlineWorkbooks,
   WebsiteAddressEntry,
   isWebsiteAddressHtml,
   parseWebsiteAddressArrayBuffer,
@@ -108,6 +109,7 @@ import { OnlineHandoverScanModal } from './OnlineHandoverScanModal';
 import { OnlineReprintBatchModal } from './OnlineReprintBatchModal';
 import type { ReprintLocationMode } from '../../../services/stockReservationService';
 import { OnlineLabelA6PrintArea } from './OnlineLabelA6PrintArea';
+import { ORDER_IMPORT_ACCEPT, expandImportFilesWithArchives } from '../../../utils/archiveFileExtractor';
 import { OnlineDeleteOrderConfirmModal } from './OnlineDeleteOrderConfirmModal';
 import { OnlinePickingObstaclesModal } from './OnlinePickingObstaclesModal';
 import { OnlineStorePullModal } from './OnlineStorePullModal';
@@ -1159,18 +1161,26 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   };
 
   const handleAddressFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files ? Array.from(e.target.files) : [];
+    const rawFiles = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (files.length === 0) return;
-    await applyAddressEnrichmentFile(files);
+    if (rawFiles.length === 0) return;
+    try {
+      const expanded = await expandImportFilesWithArchives(rawFiles);
+      await applyAddressEnrichmentFile(expanded.files);
+    } catch (err: any) {
+      playErrorBeep();
+      onShowToast(err?.message || 'Gagal membaca file alamat Website', 'error');
+    }
   };
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files ? Array.from(e.target.files) : [];
+    const rawFiles = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (files.length === 0) return;
+    if (rawFiles.length === 0) return;
 
     try {
+      const expanded = await expandImportFilesWithArchives(rawFiles);
+      const files = expanded.files;
       const orderFiles: Array<{ file: File; buf: ArrayBuffer }> = [];
       const addressOnlyFiles: File[] = [];
 
@@ -1200,13 +1210,22 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         return;
       }
 
-      const primary = orderFiles[0];
-      if (!primary) return;
+      if (orderFiles.length === 0) return;
 
-      let parsed =
+      const parsedList = orderFiles.map((item) =>
         marketplace === 'website'
-          ? parseWebsiteArrayBuffer(primary.buf, setup, productCatalog, primary.file.name)
-          : parseWooCommerceArrayBuffer(primary.buf, setup, productCatalog, primary.file.name);
+          ? parseWebsiteArrayBuffer(item.buf, setup, productCatalog, item.file.name)
+          : parseWooCommerceArrayBuffer(item.buf, setup, productCatalog, item.file.name)
+      );
+      let parsed =
+        parsedList.length === 1 ? parsedList[0] : mergeParsedOnlineWorkbooks(parsedList);
+
+      if (expanded.extractedCount > 0) {
+        onShowToast(
+          `Berhasil mengekstrak ${expanded.extractedCount} file spreadsheet dari arsip ${expanded.sourceArchiveNames.join(', ')}.`,
+          'info'
+        );
+      }
 
       if (marketplace === 'website' && pendingWebsiteAddressesRef.current.size > 0) {
         const mergedRes = mergeWebsiteAddressesIntoParsedOrders(
@@ -1235,9 +1254,9 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         setStorageMode(synced.storageMode);
       }
 
-      setLastParsedFile({ fileName: primary.file.name, parsed });
+      setLastParsedFile({ fileName: expanded.displayFileName, parsed });
       const preview = buildOnlineImportPreview(parsed, latestOrders, {
-        fileName: primary.file.name,
+        fileName: expanded.displayFileName,
         actor: actorName,
         archiveDaysLimit,
         handedOverResiSet: buildCachedHandedOverResiSet(),
@@ -2125,8 +2144,8 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        multiple={marketplace === 'website'}
-        accept=".xlsx,.xls,.csv"
+        multiple
+        accept={ORDER_IMPORT_ACCEPT}
         onChange={handleFileSelected}
         className="hidden"
       />
@@ -2135,7 +2154,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
           ref={addressFileInputRef}
           type="file"
           multiple
-          accept=".xlsx,.xls,.csv"
+          accept={ORDER_IMPORT_ACCEPT}
           onChange={handleAddressFileSelected}
           className="hidden"
         />
