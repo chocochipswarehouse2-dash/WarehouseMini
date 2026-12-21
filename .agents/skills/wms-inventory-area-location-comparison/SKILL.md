@@ -165,8 +165,9 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
   - `triggerAutoStagingInForPicking` (dipicu dari `completePickingSuratJalanSupabase` di `supabase.ts`): otomatis `#IN` ke `ONLINE` (Online/Manual/Alter/Retur) atau `OFFLINE` (SJ Store/Distribusi); Peminjaman (`PJM`/`SPS`) tetap simpel menunggu scan `#IN` manual di lokasi tujuan.
   - `triggerIdempotentStagingExit`: otomatis `#OUT` dari `ONLINE` saat Scan Packing / Serah Terima Kurir (`universalFulfilmentScanService.ts`) dan dari `OFFLINE` saat Pengecekan SJ Submit Selesai (`DistribusiStoreTab.tsx`, hanya item valid SJ — item salah ambil/unexpected dibiarkan tetap di `OFFLINE` untuk Putaway Balik). Dijaga idempoten (`EXIT-<STAGING>-<REF>`) dan **Anti-Minus Guard** (membaca `stok_real_fisik` live sehingga saldo Staging tidak pernah menjadi negatif).
 - **Tabel Inventory Desktop Per-Lokasi 10 Kolom (`InventoryList.tsx` + `InventoryView.tsx`)**:
-  - Kolom **`Nama Produk`**, **`Kategori`**, **`Size`**, dan **`SKU`** **WAJIB dipisah kolomnya** (dilarang menggabungkan Nama + SKU + Size ke 1 sel di Desktop), diikuti **`Area` | `DP` | `Lokasi` | `Fisik` | `Dipesan` | `Tersedia`**, dengan **1 baris per lokasi** (`rowSpan` untuk SKU, Blok DP, & Area).
+  - Kolom **`Kategori`**, **`Nama Produk`**, **`Size`**, dan **`SKU`** **WAJIB dipisah kolomnya** dengan urutan **`Kategori | Nama Produk | Size | SKU`** (selaras ekspor CSV & DealPOS; dilarang menggabungkan Nama + SKU + Size ke 1 sel di Desktop, kolom `Kategori` lebar `w-[13%]` `line-clamp-2` + tooltip `title` penuh), diikuti **`Area` | `DP` | `Lokasi` | `Fisik` | `Dipesan` | `Tersedia`**, dengan **1 baris per lokasi** (`rowSpan` untuk SKU, Blok DP, & Area).
   - Baris lokasi `Staging`/`Perbaikan`/`Anomali` menampilkan badge netral (`Staging` / `Jangan Pick`) pada `Tersedia` dan `—` pada `Dipesan` agar tidak pernah disalahartikan sebagai stok siap pick.
+  - **Jangan tambahkan `[&_td]:overflow-hidden` pada `<table>`** karena sel `Dipesan` merender popover rincian (`isLockPopoverOpen`) dengan `position: absolute` di dalam `<td>`.
 
 ---
 

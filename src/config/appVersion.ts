@@ -15,21 +15,36 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.90.2",
-  "versionCode": 1102,
+  "version": "v2.90.3",
+  "versionCode": 1103,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1102-1338",
-  "releaseTitle": "WMS v2.90.2 — Audit & Fix Filter Blok F vs Rak F Warehouse 2",
+  "buildHash": "wms-261221-v1103-1745",
+  "releaseTitle": "WMS v2.90.3 — Urutan Kolom Kategori | Nama Produk | Size di Inventory",
   "releaseNotes": [
-    "Memisahkan chip Blok F (STUDIO/SHOPEE/TIKTOK/IGLIVE, 3 rak) dari Rak F Warehouse 2 (F001-F044, 41 rak) — chip F kini tampil mandiri di samping G/H",
-    "Teks BLOK F pada input lokasi dipetakan ke __BLOK_F__ agar tidak terpecah menjadi Rak F",
-    "Zona rentang bernomor multi-huruf (KF/KG/KH/dst.) wajib alphaNumericPrefix, PERBAIKAN strict tanpa typo CCC006, static list exact match, dan hapus .includes() mentah (HOPE/IK/CC aman)",
-    "Audit live 577 lokasi & 19 chip lulus 100% tanpa tumpang tindih (Failed: 0)"
+    "Menukar urutan kolom tabel Desktop Inventory menjadi Kategori",
+    "Nama Produk",
+    "Size",
+    "SKU agar selaras dengan ekspor CSV dan DealPOS",
+    "Melebarkan kolom Kategori (13%) dengan tampilan 2 baris (line-clamp-2) dan tooltip penuh saat hover agar nama kategori panjang terbaca jelas"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.90.2",
+    "versionCode": 1102,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1102-1338",
+    "releaseTitle": "WMS v2.90.2 — Audit & Fix Filter Blok F vs Rak F Warehouse 2",
+    "releaseNotes": [
+      "Memisahkan chip Blok F (STUDIO/SHOPEE/TIKTOK/IGLIVE, 3 rak) dari Rak F Warehouse 2 (F001-F044, 41 rak) — chip F kini tampil mandiri di samping G/H",
+      "Teks BLOK F pada input lokasi dipetakan ke __BLOK_F__ agar tidak terpecah menjadi Rak F",
+      "Zona rentang bernomor multi-huruf (KF/KG/KH/dst.) wajib alphaNumericPrefix, PERBAIKAN strict tanpa typo CCC006, static list exact match, dan hapus .includes() mentah (HOPE/IK/CC aman)",
+      "Audit live 577 lokasi & 19 chip lulus 100% tanpa tumpang tindih (Failed: 0)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.90.1",
     "versionCode": 1101,
@@ -119,20 +134,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Engine rekomendasi 2 arah 0-byte egress: Replenish WH 2 ke WH 1 (RPL-) & Tarik WH 1 ke WH 2 (TRK-) berbasis stok kosong/tipis vs melimpah/berlebih",
       "Setiap tugas Replenish/Tarik/Relokasi langsung membuat Tugas Picking di app dan Surat Jalan A4 ber-QR lokal #OUT dengan kolom Rak Asal & Rak Tujuan (tanpa auto-staging)",
       "Seluruh fitur Dashboard Kapasitas dirapikan ke Pusat Alat Kapasitas 3 grup di Desktop & grid 4x2 di Mobile lengkap dengan badge jumlah live SKU"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.87.0",
-    "versionCode": 1070,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1070-0838",
-    "releaseTitle": "WMS v2.87.0 — Struktur Data Karyawan, Lokasi 3 Gedung & Isolasi Role HR",
-    "releaseNotes": [
-      "Tgl Bergabung, Jabatan, Gedung Kerja & Status Aktif/Nonaktif (soft-delete) kini tampil di Tabel, Kartu & CSV Karyawan",
-      "Direktori karyawan tidak lagi mengirim password & nominal gaji; izin Rekap & Gaji dipisah dari Approval HR",
-      "Pengaturan User kini membedakan Tipe Akun (Karyawan Pribadi, Store, Perangkat Bersama, Admin) & cakupan HR/gedung",
-      "Jadwal Shift mendukung pilihan gedung harian & validasi GPS absensi otomatis mengikuti gedung shift"
     ],
     "minSupportedVersion": "v2.0.0"
   }

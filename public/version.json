@@ -1,14 +1,15 @@
 {
-  "version": "v2.90.2",
-  "versionCode": 1102,
+  "version": "v2.90.3",
+  "versionCode": 1103,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1102-1338",
-  "releaseTitle": "WMS v2.90.2 — Audit & Fix Filter Blok F vs Rak F Warehouse 2",
+  "buildHash": "wms-261221-v1103-1745",
+  "releaseTitle": "WMS v2.90.3 — Urutan Kolom Kategori | Nama Produk | Size di Inventory",
   "releaseNotes": [
-    "Memisahkan chip Blok F (STUDIO/SHOPEE/TIKTOK/IGLIVE, 3 rak) dari Rak F Warehouse 2 (F001-F044, 41 rak) — chip F kini tampil mandiri di samping G/H",
-    "Teks BLOK F pada input lokasi dipetakan ke __BLOK_F__ agar tidak terpecah menjadi Rak F",
-    "Zona rentang bernomor multi-huruf (KF/KG/KH/dst.) wajib alphaNumericPrefix, PERBAIKAN strict tanpa typo CCC006, static list exact match, dan hapus .includes() mentah (HOPE/IK/CC aman)",
-    "Audit live 577 lokasi & 19 chip lulus 100% tanpa tumpang tindih (Failed: 0)"
+    "Menukar urutan kolom tabel Desktop Inventory menjadi Kategori",
+    "Nama Produk",
+    "Size",
+    "SKU agar selaras dengan ekspor CSV dan DealPOS",
+    "Melebarkan kolom Kategori (13%) dengan tampilan 2 baris (line-clamp-2) dan tooltip penuh saat hover agar nama kategori panjang terbaca jelas"
   ],
   "minSupportedVersion": "v2.0.0"
 }

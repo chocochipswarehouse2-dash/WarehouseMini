@@ -423,38 +423,38 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
           {/* STICKY TABLE HEADER */}
           <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-[#121824] text-slate-600 dark:text-slate-300 text-[10.5px] border-b-2 border-slate-300 dark:border-slate-600 shadow-xs backdrop-blur-xs">
             <tr>
-              <th className="py-2.5 px-3 w-[19%] min-w-[160px] border-r border-slate-300/80 dark:border-slate-700">
-                <SortHead label="Nama Produk" asc="NAME_ASC" desc="NAME_DESC" sort={sort} onSort={onSort} />
-              </th>
-              <th className="py-2.5 px-2 w-[9%] min-w-[85px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2.5 w-[13%] min-w-[125px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Kategori" asc="KATEGORI_ASC" desc="KATEGORI_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-2 text-center w-[6%] min-w-[55px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-3 w-[17%] min-w-[155px] border-r border-slate-300/80 dark:border-slate-700">
+                <SortHead label="Nama Produk" asc="NAME_ASC" desc="NAME_DESC" sort={sort} onSort={onSort} />
+              </th>
+              <th className="py-2.5 px-2 text-center w-[6%] min-w-[54px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Size" asc="SIZE_ASC" desc="SIZE_DESC" sort={sort} onSort={onSort} className="justify-center" />
               </th>
               <th className="py-2.5 px-2.5 w-[14%] min-w-[125px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="SKU" asc="SKU_ASC" desc="SKU_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-2.5 w-[11%] min-w-[98px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2.5 w-[10%] min-w-[92px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Area" asc="AREA_ASC" desc="AREA_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-2 text-center w-[6%] min-w-[56px] bg-blue-50/50 dark:bg-blue-950/20 border-x border-slate-300 dark:border-slate-700">
+              <th className="py-2.5 px-2 text-center w-[6%] min-w-[54px] bg-blue-50/50 dark:bg-blue-950/20 border-x border-slate-300 dark:border-slate-700">
                 <SortHead label="DP" asc="DP_ASC" desc="DP_DESC" sort={sort} onSort={onSort} className="justify-center text-blue-700 dark:text-blue-300" />
               </th>
-              <th className="py-2.5 px-2.5 w-[11%] min-w-[96px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2.5 w-[11%] min-w-[94px] border-r border-slate-300/80 dark:border-slate-700">
                 <span className="font-extrabold uppercase text-[10.5px] text-slate-500 dark:text-slate-400">
                   Lokasi
                 </span>
               </th>
-              <th className="py-2.5 px-2 text-center w-[8%] min-w-[66px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2 text-center w-[7%] min-w-[62px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Fisik" asc="FISIK_ASC" desc="FISIK_DESC" sort={sort} onSort={onSort} className="justify-center" />
               </th>
-              <th className="py-2.5 px-2 text-center w-[8%] min-w-[70px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2 text-center w-[8%] min-w-[68px] border-r border-slate-300/80 dark:border-slate-700">
                 <span className="font-extrabold uppercase text-[10.5px] text-amber-600 dark:text-amber-400">
                   Dipesan
                 </span>
               </th>
-              <th className="py-2.5 px-2 text-center w-[8%] min-w-[72px]">
+              <th className="py-2.5 px-2 text-center w-[8%] min-w-[70px]">
                 <span className="font-extrabold uppercase text-[10.5px] text-emerald-600 dark:text-emerald-400">
                   Tersedia
                 </span>
@@ -528,9 +528,19 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                           key={`${row.id}__${locCode}_${locIdx}`}
                           className={`border-b border-slate-200 dark:border-slate-700/70 ${style.rowBg}`}
                         >
-                          {/* 4 Kolom Produk Terpisah (Nama Produk | Kategori | Size | SKU) */}
+                          {/* 4 Kolom Produk Terpisah (Kategori | Nama Produk | Size | SKU) */}
                           {isFirstInSku && (
                             <>
+                              <td
+                                rowSpan={totalSkuLocRows}
+                                className="py-2.5 px-2.5 align-top border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
+                                title={group.kategori || '-'}
+                              >
+                                <span className="text-[10.5px] font-mono font-semibold uppercase text-slate-600 dark:text-slate-300 leading-snug line-clamp-2 break-words block">
+                                  {group.kategori || '-'}
+                                </span>
+                              </td>
+
                               <td
                                 rowSpan={totalSkuLocRows}
                                 className="py-2.5 px-3 align-top border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
@@ -545,15 +555,6 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                                     {group.produk}
                                   </div>
                                 </button>
-                              </td>
-
-                              <td
-                                rowSpan={totalSkuLocRows}
-                                className="py-2.5 px-2 align-top border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
-                              >
-                                <span className="text-[10.5px] font-mono font-semibold uppercase text-slate-500 dark:text-slate-400 truncate block">
-                                  {group.kategori || '-'}
-                                </span>
                               </td>
 
                               <td

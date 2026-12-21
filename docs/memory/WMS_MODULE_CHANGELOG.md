@@ -4,6 +4,12 @@
 
 ---
 
+## v2.90.3 — 21 Desember 2026
+- **Urutan Kolom Tabel Desktop Inventory `Kategori | Nama Produk | Size | SKU` & Keterbacaan Kategori (`src/components/inventory/InventoryList.tsx`, `.agents/skills/wms-inventory-area-location-comparison/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)**:
+  - Menukar posisi kolom **`Kategori`** ke kolom ke-1 sebelum **`Nama Produk`** (`Kategori | Nama Produk | Size | SKU | Area | DP | Lokasi | Fisik | Dipesan | Tersedia`) agar selaras dengan urutan ekspor CSV (`buildAreaInventoryCsv`) dan DealPOS.
+  - Melebarkan kolom **`Kategori`** menjadi `w-[13%] min-w-[125px]` (dengan total lebar 10 kolom tepat `100%`), mengganti `truncate` 1 baris menjadi **`line-clamp-2 break-words`** + kontras teks sedikit lebih tegas (`text-slate-600 dark:text-slate-300`), serta menambahkan tooltip **`title={group.kategori || '-'}`** saat hover agar kategori panjang seperti `CLOTHING/ONE SET/SKIRT` atau `SALE/SPECIAL CONDITIONS` terbaca jelas.
+  - Mempertahankan `<td>` tanpa `overflow-hidden` agar popover rincian `Dipesan` (`position: absolute`) tetap tampil utuh.
+
 ## v2.89.1 — 21 Desember 2026
 - **Fix Paginasi Tugas Picking Aktif (`229 SJ` Terpotong), Fix `sweepExpiredPickingTasksSupabase` Anti-Timeout & Perluasan Kanal, serta Pembersihan Backlog `3.565` Baris (`src/services/supabase.ts`, `src/services/pickingZoneAndAuditService.ts`, `src/components/PickingTasksView.tsx`, `.agents/skills/wms-picking-completion-sync-guardrails/SKILL.md`)**:
   - **Root Cause Dashboard `229 SJ`**: `fetchPickingListFromSupabase` membatasi baris `status=neq.SELESAI` dengan `limit=1000` sehingga terpotong pada 229 SJ terbaru dari aktual **`462 SJ` (`3.792` baris)**; kini dipaginasi per `1.000` baris (`order=id.asc`, maks `10` halaman, langsung berhenti saat `< 1.000` baris).
