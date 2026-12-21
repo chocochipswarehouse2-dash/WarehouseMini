@@ -50,7 +50,9 @@ import {
   type RackZoneRule,
   type StorageContainerType,
   type StorageRoleTag,
+  type SlowMovingWindowDays,
 } from '../../services/rackCapacityService';
+import { SLOW_MOVING_WINDOW_OPTIONS, normalizeSlowMovingWindowDays } from '../../services/skuVelocityService';
 import { getAreaFromLokasi } from '../../services/supabase';
 import {
   buildCatalogBases,
@@ -826,10 +828,30 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
       const statics = (z.staticLocations || []).map((s) => String(s || '').trim().toUpperCase());
 
       if (['A', 'B', 'C', 'D', 'E'].includes(p) && a === 'WAREHOUSE') {
-        return { ...z, storageRole: 'MAIN_RACK', isMainRack: true, storageType: 'RACK' };
+        const stdCat =
+          p === 'A'
+            ? 'Dress, Set, Jumpsuit'
+            : p === 'B'
+            ? 'Bottom'
+            : p === 'C'
+            ? 'Top'
+            : p === 'D'
+            ? 'Sale / Special Conditions'
+            : 'Slow Moving';
+        return { ...z, category: stdCat, storageRole: 'MAIN_RACK', isMainRack: true, storageType: 'RACK' };
       }
       if (['F', 'G', 'H', 'I', 'J'].includes(p) && (a === 'WAREHOUSE 2' || z.warehouseId === wh2Building)) {
-        return { ...z, storageRole: 'MAIN_RACK', isMainRack: true, storageType: 'RACK' };
+        const stdCat =
+          p === 'F'
+            ? 'Top'
+            : p === 'G'
+            ? 'Bottom'
+            : p === 'H'
+            ? 'Dress, Set, Jumpsuit'
+            : p === 'I'
+            ? 'Slow Moving'
+            : z.category || 'Umum';
+        return { ...z, category: stdCat, storageRole: 'MAIN_RACK', isMainRack: true, storageType: 'RACK' };
       }
       if (['R', 'V', 'Z', 'X'].includes(p)) {
         return { ...z, storageRole: 'ACTIVE_KOLI', isMainRack: false, storageType: 'KOLI_BOX' };
@@ -860,7 +882,7 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
         startNum: 1,
         endNum: 48,
         padLength: 3,
-        category: 'Umum',
+        category: 'Slow Moving',
         defaultMaxCapacity: 70,
         color: 'cyan',
         warehouseId: wh2Building,
@@ -911,10 +933,18 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
     }
 
     const ok = await commitConfigChange(
-      { ...draftConfig, zones: updatedZones },
-      'Preset standar diterapkan: Rak Utama A–E (WH 1) & F–H (WH 2), I–J Non-Aktif, Koli Aktif R/V/Z/X, Koli Atas K+Rak, & Perbaikan CC/DF/PMK/TRANSIT.'
+      { ...draftConfig, zones: updatedZones, slowMovingWindowDays: normalizeSlowMovingWindowDays(draftConfig.slowMovingWindowDays) },
+      'Preset standar diterapkan: A/H=Dress·Set·Jumpsuit, B/G=Bottom, C/F=Top, D=Sale/Special, E/I=Slow Moving (I–J Non-Aktif), Koli Aktif R/V/Z/X, Koli Atas K+Rak, & Perbaikan CC/DF/PMK/TRANSIT.'
     );
     if (ok) setShowPresetConfirm(false);
+  };
+
+  const handleChangeSlowMovingDays = async (days: SlowMovingWindowDays) => {
+    if (isSaving || normalizeSlowMovingWindowDays(draftConfig.slowMovingWindowDays) === days) return;
+    await commitConfigChange(
+      { ...draftConfig, slowMovingWindowDays: days },
+      `Ambang Slow Moving (Rak E / I) diubah ke ${days} hari tanpa penjualan (Online + Store, produk baru dikecualikan).`
+    );
   };
 
   const handleDeleteZone = async (id: string) => {
@@ -2029,7 +2059,7 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
               {showPresetConfirm && (
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-indigo-200 dark:border-indigo-800/70 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="min-w-[200px] flex-1 text-slate-700 dark:text-slate-200 leading-relaxed">
-                    Menandai <strong>A–E</strong> (WH 1) &amp; <strong>F–H</strong> (WH 2) sebagai <strong>Rak Utama</strong>, menambah <strong>I–J (Non-Aktif)</strong> di WH 2, menandai <strong>R/V/Z/X</strong> sebagai <strong>Koli Aktif</strong>, <strong>KA–KJ</strong> sebagai <strong>Koli Atas</strong>, serta <strong>CC/DF/PMK/TRANSIT</strong> sebagai <strong>Koli Perbaikan</strong>.
+                    Menyelaraskan kategori &amp; peran: <strong>A/H</strong> Dress·Set·Jumpsuit, <strong>B/G</strong> Bottom, <strong>C/F</strong> Top, <strong>D</strong> Sale/Special Conditions, <strong>E/I</strong> Slow Moving (<strong>I–J Non-Aktif</strong> di WH 2), <strong>R/V/Z/X</strong> Koli Aktif, <strong>KA–KJ</strong> Koli Atas, &amp; <strong>CC/DF/PMK/TRANSIT</strong> Koli Perbaikan.
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
@@ -2050,6 +2080,39 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
                   </div>
                 </div>
               )}
+
+              {/* Ambang Slow Moving (Rak E / I) — Dapat diubah sewaktu-waktu */}
+              <div className="p-3 rounded-xl bg-slate-50/90 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                <div className="min-w-[220px] flex-1 space-y-0.5">
+                  <div className="font-bold text-slate-800 dark:text-slate-100">
+                    Ambang Slow Moving (Rak E · WH 1 &amp; I · WH 2)
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Gabungan penjualan Online + Store (produk baru belum pernah terjual tahun ini tetap dikecualikan). Sale/Special: prioritas D → E → I → Koli WH 2 (dari WH 2 langsung ke Koli).
+                  </p>
+                </div>
+                <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0">
+                  {SLOW_MOVING_WINDOW_OPTIONS.map((opt) => {
+                    const active =
+                      normalizeSlowMovingWindowDays(draftConfig.slowMovingWindowDays) === opt.days;
+                    return (
+                      <button
+                        key={opt.days}
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => handleChangeSlowMovingDays(opt.days)}
+                        className={`h-8 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer disabled:opacity-60 ${
+                          active
+                            ? 'bg-white dark:bg-[#131d31] text-slate-900 dark:text-white shadow-2xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80 max-h-[600px] overflow-auto">

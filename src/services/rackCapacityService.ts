@@ -14,7 +14,23 @@ import {
   resolveProductName,
   resolveProductDisplaySize,
 } from '../utils/sortUtils';
+import {
+  getSkuSlowMovingRank,
+  isSkuSlowMoving,
+  normalizeSlowMovingWindowDays,
+  type SlowMovingWindowDays,
+  type SkuVelocityInfo,
+} from './skuVelocityService';
 import type { ProductItem, StockRealtimeItem } from '../types';
+
+export type { SlowMovingWindowDays, SkuVelocityInfo };
+export type StorageCategoryGroup =
+  | 'AKSESORIS'
+  | 'SALE_SPECIAL'
+  | 'SLOW_MOVING'
+  | 'DRESS_SET_JUMPSUIT'
+  | 'BOTTOM'
+  | 'TOP';
 
 export const RACK_CAPACITY_DOC_ID = 'rack_capacity_config_v1';
 const LOCAL_STORAGE_KEY = 'wms_rack_capacity_config_v1';
@@ -458,6 +474,8 @@ export interface RackCapacityConfig {
   refillTriggerThreshold?: number;          // Default 3 pcs (Refill ditrigger jika total stok SKU di ABCD <= threshold, tidak perlu tunggu 0)
   safeOccupancyCapPercent?: number;         // Default 75% (Kapasitas maksimum aman rak tujuan agar tidak sesak)
   consolidationDistanceThreshold?: number;  // Default 3 nomor rak (Toleransi jarak penyatuan SKU terpencar)
+  /** Ambang hari tanpa penjualan (Online + Store, ytd>0) untuk klasifikasi Slow Moving ke Rak E (WH 1) / I (WH 2). Default 60. */
+  slowMovingWindowDays?: SlowMovingWindowDays;
   pickingStrategies?: Record<PickingChannelId, PickingChannelStrategy>;
   pickingChannelPriorityOrder?: PickingChannelId[];
   reservationTtlHours?: number;
@@ -784,7 +802,7 @@ export const DEFAULT_RACK_ZONES: RackZoneRule[] = [
     startNum: 1,
     endNum: 48,
     padLength: 3,
-    category: 'Dress',
+    category: 'Dress, Set, Jumpsuit',
     defaultMaxCapacity: 75,
     color: 'rose',
   },
@@ -820,7 +838,7 @@ export const DEFAULT_RACK_ZONES: RackZoneRule[] = [
     startNum: 1,
     endNum: 15,
     padLength: 3,
-    category: 'Sale',
+    category: 'Sale / Special Conditions',
     defaultMaxCapacity: 75,
     color: 'amber',
   },
@@ -832,7 +850,7 @@ export const DEFAULT_RACK_ZONES: RackZoneRule[] = [
     startNum: 1,
     endNum: 50,
     padLength: 3,
-    category: 'Umum',
+    category: 'Slow Moving',
     defaultMaxCapacity: 75,
     color: 'purple',
   },
@@ -1118,6 +1136,7 @@ export function getDefaultRackCapacityConfig(): RackCapacityConfig {
     refillTriggerThreshold: 3,
     safeOccupancyCapPercent: 75,
     consolidationDistanceThreshold: 3,
+    slowMovingWindowDays: 60,
     pickingStrategies: getDefaultPickingStrategies(defaultBuildings),
     pickingChannelPriorityOrder: [...DEFAULT_PICKING_CHANNEL_PRIORITY_ORDER],
     reservationTtlHours: 24,
@@ -1584,6 +1603,7 @@ export function normalizeAndMigrateRackConfig(raw: RackCapacityConfig): RackCapa
     refillTriggerThreshold: Math.max(1, Number(raw.refillTriggerThreshold) || 3),
     safeOccupancyCapPercent: Math.max(50, Math.min(95, Number(raw.safeOccupancyCapPercent) || 75)),
     consolidationDistanceThreshold: Math.max(1, Number(raw.consolidationDistanceThreshold) || 3),
+    slowMovingWindowDays: normalizeSlowMovingWindowDays(raw.slowMovingWindowDays),
     pickingStrategies: normalizedStrategies,
     pickingChannelPriorityOrder: normalizedChannelPriorityOrder,
     reservationTtlHours: normalizedTtlHours,
@@ -1716,19 +1736,25 @@ export async function fetchRackCapacityConfig(forceRefresh = false): Promise<Rac
         const remote = JSON.parse(target.content) as RackCapacityConfig;
         if (remote && Array.isArray(remote.zones) && remote.zones.length > 0) {
           const merged = normalizeAndMigrateRackConfig({
-            version: remote.version || 11,
+            version: remote.version || 13,
             updatedAt: remote.updatedAt || target.updated_at || new Date().toISOString(),
             updatedBy: remote.updatedBy || target.updated_by,
             buildings: remote.buildings,
             customAreas: remote.customAreas,
             dealposComparisonGroups: remote.dealposComparisonGroups,
             zones: remote.zones,
+            rackUnits: remote.rackUnits,
             overrides: remote.overrides || {},
             evacuationRule: remote.evacuationRule,
             refillMaxPerSkuAbcd: remote.refillMaxPerSkuAbcd,
             refillTriggerThreshold: remote.refillTriggerThreshold,
             safeOccupancyCapPercent: remote.safeOccupancyCapPercent,
             consolidationDistanceThreshold: remote.consolidationDistanceThreshold,
+            slowMovingWindowDays: remote.slowMovingWindowDays,
+            pickingStrategies: remote.pickingStrategies,
+            pickingChannelPriorityOrder: remote.pickingChannelPriorityOrder,
+            reservationTtlHours: remote.reservationTtlHours,
+            enableAutoStagingTransfer: remote.enableAutoStagingTransfer,
           });
           saveLocalRackCapacityConfig(merged, target.updated_at || merged.updatedAt);
           return merged;
@@ -1758,7 +1784,7 @@ export async function persistRackCapacityConfig(
   const nowIso = new Date().toISOString();
   const normalized = normalizeAndMigrateRackConfig({
     ...config,
-    version: Math.max(11, config.version || 11),
+    version: Math.max(14, config.version || 14),
     updatedAt: nowIso,
     updatedBy,
   });
@@ -2670,32 +2696,183 @@ export function getRecommendedNearbyRacks(
 }
 
 /**
- * Maps a product's category & name to the appropriate primary ABCD Warehouse zone prefix:
- * - A: Dress / Gamis / Midi / Maxi / Tunik / Jumpsuit
- * - B: Bottom / Skirt / Pants / Celana / Rok / Culottes / Jeans / Trouser
- * - C: Top / Blouse / Shirt / Kemeja / Cardigan / Outer / Jacket / Knit / Vest / Sweater
- * - D: Sale / Clearance / Promo
+ * Single source of truth storage category classification aligned with WH 1 & WH 2 layout:
+ * - AKSESORIS          -> Area Aksesoris (BELT/CARD/GIFT/BOX)
+ * - SALE_SPECIAL       -> D (WH 1) -> overflow E -> I (if active) -> Koli WH 2; from WH 2 straight to Koli WH 2
+ * - SLOW_MOVING        -> E (WH 1) / I (WH 2 when active), strictly excluding ytd=0 new arrivals
+ * - DRESS_SET_JUMPSUIT -> A (WH 1) / H (WH 2) — checked BEFORE Bottom so ONE SET/SKIRT stays in A/H!
+ * - BOTTOM             -> B (WH 1) / G (WH 2)
+ * - TOP                -> C (WH 1) / F (WH 2) (includes Outer/Blazer/Cardigan/Jacket/Knit)
  */
-export function inferTargetAbcdPrefixForProduct(
+export function inferGarmentCategoryGroup(
   namaProduk: string,
   kategori?: string
-): { prefix: 'A' | 'B' | 'C' | 'D'; categoryLabel: string } {
+): Exclude<StorageCategoryGroup, 'SLOW_MOVING'> {
   const combined = `${kategori || ''} ${namaProduk || ''}`.toUpperCase();
-
-  if (/\b(SALE|CLEARANCE|PROMO|DISKON)\b/.test(combined)) {
-    return { prefix: 'D', categoryLabel: 'Sale' };
-  }
   if (
-    /\b(BOTTOM|PANTS|CELANA|SKIRT|ROK|CULOTTE|KULOT|JEANS|DENIM|TROUSER|SHORTS|LEGGING)\b/.test(
+    /\b(ACCESSOR|ACCESSORIES|AKSESORIS|BELT|IKAT PINGGANG|GESPER|CARD|KARTU|GIFT|KADO|BOX|KOTAK|BAG|TAS|SCARF|HIJAB|PASHMINA|BROOCH|BROS|EARRING|NECKLACE|BRACELET|PIN|POUCH|TOTEBAG|PAPERBAG)\b/.test(
       combined
     )
   ) {
-    return { prefix: 'B', categoryLabel: 'Bottom' };
+    return 'AKSESORIS';
   }
-  if (/\b(DRESS|GAMIS|MIDI|MAXI|MINI DRESS|TUNIK|TUNIC|JUMPSUIT|OVERALL|GAUN|ABAYA)\b/.test(combined)) {
-    return { prefix: 'A', categoryLabel: 'Dress' };
+  if (
+    /\b(SALE|CLEARANCE|PROMO|DISKON|SPECIAL\s*CONDITIONS?|DEFECT\s*SALE|SAMPLE\s*SALE)\b/.test(
+      combined
+    )
+  ) {
+    return 'SALE_SPECIAL';
   }
-  return { prefix: 'C', categoryLabel: 'Top' };
+  // ONE SET / SET / SUIT / DRESS / JUMPSUIT MUST precede Bottom so "CLOTHING/ONE SET/SKIRT" maps to A / H!
+  if (
+    /\b(DRESS|GAMIS|MIDI|MAXI|MINI\s*DRESS|TUNIK|TUNIC|JUMPSUIT|ROMPER|OVERALL|GAUN|ABAYA|ONE\s*SET|ONESET|SET|SUIT)\b/.test(
+      combined
+    )
+  ) {
+    return 'DRESS_SET_JUMPSUIT';
+  }
+  if (
+    /\b(BOTTOM|PANTS|CELANA|SKIRT|ROK|CULOTTE|KULOT|JEANS|DENIM|TROUSER|SHORTS?|SKORT|LEGGING)\b/.test(
+      combined
+    )
+  ) {
+    return 'BOTTOM';
+  }
+  return 'TOP';
+}
+
+export function inferStorageCategoryGroup(
+  namaProduk: string,
+  kategori?: string,
+  options?: {
+    sku?: string;
+    velocityMap?: Map<string, SkuVelocityInfo> | null;
+    slowMovingWindowDays?: SlowMovingWindowDays;
+  }
+): StorageCategoryGroup {
+  const base = inferGarmentCategoryGroup(namaProduk, kategori);
+  if (base === 'AKSESORIS' || base === 'SALE_SPECIAL') return base;
+  if (
+    options?.sku &&
+    options?.velocityMap &&
+    isSkuSlowMoving(options.sku, options.velocityMap, options.slowMovingWindowDays ?? 60)
+  ) {
+    return 'SLOW_MOVING';
+  }
+  return base;
+}
+
+export function getRackCategoryGroupForSlot(
+  slot: Pick<ComputedRackSlot, 'area' | 'lokasi' | 'category'>
+): StorageCategoryGroup | 'UMUM' | 'KOLI' {
+  const areaUp = String(slot.area || '').trim().toUpperCase();
+  const catUp = String(slot.category || '').trim().toUpperCase();
+  const locUp = String(slot.lokasi || '').trim().toUpperCase();
+
+  if (
+    areaUp === 'KOLIAN' ||
+    areaUp === 'KOLI' ||
+    /^[RVZX]-?\d+$/i.test(locUp) ||
+    isSemanticKoliCode(locUp)
+  ) {
+    return 'KOLI';
+  }
+  if (
+    areaUp === 'AKSESORIS' ||
+    /\b(AKSESORIS|ACCESSOR|BELT|CARD|GIFT|BOX)\b/.test(catUp)
+  ) {
+    return 'AKSESORIS';
+  }
+  if (
+    /\b(SALE|PROMO|CLEARANCE|DISKON|SPECIAL\s*CONDITIONS?)\b/.test(catUp) ||
+    /^D\d+$/i.test(locUp)
+  ) {
+    return 'SALE_SPECIAL';
+  }
+  if (/\b(SLOW\s*MOV|SLOW)\b/.test(catUp)) {
+    return 'SLOW_MOVING';
+  }
+  if (/\b(DRESS|GAMIS|TUNIK|JUMPSUIT|ONE\s*SET|ONESET|SET|ROMPER)\b/.test(catUp)) {
+    return 'DRESS_SET_JUMPSUIT';
+  }
+  if (/\b(BOTTOM|ROK|CELANA|PANTS|SKIRT|SHORTS?|SKORT)\b/.test(catUp)) {
+    return 'BOTTOM';
+  }
+  if (/\b(TOP|BLOUSE|SHIRT|KEMEJA|OUTER|KNIT|CARDIGAN|VEST)\b/.test(catUp)) {
+    return 'TOP';
+  }
+  return 'UMUM';
+}
+
+/**
+ * Maps a product's category, name (and optional live velocity) to the primary WH 1 zone prefix:
+ * - A: Dress, One Set, Jumpsuit, Romper, Tunik (WH 2 mirror: H)
+ * - B: Bottom / Skirt / Pants / Short / Skort (WH 2 mirror: G)
+ * - C: Top / Blouse / Shirt / Outer / Knit (WH 2 mirror: F)
+ * - D: Sale / Special Conditions / Clearance / Promo
+ * - E: Slow Moving (ytd > 0 & 0 sold within windowDays; WH 2 mirror: I)
+ */
+export function inferTargetAbcdPrefixForProduct(
+  namaProduk: string,
+  kategori?: string,
+  options?: {
+    sku?: string;
+    velocityMap?: Map<string, SkuVelocityInfo> | null;
+    slowMovingWindowDays?: SlowMovingWindowDays;
+  }
+): {
+  prefix: 'A' | 'B' | 'C' | 'D' | 'E';
+  wh2Prefix: 'F' | 'G' | 'H' | 'I' | null;
+  categoryLabel: string;
+  categoryGroup: StorageCategoryGroup;
+  baseCategoryGroup: Exclude<StorageCategoryGroup, 'SLOW_MOVING'>;
+} {
+  const baseGroup = inferGarmentCategoryGroup(namaProduk, kategori);
+  const group = inferStorageCategoryGroup(namaProduk, kategori, options);
+
+  if (group === 'SALE_SPECIAL') {
+    return {
+      prefix: 'D',
+      wh2Prefix: null,
+      categoryLabel: 'Sale / Special',
+      categoryGroup: group,
+      baseCategoryGroup: baseGroup,
+    };
+  }
+  if (group === 'SLOW_MOVING') {
+    return {
+      prefix: 'E',
+      wh2Prefix: 'I',
+      categoryLabel: 'Slow Moving',
+      categoryGroup: group,
+      baseCategoryGroup: baseGroup,
+    };
+  }
+  if (group === 'DRESS_SET_JUMPSUIT') {
+    return {
+      prefix: 'A',
+      wh2Prefix: 'H',
+      categoryLabel: 'Dress / Set / Jumpsuit',
+      categoryGroup: group,
+      baseCategoryGroup: baseGroup,
+    };
+  }
+  if (group === 'BOTTOM') {
+    return {
+      prefix: 'B',
+      wh2Prefix: 'G',
+      categoryLabel: 'Bottom',
+      categoryGroup: group,
+      baseCategoryGroup: baseGroup,
+    };
+  }
+  return {
+    prefix: 'C',
+    wh2Prefix: 'F',
+    categoryLabel: 'Top',
+    categoryGroup: group,
+    baseCategoryGroup: baseGroup,
+  };
 }
 
 /**
@@ -2719,23 +2896,28 @@ export function isPutawayEligibleSource(area: string, lokasi: string): boolean {
 }
 
 /**
- * Resolves target storage zone for Tugas Putaway (including Aksesoris vs Warehouse ABCD).
+ * Resolves target storage zone for Tugas Putaway & Replenish (WH 1 A-E, WH 2 F-I, Aksesoris).
  */
 export function inferTargetZoneForPutaway(
   namaProduk: string,
-  kategori?: string
+  kategori?: string,
+  options?: {
+    sku?: string;
+    velocityMap?: Map<string, SkuVelocityInfo> | null;
+    slowMovingWindowDays?: SlowMovingWindowDays;
+  }
 ): {
   area: 'Warehouse' | 'Aksesoris';
-  prefix: 'A' | 'B' | 'C' | 'D' | 'AKSESORIS';
+  prefix: 'A' | 'B' | 'C' | 'D' | 'E' | 'AKSESORIS';
+  wh2Prefix: 'F' | 'G' | 'H' | 'I' | null;
   preferredAksPrefix?: 'BELT' | 'CARD' | 'GIFT' | 'BOX' | '';
   categoryLabel: string;
+  categoryGroup: StorageCategoryGroup;
+  baseCategoryGroup: Exclude<StorageCategoryGroup, 'SLOW_MOVING'>;
 } {
   const combined = `${kategori || ''} ${namaProduk || ''}`.toUpperCase();
-  if (
-    /\b(ACCESSOR|ACCESSORIES|AKSESORIS|BELT|IKAT PINGGANG|GESPER|CARD|KARTU|GIFT|KADO|BOX|KOTAK|BAG|TAS|SCARF|HIJAB|PASHMINA|BROOCH|BROS|EARRING|NECKLACE|BRACELET|PIN|POUCH|TOTEBAG|PAPERBAG)\b/.test(
-      combined
-    )
-  ) {
+  const baseGroup = inferGarmentCategoryGroup(namaProduk, kategori);
+  if (baseGroup === 'AKSESORIS') {
     let preferredAksPrefix: 'BELT' | 'CARD' | 'GIFT' | 'BOX' | '' = '';
     if (/\b(BELT|IKAT PINGGANG|GESPER)\b/.test(combined)) preferredAksPrefix = 'BELT';
     else if (/\b(CARD|KARTU)\b/.test(combined)) preferredAksPrefix = 'CARD';
@@ -2744,15 +2926,21 @@ export function inferTargetZoneForPutaway(
     return {
       area: 'Aksesoris',
       prefix: 'AKSESORIS',
+      wh2Prefix: null,
       preferredAksPrefix,
       categoryLabel: 'Aksesoris',
+      categoryGroup: 'AKSESORIS',
+      baseCategoryGroup: 'AKSESORIS',
     };
   }
-  const abcd = inferTargetAbcdPrefixForProduct(namaProduk, kategori);
+  const abcd = inferTargetAbcdPrefixForProduct(namaProduk, kategori, options);
   return {
     area: 'Warehouse',
     prefix: abcd.prefix,
+    wh2Prefix: abcd.wh2Prefix,
     categoryLabel: abcd.categoryLabel,
+    categoryGroup: abcd.categoryGroup,
+    baseCategoryGroup: abcd.baseCategoryGroup,
   };
 }
 
@@ -2851,14 +3039,26 @@ export function generateConsolidatedKoliRefillMoves(
   maxSkusToRecommend = 20,
   triggerThreshold = 3,
   safeOccupancyPercent = 75,
-  maxPerSku = 12
+  maxPerSku = 12,
+  velocityMap?: Map<string, SkuVelocityInfo> | null,
+  slowMovingWindowDays: SlowMovingWindowDays = 60
 ): SimulationMove[] {
-  // 1. Calculate current total qty and track existing rack locations per SKU in ABCD Warehouse
+  // 1. Calculate current total qty and track existing rack locations per SKU across active main racks (WH 1 & WH 2)
+  const isRefillMainSlot = (s: ComputedRackSlot) =>
+    !s.isInactive &&
+    !s.isUnlimitedCapacity &&
+    !isExcludedFromWarehouseRelocation(s.area, s.lokasi) &&
+    !isKoliSlotArea(s.area, s.lokasi) &&
+    !isTransitSlotArea(s.area, s.lokasi) &&
+    s.storageRole !== 'REPAIR_KOLI' &&
+    s.isMainRack !== false &&
+    s.area.toUpperCase() !== 'AKSESORIS';
+
   const skuAbcdQty = new Map<string, number>();
   const skuExistingRacks = new Map<string, string[]>();
 
   for (const s of allSlots) {
-    if (s.area.toUpperCase() === 'WAREHOUSE' && /^[ABCDE]\d+$/i.test(s.lokasi)) {
+    if (isRefillMainSlot(s)) {
       for (const it of s.items) {
         if (it.qty > 0) {
           const skuUp = it.sku.toUpperCase();
@@ -2870,8 +3070,12 @@ export function generateConsolidatedKoliRefillMoves(
       }
     }
   }
+  const slotAreaLookup = new Map<string, ComputedRackSlot>();
+  for (const s of allSlots) slotAreaLookup.set(s.lokasi.toUpperCase(), s);
   for (const m of existingMoves) {
-    if (m.sku && /^[ABCDE]\d+$/i.test(m.toLokasi)) {
+    if (!m.sku || !m.toLokasi) continue;
+    const dst = slotAreaLookup.get(m.toLokasi.toUpperCase());
+    if ((dst && isRefillMainSlot(dst)) || /^[ABCDE]\d+$/i.test(m.toLokasi)) {
       const skuUp = m.sku.toUpperCase();
       skuAbcdQty.set(skuUp, (skuAbcdQty.get(skuUp) || 0) + m.qty);
       const list = skuExistingRacks.get(skuUp) || [];
@@ -2880,7 +3084,7 @@ export function generateConsolidatedKoliRefillMoves(
     }
   }
 
-  // 2. Collect refillable items per Koli rack (R, V, Z)
+  // 2. Collect refillable items per Koli rack (R, V, Z, K+Prefix)
   interface RefillCandidateItem {
     fromLokasi: string;
     sku: string;
@@ -2888,14 +3092,19 @@ export function generateConsolidatedKoliRefillMoves(
     size: string;
     availableQtyInKoli: number;
     currentAbcdQty: number;
-    targetPrefix: 'A' | 'B' | 'C' | 'D';
+    targetPrefix: 'A' | 'B' | 'C' | 'D' | 'E';
+    wh2Prefix: 'F' | 'G' | 'H' | 'I' | null;
+    categoryGroup: StorageCategoryGroup;
     categoryLabel: string;
+    slowRank: number;
   }
 
   const candidatesByKoliRack = new Map<string, RefillCandidateItem[]>();
 
   for (const s of allSlots) {
     const isKoli =
+      !s.isInactive &&
+      s.storageRole !== 'REPAIR_KOLI' &&
       (s.area.toUpperCase() === 'KOLIAN' || s.area.toUpperCase() === 'KOLI') &&
       (/^[RVZ]-?\d+$/i.test(s.lokasi) || isSemanticKoliCode(s.lokasi));
     if (!isKoli || s.currentQty <= 0) continue;
@@ -2913,7 +3122,11 @@ export function generateConsolidatedKoliRefillMoves(
         skuUp;
       const size =
         (catInfo?.size && catInfo.size !== '-' ? catInfo.size : '') || it.size || '-';
-      const inferred = inferTargetAbcdPrefixForProduct(nama, catInfo?.kategori);
+      const inferred = inferTargetAbcdPrefixForProduct(nama, catInfo?.kategori, {
+        sku: skuUp,
+        velocityMap,
+        slowMovingWindowDays,
+      });
 
       list.push({
         fromLokasi: s.lokasi,
@@ -2923,7 +3136,10 @@ export function generateConsolidatedKoliRefillMoves(
         availableQtyInKoli: it.qty,
         currentAbcdQty: currentAbcd,
         targetPrefix: inferred.prefix,
+        wh2Prefix: inferred.wh2Prefix,
+        categoryGroup: inferred.categoryGroup,
         categoryLabel: inferred.categoryLabel,
+        slowRank: getSkuSlowMovingRank(skuUp, velocityMap),
       });
     }
 
@@ -2939,11 +3155,17 @@ export function generateConsolidatedKoliRefillMoves(
     (a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], undefined, { numeric: true })
   );
 
-  // Pick up to maxSkusToRecommend unique SKUs
+  // Pick up to maxSkusToRecommend unique SKUs (non-slow first, longest-idle first for slow-moving pool)
   const pickedSkus = new Set<string>();
   const selectedItems: RefillCandidateItem[] = [];
 
   for (const [, items] of sortedKoliEntries) {
+    items.sort((a, b) => {
+      const aSlow = a.categoryGroup === 'SLOW_MOVING' ? 1 : 0;
+      const bSlow = b.categoryGroup === 'SLOW_MOVING' ? 1 : 0;
+      if (aSlow !== bSlow) return aSlow - bSlow;
+      return a.slowRank - b.slowRank;
+    });
     for (const item of items) {
       if (pickedSkus.size >= maxSkusToRecommend) break;
       if (pickedSkus.has(item.sku)) continue;
@@ -2953,54 +3175,71 @@ export function generateConsolidatedKoliRefillMoves(
     if (pickedSkus.size >= maxSkusToRecommend) break;
   }
 
-  // 3. Prepare mutable safe remaining space tracker for ABCD(E) target racks
+  // 3. Prepare mutable safe remaining space tracker for WH 1 (A–E) and active WH 2 (F–I) main racks
   interface TargetBinTracker {
     lokasi: string;
-    prefix: 'A' | 'B' | 'C' | 'D' | 'E';
+    prefix: string;
+    catGroup: StorageCategoryGroup | 'UMUM' | 'KOLI';
     remainingSpace: number;
     maxCapacity: number;
     currentSimulated: number;
   }
 
   const abcdTargetBinsMap = new Map<string, TargetBinTracker>();
-  const abcdRacksByPrefix: Record<'A' | 'B' | 'C' | 'D' | 'E', TargetBinTracker[]> = {
-    A: [],
-    B: [],
-    C: [],
-    D: [],
-    E: [],
-  };
+  const racksByGroup = new Map<StorageCategoryGroup, TargetBinTracker[]>();
 
   for (const s of allSlots) {
-    if (s.area.toUpperCase() !== 'WAREHOUSE') continue;
-    const m = s.lokasi.match(/^([ABCDE])(\d+)$/i);
+    if (!isRefillMainSlot(s)) continue;
+    const m = s.lokasi.match(/^([A-Z]+)(\d+)$/i);
     if (!m) continue;
-    const p = m[1].toUpperCase() as 'A' | 'B' | 'C' | 'D' | 'E';
+    const p = m[1].toUpperCase();
     const safeCap = getSafeTargetCapacity(s.maxCapacity, safeOccupancyPercent);
     const rem = Math.max(0, safeCap - s.simulatedQty);
     const bin: TargetBinTracker = {
       lokasi: s.lokasi,
       prefix: p,
+      catGroup: getRackCategoryGroupForSlot(s),
       remainingSpace: rem,
       maxCapacity: s.maxCapacity,
       currentSimulated: s.simulatedQty,
     };
     abcdTargetBinsMap.set(s.lokasi, bin);
 
-    // Only include in general pool if it has reasonable breathing room
     if (rem >= 5 && (s.simulatedQty / (s.maxCapacity || 80)) * 100 < safeOccupancyPercent) {
-      abcdRacksByPrefix[p].push(bin);
+      if (bin.catGroup !== 'UMUM' && bin.catGroup !== 'KOLI') {
+        const arr = racksByGroup.get(bin.catGroup) || [];
+        arr.push(bin);
+        racksByGroup.set(bin.catGroup, arr);
+      }
     }
   }
 
-  // Sort general pool: empty racks first, then lowest occupancy, sequential
-  (['A', 'B', 'C', 'D', 'E'] as const).forEach((p) => {
-    abcdRacksByPrefix[p].sort((a, b) => {
+  // Sort each group: WH 1 primary prefix first, then empty racks, then natural order
+  const sortPool = (pool: TargetBinTracker[], primaryPrefix: string) => {
+    pool.sort((a, b) => {
+      const aPrim = a.prefix === primaryPrefix ? 0 : 1;
+      const bPrim = b.prefix === primaryPrefix ? 0 : 1;
+      if (aPrim !== bPrim) return aPrim - bPrim;
       const aEmpty = a.currentSimulated === 0 ? 0 : 1;
       const bEmpty = b.currentSimulated === 0 ? 0 : 1;
       if (aEmpty !== bEmpty) return aEmpty - bEmpty;
       return a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true });
     });
+  };
+  racksByGroup.forEach((pool, grp) => {
+    const primary =
+      grp === 'DRESS_SET_JUMPSUIT'
+        ? 'A'
+        : grp === 'BOTTOM'
+        ? 'B'
+        : grp === 'TOP'
+        ? 'C'
+        : grp === 'SALE_SPECIAL'
+        ? 'D'
+        : grp === 'SLOW_MOVING'
+        ? 'E'
+        : '';
+    sortPool(pool, primary);
   });
 
   // 4. Generate Refill Moves
@@ -3009,22 +3248,34 @@ export function generateConsolidatedKoliRefillMoves(
   let seq = 1;
 
   for (const item of selectedItems) {
-    // Try primary target: existing rack of this SKU in ABCD
     let targetBin: TargetBinTracker | null = null;
     const existingRackLocs = skuExistingRacks.get(item.sku) || [];
 
     for (const loc of existingRackLocs) {
       const b = abcdTargetBinsMap.get(loc);
-      if (b && b.remainingSpace >= 3) {
-        targetBin = b;
-        break;
+      if (!b || b.remainingSpace < 3) continue;
+      if (item.categoryGroup === 'SALE_SPECIAL' && b.catGroup !== 'SALE_SPECIAL' && b.catGroup !== 'SLOW_MOVING') {
+        continue;
       }
+      targetBin = b;
+      break;
     }
 
-    // Fallback: If existing rack is full, or SKU is brand new in ABCD (0 pcs), pick from category pool
+    // Fallback:
+    // - SALE_SPECIAL: D -> E (WH 1 Slow) -> I (WH 2 Slow if active) -> otherwise leave in Koli WH 2!
+    // - Others: matching category group across WH 1 then WH 2 (e.g. A -> H, B -> G, C -> F, E -> I)
     if (!targetBin) {
-      const pool = abcdRacksByPrefix[item.targetPrefix];
-      for (const b of pool) {
+      const primaryPool = racksByGroup.get(item.categoryGroup) || [];
+      for (const b of primaryPool) {
+        if (b.remainingSpace >= 3) {
+          targetBin = b;
+          break;
+        }
+      }
+    }
+    if (!targetBin && item.categoryGroup === 'SALE_SPECIAL') {
+      const slowPool = racksByGroup.get('SLOW_MOVING') || [];
+      for (const b of slowPool) {
         if (b.remainingSpace >= 3) {
           targetBin = b;
           break;
@@ -3034,7 +3285,6 @@ export function generateConsolidatedKoliRefillMoves(
 
     if (!targetBin) continue;
 
-    // Desired refill: fill up to maxPerSku (default 12 pcs) or what Koli has, bounded by target safe space
     const desiredRefill = Math.min(
       item.availableQtyInKoli,
       Math.max(1, maxPerSku - item.currentAbcdQty),
@@ -3044,8 +3294,6 @@ export function generateConsolidatedKoliRefillMoves(
 
     targetBin.remainingSpace -= desiredRefill;
     targetBin.currentSimulated += desiredRefill;
-
-    // Update SKU total in ABCD so we don't over-refill in subsequent loops
     skuAbcdQty.set(item.sku, (skuAbcdQty.get(item.sku) || 0) + desiredRefill);
 
     generatedMoves.push({
@@ -3125,6 +3373,8 @@ export interface TargetedRackReplenishOptions {
   categoryMode?: 'STRICT' | 'ALL';
   includeZeroOnly?: boolean;
   overheadKoliByTargetRack?: Map<string, string[]>;
+  velocityMap?: Map<string, SkuVelocityInfo> | null;
+  slowMovingWindowDays?: SlowMovingWindowDays;
 }
 
 export interface TargetedRackReplenishPlan {
@@ -3198,9 +3448,10 @@ function doesSkuMatchTargetRack(
     return true;
   }
 
+  const slotGroup = getRackCategoryGroupForSlot(targetSlot);
   if (
     targetAreaUp === 'AKSESORIS' ||
-    /\b(AKSESORIS|ACCESSOR|BELT|CARD|GIFT|BOX)\b/.test(targetCatUp)
+    slotGroup === 'AKSESORIS'
   ) {
     if (inferred.area !== 'Aksesoris') return false;
     if (/\bBELT\b/.test(targetCatUp) || /^BELT/i.test(targetLocUp)) {
@@ -3218,17 +3469,21 @@ function doesSkuMatchTargetRack(
     return true;
   }
 
-  if (/\b(DRESS|GAMIS|TUNIK)\b/.test(targetCatUp)) {
-    return inferred.area === 'Warehouse' && inferred.prefix === 'A';
+  // SALE/SPECIAL CONDITIONS: priority D, fallback E / I (Slow Moving) when D is full!
+  if (slotGroup === 'SALE_SPECIAL') {
+    return inferred.categoryGroup === 'SALE_SPECIAL';
   }
-  if (/\b(BOTTOM|ROK|CELANA|PANTS|SKIRT)\b/.test(targetCatUp)) {
-    return inferred.area === 'Warehouse' && inferred.prefix === 'B';
+  if (slotGroup === 'SLOW_MOVING') {
+    return inferred.categoryGroup === 'SLOW_MOVING' || inferred.categoryGroup === 'SALE_SPECIAL';
   }
-  if (/\b(TOP|BLOUSE|SHIRT|KEMEJA|OUTER|KNIT|CARDIGAN|VEST)\b/.test(targetCatUp)) {
-    return inferred.area === 'Warehouse' && inferred.prefix === 'C';
+  if (slotGroup === 'DRESS_SET_JUMPSUIT') {
+    return inferred.categoryGroup === 'DRESS_SET_JUMPSUIT';
   }
-  if (/\b(SALE|PROMO|CLEARANCE|DISKON)\b/.test(targetCatUp)) {
-    return inferred.area === 'Warehouse' && inferred.prefix === 'D';
+  if (slotGroup === 'BOTTOM') {
+    return inferred.categoryGroup === 'BOTTOM';
+  }
+  if (slotGroup === 'TOP') {
+    return inferred.categoryGroup === 'TOP';
   }
 
   const tokens = targetCatUp
@@ -3262,6 +3517,8 @@ export function generateTargetedRackReplenishPlan(
     categoryMode = 'STRICT',
     includeZeroOnly = false,
     overheadKoliByTargetRack,
+    velocityMap,
+    slowMovingWindowDays = 60,
   } = options;
 
   const slotByLoc = new Map<string, ComputedRackSlot>();
@@ -3427,7 +3684,11 @@ export function generateTargetedRackReplenishPlan(
       const size =
         (catInfo?.size && catInfo.size !== '-' ? catInfo.size : '') || it.size || '-';
       const rawKategori = catInfo?.kategori || '';
-      const inferred = inferTargetZoneForPutaway(nama, rawKategori);
+      const inferred = inferTargetZoneForPutaway(nama, rawKategori, {
+        sku: skuUp,
+        velocityMap,
+        slowMovingWindowDays,
+      });
       const baseModel = normalizeBaseProductNameForGrouping(nama) || skuUp.toLowerCase();
 
       rawPool.push({
@@ -3711,7 +3972,7 @@ export function getScatteredSkuSummary(
     existingMoves.map((m) => `${m.fromLokasi}__${m.sku}`.toUpperCase())
   );
 
-  // Group SKU occurrences in ABCD
+  // Group SKU occurrences in active main racks (WH 1 A–E & WH 2 F–I)
   const skuLocations = new Map<
     string,
     Array<{ lokasi: string; qty: number; prefix: string; num: number | null }>
@@ -3719,9 +3980,14 @@ export function getScatteredSkuSummary(
 
   for (const s of allSlots) {
     if (
+      s.isInactive ||
+      s.isUnlimitedCapacity ||
       isExcludedFromWarehouseRelocation(s.area, s.lokasi) ||
-      s.area.toUpperCase() !== 'WAREHOUSE' ||
-      !/^[ABCDE]\d+$/i.test(s.lokasi)
+      isKoliSlotArea(s.area, s.lokasi) ||
+      isTransitSlotArea(s.area, s.lokasi) ||
+      s.storageRole === 'REPAIR_KOLI' ||
+      s.isMainRack === false ||
+      s.area.toUpperCase() === 'AKSESORIS'
     ) {
       continue;
     }
@@ -3810,15 +4076,25 @@ export function generateConsolidatedSkuScatteredMoves(
     existingMoves.map((m) => `${m.fromLokasi}__${m.sku}`.toUpperCase())
   );
 
-  // Group ABCD(E) slots by location for fast lookup
+  // Group active main rack slots across WH 1 (A–E) and WH 2 (F–I) for fast lookup
+  const isMainConsolidationSlot = (s: ComputedRackSlot) =>
+    !s.isInactive &&
+    !s.isUnlimitedCapacity &&
+    !isExcludedFromWarehouseRelocation(s.area, s.lokasi) &&
+    !isKoliSlotArea(s.area, s.lokasi) &&
+    !isTransitSlotArea(s.area, s.lokasi) &&
+    s.storageRole !== 'REPAIR_KOLI' &&
+    s.isMainRack !== false &&
+    s.area.toUpperCase() !== 'AKSESORIS';
+
   const slotMap = new Map<string, ComputedRackSlot>();
   for (const s of allSlots) {
-    if (s.area.toUpperCase() === 'WAREHOUSE' && /^[ABCDE]\d+$/i.test(s.lokasi)) {
+    if (isMainConsolidationSlot(s)) {
       slotMap.set(s.lokasi, s);
     }
   }
 
-  // Group SKU occurrences in ABCD
+  // Group SKU occurrences in main racks
   interface SkuRackOccurrence {
     lokasi: string;
     qty: number;
@@ -3835,11 +4111,7 @@ export function generateConsolidatedSkuScatteredMoves(
   const skuOccurrences = new Map<string, SkuRackOccurrence[]>();
 
   for (const s of allSlots) {
-    if (
-      isExcludedFromWarehouseRelocation(s.area, s.lokasi) ||
-      s.area.toUpperCase() !== 'WAREHOUSE' ||
-      !/^[ABCDE]\d+$/i.test(s.lokasi)
-    ) {
+    if (!isMainConsolidationSlot(s)) {
       continue;
     }
     const parsed = extractNumericSuffix(s.lokasi);
@@ -3985,23 +4257,35 @@ export function generateConsolidatedOverloadMoves(
   allSlots: ComputedRackSlot[],
   catalogMap?: Map<string, EnrichedCatalogEntry>,
   existingMoves: SimulationMove[] = [],
-  safeOccupancyPercent = 75
+  safeOccupancyPercent = 75,
+  velocityMap?: Map<string, SkuVelocityInfo> | null,
+  slowMovingWindowDays: SlowMovingWindowDays = 60
 ): SimulationMove[] {
+  const isMainOverloadSlot = (s: ComputedRackSlot) =>
+    !s.isInactive &&
+    !s.isUnlimitedCapacity &&
+    !isExcludedFromWarehouseRelocation(s.area, s.lokasi) &&
+    !isKoliSlotArea(s.area, s.lokasi) &&
+    !isTransitSlotArea(s.area, s.lokasi) &&
+    s.storageRole !== 'REPAIR_KOLI' &&
+    s.isMainRack !== false &&
+    s.area.toUpperCase() !== 'AKSESORIS';
+
   const overloadedRacks = allSlots.filter(
-    (s) =>
-      !isExcludedFromWarehouseRelocation(s.area, s.lokasi) &&
-      s.area.toUpperCase() === 'WAREHOUSE' &&
-      s.simulatedQty > s.maxCapacity &&
-      s.items.length > 0
+    (s) => isMainOverloadSlot(s) && s.simulatedQty > s.maxCapacity && s.items.length > 0
   );
 
   if (overloadedRacks.length === 0) return [];
 
-  // Track available target bins in Warehouse — STRICTLY capped at safeTargetCapacity (75%)
+  // Track available target bins across WH 1/2 main racks AND active Koli WH 2 (for SALE/Slow overflow)
   const targetBins = allSlots
     .filter((s) => {
+      if (s.isInactive || s.isUnlimitedCapacity) return false;
+      if (s.storageRole === 'REPAIR_KOLI') return false;
       if (isExcludedFromWarehouseRelocation(s.area, s.lokasi)) return false;
-      if (s.area.toUpperCase() !== 'WAREHOUSE') return false;
+      if (isTransitSlotArea(s.area, s.lokasi)) return false;
+      if (s.area.toUpperCase() === 'AKSESORIS') return false;
+      if (!isMainOverloadSlot(s) && !isKoliSlot(s)) return false;
       const safeCap = getSafeTargetCapacity(s.maxCapacity, safeOccupancyPercent);
       const safeRem = safeCap - s.simulatedQty;
       const pct = (s.simulatedQty / (s.maxCapacity || 80)) * 100;
@@ -4011,7 +4295,11 @@ export function generateConsolidatedOverloadMoves(
       const safeCap = getSafeTargetCapacity(s.maxCapacity, safeOccupancyPercent);
       return {
         lokasi: s.lokasi,
+        area: s.area,
+        warehouseId: s.warehouseId || 'gudang_1',
         category: s.category,
+        catGroup: getRackCategoryGroupForSlot(s),
+        isKoli: isKoliSlot(s),
         prefix: extractNumericSuffix(s.lokasi).prefix,
         num: extractNumericSuffix(s.lokasi).num,
         remainingSpace: Math.max(0, safeCap - s.simulatedQty),
@@ -4033,29 +4321,75 @@ export function generateConsolidatedOverloadMoves(
     if (excessToMove <= 0) continue;
 
     const srcParsed = extractNumericSuffix(src.lokasi);
+    const srcWh = src.warehouseId || 'gudang_1';
+    const isSrcWh2 = srcWh !== 'gudang_1';
 
-    // Pick items from the overloaded rack
-    for (const item of src.items) {
+    // Prioritize moving SALE/SPECIAL & longest-idle Slow Moving SKUs off overloaded main racks first
+    const sortedSrcItems = [...src.items].sort((a, b) => {
+      const ca = catalogMap?.get(a.sku.toUpperCase());
+      const cb = catalogMap?.get(b.sku.toUpperCase());
+      const ga = inferStorageCategoryGroup(ca?.nama_produk || a.nama_produk || a.sku, ca?.kategori, {
+        sku: a.sku,
+        velocityMap,
+        slowMovingWindowDays,
+      });
+      const gb = inferStorageCategoryGroup(cb?.nama_produk || b.nama_produk || b.sku, cb?.kategori, {
+        sku: b.sku,
+        velocityMap,
+        slowMovingWindowDays,
+      });
+      const pRank = (g: StorageCategoryGroup) =>
+        g === 'SALE_SPECIAL' ? 0 : g === 'SLOW_MOVING' ? 1 : 2;
+      if (pRank(ga) !== pRank(gb)) return pRank(ga) - pRank(gb);
+      return getSkuSlowMovingRank(a.sku, velocityMap) - getSkuSlowMovingRank(b.sku, velocityMap);
+    });
+
+    for (const item of sortedSrcItems) {
       if (excessToMove <= 0) break;
       const pairKey = `${src.lokasi}__${item.sku}`.toUpperCase();
       if (existingPairKeys.has(pairKey)) continue;
 
       const skuUp = item.sku.toUpperCase();
+      const catInfo = catalogMap?.get(skuUp);
+      const nama =
+        (catInfo?.nama_produk && catInfo.nama_produk !== item.sku ? catInfo.nama_produk : '') ||
+        item.nama_produk ||
+        item.sku;
+      const size =
+        (catInfo?.size && catInfo.size !== '-' ? catInfo.size : '') || item.size || '-';
+      const itemGroup = inferStorageCategoryGroup(nama, catInfo?.kategori, {
+        sku: skuUp,
+        velocityMap,
+        slowMovingWindowDays,
+      });
 
-      // Find best consolidated target bin in same prefix/category
-      // Prioritize:
-      // 1. Bin that already holds this SKU (unification)
-      // 2. Empty bin (0 pcs)
-      // 3. Closest rack number
-      // 4. Highest remaining safe space
       const matchingBins = targetBins
-        .filter(
-          (b) =>
-            b.lokasi !== src.lokasi &&
-            b.remainingSpace > 0 &&
-            (b.prefix === srcParsed.prefix || b.category.toLowerCase() === src.category.toLowerCase())
-        )
+        .filter((b) => {
+          if (b.lokasi === src.lokasi || b.remainingSpace <= 0) return false;
+          if (itemGroup === 'SALE_SPECIAL') {
+            if (isSrcWh2) return b.isKoli; // Rule #3: SALE from WH 2 -> Koli WH 2
+            return b.catGroup === 'SALE_SPECIAL' || b.catGroup === 'SLOW_MOVING' || b.isKoli; // Rule #2: D -> E -> I -> Koli
+          }
+          if (itemGroup === 'SLOW_MOVING') {
+            return b.catGroup === 'SLOW_MOVING' || b.isKoli;
+          }
+          return !b.isKoli && (b.catGroup === itemGroup || b.prefix === srcParsed.prefix);
+        })
         .sort((a, b) => {
+          if (itemGroup === 'SALE_SPECIAL') {
+            const rank = (x: typeof a) =>
+              x.catGroup === 'SALE_SPECIAL' ? 0 : x.catGroup === 'SLOW_MOVING' ? (x.prefix === 'E' ? 1 : 2) : 3;
+            if (!isSrcWh2 && rank(a) !== rank(b)) return rank(a) - rank(b);
+          }
+          if (itemGroup === 'SLOW_MOVING') {
+            const rank = (x: typeof a) =>
+              x.catGroup === 'SLOW_MOVING' ? (x.warehouseId === srcWh ? 0 : 1) : 2;
+            if (rank(a) !== rank(b)) return rank(a) - rank(b);
+          }
+          const aSameWh = a.warehouseId === srcWh ? 0 : 1;
+          const bSameWh = b.warehouseId === srcWh ? 0 : 1;
+          if (aSameWh !== bSameWh) return aSameWh - bSameWh;
+
           const aHasSku = a.existingSkus.has(skuUp) ? 0 : 1;
           const bHasSku = b.existingSkus.has(skuUp) ? 0 : 1;
           if (aHasSku !== bHasSku) return aHasSku - bHasSku;
@@ -4064,7 +4398,7 @@ export function generateConsolidatedOverloadMoves(
           const bEmpty = b.currentSimulated === 0 ? 0 : 1;
           if (aEmpty !== bEmpty) return aEmpty - bEmpty;
 
-          if (srcParsed.num !== null && a.num !== null && b.num !== null) {
+          if (srcParsed.num !== null && a.num !== null && b.num !== null && a.prefix === b.prefix) {
             const distA = Math.abs(a.num - srcParsed.num);
             const distB = Math.abs(b.num - srcParsed.num);
             if (distA !== distB) return distA - distB;
@@ -4077,14 +4411,6 @@ export function generateConsolidatedOverloadMoves(
       const targetBin = matchingBins[0];
       const moveQty = Math.min(item.qty, excessToMove, targetBin.remainingSpace);
       if (moveQty <= 0) continue;
-
-      const catInfo = catalogMap?.get(skuUp);
-      const nama =
-        (catInfo?.nama_produk && catInfo.nama_produk !== item.sku ? catInfo.nama_produk : '') ||
-        item.nama_produk ||
-        item.sku;
-      const size =
-        (catInfo?.size && catInfo.size !== '-' ? catInfo.size : '') || item.size || '-';
 
       targetBin.remainingSpace -= moveQty;
       targetBin.currentSimulated += moveQty;
@@ -4099,7 +4425,7 @@ export function generateConsolidatedOverloadMoves(
         sku: item.sku,
         nama_produk: nama,
         size,
-        category: src.category,
+        category: itemGroup === 'SLOW_MOVING' ? 'Slow Moving' : itemGroup === 'SALE_SPECIAL' ? 'Sale / Special' : src.category,
         moveType: 'RELOKASI_OVERLOAD',
         qty: moveQty,
         createdAt: nowIso,
@@ -4414,6 +4740,8 @@ export interface InterWarehouseTransferOptions {
   includeOverloadRacks?: boolean;
   pullEvacuatePercent?: number;
   pullTargetMode?: InterWarehousePullTargetMode;
+  velocityMap?: Map<string, SkuVelocityInfo> | null;
+  slowMovingWindowDays?: SlowMovingWindowDays;
 }
 
 export interface InterWarehouseTransferPlan {
@@ -4508,21 +4836,18 @@ function getCategoryAffinityScore(
   const tArea = String(targetSlot.area || '').trim().toUpperCase();
   const tLoc = String(targetSlot.lokasi || '').trim().toUpperCase();
 
-  if (isKoliSlotArea(tArea, tLoc)) return 2;
-  if (
-    !tCat ||
-    tCat === 'UMUM' ||
-    tCat === 'CAMPURAN' ||
-    tCat === 'ALL' ||
-    tCat === 'SEMUA'
-  ) {
+  if (isKoliSlotArea(tArea, tLoc)) {
+    if (inferred.categoryGroup === 'SALE_SPECIAL') return 9;
+    if (inferred.categoryGroup === 'SLOW_MOVING') return 4;
+    return 2;
+  }
+
+  const slotGroup = getRackCategoryGroupForSlot(targetSlot);
+  if (slotGroup === 'UMUM') {
     return 1;
   }
 
-  if (
-    tArea === 'AKSESORIS' ||
-    /\b(AKSESORIS|ACCESSOR|BELT|CARD|GIFT|BOX)\b/.test(tCat)
-  ) {
+  if (slotGroup === 'AKSESORIS') {
     if (inferred.area !== 'Aksesoris') return -2;
     if (/\bBELT\b/.test(tCat) || /^BELT/i.test(tLoc)) {
       return !inferred.preferredAksPrefix || inferred.preferredAksPrefix === 'BELT' ? 10 : 5;
@@ -4539,17 +4864,18 @@ function getCategoryAffinityScore(
     return 8;
   }
 
-  if (/\b(DRESS|GAMIS|TUNIK)\b/.test(tCat)) {
-    return inferred.area === 'Warehouse' && inferred.prefix === 'A' ? 10 : -1;
+  if (inferred.categoryGroup === 'SALE_SPECIAL') {
+    if (slotGroup === 'SALE_SPECIAL') return 14;
+    if (slotGroup === 'SLOW_MOVING') return 7; // Fallback D -> E / I
+    return -6;
   }
-  if (/\b(BOTTOM|ROK|CELANA|PANTS|SKIRT)\b/.test(tCat)) {
-    return inferred.area === 'Warehouse' && inferred.prefix === 'B' ? 10 : -1;
+  if (inferred.categoryGroup === 'SLOW_MOVING') {
+    if (slotGroup === 'SLOW_MOVING') return 14;
+    return -4;
   }
-  if (/\b(TOP|BLOUSE|SHIRT|KEMEJA|OUTER|KNIT|CARDIGAN|VEST)\b/.test(tCat)) {
-    return inferred.area === 'Warehouse' && inferred.prefix === 'C' ? 10 : -1;
-  }
-  if (/\b(SALE|PROMO|CLEARANCE|DISKON)\b/.test(tCat)) {
-    return inferred.area === 'Warehouse' && inferred.prefix === 'D' ? 10 : 0;
+  if (slotGroup === inferred.categoryGroup) return 12;
+  if (slotGroup === 'DRESS_SET_JUMPSUIT' || slotGroup === 'BOTTOM' || slotGroup === 'TOP' || slotGroup === 'SALE_SPECIAL' || slotGroup === 'SLOW_MOVING') {
+    return -2;
   }
 
   const tokens = tCat
@@ -4594,6 +4920,8 @@ export function generateInterWarehouseTransferPlan(
     includeOverloadRacks = true,
     pullEvacuatePercent = 60,
     pullTargetMode = 'AUTO_BALANCED',
+    velocityMap,
+    slowMovingWindowDays = 60,
   } = options;
 
   const emptyPlan: InterWarehouseTransferPlan = {
@@ -4648,7 +4976,11 @@ export function generateInterWarehouseTransferPlan(
     const size =
       cat?.size && cat.size !== '-' ? cat.size : fallbackSize && fallbackSize !== '-' ? fallbackSize : '-';
     const kategori = cat?.kategori || '';
-    const inferred = inferTargetZoneForPutaway(nama_produk, kategori);
+    const inferred = inferTargetZoneForPutaway(nama_produk, kategori, {
+      sku: skuUp,
+      velocityMap,
+      slowMovingWindowDays,
+    });
     const baseModel = normalizeBaseProductNameForGrouping(nama_produk);
     return {
       nama_produk,
@@ -4852,7 +5184,20 @@ export function generateInterWarehouseTransferPlan(
 
       const firstItem = srcEntries[0].slot.items.find((i) => i.sku.toUpperCase() === skuUp);
       const meta = getSkuMeta(skuUp, firstItem?.nama_produk, firstItem?.size);
+      // Rule #3: In WH 2, SALE/SPECIAL CONDITIONS stays in active Koli WH 2 (never placed onto F/G/H/I!)
+      if (direction === 'REPLENISH_KOLI_TO_WH2' && meta.inferred.categoryGroup === 'SALE_SPECIAL') {
+        return;
+      }
+      // If replenishing SLOW_MOVING to WH 2 when no active Slow Moving rack (I) exists, keep it in Koli!
+      if (
+        direction === 'REPLENISH_KOLI_TO_WH2' &&
+        meta.inferred.categoryGroup === 'SLOW_MOVING' &&
+        !targetBins.some((b) => getRackCategoryGroupForSlot(b.slot) === 'SLOW_MOVING')
+      ) {
+        return;
+      }
       const emptyBonus = effectiveMainQty === 0 ? 10000 : (effectiveMainThreshold - effectiveMainQty + 1) * 500;
+      const slowBonus = meta.inferred.categoryGroup === 'SLOW_MOVING' ? -getSkuSlowMovingRank(skuUp, velocityMap) * 50 : 0;
       candidates.push({
         sku: skuUp,
         mainQty: effectiveMainQty,
@@ -4861,7 +5206,7 @@ export function generateInterWarehouseTransferPlan(
         neededQty,
         sources: sortedSources,
         meta,
-        priorityScore: emptyBonus + supportTotalQty * 10,
+        priorityScore: emptyBonus + supportTotalQty * 10 + slowBonus,
       });
     });
 
@@ -5076,9 +5421,14 @@ export function generateInterWarehouseTransferPlan(
       const moveQty = Math.max(1, Math.min(maxPullKeepingBuffer, Math.max(1, desiredByPct)));
 
       const meta = getSkuMeta(skuUp, it.nama_produk, it.size);
+      const isSaleSpecial = meta.inferred.categoryGroup === 'SALE_SPECIAL';
+      const isSlowMov = meta.inferred.categoryGroup === 'SLOW_MOVING';
 
       let score = 0;
       if (isInactiveSource) score += 20000;
+      // Rule #3 & #1: prioritize pulling SALE/SPECIAL out of WH 2 F/G/H and Slow Moving out of overloaded main racks
+      if (isPullWh2ToKoli && isSaleSpecial) score += 14000;
+      if (isSlowMov) score += 3500 - getSkuSlowMovingRank(skuUp, velocityMap) * 400;
       if (pullSupportFilter === 'PRIORITIZE_LOW' && isSupportLow) {
         score += supportTotalQty === 0 ? 12000 : 8000;
       }
@@ -5119,7 +5469,13 @@ export function generateInterWarehouseTransferPlan(
       const hasModel = Boolean(cand.meta.baseModel && b.existingBaseModels.has(cand.meta.baseModel));
 
       let modeBoost = 0;
-      if (pullTargetMode === 'PREFER_KOLI') {
+      if (cand.meta.inferred.categoryGroup === 'SALE_SPECIAL' && !isPullWh2ToKoli) {
+        // Rule #3: SALE/SPECIAL going to WH 2 MUST go straight to active Koli WH 2!
+        modeBoost = b.isKoli ? 400 : -400;
+      } else if (cand.meta.inferred.categoryGroup === 'SLOW_MOVING' && !isPullWh2ToKoli) {
+        const bGroup = getRackCategoryGroupForSlot(b.slot);
+        modeBoost = bGroup === 'SLOW_MOVING' ? 350 : b.isKoli ? 220 : -200;
+      } else if (pullTargetMode === 'PREFER_KOLI') {
         modeBoost = b.isKoli ? 260 : -120;
       } else if (pullTargetMode === 'PREFER_RACKS') {
         modeBoost = !b.isKoli ? 260 : -120;

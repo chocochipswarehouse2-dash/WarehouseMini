@@ -15,20 +15,35 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.89.1",
-  "versionCode": 1091,
+  "version": "v2.90.0",
+  "versionCode": 1100,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1091-0951",
-  "releaseTitle": "WMS v2.89.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261221-v1100-1018",
+  "releaseTitle": "WMS v2.90.0 — Kategori Tunggal WH 1/2, Fallback SALE/SPECIAL & Slow Moving Dinamis",
   "releaseNotes": [
-    "Replenish & Tarik 4 mode: WH 2 ke WH 1 (RPL-), Koli ke WH 2 F-J (RP2-), WH 1 ke WH 2 (TRK-), dan WH 2 ke Koli (TK2-) lengkap Tugas Picking & SJ A4 QR #OUT",
-    "Setup lokasi mendukung Tag Rak Utama (isMainRack), peran Koli Aktif (R/V/Z/X), Koli Atas (K+Prefix), Koli Perbaikan (CC/DF/PMK/TRANSIT) & preset 1-klik aman",
-    "Status Aktif/Non-Aktif penuh zona (I/J) maupun rentang parsial (mis. F025-F048): lokasi kosong disembunyikan total, yang masih berstok tetap tampil berbadge NON-AKTIF"
+    "Aturan tunggal WH 1 (A/B/C/D/E) & WH 2 (H/G/F/I) untuk Putaway, Refill Koli, Isi Rak Kosong, Replenish/Tarik WH 1<->2, Overload & SKU Terpencar",
+    "SALE/SPECIAL CONDITIONS diprioritaskan D -> E -> I (aktif) -> Koli WH 2, dan di/ke WH 2 langsung ke Koli WH 2 aktif",
+    "ONE SET/SET/JUMPSUIT dicek sebelum BOTTOM agar CLOTHING/ONE SET/SKIRT masuk A/H",
+    "Slow Moving dinamis 14/30/60 hari (default 60 hari, gabungan Online+Store dari Supabase C 0 egress DB utama, kecualikan produk baru ytd=0) dapat diubah sewaktu-waktu dari Setup & ketiga modal rekomendasi",
+    "Fix hidrasi cloud fetchRackCapacityConfig untuk rackUnits, slowMovingWindowDays, & pickingStrategies"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.89.1",
+    "versionCode": 1091,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1091-0951",
+    "releaseTitle": "WMS v2.89.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Replenish & Tarik 4 mode: WH 2 ke WH 1 (RPL-), Koli ke WH 2 F-J (RP2-), WH 1 ke WH 2 (TRK-), dan WH 2 ke Koli (TK2-) lengkap Tugas Picking & SJ A4 QR #OUT",
+      "Setup lokasi mendukung Tag Rak Utama (isMainRack), peran Koli Aktif (R/V/Z/X), Koli Atas (K+Prefix), Koli Perbaikan (CC/DF/PMK/TRANSIT) & preset 1-klik aman",
+      "Status Aktif/Non-Aktif penuh zona (I/J) maupun rentang parsial (mis. F025-F048): lokasi kosong disembunyikan total, yang masih berstok tetap tampil berbadge NON-AKTIF"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.89.0",
     "versionCode": 1090,
@@ -116,20 +131,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Analisa Pesanan: breakdown pembatalan & retur per Hari/Minggu/Bulan, expand variasi alasan, popup daftar pesanan + Export CSV (0 byte egress)",
       "Fix klasifikasi Keterlambatan/SLA Penjual (1.249 kasus tidak lagi masuk Pembayaran Gagal) & pemisahan Internal vs Pembeli di Layanan & Kurir",
       "Popup Semua Kota Tujuan (559+ kota) dengan pencarian, filter provinsi, dan pagination 50/hal"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.86.0",
-    "versionCode": 1060,
-    "buildDate": "20 Desember 2026",
-    "buildHash": "wms-261220-v1060-2319",
-    "releaseTitle": "WMS v2.86.0 — Snapshot Terkompresi Gzip & Auto-Delta Analisa Pesanan",
-    "releaseNotes": [
-      "Kompresi lossless seluruh arsip online_orders ke .json.gz (Supabase C analytics-blobs, ~1.9 MB) tanpa mengubah data operasional Supabase B",
-      "Auto-Delta Sync: cek watermark ringan (~350B), cache IndexedDB, dan update otomatis saat ada impor pesanan baru",
-      "Single Source of Truth codec (orderAnalyticsSnapshotCodec.ts) + CLI tools/build_order_analytics_snapshot.cjs",
-      "Tombol 1-klik Kompresi Snapshot di tab Analisa saat ada update baru (tetap 100% Qty-Only)"
     ],
     "minSupportedVersion": "v2.0.0"
   }

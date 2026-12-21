@@ -19,9 +19,12 @@ import {
   type EnrichedCatalogEntry,
   type RackCapacityConfig,
   type SimulationMove,
+  type SlowMovingWindowDays,
+  type SkuVelocityInfo,
   type TargetedRackReplenishPlan,
   type TargetedReplenishItem,
 } from '../../services/rackCapacityService';
+import { SLOW_MOVING_WINDOW_OPTIONS } from '../../services/skuVelocityService';
 import {
   broadcastPutawayRealtime,
   createPutawayTask,
@@ -41,6 +44,9 @@ export interface TargetedReplenishModalProps {
   reservedDestQtyMap: Map<string, number>;
   catalogMap: Map<string, EnrichedCatalogEntry>;
   overheadKoliByTargetRack?: Map<string, string[]>;
+  velocityMap?: Map<string, SkuVelocityInfo> | null;
+  slowMovingWindowDays?: SlowMovingWindowDays;
+  onChangeSlowMovingDays?: (days: SlowMovingWindowDays) => void;
   currentUser: string;
   canUsePutaway: boolean;
   onClose: () => void;
@@ -82,6 +88,9 @@ export const TargetedReplenishModal: React.FC<TargetedReplenishModalProps> = ({
   reservedDestQtyMap,
   catalogMap,
   overheadKoliByTargetRack,
+  velocityMap,
+  slowMovingWindowDays = 60,
+  onChangeSlowMovingDays,
   currentUser,
   canUsePutaway,
   onClose,
@@ -159,6 +168,8 @@ export const TargetedReplenishModal: React.FC<TargetedReplenishModalProps> = ({
       categoryMode,
       includeZeroOnly,
       overheadKoliByTargetRack,
+      velocityMap,
+      slowMovingWindowDays,
     });
   }, [
     isOpen,
@@ -175,6 +186,8 @@ export const TargetedReplenishModal: React.FC<TargetedReplenishModalProps> = ({
     categoryMode,
     includeZeroOnly,
     overheadKoliByTargetRack,
+    velocityMap,
+    slowMovingWindowDays,
   ]);
 
   // Reset checklist & editable qty whenever computed plan items change
@@ -727,6 +740,25 @@ export const TargetedReplenishModal: React.FC<TargetedReplenishModalProps> = ({
                   {categoryMode === 'ALL' ? 'Semua Kategori' : 'Sesuai Kategori'}
                 </button>
               </div>
+              {onChangeSlowMovingDays && (
+                <div className="flex items-center gap-1 pt-1">
+                  <span className="text-[10px] font-bold text-slate-500">Slow E/I:</span>
+                  {SLOW_MOVING_WINDOW_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.days}
+                      type="button"
+                      onClick={() => onChangeSlowMovingDays(opt.days)}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border cursor-pointer transition-colors ${
+                        slowMovingWindowDays === opt.days
+                          ? 'bg-slate-900 text-white border-slate-900 dark:bg-indigo-600 dark:border-indigo-600'
+                          : 'bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {opt.shortLabel}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

@@ -17,7 +17,10 @@ import type {
   RackCapacityConfig,
   ComputedRackSlot,
   EnrichedCatalogEntry,
+  SlowMovingWindowDays,
+  SkuVelocityInfo,
 } from '../../services/rackCapacityService';
+import { SLOW_MOVING_WINDOW_OPTIONS } from '../../services/skuVelocityService';
 import {
   fetchLivePutawaySourceStock,
   generateLivePutawayRoute,
@@ -36,6 +39,9 @@ interface PutawayPreviewModalProps {
   config: RackCapacityConfig;
   activeTasks: PutawayTask[];
   catalogMap: Map<string, EnrichedCatalogEntry>;
+  velocityMap?: Map<string, SkuVelocityInfo> | null;
+  slowMovingWindowDays?: SlowMovingWindowDays;
+  onChangeSlowMovingDays?: (days: SlowMovingWindowDays) => void;
   currentUser: string;
   onClose: () => void;
   onTaskStarted: (task: PutawayTask) => void;
@@ -49,6 +55,9 @@ export const PutawayPreviewModal: React.FC<PutawayPreviewModalProps> = ({
   config,
   activeTasks,
   catalogMap,
+  velocityMap,
+  slowMovingWindowDays = 60,
+  onChangeSlowMovingDays,
   currentUser,
   onClose,
   onTaskStarted,
@@ -105,6 +114,8 @@ export const PutawayPreviewModal: React.FC<PutawayPreviewModalProps> = ({
             enableKoliSplitForTransit: enableKoliSplit,
             selectedKeys,
             customQtyByKey,
+            velocityMap,
+            slowMovingWindowDays,
           })
         : {
             items: [],
@@ -123,6 +134,8 @@ export const PutawayPreviewModal: React.FC<PutawayPreviewModalProps> = ({
       enableKoliSplit,
       selectedKeys,
       customQtyByKey,
+      velocityMap,
+      slowMovingWindowDays,
     ]
   );
 
@@ -313,17 +326,38 @@ export const PutawayPreviewModal: React.FC<PutawayPreviewModalProps> = ({
                   )}
                 </div>
 
-                {hasTransitSource && (
-                  <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer select-none shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={enableKoliSplit}
-                      onChange={(e) => setEnableKoliSplit(e.target.checked)}
-                      className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                    />
-                    <span>Auto-Split Qty Besar ke Kolian (Maks {maxPerSkuAbcd} pcs/SKU di Rak A–E)</span>
-                  </label>
-                )}
+                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                  {onChangeSlowMovingDays && (
+                    <div className="inline-flex items-center gap-1 text-[11px]">
+                      <span className="font-bold text-slate-500">Slow E/I:</span>
+                      {SLOW_MOVING_WINDOW_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.days}
+                          type="button"
+                          onClick={() => onChangeSlowMovingDays(opt.days)}
+                          className={`px-2 py-0.5 rounded-lg text-[10.5px] font-mono font-bold border cursor-pointer ${
+                            slowMovingWindowDays === opt.days
+                              ? 'bg-slate-900 text-white border-slate-900 dark:bg-indigo-600 dark:border-indigo-600'
+                              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {opt.shortLabel}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {hasTransitSource && (
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer select-none shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={enableKoliSplit}
+                        onChange={(e) => setEnableKoliSplit(e.target.checked)}
+                        className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>Auto-Split Qty Besar ke Kolian (Maks {maxPerSkuAbcd} pcs/SKU di Rak Utama)</span>
+                    </label>
+                  )}
+                </div>
               </div>
 
               {/* Master-Detail Two-Pane Preview */}

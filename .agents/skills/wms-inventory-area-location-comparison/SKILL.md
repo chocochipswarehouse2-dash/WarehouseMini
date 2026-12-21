@@ -200,3 +200,23 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
   - `RackZoneRule` mendukung `isActive: false` (seluruh zona, mis. `I/J`) dan `inactiveRanges` parsial (mis. `F025-F048`, `25-48, 50`); `RackLocationOverride` mendukung `isActive` & `isMainRack`.
   - Di `computeAllRackSlots()`: lokasi Non-Aktif dengan **`currentQty === 0` WAJIB disembunyikan** (`return`) dari kapasitas, `%`, grid, tabel, & replenish; lokasi Non-Aktif dengan **`currentQty > 0` WAJIB tetap tampil** berflag `isInactive: true` (badge `NON-AKTIF`) namun dikecualikan dari akumulasi kapasitas & target replenish (bisa dikosongkan lewat `TK2-` atau Relokasi).
 - **Preset 1-Klik Aman**: Di `InventoryAreaLocationSetupTab.tsx` → `Prefix & Zona Rak`, gunakan tombol **`Preset Standar WH 1/2 & Koli`** dengan konfirmasi inline (dilarang mengubah DB produksi diam-diam).
+
+---
+
+## 11. Aturan Tunggal Kategori WH 1 & WH 2, `SALE/SPECIAL CONDITIONS` & `Slow Moving` Dinamis (`v2.90.0`)
+
+- **Schema v14 (`slowMovingWindowDays: 14 | 30 | 60`, default `60`)**:
+  - Disimpan di `rack_capacity_config_v1` dan dapat diubah sewaktu-waktu dari `InventoryAreaLocationSetupTab.tsx` (**Prefix & Zona Rak**) maupun inline di **`InterWarehouseReplenishModal`**, **`TargetedReplenishModal`**, dan **`PutawayPreviewModal`**.
+  - **Bugfix Cloud Hydration (`fetchRackCapacityConfig`)**: WAJIB meneruskan `rackUnits`, `slowMovingWindowDays`, `pickingStrategies`, `pickingChannelPriorityOrder`, `reservationTtlHours`, dan `enableAutoStagingTransfer` ke `normalizeAndMigrateRackConfig(...)`.
+- **Single Source of Truth (`inferGarmentCategoryGroup`, `inferStorageCategoryGroup`, `getRackCategoryGroupForSlot`)**:
+  - **`AKSESORIS`**: `BELT/CARD/GIFT/BOX` & aksesori lain → Area `Aksesoris`.
+  - **`SALE_SPECIAL`**: `SALE|CLEARANCE|PROMO|DISKON|SPECIAL CONDITIONS?|DEFECT SALE|SAMPLE SALE` (dicek **sebelum** bentuk baju!).
+    - Di/ke **WH 1**: prioritas **`D` → penuh → `E` → `I` (bila aktif) → Koli WH 2**.
+    - Di/ke **WH 2**: **langsung ke Koli WH 2 aktif** (tidak ditaruh di `F/G/H/I`, dan `TK2-` memprioritaskan tarik keluar `SALE_SPECIAL` dari `F/G/H`).
+  - **`SLOW_MOVING`**: sumber **`src/services/skuVelocityService.ts`** (Supabase C `latest_heavy.json.gz`, watermark-gated + reuse IndexedDB `balancing`, **0 byte egress ke Supabase A**).
+    - **Invarian Anti-Salah-Klasifikasi Produk Baru**: WAJIB return `false` jika `salesYtd <= 0` (koleksi baru/belum launch seperti `CF26L*/BF26L*/DF26L*`) atau SKU tidak ada di snapshot.
+    - Diarahkan ke **`E`** (WH 1) / **`I`** (WH 2 bila aktif), urut dari yang paling lama idle (`l60 = 0` dulu).
+  - **`DRESS_SET_JUMPSUIT`**: `DRESS/GAMIS/MIDI/MAXI/TUNIK/JUMPSUIT/ROMPER/OVERALL/ONE SET/ONESET/SET/SUIT` → **`A` (WH 1) / `H` (WH 2)**. **WAJIB dievaluasi sebelum `BOTTOM`** agar `CLOTHING/ONE SET/SKIRT` & `ONE SET/SHORT` tidak salah masuk `B/G`.
+  - **`BOTTOM`**: `BOTTOM/PANTS/CELANA/SKIRT/ROK/CULOTTE/JEANS/SHORTS?/SKORT` → **`B` (WH 1) / `G` (WH 2)**.
+  - **`TOP`**: fallback `Top/Blouse/Shirt/Knit/Outer/Cardigan/Blazer/Jacket/Vest` → **`C` (WH 1) / `F` (WH 2)**.
+- **Cakupan Semua Engine Rekomendasi**: `generateLivePutawayRoute` (`putawayService.ts`), `generateConsolidatedKoliRefillMoves`, `generateTargetedRackReplenishPlan`, `generateInterWarehouseTransferPlan`, `generateConsolidatedOverloadMoves`, `getScatteredSkuSummary`, dan `generateConsolidatedSkuScatteredMoves` semuanya mencakup **WH 1 (`A–E`) dan WH 2 aktif (`F–I`)** secara konsisten.

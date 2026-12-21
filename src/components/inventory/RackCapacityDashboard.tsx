@@ -129,9 +129,16 @@ import {
   type AbcdToKoliRuleConfig,
   DEFAULT_ABCD_TO_KOLI_RULE,
   type InterWarehouseDirection,
+  type SlowMovingWindowDays,
   detectPrimaryAndSupportBuildings,
   generateInterWarehouseTransferPlan,
 } from '../../services/rackCapacityService';
+import {
+  fetchSkuVelocityBundle,
+  getCachedSkuVelocityBundle,
+  normalizeSlowMovingWindowDays,
+  type SkuVelocityBundle,
+} from '../../services/skuVelocityService';
 
 interface RackCapacityDashboardProps {
   stockRows: StockRealtimeItem[];
@@ -487,6 +494,42 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   const catalogMap = useMemo(() => buildEnrichedCatalogMap(productCatalog), [productCatalog]);
   const overheadKoliByTargetRack = useMemo(() => buildRackToOverheadKoliMap(config), [config]);
 
+  // Lazy watermark-gated SKU velocity snapshot (Supabase C, 0 byte egress to Supabase A)
+  const [velocityBundle, setVelocityBundle] = useState<SkuVelocityBundle | null>(() =>
+    getCachedSkuVelocityBundle()
+  );
+  useEffect(() => {
+    let mounted = true;
+    fetchSkuVelocityBundle(false).then((bundle) => {
+      if (mounted && bundle) setVelocityBundle(bundle);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+  const velocityMap = velocityBundle?.map ?? null;
+  const slowMovingWindowDays = normalizeSlowMovingWindowDays(config.slowMovingWindowDays);
+
+  const handleChangeSlowMovingDays = useCallback(
+    async (days: SlowMovingWindowDays) => {
+      const nextDays = normalizeSlowMovingWindowDays(days);
+      if (nextDays === normalizeSlowMovingWindowDays(config.slowMovingWindowDays)) return;
+      const nextCfg = { ...config, slowMovingWindowDays: nextDays };
+      setConfig(nextCfg);
+      try {
+        const saved = await persistRackCapacityConfig(nextCfg, currentOperatorName);
+        setConfig(saved);
+        onNotify?.(
+          `Ambang Slow Moving diubah ke ${nextDays} hari tanpa penjualan (Online + Store).`,
+          'success'
+        );
+      } catch (err: any) {
+        onNotify?.(`Gagal menyimpan ambang Slow Moving: ${err?.message || String(err)}`, 'error');
+      }
+    },
+    [config, currentOperatorName, onNotify]
+  );
+
   // Load remote config on mount + live sync saat user menyimpan di Setup Area & Lokasi
   useEffect(() => {
     let mounted = true;
@@ -696,6 +739,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       replenishMaxPerSku: Math.max(0, Number(config.refillMaxPerSkuAbcd) || 12),
       safeOccupancyPercent: Math.max(50, Math.min(100, Number(config.safeOccupancyCapPercent) || 85)),
       maxItems: 120,
+      velocityMap,
+      slowMovingWindowDays,
     });
     const repWh2 = generateInterWarehouseTransferPlan({
       direction: 'REPLENISH_KOLI_TO_WH2',
@@ -712,6 +757,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       replenishMaxPerSku: Math.max(0, Number(config.refillMaxPerSkuAbcd) || 12),
       safeOccupancyPercent: Math.max(50, Math.min(100, Number(config.safeOccupancyCapPercent) || 85)),
       maxItems: 120,
+      velocityMap,
+      slowMovingWindowDays,
     });
     const pull = generateInterWarehouseTransferPlan({
       direction: 'PULL_FROM_MAIN',
@@ -730,6 +777,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       pullEvacuatePercent: Math.max(20, Math.min(100, Number(config.evacuationRule?.evacuatePercent) || 60)),
       safeOccupancyPercent: Math.max(50, Math.min(100, Number(config.safeOccupancyCapPercent) || 85)),
       maxItems: 120,
+      velocityMap,
+      slowMovingWindowDays,
     });
     const pullWh2Koli = generateInterWarehouseTransferPlan({
       direction: 'PULL_WH2_TO_KOLI',
@@ -748,6 +797,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       pullEvacuatePercent: Math.max(20, Math.min(100, Number(config.evacuationRule?.evacuatePercent) || 60)),
       safeOccupancyPercent: Math.max(50, Math.min(100, Number(config.safeOccupancyCapPercent) || 85)),
       maxItems: 120,
+      velocityMap,
+      slowMovingWindowDays,
     });
     return {
       replenishSkus: rep.totalRecommendedSkus,
@@ -770,6 +821,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     config.refillMaxPerSkuAbcd,
     config.safeOccupancyCapPercent,
     config.evacuationRule,
+    velocityMap,
+    slowMovingWindowDays,
   ]);
 
   const slotByLokasi = useMemo(() => {
@@ -2324,11 +2377,13 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       20,
       triggerThreshold,
       safePercent,
-      maxPerSku
+      maxPerSku,
+      velocityMap,
+      slowMovingWindowDays
     );
     if (generated.length === 0) {
       onNotify?.(
-        `Tidak ditemukan SKU di Rak Koli (R/V/Z) dengan stok di Rak A–E ≤ ${triggerThreshold} pcs, atau seluruh rekomendasi sudah masuk antrean.`,
+        `Tidak ditemukan SKU di Rak Koli (R/V/Z) dengan stok di Rak Utama ≤ ${triggerThreshold} pcs, atau seluruh rekomendasi sudah masuk antrean.`,
         'info'
       );
       return;
@@ -2339,7 +2394,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     setSimulationMoves((prev) => [...prev, ...generated]);
     setIsSimPanelOpen(true);
     onNotify?.(
-      `Berhasil menyusun ${generated.length} SKU (${totalPcs} pcs) Refill dari ${fromRacks} Rak Koli → dialokasikan ke ${toRacks} Rak A–E (Plafon Aman ${safePercent}%)!`,
+      `Berhasil menyusun ${generated.length} SKU (${totalPcs} pcs) Refill dari ${fromRacks} Rak Koli → dialokasikan ke ${toRacks} Rak Utama (Plafon Aman ${safePercent}%, Slow Moving ${slowMovingWindowDays} hr)!`,
       'success'
     );
   };
@@ -2350,11 +2405,13 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       allSlots,
       catalogMap,
       simulationMoves,
-      safePercent
+      safePercent,
+      velocityMap,
+      slowMovingWindowDays
     );
     if (generated.length === 0) {
       onNotify?.(
-        'Tidak ada Rak A–E yang sedang Overload (>100%) atau seluruh kelebihan sudah masuk rekomendasi.',
+        'Tidak ada Rak Utama yang sedang Overload (>100%) atau seluruh kelebihan sudah masuk rekomendasi.',
         'info'
       );
       return;
@@ -7594,6 +7651,9 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           config={config}
           activeTasks={activePutawayTasks}
           catalogMap={catalogMap}
+          velocityMap={velocityMap}
+          slowMovingWindowDays={slowMovingWindowDays}
+          onChangeSlowMovingDays={handleChangeSlowMovingDays}
           currentUser={currentOperatorName}
           onClose={() => setPreviewPutawaySources(null)}
           onTaskStarted={(created) => {
@@ -7620,6 +7680,9 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           reservedDestQtyMap={reservedDestQtyMap}
           catalogMap={catalogMap}
           overheadKoliByTargetRack={overheadKoliByTargetRack}
+          velocityMap={velocityMap}
+          slowMovingWindowDays={slowMovingWindowDays}
+          onChangeSlowMovingDays={handleChangeSlowMovingDays}
           currentUser={currentOperatorName}
           canUsePutaway={canUsePutaway}
           onClose={() => setReplenishTargetLocations(null)}
@@ -7661,6 +7724,9 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           reservedSourceQtyMap={reservedSourceQtyMap}
           reservedDestQtyMap={reservedDestQtyMap}
           overheadKoliByTargetRack={overheadKoliByTargetRack}
+          velocityMap={velocityMap}
+          slowMovingWindowDays={slowMovingWindowDays}
+          onChangeSlowMovingDays={handleChangeSlowMovingDays}
           currentUser={currentOperatorName}
           onClose={() => setInterWhModalDirection(null)}
           onNotify={onNotify}

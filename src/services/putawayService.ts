@@ -15,8 +15,13 @@ import {
   type RackCapacityConfig,
   type ComputedRackSlot,
   type EnrichedCatalogEntry,
+  type StorageCategoryGroup,
+  type SlowMovingWindowDays,
+  type SkuVelocityInfo,
+  getRackCategoryGroupForSlot,
   isExcludedFromWarehouseRelocation,
   isPutawayEligibleSource,
+  isSemanticKoliCode,
   inferTargetZoneForPutaway,
   normalizeBaseProductNameForGrouping,
 } from './rackCapacityService';
@@ -742,6 +747,8 @@ export interface GenerateLivePutawayRouteParams {
   enableKoliSplitForTransit: boolean;
   selectedKeys?: Set<string>;
   customQtyByKey?: Record<string, number>;
+  velocityMap?: Map<string, SkuVelocityInfo> | null;
+  slowMovingWindowDays?: SlowMovingWindowDays;
 }
 
 export interface GenerateLivePutawayRouteResult {
@@ -759,11 +766,17 @@ function getWalkingOrderRank(lokasi: string): { groupRank: number; loc: string }
   if (/^B\d+/i.test(loc)) return { groupRank: 2, loc };
   if (/^C\d+/i.test(loc)) return { groupRank: 3, loc };
   if (/^D\d+/i.test(loc)) return { groupRank: 4, loc };
-  if (getAreaFromLokasi(loc) === 'Aksesoris') return { groupRank: 5, loc };
-  if (/^R\d+/i.test(loc)) return { groupRank: 6, loc };
-  if (/^V\d+/i.test(loc)) return { groupRank: 7, loc };
-  if (/^Z\d+/i.test(loc)) return { groupRank: 8, loc };
-  return { groupRank: 9, loc };
+  if (/^E\d+/i.test(loc)) return { groupRank: 5, loc };
+  if (/^H\d+/i.test(loc)) return { groupRank: 6, loc };
+  if (/^G\d+/i.test(loc)) return { groupRank: 7, loc };
+  if (/^F\d+/i.test(loc)) return { groupRank: 8, loc };
+  if (/^I\d+/i.test(loc)) return { groupRank: 9, loc };
+  if (getAreaFromLokasi(loc) === 'Aksesoris') return { groupRank: 10, loc };
+  if (/^R\d+/i.test(loc)) return { groupRank: 11, loc };
+  if (/^V\d+/i.test(loc)) return { groupRank: 12, loc };
+  if (/^Z\d+/i.test(loc)) return { groupRank: 13, loc };
+  if (isSemanticKoliCode(loc)) return { groupRank: 14, loc };
+  return { groupRank: 15, loc };
 }
 
 function splitBucketsForQty(
@@ -794,7 +807,9 @@ function splitBucketsForQty(
 interface MutableDestBin {
   lokasi: string;
   area: string;
+  warehouseId: string;
   prefix: string;
+  catGroup: StorageCategoryGroup | 'UMUM' | 'KOLI';
   maxCapacity: number;
   safeCap: number;
   effectiveQty: number;
@@ -815,7 +830,11 @@ export function generateLivePutawayRoute(
     enableKoliSplitForTransit,
     selectedKeys,
     customQtyByKey,
+    velocityMap,
+    slowMovingWindowDays,
   } = params;
+  const effectiveSlowWindow: SlowMovingWindowDays =
+    slowMovingWindowDays ?? config?.slowMovingWindowDays ?? 60;
 
   const safeCapPercent = Math.max(
     50,
@@ -828,7 +847,7 @@ export function generateLivePutawayRoute(
     sourceItems.map((it) => it.source_lokasi.trim().toUpperCase())
   );
 
-  // Track current ABCD total qty per SKU (physical + reserved incoming from active tasks)
+  // Track current main-rack total qty per SKU (WH 1 A–E & active WH 2 F–I)
   const skuAbcdTotalQty = new Map<string, number>();
   const abcdBins: MutableDestBin[] = [];
   const aksesorisBins: MutableDestBin[] = [];
@@ -837,6 +856,8 @@ export function generateLivePutawayRoute(
   for (const s of allSlots) {
     const loc = s.lokasi.trim().toUpperCase();
     const areaUpper = s.area.trim().toUpperCase();
+    if (s.isInactive || s.isUnlimitedCapacity) continue;
+    if (s.storageRole === 'REPAIR_KOLI') continue;
     if (sourceLocationSet.has(loc)) continue;
     if (isExcludedFromWarehouseRelocation(s.area, s.lokasi)) continue;
     if (areaUpper === 'TRANSIT' || loc === 'X' || /^X-?\d+$/.test(loc) || loc === 'TRANSIT') {
@@ -857,8 +878,48 @@ export function generateLivePutawayRoute(
       if (base) existingBaseNames.add(base);
     }
 
-    if (areaUpper === 'WAREHOUSE' && /^[ABCDE]\d+$/i.test(loc)) {
-      const prefixMatch = loc.match(/^([ABCDE])/i);
+    const catGroup = getRackCategoryGroupForSlot(s);
+    const isKoli =
+      (areaUpper === 'KOLIAN' || areaUpper === 'KOLI') &&
+      (/^[RVZ]\d+$/i.test(loc) || isSemanticKoliCode(loc));
+
+    if (areaUpper === 'AKSESORIS') {
+      const prefixMatch = loc.match(/^([A-Z]+)/i);
+      const prefix = prefixMatch ? prefixMatch[1].toUpperCase() : 'AKSESORIS';
+      const safeCap = Math.max(1, Math.floor(s.maxCapacity * (safeCapPercent / 100)));
+      const remainingSafeSpace = Math.max(0, safeCap - effectiveQty);
+      aksesorisBins.push({
+        lokasi: loc,
+        area: 'Aksesoris',
+        warehouseId: s.warehouseId || 'gudang_1',
+        prefix,
+        catGroup,
+        maxCapacity: s.maxCapacity,
+        safeCap,
+        effectiveQty,
+        remainingSafeSpace,
+        existingSkus,
+        existingBaseNames,
+      });
+    } else if (isKoli) {
+      const prefixMatch = loc.match(/^([A-Z]+)/i);
+      const prefix = prefixMatch ? prefixMatch[1].toUpperCase() : 'R';
+      const remainingSafeSpace = Math.max(0, s.maxCapacity - effectiveQty);
+      koliBins.push({
+        lokasi: loc,
+        area: 'Kolian',
+        warehouseId: s.warehouseId || 'gudang_3_wh_new',
+        prefix,
+        catGroup: 'KOLI',
+        maxCapacity: s.maxCapacity,
+        safeCap: s.maxCapacity,
+        effectiveQty,
+        remainingSafeSpace,
+        existingSkus,
+        existingBaseNames,
+      });
+    } else if (s.isMainRack !== false) {
+      const prefixMatch = loc.match(/^([A-Z]+)/i);
       const prefix = prefixMatch ? prefixMatch[1].toUpperCase() : '';
       const safeCap = Math.max(1, Math.floor(s.maxCapacity * (safeCapPercent / 100)));
       const remainingSafeSpace = Math.max(0, safeCap - effectiveQty);
@@ -872,41 +933,12 @@ export function generateLivePutawayRoute(
 
       abcdBins.push({
         lokasi: loc,
-        area: 'Warehouse',
+        area: s.area,
+        warehouseId: s.warehouseId || 'gudang_1',
         prefix,
+        catGroup,
         maxCapacity: s.maxCapacity,
         safeCap,
-        effectiveQty,
-        remainingSafeSpace,
-        existingSkus,
-        existingBaseNames,
-      });
-    } else if (areaUpper === 'AKSESORIS') {
-      const prefixMatch = loc.match(/^([A-Z]+)/i);
-      const prefix = prefixMatch ? prefixMatch[1].toUpperCase() : 'AKSESORIS';
-      const safeCap = Math.max(1, Math.floor(s.maxCapacity * (safeCapPercent / 100)));
-      const remainingSafeSpace = Math.max(0, safeCap - effectiveQty);
-      aksesorisBins.push({
-        lokasi: loc,
-        area: 'Aksesoris',
-        prefix,
-        maxCapacity: s.maxCapacity,
-        safeCap,
-        effectiveQty,
-        remainingSafeSpace,
-        existingSkus,
-        existingBaseNames,
-      });
-    } else if ((areaUpper === 'KOLIAN' || areaUpper === 'KOLI') && /^[RVZ]\d+$/i.test(loc)) {
-      const prefixMatch = loc.match(/^([RVZ])/i);
-      const prefix = prefixMatch ? prefixMatch[1].toUpperCase() : 'R';
-      const remainingSafeSpace = Math.max(0, s.maxCapacity - effectiveQty);
-      koliBins.push({
-        lokasi: loc,
-        area: 'Kolian',
-        prefix,
-        maxCapacity: s.maxCapacity,
-        safeCap: s.maxCapacity,
         effectiveQty,
         remainingSafeSpace,
         existingSkus,
@@ -971,7 +1003,11 @@ export function generateLivePutawayRoute(
     let remainingBuckets = srcItem.buckets.map((b) => ({ ...b }));
     const skuUp = srcItem.sku.toUpperCase();
     const baseName = normalizeBaseProductNameForGrouping(srcItem.nama_produk);
-    const targetZone = inferTargetZoneForPutaway(srcItem.nama_produk, srcItem.kategori);
+    const targetZone = inferTargetZoneForPutaway(srcItem.nama_produk, srcItem.kategori, {
+      sku: skuUp,
+      velocityMap,
+      slowMovingWindowDays: effectiveSlowWindow,
+    });
     const isTransitSource = srcItem.source_area.toUpperCase() === 'TRANSIT';
 
     const pushRouteItem = (p: {
@@ -1097,47 +1133,63 @@ export function generateLivePutawayRoute(
       let pickedBin: MutableDestBin | undefined;
       let reason = '';
 
-      // Tier 1: Same SKU in ABCD (prefer same category prefix first, then any ABCD)
+      const matchesGroup = (b: MutableDestBin) =>
+        b.catGroup === targetZone.categoryGroup ||
+        b.prefix === targetZone.prefix ||
+        (targetZone.wh2Prefix !== null && b.prefix === targetZone.wh2Prefix);
+
+      // Tier 1: Same SKU in matching category group (WH 1 prefix preferred first, then WH 2)
       const tier1SameZone = abcdBins
-        .filter(
-          (b) =>
-            b.prefix === targetZone.prefix &&
-            b.existingSkus.has(skuUp) &&
-            b.remainingSafeSpace >= 1
-        )
-        .sort((a, b) => b.remainingSafeSpace - a.remainingSafeSpace);
+        .filter((b) => matchesGroup(b) && b.existingSkus.has(skuUp) && b.remainingSafeSpace >= 1)
+        .sort((a, b) => {
+          const aPrim = a.prefix === targetZone.prefix ? 0 : 1;
+          const bPrim = b.prefix === targetZone.prefix ? 0 : 1;
+          if (aPrim !== bPrim) return aPrim - bPrim;
+          return b.remainingSafeSpace - a.remainingSafeSpace;
+        });
       pickedBin = tier1SameZone[0];
-      if (!pickedBin) {
-        const tier1AnyAbcd = abcdBins
-          .filter((b) => b.existingSkus.has(skuUp) && b.remainingSafeSpace >= 1)
+      if (!pickedBin && targetZone.categoryGroup !== 'SALE_SPECIAL' && targetZone.categoryGroup !== 'SLOW_MOVING') {
+        const tier1AnyMain = abcdBins
+          .filter(
+            (b) =>
+              b.catGroup !== 'SALE_SPECIAL' &&
+              b.catGroup !== 'SLOW_MOVING' &&
+              b.existingSkus.has(skuUp) &&
+              b.remainingSafeSpace >= 1
+          )
           .sort((a, b) => b.remainingSafeSpace - a.remainingSafeSpace);
-        pickedBin = tier1AnyAbcd[0];
+        pickedBin = tier1AnyMain[0];
       }
       if (pickedBin) {
         reason = 'SKU sama di rak ini';
       }
 
-      // Tier 2: Same base product name (different size) in target zone
+      // Tier 2: Same base product name (different size) in matching zone
       if (!pickedBin && baseName) {
         const tier2Bins = abcdBins
-          .filter(
-            (b) =>
-              b.prefix === targetZone.prefix &&
-              b.existingBaseNames.has(baseName) &&
-              b.remainingSafeSpace >= 1
-          )
-          .sort((a, b) => b.remainingSafeSpace - a.remainingSafeSpace);
+          .filter((b) => matchesGroup(b) && b.existingBaseNames.has(baseName) && b.remainingSafeSpace >= 1)
+          .sort((a, b) => {
+            const aPrim = a.prefix === targetZone.prefix ? 0 : 1;
+            const bPrim = b.prefix === targetZone.prefix ? 0 : 1;
+            if (aPrim !== bPrim) return aPrim - bPrim;
+            return b.remainingSafeSpace - a.remainingSafeSpace;
+          });
         pickedBin = tier2Bins[0];
         if (pickedBin) {
           reason = 'Produk sama (beda size)';
         }
       }
 
-      // Tier 3: Empty / loosest rack in target category zone
+      // Tier 3: Empty / loosest rack in target category zone (WH 1 primary prefix first, then WH 2 mirror prefix)
       if (!pickedBin) {
         const tier3Bins = abcdBins
-          .filter((b) => b.prefix === targetZone.prefix && b.remainingSafeSpace >= 1)
-          .sort(sortBinsEmptyLowestNumeric);
+          .filter((b) => matchesGroup(b) && b.remainingSafeSpace >= 1)
+          .sort((a, b) => {
+            const aPrim = a.prefix === targetZone.prefix ? 0 : 1;
+            const bPrim = b.prefix === targetZone.prefix ? 0 : 1;
+            if (aPrim !== bPrim) return aPrim - bPrim;
+            return sortBinsEmptyLowestNumeric(a, b);
+          });
         pickedBin = tier3Bins[0];
         if (pickedBin) {
           reason =
@@ -1147,8 +1199,24 @@ export function generateLivePutawayRoute(
         }
       }
 
+      // Rule #2 Fallback for SALE/SPECIAL CONDITIONS: D -> E (WH 1 Slow) -> I (WH 2 Slow if active) -> Koli WH 2!
+      if (!pickedBin && targetZone.categoryGroup === 'SALE_SPECIAL') {
+        const slowFallback = abcdBins
+          .filter((b) => b.catGroup === 'SLOW_MOVING' && b.remainingSafeSpace >= 1)
+          .sort((a, b) => {
+            const aE = a.prefix === 'E' ? 0 : 1;
+            const bE = b.prefix === 'E' ? 0 : 1;
+            if (aE !== bE) return aE - bE;
+            return sortBinsEmptyLowestNumeric(a, b);
+          });
+        pickedBin = slowFallback[0];
+        if (pickedBin) {
+          reason = `Rak D penuh → fallback ${pickedBin.lokasi} (${targetZone.categoryLabel})`;
+        }
+      }
+
       if (!pickedBin) {
-        // Remaining ABCD items cannot fit within safeCapPercent
+        // Remaining items cannot fit within safeCapPercent
         if (isTransitSource) {
           koliOverflowQty += remAbcd;
         } else {
@@ -1157,9 +1225,12 @@ export function generateLivePutawayRoute(
           pushRouteItem({
             qty_target: remAbcd,
             recommended_lokasi: '',
-            recommended_reason: `Slot ${targetZone.categoryLabel} (${targetZone.prefix}) mencapai plafon ${safeCapPercent}% — pilih manual atau sisakan di Koli`,
+            recommended_reason:
+              targetZone.categoryGroup === 'SALE_SPECIAL'
+                ? 'Rak D/E/I penuh — biarkan di Koli WH 2'
+                : `Slot ${targetZone.categoryLabel} (${targetZone.prefix}${targetZone.wh2Prefix ? `/${targetZone.wh2Prefix}` : ''}) mencapai plafon ${safeCapPercent}% — pilih manual atau sisakan di Koli`,
             alternative_lokasis: getAlternativesForZone(abcdBins, targetZone.prefix, '', 5),
-            target_zone_label: `${targetZone.categoryLabel} (Rak ${targetZone.prefix})`,
+            target_zone_label: `${targetZone.categoryLabel} (Rak ${targetZone.prefix}${targetZone.wh2Prefix ? `/${targetZone.wh2Prefix}` : ''})`,
           });
         }
         remAbcd = 0;
@@ -1179,16 +1250,16 @@ export function generateLivePutawayRoute(
         recommended_reason: reason,
         alternative_lokasis: getAlternativesForZone(
           abcdBins,
-          targetZone.prefix,
+          pickedBin.prefix || targetZone.prefix,
           pickedBin.lokasi,
           5
         ),
-        target_zone_label: `${targetZone.categoryLabel} (Rak ${targetZone.prefix})`,
+        target_zone_label: `${targetZone.categoryLabel} (Rak ${pickedBin.prefix})`,
       });
       remAbcd -= take;
     }
 
-    // Overflow to Kolian (R/V/Z) — STRICTLY ONLY for Transit X sources!
+    // Overflow to Kolian WH 2 (R/V/Z/K+Prefix) — STRICTLY ONLY for Transit X sources!
     let remKoli = isTransitSource ? koliOverflowQty : 0;
     while (remKoli > 0) {
       let pickedKoli: MutableDestBin | undefined;

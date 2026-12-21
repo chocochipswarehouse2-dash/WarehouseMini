@@ -30,8 +30,11 @@ import {
   type InterWarehouseTransferItem,
   type RackCapacityConfig,
   type SimulationMove,
+  type SlowMovingWindowDays,
+  type SkuVelocityInfo,
   type WarehouseBuilding,
 } from '../../services/rackCapacityService';
+import { SLOW_MOVING_WINDOW_OPTIONS } from '../../services/skuVelocityService';
 import {
   buildTransferWhatsAppMessage,
   createInterWarehousePickingTaskAndMeta,
@@ -49,6 +52,9 @@ export interface InterWarehouseReplenishModalProps {
   reservedSourceQtyMap: Map<string, number>;
   reservedDestQtyMap: Map<string, number>;
   overheadKoliByTargetRack?: Map<string, string[]>;
+  velocityMap?: Map<string, SkuVelocityInfo> | null;
+  slowMovingWindowDays?: SlowMovingWindowDays;
+  onChangeSlowMovingDays?: (days: SlowMovingWindowDays) => void;
   currentUser: string;
   onClose: () => void;
   onNotify?: (msg: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
@@ -65,6 +71,9 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
   reservedSourceQtyMap,
   reservedDestQtyMap,
   overheadKoliByTargetRack,
+  velocityMap,
+  slowMovingWindowDays = 60,
+  onChangeSlowMovingDays,
   currentUser,
   onClose,
   onNotify,
@@ -216,6 +225,8 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
       includeOverloadRacks,
       pullEvacuatePercent,
       pullTargetMode,
+      velocityMap,
+      slowMovingWindowDays,
     });
   }, [
     isOpen,
@@ -243,6 +254,8 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
     includeOverloadRacks,
     pullEvacuatePercent,
     pullTargetMode,
+    velocityMap,
+    slowMovingWindowDays,
   ]);
 
   // Reset checklist & editable values whenever computed items change
@@ -1110,6 +1123,31 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
                           <option value={100}>Plafon 100%</option>
                         </select>
                       </div>
+                    </div>
+                  </div>
+                )}
+
+                {onChangeSlowMovingDays && (
+                  <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="text-slate-500 dark:text-slate-400">
+                      Aturan aktif: <strong>A/H</strong> Dress·Set·Jumpsuit · <strong>B/G</strong> Bottom · <strong>C/F</strong> Top · <strong>D→E→I→Koli</strong> Sale/Special (di WH 2 langsung Koli) · <strong>E/I</strong> Slow Moving ({slowMovingWindowDays} hr, kecuali produk baru)
+                    </span>
+                    <div className="inline-flex items-center gap-1 shrink-0">
+                      <span className="font-bold text-slate-500">Slow E/I:</span>
+                      {SLOW_MOVING_WINDOW_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.days}
+                          type="button"
+                          onClick={() => onChangeSlowMovingDays(opt.days)}
+                          className={`px-2 py-0.5 rounded-lg text-[10.5px] font-mono font-bold border cursor-pointer ${
+                            slowMovingWindowDays === opt.days
+                              ? 'bg-slate-900 text-white border-slate-900 dark:bg-indigo-600 dark:border-indigo-600'
+                              : 'bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {opt.shortLabel}
+                        </button>
+                      ))}
                     </div>
                   </div>
                 )}
