@@ -30,6 +30,7 @@ import {
   Trash2,
   Store,
   FileSpreadsheet,
+  Gift,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { UserSession, ProductItem } from '../../../types';
@@ -61,6 +62,7 @@ import {
   mergeWebsiteAddressesIntoParsedOrders,
   enrichWebsiteOrdersWithAddresses,
   buildOnlineImportPreview,
+  evaluatePromoFreegiftForImport,
   buildCachedHandedOverResiSet,
   commitOnlineImportPreview,
   fetchOnlineOrders,
@@ -115,6 +117,10 @@ import { OnlinePickingObstaclesModal } from './OnlinePickingObstaclesModal';
 import { OnlineStorePullModal } from './OnlineStorePullModal';
 import { OnlineChecklistA4PrintView } from './OnlineChecklistA4PrintView';
 import { OnlineSortPopoverButton } from './OnlineSortPopoverButton';
+import {
+  isPromoFreegiftSupportedChannel,
+  type PromoGiftPreviewEntry,
+} from '../../../utils/promoFreegiftUtils';
 import { PickingObstaclesCompactBar } from './PickingObstaclesCompactBar';
 import {
   OnlineDeadlineCountdown,
@@ -461,6 +467,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
   const [lastParsedFile, setLastParsedFile] = useState<{
     fileName: string;
     parsed: ParsedShopeeWorkbookResult;
+    promoGiftApplied?: PromoGiftPreviewEntry[];
   } | null>(null);
   const [archiveDaysLimit, setArchiveDaysLimit] = useState<number | null>(null);
   const [pendingPreview, setPendingPreview] = useState<OnlineImportPreview | null>(null);
@@ -1254,12 +1261,23 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
         setStorageMode(synced.storageMode);
       }
 
-      setLastParsedFile({ fileName: expanded.displayFileName, parsed });
+      // Evaluasi promo freegift khusus Website & WooCommerce (0-egress bila tidak ada promo aktif / tidak ada pesanan syarat)
+      const promoRes = await evaluatePromoFreegiftForImport(
+        parsed,
+        latestOrders,
+        setup,
+        productCatalog
+      );
+      parsed = promoRes.parsed;
+      const promoGiftApplied = promoRes.promoGiftApplied;
+
+      setLastParsedFile({ fileName: expanded.displayFileName, parsed, promoGiftApplied });
       const preview = buildOnlineImportPreview(parsed, latestOrders, {
         fileName: expanded.displayFileName,
         actor: actorName,
         archiveDaysLimit,
         handedOverResiSet: buildCachedHandedOverResiSet(),
+        promoGiftApplied,
       });
       setPendingPreview(preview);
     } catch (err: any) {
@@ -1276,6 +1294,7 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
       actor: actorName,
       archiveDaysLimit: days,
       handedOverResiSet: buildCachedHandedOverResiSet(),
+      promoGiftApplied: lastParsedFile.promoGiftApplied,
     });
     setPendingPreview(preview);
   };
@@ -1303,9 +1322,17 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
           'warning'
         );
       } else {
+        const promoMsg =
+          (summary.promoGiftOrders || 0) > 0
+            ? `, ${summary.promoGiftOrders} dapat freegift`
+            : '';
+        const promoOosMsg =
+          (summary.promoGiftOutOfStock || 0) > 0
+            ? ` (${summary.promoGiftOutOfStock} stok freegift habis/kurang)`
+            : '';
         onShowToast(
-          `Impor selesai: ${summary.newOrders} Siap Diproses, ${summary.resiUpdated} resi dilengkapi, ${summary.statusProgressed} Selesai, ${summary.flaggedCheck} perlu dicek`,
-          'success'
+          `Impor selesai: ${summary.newOrders} Siap Diproses, ${summary.resiUpdated} resi dilengkapi, ${summary.statusProgressed} Selesai, ${summary.flaggedCheck} perlu dicek${promoMsg}${promoOosMsg}`,
+          (summary.promoGiftOutOfStock || 0) > 0 ? 'warning' : 'success'
         );
       }
     } catch (err: any) {
@@ -1961,7 +1988,10 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                 )}
 
                 {it.item_type === 'gift' && (
-                  <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800">
+                  <span
+                    title={it.promo_gift_name ? `Promo Freegift: ${it.promo_gift_name}` : 'Item Hadiah'}
+                    className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-purple-50 text-purple-700 border border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-800"
+                  >
                     Hadiah
                   </span>
                 )}
@@ -2298,6 +2328,19 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
                   >
                     <Settings className="w-3.5 h-3.5 shrink-0" /> Pengaturan Fulfilment
                   </button>
+                  {isPromoFreegiftSupportedChannel(marketplace) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsUtilityMenuOpen(false);
+                        setSetupModalInitialTab('promo_freegift');
+                        setShowSetupModal(true);
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      <Gift className="w-3.5 h-3.5 shrink-0 text-purple-600 dark:text-purple-400" /> Promo Freegift
+                    </button>
+                  )}
                   {canViewPickingObstacles && (
                     <button
                       type="button"
@@ -4036,6 +4079,8 @@ export const OnlineMarketplaceTab: React.FC<OnlineMarketplaceTabProps> = ({
           storageMode={storageMode}
           isAdmin={userIsAdmin}
           initialTab={setupModalInitialTab}
+          marketplace={marketplace}
+          productCatalog={productCatalog}
           onClose={() => setShowSetupModal(false)}
           onSave={handleSaveSetup}
           onShowToast={onShowToast}

@@ -15,19 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.90.4",
-  "versionCode": 1104,
+  "version": "v2.91.0",
+  "versionCode": 1110,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1104-1909",
-  "releaseTitle": "WMS v2.90.4 — Perapihan Modal & Fix Tab Bar Pengaturan Fulfilment Online",
+  "buildHash": "wms-261221-v1110-1942",
+  "releaseTitle": "WMS v2.91.0 — Promo Freegift Otomatis Khusus Website & WooCommerce",
   "releaseNotes": [
-    "Memperbaiki bar tab modal Pengaturan Fulfilment Online yang terpotong garis aktif dengan menambahkan shrink-0 dan min-h-0",
-    "Merapikan header, badge urutan store, tinggi & fokus input/select/tombol seragam, serta perataan grid form multi-kolom (items-end)"
+    "Menambahkan pengaturan Promo Freegift (khusus Website & WooCommerce) lengkap dengan tanggal mulai/berakhir WIB, minimal beli produk syarat saja (sebelum ongkir), toggle kelipatan, daftar produk syarat (+ Semua Size), dan urutan prioritas SKU freegift",
+    "Saat impor pesanan baru, sistem membaca stok gudang fisik live (Priority 1-3 dikurangi reservasi aktif), memilih 1 SKU freegift tersedia dari urutan teratas, menyuntikkan item [HADIAH] wajib picking & wajib scan packing, serta memberi peringatan bila stok freegift habis/kurang di preview impor"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.90.4",
+    "versionCode": 1104,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1104-1909",
+    "releaseTitle": "WMS v2.90.4 — Perapihan Modal & Fix Tab Bar Pengaturan Fulfilment Online",
+    "releaseNotes": [
+      "Memperbaiki bar tab modal Pengaturan Fulfilment Online yang terpotong garis aktif dengan menambahkan shrink-0 dan min-h-0",
+      "Merapikan header, badge urutan store, tinggi & fokus input/select/tombol seragam, serta perataan grid form multi-kolom (items-end)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.90.3",
     "versionCode": 1103,
@@ -120,19 +132,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v2.88.2 — Perjelas Label Tag Scan Out via WA Grup",
     "releaseNotes": [
       "Mengubah label header menjadi Tag Scan Out WA dan footer menjadi Tag Scan Out via WA Grup agar tidak disalahartikan sebagai balasan selesai ambil tanpa scan out barang"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.88.1",
-    "versionCode": 1081,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1081-0849",
-    "releaseTitle": "WMS v2.88.1 — Perapian Format Pesan WA Picking Batch",
-    "releaseNotes": [
-      "Menyatukan format pesan WA picking Shopee, TikTok, Website, WooCommerce, Manual Shipment, IG Live, dan Blok F memakai tampilan pohon rapi ramah layar HP",
-      "Memisahkan bagian AMBIL DI RAK dari TIDAK ADA DI RAK sehingga tidak lagi muncul label Rak STOK KOSONG atau Rak KOSONG (TERPAKAI BATCH LAIN)",
-      "Merapikan nomor urut tunggal (#10 bukan #10 - #10), mencegah pengulangan ukuran di nama produk, dan menambahkan pengingat Scan WA di bagian bawah pesan panjang"
     ],
     "minSupportedVersion": "v2.0.0"
   }

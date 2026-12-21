@@ -4,6 +4,12 @@
 
 ---
 
+## v2.91.0 — 21 Desember 2026
+- **Fitur Baru: Promo Freegift Otomatis Khusus Website & WooCommerce (`src/utils/promoFreegiftUtils.ts`, `src/components/PesananSaya/OnlineFulfilment/PromoFreegiftSetupSection.tsx`, `src/services/onlineFulfilmentService.ts`, `OnlineFulfilmentSetupModal.tsx`, `OnlineMarketplaceTab.tsx`, `OnlineImportPreviewModal.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
+  - Menambahkan pengaturan **Promo Freegift** (disimpan di `OnlineFulfilmentSetup.promoFreegiftRules`, tanpa migrasi SQL) yang hanya aktif & tampil untuk kanal **Website** dan **WooCommerce** (Shopee/TikTok/Lazada/IG Live tetap terisolasi penuh).
+  - Setiap aturan promo mendukung: **Nama Promo**, **Kanal Berlaku** (`Website`/`WooCommerce`), **Tanggal Mulai & Berakhir (WIB, inklusif)**, **Minimal Pembelian Produk Syarat (sebelum ongkir)**, toggle **Berlaku Kelipatan**, **Daftar Produk / SKU Syarat** (pencarian Master Produk anti-lag + `+ Semua Size` + paste banyak SKU), dan **Daftar SKU Freegift berurutan prioritas (`↑`/`↓`)**.
+  - Saat impor pesanan baru (`perlu_dikirim`), sistem menghitung subtotal produk syarat saja secara kronologis, menarik stok fisik live **Priority 1–3** (mengecualikan virtual `OnProgress`, `Perbaikan`, `Sortir`, `Anomali`) dikurangi reservasi picking aktif (`0` byte egress bila tidak ada promo aktif atau pesanan lolos syarat), memilih 1 SKU freegift tersedia dari urutan teratas, menyuntikkannya sebagai **`item_type: 'gift', check_mode: 'scan', subtotal: 0`** (otomatis ikut Tugas Picking, Lembar Ceklis `[HADIAH]`, Label A6 `[HADIAH]`, & wajib scan packing), serta menampilkan ringkasan dan peringatan **Stok Freegift Habis/Kurang** (`[FREEGIFT HABIS/KURANG]`) di `OnlineImportPreviewModal`.
+
 ## v2.90.4 — 21 Desember 2026
 - **Fix Tab Bar Terpotong (`shrink-0`) & Perapihan Modal Pengaturan Fulfilment Online (`src/components/PesananSaya/OnlineFulfilment/OnlineFulfilmentSetupModal.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
   - **Root Cause Garis Aktif Membelah Teks `Prioritas Store & WA`**: Container tab memakai `overflow-x-auto` di dalam modal `flex flex-col max-h-[92vh]` tanpa `shrink-0`, sehingga CSS Flexbox menyusutkan tinggi bar tab (`min-height: 0`) saat isi tab panjang dan garis `border-b-2` memotong tengah teks tab.

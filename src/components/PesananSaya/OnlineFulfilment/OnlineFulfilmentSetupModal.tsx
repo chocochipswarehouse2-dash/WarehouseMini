@@ -15,10 +15,14 @@ import {
 } from 'lucide-react';
 import {
   OnlineFulfilmentSetup,
+  OnlineMarketplace,
   CourierGroup,
   COURIER_GROUP_LABELS,
   SpecialItemRule,
 } from '../../../services/onlineFulfilmentService';
+import type { ProductItem } from '../../../types';
+import { isPromoFreegiftSupportedChannel } from '../../../utils/promoFreegiftUtils';
+import { PromoFreegiftSetupSection } from './PromoFreegiftSetupSection';
 import {
   sendFonnteMessage,
   DEFAULT_ONLINE_PICKING_WA_GROUP,
@@ -32,22 +36,27 @@ interface OnlineFulfilmentSetupModalProps {
   storageMode: 'table' | 'system_docs';
   isAdmin: boolean;
   initialTab?: SetupTab;
+  marketplace?: OnlineMarketplace;
+  productCatalog?: ProductItem[];
   onClose: () => void;
   onSave: (next: OnlineFulfilmentSetup) => Promise<void>;
   onShowToast: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
-export type SetupTab = 'umum' | 'hadiah_po' | 'store_alert';
+export type SetupTab = 'umum' | 'hadiah_po' | 'promo_freegift' | 'store_alert';
 
 export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProps> = ({
   setup,
   storageMode,
   isAdmin,
   initialTab = 'umum',
+  marketplace,
+  productCatalog = [],
   onClose,
   onSave,
   onShowToast,
 }) => {
+  const showPromoFreegiftTab = isPromoFreegiftSupportedChannel(marketplace);
   const [draft, setDraft] = useState<OnlineFulfilmentSetup>(() => {
     const cloned = JSON.parse(JSON.stringify(setup)) as OnlineFulfilmentSetup;
     if (!String(cloned.onlineWaGroupTarget || '').trim()) {
@@ -56,9 +65,14 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
     if (!String(cloned.blokFWaGroupTarget || '').trim()) {
       cloned.blokFWaGroupTarget = DEFAULT_BLOK_F_PICKING_WA_GROUP;
     }
+    if (!Array.isArray(cloned.promoFreegiftRules)) {
+      cloned.promoFreegiftRules = [];
+    }
     return cloned;
   });
-  const [activeTab, setActiveTab] = useState<SetupTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<SetupTab>(
+    initialTab === 'promo_freegift' && !showPromoFreegiftTab ? 'umum' : initialTab
+  );
   const [saving, setSaving] = useState(false);
   const [testingWaKey, setTestingWaKey] = useState<'online' | 'blokf' | null>(null);
 
@@ -213,6 +227,9 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
           {[
             { id: 'umum' as const, label: 'Ekspedisi & Closing' },
             { id: 'hadiah_po' as const, label: 'Pre-order & Hadiah' },
+            ...(showPromoFreegiftTab
+              ? [{ id: 'promo_freegift' as const, label: 'Promo Freegift' }]
+              : []),
             { id: 'store_alert' as const, label: 'Prioritas Store & WA' },
           ].map((t) => (
             <button
@@ -512,6 +529,15 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
                 </div>
               </div>
             </>
+          )}
+
+          {activeTab === 'promo_freegift' && showPromoFreegiftTab && (
+            <PromoFreegiftSetupSection
+              rules={draft.promoFreegiftRules || []}
+              productCatalog={productCatalog}
+              onChange={(nextRules) => setDraft({ ...draft, promoFreegiftRules: nextRules })}
+              onShowToast={onShowToast}
+            />
           )}
 
           {activeTab === 'store_alert' && (

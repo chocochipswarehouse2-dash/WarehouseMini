@@ -8,6 +8,7 @@ import {
   PackageCheck,
   Clock,
   Tag,
+  Gift,
   ArrowRight,
   Loader2,
 } from 'lucide-react';
@@ -262,6 +263,64 @@ export const OnlineImportPreviewModal: React.FC<OnlineImportPreviewModalProps> =
                   </span>
                 </div>
               </div>
+            </div>
+          )}
+
+          {preview.promoGiftApplied && preview.promoGiftApplied.length > 0 && (
+            <div className="space-y-2">
+              {preview.promoGiftApplied.some((e) => e.assigned.length > 0) && (
+                <div className="flex items-start gap-2.5 p-3 rounded-xl border border-purple-200 bg-purple-50/80 dark:border-purple-800/80 dark:bg-purple-950/40 text-purple-900 dark:text-purple-200 text-xs">
+                  <Gift className="w-4 h-4 shrink-0 mt-0.5 text-purple-600 dark:text-purple-400" />
+                  <div className="min-w-0 space-y-1">
+                    <div className="font-bold">
+                      Promo Freegift otomatis ditambahkan ke{' '}
+                      {new Set(preview.promoGiftApplied.filter((e) => e.assigned.length > 0).map((e) => e.order_no)).size}{' '}
+                      pesanan baru
+                    </div>
+                    <div className="text-[11px] opacity-90 space-y-0.5 max-h-24 overflow-y-auto">
+                      {preview.promoGiftApplied
+                        .filter((e) => e.assigned.length > 0)
+                        .slice(0, 12)
+                        .map((e) => (
+                          <div key={`${e.order_no}-${e.promo_id}`}>
+                            <span className="font-mono font-bold">{e.order_no}</span> ·{' '}
+                            {e.promo_name}:{' '}
+                            <span className="font-mono">
+                              {e.assigned.map((a) => `${a.sku} ×${a.qty}`).join(', ')}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {preview.promoGiftApplied.some((e) => e.out_of_stock) && (
+                <div className="flex items-start gap-2.5 p-3 rounded-xl border border-rose-200 bg-rose-50/90 dark:border-rose-800/80 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 text-xs">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                  <div className="min-w-0 space-y-1">
+                    <div className="font-bold">
+                      Stok Freegift habis/kurang pada{' '}
+                      {new Set(preview.promoGiftApplied.filter((e) => e.out_of_stock).map((e) => e.order_no)).size}{' '}
+                      pesanan memenuhi syarat promo
+                    </div>
+                    <div className="text-[11px] opacity-90">
+                      Ditandai catatan <span className="font-mono">[FREEGIFT HABIS/KURANG]</span> agar mudah dicek:{' '}
+                      <span className="font-mono font-semibold">
+                        {Array.from(
+                          new Set(
+                            preview.promoGiftApplied
+                              .filter((e) => e.out_of_stock)
+                              .map((e) => `${e.order_no} (kurang ${e.shortage_qty})`)
+                          )
+                        )
+                          .slice(0, 8)
+                          .join(', ')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

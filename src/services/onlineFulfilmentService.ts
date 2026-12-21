@@ -46,6 +46,10 @@ import {
   type ReprintLocationMode,
 } from './stockReservationService';
 import { reconcilePendingPickingWithWaLogs } from './pickingSync';
+import {
+  applyPromoFreegiftRulesToOrders,
+  type PromoGiftPreviewEntry,
+} from '../utils/promoFreegiftUtils';
 
 export type OnlineMarketplace =
   | 'shopee'
@@ -172,6 +176,8 @@ export interface OnlineOrderItem {
   seller_discount?: number;
   shopee_discount?: number;
   order_financials?: OrderFinancialSummary;
+  promo_gift_id?: string;
+  promo_gift_name?: string;
 }
 
 export interface ManualEditLog {
@@ -270,6 +276,8 @@ export interface OnlineImportSummary {
   ignoredNonActive: number;
   unmappedSkuCount: number;
   urgentResiCount: number;
+  promoGiftOrders?: number;
+  promoGiftOutOfStock?: number;
 }
 
 export interface OnlineImportJob {
@@ -291,6 +299,21 @@ export interface SpecialItemRule {
   checkMode: 'scan' | 'manual_check';
 }
 
+export type PromoFreegiftChannel = 'website' | 'woocommerce';
+
+export interface PromoFreegiftRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  channels: PromoFreegiftChannel[];
+  startDate: string; // YYYY-MM-DD (inklusif, WIB)
+  endDate: string;   // YYYY-MM-DD (inklusif, WIB)
+  minPurchaseAmount: number;
+  isMultiple: boolean;
+  eligibleSkus: string[];
+  giftSkus: string[];
+}
+
 export interface ImportTemplateConfig {
   id: string;
   marketplace: string;
@@ -310,6 +333,7 @@ export interface OnlineFulfilmentSetup {
   maxStoresShown: number;
   minStoreStock: number;
   specialItems: SpecialItemRule[];
+  promoFreegiftRules?: PromoFreegiftRule[];
   importStaleness: {
     regulerWarnMin: number;
     regulerBlockMin: number;
@@ -463,6 +487,7 @@ export interface OnlineImportPreview {
   skippedOrders?: PreviewOrderDiffItem[];
   unmappedSkus: Array<{ sku: string; productName: string; order_no: string }>;
   ordersToUpsert: OnlineOrder[];
+  promoGiftApplied?: PromoGiftPreviewEntry[];
 }
 
 export const COURIER_GROUP_LABELS: Record<CourierGroup, string> = {
@@ -488,6 +513,7 @@ export const DEFAULT_ONLINE_FULFILMENT_SETUP: OnlineFulfilmentSetup = {
     { code: 'BAGBESAR', label: 'Paper Bag Besar', itemType: 'packaging', checkMode: 'manual_check' },
     { code: 'bubblewrap', label: 'Bubble Wrap', itemType: 'packaging', checkMode: 'manual_check' },
   ],
+  promoFreegiftRules: [],
   importStaleness: {
     regulerWarnMin: 60,
     regulerBlockMin: 180,
@@ -2862,6 +2888,7 @@ export function buildOnlineImportPreview(
     nowIso?: string;
     archiveDaysLimit?: number | null;
     handedOverResiSet?: Set<string>;
+    promoGiftApplied?: PromoGiftPreviewEntry[];
   }
 ): OnlineImportPreview {
   const mp: OnlineMarketplace = parsed.marketplace || 'shopee';
@@ -3500,6 +3527,14 @@ export function buildOnlineImportPreview(
     }
   }
 
+  const promoGiftApplied = options.promoGiftApplied || [];
+  const promoGiftOrderNos = new Set(
+    promoGiftApplied.filter((e) => e.assigned.length > 0).map((e) => e.order_no)
+  );
+  const promoGiftOutOfStockOrderNos = new Set(
+    promoGiftApplied.filter((e) => e.out_of_stock).map((e) => e.order_no)
+  );
+
   const summary: OnlineImportSummary = {
     newOrders: newOrders.length,
     preorderOrders: preorderOrders.length,
@@ -3513,6 +3548,12 @@ export function buildOnlineImportPreview(
     ignoredNonActive,
     unmappedSkuCount: unmappedSkus.length,
     urgentResiCount,
+    ...(promoGiftApplied.length > 0
+      ? {
+          promoGiftOrders: promoGiftOrderNos.size,
+          promoGiftOutOfStock: promoGiftOutOfStockOrderNos.size,
+        }
+      : {}),
   };
 
   return {
@@ -3533,6 +3574,52 @@ export function buildOnlineImportPreview(
     skippedOrders,
     unmappedSkus,
     ordersToUpsert,
+    promoGiftApplied,
+  };
+}
+
+/**
+ * Mengevaluasi promo freegift khusus Website & WooCommerce terhadap stok gudang fisik live
+ * (Priority 1-3, dikurangi reservasi picking berjalan). Zero-egress jika tidak ada promo aktif
+ * atau tidak ada pesanan baru yang memenuhi syarat.
+ */
+export async function evaluatePromoFreegiftForImport(
+  parsed: ParsedShopeeWorkbookResult,
+  existingOrders: OnlineOrder[],
+  setup: OnlineFulfilmentSetup,
+  productCatalog: ProductItem[] = []
+): Promise<{ parsed: ParsedShopeeWorkbookResult; promoGiftApplied: PromoGiftPreviewEntry[] }> {
+  const res = await applyPromoFreegiftRulesToOrders({
+    marketplace: parsed.marketplace || 'shopee',
+    parsedOrders: parsed.orders,
+    existingOrders,
+    setup,
+    productCatalog,
+    fetchStockRows: async (skus) =>
+      fetchStockForSkus(skus, { forceRefresh: true }).then((rows) =>
+        rows.map((r) => ({
+          sku: r.sku,
+          lokasi: r.lokasi,
+          area: r.area,
+          sisa_stok: r.sisa_stok,
+        }))
+      ),
+    fetchReservedQtyBySku: async (skus) => {
+      const map = await fetchActivePickingReservationsForSkus(skus, [], { forceRefresh: true });
+      const totals = new Map<string, number>();
+      for (const [sku, entry] of map.entries()) {
+        totals.set(sku, Math.max(0, Number(entry?.totalReserved) || 0));
+      }
+      return totals;
+    },
+    getPriority: (lok, area) => getPickingPriority(lok, area),
+    getArea: (lok, area) => getAreaFromLokasi(lok, area),
+  });
+
+  return {
+    parsed:
+      res.promoGiftApplied.length > 0 ? { ...parsed, orders: res.orders } : parsed,
+    promoGiftApplied: res.promoGiftApplied,
   };
 }
 
@@ -3611,6 +3698,43 @@ export function normalizeOnlineFulfilmentSetup(
       ...DEFAULT_ONLINE_FULFILMENT_SETUP.importStaleness,
       ...(parsed.importStaleness || {}),
     },
+    promoFreegiftRules: Array.isArray(parsed.promoFreegiftRules)
+      ? parsed.promoFreegiftRules
+          .filter((r) => r && typeof r === 'object' && r.id)
+          .map((r) => ({
+            id: String(r.id),
+            name: String(r.name || 'Promo Freegift').trim() || 'Promo Freegift',
+            enabled: r.enabled !== false,
+            channels:
+              Array.isArray(r.channels) && r.channels.length > 0
+                ? r.channels.filter(
+                    (c): c is PromoFreegiftChannel => c === 'website' || c === 'woocommerce'
+                  )
+                : ['website', 'woocommerce'],
+            startDate: String(r.startDate || '').trim(),
+            endDate: String(r.endDate || '').trim(),
+            minPurchaseAmount: Math.max(0, Number(r.minPurchaseAmount) || 0),
+            isMultiple: Boolean(r.isMultiple),
+            eligibleSkus: Array.isArray(r.eligibleSkus)
+              ? Array.from(
+                  new Set(
+                    r.eligibleSkus
+                      .map((s) => String(s || '').trim().toUpperCase())
+                      .filter(Boolean)
+                  )
+                )
+              : [],
+            giftSkus: Array.isArray(r.giftSkus)
+              ? Array.from(
+                  new Set(
+                    r.giftSkus
+                      .map((s) => String(s || '').trim().toUpperCase())
+                      .filter(Boolean)
+                  )
+                )
+              : [],
+          }))
+      : [],
   };
 }
 
