@@ -15,19 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.91.2",
-  "versionCode": 1112,
+  "version": "v2.91.3",
+  "versionCode": 1113,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1112-1959",
-  "releaseTitle": "WMS v2.91.2 — Opsi Semua Produk & Auto-Validasi Simpan Promo Freegift",
+  "buildHash": "wms-261221-v1113-2147",
+  "releaseTitle": "WMS v2.91.3 — Singkatan Kode Store PNK & Setup Alias DealPOS",
   "releaseNotes": [
-    "Menambahkan pilihan eksplisit Semua Produk vs Produk Tertentu Saja pada aturan Promo Freegift Website & WooCommerce",
-    "Memperbaiki kasus simpan promo kosong (promoFreegiftRules: []) dengan auto-validasi & auto-commit form promo yang masih terbuka saat tombol Simpan Pengaturan diklik"
+    "Memetakan PANAKKUKANG_MALL_MAKASSAR menjadi kode singkat PNK (Panakkukang Mall Makassar) di seluruh modul Fulfilment, Tarik Store, dan Diagnosa Hambatan",
+    "Menambahkan pengaturan Singkatan Kode Store/Bazaar di Pengaturan Fulfilment > Prioritas Store & WA serta mencegah badge lokasi panjang menembus kolom Aksi"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.91.2",
+    "versionCode": 1112,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1112-1959",
+    "releaseTitle": "WMS v2.91.2 — Opsi Semua Produk & Auto-Validasi Simpan Promo Freegift",
+    "releaseNotes": [
+      "Menambahkan pilihan eksplisit Semua Produk vs Produk Tertentu Saja pada aturan Promo Freegift Website & WooCommerce",
+      "Memperbaiki kasus simpan promo kosong (promoFreegiftRules: []) dengan auto-validasi & auto-commit form promo yang masih terbuka saat tombol Simpan Pengaturan diklik"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.91.1",
     "versionCode": 1111,
@@ -119,19 +131,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "ONE SET/SET/JUMPSUIT dicek sebelum BOTTOM agar CLOTHING/ONE SET/SKIRT masuk A/H",
       "Slow Moving dinamis 14/30/60 hari (default 60 hari, gabungan Online+Store dari Supabase C 0 egress DB utama, kecualikan produk baru ytd=0) dapat diubah sewaktu-waktu dari Setup & ketiga modal rekomendasi",
       "Fix hidrasi cloud fetchRackCapacityConfig untuk rackUnits, slowMovingWindowDays, & pickingStrategies"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.89.1",
-    "versionCode": 1091,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1091-0951",
-    "releaseTitle": "WMS v2.89.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Replenish & Tarik 4 mode: WH 2 ke WH 1 (RPL-), Koli ke WH 2 F-J (RP2-), WH 1 ke WH 2 (TRK-), dan WH 2 ke Koli (TK2-) lengkap Tugas Picking & SJ A4 QR #OUT",
-      "Setup lokasi mendukung Tag Rak Utama (isMainRack), peran Koli Aktif (R/V/Z/X), Koli Atas (K+Prefix), Koli Perbaikan (CC/DF/PMK/TRANSIT) & preset 1-klik aman",
-      "Status Aktif/Non-Aktif penuh zona (I/J) maupun rentang parsial (mis. F025-F048): lokasi kosong disembunyikan total, yang masih berstok tetap tampil berbadge NON-AKTIF"
     ],
     "minSupportedVersion": "v2.0.0"
   }

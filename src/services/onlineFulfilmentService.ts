@@ -20,7 +20,11 @@ import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 import { lookupProductBySku, getGlobalProductCatalogMap } from '../utils/productLookup';
 import { partialSearchMatch } from '../utils/sortUtils';
 import { formatWaPickingBatchMessage } from '../utils/waPickingFormatter';
-import { getAllStoreStocksForSku } from '../utils/storePullRequestUtils';
+import {
+  getAllStoreStocksForSku,
+  registerCustomStoreCodeAliases,
+  BUILTIN_STORE_CODE_ALIASES,
+} from '../utils/storePullRequestUtils';
 import { getCachedHandoverList } from './pengirimanPaket';
 import {
   expandBatchIdsWithBlokF,
@@ -331,6 +335,7 @@ export interface OnlineFulfilmentSetup {
   preorderSkus: string[];
   autoProcessPreorder: boolean;
   storePriority: string[];
+  storeCodeAliases?: Record<string, string>;
   maxStoresShown: number;
   minStoreStock: number;
   specialItems: SpecialItemRule[];
@@ -506,6 +511,7 @@ export const DEFAULT_ONLINE_FULFILMENT_SETUP: OnlineFulfilmentSetup = {
   preorderSkus: [],
   autoProcessPreorder: false,
   storePriority: ['BTS', 'PIK', 'KLP'],
+  storeCodeAliases: { PANAKKUKANG_MALL_MAKASSAR: 'PNK' },
   maxStoresShown: 3,
   minStoreStock: 1,
   specialItems: [
@@ -3690,9 +3696,21 @@ export function normalizeOnlineFulfilmentSetup(
   raw?: Partial<OnlineFulfilmentSetup> | null
 ): OnlineFulfilmentSetup {
   const parsed = raw || {};
+  const normalizedAliases: Record<string, string> = {};
+  if (parsed.storeCodeAliases && typeof parsed.storeCodeAliases === 'object') {
+    for (const [k, v] of Object.entries(parsed.storeCodeAliases)) {
+      const cleanKey = String(k || '').trim().toUpperCase();
+      const cleanVal = String(v || '').trim().toUpperCase();
+      if (cleanKey && cleanVal) normalizedAliases[cleanKey] = cleanVal;
+    }
+  } else {
+    normalizedAliases.PANAKKUKANG_MALL_MAKASSAR = 'PNK';
+  }
+  registerCustomStoreCodeAliases(normalizedAliases);
   return {
     ...DEFAULT_ONLINE_FULFILMENT_SETUP,
     ...parsed,
+    storeCodeAliases: normalizedAliases,
     onlineWaGroupTarget: resolveOnlineWaGroupTarget(parsed),
     blokFWaGroupTarget: resolveBlokFWaGroupTarget(parsed),
     importStaleness: {
@@ -3848,6 +3866,7 @@ export async function saveOnlineFulfilmentSetup(
     ...setup,
     updated_at: updatedAt,
   };
+  registerCustomStoreCodeAliases(payload.storeCodeAliases || BUILTIN_STORE_CODE_ALIASES);
 
   if (setupTableModeKnown !== 'system_docs') {
     try {

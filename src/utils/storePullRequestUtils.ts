@@ -148,8 +148,58 @@ function isCorruptedPriceAsStock(code: string, qty: number, masterPrice: number)
   return false;
 }
 
+export const BUILTIN_STORE_CODE_ALIASES: Record<string, string> = {
+  PANAKKUKANG_MALL_MAKASSAR: 'PNK',
+  PANAKKUKANGMALLMAKASSAR: 'PNK',
+};
+
+let customStoreCodeAliases: Map<string, string> = new Map();
+
+function compactAliasKey(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[\s_-]+/g, '');
+}
+
+/**
+ * Mendaftarkan alias/singkatan kode store/bazaar kustom dari Pengaturan Fulfilment (0 byte egress).
+ */
+export function registerCustomStoreCodeAliases(
+  aliases?: Record<string, string> | null
+): void {
+  const next = new Map<string, string>();
+  if (aliases && typeof aliases === 'object') {
+    for (const [rawKey, rawVal] of Object.entries(aliases)) {
+      const k = compactAliasKey(rawKey);
+      const v = String(rawVal || '').trim().toUpperCase();
+      if (k && v) next.set(k, v);
+    }
+  }
+  customStoreCodeAliases = next;
+}
+
+/**
+ * Menormalkan nama/key cabang DealPOS yang panjang (mis. PANAKKUKANG_MALL_MAKASSAR) menjadi kode singkat (PNK).
+ */
+export function normalizeStoreChannelCode(rawCode: string): string {
+  const clean = String(rawCode || '').trim().toUpperCase();
+  if (!clean) return '';
+  const compact = compactAliasKey(clean);
+  if (customStoreCodeAliases.has(compact)) {
+    return customStoreCodeAliases.get(compact)!;
+  }
+  if (BUILTIN_STORE_CODE_ALIASES[clean]) {
+    return BUILTIN_STORE_CODE_ALIASES[clean];
+  }
+  if (BUILTIN_STORE_CODE_ALIASES[compact]) {
+    return BUILTIN_STORE_CODE_ALIASES[compact];
+  }
+  return clean;
+}
+
 export function resolveStoreFullName(storeCode: string): string {
-  const clean = String(storeCode || '').trim().toUpperCase();
+  const clean = normalizeStoreChannelCode(storeCode);
   if (!clean) return '-';
   if (STORE_CODE_TO_FULL_NAME[clean]) return STORE_CODE_TO_FULL_NAME[clean];
   const resolved = getFullStoreName(clean);
@@ -181,18 +231,38 @@ export function getAllStoreStocksForSku(
   const dpB = dpMap?.b && typeof dpMap.b === 'object' ? dpMap.b : {};
 
   const prioritySet = new Set(
-    storePriority.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)
+    storePriority.map((s) => normalizeStoreChannelCode(s)).filter(Boolean)
   );
   const options: StoreStockOption[] = [];
   const seen = new Set<string>();
 
+  // Buat indeks nilai ter-normalisasi agar alias seperti PANAKKUKANG_MALL_MAKASSAR langsung cocok dengan PNK
+  const findNormalizedQty = (
+    map: Record<string, unknown>,
+    targetCode: string,
+    allowTp: boolean
+  ): unknown => {
+    if (!map || typeof map !== 'object') return undefined;
+    if (targetCode in map) return map[targetCode];
+    for (const [k, v] of Object.entries(map)) {
+      if (!allowTp && String(k || '').trim().toUpperCase() === 'TP') continue;
+      if (normalizeStoreChannelCode(k) === targetCode) return v;
+    }
+    return undefined;
+  };
+
   for (const prioCode of storePriority) {
-    const code = String(prioCode || '').trim().toUpperCase();
+    const code = normalizeStoreChannelCode(prioCode);
     if (!code || seen.has(code) || NON_STORE_CHANNEL_KEYS.has(code)) continue;
     const rawVal =
       code === 'TP'
-        ? dpCabang[code] ?? dpB[code] ?? bMap[code]
-        : dpCabang[code] ?? dpB[code] ?? dpMap[code] ?? bMap[code];
+        ? findNormalizedQty(dpCabang, code, true) ??
+          findNormalizedQty(dpB, code, true) ??
+          findNormalizedQty(bMap, code, true)
+        : findNormalizedQty(dpCabang, code, true) ??
+          findNormalizedQty(dpB, code, true) ??
+          findNormalizedQty(dpMap, code, false) ??
+          findNormalizedQty(bMap, code, true);
     const qty = Number(rawVal) || 0;
     if (qty > 0 && !isCorruptedPriceAsStock(code, qty, masterPrice)) {
       seen.add(code);
@@ -212,9 +282,11 @@ export function getAllStoreStocksForSku(
     { map: bMap, allowTp: true },
   ]) {
     for (const [k, v] of Object.entries(sourceSpec.map)) {
-      const code = String(k || '').trim().toUpperCase();
+      const rawKey = String(k || '').trim().toUpperCase();
+      if (!rawKey || NON_STORE_CHANNEL_KEYS.has(rawKey)) continue;
+      if (!sourceSpec.allowTp && rawKey === 'TP') continue;
+      const code = normalizeStoreChannelCode(rawKey);
       if (!code || seen.has(code) || NON_STORE_CHANNEL_KEYS.has(code)) continue;
-      if (!sourceSpec.allowTp && code === 'TP') continue;
       const qty = Number(v) || 0;
       if (qty > 0 && !isCorruptedPriceAsStock(code, qty, masterPrice)) {
         seen.add(code);
@@ -229,11 +301,13 @@ export function getAllStoreStocksForSku(
   }
 
   for (const fb of fallbackStoreStocks) {
-    const code = String(fb.store || '').trim().toUpperCase();
+    const rawKey = String(fb.store || '').trim().toUpperCase();
+    const code = normalizeStoreChannelCode(rawKey);
     const qty = Number(fb.qty) || 0;
     if (
       !code ||
       seen.has(code) ||
+      NON_STORE_CHANNEL_KEYS.has(rawKey) ||
       NON_STORE_CHANNEL_KEYS.has(code) ||
       qty <= 0 ||
       isCorruptedPriceAsStock(code, qty, masterPrice)

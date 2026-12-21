@@ -4,6 +4,12 @@
 
 ---
 
+## v2.91.3 — 21 Desember 2026
+- **Singkatan Kode Store/Bazaar (`PANAKKUKANG_MALL_MAKASSAR → PNK`), Setup Alias di Pengaturan Fulfilment & Fix Overflow Badge Lokasi (`src/services/gasManualShipment.ts`, `src/utils/storePullRequestUtils.ts`, `src/services/onlineFulfilmentService.ts`, `src/services/pickingZoneAndAuditService.ts`, `OnlineFulfilmentSetupModal.tsx`, `OnlineMarketplaceTab.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
+  - Menambahkan kode resmi **`PNK: 'Panakkukang Mall Makassar'`** ke `STORE_CODE_TO_FULL_NAME` serta pemetaan otomatis `PANAKKUKANG_MALL_MAKASSAR → PNK` (`BUILTIN_STORE_CODE_ALIASES` & `normalizeStoreChannelCode`) pada `getAllStoreStocksForSku`, `resolveStoreFullName`, dan `diagnosePickingObstaclesForSkus`.
+  - Menambahkan section **`Singkatan Kode Store / Bazaar (Dari DealPOS)`** di `OnlineFulfilmentSetupModal` (tab `Prioritas Store & WA`, disimpan di `OnlineFulfilmentSetup.storeCodeAliases` tanpa migrasi SQL, disinkronkan via `registerCustomStoreCodeAliases` pada `normalizeOnlineFulfilmentSetup` & `saveOnlineFulfilmentSetup`).
+  - Mencegah pill stok Store panjang menembus kolom `AKSI` dengan menambahkan `max-w-full truncate` + tooltip nama lengkap (`resolveStoreFullName`) di `OnlineMarketplaceTab`, `ShopeeTab`, dan `TikTokTab`.
+
 ## v2.91.2 — 21 Desember 2026
 - **Opsi `Semua Produk` vs `Produk Tertentu Saja` & Anti-Hilang Draft Promo Freegift Saat Simpan (`src/services/onlineFulfilmentService.ts`, `src/utils/promoFreegiftUtils.ts`, `PromoFreegiftSetupSection.tsx`, `OnlineFulfilmentSetupModal.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
   - Menambahkan pilihan eksplisit **`applyToAllProducts`** (`Produk Tertentu Saja` vs `Semua Produk`) agar admin dapat membuat promo berlaku untuk semua produk jual (sebelum ongkir) tanpa takut salah kosongkan daftar SKU.

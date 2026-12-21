@@ -71,6 +71,9 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
     if (!Array.isArray(cloned.promoFreegiftRules)) {
       cloned.promoFreegiftRules = [];
     }
+    if (!cloned.storeCodeAliases || typeof cloned.storeCodeAliases !== 'object') {
+      cloned.storeCodeAliases = { PANAKKUKANG_MALL_MAKASSAR: 'PNK' };
+    }
     return cloned;
   });
   const [activeTab, setActiveTab] = useState<SetupTab>(
@@ -85,6 +88,8 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
   const [newSpecialType, setNewSpecialType] = useState<'gift' | 'packaging'>('gift');
   const [newSpecialCheck, setNewSpecialCheck] = useState<'manual_check' | 'scan'>('manual_check');
   const [newStoreCode, setNewStoreCode] = useState('');
+  const [newAliasSource, setNewAliasSource] = useState('');
+  const [newAliasShort, setNewAliasShort] = useState('');
   const [newWaPhone, setNewWaPhone] = useState('');
   const [copiedSqlHint, setCopiedSqlHint] = useState(false);
   const promoFlushRef = useRef<(() => PromoFlushResult) | null>(null);
@@ -143,6 +148,24 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
     if (draft.storePriority.includes(clean)) return;
     setDraft({ ...draft, storePriority: [...draft.storePriority, clean] });
     setNewStoreCode('');
+  };
+
+  const handleAddStoreAlias = () => {
+    const src = newAliasSource.trim().toUpperCase();
+    const shortCode = newAliasShort.trim().toUpperCase();
+    if (!src || !shortCode) {
+      onShowToast('Isi nama panjang di DealPOS dan kode singkatnya.', 'warning');
+      return;
+    }
+    setDraft({
+      ...draft,
+      storeCodeAliases: {
+        ...(draft.storeCodeAliases || {}),
+        [src]: shortCode,
+      },
+    });
+    setNewAliasSource('');
+    setNewAliasShort('');
   };
 
   const handleAddWaPhone = () => {
@@ -689,6 +712,67 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
                     </div>
                   ))}
                 </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div>
+                  <h3 className="font-bold text-slate-900 dark:text-white">
+                    Singkatan Kode Store / Bazaar (Dari DealPOS)
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Menyingkat nama cabang panjang dari DealPOS (mis. <span className="font-mono">PANAKKUKANG_MALL_MAKASSAR</span> → <span className="font-mono font-bold">PNK</span>) agar rapi di kolom Lokasi, cetakan A4, dan modal Tarik Store.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_110px_auto] gap-2">
+                  <input
+                    type="text"
+                    value={newAliasSource}
+                    onChange={(e) => setNewAliasSource(e.target.value)}
+                    placeholder="Nama di DealPOS (mis. PANAKKUKANG_MALL_MAKASSAR)"
+                    className="w-full min-w-0 py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono uppercase placeholder:normal-case placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition-colors"
+                  />
+                  <input
+                    type="text"
+                    value={newAliasShort}
+                    onChange={(e) => setNewAliasShort(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddStoreAlias())}
+                    placeholder="Kode (PNK)"
+                    className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono uppercase placeholder:normal-case placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddStoreAlias}
+                    className="py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 shrink-0 transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Singkatan</span>
+                  </button>
+                </div>
+                {Object.keys(draft.storeCodeAliases || {}).length > 0 && (
+                  <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-900">
+                    {Object.entries(draft.storeCodeAliases || {}).map(([src, shortCode]) => (
+                      <div key={src} className="px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0 flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="font-mono text-slate-600 dark:text-slate-300 truncate">{src}</span>
+                          <span className="text-slate-400">→</span>
+                          <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">{shortCode}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = { ...(draft.storeCodeAliases || {}) };
+                            delete next[src];
+                            setDraft({ ...draft, storeCodeAliases: next });
+                          }}
+                          aria-label={`Hapus singkatan ${src}`}
+                          className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 shrink-0 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">

@@ -11,6 +11,7 @@ import {
   saveSystemDoc,
 } from './supabase';
 import { lookupProductBySku, buildProductLookupMap } from '../utils/productLookup';
+import { normalizeStoreChannelCode } from '../utils/storePullRequestUtils';
 import { formatWaPickingBatchMessage } from '../utils/waPickingFormatter';
 import { sendFonnteMessage, DEFAULT_BLOK_F_PICKING_WA_GROUP } from './whatsapp';
 import { loadLocalRackCapacityConfig, type PickingChannelId } from './rackCapacityService';
@@ -1139,7 +1140,7 @@ export async function diagnosePickingObstaclesForSkus(
       const storeStocks: Array<{ store: string; qty: number }> = [];
       const seenStores = new Set<string>();
       for (const storeCode of storePriority) {
-        const code = String(storeCode || '').trim().toUpperCase();
+        const code = normalizeStoreChannelCode(storeCode);
         if (!code || seenStores.has(code) || NON_STORE_DIAG_KEYS.has(code)) continue;
         seenStores.add(code);
         const rawVal =
@@ -1156,9 +1157,11 @@ export async function diagnosePickingObstaclesForSkus(
         { map: bMap, allowTp: true },
       ]) {
         for (const [k, v] of Object.entries(sourceSpec.map)) {
-          const code = String(k || '').trim().toUpperCase();
+          const rawKey = String(k || '').trim().toUpperCase();
+          if (!rawKey || NON_STORE_DIAG_KEYS.has(rawKey)) continue;
+          if (!sourceSpec.allowTp && rawKey === 'TP') continue;
+          const code = normalizeStoreChannelCode(rawKey);
           if (!code || seenStores.has(code) || NON_STORE_DIAG_KEYS.has(code)) continue;
-          if (!sourceSpec.allowTp && code === 'TP') continue;
           const q = Number(v) || 0;
           if (q > 0 && !isCorruptedTpPrice(code, q)) {
             seenStores.add(code);

@@ -112,6 +112,7 @@ import {
 import {
   adaptOnlineOrdersForStorePull,
   getOrderStorePullStatus,
+  resolveStoreFullName,
   OrderStorePullStatus,
   StorePullFilterMode,
 } from '../../utils/storePullRequestUtils';
@@ -3008,7 +3009,8 @@ export const ShopeeTab: React.FC<ShopeeTabProps> = ({
                                           {displayStoreStocks.map((s) => (
                                             <span
                                               key={s.store}
-                                              className="inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold border bg-rose-50 text-rose-600 border-rose-300 dark:bg-rose-950/60 dark:text-rose-400 dark:border-rose-800"
+                                              title={`${resolveStoreFullName(s.store)} (${s.qty} pcs)`}
+                                              className="inline-flex items-center max-w-full truncate px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold border bg-rose-50 text-rose-600 border-rose-300 dark:bg-rose-950/60 dark:text-rose-400 dark:border-rose-800"
                                             >
                                               {s.store} [{s.qty}]
                                             </span>

@@ -77,6 +77,7 @@ export const STORE_CODE_TO_FULL_NAME: Record<string, string> = {
   PHB: 'Paskal Hyper Square Bandung',
   PIM: 'Pondok Indah Mall',
   PMS: 'Pakuwon Mall Surabaya',
+  PNK: 'Panakkukang Mall Makassar',
   BPMS: 'Bazaar Pakuwon Mall Surabaya',
   SPM: 'Sun Plaza Medan',
   TP: 'Tunjungan Plaza Surabaya',
