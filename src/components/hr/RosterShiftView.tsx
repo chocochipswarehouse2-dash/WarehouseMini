@@ -35,7 +35,12 @@ import {
   ClipboardCheck,
 } from 'lucide-react';
 import { UserSession, RosterShiftRecord, KaryawanRecord, MasterShiftRecord, PerijinanCutiRecord, PresensiRecord } from '../../types';
-import { hasPermission, isSuperadmin } from '../../services/permissions';
+import { canManageRosterShift, hasPermission, isSuperadmin } from '../../services/permissions';
+import {
+  WORK_BUILDING_OPTIONS,
+  getBuildingShortLabel,
+  getBuildingBadgeClass,
+} from '../../utils/hrLocationUtils';
 import {
   fetchRosterShiftList,
   fetchKaryawanDirectory,
@@ -197,19 +202,10 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
   } | null>(null);
   const [savingAbsensi, setSavingAbsensi] = useState<boolean>(false);
 
-  // Access check: Pengaturan/Edit/Hapus Shift HANYA terbuka untuk Admin, Superadmin & HR Approval
+  // Access check: Pengaturan/Edit/Hapus Shift untuk Admin, Superadmin, Manager, HR, atau izin `menu_hr_roster_manage`
   const userIsAdmin = useMemo(() => {
     if (!session) return false;
-    const roleLower = String(session.role || '').trim().toLowerCase();
-    return (
-      isSuperadmin(session) ||
-      roleLower === 'admin' ||
-      roleLower === 'superadmin' ||
-      roleLower === 'manager' ||
-      roleLower === 'hr' ||
-      roleLower === 'hr & admin' ||
-      hasPermission(session, 'menu_hr_approval')
-    );
+    return canManageRosterShift(session);
   }, [session]);
 
   // View & Filter States (Default to 'monthly' matrix so Admin can immediately manage a full month for all employees)
@@ -233,8 +229,9 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
 
   // Interactive Matrix Brush & Staging Drafts (Zero-Modal Fast Editing for 1 Month x Many Employees)
   const [activeBrushShift, setActiveBrushShift] = useState<string>('Shift 1'); // 'Shift 1' | 'Shift 2' | 'Shift 3' | 'Shift 3a' | 'Shift 3b' | 'Libur' | 'Cuti' | 'Izin' | 'MODAL'
+  const [activeBrushWarehouseId, setActiveBrushWarehouseId] = useState<string>(''); // '' = ikuti gedung default karyawan
   const [isMousePainting, setIsMousePainting] = useState<boolean>(false);
-  const [matrixDrafts, setMatrixDrafts] = useState<Record<string, { nik: string; tanggal: string; shift: string; keterangan?: string }>>({});
+  const [matrixDrafts, setMatrixDrafts] = useState<Record<string, { nik: string; tanggal: string; shift: string; keterangan?: string; warehouse_id?: string | null }>>({});
   const [selectedMatrixNiks, setSelectedMatrixNiks] = useState<string[]>([]);
   const [bulkMonthShiftPattern, setBulkMonthShiftPattern] = useState<string>('Shift 1'); // 'Shift 1' | 'Shift 2' | 'Shift 3' | 'Shift 3a' | 'Shift 3b' | 'ROTASI_MINGGUAN' | 'SPLIT_TIM_1_2'
   const [bulkMonthOffRule, setBulkMonthOffRule] = useState<string>('OFF_0'); // Default Pola Reguler: Libur Hari Minggu ('OFF_0')
@@ -1261,6 +1258,11 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
         tanggal: dateStr,
         shift: shiftToUse,
         keterangan: shiftToUse === 'Libur' ? 'Libur Rutin' : 'Jadwal Bulanan',
+        ...(shiftToUse !== 'Libur' && activeBrushWarehouseId
+          ? { warehouse_id: activeBrushWarehouseId }
+          : activeBrushWarehouseId === ''
+          ? {}
+          : { warehouse_id: null }),
       },
     }));
   };
@@ -1388,7 +1390,7 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
 
   // Save all staged matrixDrafts to Supabase in 1 batch
   const handleSaveAllMatrixDrafts = async (
-    overrideDrafts?: Record<string, { nik: string; tanggal: string; shift: string; keterangan?: string }>
+    overrideDrafts?: Record<string, { nik: string; tanggal: string; shift: string; keterangan?: string; warehouse_id?: string | null }>
   ) => {
     const sourceMap = overrideDrafts || matrixDrafts;
     const draftValues = Object.values(sourceMap) as Array<{
@@ -1396,6 +1398,7 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
       tanggal: string;
       shift: string;
       keterangan?: string;
+      warehouse_id?: string | null;
     }>;
     if (draftValues.length === 0) return;
 
@@ -1410,6 +1413,7 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
           jam_masuk: hrs.jamMasuk || '',
           jam_pulang: hrs.jamPulang || '',
           keterangan: d.keterangan || 'Jadwal Reguler Bulanan',
+          ...(d.warehouse_id !== undefined ? { warehouse_id: d.warehouse_id } : {}),
         };
       });
 
@@ -1479,6 +1483,7 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
         shift: sName,
         jam_masuk: hours.jamMasuk,
         jam_pulang: hours.jamPulang,
+        warehouse_id: shift.warehouse_id || null,
         keterangan: shift.keterangan || '',
       });
     } else {
@@ -1493,6 +1498,7 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
         shift: sName,
         jam_masuk: hours.jamMasuk,
         jam_pulang: hours.jamPulang,
+        warehouse_id: null,
         keterangan: '',
       });
     }
@@ -3395,6 +3401,19 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
                       </button>
                     );
                   })}
+                  <select
+                    value={activeBrushWarehouseId}
+                    onChange={(e) => setActiveBrushWarehouseId(e.target.value)}
+                    title="Lokasi gedung harian saat mengecat shift (opsional override)"
+                    className="ml-1 px-2 py-1 rounded-xl text-[11px] font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 shrink-0 focus:outline-none focus:border-indigo-500"
+                  >
+                    <option value="">Gedung: Default</option>
+                    {WORK_BUILDING_OPTIONS.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        Gedung: {w.shortLabel}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               ) : (
                 <div className="text-[11px] text-slate-500 font-semibold">
@@ -3693,6 +3712,10 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
                           const draft = matrixDrafts[cellKey];
                           const savedRec = rosterByNikDate.get(cellKey);
                           const effectiveShift = draft ? draft.shift : savedRec?.shift || '';
+                          const effectiveWarehouseId =
+                            draft && draft.warehouse_id !== undefined
+                              ? draft.warehouse_id
+                              : savedRec?.warehouse_id || null;
                           const shortCode = getShortShiftCode(effectiveShift);
                           const badgeStyle = getShiftBadgeStyle(effectiveShift);
                           const isDraft = Boolean(draft);
@@ -3702,8 +3725,10 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
                               key={day.dateStr}
                               type="button"
                               title={`${k.nama} (${day.dateStr}): ${effectiveShift || 'Belum diatur'}${
-                                savedRec?.keterangan ? ` — ${savedRec.keterangan}` : ''
-                              }${isDraft ? ' [Draft Belum Disimpan]' : ''}`}
+                                effectiveWarehouseId ? ` · Gedung: ${getBuildingShortLabel(effectiveWarehouseId)}` : ''
+                              }${savedRec?.keterangan ? ` — ${savedRec.keterangan}` : ''}${
+                                isDraft ? ' [Draft Belum Disimpan]' : ''
+                              }`}
                               onClick={() => {
                                 if (!userIsAdmin) return;
                                 paintMatrixCell(k.nik, day.dateStr);
@@ -3716,13 +3741,20 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
                                 isDraft ? 'ring-2 ring-amber-400 dark:ring-amber-500' : ''
                               }`}
                             >
-                              <span
-                                className={`text-[9px] font-mono leading-none self-start ${
-                                  day.isWeekend ? 'font-black text-rose-600 dark:text-rose-400' : 'opacity-75'
-                                }`}
-                              >
-                                {String(day.dayNum).padStart(2, '0')}
-                              </span>
+                              <div className="w-full flex items-center justify-between leading-none">
+                                <span
+                                  className={`text-[9px] font-mono ${
+                                    day.isWeekend ? 'font-black text-rose-600 dark:text-rose-400' : 'opacity-75'
+                                  }`}
+                                >
+                                  {String(day.dayNum).padStart(2, '0')}
+                                </span>
+                                {effectiveWarehouseId && (
+                                  <span className="text-[7px] font-black px-0.5 rounded bg-black/10 dark:bg-white/15">
+                                    {getBuildingShortLabel(effectiveWarehouseId).replace(/\s+/g, '')}
+                                  </span>
+                                )}
+                              </div>
                               <span
                                 className={`font-black leading-none ${
                                   shortCode === 'BOLOS' ? 'text-[8.5px] tracking-tighter' : 'text-[10px]'
@@ -3935,8 +3967,12 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
                             >
                               <div
                                 title={`${k.nama} (${day.dateStr}): ${effectiveShift || 'Belum diatur'}${
-                                  savedRec?.keterangan ? ` — ${savedRec.keterangan}` : ''
-                                }${isDraft ? ' [Draft Belum Disimpan]' : ''}`}
+                                  (draft?.warehouse_id ?? savedRec?.warehouse_id)
+                                    ? ` · Gedung: ${getBuildingShortLabel(draft?.warehouse_id ?? savedRec?.warehouse_id)}`
+                                    : ''
+                                }${savedRec?.keterangan ? ` — ${savedRec.keterangan}` : ''}${
+                                  isDraft ? ' [Draft Belum Disimpan]' : ''
+                                }`}
                                 className={`w-full py-1.5 px-0.5 rounded-lg font-black border transition-all relative ${
                                   shortCode === 'BOLOS' ? 'text-[8.5px] sm:text-[9px] tracking-tighter' : 'text-[10px]'
                                 } ${
@@ -3948,6 +3984,15 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
                                 }`}
                               >
                                 {shortCode}
+                                {(draft?.warehouse_id ?? savedRec?.warehouse_id) && (
+                                  <span
+                                    className={`block text-[7.5px] leading-tight mt-0.5 px-0.5 rounded border font-extrabold ${getBuildingBadgeClass(
+                                      draft?.warehouse_id ?? savedRec?.warehouse_id
+                                    )}`}
+                                  >
+                                    {getBuildingShortLabel(draft?.warehouse_id ?? savedRec?.warehouse_id)}
+                                  </span>
+                                )}
                               </div>
                             </td>
                           );
@@ -4453,6 +4498,33 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
                 <div>
                   <strong>Sinkronisasi Presensi Otomatis:</strong> Mengubah shift ini akan langsung memperbarui kalkulasi keterlambatan presensi karyawan pada tanggal tersebut.
                 </div>
+              </div>
+
+              {/* Lokasi Kerja Harian (Override Gedung) */}
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  Lokasi Gedung Harian (Opsional Override)
+                </label>
+                <select
+                  value={editingShift.warehouse_id || ''}
+                  onChange={(e) =>
+                    setEditingShift({
+                      ...editingShift,
+                      warehouse_id: e.target.value ? e.target.value : null,
+                    })
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none focus:border-primary-500 dark:text-white font-semibold"
+                >
+                  <option value="">Ikuti Gedung Default Karyawan</option>
+                  {WORK_BUILDING_OPTIONS.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Gunakan jika karyawan diperbantukan sementara ke gedung lain tanpa mengubah master karyawan.
+                </p>
               </div>
 
               {/* Keterangan */}

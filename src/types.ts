@@ -150,10 +150,14 @@ export type UserPermissionKey =
   | 'menu_ops_analisa_balancing'
   // KARYAWAN & PRESENSI
   | 'menu_hr_karyawan'
+  | 'action_hr_edit_karyawan'
   | 'menu_hr_presensi'
   | 'menu_hr_roster'
+  | 'menu_hr_roster_manage'
   | 'menu_hr_lembur_cuti'
   | 'menu_hr_approval'
+  | 'menu_hr_rekap_gaji'
+  | 'action_hr_view_salary'
   // ACTION / EXTRA
   | 'action_cetak_label'
   | 'action_cetak_barcode'
@@ -170,6 +174,9 @@ export type UserPermissions = {
   [K in UserPermissionKey]?: boolean;
 };
 
+export type AccountType = 'employee' | 'store' | 'shared_ops' | 'admin_management';
+export type HrScope = 'none' | 'self' | 'warehouse' | 'all';
+
 export interface WmsUser {
   id?: string;
   username: string;
@@ -184,6 +191,9 @@ export interface WmsUser {
   email?: string;
   store_code?: string;
   store_name?: string;
+  account_type?: AccountType;
+  allowed_warehouse_ids?: string[];
+  hr_scope?: HrScope;
 }
 
 export interface UserSession {
@@ -201,6 +211,9 @@ export interface UserSession {
   email?: string;
   store_code?: string;
   store_name?: string;
+  account_type?: AccountType;
+  allowed_warehouse_ids?: string[];
+  hr_scope?: HrScope;
 }
 
 export interface KaryawanRecord {
@@ -208,9 +221,9 @@ export interface KaryawanRecord {
   nama: string;
   divisi: string;
   jabatan?: string;
-  username: string;
+  username?: string;
   password?: string;
-  role: string;
+  role?: string;
   gaji_pokok?: number;
   tunjangan?: number;
   rate_lembur?: number;
@@ -219,11 +232,13 @@ export interface KaryawanRecord {
   no_hp?: string;
   tgl_lahir?: string;
   tgl_bergabung?: string;
+  tgl_keluar?: string;
   alamat?: string;
   hobi?: string;
   kontak_darurat?: string;
   foto?: string;
   status_aktif?: boolean;
+  warehouse_ids?: string[];
   created_at?: string;
   updated_at?: string;
 }
@@ -245,6 +260,8 @@ export interface RosterShiftRecord {
   shift: string;
   jam_masuk?: string;
   jam_pulang?: string;
+  warehouse_id?: string | null;
+  warehouse_ids_extra?: string[] | null;
   keterangan?: string;
   created_at?: string;
   nama?: string;
@@ -258,6 +275,9 @@ export interface PresensiRecord {
   status: string;
   jam_masuk?: string | null;
   jam_pulang?: string | null;
+  checkin_warehouse_id?: string | null;
+  checkin_location_id?: string | null;
+  checkin_distance_m?: number | null;
   catatan?: string | null;
   created_at?: string;
   nama?: string;
@@ -371,6 +391,9 @@ export interface LocalUserRecord {
   email?: string;
   store_code?: string;
   store_name?: string;
+  account_type?: AccountType;
+  allowed_warehouse_ids?: string[];
+  hr_scope?: HrScope;
 }
 
 export interface ProductItem {

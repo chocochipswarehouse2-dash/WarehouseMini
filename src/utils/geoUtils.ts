@@ -1,4 +1,5 @@
 import { saveWmsSettings } from '../services/settings';
+import { isWarehouseCovered } from './hrLocationUtils';
 /**
  * GEOLOCATION & MULTI-LOCATION GEOFENCING UTILITIES FOR WMS PRESENSI
  * ==============================================================================
@@ -13,6 +14,8 @@ export interface PresensiLocationItem {
   latitude: number;
   longitude: number;
   radiusMeters: number; // Toleransi radius (default: 25m, bisa 10m)
+  /** Tautan opsional ke ID gedung kerja (gudang_1 / gudang_3_wh_new / gudang_2_blok_f) */
+  warehouseId?: string;
   accessMode?: 'all' | 'specific';
   allowedNikList?: string[]; // Jika kosong atau berisi '*', berlaku untuk semua karyawan. Jika berisi list NIK, hanya staf tersebut yang bisa absen di sini.
 }
@@ -164,7 +167,8 @@ export function evaluateUserLocationMatch(
   userLng: number,
   userNik: string,
   config: PresensiLocationConfig,
-  accuracy?: number
+  accuracy?: number,
+  effectiveWarehouseIds?: string[]
 ): {
   isWithin: boolean;
   matchedLocation: PresensiLocationItem | null;
@@ -203,11 +207,18 @@ export function evaluateUserLocationMatch(
 
   for (const loc of locs) {
     const dist = calculateHaversineDistance(userLat, userLng, loc.latitude, loc.longitude);
-    const isAllowed =
-      loc.accessMode !== 'specific' ||
-      !loc.allowedNikList ||
-      loc.allowedNikList.includes('*') ||
-      loc.allowedNikList.includes(userNik);
+    // Jika titik GPS terhubung ke gedung kerja DAN gedung efektif karyawan hari ini tersedia,
+    // validasi otomatis mengikuti jadwal shift/penempatan gedung hari tersebut.
+    // Jika tidak, fallback ke aturan lama (accessMode / allowedNikList).
+    const useWarehouseRule = Boolean(
+      loc.warehouseId && effectiveWarehouseIds && effectiveWarehouseIds.length > 0
+    );
+    const isAllowed = useWarehouseRule
+      ? isWarehouseCovered(effectiveWarehouseIds, loc.warehouseId)
+      : loc.accessMode !== 'specific' ||
+        !loc.allowedNikList ||
+        loc.allowedNikList.includes('*') ||
+        loc.allowedNikList.includes(userNik);
 
     // Buffer akurasi GPS jika berada di dalam ruangan / warehouse
     const accuracyBuffer = accuracy && accuracy > 0 ? Math.min(accuracy * 0.5, 20) : 0;

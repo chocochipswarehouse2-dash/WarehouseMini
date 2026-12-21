@@ -38,7 +38,11 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import { isSuperadmin, hasPermission } from '../../services/permissions';
+import {
+  canAccessHrRekapGaji,
+  canViewHrSalary,
+  isSuperadmin,
+} from '../../services/permissions';
 import {
   updateLemburStatus,
   updateLemburRecord,
@@ -71,6 +75,7 @@ import {
 } from '../../types';
 import {
   fetchKaryawanDirectory,
+  fetchKaryawanPayrollMaster,
   fetchPresensiRange,
   fetchLemburRecords,
   fetchCutiRecords,
@@ -107,7 +112,8 @@ interface HrRekapViewProps {
 }
 
 export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }) => {
-  const isAdmin = isSuperadmin(session) || session?.role === 'Super Admin' || session?.role === 'Manager' || hasPermission(session, 'menu_hr_approval');
+  const isAdmin = canAccessHrRekapGaji(session);
+  const canSeeSalary = canViewHrSalary(session);
 
   // Modal Edit States
   const [editingLembur, setEditingLembur] = useState<LemburRecord | null>(null);
@@ -170,10 +176,12 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
   const [izinPulangList, setIzinPulangList] = useState<IzinPulangAwalRecord[]>([]);
 
   const loadData = useCallback(async () => {
+    if (!isAdmin) return;
     setLoading(true);
     try {
-      const [karyawans, presensis, lemburs, cutis, rosters, izins] = await Promise.all([
+      const [karyawans, payrollMaster, presensis, lemburs, cutis, rosters, izins] = await Promise.all([
         fetchKaryawanDirectory(),
+        canSeeSalary ? fetchKaryawanPayrollMaster().catch(() => []) : Promise.resolve([]),
         fetchPresensiRange(startDate, endDate),
         fetchLemburRecords(undefined, startDate, endDate),
         fetchCutiRecords(undefined, startDate, endDate),
@@ -181,7 +189,22 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
         fetchIzinPulangAwalList(undefined, startDate, endDate),
       ]);
 
-      setKaryawanList(karyawans);
+      const payByNik = new Map<string, KaryawanRecord>();
+      payrollMaster.forEach((p) => payByNik.set(String(p.nik || '').trim().toUpperCase(), p));
+      const mergedKaryawan = karyawans.map((k) => {
+        const pay = payByNik.get(String(k.nik || '').trim().toUpperCase());
+        return pay
+          ? {
+              ...k,
+              gaji_pokok: pay.gaji_pokok,
+              tunjangan: pay.tunjangan,
+              rate_lembur: pay.rate_lembur,
+              saldo_kasbon: pay.saldo_kasbon,
+            }
+          : k;
+      });
+
+      setKaryawanList(mergedKaryawan);
       setPresensiList(presensis);
       setLemburList(lemburs);
       setCutiList(cutis);
@@ -193,7 +216,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
     } finally {
       setLoading(false);
     }
-  }, [startDate, endDate, onShowToast]);
+  }, [isAdmin, canSeeSalary, startDate, endDate, onShowToast]);
 
   useEffect(() => {
     loadData();
@@ -1117,6 +1140,21 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
 
     onShowToast(`File CSV Rekap ${activeTab} berhasil diunduh!`, 'success');
   };
+
+  if (!isAdmin) {
+    return (
+      <div className="min-h-[65vh] flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white dark:bg-[#101726] border border-slate-200 dark:border-slate-800 rounded-3xl p-8 text-center shadow-lg space-y-2">
+          <h2 className="text-lg font-black text-slate-900 dark:text-white">
+            Akses Rekap &amp; Gaji Dibatasi
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+            Halaman <b>Rekap &amp; Gaji (Payroll)</b> sekarang terpisah dari izin Approval HR. Hubungi Superadmin jika akun Anda memerlukan izin <b>Menu Rekap &amp; Gaji</b>.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-2 sm:p-3 w-full max-w-full space-y-3 pb-24 text-slate-800 dark:text-slate-100">

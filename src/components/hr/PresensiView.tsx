@@ -83,6 +83,11 @@ import {
   PublishedEmployeePayslip,
 } from '../../services/hrPayslipService';
 import {
+  WORK_BUILDING_OPTIONS,
+  getBuildingShortLabel,
+  resolveEmployeeWarehousesForDate,
+} from '../../utils/hrLocationUtils';
+import {
   getPresensiLocationConfig,
   savePresensiLocationConfig,
   calculateHaversineDistance,
@@ -647,7 +652,17 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
     handleDetectUserLocation(true);
   }, [handleDetectUserLocation]);
 
-  // Evaluasi Multi-Lokasi Presensi
+  // Evaluasi Multi-Lokasi Presensi (otomatis mengikuti gedung default / override jadwal shift hari ini)
+  const myKaryawanRecord = useMemo(() => {
+    const key = String(userNik || '').trim().toUpperCase();
+    return karyawanList.find((k) => String(k.nik || '').trim().toUpperCase() === key) || null;
+  }, [karyawanList, userNik]);
+
+  const effectiveWorkWarehouseIds = useMemo(() => {
+    if (!myKaryawanRecord && !todayRoster) return undefined;
+    return resolveEmployeeWarehousesForDate(myKaryawanRecord, todayRoster);
+  }, [myKaryawanRecord, todayRoster]);
+
   const locationMatch = useMemo(() => {
     if (!currentCoords) return null;
     return evaluateUserLocationMatch(
@@ -655,9 +670,10 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
       currentCoords.lng,
       userNik,
       locationConfig,
-      currentCoords.accuracy
+      currentCoords.accuracy,
+      effectiveWorkWarehouseIds
     );
-  }, [currentCoords, userNik, locationConfig]);
+  }, [currentCoords, userNik, locationConfig, effectiveWorkWarehouseIds]);
 
   const isWithinGeofence = Boolean(
     !locationConfig.enabled || (locationMatch && locationMatch.isWithin)
@@ -923,6 +939,15 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
         shift: shiftName,
         status: 'Hadir',
         jam_masuk: nowTime,
+        checkin_warehouse_id:
+          locationMatch?.matchedLocation?.warehouseId ||
+          effectiveWorkWarehouseIds?.[0] ||
+          null,
+        checkin_location_id: locationMatch?.matchedLocation?.id || null,
+        checkin_distance_m:
+          locationConfig.enabled && locationMatch?.matchedLocation
+            ? Number(locationMatch.closestDistance.toFixed(1))
+            : null,
         catatan: `Presensi Masuk via WMS (${nowTime})${geoNote}`,
       };
 
@@ -3095,6 +3120,37 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
+                        )}
+                      </div>
+
+                      {/* Tautan Gedung Kerja (Opsional: Validasi GPS otomatis ikut jadwal shift) */}
+                      <div className="pt-1">
+                        <label className="block text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1">
+                          Tautkan ke Gedung Kerja (Opsional — Ikut Jadwal Shift)
+                        </label>
+                        <select
+                          value={loc.warehouseId || ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEditingLocConfig((prev) => {
+                              const copy = [...prev.locations];
+                              copy[idx] = { ...copy[idx], warehouseId: val || undefined };
+                              return { ...prev, locations: copy };
+                            });
+                          }}
+                          className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white"
+                        >
+                          <option value="">Manual (Pakai aturan Semua / NIK tertentu)</option>
+                          {WORK_BUILDING_OPTIONS.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              {w.label}
+                            </option>
+                          ))}
+                        </select>
+                        {loc.warehouseId && (
+                          <p className="text-[10px] text-teal-700 dark:text-teal-300 mt-1">
+                            Karyawan dengan jadwal shift di <b>{getBuildingShortLabel(loc.warehouseId)}</b> otomatis diizinkan absen di titik ini.
+                          </p>
                         )}
                       </div>
 

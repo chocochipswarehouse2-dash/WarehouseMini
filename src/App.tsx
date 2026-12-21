@@ -475,7 +475,31 @@ export default function App() {
         localStorage.setItem('wms_session_name', name);
       }
 
-      return { token, username, name, role: role as any, permissions, nik, store_code, store_name, endpointUrl: endpointUrl || '' };
+      const account_type = (localStorage.getItem('wms_user_account_type') || undefined) as any;
+      const hr_scope = (localStorage.getItem('wms_user_hr_scope') || undefined) as any;
+      let allowed_warehouse_ids: string[] | undefined;
+      try {
+        const rawWh = localStorage.getItem('wms_user_allowed_warehouse_ids');
+        if (rawWh) {
+          const parsedWh = JSON.parse(rawWh);
+          if (Array.isArray(parsedWh)) allowed_warehouse_ids = parsedWh;
+        }
+      } catch {}
+
+      return {
+        token,
+        username,
+        name,
+        role: role as any,
+        permissions,
+        nik,
+        store_code,
+        store_name,
+        account_type,
+        allowed_warehouse_ids,
+        hr_scope,
+        endpointUrl: endpointUrl || '',
+      };
     }
     return null;
   });
@@ -4190,6 +4214,9 @@ export default function App() {
         store_name: res.store_name,
         no_hp: res.no_hp,
         email: res.email,
+        account_type: res.account_type,
+        allowed_warehouse_ids: res.allowed_warehouse_ids,
+        hr_scope: res.hr_scope,
         endpointUrl: sharedGasEndpoint,
       };
       setSession(newSession);
@@ -4197,6 +4224,21 @@ export default function App() {
       localStorage.setItem('wms_session_username', res.user || user);
       localStorage.setItem('wms_session_name', resolvedName);
       localStorage.setItem('wms_user_role', res.role || 'Operator');
+      if (res.account_type) {
+        localStorage.setItem('wms_user_account_type', res.account_type);
+      } else {
+        localStorage.removeItem('wms_user_account_type');
+      }
+      if (res.hr_scope) {
+        localStorage.setItem('wms_user_hr_scope', res.hr_scope);
+      } else {
+        localStorage.removeItem('wms_user_hr_scope');
+      }
+      if (Array.isArray(res.allowed_warehouse_ids) && res.allowed_warehouse_ids.length > 0) {
+        localStorage.setItem('wms_user_allowed_warehouse_ids', JSON.stringify(res.allowed_warehouse_ids));
+      } else {
+        localStorage.removeItem('wms_user_allowed_warehouse_ids');
+      }
       if (res.store_code) {
         localStorage.setItem('wms_user_store_code', res.store_code);
       } else {
@@ -4258,6 +4300,9 @@ export default function App() {
     localStorage.removeItem('wms_user_nik');
     localStorage.removeItem('wms_user_store_code');
     localStorage.removeItem('wms_user_store_name');
+    localStorage.removeItem('wms_user_account_type');
+    localStorage.removeItem('wms_user_allowed_warehouse_ids');
+    localStorage.removeItem('wms_user_hr_scope');
     localStorage.removeItem('wms_last_active_page');
     clearWorkspaceState();
     prevUsernameRef.current = null;
@@ -5535,6 +5580,21 @@ export default function App() {
                                 localStorage.setItem('wms_user_store_name', updated.store_name);
                               } else {
                                 localStorage.removeItem('wms_user_store_name');
+                              }
+                              if (updated.account_type) {
+                                localStorage.setItem('wms_user_account_type', updated.account_type);
+                              } else {
+                                localStorage.removeItem('wms_user_account_type');
+                              }
+                              if (updated.hr_scope) {
+                                localStorage.setItem('wms_user_hr_scope', updated.hr_scope);
+                              } else {
+                                localStorage.removeItem('wms_user_hr_scope');
+                              }
+                              if (Array.isArray(updated.allowed_warehouse_ids) && updated.allowed_warehouse_ids.length > 0) {
+                                localStorage.setItem('wms_user_allowed_warehouse_ids', JSON.stringify(updated.allowed_warehouse_ids));
+                              } else {
+                                localStorage.removeItem('wms_user_allowed_warehouse_ids');
                               }
                               if (updated.permissions) {
                                 localStorage.setItem('wms_user_permissions', JSON.stringify(updated.permissions));

@@ -1,4 +1,22 @@
-import { UserSession, UserPermissions, ActivePage } from '../types';
+import { UserSession, UserPermissions, ActivePage, AccountType, HrScope, KaryawanRecord, RosterShiftRecord } from '../types';
+import { isWarehouseCovered, resolveEmployeeWarehousesForDate, ALL_WAREHOUSES_TOKEN } from '../utils/hrLocationUtils';
+
+const MASTER_SUPERADMIN_USERNAMES = new Set(['admin', 'admin2', 'chocoadm', 'warehouse']);
+
+export const HR_SELF_SERVICE_PERMISSIONS = new Set<string>([
+  'menu_hr_presensi',
+  'menu_hr_roster',
+  'menu_hr_lembur_cuti',
+]);
+
+export const HR_RESTRICTED_PERMISSIONS = new Set<string>([
+  'menu_hr_karyawan',
+  'action_hr_edit_karyawan',
+  'menu_hr_roster_manage',
+  'menu_hr_approval',
+  'menu_hr_rekap_gaji',
+  'action_hr_view_salary',
+]);
 
 export const isSuperadmin = (session: UserSession | null): boolean => {
   if (!session) return false;
@@ -6,13 +24,14 @@ export const isSuperadmin = (session: UserSession | null): boolean => {
   const role = String(session.role || '').trim().toLowerCase().replace(/[\s_-]/g, '');
 
   // Akun outlet / store (seperti chococpj, chocogaia, chocobts, dll.) adalah akun toko, bukan superadmin gudang
+  if (session.account_type === 'store') return false;
   if (user.startsWith('choco') && user !== 'chocoadm') return false;
   const div = String(session.divisi || '').trim().toLowerCase();
   if (div === 'store' || div === 'outlet' || div === 'toko') return false;
   if (role === 'store' || role === 'outlet' || role === 'toko') return false;
   if (
     (String(session.store_code || '').trim() || String(session.store_name || '').trim()) &&
-    !['warehouse', 'admin', 'admin2', 'chocoadm'].includes(user)
+    !MASTER_SUPERADMIN_USERNAMES.has(user)
   ) {
     return false;
   }
@@ -20,18 +39,168 @@ export const isSuperadmin = (session: UserSession | null): boolean => {
   const email = String(session.email || '').trim().toLowerCase();
   const nik = String(session.nik || '').trim().toLowerCase();
 
+  // Cegah eskalasi hak akses tidak sengaja dari karyawan/perangkat bersama yang kebetulan memiliki role='admin' atau email berawalan 'admin'
+  if (
+    (session.account_type === 'employee' || session.account_type === 'shared_ops') &&
+    role !== 'superadmin' &&
+    !MASTER_SUPERADMIN_USERNAMES.has(user) &&
+    nik !== 'wh0001'
+  ) {
+    return false;
+  }
+
   return (
     role === 'superadmin' ||
-    role === 'admin' ||
-    user === 'admin' ||
-    user === 'admin2' ||
-    user === 'chocoadm' ||
-    user === 'warehouse' ||
+    MASTER_SUPERADMIN_USERNAMES.has(user) ||
     nik === 'wh0001' ||
-    email.startsWith('admin') ||
-    email.includes('warehouse2@gmail.com') ||
-    email.includes('chocoadm')
+    email === 'chocochips.warehouse2@gmail.com'
   );
+};
+
+/**
+ * Resolusi tipe akun (`employee` | `store` | `shared_ops` | `admin_management`)
+ * secara kompatibel mundur untuk akun lama yang belum memiliki `account_type`.
+ */
+export const resolveAccountType = (
+  userOrSession:
+    | Pick<UserSession, 'username' | 'role' | 'nik' | 'divisi' | 'email' | 'store_code' | 'store_name' | 'account_type' | 'permissions'>
+    | null
+    | undefined
+): AccountType => {
+  if (!userOrSession) return 'shared_ops';
+  const rawMeta =
+    userOrSession.account_type ||
+    ((userOrSession.permissions as any)?._account_type as AccountType | undefined);
+  if (
+    rawMeta === 'employee' ||
+    rawMeta === 'store' ||
+    rawMeta === 'shared_ops' ||
+    rawMeta === 'admin_management'
+  ) {
+    return rawMeta;
+  }
+
+  const uname = String(userOrSession.username || '').trim().toLowerCase();
+  const role = String(userOrSession.role || '').trim().toLowerCase().replace(/[\s_-]/g, '');
+  const div = String(userOrSession.divisi || '').trim().toLowerCase();
+  if (
+    role === 'store' ||
+    role === 'outlet' ||
+    role === 'toko' ||
+    div === 'store' ||
+    div === 'outlet' ||
+    div === 'toko' ||
+    (uname.startsWith('choco') &&
+      uname !== 'chocoadm' &&
+      !uname.startsWith('chococs') &&
+      uname !== 'chocostyling' &&
+      uname !== 'chocolive') ||
+    ((String(userOrSession.store_code || '').trim() || String(userOrSession.store_name || '').trim()) &&
+      !MASTER_SUPERADMIN_USERNAMES.has(uname))
+  ) {
+    return 'store';
+  }
+
+  if (
+    role === 'superadmin' ||
+    MASTER_SUPERADMIN_USERNAMES.has(uname) ||
+    String(userOrSession.nik || '').trim().toLowerCase() === 'wh0001'
+  ) {
+    return 'admin_management';
+  }
+
+  if (String(userOrSession.nik || '').trim()) {
+    return 'employee';
+  }
+
+  return 'shared_ops';
+};
+
+export const resolveHrScope = (session: UserSession | null): HrScope => {
+  if (!session) return 'none';
+  if (isSuperadmin(session)) return 'all';
+  const accType = resolveAccountType(session);
+  if (accType === 'store') return 'none';
+
+  const rawScope =
+    session.hr_scope || ((session.permissions as any)?._hr_scope as HrScope | undefined);
+  if (
+    rawScope === 'none' ||
+    rawScope === 'self' ||
+    rawScope === 'warehouse' ||
+    rawScope === 'all'
+  ) {
+    return rawScope;
+  }
+  if (accType === 'employee') return 'self';
+  return 'none';
+};
+
+export const resolveAllowedWarehouseIds = (session: UserSession | null): string[] => {
+  if (!session) return [];
+  if (isSuperadmin(session)) return [ALL_WAREHOUSES_TOKEN];
+  const raw =
+    session.allowed_warehouse_ids ||
+    ((session.permissions as any)?._allowed_warehouse_ids as string[] | undefined);
+  if (Array.isArray(raw) && raw.length > 0) {
+    return raw.map((x) => String(x || '').trim()).filter(Boolean);
+  }
+  return [];
+};
+
+export const canViewHrSalary = (session: UserSession | null): boolean => {
+  if (!session) return false;
+  if (resolveAccountType(session) === 'store') return false;
+  return isSuperadmin(session) || hasPermission(session, 'action_hr_view_salary');
+};
+
+export const canEditKaryawanMaster = (session: UserSession | null): boolean => {
+  if (!session) return false;
+  if (resolveAccountType(session) === 'store') return false;
+  return (
+    isSuperadmin(session) ||
+    hasPermission(session, 'action_hr_edit_karyawan') ||
+    hasPermission(session, 'action_edit_master')
+  );
+};
+
+export const canManageRosterShift = (session: UserSession | null): boolean => {
+  if (!session) return false;
+  if (resolveAccountType(session) === 'store') return false;
+  return (
+    isSuperadmin(session) ||
+    hasPermission(session, 'menu_hr_roster_manage') ||
+    hasPermission(session, 'menu_hr_approval')
+  );
+};
+
+export const canAccessHrRekapGaji = (session: UserSession | null): boolean => {
+  if (!session) return false;
+  if (resolveAccountType(session) === 'store') return false;
+  return isSuperadmin(session) || hasPermission(session, 'menu_hr_rekap_gaji');
+};
+
+/**
+ * Mengecek apakah data karyawan tertentu masuk dalam cakupan gedung user saat `hr_scope === 'warehouse'`.
+ */
+export const isEmployeeInUserWarehouseScope = (
+  session: UserSession | null,
+  emp: Pick<KaryawanRecord, 'nik' | 'warehouse_ids'>,
+  roster?: Pick<RosterShiftRecord, 'warehouse_id' | 'warehouse_ids_extra'> | null
+): boolean => {
+  if (!session) return false;
+  const scope = resolveHrScope(session);
+  if (scope === 'all') return true;
+  if (scope === 'none') return false;
+  if (scope === 'self') {
+    const myNik = String(session.nik || '').trim().toUpperCase();
+    return Boolean(myNik && myNik === String(emp.nik || '').trim().toUpperCase());
+  }
+  const allowed = resolveAllowedWarehouseIds(session);
+  if (allowed.length === 0) return false;
+  if (allowed.includes(ALL_WAREHOUSES_TOKEN)) return true;
+  const empBuildings = resolveEmployeeWarehousesForDate(emp, roster);
+  return empBuildings.some((b) => isWarehouseCovered(allowed, b));
 };
 
 /**
@@ -222,13 +391,17 @@ export const PERMISSION_GROUPS = [
     id: 'g_hr',
     title: 'Karyawan & Presensi',
     badge: '👥',
-    description: 'Modul HR dan absensi',
+    description: 'Modul HR, presensi pribadi, approval & penggajian terpisah',
     permissions: [
-      { key: 'menu_hr_karyawan', label: 'Menu Karyawan', description: 'Direktori karyawan', isSuperadminOnly: false },
-      { key: 'menu_hr_presensi', label: 'Menu Presensi', description: 'Log absen masuk/pulang', isSuperadminOnly: false },
-      { key: 'menu_hr_roster', label: 'Menu Roster Shift', description: 'Penjadwalan shift', isSuperadminOnly: false },
-      { key: 'menu_hr_lembur_cuti', label: 'Menu Lembur & Cuti', description: 'Pengajuan HR', isSuperadminOnly: false },
-      { key: 'menu_hr_approval', label: 'Menu Approval', description: 'Persetujuan pengajuan', isSuperadminOnly: false },
+      { key: 'menu_hr_karyawan', label: 'Menu Direktori Karyawan', description: 'Lihat direktori karyawan (tanpa nominal gaji/password)', isSuperadminOnly: false },
+      { key: 'action_hr_edit_karyawan', label: 'Kelola Master Karyawan', description: 'Tambah, ubah, atur tgl bergabung/gedung & nonaktifkan karyawan', isSuperadminOnly: true },
+      { key: 'menu_hr_presensi', label: 'Menu Presensi & Slip Pribadi', description: 'Absen masuk/pulang & lihat slip gaji milik sendiri', isSuperadminOnly: false },
+      { key: 'menu_hr_roster', label: 'Menu Roster Shift (Lihat)', description: 'Lihat jadwal shift kerja', isSuperadminOnly: false },
+      { key: 'menu_hr_roster_manage', label: 'Kelola Jadwal Shift Tim', description: 'Edit & simpan jadwal shift serta lokasi gedung tim', isSuperadminOnly: false },
+      { key: 'menu_hr_lembur_cuti', label: 'Menu Lembur & Cuti (Ajukan)', description: 'Pengajuan lembur, cuti, izin & tukar shift pribadi', isSuperadminOnly: false },
+      { key: 'menu_hr_approval', label: 'Menu Approval HR', description: 'Persetujuan lembur/cuti/izin (TIDAK membuka Rekap & Gaji)', isSuperadminOnly: false },
+      { key: 'menu_hr_rekap_gaji', label: 'Menu Rekap & Gaji (Payroll)', description: 'Buka halaman Rekap Laporan & kalkulasi gaji bulanan', isSuperadminOnly: true },
+      { key: 'action_hr_view_salary', label: 'Lihat & Edit Nominal Gaji', description: 'Akses nominal gaji pokok, tunjangan, rate lembur & kasbon', isSuperadminOnly: true },
     ]
   },
   {
@@ -315,6 +488,7 @@ export const INITIAL_ROLE_DEFAULT_PERMISSIONS: Record<string, Partial<UserPermis
     menu_hr_karyawan: true,
     menu_hr_presensi: true,
     menu_hr_roster: true,
+    menu_hr_roster_manage: true,
     menu_hr_lembur_cuti: true,
     menu_hr_approval: true,
     action_cetak_label: true,
@@ -719,29 +893,47 @@ export const hasPermission = (session: UserSession | null, permission: string): 
       'tab_ops_resolusi_komplain',
       'tab_ops_resolusi_rating',
       'menu_hr_karyawan',
+      'action_hr_edit_karyawan',
       'menu_hr_presensi',
       'menu_hr_roster',
+      'menu_hr_roster_manage',
       'menu_hr_lembur_cuti',
       'menu_hr_approval',
+      'menu_hr_rekap_gaji',
+      'action_hr_view_salary',
       'tab_ops_mutasi_so',
     ]);
     if (blockedForStore.has(permission)) return false;
   }
 
-  // 1. Explicit permission defined in user session object
+  const accType = resolveAccountType(session);
   const userPerms = session.permissions;
+
+  // 1. Explicit permission defined in user session object
   if (userPerms && typeof userPerms === 'object') {
     if (typeof userPerms[permission as keyof UserPermissions] === 'boolean') {
       return userPerms[permission as keyof UserPermissions]!;
     }
-    // Jika objek permissions user sudah didefinisikan secara eksplisit di database (memiliki key),
-    // JANGAN fallback ke Operator untuk key yang tidak dicentang agar role spesifik (SPS/CS/Store/Picker)
-    // tidak bocor mendapat akses Produksi atau Presensi!
-    const definedKeys = Object.keys(userPerms);
+    // Abaikan key metadata berawalan '_' (_account_type, _hr_scope, _store_code, dll.)
+    const definedKeys = Object.keys(userPerms).filter((k) => !k.startsWith('_'));
     if (definedKeys.length > 0) {
       if (permission === 'menu_ops_live_chat') return true;
+      // Akun karyawan pribadi otomatis berhak atas HR Self-Service (kecuali dinonaktifkan eksplisit = false)
+      if (accType === 'employee' && HR_SELF_SERVICE_PERMISSIONS.has(permission)) {
+        return true;
+      }
       return false;
     }
+  }
+
+  // Akun karyawan pribadi (terhubung NIK) otomatis berhak atas HR Self-Service
+  if (accType === 'employee' && HR_SELF_SERVICE_PERMISSIONS.has(permission)) {
+    return true;
+  }
+
+  // Akun perangkat bersama (shared_ops) tidak mendapat HR pribadi secara implisit
+  if (accType === 'shared_ops' && HR_SELF_SERVICE_PERMISSIONS.has(permission)) {
+    return false;
   }
 
   // 2. Role template default fallback
@@ -784,8 +976,8 @@ export const canAccessPage = (session: UserSession | null, page: ActivePage): bo
     case 'presensi': return hasPermission(session, 'menu_hr_presensi');
     case 'roster_shift': return hasPermission(session, 'menu_hr_roster');
     case 'lembur_cuti': return hasPermission(session, 'menu_hr_lembur_cuti');
-    case 'hr_approval':
-    case 'hr_rekap': return hasPermission(session, 'menu_hr_approval');
+    case 'hr_approval': return hasPermission(session, 'menu_hr_approval');
+    case 'hr_rekap': return hasPermission(session, 'menu_hr_rekap_gaji');
     case 'cetak_label':
     case 'cetak_barcode':
       return hasPermission(session, 'action_cetak_label') || hasPermission(session, 'menu_ops_cetak_barcode') || hasPermission(session, 'action_cetak_barcode') || hasPermission(session, 'menu_ops_inventory');

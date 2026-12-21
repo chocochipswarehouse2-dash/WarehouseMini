@@ -60,3 +60,20 @@ Validasi harus dijalankan **ganda**: instan di UI (0 byte egress dari state memo
    - Akumulasi telat `> 30 menit/bulan`: denda `Rp 5.000/hari` untuk hari telat yang melampaui batas toleransi.
 4. **Karyawan Baru Mid-Period (`tgl_bergabung`)**: Karyawan yang baru mulai tap di tengah periode namun `tgl_bergabung` masih kosong wajib ditandai warning `MISSING_JOIN_DATE` agar HR segera mengisi `tgl_bergabung` (mengaktifkan status `Pra-Join` & prorata proporsional).
 5. **0 Byte Egress Tambahan untuk Audit & UI Validation**: Seluruh validasi realtime di form/approval dan detektor `auditWarnings` di `calculateMonthlyPayroll` wajib mengolah data memori (0 query ekstra saat render/ketik). Query targeted di service hanya boleh jalan saat user klik **Submit** (<= 4 query ringan 1 karyawan + 1 tanggal).
+
+---
+
+## 4. Isolasi Akun, Pemisahan Izin Payroll, Soft-Delete & Lokasi Kerja 3 Gedung (`v2.87.0`)
+1. **Zero-Leak Direktori vs Payroll**: `fetchKaryawanDirectory` **DILARANG** menarik `password`, `gaji_pokok`, `tunjangan`, `rate_lembur`, atau `saldo_kasbon`. Nominal kompensasi hanya boleh ditarik via `fetchKaryawanPayrollMaster()` untuk pengguna berizin `action_hr_view_salary` atau Superadmin.
+2. **PATCH Aman saat Edit Karyawan**: `upsertKaryawanRecord(data, { isEditing: true, includeSalaryFields })` **WAJIB** menggunakan `PATCH` dan tidak menyertakan `password` kosong maupun kolom gaji saat `includeSalaryFields === false` agar password/gaji eksisting tidak pernah tertimpa `'123456'` atau `0`.
+3. **Soft-Delete Wajib (`deactivateKaryawanRecord`)**: Nonaktifkan karyawan lewat `status_aktif = false` & `tgl_keluar = YYYY-MM-DD` (dilarang menghapus permanen karyawan berhistori karena `ON DELETE CASCADE` akan menghapus histori absensi/lembur/cuti/gaji).
+4. **Tipe Akun (`account_type`), Scope HR & Split Izin**:
+   - `account_type`: `employee` (wajib terikat `nik`, otomatis mendapat bundel HR Self-Service `menu_hr_presensi`, `menu_hr_roster`, `menu_hr_lembur_cuti` kecuali diset `false`), `store` (terblokir penuh dari seluruh izin HR), `shared_ops` (tanpa HR pribadi implisit), `admin_management`.
+   - `menu_hr_approval` **TIDAK** boleh membuka halaman Rekap & Gaji (`hr_rekap`). Wajib terpisah dengan **`menu_hr_rekap_gaji`** dan **`action_hr_view_salary`**.
+   - Metadata `_account_type`, `_hr_scope`, `_allowed_warehouse_ids` disematkan aman di JSON `wms_users.permissions` sebagai fallback jika kolom DB belum dimigrasi; abaikan key berawalan `_` saat menghitung `definedKeys` di `hasPermission`.
+   - `isSuperadmin` diperketat: tidak menerima `role === 'admin'` atau `email.startsWith('admin')` untuk mencegah eskalasi hak akses tidak sengaja.
+5. **Lokasi Kerja 3 Gedung (`src/utils/hrLocationUtils.ts`)**:
+   - ID gedung baku selaras dengan `DEFAULT_WAREHOUSE_BUILDINGS`: `gudang_1` (WH 1), `gudang_3_wh_new` (WH 2), `gudang_2_blok_f` (Blok F / HO).
+   - Urutan resolusi efektif (`resolveEmployeeWarehousesForDate`): `roster_shift.warehouse_id` (+ `warehouse_ids_extra`) -> `karyawan.warehouse_ids` -> `['gudang_1']`.
+   - Geofence GPS (`evaluateUserLocationMatch`) mengikuti gedung shift hari itu jika `PresensiLocationItem.warehouseId` terisi; fallback ke `allowedNikList` bila kosong.
+   - Seluruh query/write kolom baru (`jabatan`, `status_aktif`, `tgl_keluar`, `warehouse_ids`, `warehouse_id`, `checkin_*`, `account_type`, `allowed_warehouse_ids`, `hr_scope`) wajib punya fallback *strip-column* agar bebas HTTP 400 sebelum `tools/sql/karyawan_multi_gedung_role_fase1_2.sql` dijalankan di Supabase.

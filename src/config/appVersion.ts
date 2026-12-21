@@ -15,20 +15,34 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.86.2",
-  "versionCode": 1062,
+  "version": "v2.87.0",
+  "versionCode": 1070,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1062-0702",
-  "releaseTitle": "WMS v2.86.2 — Nama & Size Produk di Drill-Down Batal + Fix Batal Pembeli/CS",
+  "buildHash": "wms-261221-v1070-0838",
+  "releaseTitle": "WMS v2.87.0 — Struktur Data Karyawan, Lokasi 3 Gedung & Isolasi Role HR",
   "releaseNotes": [
-    "Popup Rincian Batal/Retur dan Export CSV kini menampilkan Nama Produk, Size, SKU & Qty dari Master Produk (0 byte egress)",
-    "Fix klasifikasi Dibatalkan oleh Pembeli yang disertai catatan Paket ditarik CS agar tetap masuk Pembeli/Bayar (bukan Internal)",
-    "Rebuild snapshot terkompresi mencakup 2.843 pesanan Shopee Juli 2026 yang baru di-import"
+    "Tgl Bergabung, Jabatan, Gedung Kerja & Status Aktif/Nonaktif (soft-delete) kini tampil di Tabel, Kartu & CSV Karyawan",
+    "Direktori karyawan tidak lagi mengirim password & nominal gaji; izin Rekap & Gaji dipisah dari Approval HR",
+    "Pengaturan User kini membedakan Tipe Akun (Karyawan Pribadi, Store, Perangkat Bersama, Admin) & cakupan HR/gedung",
+    "Jadwal Shift mendukung pilihan gedung harian & validasi GPS absensi otomatis mengikuti gedung shift"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.86.2",
+    "versionCode": 1062,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1062-0702",
+    "releaseTitle": "WMS v2.86.2 — Nama & Size Produk di Drill-Down Batal + Fix Batal Pembeli/CS",
+    "releaseNotes": [
+      "Popup Rincian Batal/Retur dan Export CSV kini menampilkan Nama Produk, Size, SKU & Qty dari Master Produk (0 byte egress)",
+      "Fix klasifikasi Dibatalkan oleh Pembeli yang disertai catatan Paket ditarik CS agar tetap masuk Pembeli/Bayar (bukan Internal)",
+      "Rebuild snapshot terkompresi mencakup 2.843 pesanan Shopee Juli 2026 yang baru di-import"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.86.1",
     "versionCode": 1061,
@@ -117,19 +131,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Hilangkan awalan 'Size",
       "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.84.2",
-    "versionCode": 1042,
-    "buildDate": "17 Desember 2026",
-    "buildHash": "wms-261217-v1042-1432",
-    "releaseTitle": "WMS v2.84.2 — Dipesan Semua Lokasi Perbaikan & Split Cetak Picking A4 per Gedung",
-    "releaseNotes": [
-      "Tampilkan status Dipesan + Lepas Kunci untuk order manual pada lokasi DF/CC/PMK/SORTIR",
-      "Perjelas pemisahan Staging OFFLINE (Refill Store/Bazaar) vs ONLINE (Marketplace) dari Keranjang Inventory",
-      "Sambungkan Split Tugas Picking per Gedung ke pengiriman tugas & cetak SJ Picking A4 terpisah per gedung"
     ],
     "minSupportedVersion": "v2.0.0"
   }

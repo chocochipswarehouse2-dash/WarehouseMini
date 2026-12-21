@@ -29,6 +29,8 @@ import {
   PeminjamanRecord,
   UserRole,
   UserPermissions,
+  AccountType,
+  HrScope,
   RoadmapItem,
   SystemDoc,
   KaryawanRecord,
@@ -3845,6 +3847,9 @@ export async function verifySupabaseLogin(
   store_name?: string;
   no_hp?: string;
   email?: string;
+  account_type?: AccountType;
+  allowed_warehouse_ids?: string[];
+  hr_scope?: HrScope;
   message?: string;
 }> {
   const cleanUser = username.trim().toLowerCase();
@@ -3984,6 +3989,46 @@ export async function verifySupabaseLogin(
       const phone = u.no_hp || u.phone || p.phone || p.no_hp || '';
       const email = u.email || p.email || '';
 
+      const rawAccountType = (u.account_type || p._account_type || undefined) as AccountType | undefined;
+      const validAccountType: AccountType | undefined =
+        rawAccountType === 'employee' ||
+        rawAccountType === 'store' ||
+        rawAccountType === 'shared_ops' ||
+        rawAccountType === 'admin_management'
+          ? rawAccountType
+          : undefined;
+      const resolvedAccountType: AccountType = isStoreAccount
+        ? 'store'
+        : validAccountType || (isUserSuper ? 'admin_management' : effectiveUserNik ? 'employee' : 'shared_ops');
+
+      const rawAllowedWh = u.allowed_warehouse_ids ?? p._allowed_warehouse_ids;
+      const allowedWarehouseIds: string[] | undefined = Array.isArray(rawAllowedWh)
+        ? rawAllowedWh.map((x: any) => String(x || '').trim()).filter(Boolean)
+        : undefined;
+
+      const rawHrScope = (u.hr_scope || p._hr_scope || undefined) as HrScope | undefined;
+      const resolvedHrScope: HrScope = isUserSuper
+        ? 'all'
+        : isStoreAccount
+        ? 'none'
+        : rawHrScope === 'none' || rawHrScope === 'self' || rawHrScope === 'warehouse' || rawHrScope === 'all'
+        ? rawHrScope
+        : resolvedAccountType === 'employee'
+        ? 'self'
+        : 'none';
+
+      const cleanLoginPerms: any = { ...resolvedPerms };
+      delete cleanLoginPerms.store_code;
+      delete cleanLoginPerms._store_code;
+      delete cleanLoginPerms.store_name;
+      delete cleanLoginPerms._store_name;
+      delete cleanLoginPerms.phone;
+      delete cleanLoginPerms.no_hp;
+      delete cleanLoginPerms.email;
+      delete cleanLoginPerms._account_type;
+      delete cleanLoginPerms._allowed_warehouse_ids;
+      delete cleanLoginPerms._hr_scope;
+
       const token = `sb_tok_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
       return {
         success: true,
@@ -3991,12 +4036,15 @@ export async function verifySupabaseLogin(
         user: u.username,
         name: resolvedName,
         role: isUserSuper ? 'Superadmin' : role,
-        permissions: resolvedPerms,
+        permissions: cleanLoginPerms,
         nik: effectiveUserNik,
         store_code: storeCode || undefined,
         store_name: storeName || undefined,
         no_hp: phone || undefined,
         email: email || undefined,
+        account_type: resolvedAccountType,
+        allowed_warehouse_ids: allowedWarehouseIds,
+        hr_scope: resolvedHrScope,
         message: 'Login berhasil (terverifikasi dari Supabase wms_users)',
       };
     }
@@ -4226,6 +4274,27 @@ export async function fetchWmsUsersFromSupabase(): Promise<WmsUser[]> {
             : getUserPersonName(key) || u.name || key;
 
         // Clean permissions dictionary by omitting non-permission metadata fields
+        const rawAccountType = (u.account_type || p._account_type || undefined) as AccountType | undefined;
+        const validAccountType: AccountType | undefined =
+          rawAccountType === 'employee' ||
+          rawAccountType === 'store' ||
+          rawAccountType === 'shared_ops' ||
+          rawAccountType === 'admin_management'
+            ? rawAccountType
+            : undefined;
+        const rawAllowedWh = u.allowed_warehouse_ids ?? p._allowed_warehouse_ids;
+        const allowedWarehouseIds: string[] | undefined = Array.isArray(rawAllowedWh)
+          ? rawAllowedWh.map((x: any) => String(x || '').trim()).filter(Boolean)
+          : undefined;
+        const rawHrScope = (u.hr_scope || p._hr_scope || undefined) as HrScope | undefined;
+        const validHrScope: HrScope | undefined =
+          rawHrScope === 'none' ||
+          rawHrScope === 'self' ||
+          rawHrScope === 'warehouse' ||
+          rawHrScope === 'all'
+            ? rawHrScope
+            : undefined;
+
         const cleanPerms: any = { ...p };
         delete cleanPerms.store_code;
         delete cleanPerms._store_code;
@@ -4234,6 +4303,9 @@ export async function fetchWmsUsersFromSupabase(): Promise<WmsUser[]> {
         delete cleanPerms.phone;
         delete cleanPerms.no_hp;
         delete cleanPerms.email;
+        delete cleanPerms._account_type;
+        delete cleanPerms._allowed_warehouse_ids;
+        delete cleanPerms._hr_scope;
 
         const defaultRolePerms = ROLE_DEFAULT_PERMISSIONS[u.role || 'Operator'] || {};
         const hasBooleanKeys = Object.keys(cleanPerms).some((k) => typeof cleanPerms[k] === 'boolean');
@@ -4252,6 +4324,9 @@ export async function fetchWmsUsersFromSupabase(): Promise<WmsUser[]> {
           no_hp: phone || undefined,
           email: email || undefined,
           phone: phone || undefined,
+          account_type: validAccountType,
+          allowed_warehouse_ids: allowedWarehouseIds,
+          hr_scope: validHrScope,
           permissions: resolvedPermissions,
         };
 
@@ -4366,6 +4441,9 @@ export async function saveWmsUserToSupabase(
   delete permissionsWithStore.phone;
   delete permissionsWithStore.no_hp;
   delete permissionsWithStore.email;
+  delete permissionsWithStore._account_type;
+  delete permissionsWithStore._allowed_warehouse_ids;
+  delete permissionsWithStore._hr_scope;
 
   if (storeCode) {
     permissionsWithStore.store_code = storeCode;
@@ -4382,6 +4460,15 @@ export async function saveWmsUserToSupabase(
   if (email) {
     permissionsWithStore.email = email;
   }
+  if (user.account_type) {
+    permissionsWithStore._account_type = user.account_type;
+  }
+  if (Array.isArray(user.allowed_warehouse_ids) && user.allowed_warehouse_ids.length > 0) {
+    permissionsWithStore._allowed_warehouse_ids = user.allowed_warehouse_ids;
+  }
+  if (user.hr_scope) {
+    permissionsWithStore._hr_scope = user.hr_scope;
+  }
 
   const corePayload: any = {
     username: cleanU,
@@ -4391,7 +4478,7 @@ export async function saveWmsUserToSupabase(
     updated_at: new Date().toISOString(),
   };
 
-  if (user.nik) corePayload.nik = user.nik;
+  if (user.nik !== undefined) corePayload.nik = user.nik ? user.nik.trim().toUpperCase() : null;
   if (user.password && user.password.trim() !== '') {
     corePayload.password = user.password.trim();
   }
@@ -4403,6 +4490,12 @@ export async function saveWmsUserToSupabase(
     store_name: storeName,
     no_hp: phone,
     email: email,
+    account_type: user.account_type || null,
+    allowed_warehouse_ids:
+      Array.isArray(user.allowed_warehouse_ids) && user.allowed_warehouse_ids.length > 0
+        ? user.allowed_warehouse_ids
+        : null,
+    hr_scope: user.hr_scope || null,
   };
 
   try {
@@ -8839,7 +8932,10 @@ export async function createPickingSuratJalanSupabase(
   // 1. Generate Invoice Picking ID
   const dateStr = nowIso.slice(2, 10).replace(/-/g, ''); // YYMMDD
   let tipeCode = 'SJL';
-  if (cleanNoSj.includes('SPS')) tipeCode = 'SPS';
+  if (cleanNoSj.startsWith('RPL-')) tipeCode = 'RPL';
+  else if (cleanNoSj.startsWith('TRK-')) tipeCode = 'TRK';
+  else if (cleanNoSj.startsWith('RLK-')) tipeCode = 'RLK';
+  else if (cleanNoSj.includes('SPS')) tipeCode = 'SPS';
   else if (cleanNoSj.startsWith('RTR')) tipeCode = 'RTR';
   else if (cleanNoSj.startsWith('IGL')) tipeCode = 'IGL';
   else if (cleanNoSj.startsWith('MS-') || cleanNoSj.startsWith('MSL') || cleanNoSj.startsWith('MSW')) tipeCode = 'MNS';
@@ -8941,11 +9037,18 @@ export async function createPickingSuratJalanSupabase(
 
   // 0B. Level 2 Atomic Hard-Lock RPC (PostgreSQL pg_advisory_xact_lock) across all 4 channels
   //     Falls back transparently to Level 1 live reservation check when SQL RPC is not yet installed.
+  //     Inter-warehouse replenish/pull/relocation tasks (RPL-/TRK-/RLK-) preserve their explicit source rack.
+  const isExplicitRackTransferSj = /^(RPL|TRK|RLK)-/.test(cleanNoSj);
   let finalItemsToPersist: PickingListItem[] = newItems;
   let resolvedFinalInvoice = finalInvoice;
   let persistedViaAtomicRpc = false;
 
-  try {
+  if (isExplicitRackTransferSj) {
+    try {
+      const { invalidateBinReservationsCache } = await import('./stockReservationService');
+      invalidateBinReservationsCache();
+    } catch {}
+  } else try {
     const {
       buildCandidateLocationsForPickingItems,
       invalidateBinReservationsCache,
@@ -10578,6 +10681,24 @@ export async function submitPresensiRecord(record: Partial<PresensiRecord>): Pro
     catatan: record.catatan || null,
   };
 
+  if (record.checkin_warehouse_id !== undefined) {
+    cleanPayload.checkin_warehouse_id = record.checkin_warehouse_id || null;
+  }
+  if (record.checkin_location_id !== undefined) {
+    cleanPayload.checkin_location_id = record.checkin_location_id || null;
+  }
+  if (record.checkin_distance_m !== undefined && record.checkin_distance_m !== null) {
+    cleanPayload.checkin_distance_m = Number(record.checkin_distance_m);
+  }
+
+  const stripCheckinCols = (obj: Record<string, any>) => {
+    const copy = { ...obj };
+    delete copy.checkin_warehouse_id;
+    delete copy.checkin_location_id;
+    delete copy.checkin_distance_m;
+    return copy;
+  };
+
   // 1. Check existing record for this (nik, tanggal)
   const { data: existingList, error: fetchErr } = await sb
     .from('presensi')
@@ -10655,12 +10776,23 @@ export async function submitPresensiRecord(record: Partial<PresensiRecord>): Pro
       status: cleanPayload.status,
       catatan: cleanPayload.catatan !== null ? cleanPayload.catatan : existing.catatan,
     };
-    const { data: updated, error: updErr } = await sb
+    let { data: updated, error: updErr } = await sb
       .from('presensi')
       .update(updatePayload)
       .eq('id', existing.id)
       .select()
       .single();
+
+    if (updErr && String(updErr.message || '').includes('checkin_')) {
+      const retry = await sb
+        .from('presensi')
+        .update(stripCheckinCols(updatePayload))
+        .eq('id', existing.id)
+        .select()
+        .single();
+      updated = retry.data;
+      updErr = retry.error;
+    }
 
     if (updErr) {
       console.error('update presensi error:', updErr);
@@ -10675,15 +10807,32 @@ export async function submitPresensiRecord(record: Partial<PresensiRecord>): Pro
       .select()
       .single();
 
+    if (insErr && String(insErr.message || '').includes('checkin_')) {
+      const retry = await sb
+        .from('presensi')
+        .insert(stripCheckinCols(cleanPayload))
+        .select()
+        .single();
+      inserted = retry.data;
+      insErr = retry.error;
+    }
+
     if (insErr && (insErr.code === '23505' || String(insErr.message).includes('presensi_pkey'))) {
       // Sequence gap fallback: query max id and insert with explicit next ID
       const { data: maxRow } = await sb.from('presensi').select('id').order('id', { ascending: false }).limit(1);
       const nextId = (maxRow && maxRow[0]?.id ? maxRow[0].id : 300) + 1;
-      const resFallback = await sb
+      let resFallback = await sb
         .from('presensi')
         .insert({ ...cleanPayload, id: nextId })
         .select()
         .single();
+      if (resFallback.error && String(resFallback.error.message || '').includes('checkin_')) {
+        resFallback = await sb
+          .from('presensi')
+          .insert({ ...stripCheckinCols(cleanPayload), id: nextId })
+          .select()
+          .single();
+      }
       if (resFallback.error) {
         console.error('insert fallback error:', resFallback.error);
         throw new Error(resFallback.error.message);
@@ -10910,17 +11059,43 @@ export async function saveRosterShift(record: Partial<RosterShiftRecord>): Promi
     jam_pulang: jamPulang || null,
     keterangan: record.keterangan ? String(record.keterangan).trim() : null,
   };
+  if (record.warehouse_id !== undefined) {
+    cleanPayload.warehouse_id = record.warehouse_id ? String(record.warehouse_id).trim() : null;
+  }
+  if (record.warehouse_ids_extra !== undefined) {
+    cleanPayload.warehouse_ids_extra =
+      Array.isArray(record.warehouse_ids_extra) && record.warehouse_ids_extra.length > 0
+        ? record.warehouse_ids_extra.map((x) => String(x || '').trim()).filter(Boolean)
+        : null;
+  }
+  const stripRosterWhCols = (obj: Record<string, any>) => {
+    const copy = { ...obj };
+    delete copy.warehouse_id;
+    delete copy.warehouse_ids_extra;
+    return copy;
+  };
 
   let resultData: any = null;
 
   if (record.id) {
     // Direct update by ID
-    const { data, error } = await sb
+    let { data, error } = await sb
       .from('roster_shift')
       .update(cleanPayload)
       .eq('id', record.id)
       .select()
       .single();
+
+    if (error && String(error.message || '').includes('warehouse_id')) {
+      const retry = await sb
+        .from('roster_shift')
+        .update(stripRosterWhCols(cleanPayload))
+        .eq('id', record.id)
+        .select()
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       console.error('saveRosterShift update error:', error);
@@ -10937,12 +11112,22 @@ export async function saveRosterShift(record: Partial<RosterShiftRecord>): Promi
       .limit(1);
 
     if (existingList && existingList.length > 0) {
-      const { data, error } = await sb
+      let { data, error } = await sb
         .from('roster_shift')
         .update(cleanPayload)
         .eq('id', existingList[0].id)
         .select()
         .single();
+      if (error && String(error.message || '').includes('warehouse_id')) {
+        const retry = await sb
+          .from('roster_shift')
+          .update(stripRosterWhCols(cleanPayload))
+          .eq('id', existingList[0].id)
+          .select()
+          .single();
+        data = retry.data;
+        error = retry.error;
+      }
       if (error) throw new Error(error.message);
       resultData = data;
     } else {
@@ -10952,14 +11137,31 @@ export async function saveRosterShift(record: Partial<RosterShiftRecord>): Promi
         .select()
         .single();
 
+      if (insErr && String(insErr.message || '').includes('warehouse_id')) {
+        const retry = await sb
+          .from('roster_shift')
+          .insert(stripRosterWhCols(cleanPayload))
+          .select()
+          .single();
+        inserted = retry.data;
+        insErr = retry.error;
+      }
+
       if (insErr && (insErr.code === '23505' || String(insErr.message).includes('roster_shift_pkey'))) {
         const { data: maxRow } = await sb.from('roster_shift').select('id').order('id', { ascending: false }).limit(1);
         const nextId = (maxRow && maxRow[0]?.id ? maxRow[0].id : 500) + 1;
-        const resFallback = await sb
+        let resFallback = await sb
           .from('roster_shift')
           .insert({ ...cleanPayload, id: nextId })
           .select()
           .single();
+        if (resFallback.error && String(resFallback.error.message || '').includes('warehouse_id')) {
+          resFallback = await sb
+            .from('roster_shift')
+            .insert({ ...stripRosterWhCols(cleanPayload), id: nextId })
+            .select()
+            .single();
+        }
         if (resFallback.error) throw new Error(resFallback.error.message);
         inserted = resFallback.data;
       } else if (insErr) {
@@ -11110,7 +11312,7 @@ export async function batchSaveRosterShifts(
     }
 
     const key = `${rawNik}_${rawTanggal}`;
-    normalizedMap.set(key, {
+    const entry: Record<string, any> = {
       ...(record.id ? { id: record.id } : {}),
       nik: rawNik,
       tanggal: rawTanggal,
@@ -11118,7 +11320,17 @@ export async function batchSaveRosterShifts(
       jam_masuk: jamMasuk || null,
       jam_pulang: jamPulang || null,
       keterangan: record.keterangan ? String(record.keterangan).trim() : null,
-    });
+    };
+    if (record.warehouse_id !== undefined) {
+      entry.warehouse_id = record.warehouse_id ? String(record.warehouse_id).trim() : null;
+    }
+    if (record.warehouse_ids_extra !== undefined) {
+      entry.warehouse_ids_extra =
+        Array.isArray(record.warehouse_ids_extra) && record.warehouse_ids_extra.length > 0
+          ? record.warehouse_ids_extra.map((x) => String(x || '').trim()).filter(Boolean)
+          : null;
+    }
+    normalizedMap.set(key, entry);
   }
 
   const normalizedList = Array.from(normalizedMap.values());
@@ -11163,14 +11375,39 @@ export async function batchSaveRosterShifts(
       };
     });
 
-    // 4. Bulk upsert in chunks of 150 rows
+    // 4. Bulk upsert in chunks of 150 rows (auto-fallback if warehouse_id column not migrated yet)
     const BULK_CHUNK_SIZE = 150;
+    let stripWhInBatch = false;
     for (let i = 0; i < upsertPayloads.length; i += BULK_CHUNK_SIZE) {
-      const chunk = upsertPayloads.slice(i, i + BULK_CHUNK_SIZE);
-      const { data: upsertedData, error: upsertErr } = await sb
+      const rawChunk = upsertPayloads.slice(i, i + BULK_CHUNK_SIZE);
+      const chunk = stripWhInBatch
+        ? rawChunk.map((item) => {
+            const c = { ...item };
+            delete c.warehouse_id;
+            delete c.warehouse_ids_extra;
+            return c;
+          })
+        : rawChunk;
+      let { data: upsertedData, error: upsertErr } = await sb
         .from('roster_shift')
         .upsert(chunk, { onConflict: 'id' })
         .select();
+
+      if (upsertErr && String(upsertErr.message || '').includes('warehouse_id') && !stripWhInBatch) {
+        stripWhInBatch = true;
+        const cleanChunk = rawChunk.map((item) => {
+          const c = { ...item };
+          delete c.warehouse_id;
+          delete c.warehouse_ids_extra;
+          return c;
+        });
+        const retry = await sb
+          .from('roster_shift')
+          .upsert(cleanChunk, { onConflict: 'id' })
+          .select();
+        upsertedData = retry.data;
+        upsertErr = retry.error;
+      }
 
       if (!upsertErr && upsertedData) {
         successCount += upsertedData.length;
@@ -12068,18 +12305,33 @@ export async function updateTukarShiftStatus(
 let memoryKaryawanDirectoryCache: KaryawanRecord[] | null = null;
 let memoryKaryawanDirectoryLastFetch = 0;
 let memoryKaryawanDirectoryInFlight: Promise<KaryawanRecord[]> | null = null;
+let memoryKaryawanPayrollCache: KaryawanRecord[] | null = null;
+let memoryKaryawanPayrollLastFetch = 0;
+let memoryKaryawanPayrollInFlight: Promise<KaryawanRecord[]> | null = null;
 
-const KARYAWAN_LIGHTWEIGHT_COLUMNS =
-  'nik,nama,divisi,username,password,role,gaji_pokok,tunjangan,rate_lembur,saldo_kasbon,email,no_hp,tgl_lahir,tgl_bergabung,alamat,hobi,kontak_darurat,created_at,updated_at';
+// Direktori umum: BEBAS password & nominal gaji (zero-leak ke role non-payroll)
+const KARYAWAN_DIRECTORY_COLUMNS =
+  'nik,nama,divisi,jabatan,status_aktif,warehouse_ids,username,role,email,no_hp,tgl_lahir,tgl_bergabung,tgl_keluar,alamat,hobi,kontak_darurat,created_at,updated_at';
+const KARYAWAN_DIRECTORY_LEGACY_COLUMNS =
+  'nik,nama,divisi,username,role,email,no_hp,tgl_lahir,tgl_bergabung,alamat,hobi,kontak_darurat,created_at,updated_at';
+
+// Payroll master: hanya dipanggil modul Rekap & Gaji / user berizin `action_hr_view_salary`
+const KARYAWAN_PAYROLL_COLUMNS =
+  'nik,nama,divisi,jabatan,status_aktif,warehouse_ids,tgl_bergabung,tgl_keluar,gaji_pokok,tunjangan,rate_lembur,saldo_kasbon';
+const KARYAWAN_PAYROLL_LEGACY_COLUMNS =
+  'nik,nama,divisi,tgl_bergabung,gaji_pokok,tunjangan,rate_lembur,saldo_kasbon';
 
 export function invalidateKaryawanDirectoryCache(): void {
   memoryKaryawanDirectoryCache = null;
   memoryKaryawanDirectoryLastFetch = 0;
   memoryKaryawanDirectoryInFlight = null;
+  memoryKaryawanPayrollCache = null;
+  memoryKaryawanPayrollLastFetch = 0;
+  memoryKaryawanPayrollInFlight = null;
 }
 
 /**
- * Fetch all karyawan directory (excludes heavy Base64 foto column & caches in memory for 60s)
+ * Fetch all karyawan directory (excludes Base64 foto, password & salary columns; caches 60s)
  */
 export async function fetchKaryawanDirectory(forceRefresh = false): Promise<KaryawanRecord[]> {
   if (
@@ -12096,17 +12348,36 @@ export async function fetchKaryawanDirectory(forceRefresh = false): Promise<Kary
 
   const fetchPromise = (async (): Promise<KaryawanRecord[]> => {
     try {
-      const data = await supabaseFetch<KaryawanRecord[]>(
-        'karyawan',
-        'GET',
-        null,
-        `select=${KARYAWAN_LIGHTWEIGHT_COLUMNS}&order=nik.asc&limit=1000`
-      );
+      let data: KaryawanRecord[] | null = null;
+      try {
+        data = await supabaseFetch<KaryawanRecord[]>(
+          'karyawan',
+          'GET',
+          null,
+          `select=${KARYAWAN_DIRECTORY_COLUMNS}&order=nik.asc&limit=1000`
+        );
+      } catch (colErr: any) {
+        console.warn('fetchKaryawanDirectory extended columns fallback:', colErr?.message);
+        data = await supabaseFetch<KaryawanRecord[]>(
+          'karyawan',
+          'GET',
+          null,
+          `select=${KARYAWAN_DIRECTORY_LEGACY_COLUMNS}&order=nik.asc&limit=1000`
+        );
+      }
       if (data && Array.isArray(data)) {
-        registerUserNames(data);
-        memoryKaryawanDirectoryCache = data;
+        const normalized = data.map((row) => ({
+          ...row,
+          status_aktif: row.status_aktif !== false,
+          warehouse_ids:
+            Array.isArray(row.warehouse_ids) && row.warehouse_ids.length > 0
+              ? row.warehouse_ids
+              : ['gudang_1'],
+        }));
+        registerUserNames(normalized);
+        memoryKaryawanDirectoryCache = normalized;
         memoryKaryawanDirectoryLastFetch = Date.now();
-        return data;
+        return normalized;
       }
       return memoryKaryawanDirectoryCache || [];
     } catch (err) {
@@ -12122,9 +12393,77 @@ export async function fetchKaryawanDirectory(forceRefresh = false): Promise<Kary
 }
 
 /**
- * Upsert Karyawan record
+ * Fetch karyawan payroll master (nominal gaji, tunjangan, lembur, kasbon).
+ * HANYA dipanggil oleh modul/pengguna berizin `action_hr_view_salary` atau Superadmin.
  */
-export async function upsertKaryawanRecord(karyawan: Partial<KaryawanRecord>): Promise<{ success: boolean; message?: string }> {
+export async function fetchKaryawanPayrollMaster(forceRefresh = false): Promise<KaryawanRecord[]> {
+  if (
+    !forceRefresh &&
+    memoryKaryawanPayrollCache &&
+    Date.now() - memoryKaryawanPayrollLastFetch < 60 * 1000
+  ) {
+    return memoryKaryawanPayrollCache;
+  }
+
+  if (!forceRefresh && memoryKaryawanPayrollInFlight) {
+    return memoryKaryawanPayrollInFlight;
+  }
+
+  const fetchPromise = (async (): Promise<KaryawanRecord[]> => {
+    try {
+      let data: KaryawanRecord[] | null = null;
+      try {
+        data = await supabaseFetch<KaryawanRecord[]>(
+          'karyawan',
+          'GET',
+          null,
+          `select=${KARYAWAN_PAYROLL_COLUMNS}&order=nik.asc&limit=1000`
+        );
+      } catch (colErr: any) {
+        console.warn('fetchKaryawanPayrollMaster extended columns fallback:', colErr?.message);
+        data = await supabaseFetch<KaryawanRecord[]>(
+          'karyawan',
+          'GET',
+          null,
+          `select=${KARYAWAN_PAYROLL_LEGACY_COLUMNS}&order=nik.asc&limit=1000`
+        );
+      }
+      if (data && Array.isArray(data)) {
+        const normalized = data.map((row) => ({
+          ...row,
+          status_aktif: row.status_aktif !== false,
+          warehouse_ids:
+            Array.isArray(row.warehouse_ids) && row.warehouse_ids.length > 0
+              ? row.warehouse_ids
+              : ['gudang_1'],
+        }));
+        registerUserNames(normalized);
+        memoryKaryawanPayrollCache = normalized;
+        memoryKaryawanPayrollLastFetch = Date.now();
+        return normalized;
+      }
+      return memoryKaryawanPayrollCache || [];
+    } catch (err) {
+      console.warn('fetchKaryawanPayrollMaster error:', err);
+      return memoryKaryawanPayrollCache || [];
+    } finally {
+      memoryKaryawanPayrollInFlight = null;
+    }
+  })();
+
+  memoryKaryawanPayrollInFlight = fetchPromise;
+  return fetchPromise;
+}
+
+/**
+ * Upsert Karyawan record.
+ * - Saat `isEditing = true`, pakai PATCH agar `password` dan field gaji yang tidak disertakan TIDAK tertimpa 0 / '123456'.
+ * - Auto-fallback stripping kolom Fase 1/2 (`jabatan`, `status_aktif`, `tgl_keluar`, `warehouse_ids`) jika migrasi SQL belum dijalankan.
+ */
+export async function upsertKaryawanRecord(
+  karyawan: Partial<KaryawanRecord>,
+  options?: { isEditing?: boolean; includeSalaryFields?: boolean }
+): Promise<{ success: boolean; message?: string; usedLegacyFallback?: boolean }> {
   try {
     const rawNik = (karyawan.nik || '').trim().toUpperCase();
     const rawNama = (karyawan.nama || '').trim();
@@ -12133,7 +12472,6 @@ export async function upsertKaryawanRecord(karyawan: Partial<KaryawanRecord>): P
       return { success: false, message: 'NIK dan Nama Karyawan wajib diisi' };
     }
 
-    // Helper to sanitize date: null if empty string or invalid syntax
     const cleanDate = (d: any): string | null => {
       if (!d || typeof d !== 'string' || !d.trim()) return null;
       const val = d.trim();
@@ -12146,40 +12484,184 @@ export async function upsertKaryawanRecord(karyawan: Partial<KaryawanRecord>): P
       return s.trim();
     };
 
+    const isEditing = Boolean(options?.isEditing);
+    const includeSalary = options?.includeSalaryFields !== false;
+
     const payload: Record<string, any> = {
-      nik: rawNik,
       nama: rawNama,
       divisi: karyawan.divisi?.trim() || 'Warehouse',
-      username: karyawan.username?.trim() || rawNik,
-      password: karyawan.password?.trim() || '123456',
-      role: karyawan.role?.trim() || 'user',
-      gaji_pokok: Number(karyawan.gaji_pokok) || 0,
-      tunjangan: Number(karyawan.tunjangan) || 0,
-      rate_lembur: Number(karyawan.rate_lembur) || 10000,
-      saldo_kasbon: Number(karyawan.saldo_kasbon) || 0,
+      jabatan: cleanStr(karyawan.jabatan),
+      status_aktif: karyawan.status_aktif !== false,
+      warehouse_ids:
+        Array.isArray(karyawan.warehouse_ids) && karyawan.warehouse_ids.length > 0
+          ? karyawan.warehouse_ids.map((w) => String(w || '').trim()).filter(Boolean)
+          : ['gudang_1'],
       email: cleanStr(karyawan.email),
       no_hp: cleanStr(karyawan.no_hp),
       tgl_lahir: cleanDate(karyawan.tgl_lahir),
       tgl_bergabung: cleanDate(karyawan.tgl_bergabung),
+      tgl_keluar: cleanDate(karyawan.tgl_keluar),
       alamat: cleanStr(karyawan.alamat),
       hobi: cleanStr((karyawan as any).hobi),
       kontak_darurat: cleanStr(karyawan.kontak_darurat),
       updated_at: new Date().toISOString(),
     };
 
+    if (!isEditing) {
+      payload.nik = rawNik;
+      payload.username = karyawan.username?.trim() || rawNik;
+      payload.password = karyawan.password?.trim() || '123456';
+      payload.role = karyawan.role?.trim() || 'user';
+    } else {
+      if (karyawan.username !== undefined && karyawan.username.trim()) {
+        payload.username = karyawan.username.trim();
+      }
+      if (karyawan.password !== undefined && karyawan.password.trim()) {
+        payload.password = karyawan.password.trim();
+      }
+      if (karyawan.role !== undefined && karyawan.role.trim()) {
+        payload.role = karyawan.role.trim();
+      }
+    }
+
+    if (includeSalary) {
+      if (karyawan.gaji_pokok !== undefined) payload.gaji_pokok = Number(karyawan.gaji_pokok) || 0;
+      if (karyawan.tunjangan !== undefined) payload.tunjangan = Number(karyawan.tunjangan) || 0;
+      if (karyawan.rate_lembur !== undefined) payload.rate_lembur = Number(karyawan.rate_lembur) || 10000;
+      if (karyawan.saldo_kasbon !== undefined) payload.saldo_kasbon = Number(karyawan.saldo_kasbon) || 0;
+    }
+
     if (karyawan.foto !== undefined) {
       payload.foto = cleanStr(karyawan.foto);
     }
 
-    const res = await supabaseFetch<any[]>('karyawan', 'POST', payload, 'on_conflict=nik', true);
+    const sendWrite = async (body: Record<string, any>) => {
+      if (isEditing) {
+        return supabaseFetch<any[]>(
+          'karyawan',
+          'PATCH',
+          body,
+          `nik=eq.${encodeURIComponent(rawNik)}`,
+          true
+        );
+      }
+      return supabaseFetch<any[]>('karyawan', 'POST', body, 'on_conflict=nik', true);
+    };
+
+    let usedLegacyFallback = false;
+    let res: any[] | null = null;
+    try {
+      res = await sendWrite(payload);
+    } catch (writeErr: any) {
+      const msg = String(writeErr?.message || '');
+      if (
+        msg.includes('jabatan') ||
+        msg.includes('status_aktif') ||
+        msg.includes('tgl_keluar') ||
+        msg.includes('warehouse_ids')
+      ) {
+        usedLegacyFallback = true;
+        const legacyPayload = { ...payload };
+        delete legacyPayload.jabatan;
+        delete legacyPayload.status_aktif;
+        delete legacyPayload.tgl_keluar;
+        delete legacyPayload.warehouse_ids;
+        res = await sendWrite(legacyPayload);
+      } else {
+        throw writeErr;
+      }
+    }
+
     if (res && Array.isArray(res) && res.length === 0) {
-      throw new Error("Akses ditolak (RLS) atau gagal menyimpan data.");
+      throw new Error("Akses ditolak (RLS) atau data karyawan tidak ditemukan.");
+    }
+    invalidateKaryawanDirectoryCache();
+    return {
+      success: true,
+      usedLegacyFallback,
+      message: usedLegacyFallback
+        ? 'Data dasar tersimpan, namun kolom baru (jabatan/status_aktif/tgl_keluar/warehouse_ids) belum ada di database. Jalankan migrasi SQL Fase 1–2.'
+        : undefined,
+    };
+  } catch (err: any) {
+    console.error('upsertKaryawanRecord error:', err);
+    return { success: false, message: err?.message || 'Gagal menyimpan data karyawan' };
+  }
+}
+
+/**
+ * Soft-delete (Nonaktifkan) karyawan agar histori presensi, roster, lembur, cuti & gaji tetap utuh.
+ */
+export async function deactivateKaryawanRecord(
+  nik: string,
+  tglKeluar?: string
+): Promise<{ success: boolean; message?: string }> {
+  try {
+    const rawNik = (nik || '').trim().toUpperCase();
+    if (!rawNik) return { success: false, message: 'NIK wajib ditentukan' };
+    const effectiveExitDate =
+      tglKeluar && /^\d{4}-\d{2}-\d{2}$/.test(tglKeluar.trim())
+        ? tglKeluar.trim()
+        : new Date().toISOString().slice(0, 10);
+
+    const res = await supabaseFetch<any[]>(
+      'karyawan',
+      'PATCH',
+      {
+        status_aktif: false,
+        tgl_keluar: effectiveExitDate,
+        updated_at: new Date().toISOString(),
+      },
+      `nik=eq.${encodeURIComponent(rawNik)}`,
+      true
+    );
+    if (res && Array.isArray(res) && res.length === 0) {
+      throw new Error('Data karyawan tidak ditemukan atau akses ditolak (RLS).');
     }
     invalidateKaryawanDirectoryCache();
     return { success: true };
   } catch (err: any) {
-    console.error('upsertKaryawanRecord error:', err);
-    return { success: false, message: err?.message || 'Gagal menyimpan data karyawan' };
+    const msg = String(err?.message || '');
+    if (msg.includes('status_aktif') || msg.includes('tgl_keluar')) {
+      return {
+        success: false,
+        message: 'Kolom status_aktif / tgl_keluar belum tersedia di database. Jalankan migrasi tools/sql/karyawan_multi_gedung_role_fase1_2.sql terlebih dahulu.',
+      };
+    }
+    console.error('deactivateKaryawanRecord error:', err);
+    return { success: false, message: msg || 'Gagal menonaktifkan karyawan' };
+  }
+}
+
+/**
+ * Aktifkan kembali karyawan yang sebelumnya dinonaktifkan.
+ */
+export async function reactivateKaryawanRecord(
+  nik: string
+): Promise<{ success: boolean; message?: string }> {
+  try {
+    const rawNik = (nik || '').trim().toUpperCase();
+    if (!rawNik) return { success: false, message: 'NIK wajib ditentukan' };
+
+    const res = await supabaseFetch<any[]>(
+      'karyawan',
+      'PATCH',
+      {
+        status_aktif: true,
+        tgl_keluar: null,
+        updated_at: new Date().toISOString(),
+      },
+      `nik=eq.${encodeURIComponent(rawNik)}`,
+      true
+    );
+    if (res && Array.isArray(res) && res.length === 0) {
+      throw new Error('Data karyawan tidak ditemukan atau akses ditolak (RLS).');
+    }
+    invalidateKaryawanDirectoryCache();
+    return { success: true };
+  } catch (err: any) {
+    console.error('reactivateKaryawanRecord error:', err);
+    return { success: false, message: err?.message || 'Gagal mengaktifkan kembali karyawan' };
   }
 }
 

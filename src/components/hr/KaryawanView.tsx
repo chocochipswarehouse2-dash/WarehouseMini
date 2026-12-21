@@ -40,17 +40,34 @@ import {
   IzinPulangAwalRecord,
   KpiAbsensiSummary,
 } from '../../types';
-import { hasPermission, isSuperadmin } from '../../services/permissions';
+import {
+  canViewHrSalary,
+  canEditKaryawanMaster,
+  hasPermission,
+  isSuperadmin,
+} from '../../services/permissions';
 import {
   fetchKaryawanDirectory,
+  fetchKaryawanPayrollMaster,
   upsertKaryawanRecord,
-  deleteKaryawanRecord,
+  deactivateKaryawanRecord,
+  reactivateKaryawanRecord,
   fetchPresensiRange,
   fetchRosterShiftList,
   fetchLemburRecords,
   fetchCutiRecords,
   fetchIzinPulangAwalList,
 } from '../../services/supabase';
+import {
+  WORK_BUILDING_OPTIONS,
+  ALL_WAREHOUSES_TOKEN,
+  DEFAULT_WAREHOUSE_ID,
+  normalizeWarehouseIds,
+  formatWarehouseIdsSummary,
+  getBuildingBadgeClass,
+  getBuildingShortLabel,
+  isWarehouseCovered,
+} from '../../utils/hrLocationUtils';
 import { calculateKpiAbsensiBatch } from '../../utils/kpiCalculator';
 import { getActivePayrollPeriod, formatLocalIsoDate } from '../../utils/hrPayrollUtils';
 
@@ -64,6 +81,8 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
   const [loading, setLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedDivisi, setSelectedDivisi] = useState<string>('ALL');
+  const [selectedGedung, setSelectedGedung] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'AKTIF' | 'NONAKTIF' | 'ALL'>('AKTIF');
   const [sortByKpi, setSortByKpi] = useState<'default' | 'kpi_desc' | 'kpi_asc' | 'ontime_desc'>('default');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
 
@@ -77,10 +96,11 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
   const [isDetailOpen, setIsDetailOpen] = useState<boolean>(false);
   const [isFormOpen, setIsFormOpen] = useState<boolean>(false);
   const [isEditing, setIsEditing] = useState<boolean>(false);
-  const [deleteConfirmNik, setDeleteConfirmNik] = useState<string | null>(null);
+  const [deactivateTarget, setDeactivateTarget] = useState<KaryawanRecord | null>(null);
+  const [deactivateDate, setDeactivateDate] = useState<string>(() => formatLocalIsoDate(new Date()));
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
-  // Sensitive data toggle for admin
+  // Sensitive data toggle for authorized payroll viewers
   const [showSalary, setShowSalary] = useState<boolean>(false);
 
   // Form State
@@ -88,34 +108,57 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
     nik: '',
     nama: '',
     divisi: 'Warehouse',
+    jabatan: '',
     username: '',
     password: '',
     role: 'user',
+    status_aktif: true,
+    warehouse_ids: [DEFAULT_WAREHOUSE_ID],
     no_hp: '',
     email: '',
     alamat: '',
     tgl_lahir: '',
     tgl_bergabung: '',
+    tgl_keluar: '',
     kontak_darurat: '',
     gaji_pokok: 0,
     rate_lembur: 10000,
     saldo_kasbon: 0,
   });
 
-  // Access checks
+  // Access checks (terpisah: direktori vs edit master vs lihat gaji)
   const userIsAdmin = isSuperadmin(session);
   const canView = userIsAdmin || hasPermission(session, 'menu_hr_karyawan');
-  const canEdit = userIsAdmin || hasPermission(session, 'action_edit_master');
-  const canDelete = userIsAdmin || hasPermission(session, 'action_delete_master');
-  const canSeeSalary = userIsAdmin;
+  const canEdit = canEditKaryawanMaster(session);
+  const canDeactivate = userIsAdmin || hasPermission(session, 'action_hr_edit_karyawan') || hasPermission(session, 'action_delete_master');
+  const canSeeSalary = canViewHrSalary(session);
 
-  // Load Karyawan Directory immediately, then compute KPI non-blockingly in the background
+  // Load Karyawan Directory immediately (tanpa kolom password/gaji!), lalu merge payroll hanya bila berizin
   const loadKaryawan = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     setLoadingKpi(true);
     try {
-      const data = await fetchKaryawanDirectory(forceRefresh);
-      setKaryawanList(data);
+      const [dirData, payrollData] = await Promise.all([
+        fetchKaryawanDirectory(forceRefresh),
+        canSeeSalary ? fetchKaryawanPayrollMaster(forceRefresh).catch(() => []) : Promise.resolve([]),
+      ]);
+      const payrollByNik = new Map<string, KaryawanRecord>();
+      payrollData.forEach((p) => {
+        payrollByNik.set(String(p.nik || '').trim().toUpperCase(), p);
+      });
+      const merged = dirData.map((k) => {
+        const pay = payrollByNik.get(String(k.nik || '').trim().toUpperCase());
+        return pay
+          ? {
+              ...k,
+              gaji_pokok: pay.gaji_pokok,
+              tunjangan: pay.tunjangan,
+              rate_lembur: pay.rate_lembur,
+              saldo_kasbon: pay.saldo_kasbon,
+            }
+          : k;
+      });
+      setKaryawanList(merged);
       // Unblock directory UI immediately so employee cards/tables render without waiting for 5 KPI tables!
       setLoading(false);
 
@@ -134,7 +177,7 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
       ]);
 
       const map = calculateKpiAbsensiBatch({
-        karyawanList: data,
+        karyawanList: merged,
         presensiList: presensis,
         rosterList: rosters,
         lemburList: lemburs,
@@ -150,7 +193,7 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
       setLoading(false);
       setLoadingKpi(false);
     }
-  }, [onShowToast]);
+  }, [canSeeSalary, onShowToast]);
 
   useEffect(() => {
     if (canView) {
@@ -170,18 +213,26 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
   // Filtered & Sorted Karyawan
   const filteredList = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    let result = karyawanList.filter((k) => {
+    const result = karyawanList.filter((k) => {
+      const isActive = k.status_aktif !== false;
+      if (statusFilter === 'AKTIF' && !isActive) return false;
+      if (statusFilter === 'NONAKTIF' && isActive) return false;
+
       const matchQuery =
         !q ||
         k.nik.toLowerCase().includes(q) ||
         k.nama.toLowerCase().includes(q) ||
         (k.divisi && k.divisi.toLowerCase().includes(q)) ||
+        (k.jabatan && k.jabatan.toLowerCase().includes(q)) ||
         (k.username && k.username.toLowerCase().includes(q)) ||
         (k.no_hp && k.no_hp.toLowerCase().includes(q));
 
       const matchDivisi = selectedDivisi === 'ALL' || k.divisi === selectedDivisi;
+      const matchGedung =
+        selectedGedung === 'ALL' ||
+        isWarehouseCovered(k.warehouse_ids || [DEFAULT_WAREHOUSE_ID], selectedGedung);
 
-      return matchQuery && matchDivisi;
+      return matchQuery && matchDivisi && matchGedung;
     });
 
     // Sorting by KPI
@@ -206,7 +257,7 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
     }
 
     return result;
-  }, [karyawanList, searchQuery, selectedDivisi, sortByKpi, kpiMap]);
+  }, [karyawanList, searchQuery, selectedDivisi, selectedGedung, statusFilter, sortByKpi, kpiMap]);
 
   // Open Form for Adding
   const handleOpenAdd = () => {
@@ -214,14 +265,18 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
       nik: '',
       nama: '',
       divisi: 'Warehouse',
+      jabatan: '',
       username: '',
       password: '',
       role: 'user',
+      status_aktif: true,
+      warehouse_ids: [DEFAULT_WAREHOUSE_ID],
       no_hp: '',
       email: '',
       alamat: '',
       tgl_lahir: '',
       tgl_bergabung: '',
+      tgl_keluar: '',
       kontak_darurat: '',
       gaji_pokok: 0,
       rate_lembur: 10000,
@@ -233,12 +288,36 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
 
   // Open Form for Editing
   const handleOpenEdit = (k: KaryawanRecord) => {
-    setFormData({ ...k });
+    setFormData({
+      ...k,
+      status_aktif: k.status_aktif !== false,
+      warehouse_ids: normalizeWarehouseIds(k.warehouse_ids, true),
+    });
     setIsEditing(true);
     setIsFormOpen(true);
   };
 
-  // Save Karyawan
+  const toggleFormWarehouse = (buildingId: string) => {
+    setFormData((prev) => {
+      const current = normalizeWarehouseIds(prev.warehouse_ids, true);
+      if (buildingId === ALL_WAREHOUSES_TOKEN) {
+        return {
+          ...prev,
+          warehouse_ids: current.includes(ALL_WAREHOUSES_TOKEN)
+            ? [DEFAULT_WAREHOUSE_ID]
+            : [ALL_WAREHOUSES_TOKEN],
+        };
+      }
+      const withoutAll = current.filter((w) => w !== ALL_WAREHOUSES_TOKEN);
+      if (withoutAll.includes(buildingId)) {
+        const next = withoutAll.filter((w) => w !== buildingId);
+        return { ...prev, warehouse_ids: next.length > 0 ? next : [DEFAULT_WAREHOUSE_ID] };
+      }
+      return { ...prev, warehouse_ids: [...withoutAll, buildingId] };
+    });
+  };
+
+  // Save Karyawan (PATCH saat edit agar password & gaji tidak tertimpa)
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.nik || !formData.nama) {
@@ -248,11 +327,19 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
 
     setIsSaving(true);
     try {
-      const res = await upsertKaryawanRecord(formData);
+      const res = await upsertKaryawanRecord(formData, {
+        isEditing,
+        includeSalaryFields: canSeeSalary,
+      });
       if (res.success) {
-        onShowToast(`Data karyawan ${formData.nama} berhasil disimpan!`, 'success');
+        onShowToast(
+          res.usedLegacyFallback
+            ? `Data dasar ${formData.nama} tersimpan. ${res.message}`
+            : `Data karyawan ${formData.nama} berhasil disimpan!`,
+          res.usedLegacyFallback ? 'warning' : 'success'
+        );
         setIsFormOpen(false);
-        await loadKaryawan();
+        await loadKaryawan(true);
       } else {
         onShowToast(res.message || 'Gagal menyimpan data karyawan', 'error');
       }
@@ -263,40 +350,78 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
     }
   };
 
-  // Delete Karyawan
-  const handleDelete = async (nik: string) => {
+  // Soft-delete (Nonaktifkan) Karyawan agar histori absensi & gaji tetap utuh
+  const handleDeactivate = async () => {
+    if (!deactivateTarget) return;
     try {
-      const res = await deleteKaryawanRecord(nik);
+      const res = await deactivateKaryawanRecord(deactivateTarget.nik, deactivateDate);
       if (res.success) {
-        onShowToast(`Karyawan dengan NIK ${nik} berhasil dihapus`, 'success');
-        setDeleteConfirmNik(null);
-        if (selectedKaryawan?.nik === nik) {
+        onShowToast(
+          `Karyawan ${deactivateTarget.nama} (${deactivateTarget.nik}) dinonaktifkan mulai ${deactivateDate}. Histori presensi & gaji tetap aman.`,
+          'success'
+        );
+        if (selectedKaryawan?.nik === deactivateTarget.nik) {
           setIsDetailOpen(false);
           setSelectedKaryawan(null);
         }
-        await loadKaryawan();
+        setDeactivateTarget(null);
+        await loadKaryawan(true);
       } else {
-        onShowToast(res.message || 'Gagal menghapus karyawan', 'error');
+        onShowToast(res.message || 'Gagal menonaktifkan karyawan', 'error');
       }
     } catch (err: any) {
-      onShowToast('Gagal menghapus: ' + err.message, 'error');
+      onShowToast('Gagal menonaktifkan: ' + err.message, 'error');
     }
   };
 
-  // Export CSV
+  const handleReactivate = async (k: KaryawanRecord) => {
+    try {
+      const res = await reactivateKaryawanRecord(k.nik);
+      if (res.success) {
+        onShowToast(`Karyawan ${k.nama} (${k.nik}) diaktifkan kembali.`, 'success');
+        await loadKaryawan(true);
+      } else {
+        onShowToast(res.message || 'Gagal mengaktifkan kembali karyawan', 'error');
+      }
+    } catch (err: any) {
+      onShowToast('Gagal mengaktifkan: ' + err.message, 'error');
+    }
+  };
+
+  // Export CSV (memuat Tgl. Bergabung, Tgl. Keluar, Jabatan, Gedung, Status)
   const handleExportCSV = () => {
     if (filteredList.length === 0) {
       onShowToast('Tidak ada data karyawan untuk diekspor', 'warning');
       return;
     }
 
-    const headers = ['NIK', 'Nama Lengkap', 'Divisi', 'KPI Score', 'Grade', 'OnTime %', 'No HP', 'Email', 'Alamat'];
+    const headers = [
+      'NIK',
+      'Nama Lengkap',
+      'Divisi',
+      'Jabatan',
+      'Status',
+      'Gedung Kerja',
+      'Tgl Bergabung',
+      'Tgl Keluar',
+      'KPI Score',
+      'Grade',
+      'OnTime %',
+      'No HP',
+      'Email',
+      'Alamat',
+    ];
     const rows = filteredList.map((k) => {
       const kpi = kpiMap[k.nik.toUpperCase()];
       return [
         `"${k.nik}"`,
         `"${k.nama}"`,
         `"${k.divisi || ''}"`,
+        `"${k.jabatan || ''}"`,
+        `"${k.status_aktif !== false ? 'Aktif' : 'Nonaktif'}"`,
+        `"${formatWarehouseIdsSummary(k.warehouse_ids)}"`,
+        `"${k.tgl_bergabung || ''}"`,
+        `"${k.tgl_keluar || ''}"`,
         `"${kpi?.nilaiKpiAbsensi ?? '-'}"`,
         `"${kpi?.grade ?? '-'}"`,
         `"${kpi?.persenOnTime ?? '-'}%"`,
@@ -434,6 +559,31 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
                   </option>
                 );
               })}
+            </select>
+
+            {/* Gedung Kerja selector */}
+            <select
+              value={selectedGedung}
+              onChange={(e) => setSelectedGedung(e.target.value)}
+              className="w-full sm:w-auto px-3 py-2 bg-slate-50 dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-200 font-bold focus:outline-none focus:border-primary-500"
+            >
+              <option value="ALL">Semua Gedung</option>
+              {WORK_BUILDING_OPTIONS.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.shortLabel}
+                </option>
+              ))}
+            </select>
+
+            {/* Status Aktif selector */}
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'AKTIF' | 'NONAKTIF' | 'ALL')}
+              className="w-full sm:w-auto px-3 py-2 bg-slate-50 dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-200 font-bold focus:outline-none focus:border-primary-500"
+            >
+              <option value="AKTIF">Status: Aktif</option>
+              <option value="NONAKTIF">Status: Nonaktif</option>
+              <option value="ALL">Semua Status</option>
             </select>
 
             {/* Sort by KPI */}
@@ -577,6 +727,47 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
 
                   {/* Metadata info */}
                   <div className="space-y-1.5 text-[11px] text-slate-600 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800/80 pt-2.5 mb-3">
+                    {k.status_aktif === false && (
+                      <div className="px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-[10px] font-bold flex items-center justify-between">
+                        <span>NONAKTIF</span>
+                        <span className="font-mono">{k.tgl_keluar || '-'}</span>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">Jabatan:</span>
+                      <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                        {k.jabatan || '-'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">Tgl. Bergabung:</span>
+                      {k.tgl_bergabung ? (
+                        <span className="font-mono font-bold text-slate-700 dark:text-slate-200">
+                          {k.tgl_bergabung}
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
+                          Belum diisi
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">Gedung:</span>
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {normalizeWarehouseIds(k.warehouse_ids, true).map((wid) => (
+                          <span
+                            key={wid}
+                            className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${getBuildingBadgeClass(wid)}`}
+                          >
+                            {getBuildingShortLabel(wid)}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
                     <div className="flex items-center justify-between">
                       <span className="text-slate-400">Username Login:</span>
                       <span className="font-mono font-bold text-slate-700 dark:text-slate-200">
@@ -631,14 +822,27 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
                     </button>
                   )}
 
-                  {canDelete && (
+                  {canDeactivate && k.status_aktif !== false && (
                     <button
                       type="button"
-                      onClick={() => setDeleteConfirmNik(k.nik)}
-                      title="Hapus Karyawan"
+                      onClick={() => {
+                        setDeactivateTarget(k);
+                        setDeactivateDate(formatLocalIsoDate(new Date()));
+                      }}
+                      title="Nonaktifkan Karyawan (Histori Aman)"
                       className="p-1.5 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 text-rose-600 dark:text-rose-400 rounded-lg text-xs transition-all cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  {canDeactivate && k.status_aktif === false && (
+                    <button
+                      type="button"
+                      onClick={() => { void handleReactivate(k); }}
+                      title="Aktifkan Kembali"
+                      className="p-1.5 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 text-emerald-600 dark:text-emerald-400 rounded-lg text-xs transition-all cursor-pointer"
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
@@ -655,7 +859,10 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
                 <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-slate-500 font-extrabold uppercase text-[10px] tracking-wider">
                   <th className="p-3">NIK</th>
                   <th className="p-3">Nama Karyawan</th>
-                  <th className="p-3">Divisi</th>
+                  <th className="p-3">Divisi / Jabatan</th>
+                  <th className="p-3">Gedung</th>
+                  <th className="p-3">Tgl. Bergabung</th>
+                  <th className="p-3">Status</th>
                   <th className="p-3">KPI Absensi</th>
                   <th className="p-3">On-Time %</th>
                   <th className="p-3">No. HP</th>
@@ -688,6 +895,50 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
                         <span className="px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 uppercase">
                           {k.divisi || 'Umum'}
                         </span>
+                        {k.jabatan && (
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            {k.jabatan}
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-3">
+                        <div className="flex flex-wrap gap-1">
+                          {normalizeWarehouseIds(k.warehouse_ids, true).map((wid) => (
+                            <span
+                              key={wid}
+                              className={`px-1.5 py-0.5 rounded border text-[9px] font-bold ${getBuildingBadgeClass(wid)}`}
+                            >
+                              {getBuildingShortLabel(wid)}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="p-3">
+                        {k.tgl_bergabung ? (
+                          <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                            {k.tgl_bergabung}
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-[10px] font-bold whitespace-nowrap">
+                            Belum diisi
+                          </span>
+                        )}
+                      </td>
+                      <td className="p-3">
+                        {k.status_aktif !== false ? (
+                          <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                            Aktif
+                          </span>
+                        ) : (
+                          <div>
+                            <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                              Nonaktif
+                            </span>
+                            {k.tgl_keluar && (
+                              <div className="text-[9px] font-mono text-slate-400 mt-0.5">{k.tgl_keluar}</div>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="p-3">
                         {kpi ? (
@@ -744,14 +995,27 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
                               <Edit2 className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {canDelete && (
+                          {canDeactivate && k.status_aktif !== false && (
                             <button
                               type="button"
-                              onClick={() => setDeleteConfirmNik(k.nik)}
+                              onClick={() => {
+                                setDeactivateTarget(k);
+                                setDeactivateDate(formatLocalIsoDate(new Date()));
+                              }}
                               className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-rose-500 rounded-lg cursor-pointer"
-                              title="Hapus"
+                              title="Nonaktifkan Karyawan"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {canDeactivate && k.status_aktif === false && (
+                            <button
+                              type="button"
+                              onClick={() => { void handleReactivate(k); }}
+                              className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-emerald-600 rounded-lg cursor-pointer"
+                              title="Aktifkan Kembali"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
                             </button>
                           )}
                         </div>
@@ -851,9 +1115,36 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
                     </span>
                   </div>
                   <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-100 dark:border-slate-800">
+                    <span className="text-[10px] text-slate-400 block">Jabatan:</span>
+                    <span className="font-bold text-slate-800 dark:text-slate-100">
+                      {selectedKaryawan.jabatan || '-'}
+                    </span>
+                  </div>
+                  <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-100 dark:border-slate-800">
+                    <span className="text-[10px] text-slate-400 block">Gedung Kerja Default:</span>
+                    <div className="flex flex-wrap gap-1 mt-0.5">
+                      {normalizeWarehouseIds(selectedKaryawan.warehouse_ids, true).map((wid) => (
+                        <span
+                          key={wid}
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${getBuildingBadgeClass(wid)}`}
+                        >
+                          {getBuildingShortLabel(wid)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-100 dark:border-slate-800">
                     <span className="text-[10px] text-slate-400 block">Tanggal Bergabung (Join Date):</span>
                     <span className="font-mono text-slate-800 dark:text-slate-100">
                       {selectedKaryawan.tgl_bergabung || '-'}
+                    </span>
+                  </div>
+                  <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-100 dark:border-slate-800">
+                    <span className="text-[10px] text-slate-400 block">Status &amp; Tgl. Keluar:</span>
+                    <span className="font-mono text-slate-800 dark:text-slate-100">
+                      {selectedKaryawan.status_aktif !== false
+                        ? 'Aktif'
+                        : `Nonaktif (${selectedKaryawan.tgl_keluar || '-'})`}
                     </span>
                   </div>
                   <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-100 dark:border-slate-800">
@@ -1021,7 +1312,7 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
                     Divisi
@@ -1034,7 +1325,65 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
                     className="w-full px-3 py-2 bg-slate-50 dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:border-primary-500"
                   />
                 </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                    Jabatan
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.jabatan || ''}
+                    onChange={(e) => setFormData({ ...formData, jabatan: e.target.value })}
+                    placeholder="e.g. Picker / QC / Admin Gudang"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:border-primary-500"
+                  />
+                </div>
+              </div>
 
+              {/* Lokasi Gedung Default */}
+              <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                    <Building className="w-3.5 h-3.5 text-teal-600" />
+                    <span>Gedung Kerja Default (Bisa Multi-Gedung)</span>
+                  </span>
+                  <span className="text-[10px] text-slate-400">
+                    Bisa di-override per hari di jadwal shift
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {WORK_BUILDING_OPTIONS.map((b) => {
+                    const selected = normalizeWarehouseIds(formData.warehouse_ids, true).includes(b.id);
+                    const allSelected = normalizeWarehouseIds(formData.warehouse_ids, true).includes(ALL_WAREHOUSES_TOKEN);
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => toggleFormWarehouse(b.id)}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                          selected || allSelected
+                            ? `${b.badgeClass} ring-1 ring-current`
+                            : 'bg-white dark:bg-[#131d31] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        {selected || allSelected ? '✓ ' : ''}{b.shortLabel}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => toggleFormWarehouse(ALL_WAREHOUSES_TOKEN)}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                      normalizeWarehouseIds(formData.warehouse_ids, true).includes(ALL_WAREHOUSES_TOKEN)
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white dark:bg-[#131d31] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {normalizeWarehouseIds(formData.warehouse_ids, true).includes(ALL_WAREHOUSES_TOKEN) ? '✓ ' : ''}Semua Gedung
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
                     Username Akun
@@ -1189,33 +1538,44 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
         </div>
       )}
 
-      {/* DELETE CONFIRMATION MODAL */}
-      {deleteConfirmNik && (
+      {/* DEACTIVATE (SOFT-DELETE) CONFIRMATION MODAL */}
+      {deactivateTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
           <div className="bg-white dark:bg-[#101726] border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-sm p-5 space-y-3 shadow-2xl">
-            <div className="w-12 h-12 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 flex items-center justify-center mx-auto">
-              <Trash2 className="w-6 h-6" />
+            <div className="w-12 h-12 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-6 h-6" />
             </div>
             <div className="text-center space-y-1">
-              <h3 className="text-sm font-black text-slate-900 dark:text-white">Konfirmasi Hapus Karyawan</h3>
+              <h3 className="text-sm font-black text-slate-900 dark:text-white">Nonaktifkan Karyawan</h3>
               <p className="text-xs text-slate-500">
-                Yakin ingin menghapus karyawan dengan NIK <b className="font-mono text-rose-600">{deleteConfirmNik}</b>? Tindakan ini tidak dapat dibatalkan.
+                Nonaktifkan <b>{deactivateTarget.nama}</b> (<span className="font-mono">{deactivateTarget.nik}</span>)? Seluruh histori absensi, jadwal shift, lembur, cuti, dan slip gaji <b>tetap aman tersimpan</b>.
               </p>
+            </div>
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                Tanggal Keluar / Efektif Nonaktif
+              </label>
+              <input
+                type="date"
+                value={deactivateDate}
+                onChange={(e) => setDeactivateDate(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-800 dark:text-slate-100"
+              />
             </div>
             <div className="flex items-center justify-center gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setDeleteConfirmNik(null)}
+                onClick={() => setDeactivateTarget(null)}
                 className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="button"
-                onClick={() => handleDelete(deleteConfirmNik)}
+                onClick={() => { void handleDeactivate(); }}
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs"
               >
-                Ya, Hapus Data
+                Nonaktifkan
               </button>
             </div>
           </div>

@@ -8,9 +8,12 @@ CREATE TABLE IF NOT EXISTS karyawan (
     nik VARCHAR(50) PRIMARY KEY,
     nama VARCHAR(150) NOT NULL,
     divisi VARCHAR(100) NOT NULL DEFAULT 'Warehouse',
+    jabatan VARCHAR(100),
     username VARCHAR(100) UNIQUE NOT NULL,
     password VARCHAR(255) NOT NULL,
-    role VARCHAR(30) NOT NULL DEFAULT 'user', -- 'admin' atau 'user'
+    role VARCHAR(30) NOT NULL DEFAULT 'user', -- 'admin' atau 'user' (legacy; auth utama di wms_users)
+    status_aktif BOOLEAN NOT NULL DEFAULT true,
+    warehouse_ids TEXT[] NOT NULL DEFAULT ARRAY['gudang_1']::TEXT[],
     gaji_pokok NUMERIC(15, 2) NOT NULL DEFAULT 0,
     tunjangan NUMERIC(15, 2) NOT NULL DEFAULT 0,
     rate_lembur NUMERIC(15, 2) NOT NULL DEFAULT 0,
@@ -19,6 +22,7 @@ CREATE TABLE IF NOT EXISTS karyawan (
     no_hp VARCHAR(50),
     tgl_lahir DATE,
     tgl_bergabung DATE,
+    tgl_keluar DATE,
     alamat TEXT,
     hobi VARCHAR(255),
     kontak_darurat VARCHAR(255),
@@ -27,12 +31,15 @@ CREATE TABLE IF NOT EXISTS karyawan (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Tambahkan link NIK dan Store/Outlet ke tabel wms_users yang sudah ada
+-- Tambahkan link NIK, Store/Outlet, Tipe Akun & Scope Gedung ke tabel wms_users yang sudah ada
 ALTER TABLE wms_users ADD COLUMN IF NOT EXISTS nik VARCHAR(50);
 ALTER TABLE wms_users ADD COLUMN IF NOT EXISTS no_hp VARCHAR(50);
 ALTER TABLE wms_users ADD COLUMN IF NOT EXISTS email VARCHAR(150);
 ALTER TABLE wms_users ADD COLUMN IF NOT EXISTS store_code VARCHAR(50);
 ALTER TABLE wms_users ADD COLUMN IF NOT EXISTS store_name VARCHAR(150);
+ALTER TABLE wms_users ADD COLUMN IF NOT EXISTS account_type VARCHAR(30);
+ALTER TABLE wms_users ADD COLUMN IF NOT EXISTS allowed_warehouse_ids TEXT[];
+ALTER TABLE wms_users ADD COLUMN IF NOT EXISTS hr_scope VARCHAR(20);
 
 -- 2. TABEL MASTER SHIFT
 CREATE TABLE IF NOT EXISTS master_shift (
@@ -53,6 +60,8 @@ CREATE TABLE IF NOT EXISTS roster_shift (
     shift VARCHAR(50) NOT NULL,
     jam_masuk VARCHAR(10),
     jam_pulang VARCHAR(10),
+    warehouse_id VARCHAR(50),
+    warehouse_ids_extra TEXT[],
     keterangan TEXT,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE(nik, tanggal)
@@ -67,6 +76,9 @@ CREATE TABLE IF NOT EXISTS presensi (
     status VARCHAR(30) NOT NULL DEFAULT 'Hadir', -- 'Hadir', 'Terlambat', 'Ijin', 'Sakit', 'Alpha'
     jam_masuk TIME,
     jam_pulang TIME,
+    checkin_warehouse_id VARCHAR(50),
+    checkin_location_id VARCHAR(80),
+    checkin_distance_m NUMERIC(8, 1),
     catatan TEXT,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE(nik, tanggal)

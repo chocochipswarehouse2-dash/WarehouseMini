@@ -279,6 +279,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const canViewRoster = userIsAdmin || hasPermission(session, 'menu_hr_roster');
   const canViewLemburCuti = userIsAdmin || hasPermission(session, 'menu_hr_lembur_cuti');
   const canApproveHr = userIsAdmin || hasPermission(session, 'menu_hr_approval');
+  const canViewHrRekap = userIsAdmin || hasPermission(session, 'menu_hr_rekap_gaji');
 
   const navItems = [
     {
@@ -465,12 +466,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'hr_rekap' as ActivePage,
-      label: 'Rekap & Laporan',
-      shortLabel: 'Rekap',
+      label: 'Rekap & Gaji',
+      shortLabel: 'Rekap & Gaji',
       icon: BarChart3,
-      description: 'Rekap lembur, cuti & absensi',
-      access: canApproveHr,
-      badge: 'REKAP',
+      description: 'Rekap lembur, cuti, absensi & penggajian',
+      access: canViewHrRekap,
+      badge: 'PAYROLL',
     },
   ].filter((item) => item.access);
 

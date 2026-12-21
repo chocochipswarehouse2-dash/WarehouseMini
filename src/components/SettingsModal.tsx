@@ -71,7 +71,7 @@ import {
 import { CURRENT_APP_VERSION } from '../config/appVersion';
 import { canAccessSettings, canAccessUpdateDatabase } from '../services/permissions';
 import { fetchOutlets, saveOutlet, deleteOutlet, OutletItem, getStoreContact } from '../services/gasManualShipment';
-import { UserSession, UserRole, UserPermissions, UserPermissionKey, LocalUserRecord, KaryawanRecord, ProductItem } from '../types';
+import { UserSession, UserRole, UserPermissions, UserPermissionKey, LocalUserRecord, KaryawanRecord, ProductItem, AccountType, HrScope } from '../types';
 import { StockOpnameView } from './StockOpnameView';
 import { getLocalUsers, saveLocalUsersList } from '../utils/localStore';
 import {
@@ -102,6 +102,7 @@ import {
 import {
   hasPermission,
   isSuperadmin,
+  resolveAccountType,
   ROLE_DETAILS,
   ROLE_DEFAULT_PERMISSIONS,
   PERMISSION_GROUPS,
@@ -109,6 +110,10 @@ import {
   TOTAL_PERMISSIONS_COUNT,
   ALL_PERMISSIONS,
 } from '../services/permissions';
+import {
+  WORK_BUILDING_OPTIONS,
+  ALL_WAREHOUSES_TOKEN,
+} from '../utils/hrLocationUtils';
 import {
   playSuccessBeep,
   playErrorBeep,
@@ -310,6 +315,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [newEmail, setNewEmail] = useState<string>('');
   const [newStoreCode, setNewStoreCode] = useState<string>('');
   const [newStoreName, setNewStoreName] = useState<string>('');
+  const [newAccountType, setNewAccountType] = useState<AccountType>('employee');
+  const [newHrScope, setNewHrScope] = useState<HrScope>('self');
+  const [newAllowedWarehouseIds, setNewAllowedWarehouseIds] = useState<string[]>([]);
   const [newRole, setNewRole] = useState<UserRole>('Operator');
   const [newPermissions, setNewPermissions] = useState<Partial<UserPermissions>>({
     ...ROLE_DEFAULT_PERMISSIONS['Operator'],
@@ -791,6 +799,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
 
     const originalTarget = editingIndex !== null ? userList[editingIndex] : null;
+    if (newAccountType === 'employee' && !newNik.trim()) {
+      onNotify('Akun bertipe Karyawan Pribadi wajib ditautkan ke NIK karyawan agar izin HR pribadi tidak bocor/hilang.', 'warning');
+      return;
+    }
+    const effectiveNik = newAccountType === 'store' || newAccountType === 'shared_ops' ? '' : newNik.trim().toUpperCase();
+    const effectiveStoreCode = newAccountType === 'store' ? newStoreCode.trim() : '';
+    const effectiveStoreName = newAccountType === 'store' ? newStoreName.trim() : '';
+
     const userToSave: LocalUserRecord = {
       id: originalTarget?.id,
       username: cleanU,
@@ -798,11 +814,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       password: cleanP || (originalTarget ? originalTarget.password : '123456'),
       role: newRole,
       permissions: { ...newPermissions },
-      nik: newNik.trim() || undefined,
+      nik: effectiveNik || undefined,
       phone: newPhone.trim() || undefined,
       email: newEmail.trim() || undefined,
-      store_code: newStoreCode.trim() || undefined,
-      store_name: newStoreName.trim() || undefined,
+      store_code: effectiveStoreCode || undefined,
+      store_name: effectiveStoreName || undefined,
+      account_type: newAccountType,
+      hr_scope: newAccountType === 'store' || newAccountType === 'shared_ops' ? 'none' : newHrScope,
+      allowed_warehouse_ids: newAllowedWarehouseIds.length > 0 ? [...newAllowedWarehouseIds] : undefined,
     };
 
     let updated: LocalUserRecord[];
@@ -832,11 +851,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       role: newRole,
       password: cleanP ? cleanP : undefined,
       permissions: finalPermissions,
-      nik: newNik.trim(),
+      nik: effectiveNik,
       no_hp: newPhone.trim(),
       email: newEmail.trim(),
-      store_code: newStoreCode.trim(),
-      store_name: newStoreName.trim(),
+      store_code: effectiveStoreCode,
+      store_name: effectiveStoreName,
+      account_type: newAccountType,
+      hr_scope: newAccountType === 'store' || newAccountType === 'shared_ops' ? 'none' : newHrScope,
+      allowed_warehouse_ids: newAllowedWarehouseIds.length > 0 ? [...newAllowedWarehouseIds] : undefined,
     }, originalTarget?.username);
     setIsLoadingUsers(false);
 
@@ -860,11 +882,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         name: cleanName,
         role: newRole,
         permissions: newPermissions,
-        nik: newNik.trim() || undefined,
+        nik: effectiveNik || undefined,
         no_hp: newPhone.trim() || undefined,
         email: newEmail.trim() || undefined,
-        store_code: newStoreCode.trim() || undefined,
-        store_name: newStoreName.trim() || undefined,
+        store_code: effectiveStoreCode || undefined,
+        store_name: effectiveStoreName || undefined,
+        account_type: newAccountType,
+        hr_scope: newAccountType === 'store' || newAccountType === 'shared_ops' ? 'none' : newHrScope,
+        allowed_warehouse_ids: newAllowedWarehouseIds.length > 0 ? [...newAllowedWarehouseIds] : undefined,
       });
     }
 
@@ -877,6 +902,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setNewEmail('');
     setNewStoreCode('');
     setNewStoreName('');
+    setNewAccountType('employee');
+    setNewHrScope('self');
+    setNewAllowedWarehouseIds([]);
     setNewRole('Operator');
     setNewPermissions({ ...ROLE_DEFAULT_PERMISSIONS['Operator'] });
     setIsPermissionFormOpen(false);
@@ -928,6 +956,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setNewEmail(u.email || (u.permissions as any)?.email || '');
     setNewStoreCode(u.store_code || (u.permissions as any)?.store_code || '');
     setNewStoreName(u.store_name || (u.permissions as any)?.store_name || '');
+    const derivedAccType = resolveAccountType(u);
+    setNewAccountType(derivedAccType);
+    const savedScope = u.hr_scope || ((u.permissions as any)?._hr_scope as HrScope | undefined);
+    setNewHrScope(
+      savedScope ||
+        (derivedAccType === 'admin_management'
+          ? 'all'
+          : derivedAccType === 'employee'
+          ? 'self'
+          : 'none')
+    );
+    const savedWh = u.allowed_warehouse_ids || ((u.permissions as any)?._allowed_warehouse_ids as string[] | undefined);
+    setNewAllowedWarehouseIds(Array.isArray(savedWh) ? savedWh : []);
     const userRole = u.role || 'Operator';
     setNewRole(userRole);
     const defaultRolePerms = ROLE_DEFAULT_PERMISSIONS[userRole] || ROLE_DEFAULT_PERMISSIONS['Operator'] || {};
@@ -939,6 +980,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     delete (cleanUserPerms as any).phone;
     delete (cleanUserPerms as any).no_hp;
     delete (cleanUserPerms as any).email;
+    delete (cleanUserPerms as any)._account_type;
+    delete (cleanUserPerms as any)._allowed_warehouse_ids;
+    delete (cleanUserPerms as any)._hr_scope;
 
     setNewPermissions(
       userRole.toLowerCase() === 'superadmin'
@@ -1862,6 +1906,104 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                       <div>
                         <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                          Tipe Akun <span className="text-rose-500">*</span>
+                        </label>
+                        <select
+                          value={newAccountType}
+                          onChange={(e) => {
+                            const val = e.target.value as AccountType;
+                            setNewAccountType(val);
+                            if (val === 'employee') {
+                              setNewHrScope('self');
+                              setNewStoreCode('');
+                              setNewStoreName('');
+                            } else if (val === 'store') {
+                              setNewHrScope('none');
+                              setNewNik('');
+                            } else if (val === 'shared_ops') {
+                              setNewHrScope('none');
+                              setNewNik('');
+                              setNewStoreCode('');
+                              setNewStoreName('');
+                            } else if (val === 'admin_management') {
+                              setNewHrScope('all');
+                            }
+                          }}
+                          className="w-full px-3 py-2 bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-primary-500"
+                        >
+                          <option value="employee">Karyawan Pribadi (Wajib NIK · HR Self-Service)</option>
+                          <option value="store">Store / Outlet (Isolasi Penuh dari HR)</option>
+                          <option value="shared_ops">Perangkat Bersama (Tanpa HR Pribadi)</option>
+                          <option value="admin_management">Admin / Owner / Manajemen HR</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                          Cakupan Data HR
+                        </label>
+                        <select
+                          value={newAccountType === 'store' || newAccountType === 'shared_ops' ? 'none' : newHrScope}
+                          disabled={newAccountType === 'store' || newAccountType === 'shared_ops'}
+                          onChange={(e) => setNewHrScope(e.target.value as HrScope)}
+                          className="w-full px-3 py-2 bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:border-primary-500 disabled:opacity-50"
+                        >
+                          <option value="none">Tidak Ada Akses HR</option>
+                          <option value="self">Hanya Milik Sendiri</option>
+                          <option value="warehouse">Hanya Gedung yang Dikelola</option>
+                          <option value="all">Semua Gedung &amp; Karyawan</option>
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                          Cakupan Gedung (Untuk Kepala Gudang / Approver / Tablet Gedung)
+                        </label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {WORK_BUILDING_OPTIONS.map((w) => {
+                            const active = newAllowedWarehouseIds.includes(w.id) || newAllowedWarehouseIds.includes(ALL_WAREHOUSES_TOKEN);
+                            return (
+                              <button
+                                key={w.id}
+                                type="button"
+                                onClick={() => {
+                                  setNewAllowedWarehouseIds((prev) => {
+                                    const cleaned = prev.filter((x) => x !== ALL_WAREHOUSES_TOKEN);
+                                    return cleaned.includes(w.id)
+                                      ? cleaned.filter((x) => x !== w.id)
+                                      : [...cleaned, w.id];
+                                  });
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                                  active
+                                    ? `${w.badgeClass} ring-1 ring-current`
+                                    : 'bg-white dark:bg-[#131d31] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                }`}
+                              >
+                                {active ? '✓ ' : ''}{w.shortLabel}
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNewAllowedWarehouseIds((prev) =>
+                                prev.includes(ALL_WAREHOUSES_TOKEN) ? [] : [ALL_WAREHOUSES_TOKEN]
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                              newAllowedWarehouseIds.includes(ALL_WAREHOUSES_TOKEN)
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : 'bg-white dark:bg-[#131d31] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            {newAllowedWarehouseIds.includes(ALL_WAREHOUSES_TOKEN) ? '✓ ' : ''}Semua Gedung
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
                           Password
                         </label>
                         <div className="relative">
@@ -2185,6 +2327,104 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             );
                           })}
                         </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                          Tipe Akun <span className="text-rose-500">*</span>
+                        </label>
+                        <select
+                          value={newAccountType}
+                          onChange={(e) => {
+                            const val = e.target.value as AccountType;
+                            setNewAccountType(val);
+                            if (val === 'employee') {
+                              setNewHrScope('self');
+                              setNewStoreCode('');
+                              setNewStoreName('');
+                            } else if (val === 'store') {
+                              setNewHrScope('none');
+                              setNewNik('');
+                            } else if (val === 'shared_ops') {
+                              setNewHrScope('none');
+                              setNewNik('');
+                              setNewStoreCode('');
+                              setNewStoreName('');
+                            } else if (val === 'admin_management') {
+                              setNewHrScope('all');
+                            }
+                          }}
+                          className="w-full px-3 py-2 bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-primary-500"
+                        >
+                          <option value="employee">Karyawan Pribadi (Wajib NIK · HR Self-Service)</option>
+                          <option value="store">Store / Outlet (Isolasi Penuh dari HR)</option>
+                          <option value="shared_ops">Perangkat Bersama (Tanpa HR Pribadi)</option>
+                          <option value="admin_management">Admin / Owner / Manajemen HR</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                          Cakupan Data HR
+                        </label>
+                        <select
+                          value={newAccountType === 'store' || newAccountType === 'shared_ops' ? 'none' : newHrScope}
+                          disabled={newAccountType === 'store' || newAccountType === 'shared_ops'}
+                          onChange={(e) => setNewHrScope(e.target.value as HrScope)}
+                          className="w-full px-3 py-2 bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:border-primary-500 disabled:opacity-50"
+                        >
+                          <option value="none">Tidak Ada Akses HR</option>
+                          <option value="self">Hanya Milik Sendiri</option>
+                          <option value="warehouse">Hanya Gedung yang Dikelola</option>
+                          <option value="all">Semua Gedung &amp; Karyawan</option>
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                          Cakupan Gedung (Untuk Kepala Gudang / Approver / Tablet Gedung)
+                        </label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {WORK_BUILDING_OPTIONS.map((w) => {
+                            const active = newAllowedWarehouseIds.includes(w.id) || newAllowedWarehouseIds.includes(ALL_WAREHOUSES_TOKEN);
+                            return (
+                              <button
+                                key={w.id}
+                                type="button"
+                                onClick={() => {
+                                  setNewAllowedWarehouseIds((prev) => {
+                                    const cleaned = prev.filter((x) => x !== ALL_WAREHOUSES_TOKEN);
+                                    return cleaned.includes(w.id)
+                                      ? cleaned.filter((x) => x !== w.id)
+                                      : [...cleaned, w.id];
+                                  });
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                                  active
+                                    ? `${w.badgeClass} ring-1 ring-current`
+                                    : 'bg-white dark:bg-[#131d31] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                }`}
+                              >
+                                {active ? '✓ ' : ''}{w.shortLabel}
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNewAllowedWarehouseIds((prev) =>
+                                prev.includes(ALL_WAREHOUSES_TOKEN) ? [] : [ALL_WAREHOUSES_TOKEN]
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                              newAllowedWarehouseIds.includes(ALL_WAREHOUSES_TOKEN)
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : 'bg-white dark:bg-[#131d31] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            {newAllowedWarehouseIds.includes(ALL_WAREHOUSES_TOKEN) ? '✓ ' : ''}Semua Gedung
+                          </button>
+                        </div>
                       </div>
 
                       <div>
@@ -2542,12 +2782,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     delete (cleanUserPerms as any).phone;
                     delete (cleanUserPerms as any).no_hp;
                     delete (cleanUserPerms as any).email;
+                    delete (cleanUserPerms as any)._account_type;
+                    delete (cleanUserPerms as any)._allowed_warehouse_ids;
+                    delete (cleanUserPerms as any)._hr_scope;
 
                     const effectivePerms = userRole.toLowerCase() === 'superadmin'
                       ? ALL_PERMISSIONS
                       : { ...defaultRolePerms, ...cleanUserPerms };
                     const grantedCount = countGrantedPermissions(effectivePerms);
                     const isCurrentUser = session?.username.toLowerCase() === usr.username.toLowerCase();
+                    const derivedAcc = resolveAccountType(usr);
+                    const hasExplicitAcc = Boolean(usr.account_type || (usr.permissions as any)?._account_type);
+                    const accBadgeMeta =
+                      derivedAcc === 'employee'
+                        ? { label: 'Karyawan', cls: 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-800' }
+                        : derivedAcc === 'store'
+                        ? { label: 'Store', cls: 'bg-pink-50 dark:bg-pink-950/60 text-pink-700 dark:text-pink-300 border-pink-200 dark:border-pink-800' }
+                        : derivedAcc === 'admin_management'
+                        ? { label: 'Admin/HR', cls: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800' }
+                        : { label: 'Perangkat Bersama', cls: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700' };
 
                     return (
                       <div
@@ -2564,6 +2817,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               <span className="font-mono text-[10px] text-slate-400 font-normal">
                                 (@{usr.username})
                               </span>
+                              <span className={`text-[9px] px-1.5 py-0.2 rounded font-bold border ${accBadgeMeta.cls}`}>
+                                {accBadgeMeta.label}
+                              </span>
+                              {!hasExplicitAcc && (
+                                <span
+                                  className="text-[9px] px-1.5 py-0.2 rounded font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+                                  title="Buka Edit dan simpan ulang untuk mengunci tipe akun secara eksplisit"
+                                >
+                                  Perlu Konfirmasi
+                                </span>
+                              )}
                               {isCurrentUser && (
                                 <span className="text-[9px] px-1.5 py-0.2 bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 rounded font-bold">
                                   Akun Anda
