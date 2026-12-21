@@ -327,7 +327,7 @@ export function formatWaPickingBatchMessage(options: WaPickingBatchMessageOption
     lines.push(`Tanggal: ${collapseWhitespace(seqDate)}`);
   }
   if (cleanInvoice) {
-    lines.push(`Scan WA: \`#OUT ${cleanInvoice}\``);
+    lines.push(`Tag Scan Out WA: \`#OUT ${cleanInvoice}\``);
   }
 
   if (items.length === 0) {
@@ -421,7 +421,7 @@ export function formatWaPickingBatchMessage(options: WaPickingBatchMessageOption
       lines.push(footerNote);
     }
     if (cleanInvoice && items.length >= 4) {
-      lines.push('Selesai ambil? Scan tag:');
+      lines.push('Tag Scan Out via WA Grup:');
       lines.push(`\`#OUT ${cleanInvoice}\``);
     }
   }

@@ -4,6 +4,10 @@
 
 ---
 
+## v2.88.2 — 21 Desember 2026
+- **Perjelas Label Tag Scan Out via WA Grup pada Pesan Picking (`src/utils/waPickingFormatter.ts`, `.agents/skills/wms-print-receipt-documents/SKILL.md`)**:
+  - Mengubah teks header dari `Scan WA:` menjadi **`Tag Scan Out WA:`** dan footer (untuk daftar `>= 4` item) dari `Selesai ambil? Scan tag:` menjadi **`Tag Scan Out via WA Grup:`** agar operator tidak salah mengira tag `#OUT [invoice_picking]` cukup dibalas tanpa melakukan scan out barang di grup WA.
+
 ## v2.88.1 — 21 Desember 2026
 - **Perapian Terpadu Format Pesan WhatsApp Picking Batch (`src/utils/waPickingFormatter.ts`, `onlineFulfilmentService.ts`, `gasManualShipment.ts`, `igLiveService.ts`, `pickingZoneAndAuditService.ts`, `.agents/skills/wms-print-receipt-documents/SKILL.md`)**:
   - **Root Cause Tampilan WA Tidak Rapi di Layar HP**: Sebelumnya pesan WA picking Online/Manual/IG Live/Blok F memakai format baris tunggal padat tanpa jeda antar rak, menampilkan `#10 – #10` saat hanya 1 pesanan, menggabungkan status kosong menjadi label rancu `📍 Rak STOK KOSONG` / `📍 Rak KOSONG (TERPAKAI BATCH LAIN)`, dan menyebabkan `[#10]` / `pcs` terpotong ke baris berikutnya di layar mobile.

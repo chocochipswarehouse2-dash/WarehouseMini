@@ -15,20 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.88.1",
-  "versionCode": 1081,
+  "version": "v2.88.2",
+  "versionCode": 1082,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1081-0849",
-  "releaseTitle": "WMS v2.88.1 — Perapian Format Pesan WA Picking Batch",
+  "buildHash": "wms-261221-v1082-0904",
+  "releaseTitle": "WMS v2.88.2 — Perjelas Label Tag Scan Out via WA Grup",
   "releaseNotes": [
-    "Menyatukan format pesan WA picking Shopee, TikTok, Website, WooCommerce, Manual Shipment, IG Live, dan Blok F memakai tampilan pohon rapi ramah layar HP",
-    "Memisahkan bagian AMBIL DI RAK dari TIDAK ADA DI RAK sehingga tidak lagi muncul label Rak STOK KOSONG atau Rak KOSONG (TERPAKAI BATCH LAIN)",
-    "Merapikan nomor urut tunggal (#10 bukan #10 - #10), mencegah pengulangan ukuran di nama produk, dan menambahkan pengingat Scan WA di bagian bawah pesan panjang"
+    "Mengubah label header menjadi Tag Scan Out WA dan footer menjadi Tag Scan Out via WA Grup agar tidak disalahartikan sebagai balasan selesai ambil tanpa scan out barang"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.88.1",
+    "versionCode": 1081,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1081-0849",
+    "releaseTitle": "WMS v2.88.1 — Perapian Format Pesan WA Picking Batch",
+    "releaseNotes": [
+      "Menyatukan format pesan WA picking Shopee, TikTok, Website, WooCommerce, Manual Shipment, IG Live, dan Blok F memakai tampilan pohon rapi ramah layar HP",
+      "Memisahkan bagian AMBIL DI RAK dari TIDAK ADA DI RAK sehingga tidak lagi muncul label Rak STOK KOSONG atau Rak KOSONG (TERPAKAI BATCH LAIN)",
+      "Merapikan nomor urut tunggal (#10 bukan #10 - #10), mencegah pengulangan ukuran di nama produk, dan menambahkan pengingat Scan WA di bagian bawah pesan panjang"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.88.0",
     "versionCode": 1080,
@@ -121,18 +132,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Dukungan impor pesanan langsung dari arsip .zip dan .rar di Shopee, TikTok/Tokopedia, Website, WooCommerce, dan IG Live",
       "Auto-tutup tugas picking kadaluarsa (aturan 3 kondisi tanpa #OUT palsu), freeze hambatan picking, dan aksi Bersihkan Kadaluarsa",
       "Pemisahan kolom SKU/Produk/Size/Qty di Rekap Cut-Off dan tahap Menunggu Pickup/Drop Manual/Alter"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.84.5",
-    "versionCode": 1045,
-    "buildDate": "18 Desember 2026",
-    "buildHash": "wms-261218-v1045-1840",
-    "releaseTitle": "WMS v2.84.5 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Hilangkan awalan 'Size",
-      "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."
     ],
     "minSupportedVersion": "v2.0.0"
   }
