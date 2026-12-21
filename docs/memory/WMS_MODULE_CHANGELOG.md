@@ -4,6 +4,11 @@
 
 ---
 
+## v2.91.1 — 21 Desember 2026
+- **Copas Massal & Impor CSV/Excel Daftar Produk Syarat & SKU Freegift (`src/utils/promoFreegiftUtils.ts`, `src/components/PesananSaya/OnlineFulfilment/PromoFreegiftSetupSection.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
+  - Menambahkan tombol **`Copas Massal`** (textarea multi-baris + hitungan baris unik live), **`Impor CSV`** (mendukung `.csv`, `.xlsx`, `.xls`, `.txt`, `.tsv` secara lokal **0 byte egress** dengan deteksi otomatis kolom `SKU`/`Kode`/`Nomor Referensi SKU`/`Nama Produk` atau 1 kolom tanpa header), tombol **`Hapus Semua`**, serta intersepsi **`onPaste`** multi-baris/tab/koma langsung pada kotak pencarian di kedua daftar (`Daftar Produk / SKU Syarat Pembelian` & `Daftar SKU Freegift`).
+  - Memperluas `parsePromoSkuTokenList` (newline/koma/titik koma/tab/pipe + abaikan baris header) dan menambahkan `resolveBulkPromoTokens` (otomatis memperluas nama produk eksak ke seluruh SKU size-nya serta melaporkan SKU yang belum ada di Master Produk).
+
 ## v2.91.0 — 21 Desember 2026
 - **Fitur Baru: Promo Freegift Otomatis Khusus Website & WooCommerce (`src/utils/promoFreegiftUtils.ts`, `src/components/PesananSaya/OnlineFulfilment/PromoFreegiftSetupSection.tsx`, `src/services/onlineFulfilmentService.ts`, `OnlineFulfilmentSetupModal.tsx`, `OnlineMarketplaceTab.tsx`, `OnlineImportPreviewModal.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
   - Menambahkan pengaturan **Promo Freegift** (disimpan di `OnlineFulfilmentSetup.promoFreegiftRules`, tanpa migrasi SQL) yang hanya aktif & tampil untuk kanal **Website** dan **WooCommerce** (Shopee/TikTok/Lazada/IG Live tetap terisolasi penuh).

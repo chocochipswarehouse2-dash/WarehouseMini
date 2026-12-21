@@ -1,3 +1,4 @@
+import * as XLSX from 'xlsx';
 import type { ProductItem } from '../types';
 import { lookupProductBySku } from './productLookup';
 import type {
@@ -114,23 +115,253 @@ export function isOrderDateWithinPromo(
   return true;
 }
 
+const IGNORED_BULK_HEADERS = new Set<string>([
+  'SKU',
+  'KODE',
+  'KODE SKU',
+  'KODE BARANG',
+  'NOMOR REFERENSI SKU',
+  'REFERENCE SKU',
+  'VARIANT SKU',
+  'SKU INDUK',
+  'PRODUCT SKU',
+  'NAMA PRODUK',
+  'PRODUCT NAME',
+  'NAMA BARANG',
+  'PRODUK',
+  'PRODUCT',
+  'NO',
+  'NO.',
+  'QTY',
+  'JUMLAH',
+]);
+
 export function parsePromoSkuTokenList(raw: string): string[] {
   if (!raw) return [];
-  const parts = raw
-    .split(/[\n,;]+/)
-    .map((s) => s.trim())
+  const cleaned = raw.replace(/^\uFEFF/, '');
+  const parts = cleaned
+    .split(/[\r\n,;|\t]+/)
+    .map((s) => s.replace(/^["']+|["']+$/g, '').trim())
     .filter(Boolean);
   const out: string[] = [];
   const seen = new Set<string>();
   for (const p of parts) {
-    const normalized = p.startsWith('NAME:')
-      ? `NAME:${p.slice(5).trim().toUpperCase()}`
-      : p.toUpperCase();
+    const upper = p.toUpperCase();
+    if (IGNORED_BULK_HEADERS.has(upper)) continue;
+    const normalized = upper.startsWith('NAME:')
+      ? `NAME:${upper.slice(5).trim()}`
+      : upper;
     if (!normalized || normalized === 'NAME:' || seen.has(normalized)) continue;
     seen.add(normalized);
     out.push(normalized);
   }
   return out;
+}
+
+export interface BulkPromoResolveResult {
+  skus: string[];
+  matchedSkuCount: number;
+  expandedNameCount: number;
+  unmappedTokens: string[];
+}
+
+/**
+ * Mengurai daftar token SKU / Nama Produk hasil copas massal atau impor CSV/Excel.
+ * - Jika cocok SKU eksak di Master Produk -> langsung ditambahkan.
+ * - Jika cocok Nama Produk eksak di Master Produk -> otomatis diperluas ke seluruh SKU size-nya.
+ * - Jika tidak ditemukan di Master Produk -> tetap ditambahkan apa adanya agar SKU baru/masa depan tetap didukung,
+ *   sambil dilaporkan di unmappedTokens agar user mendapat transparansi penuh.
+ */
+export function resolveBulkPromoTokens(
+  rawTokens: string[],
+  productCatalog: ProductItem[] = []
+): BulkPromoResolveResult {
+  const skus: string[] = [];
+  const seen = new Set<string>();
+  const unmappedTokens: string[] = [];
+  let matchedSkuCount = 0;
+  let expandedNameCount = 0;
+
+  let nameToSkus: Map<string, string[]> | null = null;
+  const getNameMap = (): Map<string, string[]> => {
+    if (nameToSkus) return nameToSkus;
+    nameToSkus = new Map<string, string[]>();
+    for (let i = 0; i < productCatalog.length; i++) {
+      const row = productCatalog[i];
+      if (!row) continue;
+      const sku = String(row.k || '').trim().toUpperCase();
+      const name = String(row.p || '').trim().toUpperCase();
+      if (!sku || !name) continue;
+      const list = nameToSkus.get(name);
+      if (list) {
+        if (!list.includes(sku)) list.push(sku);
+      } else {
+        nameToSkus.set(name, [sku]);
+      }
+    }
+    return nameToSkus;
+  };
+
+  for (const raw of rawTokens) {
+    const cleaned = String(raw || '').replace(/^["']+|["']+$/g, '').trim();
+    if (!cleaned) continue;
+    const upper = cleaned.toUpperCase();
+    if (IGNORED_BULK_HEADERS.has(upper)) continue;
+
+    if (upper.startsWith('NAME:')) {
+      const nm = upper.slice(5).trim();
+      const matches = nm ? getNameMap().get(nm) : undefined;
+      if (matches && matches.length > 0) {
+        expandedNameCount++;
+        for (const s of matches) {
+          if (!seen.has(s)) {
+            seen.add(s);
+            skus.push(s);
+          }
+        }
+      } else if (nm && !seen.has(`NAME:${nm}`)) {
+        seen.add(`NAME:${nm}`);
+        skus.push(`NAME:${nm}`);
+        unmappedTokens.push(nm);
+      }
+      continue;
+    }
+
+    const look = lookupProductBySku(upper, productCatalog);
+    if (look.found) {
+      if (!seen.has(upper)) {
+        seen.add(upper);
+        skus.push(upper);
+        matchedSkuCount++;
+      }
+      continue;
+    }
+
+    const byName = productCatalog.length > 0 ? getNameMap().get(upper) : undefined;
+    if (byName && byName.length > 0) {
+      expandedNameCount++;
+      for (const s of byName) {
+        if (!seen.has(s)) {
+          seen.add(s);
+          skus.push(s);
+        }
+      }
+      continue;
+    }
+
+    if (!seen.has(upper)) {
+      seen.add(upper);
+      skus.push(upper);
+      unmappedTokens.push(upper);
+    }
+  }
+
+  return { skus, matchedSkuCount, expandedNameCount, unmappedTokens };
+}
+
+/**
+ * Membaca daftar SKU / Nama Produk dari file CSV, TXT, atau Excel (.xlsx/.xls) secara lokal (0 byte egress).
+ * Mendukung deteksi otomatis kolom header ('SKU', 'Kode', 'Nomor Referensi SKU', 'Nama Produk', dll.),
+ * maupun file 1 kolom tanpa header.
+ */
+export function parsePromoSkuSpreadsheetBuffer(
+  buffer: ArrayBuffer | Uint8Array,
+  fileName = ''
+): { tokens: string[]; detectedColumn: string; totalRows: number } {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  const lowerName = fileName.toLowerCase();
+  const isTextFile = lowerName.endsWith('.csv') || lowerName.endsWith('.txt') || lowerName.endsWith('.tsv');
+
+  let wb: XLSX.WorkBook;
+  if (isTextFile) {
+    const text = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
+    if (!text.trim()) return { tokens: [], detectedColumn: '-', totalRows: 0 };
+    // Untuk .txt polos tanpa koma/tab/semicolon, langsung pecah per baris
+    if (lowerName.endsWith('.txt') && !/[,;\t]/.test(text)) {
+      const tokens = parsePromoSkuTokenList(text);
+      return { tokens, detectedColumn: 'Daftar Baris', totalRows: tokens.length };
+    }
+    wb = XLSX.read(text, { type: 'string', raw: true });
+  } else {
+    wb = XLSX.read(bytes, { type: 'array', raw: true });
+  }
+
+  const sheetName = wb.SheetNames[0];
+  if (!sheetName) return { tokens: [], detectedColumn: '-', totalRows: 0 };
+  const sheet = wb.Sheets[sheetName];
+  const matrix = XLSX.utils.sheet_to_json<Array<unknown>>(sheet, {
+    header: 1,
+    raw: true,
+    defval: '',
+  });
+  if (!Array.isArray(matrix) || matrix.length === 0) {
+    return { tokens: [], detectedColumn: '-', totalRows: 0 };
+  }
+
+  const firstRow = (matrix[0] || []).map((c) => String(c ?? '').trim());
+  const SKU_HEADER_MATCHERS = [
+    /^nomor referensi sku$/i,
+    /^variant\s*sku$/i,
+    /^kode\s*sku$/i,
+    /^sku$/i,
+    /^kode\s*barang$/i,
+    /^sku\s*code$/i,
+    /^kode$/i,
+    /^product\s*sku$/i,
+  ];
+  const NAME_HEADER_MATCHERS = [
+    /^nama\s*produk$/i,
+    /^product\s*name$/i,
+    /^nama\s*barang$/i,
+    /^nama$/i,
+    /^produk$/i,
+  ];
+
+  let colIdx = -1;
+  let hasHeaderRow = false;
+  let detectedColumn = 'Kolom Pertama';
+
+  for (const re of SKU_HEADER_MATCHERS) {
+    const found = firstRow.findIndex((h) => re.test(h));
+    if (found >= 0) {
+      colIdx = found;
+      hasHeaderRow = true;
+      detectedColumn = firstRow[found];
+      break;
+    }
+  }
+  if (colIdx < 0) {
+    for (const re of NAME_HEADER_MATCHERS) {
+      const found = firstRow.findIndex((h) => re.test(h));
+      if (found >= 0) {
+        colIdx = found;
+        hasHeaderRow = true;
+        detectedColumn = firstRow[found];
+        break;
+      }
+    }
+  }
+  if (colIdx < 0) {
+    // Jika baris pertama berisi header generik yang tidak cocok, tetap baca kolom pertama
+    colIdx = 0;
+    const cell0Upper = (firstRow[0] || '').toUpperCase();
+    hasHeaderRow = IGNORED_BULK_HEADERS.has(cell0Upper);
+    detectedColumn = hasHeaderRow ? firstRow[0] : 'Kolom Pertama';
+  }
+
+  const startRow = hasHeaderRow ? 1 : 0;
+  const rawTokens: string[] = [];
+  for (let r = startRow; r < matrix.length; r++) {
+    const val = String((matrix[r] || [])[colIdx] ?? '').trim();
+    if (!val) continue;
+    rawTokens.push(val);
+  }
+  const tokens = parsePromoSkuTokenList(rawTokens.join('\n'));
+  return {
+    tokens,
+    detectedColumn,
+    totalRows: rawTokens.length,
+  };
 }
 
 export function getActivePromoRulesForChannel(

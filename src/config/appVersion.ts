@@ -15,19 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.91.0",
-  "versionCode": 1110,
+  "version": "v2.91.1",
+  "versionCode": 1111,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1110-1942",
-  "releaseTitle": "WMS v2.91.0 — Promo Freegift Otomatis Khusus Website & WooCommerce",
+  "buildHash": "wms-261221-v1111-1953",
+  "releaseTitle": "WMS v2.91.1 — Copas Massal & Impor CSV/Excel Promo Freegift",
   "releaseNotes": [
-    "Menambahkan pengaturan Promo Freegift (khusus Website & WooCommerce) lengkap dengan tanggal mulai/berakhir WIB, minimal beli produk syarat saja (sebelum ongkir), toggle kelipatan, daftar produk syarat (+ Semua Size), dan urutan prioritas SKU freegift",
-    "Saat impor pesanan baru, sistem membaca stok gudang fisik live (Priority 1-3 dikurangi reservasi aktif), memilih 1 SKU freegift tersedia dari urutan teratas, menyuntikkan item [HADIAH] wajib picking & wajib scan packing, serta memberi peringatan bila stok freegift habis/kurang di preview impor"
+    "Menambahkan tombol Copas Massal, Impor CSV/Excel (.csv/.xlsx/.xls/.txt/.tsv), Hapus Semua, dan tempel langsung multi-baris pada kedua daftar Promo Freegift (Produk Syarat & SKU Freegift)",
+    "Mendukung deteksi kolom otomatis, penghapusan header, ekspansi nama produk eksak ke seluruh SKU size-nya, dan laporan SKU belum terdaftar di Master Produk (0 byte egress)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.91.0",
+    "versionCode": 1110,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1110-1942",
+    "releaseTitle": "WMS v2.91.0 — Promo Freegift Otomatis Khusus Website & WooCommerce",
+    "releaseNotes": [
+      "Menambahkan pengaturan Promo Freegift (khusus Website & WooCommerce) lengkap dengan tanggal mulai/berakhir WIB, minimal beli produk syarat saja (sebelum ongkir), toggle kelipatan, daftar produk syarat (+ Semua Size), dan urutan prioritas SKU freegift",
+      "Saat impor pesanan baru, sistem membaca stok gudang fisik live (Priority 1-3 dikurangi reservasi aktif), memilih 1 SKU freegift tersedia dari urutan teratas, menyuntikkan item [HADIAH] wajib picking & wajib scan packing, serta memberi peringatan bila stok freegift habis/kurang di preview impor"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.90.4",
     "versionCode": 1104,
@@ -121,17 +133,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Replenish & Tarik 4 mode: WH 2 ke WH 1 (RPL-), Koli ke WH 2 F-J (RP2-), WH 1 ke WH 2 (TRK-), dan WH 2 ke Koli (TK2-) lengkap Tugas Picking & SJ A4 QR #OUT",
       "Setup lokasi mendukung Tag Rak Utama (isMainRack), peran Koli Aktif (R/V/Z/X), Koli Atas (K+Prefix), Koli Perbaikan (CC/DF/PMK/TRANSIT) & preset 1-klik aman",
       "Status Aktif/Non-Aktif penuh zona (I/J) maupun rentang parsial (mis. F025-F048): lokasi kosong disembunyikan total, yang masih berstok tetap tampil berbadge NON-AKTIF"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.88.2",
-    "versionCode": 1082,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1082-0904",
-    "releaseTitle": "WMS v2.88.2 — Perjelas Label Tag Scan Out via WA Grup",
-    "releaseNotes": [
-      "Mengubah label header menjadi Tag Scan Out WA dan footer menjadi Tag Scan Out via WA Grup agar tidak disalahartikan sebagai balasan selesai ambil tanpa scan out barang"
     ],
     "minSupportedVersion": "v2.0.0"
   }

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Gift,
   Plus,
@@ -10,6 +10,8 @@ import {
   X,
   Search,
   AlertCircle,
+  ClipboardPaste,
+  Upload,
 } from 'lucide-react';
 import type { ProductItem } from '../../../types';
 import type {
@@ -21,7 +23,9 @@ import {
   formatPromoIdr,
   getPromoScheduleStatus,
   getTodayWibYmd,
+  parsePromoSkuSpreadsheetBuffer,
   parsePromoSkuTokenList,
+  resolveBulkPromoTokens,
 } from '../../../utils/promoFreegiftUtils';
 
 interface PromoFreegiftSetupSectionProps {
@@ -121,6 +125,12 @@ export const PromoFreegiftSetupSection: React.FC<PromoFreegiftSetupSectionProps>
 
   const [eligibleQuery, setEligibleQuery] = useState('');
   const [giftQuery, setGiftQuery] = useState('');
+  const [showBulkEligible, setShowBulkEligible] = useState(false);
+  const [bulkEligibleText, setBulkEligibleText] = useState('');
+  const [showBulkGift, setShowBulkGift] = useState(false);
+  const [bulkGiftText, setBulkGiftText] = useState('');
+  const eligibleFileRef = useRef<HTMLInputElement>(null);
+  const giftFileRef = useRef<HTMLInputElement>(null);
   const debouncedEligibleQ = useDebouncedValue(eligibleQuery, 150);
   const debouncedGiftQ = useDebouncedValue(giftQuery, 150);
 
@@ -158,6 +168,10 @@ export const PromoFreegiftSetupSection: React.FC<PromoFreegiftSetupSectionProps>
     setIsCreatingNew(false);
     setEligibleQuery('');
     setGiftQuery('');
+    setShowBulkEligible(false);
+    setBulkEligibleText('');
+    setShowBulkGift(false);
+    setBulkGiftText('');
   };
 
   const toggleRuleEnabled = (id: string) => {
@@ -211,6 +225,79 @@ export const PromoFreegiftSetupSection: React.FC<PromoFreegiftSetupSectionProps>
     if (added > 0) {
       setEditingRule({ ...editingRule, giftSkus: Array.from(set) });
       setGiftQuery('');
+    }
+  };
+
+  const applyBulkTokens = (target: 'eligible' | 'gift', rawTokens: string[], sourceLabel: string) => {
+    if (!editingRule) return;
+    if (rawTokens.length === 0) {
+      onShowToast(`Tidak ada SKU atau nama produk yang terbaca dari ${sourceLabel}.`, 'warning');
+      return;
+    }
+    const resolved = resolveBulkPromoTokens(rawTokens, productCatalog);
+    const currentList = target === 'eligible' ? editingRule.eligibleSkus : editingRule.giftSkus;
+    const set = new Set(currentList);
+    let addedCount = 0;
+    for (const sku of resolved.skus) {
+      if (!set.has(sku)) {
+        set.add(sku);
+        addedCount++;
+      }
+    }
+    if (addedCount > 0) {
+      const nextList = Array.from(set);
+      setEditingRule(
+        target === 'eligible'
+          ? { ...editingRule, eligibleSkus: nextList }
+          : { ...editingRule, giftSkus: nextList }
+      );
+    }
+
+    const parts: string[] = [`${addedCount} SKU ditambahkan`];
+    if (resolved.expandedNameCount > 0) {
+      parts.push(`${resolved.expandedNameCount} nama produk diperluas ke semua size`);
+    }
+    if (resolved.unmappedTokens.length > 0) {
+      parts.push(`${resolved.unmappedTokens.length} belum ada di Master Produk`);
+    }
+    const dupCount = resolved.skus.length - addedCount;
+    if (dupCount > 0) {
+      parts.push(`${dupCount} sudah ada (dilewati)`);
+    }
+    onShowToast(
+      `${sourceLabel}: ${parts.join(' · ')}.`,
+      resolved.unmappedTokens.length > 0 ? 'warning' : addedCount > 0 ? 'success' : 'info'
+    );
+  };
+
+  const handleBulkPasteInput = (
+    target: 'eligible' | 'gift',
+    e: React.ClipboardEvent<HTMLInputElement>
+  ) => {
+    const text = e.clipboardData?.getData('text') || '';
+    if (!text || (!/[\r\n\t]/.test(text) && !text.includes(','))) return;
+    e.preventDefault();
+    const tokens = parsePromoSkuTokenList(text);
+    applyBulkTokens(target, tokens, 'Tempel Massal');
+  };
+
+  const handleImportCsvFile = async (
+    target: 'eligible' | 'gift',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const parsed = parsePromoSkuSpreadsheetBuffer(buf, file.name);
+      applyBulkTokens(
+        target,
+        parsed.tokens,
+        `Impor ${file.name} (${parsed.detectedColumn})`
+      );
+    } catch (err: any) {
+      onShowToast(err?.message || `Gagal membaca file ${file.name}`, 'error');
     }
   };
 
@@ -447,14 +534,93 @@ export const PromoFreegiftSetupSection: React.FC<PromoFreegiftSetupSectionProps>
 
           {/* List Produk / SKU Syarat Pembelian */}
           <div className="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/80">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-800 dark:text-slate-100">
-                Daftar Produk / SKU Syarat Pembelian ({editingRule.eligibleSkus.length})
-              </label>
-              <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                Cari nama produk atau tempel beberapa SKU dipisah koma. Hanya subtotal dari daftar ini yang dihitung.
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <label className="block text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                  Daftar Produk / SKU Syarat Pembelian ({editingRule.eligibleSkus.length})
+                </label>
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                  Cari produk, tempel daftar dari Excel/WA, atau impor CSV/Excel. Hanya subtotal daftar ini yang dihitung.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkEligible((v) => !v)}
+                  className="py-1 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
+                >
+                  <ClipboardPaste className="w-3 h-3" />
+                  Copas Massal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => eligibleFileRef.current?.click()}
+                  className="py-1 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
+                >
+                  <Upload className="w-3 h-3" />
+                  Impor CSV
+                </button>
+                <input
+                  ref={eligibleFileRef}
+                  type="file"
+                  accept=".csv,.xlsx,.xls,.txt,.tsv"
+                  className="hidden"
+                  onChange={(e) => void handleImportCsvFile('eligible', e)}
+                />
+                {editingRule.eligibleSkus.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingRule({ ...editingRule, eligibleSkus: [] })}
+                    className="py-1 px-2 rounded-md text-[10.5px] font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                  >
+                    Hapus Semua
+                  </button>
+                )}
+              </div>
             </div>
+            {showBulkEligible && (
+              <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-2">
+                <textarea
+                  rows={4}
+                  value={bulkEligibleText}
+                  onChange={(e) => setBulkEligibleText(e.target.value)}
+                  placeholder={'Tempel SKU atau Nama Produk (1 per baris, koma, atau kolom Excel):\nCF26LTN65BUC\nCF26LTN65BUD\nAnmei Top'}
+                  className="w-full py-2 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-[11px] font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                    Terbaca: <b>{parsePromoSkuTokenList(bulkEligibleText).length}</b> baris unik (nama produk otomatis diperluas ke semua size).
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowBulkEligible(false);
+                        setBulkEligibleText('');
+                      }}
+                      className="py-1 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyBulkTokens(
+                          'eligible',
+                          parsePromoSkuTokenList(bulkEligibleText),
+                          'Copas Massal Syarat'
+                        );
+                        setBulkEligibleText('');
+                        setShowBulkEligible(false);
+                      }}
+                      className="py-1 px-2.5 rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-[11px] font-bold cursor-pointer"
+                    >
+                      Tambahkan
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             <div className="flex gap-2">
               <div className="relative flex-1 min-w-0">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -462,6 +628,7 @@ export const PromoFreegiftSetupSection: React.FC<PromoFreegiftSetupSectionProps>
                   type="text"
                   value={eligibleQuery}
                   onChange={(e) => setEligibleQuery(e.target.value)}
+                  onPaste={(e) => handleBulkPasteInput('eligible', e)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
@@ -557,14 +724,93 @@ export const PromoFreegiftSetupSection: React.FC<PromoFreegiftSetupSectionProps>
 
           {/* List SKU Freegift (Urutan Prioritas) */}
           <div className="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/80">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-800 dark:text-slate-100">
-                Daftar SKU Freegift — Urutan Prioritas ({editingRule.giftSkus.length})
-              </label>
-              <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                Sistem memilih 1 SKU dari urutan teratas yang stok fisiknya masih tersedia (ikut Tugas Picking &amp; wajib scan packing).
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <label className="block text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                  Daftar SKU Freegift — Urutan Prioritas ({editingRule.giftSkus.length})
+                </label>
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                  Sistem memilih 1 SKU dari urutan teratas yang stok fisiknya masih tersedia (ikut Tugas Picking &amp; wajib scan packing).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkGift((v) => !v)}
+                  className="py-1 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
+                >
+                  <ClipboardPaste className="w-3 h-3" />
+                  Copas Massal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => giftFileRef.current?.click()}
+                  className="py-1 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 cursor-pointer"
+                >
+                  <Upload className="w-3 h-3" />
+                  Impor CSV
+                </button>
+                <input
+                  ref={giftFileRef}
+                  type="file"
+                  accept=".csv,.xlsx,.xls,.txt,.tsv"
+                  className="hidden"
+                  onChange={(e) => void handleImportCsvFile('gift', e)}
+                />
+                {editingRule.giftSkus.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingRule({ ...editingRule, giftSkus: [] })}
+                    className="py-1 px-2 rounded-md text-[10.5px] font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                  >
+                    Hapus Semua
+                  </button>
+                )}
+              </div>
             </div>
+            {showBulkGift && (
+              <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-2">
+                <textarea
+                  rows={4}
+                  value={bulkGiftText}
+                  onChange={(e) => setBulkGiftText(e.target.value)}
+                  placeholder={'Tempel SKU Freegift sesuai urutan prioritas (#1 paling atas):\nGF-01\nGF-02\nGF-03'}
+                  className="w-full py-2 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-[11px] font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                    Terbaca: <b>{parsePromoSkuTokenList(bulkGiftText).length}</b> baris unik (urutan dipertahankan).
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowBulkGift(false);
+                        setBulkGiftText('');
+                      }}
+                      className="py-1 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyBulkTokens(
+                          'gift',
+                          parsePromoSkuTokenList(bulkGiftText),
+                          'Copas Massal Freegift'
+                        );
+                        setBulkGiftText('');
+                        setShowBulkGift(false);
+                      }}
+                      className="py-1 px-2.5 rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-[11px] font-bold cursor-pointer"
+                    >
+                      Tambahkan
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             <div className="flex gap-2">
               <div className="relative flex-1 min-w-0">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -572,6 +818,7 @@ export const PromoFreegiftSetupSection: React.FC<PromoFreegiftSetupSectionProps>
                   type="text"
                   value={giftQuery}
                   onChange={(e) => setGiftQuery(e.target.value)}
+                  onPaste={(e) => handleBulkPasteInput('gift', e)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
