@@ -14,6 +14,15 @@
     - **Proteksi Transfer Antar Gudang**: Mengecualikan mutlak prefix `RPL-`, `RP2-`, `TRK-`, `TK2-`, dan `RLK-` dari auto-close & sweep pesanan.
   - **Pembersihan Backlog Produksi Supabase (0 `#OUT` Palsu)**: Atas konfirmasi user, `3.565` baris (`430` SJ / `401` batch induk) telah ditutup aman ke `SELESAI` (`3.074` baris sudah packing/kirim/selesai/dipinjam, `8` baris 100% batal, `483` baris lama >7 hari yatim/`TO.*`/`PICK-*`), menyisakan tepat **`32 SJ` aktif (`227` baris)** yang benar-benar masih berjalan (`16` Online, `6` MS `diproses`, `1` `TO.OMP.26.12.00297`, `9` `PICK-*` 14–19 Des).
 
+## v2.90.2 — 21 Desember 2026
+- **Audit & Perbaikan Menyeluruh Filter Blok Lokasi `Blok F` vs `Rak F` Warehouse 2 (`src/utils/locationFilterUtils.ts`, `.agents/skills/wms-inventory-area-location-comparison/SKILL.md`)**:
+  - **Root Cause**: `BLOK_F` sebelumnya menyertakan `'F'` di `prefixes` dan `(loc.startsWith('F') && /^\d/)` di `matchesBlockId('BLOK_F')`, sehingga klik chip **`Blok F`** ikut menarik `F001..F044` (`Warehouse 2`, `44` rak total) sekaligus menyembunyikan chip **`F`** dari bar filter (`G, H` tanpa `F`).
+  - **Perbaikan Strict Zero-Overlap (19 Chip, `0` Tumpang Tindih pada `577` Lokasi Live)**:
+    1. **`Blok F`** kini STRICT hanya `STUDIO`, `SHOPEE`, `TIKTOK`, `IGLIVE` (`3` rak live, bukan `44`), dan chip **`F`** (`Warehouse 2`: `41` rak `F001..F044`) otomatis muncul mandiri di samping `G` dan `H`.
+    2. Mengetik **`"BLOK F"`** di kotak input lokasi dilindungi (`__BLOK_F__`) agar tidak terpecah menjadi token `"F"` (`Warehouse 2`).
+    3. Seluruh zona rentang bernomor multi-huruf (`KF`, `KG`, `KH`, dll.) kini mengaktifkan `alphaNumericPrefix: true`, `PERBAIKAN` strict (`CC/PMK/DF` + angka / `SORTIR` — tidak menangkap typo `CCC006`), `ON_PROGRESS` `/^(NEW|BIS)-?\d+$/`, static list (`STAGING`) exact match, serta `compileLocationFilter` menghapus `.includes()` mentah dan mengunci prefix zona (`CC`, `DF`, `PMK`, `KF`, dst.) agar `"HOPE"` tidak mencocokkan `"SHOPEE"` dan `"CC"` tidak mencocokkan `"CCC006"`.
+    4. Memperbaiki otomatis `Blok F` pada `InventoryLokasiExportModal` yang memakai `LOCATION_BLOCK_OPTIONS`.
+
 ## v2.90.1 — 21 Desember 2026
 - **Fix Serian Ukuran Utuh Replenish (`baseModel`), Fix Bug Pencarian `"hope top" → SHOPEE`, Anti-Lag `InventoryView` & Upgrade Rule/Skill (`rackCapacityService.ts`, `InterWarehouseReplenishModal.tsx`, `inventoryModel.ts`, `InventoryView.tsx`, `InventoryList.tsx`, `GEMINI.md`, `.agents/skills/wms-inventory-area-location-comparison/SKILL.md`, `.agents/skills/wms-performance-anti-freeze/SKILL.md`)**:
   - **Fix Serian Ukuran Replenish Terpotong (`keepCompleteSizeRuns: true`)**: Sebelumnya `generateInterWarehouseTransferPlan` mengurutkan & memotong batas `80 SKU` per SKU satuan sehingga **`Anmei Top`** (`S/M` 31 pcs masuk `#42/#43`, `L` 19 pcs `#119` & `XL` 15 pcs terpotong), **`Viorica Top Blue`**, dan **`28/36` model** pecah serian. Kini kandidat dikelompokkan per **`baseModel`**, diurutkan `XS → S → M → L → XL → XXL`, tidak dipotong di tengah model, dan `InterWarehouseReplenishModal` menambah pilihan **`~80 SKU (Serian Utuh)` / `~150 SKU (Serian Utuh)` / `Semua SKU`**.

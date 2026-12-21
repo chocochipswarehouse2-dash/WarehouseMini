@@ -15,21 +15,35 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.90.1",
-  "versionCode": 1101,
+  "version": "v2.90.2",
+  "versionCode": 1102,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1101-1246",
-  "releaseTitle": "WMS v2.90.1 — Serian Utuh Replenish, Fix Search Inventory & Anti-Lag",
+  "buildHash": "wms-261221-v1102-1338",
+  "releaseTitle": "WMS v2.90.2 — Audit & Fix Filter Blok F vs Rak F Warehouse 2",
   "releaseNotes": [
-    "Replenish antar gudang kini mengelompokkan per baseModel (XS->XXL) agar serian size tidak terpotong di tengah model (0 serian pecah di Top-80, Anmei Top & Viorica Top Blue 4/4 utuh) plus pilihan ~80 / ~150 / Semua SKU",
-    "Perbaikan bug pencarian Inventory (hope top tidak lagi mencocokkan lokasi S[HOPE]E) via pencocokan field terstruktur tanpa label grup komparasi",
-    "Optimasi anti-lag ketik InventoryView: pre-sort sekali per opsi urut, skipRowSpanRecalc saat filter linear, debounce 120ms, dan React.memo(InventoryList)",
-    "Update rule permanen GEMINI.md dan skill wms-inventory-area-location-comparison & wms-performance-anti-freeze"
+    "Memisahkan chip Blok F (STUDIO/SHOPEE/TIKTOK/IGLIVE, 3 rak) dari Rak F Warehouse 2 (F001-F044, 41 rak) — chip F kini tampil mandiri di samping G/H",
+    "Teks BLOK F pada input lokasi dipetakan ke __BLOK_F__ agar tidak terpecah menjadi Rak F",
+    "Zona rentang bernomor multi-huruf (KF/KG/KH/dst.) wajib alphaNumericPrefix, PERBAIKAN strict tanpa typo CCC006, static list exact match, dan hapus .includes() mentah (HOPE/IK/CC aman)",
+    "Audit live 577 lokasi & 19 chip lulus 100% tanpa tumpang tindih (Failed: 0)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.90.1",
+    "versionCode": 1101,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1101-1246",
+    "releaseTitle": "WMS v2.90.1 — Serian Utuh Replenish, Fix Search Inventory & Anti-Lag",
+    "releaseNotes": [
+      "Replenish antar gudang kini mengelompokkan per baseModel (XS->XXL) agar serian size tidak terpotong di tengah model (0 serian pecah di Top-80, Anmei Top & Viorica Top Blue 4/4 utuh) plus pilihan ~80 / ~150 / Semua SKU",
+      "Perbaikan bug pencarian Inventory (hope top tidak lagi mencocokkan lokasi S[HOPE]E) via pencocokan field terstruktur tanpa label grup komparasi",
+      "Optimasi anti-lag ketik InventoryView: pre-sort sekali per opsi urut, skipRowSpanRecalc saat filter linear, debounce 120ms, dan React.memo(InventoryList)",
+      "Update rule permanen GEMINI.md dan skill wms-inventory-area-location-comparison & wms-performance-anti-freeze"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.90.0",
     "versionCode": 1100,
@@ -119,19 +133,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Direktori karyawan tidak lagi mengirim password & nominal gaji; izin Rekap & Gaji dipisah dari Approval HR",
       "Pengaturan User kini membedakan Tipe Akun (Karyawan Pribadi, Store, Perangkat Bersama, Admin) & cakupan HR/gedung",
       "Jadwal Shift mendukung pilihan gedung harian & validasi GPS absensi otomatis mengikuti gedung shift"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.86.2",
-    "versionCode": 1062,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1062-0702",
-    "releaseTitle": "WMS v2.86.2 — Nama & Size Produk di Drill-Down Batal + Fix Batal Pembeli/CS",
-    "releaseNotes": [
-      "Popup Rincian Batal/Retur dan Export CSV kini menampilkan Nama Produk, Size, SKU & Qty dari Master Produk (0 byte egress)",
-      "Fix klasifikasi Dibatalkan oleh Pembeli yang disertai catatan Paket ditarik CS agar tetap masuk Pembeli/Bayar (bukan Internal)",
-      "Rebuild snapshot terkompresi mencakup 2.843 pesanan Shopee Juli 2026 yang baru di-import"
     ],
     "minSupportedVersion": "v2.0.0"
   }

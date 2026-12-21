@@ -31,8 +31,8 @@ export const LOCATION_BLOCK_OPTIONS: readonly LocationBlockOption[] = [
     id: 'BLOK_F',
     label: 'Blok F',
     shortLabel: 'Blok F',
-    description: 'STUDIO, SHOPEE, TIKTOK, IGLIVE',
-    prefixes: ['STUDIO', 'SHOPEE', 'TIKTOK', 'IGLIVE', 'F'],
+    description: 'STUDIO, SHOPEE, TIKTOK, IGLIVE (bukan Rak F Warehouse 2)',
+    prefixes: ['STUDIO', 'SHOPEE', 'TIKTOK', 'IGLIVE'],
     alphaNumericPrefix: false,
   },
   {
@@ -157,7 +157,9 @@ export function buildDynamicLocationBlockOptions(
       shortLabel: pref.length <= 8 ? pref : pref.slice(0, 8),
       description: `${z.area || 'Kustom'} (${pref}${z.startNum && z.endNum ? ` ${z.startNum}–${z.endNum}` : ''})`,
       prefixes: [pref],
-      alphaNumericPrefix: pref.length === 1,
+      // Semua zona rentang bernomor (termasuk multi-huruf seperti KF, KG, KH, F, G, H) wajib prefix + angka
+      alphaNumericPrefix:
+        pref.length === 1 || Number(z.endNum) > 0 || Number(z.startNum) > 0,
     });
   }
 
@@ -174,34 +176,36 @@ function matchesBlockId(
     LOCATION_BLOCK_OPTIONS.find((b) => b.id === blockId);
   if (!opt) return false;
   if (opt.alphaNumericPrefix) {
-    // Cocokkan pola <HURUF><ANGKA>, mis. A001, A12, B005 (atau exact huruf)
-    return opt.prefixes.some((p) => loc === p || (loc.startsWith(p) && /^\d/.test(loc.slice(p.length))));
+    // Cocokkan pola <PREFIX><ANGKA>, mis. A001, F007, KF016 (bukan kata bebas)
+    return opt.prefixes.some(
+      (p) => loc === p || (loc.startsWith(p) && /^-?\d/.test(loc.slice(p.length)))
+    );
   }
   if (blockId === 'BLOK_F') {
+    // STRICT: HANYA lokasi live/studio (STUDIO, SHOPEE, TIKTOK, IGLIVE).
+    // DILARANG menangkap Rak F Warehouse 2 (F001..F048)!
     return (
-      loc.startsWith('STUDIO') ||
-      loc.startsWith('SHOPEE') ||
-      loc.startsWith('TIKTOK') ||
-      loc.startsWith('IGLIVE') ||
-      (loc.startsWith('F') && /^\d/.test(loc.slice(1)))
+      loc === 'STUDIO' ||
+      loc === 'SHOPEE' ||
+      loc === 'TIKTOK' ||
+      loc === 'IGLIVE' ||
+      /^STUDIO\d+$|^SHOPEE\d+$|^TIKTOK\d+$|^IGLIVE\d+$/.test(loc)
     );
   }
   if (blockId === 'ON_PROGRESS') {
-    return /^(NEW|BIS)\d{3}$/.test(loc);
+    return /^(NEW|BIS)-?\d+$/.test(loc);
+  }
+  if (blockId === 'PERBAIKAN') {
+    return /^(CC|PMK|DF)-?\d*$/.test(loc) || loc === 'SORTIR';
   }
   if (blockId === 'TRANSIT_AKS') {
     return (
-      loc === 'X' ||
-      (loc.startsWith('X') && /^\d/.test(loc.slice(1))) ||
-      loc.startsWith('TRANSIT') ||
-      loc.startsWith('BELT') ||
-      loc.startsWith('CARD') ||
-      loc.startsWith('GIFT') ||
-      loc.startsWith('BOX') ||
-      loc.startsWith('AKS')
+      loc === 'TRANSIT' ||
+      /^(X|BELT|CARD|GIFT|BOX|AKS)-?\d*$/.test(loc)
     );
   }
-  return opt.prefixes.some((p) => loc === p || loc.startsWith(p));
+  // Custom static location list (e.g. STAGING: ONLINE, OFFLINE) -> exact match
+  return opt.prefixes.some((p) => loc === p);
 }
 
 /**
@@ -230,8 +234,10 @@ export function compileLocationFilter(
 
   if (cleanExpr) {
     // Ganti kata penghubung "dan" / "&" / "+" dengan koma, pertahankan tanda hubung rentang "-"
+    // Lindungi frase "BLOK F" agar tidak terpecah menjadi ["BLOK", "F"] (Rak F Warehouse 2)
     const normalized = cleanExpr
       .toUpperCase()
+      .replace(/\bBLOK\s*F\b/g, '__BLOK_F__')
       .replace(/\s+(?:DAN|AND)\s+/g, ',')
       .replace(/[;&+]+/g, ',')
       // Gabungkan spasi di sekitar tanda hubung rentang agar "A001 - 005" jadi "A001-005"
@@ -294,6 +300,16 @@ export function compileLocationFilter(
     };
   }
 
+  // Precompute sekali di luar closure matches (anti-alokasi per baris)
+  const numericZonePrefixes = new Set<string>(['CC', 'DF', 'PMK']);
+  for (let i = 0; i < extraBlocks.length; i++) {
+    const b = extraBlocks[i];
+    if (!b.alphaNumericPrefix) continue;
+    for (let j = 0; j < b.prefixes.length; j++) {
+      numericZonePrefixes.add(b.prefixes[j].toUpperCase());
+    }
+  }
+
   const matches = (rawLokasi: string): boolean => {
     const loc = normalizeLocCode(rawLokasi);
     if (!loc || loc === '-') return false;
@@ -333,10 +349,21 @@ export function compileLocationFilter(
       if (parsedLoc && locPref === r.prefix && locNum === r.num) return true;
     }
 
-    // 5. Cek prefix/substring teks umum (mis. "CC", "PMK", "STUDIO", "SHOPEE")
+    // 5. Cek prefix/eksak teks umum (mis. "CC", "PMK", "STUDIO", "SHOPEE", "BLOK F")
+    // Tanpa substring .includes() agar "HOPE" tidak mencocokkan "SHOPEE",
+    // dan token pendek yang merupakan prefix zona bernomor (mis. "CC", "DF", "PMK", "KF") wajib diikuti angka agar "CC" tidak mencocokkan "CCC006"!
     for (let i = 0; i < prefixTokens.length; i++) {
       const t = prefixTokens[i];
-      if (loc === t || loc.startsWith(t) || loc.includes(t)) {
+      if (t === '__BLOK_F__') {
+        if (matchesBlockId(loc, 'BLOK_F', extraBlocks)) return true;
+        continue;
+      }
+      if (loc === t) return true;
+      if (numericZonePrefixes.has(t)) {
+        if (loc.startsWith(t) && /^-?\d/.test(loc.slice(t.length))) return true;
+        continue;
+      }
+      if (t.length >= 2 && loc.startsWith(t)) {
         return true;
       }
     }

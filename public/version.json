@@ -1,14 +1,14 @@
 {
-  "version": "v2.90.1",
-  "versionCode": 1101,
+  "version": "v2.90.2",
+  "versionCode": 1102,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1101-1246",
-  "releaseTitle": "WMS v2.90.1 — Serian Utuh Replenish, Fix Search Inventory & Anti-Lag",
+  "buildHash": "wms-261221-v1102-1338",
+  "releaseTitle": "WMS v2.90.2 — Audit & Fix Filter Blok F vs Rak F Warehouse 2",
   "releaseNotes": [
-    "Replenish antar gudang kini mengelompokkan per baseModel (XS->XXL) agar serian size tidak terpotong di tengah model (0 serian pecah di Top-80, Anmei Top & Viorica Top Blue 4/4 utuh) plus pilihan ~80 / ~150 / Semua SKU",
-    "Perbaikan bug pencarian Inventory (hope top tidak lagi mencocokkan lokasi S[HOPE]E) via pencocokan field terstruktur tanpa label grup komparasi",
-    "Optimasi anti-lag ketik InventoryView: pre-sort sekali per opsi urut, skipRowSpanRecalc saat filter linear, debounce 120ms, dan React.memo(InventoryList)",
-    "Update rule permanen GEMINI.md dan skill wms-inventory-area-location-comparison & wms-performance-anti-freeze"
+    "Memisahkan chip Blok F (STUDIO/SHOPEE/TIKTOK/IGLIVE, 3 rak) dari Rak F Warehouse 2 (F001-F044, 41 rak) — chip F kini tampil mandiri di samping G/H",
+    "Teks BLOK F pada input lokasi dipetakan ke __BLOK_F__ agar tidak terpecah menjadi Rak F",
+    "Zona rentang bernomor multi-huruf (KF/KG/KH/dst.) wajib alphaNumericPrefix, PERBAIKAN strict tanpa typo CCC006, static list exact match, dan hapus .includes() mentah (HOPE/IK/CC aman)",
+    "Audit live 577 lokasi & 19 chip lulus 100% tanpa tumpang tindih (Failed: 0)"
   ],
   "minSupportedVersion": "v2.0.0"
 }

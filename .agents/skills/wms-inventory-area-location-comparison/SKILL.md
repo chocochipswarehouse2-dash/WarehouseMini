@@ -232,3 +232,8 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
 - **Guardrail Pencarian Inventory Terstruktur (`inventoryModel.ts`)**:
   - **DILARANG** menggabungkan `locStr` (`"SHOPEE (1)"`) atau label grup komparasi (`"Siap Jual (Gudang Utama)"`) ke satu string `search` flat yang dicocokkan dengan `.includes()`. Pada insiden nyata, kata `"hope top"` salah mencocokkan semua `Top` di lokasi **`S[HOPE]E`**.
   - `filterAreaRows`, `filterRows`, & `filterLocationRows` WAJIB memakai pencocokan terstruktur: `pLower`/`skuLower`/`kategoriLower` substring, `sizeLower` eksak, serta `areaLower` & `locCodesLower` **eksak atau prefix (`>= 2` karakter)**.
+- **Guardrail Filter Blok Lokasi `Blok F` vs `Rak F` (`locationFilterUtils.ts`, `v2.90.2`)**:
+  - **DILARANG** memasukkan prefix `'F'` ke `BLOK_F.prefixes` atau mencocokkan `/^F\d+/` di `matchesBlockId('BLOK_F')` — insiden nyata `v2.90.1` menyebabkan chip **`Blok F`** menarik `44` rak termasuk `F001..F044` (`Warehouse 2`) sekaligus menyembunyikan chip **`F`**.
+  - **`BLOK_F`** STRICT hanya `STUDIO`, `SHOPEE`, `TIKTOK`, `IGLIVE` (teks `"BLOK F"` di kotak lokasi juga dipetakan ke `__BLOK_F__`, bukan dipecah jadi `["BLOK","F"]`).
+  - **`F`** (`Warehouse 2`) tampil mandiri sebagai chip **`F`** di samping `G`, `H`.
+  - Seluruh zona rentang bernomor (`F`, `G`, `H`, `KF`, `KG`, `KH`, dll.) WAJIB `alphaNumericPrefix: true`, `PERBAIKAN` strict `/^(CC|PMK|DF)-?\d*$/` atau `SORTIR` (tidak menarik typo `CCC006`), `ON_PROGRESS` `/^(NEW|BIS)-?\d+$/`, static list (`STAGING: ONLINE/OFFLINE`) exact match, dan ekspresi teks `compileLocationFilter` **dilarang memakai `.includes()`** agar `"HOPE"` tidak mencocokkan `"SHOPEE"` dan `"CC"` tidak mencocokkan `"CCC006"`.
