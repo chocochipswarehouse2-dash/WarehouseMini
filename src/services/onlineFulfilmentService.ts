@@ -310,6 +310,7 @@ export interface PromoFreegiftRule {
   endDate: string;   // YYYY-MM-DD (inklusif, WIB)
   minPurchaseAmount: number;
   isMultiple: boolean;
+  applyToAllProducts?: boolean; // true = semua produk (item_type === 'sale'), false/undefined = hanya eligibleSkus
   eligibleSkus: string[];
   giftSkus: string[];
 }
@@ -3715,6 +3716,7 @@ export function normalizeOnlineFulfilmentSetup(
             endDate: String(r.endDate || '').trim(),
             minPurchaseAmount: Math.max(0, Number(r.minPurchaseAmount) || 0),
             isMultiple: Boolean(r.isMultiple),
+            applyToAllProducts: Boolean(r.applyToAllProducts),
             eligibleSkus: Array.isArray(r.eligibleSkus)
               ? Array.from(
                   new Set(

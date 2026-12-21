@@ -15,19 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.91.1",
-  "versionCode": 1111,
+  "version": "v2.91.2",
+  "versionCode": 1112,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1111-1953",
-  "releaseTitle": "WMS v2.91.1 — Copas Massal & Impor CSV/Excel Promo Freegift",
+  "buildHash": "wms-261221-v1112-1959",
+  "releaseTitle": "WMS v2.91.2 — Opsi Semua Produk & Auto-Validasi Simpan Promo Freegift",
   "releaseNotes": [
-    "Menambahkan tombol Copas Massal, Impor CSV/Excel (.csv/.xlsx/.xls/.txt/.tsv), Hapus Semua, dan tempel langsung multi-baris pada kedua daftar Promo Freegift (Produk Syarat & SKU Freegift)",
-    "Mendukung deteksi kolom otomatis, penghapusan header, ekspansi nama produk eksak ke seluruh SKU size-nya, dan laporan SKU belum terdaftar di Master Produk (0 byte egress)"
+    "Menambahkan pilihan eksplisit Semua Produk vs Produk Tertentu Saja pada aturan Promo Freegift Website & WooCommerce",
+    "Memperbaiki kasus simpan promo kosong (promoFreegiftRules: []) dengan auto-validasi & auto-commit form promo yang masih terbuka saat tombol Simpan Pengaturan diklik"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.91.1",
+    "versionCode": 1111,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1111-1953",
+    "releaseTitle": "WMS v2.91.1 — Copas Massal & Impor CSV/Excel Promo Freegift",
+    "releaseNotes": [
+      "Menambahkan tombol Copas Massal, Impor CSV/Excel (.csv/.xlsx/.xls/.txt/.tsv), Hapus Semua, dan tempel langsung multi-baris pada kedua daftar Promo Freegift (Produk Syarat & SKU Freegift)",
+      "Mendukung deteksi kolom otomatis, penghapusan header, ekspansi nama produk eksak ke seluruh SKU size-nya, dan laporan SKU belum terdaftar di Master Produk (0 byte egress)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.91.0",
     "versionCode": 1110,
@@ -116,19 +128,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "21 Desember 2026",
     "buildHash": "wms-261221-v1091-0951",
     "releaseTitle": "WMS v2.89.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Replenish & Tarik 4 mode: WH 2 ke WH 1 (RPL-), Koli ke WH 2 F-J (RP2-), WH 1 ke WH 2 (TRK-), dan WH 2 ke Koli (TK2-) lengkap Tugas Picking & SJ A4 QR #OUT",
-      "Setup lokasi mendukung Tag Rak Utama (isMainRack), peran Koli Aktif (R/V/Z/X), Koli Atas (K+Prefix), Koli Perbaikan (CC/DF/PMK/TRANSIT) & preset 1-klik aman",
-      "Status Aktif/Non-Aktif penuh zona (I/J) maupun rentang parsial (mis. F025-F048): lokasi kosong disembunyikan total, yang masih berstok tetap tampil berbadge NON-AKTIF"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.89.0",
-    "versionCode": 1090,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1090-0926",
-    "releaseTitle": "WMS v2.89.0 — Replenish Koli->WH 2, Tag Rak Utama, Peran Koli & Lokasi Non-Aktif",
     "releaseNotes": [
       "Replenish & Tarik 4 mode: WH 2 ke WH 1 (RPL-), Koli ke WH 2 F-J (RP2-), WH 1 ke WH 2 (TRK-), dan WH 2 ke Koli (TK2-) lengkap Tugas Picking & SJ A4 QR #OUT",
       "Setup lokasi mendukung Tag Rak Utama (isMainRack), peran Koli Aktif (R/V/Z/X), Koli Atas (K+Prefix), Koli Perbaikan (CC/DF/PMK/TRANSIT) & preset 1-klik aman",

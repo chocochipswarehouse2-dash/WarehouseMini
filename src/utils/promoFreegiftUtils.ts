@@ -375,7 +375,9 @@ export function getActivePromoRulesForChannel(
     if (!r || !r.enabled) return false;
     if (!Array.isArray(r.channels) || !r.channels.includes(mp as PromoFreegiftChannel)) return false;
     if (!(Number(r.minPurchaseAmount) > 0)) return false;
-    if (!Array.isArray(r.eligibleSkus) || r.eligibleSkus.length === 0) return false;
+    if (!r.applyToAllProducts && (!Array.isArray(r.eligibleSkus) || r.eligibleSkus.length === 0)) {
+      return false;
+    }
     if (!Array.isArray(r.giftSkus) || r.giftSkus.length === 0) return false;
     if (r.startDate && r.endDate && r.startDate > r.endDate) return false;
     return true;
@@ -419,10 +421,17 @@ export function computeEligiblePromoSubtotal(
   order: Pick<ParsedShopeeOrder, 'items'>,
   rule: PromoFreegiftRule
 ): number {
-  const { skuSet, nameSet } = splitEligibleTokens(rule.eligibleSkus);
+  const applyAll = Boolean(rule.applyToAllProducts);
+  const { skuSet, nameSet } = applyAll
+    ? { skuSet: new Set<string>(), nameSet: new Set<string>() }
+    : splitEligibleTokens(rule.eligibleSkus);
   let total = 0;
   for (const it of order.items || []) {
-    if (!itemMatchesEligiblePromoList(it, skuSet, nameSet)) continue;
+    if (applyAll) {
+      if (it.item_type !== 'sale') continue;
+    } else if (!itemMatchesEligiblePromoList(it, skuSet, nameSet)) {
+      continue;
+    }
     const lineSub = Number(it.subtotal);
     if (Number.isFinite(lineSub) && lineSub > 0) {
       total += lineSub;

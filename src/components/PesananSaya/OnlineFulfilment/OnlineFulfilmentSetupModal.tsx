@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   X,
   ArrowUp,
@@ -22,7 +22,10 @@ import {
 } from '../../../services/onlineFulfilmentService';
 import type { ProductItem } from '../../../types';
 import { isPromoFreegiftSupportedChannel } from '../../../utils/promoFreegiftUtils';
-import { PromoFreegiftSetupSection } from './PromoFreegiftSetupSection';
+import {
+  PromoFreegiftSetupSection,
+  type PromoFlushResult,
+} from './PromoFreegiftSetupSection';
 import {
   sendFonnteMessage,
   DEFAULT_ONLINE_PICKING_WA_GROUP,
@@ -84,6 +87,7 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
   const [newStoreCode, setNewStoreCode] = useState('');
   const [newWaPhone, setNewWaPhone] = useState('');
   const [copiedSqlHint, setCopiedSqlHint] = useState(false);
+  const promoFlushRef = useRef<(() => PromoFlushResult) | null>(null);
 
   const moveCourierGroup = (idx: number, dir: -1 | 1) => {
     const nextIdx = idx + dir;
@@ -181,9 +185,21 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
   };
 
   const handleSubmit = async () => {
+    let payloadToSave = draft;
+    if (showPromoFreegiftTab && promoFlushRef.current) {
+      const flushRes = promoFlushRef.current();
+      if (!flushRes.ok) {
+        setActiveTab('promo_freegift');
+        return;
+      }
+      if (flushRes.nextRules) {
+        payloadToSave = { ...draft, promoFreegiftRules: flushRes.nextRules };
+        setDraft(payloadToSave);
+      }
+    }
     setSaving(true);
     try {
-      await onSave(draft);
+      await onSave(payloadToSave);
       onClose();
     } finally {
       setSaving(false);
@@ -537,6 +553,7 @@ export const OnlineFulfilmentSetupModal: React.FC<OnlineFulfilmentSetupModalProp
               productCatalog={productCatalog}
               onChange={(nextRules) => setDraft({ ...draft, promoFreegiftRules: nextRules })}
               onShowToast={onShowToast}
+              flushPendingRef={promoFlushRef}
             />
           )}
 

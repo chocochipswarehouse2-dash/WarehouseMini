@@ -4,6 +4,11 @@
 
 ---
 
+## v2.91.2 — 21 Desember 2026
+- **Opsi `Semua Produk` vs `Produk Tertentu Saja` & Anti-Hilang Draft Promo Freegift Saat Simpan (`src/services/onlineFulfilmentService.ts`, `src/utils/promoFreegiftUtils.ts`, `PromoFreegiftSetupSection.tsx`, `OnlineFulfilmentSetupModal.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
+  - Menambahkan pilihan eksplisit **`applyToAllProducts`** (`Produk Tertentu Saja` vs `Semua Produk`) agar admin dapat membuat promo berlaku untuk semua produk jual (sebelum ongkir) tanpa takut salah kosongkan daftar SKU.
+  - **Fix Kasus `promoFreegiftRules: []` di Supabase B**: Hasil cek live `online_fulfilment_setup` (`updated_at: 2026-12-21T19:54:56.817+07:00`) membuktikan tabel Supabase B aktif menyimpan `promoFreegiftRules`, namun saat tombol **`Simpan Pengaturan`** diklik ketika form promo inline masih terbuka (belum lolos validasi / belum klik `Tambahkan ke Daftar`), modal langsung menyimpan array kosong `[]`. Kini `OnlineFulfilmentSetupModal` memakai `promoFlushRef` untuk **otomatis memvalidasi & mengikutsertakan draft promo yang sedang dibuka** (dan memblokir penutupan modal bila validasi gagal).
+
 ## v2.91.1 — 21 Desember 2026
 - **Copas Massal & Impor CSV/Excel Daftar Produk Syarat & SKU Freegift (`src/utils/promoFreegiftUtils.ts`, `src/components/PesananSaya/OnlineFulfilment/PromoFreegiftSetupSection.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
   - Menambahkan tombol **`Copas Massal`** (textarea multi-baris + hitungan baris unik live), **`Impor CSV`** (mendukung `.csv`, `.xlsx`, `.xls`, `.txt`, `.tsv` secara lokal **0 byte egress** dengan deteksi otomatis kolom `SKU`/`Kode`/`Nomor Referensi SKU`/`Nama Produk` atau 1 kolom tanpa header), tombol **`Hapus Semua`**, serta intersepsi **`onPaste`** multi-baris/tab/koma langsung pada kotak pencarian di kedua daftar (`Daftar Produk / SKU Syarat Pembelian` & `Daftar SKU Freegift`).

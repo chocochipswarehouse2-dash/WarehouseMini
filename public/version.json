@@ -1,12 +1,12 @@
 {
-  "version": "v2.91.1",
-  "versionCode": 1111,
+  "version": "v2.91.2",
+  "versionCode": 1112,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1111-1953",
-  "releaseTitle": "WMS v2.91.1 — Copas Massal & Impor CSV/Excel Promo Freegift",
+  "buildHash": "wms-261221-v1112-1959",
+  "releaseTitle": "WMS v2.91.2 — Opsi Semua Produk & Auto-Validasi Simpan Promo Freegift",
   "releaseNotes": [
-    "Menambahkan tombol Copas Massal, Impor CSV/Excel (.csv/.xlsx/.xls/.txt/.tsv), Hapus Semua, dan tempel langsung multi-baris pada kedua daftar Promo Freegift (Produk Syarat & SKU Freegift)",
-    "Mendukung deteksi kolom otomatis, penghapusan header, ekspansi nama produk eksak ke seluruh SKU size-nya, dan laporan SKU belum terdaftar di Master Produk (0 byte egress)"
+    "Menambahkan pilihan eksplisit Semua Produk vs Produk Tertentu Saja pada aturan Promo Freegift Website & WooCommerce",
+    "Memperbaiki kasus simpan promo kosong (promoFreegiftRules: []) dengan auto-validasi & auto-commit form promo yang masih terbuka saat tombol Simpan Pengaturan diklik"
   ],
   "minSupportedVersion": "v2.0.0"
 }

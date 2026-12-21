@@ -28,11 +28,17 @@ import {
   resolveBulkPromoTokens,
 } from '../../../utils/promoFreegiftUtils';
 
+export interface PromoFlushResult {
+  ok: boolean;
+  nextRules?: PromoFreegiftRule[];
+}
+
 interface PromoFreegiftSetupSectionProps {
   rules: PromoFreegiftRule[];
   productCatalog: ProductItem[];
   onChange: (nextRules: PromoFreegiftRule[]) => void;
   onShowToast: (msg: string, type: 'success' | 'error' | 'info' | 'warning') => void;
+  flushPendingRef?: React.MutableRefObject<(() => PromoFlushResult) | null>;
 }
 
 interface CatalogSearchMatch {
@@ -52,6 +58,7 @@ const createEmptyDraft = (): PromoFreegiftRule => {
     endDate: today,
     minPurchaseAmount: 1200000,
     isMultiple: true,
+    applyToAllProducts: false,
     eligibleSkus: [],
     giftSkus: [],
   };
@@ -119,6 +126,7 @@ export const PromoFreegiftSetupSection: React.FC<PromoFreegiftSetupSectionProps>
   productCatalog,
   onChange,
   onShowToast,
+  flushPendingRef,
 }) => {
   const [editingRule, setEditingRule] = useState<PromoFreegiftRule | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
@@ -311,50 +319,83 @@ export const PromoFreegiftSetupSection: React.FC<PromoFreegiftSetupSectionProps>
     setEditingRule({ ...editingRule, giftSkus: arr });
   };
 
-  const saveRuleDraft = () => {
-    if (!editingRule) return;
+  const validateAndBuildDraft = (): { ok: true; rule: PromoFreegiftRule } | { ok: false } => {
+    if (!editingRule) return { ok: false };
     const name = editingRule.name.trim();
     if (!name) {
       onShowToast('Nama promo wajib diisi.', 'warning');
-      return;
+      return { ok: false };
     }
     if (editingRule.channels.length === 0) {
       onShowToast('Pilih minimal 1 kanal berlaku.', 'warning');
-      return;
+      return { ok: false };
     }
     if (!editingRule.startDate || !editingRule.endDate) {
       onShowToast('Tanggal mulai dan berakhir promo wajib diisi.', 'warning');
-      return;
+      return { ok: false };
     }
     if (editingRule.startDate > editingRule.endDate) {
       onShowToast('Tanggal berakhir tidak boleh lebih awal dari tanggal mulai.', 'warning');
-      return;
+      return { ok: false };
     }
     if (!(editingRule.minPurchaseAmount > 0)) {
       onShowToast('Minimal pembelian harus lebih dari Rp0.', 'warning');
-      return;
+      return { ok: false };
     }
-    if (editingRule.eligibleSkus.length === 0) {
-      onShowToast('Tambahkan minimal 1 SKU/produk syarat pembelian.', 'warning');
-      return;
+    if (!editingRule.applyToAllProducts && editingRule.eligibleSkus.length === 0) {
+      onShowToast(
+        'Pilih opsi "Semua Produk" atau tambahkan minimal 1 SKU/produk syarat pembelian.',
+        'warning'
+      );
+      return { ok: false };
     }
     if (editingRule.giftSkus.length === 0) {
       onShowToast('Tambahkan minimal 1 SKU freegift.', 'warning');
-      return;
+      return { ok: false };
     }
-
-    const cleaned: PromoFreegiftRule = {
-      ...editingRule,
-      name,
+    return {
+      ok: true,
+      rule: {
+        ...editingRule,
+        name,
+        applyToAllProducts: Boolean(editingRule.applyToAllProducts),
+      },
     };
+  };
 
-    if (isCreatingNew) {
-      onChange([cleaned, ...rules]);
-      onShowToast(`Promo "${name}" ditambahkan. Klik Simpan Pengaturan agar tersimpan ke cloud.`, 'info');
-    } else {
-      onChange(rules.map((r) => (r.id === cleaned.id ? cleaned : r)));
-      onShowToast(`Promo "${name}" diperbarui. Klik Simpan Pengaturan agar tersimpan ke cloud.`, 'info');
-    }
+  const commitDraftToRules = (cleaned: PromoFreegiftRule): PromoFreegiftRule[] => {
+    return isCreatingNew
+      ? [cleaned, ...rules]
+      : rules.map((r) => (r.id === cleaned.id ? cleaned : r));
+  };
+
+  useEffect(() => {
+    if (!flushPendingRef) return;
+    flushPendingRef.current = () => {
+      if (!editingRule) return { ok: true, nextRules: rules };
+      const res = validateAndBuildDraft();
+      if (!res.ok) return { ok: false };
+      const nextRules = commitDraftToRules(res.rule);
+      onChange(nextRules);
+      cancelEdit();
+      return { ok: true, nextRules };
+    };
+    return () => {
+      flushPendingRef.current = null;
+    };
+  });
+
+  const saveRuleDraft = () => {
+    const res = validateAndBuildDraft();
+    if (!res.ok) return;
+    const nextRules = commitDraftToRules(res.rule);
+    onChange(nextRules);
+    onShowToast(
+      isCreatingNew
+        ? `Promo "${res.rule.name}" ditambahkan. Klik Simpan Pengaturan agar tersimpan ke Supabase.`
+        : `Promo "${res.rule.name}" diperbarui. Klik Simpan Pengaturan agar tersimpan ke Supabase.`,
+      'info'
+    );
     cancelEdit();
   };
 
@@ -532,8 +573,72 @@ export const PromoFreegiftSetupSection: React.FC<PromoFreegiftSetupSectionProps>
             </span>
           </label>
 
-          {/* List Produk / SKU Syarat Pembelian */}
-          <div className="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/80">
+          {/* Cakupan Produk Syarat Pembelian */}
+          <div className="space-y-2.5 pt-2 border-t border-slate-200/80 dark:border-slate-700/80">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-800 dark:text-slate-100 mb-1.5">
+                Cakupan Produk Syarat Pembelian
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label
+                  className={`flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+                    !editingRule.applyToAllProducts
+                      ? 'border-indigo-400 bg-indigo-50/70 dark:border-indigo-600 dark:bg-indigo-950/40'
+                      : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800/60 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name={`promo-scope-${editingRule.id}`}
+                    checked={!editingRule.applyToAllProducts}
+                    onChange={() =>
+                      setEditingRule({ ...editingRule, applyToAllProducts: false })
+                    }
+                    className="mt-0.5 text-indigo-600"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-slate-900 dark:text-white">
+                      Produk Tertentu Saja
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                      Hanya subtotal SKU/produk di daftar bawah yang dihitung.
+                    </div>
+                  </div>
+                </label>
+                <label
+                  className={`flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+                    editingRule.applyToAllProducts
+                      ? 'border-indigo-400 bg-indigo-50/70 dark:border-indigo-600 dark:bg-indigo-950/40'
+                      : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800/60 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name={`promo-scope-${editingRule.id}`}
+                    checked={Boolean(editingRule.applyToAllProducts)}
+                    onChange={() =>
+                      setEditingRule({ ...editingRule, applyToAllProducts: true })
+                    }
+                    className="mt-0.5 text-indigo-600"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-slate-900 dark:text-white">
+                      Semua Produk
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+                      Pembelian produk apa pun minimal {formatPromoIdr(editingRule.minPurchaseAmount)} (sebelum ongkir) dapat freegift.
+                    </div>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            {editingRule.applyToAllProducts ? (
+              <div className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 dark:border-emerald-800/70 dark:bg-emerald-950/30 text-[11px] text-emerald-800 dark:text-emerald-200">
+                Promo ini berlaku untuk <b>semua produk jual</b> (sebelum ongkir) — tidak perlu mengisi daftar SKU syarat.
+              </div>
+            ) : (
+            <div className="space-y-2">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
                 <label className="block text-[11px] font-bold text-slate-800 dark:text-slate-100">
@@ -719,6 +824,8 @@ export const PromoFreegiftSetupSection: React.FC<PromoFreegiftSetupSectionProps>
                   );
                 })}
               </div>
+            )}
+            </div>
             )}
           </div>
 
@@ -977,7 +1084,13 @@ export const PromoFreegiftSetupSection: React.FC<PromoFreegiftSetupSectionProps>
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Syarat: <b>{rule.eligibleSkus.length} SKU/produk</b> · Freegift:{' '}
+                    Syarat:{' '}
+                    <b>
+                      {rule.applyToAllProducts
+                        ? 'Semua produk'
+                        : `${rule.eligibleSkus.length} SKU/produk`}
+                    </b>{' '}
+                    · Freegift:{' '}
                     <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
                       {rule.giftSkus.join(' → ')}
                     </span>
