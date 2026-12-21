@@ -167,3 +167,17 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
 - **Tabel Inventory Desktop Per-Lokasi 10 Kolom (`InventoryList.tsx` + `InventoryView.tsx`)**:
   - Kolom **`Nama Produk`**, **`Kategori`**, **`Size`**, dan **`SKU`** **WAJIB dipisah kolomnya** (dilarang menggabungkan Nama + SKU + Size ke 1 sel di Desktop), diikuti **`Area` | `DP` | `Lokasi` | `Fisik` | `Dipesan` | `Tersedia`**, dengan **1 baris per lokasi** (`rowSpan` untuk SKU, Blok DP, & Area).
   - Baris lokasi `Staging`/`Perbaikan`/`Anomali` menampilkan badge netral (`Staging` / `Jangan Pick`) pada `Tersedia` dan `—` pada `Dipesan` agar tidak pernah disalahartikan sebagai stok siap pick.
+
+---
+
+## 9. Rekomendasi Replenish & Tarik Stok Antar Gudang (`WH 1 ↔ WH 2`), SJ A4 QR & Pusat Alat Kapasitas (`v2.87.0`)
+
+- **Eksklusi `Staging` Wajib (`isExcludedFromWarehouseRelocation`)**: `STAGING`, `ONLINE`, dan `OFFLINE` dikecualikan permanen dari seluruh mesin rekomendasi relokasi, replenish, & tarik antar gudang.
+- **Engine 2 Arah 0-Byte Egress (`generateInterWarehouseTransferPlan`, `detectPrimaryAndSupportBuildings`)**:
+  - Mempartisi slot fisik strictly per `warehouseId` aktual (default `Warehouse 1` / `gudang_1` ↔ `Warehouse 2` / `gudang_3_wh_new`), mengecualikan `Blok F`, `Perbaikan`, `OnProgress`, `Staging`, `Sortir`, dan `Anomali`.
+  - **`REPLENISH_TO_MAIN` (`RPL-`, WH 2 → WH 1)**: memprioritaskan SKU kosong (`0`) lalu tipis (`<= mainLowThreshold`) di WH 1 yang melimpah di WH 2 (`>= supportAbundantThreshold`), mengambil **Kolian (`R/V/Z/KF/KG/KH`) dulu → rak `F/G/H` → Transit (opsional)**, dan mengonsolidasi ke rak WH 1 eksisting/berkategori sama.
+  - **`PULL_FROM_MAIN` (`TRK-`, WH 1 → WH 2)**: menarik SKU berlebih di WH 1 (`>= mainExcessThreshold` atau rak WH 1 `Overload > 100%`) dengan menjaga `mainKeepBuffer` tetap aman di WH 1, memprioritaskan SKU kosong/tipis di WH 2, serta pilihan target (`AUTO_BALANCED` / `PREFER_KOLI` / `PREFER_RACKS`).
+- **Metadata Rute Lazy & Output Ganda (`interWarehouseTransferService.ts`)**:
+  - `picking_list.lokasi` tetap menyimpan **exact `fromLokasi`** agar scan `#OUT` tetap 100% akurat. Pemetaan `toLokasi` per baris disimpan di `wms_system_docs` (`rack_replenish_transfer_meta_v1`, max 120 dokumen, lazy fetch hanya jika ada SJ `RPL-/TRK-/RLK-`, **0 byte egress** untuk sesi lain).
+  - Surat Jalan A4 Picking wajib memakai **QR lokal `#OUT [invoice_picking]`** (`qrcode`), menampilkan `Rak Asal` & `Rak Tujuan` terpisah, `[ ] #OUT / [ ] #IN`, dan 3 tanda tangan.
+- **Pusat Alat Kapasitas Terpadu (`RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`)**: Semua alat (Replenish WH 1, Tarik ke WH 2, Isi Rak Kosong, Relokasi Rak, Tugas Putaway, Saran Penataan, Stock Take Ulang, Denah 2D/3D, Setup Kapasitas) wajib terkelompok rapi dalam **Pusat Alat Kapasitas** (Desktop 3 grup collapsible default terbuka + Mobile grid 4×2 `48px` bebas tabrakan Bottom Dock).

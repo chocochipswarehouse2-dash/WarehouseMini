@@ -15,21 +15,34 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.87.0",
-  "versionCode": 1070,
+  "version": "v2.88.0",
+  "versionCode": 1080,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1070-0838",
-  "releaseTitle": "WMS v2.87.0 — Struktur Data Karyawan, Lokasi 3 Gedung & Isolasi Role HR",
+  "buildHash": "wms-261221-v1080-0841",
+  "releaseTitle": "WMS v2.88.0 — Rekomendasi Replenish & Tarik WH 1 <-> WH 2 + Pusat Alat Kapasitas",
   "releaseNotes": [
-    "Tgl Bergabung, Jabatan, Gedung Kerja & Status Aktif/Nonaktif (soft-delete) kini tampil di Tabel, Kartu & CSV Karyawan",
-    "Direktori karyawan tidak lagi mengirim password & nominal gaji; izin Rekap & Gaji dipisah dari Approval HR",
-    "Pengaturan User kini membedakan Tipe Akun (Karyawan Pribadi, Store, Perangkat Bersama, Admin) & cakupan HR/gedung",
-    "Jadwal Shift mendukung pilihan gedung harian & validasi GPS absensi otomatis mengikuti gedung shift"
+    "Engine rekomendasi 2 arah 0-byte egress: Replenish WH 2 ke WH 1 (RPL-) & Tarik WH 1 ke WH 2 (TRK-) berbasis stok kosong/tipis vs melimpah/berlebih",
+    "Setiap tugas Replenish/Tarik/Relokasi langsung membuat Tugas Picking di app dan Surat Jalan A4 ber-QR lokal #OUT dengan kolom Rak Asal & Rak Tujuan (tanpa auto-staging)",
+    "Seluruh fitur Dashboard Kapasitas dirapikan ke Pusat Alat Kapasitas 3 grup di Desktop & grid 4x2 di Mobile lengkap dengan badge jumlah live SKU"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.87.0",
+    "versionCode": 1070,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1070-0838",
+    "releaseTitle": "WMS v2.87.0 — Struktur Data Karyawan, Lokasi 3 Gedung & Isolasi Role HR",
+    "releaseNotes": [
+      "Tgl Bergabung, Jabatan, Gedung Kerja & Status Aktif/Nonaktif (soft-delete) kini tampil di Tabel, Kartu & CSV Karyawan",
+      "Direktori karyawan tidak lagi mengirim password & nominal gaji; izin Rekap & Gaji dipisah dari Approval HR",
+      "Pengaturan User kini membedakan Tipe Akun (Karyawan Pribadi, Store, Perangkat Bersama, Admin) & cakupan HR/gedung",
+      "Jadwal Shift mendukung pilihan gedung harian & validasi GPS absensi otomatis mengikuti gedung shift"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.86.2",
     "versionCode": 1062,
@@ -116,18 +129,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "17 Desember 2026",
     "buildHash": "wms-261217-v1044-1938",
     "releaseTitle": "WMS v2.84.4 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Hilangkan awalan 'Size",
-      "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.84.3",
-    "versionCode": 1043,
-    "buildDate": "17 Desember 2026",
-    "buildHash": "wms-261217-v1043-1439",
-    "releaseTitle": "WMS v2.84.3 — Hapus Awalan Size | Saat Produk Tanpa Warna di Stiker QR",
     "releaseNotes": [
       "Hilangkan awalan 'Size",
       "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."

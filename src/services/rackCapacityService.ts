@@ -522,7 +522,14 @@ export function isUnlimitedCapacityArea(area: string, lokasi?: string): boolean 
   return false;
 }
 
-export type RecommendationMoveType = 'REFILL_KOLI' | 'RELOKASI_OVERLOAD' | 'EVAKUASI_KOLI' | 'KONSOLIDASI_SKU' | 'MANUAL';
+export type RecommendationMoveType =
+  | 'REFILL_KOLI'
+  | 'RELOKASI_OVERLOAD'
+  | 'EVAKUASI_KOLI'
+  | 'KONSOLIDASI_SKU'
+  | 'REPLENISH_WH1'
+  | 'TARIK_WH2'
+  | 'MANUAL';
 
 export interface SimulationMove {
   id: string;
@@ -1905,8 +1912,28 @@ function inferZoneForUnmappedLocation(lokasi: string): {
 export function isExcludedFromWarehouseRelocation(area: string, lokasi: string): boolean {
   const a = (area || '').trim().toUpperCase();
   const l = (lokasi || '').trim().toUpperCase();
-  if (a === 'BLOK F' || a === 'PERBAIKAN' || a === 'ANOMALI' || a === 'ONPROGRESS') return true;
-  if (l === 'SHOPEE' || l === 'TIKTOK' || l === 'STUDIO' || l === 'IGLIVE' || l === 'IG LIVE' || l === 'SORTIR') return true;
+  if (
+    a === 'BLOK F' ||
+    a === 'PERBAIKAN' ||
+    a === 'ANOMALI' ||
+    a === 'ONPROGRESS' ||
+    a === 'STAGING' ||
+    a === 'SORTIR'
+  ) {
+    return true;
+  }
+  if (
+    l === 'SHOPEE' ||
+    l === 'TIKTOK' ||
+    l === 'STUDIO' ||
+    l === 'IGLIVE' ||
+    l === 'IG LIVE' ||
+    l === 'SORTIR' ||
+    l === 'ONLINE' ||
+    l === 'OFFLINE'
+  ) {
+    return true;
+  }
   if (/^(CC|PMK|DF|ST)\d*/i.test(l)) return true;
   if (/^(NEW|BIS)\d{3}$/i.test(l)) return true;
   return false;
@@ -4098,6 +4125,824 @@ export function generateConsolidatedAbcdToKoliMoves(
   }
 
   return generated;
+}
+
+// ============================================================================
+// INTER-WAREHOUSE BI-DIRECTIONAL REPLENISH & TARIK ENGINE (WH 1 <-> WH 2)
+// 100% in-memory calculation (0 byte Supabase egress)
+// ============================================================================
+
+export type InterWarehouseDirection = 'REPLENISH_TO_MAIN' | 'PULL_FROM_MAIN';
+export type InterWarehouseReplenishSourceMode = 'ALL_SUPPORT' | 'KOLI_ONLY' | 'MAIN_RACKS_ONLY';
+export type InterWarehousePullTargetMode = 'AUTO_BALANCED' | 'PREFER_KOLI' | 'PREFER_RACKS';
+export type InterWarehousePullSupportFilter = 'PRIORITIZE_LOW' | 'ONLY_LOW' | 'ALL_ABUNDANT';
+
+export interface InterWarehouseTransferItem {
+  id: string;
+  key: string; // `${fromLokasi}::${toLokasi}::${sku}`
+  direction: InterWarehouseDirection;
+  fromWarehouseId: string;
+  toWarehouseId: string;
+  fromLokasi: string;
+  fromArea: string;
+  toLokasi: string;
+  toArea: string;
+  toCategory: string;
+  sku: string;
+  nama_produk: string;
+  size: string;
+  baseModel: string;
+  categoryLabel: string;
+  sourceWhTotalQty: number;
+  targetWhTotalQty: number;
+  sourceLocAvailableQty: number;
+  sourceLocMaxCap: number;
+  recommendedQty: number;
+  urgency: 'KRITIS_KOSONG' | 'TIPIS' | 'OVERLOAD_SUMBER' | 'BERLEBIH';
+  reasonLabel: string;
+  isOverheadOfTarget?: boolean;
+  matchedExistingTargetRack?: boolean;
+}
+
+export interface InterWarehouseTransferOptions {
+  direction: InterWarehouseDirection;
+  mainBuildingId: string;
+  supportBuildingId: string;
+  allSlots: ComputedRackSlot[];
+  catalogMap?: Map<string, EnrichedCatalogEntry>;
+  existingMoves?: SimulationMove[];
+  reservedSourceQtyMap?: Map<string, number>;
+  reservedDestQtyMap?: Map<string, number>;
+  overheadKoliByTargetRack?: Map<string, string[]>;
+  // Shared
+  safeOccupancyPercent?: number;
+  maxItems?: number;
+  // Replenish (Support WH 2 -> Main WH 1)
+  mainLowThreshold?: number;
+  onlyZeroInMain?: boolean;
+  supportAbundantThreshold?: number;
+  replenishMaxPerSku?: number; // 0 = ambil semua yang memenuhi
+  replenishSourceMode?: InterWarehouseReplenishSourceMode;
+  includeTransitInSupport?: boolean;
+  keepSupportRackBuffer?: number;
+  // Pull / Tarik (Main WH 1 -> Support WH 2)
+  mainExcessThreshold?: number;
+  mainKeepBuffer?: number;
+  supportLowThreshold?: number;
+  pullSupportFilter?: InterWarehousePullSupportFilter;
+  includeOverloadRacks?: boolean;
+  pullEvacuatePercent?: number;
+  pullTargetMode?: InterWarehousePullTargetMode;
+}
+
+export interface InterWarehouseTransferPlan {
+  direction: InterWarehouseDirection;
+  mainBuildingId: string;
+  supportBuildingId: string;
+  items: InterWarehouseTransferItem[];
+  totalRecommendedPcs: number;
+  totalRecommendedSkus: number;
+  totalSourceRacks: number;
+  totalTargetRacks: number;
+  criticalEmptyCount: number;
+  thinCount: number;
+  overloadSourceCount: number;
+  excessCount: number;
+  candidateSkusEvaluated: number;
+  availableTargetRacks: Array<{
+    lokasi: string;
+    area: string;
+    category: string;
+    freeSpace: number;
+    maxCapacity: number;
+    currentQty: number;
+  }>;
+}
+
+export function detectPrimaryAndSupportBuildings(
+  buildings: WarehouseBuilding[] = DEFAULT_WAREHOUSE_BUILDINGS
+): { mainBuildingId: string; supportBuildingId: string } {
+  const list = buildings.length > 0 ? buildings : DEFAULT_WAREHOUSE_BUILDINGS;
+  const nonOffice = list.filter((b) => {
+    const label = `${b.id} ${b.name} ${b.shortName}`.toLowerCase();
+    return !label.includes('head office') && !label.includes('blok f') && b.id !== 'gudang_2_blok_f';
+  });
+  const pool = nonOffice.length >= 2 ? nonOffice : list;
+
+  const findMatch = (patterns: RegExp[]): WarehouseBuilding | undefined =>
+    pool.find((b) => patterns.some((p) => p.test(`${b.shortName} ${b.name} ${b.id}`)));
+
+  const main =
+    findMatch([/\bwarehouse\s*1\b/i, /\bwh\s*1\b/i, /^gudang_1$/i]) || pool[0] || list[0];
+  const support =
+    findMatch([/\bwarehouse\s*2\b/i, /\bwh\s*2\b/i, /\bwh_new\b/i]) ||
+    pool.find((b) => b.id !== main?.id) ||
+    list.find((b) => b.id !== main?.id) ||
+    main;
+
+  return {
+    mainBuildingId: main?.id || 'gudang_1',
+    supportBuildingId: support?.id || 'gudang_3_wh_new',
+  };
+}
+
+function isKoliSlotArea(area: string, lokasi: string): boolean {
+  const a = (area || '').trim().toUpperCase();
+  const l = (lokasi || '').trim().toUpperCase();
+  return a === 'KOLIAN' || a === 'KOLI' || /^[RVZ]-?\d+$/i.test(l) || isSemanticKoliCode(l);
+}
+
+function isTransitSlotArea(area: string, lokasi: string): boolean {
+  const a = (area || '').trim().toUpperCase();
+  const l = (lokasi || '').trim().toUpperCase();
+  return a === 'TRANSIT' || l === 'X' || l === 'TRANSIT' || /^X-?\d+$/i.test(l);
+}
+
+function isOperationalStorageSlot(slot: ComputedRackSlot): boolean {
+  if (!slot || slot.isUnlimitedCapacity) return false;
+  if (isExcludedFromWarehouseRelocation(slot.area, slot.lokasi)) return false;
+  return true;
+}
+
+function getCategoryAffinityScore(
+  targetSlot: ComputedRackSlot,
+  inferred: ReturnType<typeof inferTargetZoneForPutaway>,
+  namaProduk: string,
+  rawKategori?: string
+): number {
+  const tCat = String(targetSlot.category || '').trim().toUpperCase();
+  const tArea = String(targetSlot.area || '').trim().toUpperCase();
+  const tLoc = String(targetSlot.lokasi || '').trim().toUpperCase();
+
+  if (isKoliSlotArea(tArea, tLoc)) return 2;
+  if (
+    !tCat ||
+    tCat === 'UMUM' ||
+    tCat === 'CAMPURAN' ||
+    tCat === 'ALL' ||
+    tCat === 'SEMUA'
+  ) {
+    return 1;
+  }
+
+  if (
+    tArea === 'AKSESORIS' ||
+    /\b(AKSESORIS|ACCESSOR|BELT|CARD|GIFT|BOX)\b/.test(tCat)
+  ) {
+    if (inferred.area !== 'Aksesoris') return -2;
+    if (/\bBELT\b/.test(tCat) || /^BELT/i.test(tLoc)) {
+      return !inferred.preferredAksPrefix || inferred.preferredAksPrefix === 'BELT' ? 10 : 5;
+    }
+    if (/\bCARD\b/.test(tCat) || /^CARD/i.test(tLoc)) {
+      return !inferred.preferredAksPrefix || inferred.preferredAksPrefix === 'CARD' ? 10 : 5;
+    }
+    if (/\bGIFT\b/.test(tCat) || /^GIFT/i.test(tLoc)) {
+      return !inferred.preferredAksPrefix || inferred.preferredAksPrefix === 'GIFT' ? 10 : 5;
+    }
+    if (/\bBOX\b/.test(tCat) || /^BOX/i.test(tLoc)) {
+      return !inferred.preferredAksPrefix || inferred.preferredAksPrefix === 'BOX' ? 10 : 5;
+    }
+    return 8;
+  }
+
+  if (/\b(DRESS|GAMIS|TUNIK)\b/.test(tCat)) {
+    return inferred.area === 'Warehouse' && inferred.prefix === 'A' ? 10 : -1;
+  }
+  if (/\b(BOTTOM|ROK|CELANA|PANTS|SKIRT)\b/.test(tCat)) {
+    return inferred.area === 'Warehouse' && inferred.prefix === 'B' ? 10 : -1;
+  }
+  if (/\b(TOP|BLOUSE|SHIRT|KEMEJA|OUTER|KNIT|CARDIGAN|VEST)\b/.test(tCat)) {
+    return inferred.area === 'Warehouse' && inferred.prefix === 'C' ? 10 : -1;
+  }
+  if (/\b(SALE|PROMO|CLEARANCE|DISKON)\b/.test(tCat)) {
+    return inferred.area === 'Warehouse' && inferred.prefix === 'D' ? 10 : 0;
+  }
+
+  const tokens = tCat
+    .split(/[^A-Z0-9]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3);
+  const hay = `${rawKategori || ''} ${namaProduk || ''}`.toUpperCase();
+  if (tokens.length > 0 && tokens.some((tok) => hay.includes(tok))) return 9;
+  return 0;
+}
+
+/**
+ * Generates bi-directional inter-warehouse replenishment (WH 2 -> WH 1)
+ * and excess pull-back (WH 1 -> WH 2) recommendations in memory (0 byte egress).
+ */
+export function generateInterWarehouseTransferPlan(
+  options: InterWarehouseTransferOptions
+): InterWarehouseTransferPlan {
+  const {
+    direction,
+    mainBuildingId,
+    supportBuildingId,
+    allSlots,
+    catalogMap,
+    existingMoves = [],
+    reservedSourceQtyMap,
+    reservedDestQtyMap,
+    overheadKoliByTargetRack,
+    safeOccupancyPercent = 85,
+    maxItems = 60,
+    mainLowThreshold = 3,
+    onlyZeroInMain = false,
+    supportAbundantThreshold = 6,
+    replenishMaxPerSku = 12,
+    replenishSourceMode = 'ALL_SUPPORT',
+    includeTransitInSupport = false,
+    keepSupportRackBuffer = 2,
+    mainExcessThreshold = 15,
+    mainKeepBuffer = 6,
+    supportLowThreshold = 3,
+    pullSupportFilter = 'PRIORITIZE_LOW',
+    includeOverloadRacks = true,
+    pullEvacuatePercent = 60,
+    pullTargetMode = 'AUTO_BALANCED',
+  } = options;
+
+  const emptyPlan: InterWarehouseTransferPlan = {
+    direction,
+    mainBuildingId,
+    supportBuildingId,
+    items: [],
+    totalRecommendedPcs: 0,
+    totalRecommendedSkus: 0,
+    totalSourceRacks: 0,
+    totalTargetRacks: 0,
+    criticalEmptyCount: 0,
+    thinCount: 0,
+    overloadSourceCount: 0,
+    excessCount: 0,
+    candidateSkusEvaluated: 0,
+    availableTargetRacks: [],
+  };
+
+  if (!mainBuildingId || !supportBuildingId || mainBuildingId === supportBuildingId) {
+    return emptyPlan;
+  }
+
+  const queuedOutByLocSku = new Map<string, number>();
+  const queuedInByLoc = new Map<string, number>();
+  const queuedInByLocSku = new Map<string, number>();
+  for (const m of existingMoves) {
+    const qty = Math.max(0, Number(m.qty) || 0);
+    const skuUp = String(m.sku || '').trim().toUpperCase();
+    const fromLoc = String(m.fromLokasi || '').trim().toUpperCase();
+    const toLoc = String(m.toLokasi || '').trim().toUpperCase();
+    if (!skuUp || qty <= 0) continue;
+    if (fromLoc) {
+      const k = `${fromLoc}__${skuUp}`;
+      queuedOutByLocSku.set(k, (queuedOutByLocSku.get(k) || 0) + qty);
+    }
+    if (toLoc) {
+      queuedInByLoc.set(toLoc, (queuedInByLoc.get(toLoc) || 0) + qty);
+      const tk = `${toLoc}__${skuUp}`;
+      queuedInByLocSku.set(tk, (queuedInByLocSku.get(tk) || 0) + qty);
+    }
+  }
+
+  const getSkuMeta = (skuUp: string, fallbackName?: string, fallbackSize?: string) => {
+    const cat = catalogMap?.get(skuUp);
+    const nama_produk =
+      (cat?.nama_produk && cat.nama_produk !== skuUp ? cat.nama_produk : '') ||
+      fallbackName ||
+      skuUp;
+    const size =
+      cat?.size && cat.size !== '-' ? cat.size : fallbackSize && fallbackSize !== '-' ? fallbackSize : '-';
+    const kategori = cat?.kategori || '';
+    const inferred = inferTargetZoneForPutaway(nama_produk, kategori);
+    const baseModel = normalizeBaseProductNameForGrouping(nama_produk);
+    return {
+      nama_produk,
+      size,
+      kategori,
+      inferred,
+      categoryLabel: inferred.categoryLabel,
+      baseModel,
+    };
+  };
+
+  interface BinState {
+    slot: ComputedRackSlot;
+    isKoli: boolean;
+    isTransit: boolean;
+    safeCap: number;
+    remainingSpace: number;
+    existingSkus: Set<string>;
+    existingBaseModels: Set<string>;
+  }
+
+  const mainSlots: ComputedRackSlot[] = [];
+  const supportSlots: ComputedRackSlot[] = [];
+  for (const s of allSlots) {
+    if (!isOperationalStorageSlot(s)) continue;
+    const wh = s.warehouseId || 'gudang_1';
+    if (wh === mainBuildingId) mainSlots.push(s);
+    else if (wh === supportBuildingId) supportSlots.push(s);
+  }
+
+  const buildTotalBySku = (slots: ComputedRackSlot[], filterFn?: (s: ComputedRackSlot) => boolean) => {
+    const total = new Map<string, number>();
+    const byLoc = new Map<string, Array<{ slot: ComputedRackSlot; qty: number; available: number }>>();
+    for (const s of slots) {
+      if (filterFn && !filterFn(s)) continue;
+      const locUp = s.lokasi.toUpperCase();
+      for (const it of s.items || []) {
+        const rawQty = Math.max(0, Number(it.qty) || 0);
+        if (rawQty <= 0) continue;
+        const skuUp = it.sku.toUpperCase();
+        const key = `${locUp}__${skuUp}`;
+        const reserved = Math.max(0, reservedSourceQtyMap?.get(key) || 0);
+        const queuedOut = Math.max(0, queuedOutByLocSku.get(key) || 0);
+        const avail = Math.max(0, rawQty - reserved - queuedOut);
+        total.set(skuUp, (total.get(skuUp) || 0) + rawQty);
+        let list = byLoc.get(skuUp);
+        if (!list) {
+          list = [];
+          byLoc.set(skuUp, list);
+        }
+        list.push({ slot: s, qty: rawQty, available: avail });
+      }
+    }
+    return { total, byLoc };
+  };
+
+  const buildTargetBins = (
+    slots: ComputedRackSlot[],
+    includeSlotFn: (s: ComputedRackSlot) => boolean
+  ): BinState[] => {
+    const bins: BinState[] = [];
+    for (const s of slots) {
+      if (!includeSlotFn(s) || s.maxCapacity <= 0) continue;
+      const locUp = s.lokasi.toUpperCase();
+      const safeCap = getSafeTargetCapacity(s.maxCapacity, safeOccupancyPercent);
+      const resDest = Math.max(0, reservedDestQtyMap?.get(locUp) || 0);
+      const qIn = Math.max(0, queuedInByLoc.get(locUp) || 0);
+      const remainingSpace = Math.max(0, safeCap - (s.currentQty + resDest + qIn));
+      const existingSkus = new Set<string>();
+      const existingBaseModels = new Set<string>();
+      for (const it of s.items || []) {
+        if ((Number(it.qty) || 0) <= 0) continue;
+        const skuUp = it.sku.toUpperCase();
+        existingSkus.add(skuUp);
+        const meta = getSkuMeta(skuUp, it.nama_produk, it.size);
+        if (meta.baseModel) existingBaseModels.add(meta.baseModel);
+      }
+      bins.push({
+        slot: s,
+        isKoli: isKoliSlotArea(s.area, s.lokasi),
+        isTransit: isTransitSlotArea(s.area, s.lokasi),
+        safeCap,
+        remainingSpace,
+        existingSkus,
+        existingBaseModels,
+      });
+    }
+    return bins;
+  };
+
+  const mainStockAll = buildTotalBySku(mainSlots);
+  const supportStockAll = buildTotalBySku(
+    supportSlots,
+    (s) => !isTransitSlotArea(s.area, s.lokasi) || includeTransitInSupport
+  );
+
+  // BRANCH A: REPLENISH RAK UTAMA (WH 2 -> WH 1)
+  if (direction === 'REPLENISH_TO_MAIN') {
+    const sourceFilter = (s: ComputedRackSlot) => {
+      const isKoli = isKoliSlotArea(s.area, s.lokasi);
+      const isTransit = isTransitSlotArea(s.area, s.lokasi);
+      if (isTransit) return includeTransitInSupport;
+      if (replenishSourceMode === 'KOLI_ONLY') return isKoli;
+      if (replenishSourceMode === 'MAIN_RACKS_ONLY') return !isKoli && !isTransit;
+      return true;
+    };
+    const filteredSupportStock = buildTotalBySku(supportSlots, sourceFilter);
+
+    const targetBins = buildTargetBins(
+      mainSlots,
+      (s) => !isKoliSlotArea(s.area, s.lokasi) && !isTransitSlotArea(s.area, s.lokasi)
+    );
+    const availableTargetRacks = targetBins
+      .filter((b) => b.remainingSpace > 0)
+      .map((b) => ({
+        lokasi: b.slot.lokasi,
+        area: b.slot.area,
+        category: b.slot.category,
+        freeSpace: b.remainingSpace,
+        maxCapacity: b.slot.maxCapacity,
+        currentQty: b.slot.currentQty,
+      }))
+      .sort((a, b) => a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true }));
+
+    const effectiveMainThreshold = onlyZeroInMain ? 0 : Math.max(0, mainLowThreshold);
+    const minSupportAbundant = Math.max(1, supportAbundantThreshold);
+
+    interface ReplenishCandidate {
+      sku: string;
+      mainQty: number;
+      supportTotalQty: number;
+      supportAvailTotal: number;
+      neededQty: number;
+      sources: Array<{ slot: ComputedRackSlot; takeable: number; isKoli: boolean; isTransit: boolean }>;
+      meta: ReturnType<typeof getSkuMeta>;
+      priorityScore: number;
+    }
+
+    const candidates: ReplenishCandidate[] = [];
+    let evaluated = 0;
+
+    filteredSupportStock.byLoc.forEach((srcEntries, skuUp) => {
+      const supportTotalQty = filteredSupportStock.total.get(skuUp) || 0;
+      const mainQty = mainStockAll.total.get(skuUp) || 0;
+      let alreadyQueuedToMain = 0;
+      for (const b of targetBins) {
+        alreadyQueuedToMain += queuedInByLocSku.get(`${b.slot.lokasi.toUpperCase()}__${skuUp}`) || 0;
+      }
+      const effectiveMainQty = mainQty + alreadyQueuedToMain;
+
+      if (effectiveMainQty > effectiveMainThreshold) return;
+      if (supportTotalQty < minSupportAbundant) return;
+      evaluated++;
+
+      const sortedSources = srcEntries
+        .map((e) => {
+          const isKoli = isKoliSlotArea(e.slot.area, e.slot.lokasi);
+          const isTransit = isTransitSlotArea(e.slot.area, e.slot.lokasi);
+          const keepBuf = !isKoli && !isTransit ? Math.max(0, keepSupportRackBuffer) : 0;
+          const takeable = Math.max(0, e.available - keepBuf);
+          return { slot: e.slot, takeable, isKoli, isTransit };
+        })
+        .filter((e) => e.takeable > 0)
+        .sort((a, b) => {
+          const rankA = a.isKoli ? 0 : a.isTransit ? 2 : 1;
+          const rankB = b.isKoli ? 0 : b.isTransit ? 2 : 1;
+          if (rankA !== rankB) return rankA - rankB;
+          if (b.takeable !== a.takeable) return b.takeable - a.takeable;
+          return a.slot.lokasi.localeCompare(b.slot.lokasi, undefined, { numeric: true });
+        });
+
+      const supportAvailTotal = sortedSources.reduce((sum, x) => sum + x.takeable, 0);
+      if (supportAvailTotal <= 0) return;
+
+      const capNeed =
+        replenishMaxPerSku > 0
+          ? Math.max(0, replenishMaxPerSku - effectiveMainQty)
+          : supportAvailTotal;
+      const neededQty = Math.min(supportAvailTotal, capNeed > 0 ? capNeed : supportAvailTotal);
+      if (neededQty <= 0) return;
+
+      const firstItem = srcEntries[0].slot.items.find((i) => i.sku.toUpperCase() === skuUp);
+      const meta = getSkuMeta(skuUp, firstItem?.nama_produk, firstItem?.size);
+      const emptyBonus = effectiveMainQty === 0 ? 10000 : (effectiveMainThreshold - effectiveMainQty + 1) * 500;
+      candidates.push({
+        sku: skuUp,
+        mainQty: effectiveMainQty,
+        supportTotalQty,
+        supportAvailTotal,
+        neededQty,
+        sources: sortedSources,
+        meta,
+        priorityScore: emptyBonus + supportTotalQty * 10,
+      });
+    });
+
+    candidates.sort(
+      (a, b) =>
+        b.priorityScore - a.priorityScore ||
+        a.meta.baseModel.localeCompare(b.meta.baseModel) ||
+        getReplenishSizeRank(a.meta.size) - getReplenishSizeRank(b.meta.size)
+    );
+
+    const items: InterWarehouseTransferItem[] = [];
+    const nowTs = Date.now();
+    let seq = 1;
+
+    const pickBestMainTargetBin = (
+      cand: ReplenishCandidate,
+      preferredFromLoc: string
+    ): { bin: BinState | null; matchedExisting: boolean; isOverhead: boolean } => {
+      const candidatesBins = targetBins.filter((b) => b.remainingSpace > 0);
+      if (candidatesBins.length === 0) return { bin: null, matchedExisting: false, isOverhead: false };
+
+      let best: BinState | null = null;
+      let bestScore = -99999;
+      let bestMatched = false;
+      let bestOverhead = false;
+
+      for (const b of candidatesBins) {
+        const aff = getCategoryAffinityScore(b.slot, cand.meta.inferred, cand.meta.nama_produk, cand.meta.kategori);
+        const hasSku = b.existingSkus.has(cand.sku);
+        const hasModel = Boolean(cand.meta.baseModel && b.existingBaseModels.has(cand.meta.baseModel));
+        const overheadSet = overheadKoliByTargetRack?.get(b.slot.lokasi.toUpperCase()) || [];
+        const isOverhead = overheadSet.includes(preferredFromLoc.toUpperCase());
+
+        let score = aff * 20;
+        if (hasSku) score += 500;
+        if (hasModel) score += 160;
+        if (isOverhead) score += 120;
+        if (b.slot.currentQty === 0) score += 25;
+        score += Math.min(b.remainingSpace, 30);
+
+        if (score > bestScore) {
+          bestScore = score;
+          best = b;
+          bestMatched = hasSku;
+          bestOverhead = isOverhead;
+        }
+      }
+      return { bin: best, matchedExisting: bestMatched, isOverhead: bestOverhead };
+    };
+
+    for (const cand of candidates) {
+      if (items.length >= maxItems) break;
+      let remNeed = cand.neededQty;
+
+      for (const src of cand.sources) {
+        if (remNeed <= 0 || items.length >= maxItems) break;
+        const { bin, matchedExisting, isOverhead } = pickBestMainTargetBin(cand, src.slot.lokasi);
+        if (!bin) break;
+
+        const take = Math.min(remNeed, src.takeable, bin.remainingSpace);
+        if (take <= 0) continue;
+
+        bin.remainingSpace -= take;
+        bin.existingSkus.add(cand.sku);
+        if (cand.meta.baseModel) bin.existingBaseModels.add(cand.meta.baseModel);
+        remNeed -= take;
+
+        const isEmpty = cand.mainQty === 0;
+        const reasonParts: string[] = [];
+        if (isOverhead) reasonParts.push('Koli di atas rak');
+        if (matchedExisting) reasonParts.push('Satukan rak yang sama');
+        reasonParts.push(
+          isEmpty
+            ? `WH 1 kosong · WH 2 ada ${cand.supportTotalQty} pcs`
+            : `WH 1 sisa ${cand.mainQty} · WH 2 ada ${cand.supportTotalQty} pcs`
+        );
+
+        items.push({
+          id: `rpl_${nowTs}_${seq++}`,
+          key: `${src.slot.lokasi.toUpperCase()}::${bin.slot.lokasi.toUpperCase()}::${cand.sku}`,
+          direction,
+          fromWarehouseId: supportBuildingId,
+          toWarehouseId: mainBuildingId,
+          fromLokasi: src.slot.lokasi,
+          fromArea: src.slot.area,
+          toLokasi: bin.slot.lokasi,
+          toArea: bin.slot.area,
+          toCategory: bin.slot.category,
+          sku: cand.sku,
+          nama_produk: cand.meta.nama_produk,
+          size: cand.meta.size,
+          baseModel: cand.meta.baseModel,
+          categoryLabel: cand.meta.categoryLabel,
+          sourceWhTotalQty: cand.supportTotalQty,
+          targetWhTotalQty: cand.mainQty,
+          sourceLocAvailableQty: src.takeable,
+          sourceLocMaxCap: src.slot.maxCapacity,
+          recommendedQty: take,
+          urgency: isEmpty ? 'KRITIS_KOSONG' : 'TIPIS',
+          reasonLabel: reasonParts.join(' · '),
+          isOverheadOfTarget: isOverhead,
+          matchedExistingTargetRack: matchedExisting,
+        });
+      }
+    }
+
+    const skuSet = new Set(items.map((i) => i.sku));
+    const fromSet = new Set(items.map((i) => i.fromLokasi));
+    const toSet = new Set(items.map((i) => i.toLokasi));
+
+    return {
+      direction,
+      mainBuildingId,
+      supportBuildingId,
+      items,
+      totalRecommendedPcs: items.reduce((s, i) => s + i.recommendedQty, 0),
+      totalRecommendedSkus: skuSet.size,
+      totalSourceRacks: fromSet.size,
+      totalTargetRacks: toSet.size,
+      criticalEmptyCount: items.filter((i) => i.urgency === 'KRITIS_KOSONG').length,
+      thinCount: items.filter((i) => i.urgency === 'TIPIS').length,
+      overloadSourceCount: 0,
+      excessCount: 0,
+      candidateSkusEvaluated: evaluated,
+      availableTargetRacks,
+    };
+  }
+
+  // BRANCH B: TARIK DARI RAK UTAMA (WH 1 -> WH 2)
+  const supportTargetBins = buildTargetBins(
+    supportSlots,
+    (s) => !isTransitSlotArea(s.area, s.lokasi)
+  );
+
+  const availableTargetRacks = supportTargetBins
+    .filter((b) => b.remainingSpace > 0)
+    .map((b) => ({
+      lokasi: b.slot.lokasi,
+      area: b.slot.area,
+      category: b.slot.category,
+      freeSpace: b.remainingSpace,
+      maxCapacity: b.slot.maxCapacity,
+      currentQty: b.slot.currentQty,
+    }))
+    .sort((a, b) => a.lokasi.localeCompare(b.lokasi, undefined, { numeric: true }));
+
+  const keepBuf = Math.max(0, mainKeepBuffer);
+  const excessMin = Math.max(keepBuf + 1, mainExcessThreshold);
+  const pct = Math.max(10, Math.min(100, pullEvacuatePercent)) / 100;
+
+  interface PullCandidate {
+    sku: string;
+    srcSlot: ComputedRackSlot;
+    srcQty: number;
+    srcAvail: number;
+    mainTotalQty: number;
+    supportTotalQty: number;
+    isOverloadRack: boolean;
+    moveQty: number;
+    meta: ReturnType<typeof getSkuMeta>;
+    priorityScore: number;
+  }
+
+  const pullCandidates: PullCandidate[] = [];
+  const evaluatedSkuSet = new Set<string>();
+
+  for (const s of mainSlots) {
+    if (isKoliSlotArea(s.area, s.lokasi) || isTransitSlotArea(s.area, s.lokasi)) continue;
+    const isOverloadRack = s.maxCapacity > 0 && s.currentQty > s.maxCapacity;
+    const locUp = s.lokasi.toUpperCase();
+
+    for (const it of s.items || []) {
+      const srcQty = Math.max(0, Number(it.qty) || 0);
+      if (srcQty <= 0) continue;
+      const skuUp = it.sku.toUpperCase();
+      const key = `${locUp}__${skuUp}`;
+      const reserved = Math.max(0, reservedSourceQtyMap?.get(key) || 0);
+      const queuedOut = Math.max(0, queuedOutByLocSku.get(key) || 0);
+      const srcAvail = Math.max(0, srcQty - reserved - queuedOut);
+      if (srcAvail <= 0) continue;
+
+      const mainTotalQty = mainStockAll.total.get(skuUp) || 0;
+      const supportTotalQty = supportStockAll.total.get(skuUp) || 0;
+      const isSupportLow = supportTotalQty <= supportLowThreshold;
+
+      const qualifiesByExcess = mainTotalQty >= excessMin || srcQty >= excessMin;
+      const qualifiesByOverload = includeOverloadRacks && isOverloadRack && srcQty > keepBuf;
+      if (!qualifiesByExcess && !qualifiesByOverload) continue;
+      if (pullSupportFilter === 'ONLY_LOW' && !isSupportLow) continue;
+
+      evaluatedSkuSet.add(skuUp);
+
+      const maxPullKeepingBuffer = Math.max(0, Math.min(srcAvail, srcQty - keepBuf));
+      if (maxPullKeepingBuffer <= 0) continue;
+      const desiredByPct = Math.round(srcQty * pct);
+      const moveQty = Math.max(1, Math.min(maxPullKeepingBuffer, Math.max(1, desiredByPct)));
+
+      const meta = getSkuMeta(skuUp, it.nama_produk, it.size);
+
+      let score = 0;
+      if (pullSupportFilter === 'PRIORITIZE_LOW' && isSupportLow) {
+        score += supportTotalQty === 0 ? 12000 : 8000;
+      }
+      if (isOverloadRack) score += 5000;
+      score += mainTotalQty * 15 + srcQty * 10 - supportTotalQty * 5;
+
+      pullCandidates.push({
+        sku: skuUp,
+        srcSlot: s,
+        srcQty,
+        srcAvail,
+        mainTotalQty,
+        supportTotalQty,
+        isOverloadRack,
+        moveQty,
+        meta,
+        priorityScore: score,
+      });
+    }
+  }
+
+  pullCandidates.sort((a, b) => b.priorityScore - a.priorityScore);
+
+  const pickBestSupportTargetBin = (
+    cand: PullCandidate
+  ): { bin: BinState | null; matchedExisting: boolean } => {
+    const openBins = supportTargetBins.filter((b) => b.remainingSpace > 0);
+    if (openBins.length === 0) return { bin: null, matchedExisting: false };
+
+    let best: BinState | null = null;
+    let bestScore = -99999;
+    let bestMatched = false;
+
+    for (const b of openBins) {
+      const aff = getCategoryAffinityScore(b.slot, cand.meta.inferred, cand.meta.nama_produk, cand.meta.kategori);
+      const hasSku = b.existingSkus.has(cand.sku);
+      const hasModel = Boolean(cand.meta.baseModel && b.existingBaseModels.has(cand.meta.baseModel));
+
+      let modeBoost = 0;
+      if (pullTargetMode === 'PREFER_KOLI') {
+        modeBoost = b.isKoli ? 260 : -120;
+      } else if (pullTargetMode === 'PREFER_RACKS') {
+        modeBoost = !b.isKoli ? 260 : -120;
+      } else {
+        if (cand.moveQty >= 12 && b.isKoli) modeBoost = 90;
+        else if (!b.isKoli && aff >= 8) modeBoost = 110;
+        else if (b.isKoli) modeBoost = 35;
+      }
+
+      let score = aff * 18 + modeBoost;
+      if (hasSku) score += 450;
+      if (hasModel) score += 120;
+      score += Math.min(b.remainingSpace, 35);
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = b;
+        bestMatched = hasSku;
+      }
+    }
+    return { bin: best, matchedExisting: bestMatched };
+  };
+
+  const items: InterWarehouseTransferItem[] = [];
+  const nowTs = Date.now();
+  let seq = 1;
+
+  for (const cand of pullCandidates) {
+    if (items.length >= maxItems) break;
+    const { bin, matchedExisting } = pickBestSupportTargetBin(cand);
+    if (!bin) continue;
+
+    const actualQty = Math.min(cand.moveQty, bin.remainingSpace);
+    if (actualQty <= 0) continue;
+
+    bin.remainingSpace -= actualQty;
+    bin.existingSkus.add(cand.sku);
+    if (cand.meta.baseModel) bin.existingBaseModels.add(cand.meta.baseModel);
+
+    const reasonParts: string[] = [];
+    if (cand.isOverloadRack) {
+      reasonParts.push(`Rak ${cand.srcSlot.lokasi} overload (${cand.srcSlot.currentQty}/${cand.srcSlot.maxCapacity})`);
+    }
+    if (matchedExisting) reasonParts.push('Satukan stok di WH 2');
+    reasonParts.push(
+      cand.supportTotalQty === 0
+        ? `WH 1 berlebih (${cand.mainTotalQty} pcs) · WH 2 kosong`
+        : `WH 1 ${cand.mainTotalQty} pcs · WH 2 ${cand.supportTotalQty} pcs · sisa ${cand.srcQty - actualQty} pcs`
+    );
+
+    items.push({
+      id: `trk_${nowTs}_${seq++}`,
+      key: `${cand.srcSlot.lokasi.toUpperCase()}::${bin.slot.lokasi.toUpperCase()}::${cand.sku}`,
+      direction,
+      fromWarehouseId: mainBuildingId,
+      toWarehouseId: supportBuildingId,
+      fromLokasi: cand.srcSlot.lokasi,
+      fromArea: cand.srcSlot.area,
+      toLokasi: bin.slot.lokasi,
+      toArea: bin.slot.area,
+      toCategory: bin.slot.category,
+      sku: cand.sku,
+      nama_produk: cand.meta.nama_produk,
+      size: cand.meta.size,
+      baseModel: cand.meta.baseModel,
+      categoryLabel: cand.meta.categoryLabel,
+      sourceWhTotalQty: cand.mainTotalQty,
+      targetWhTotalQty: cand.supportTotalQty,
+      sourceLocAvailableQty: Math.max(0, Math.min(cand.srcAvail, cand.srcQty - keepBuf)),
+      sourceLocMaxCap: cand.srcSlot.maxCapacity,
+      recommendedQty: actualQty,
+      urgency: cand.isOverloadRack ? 'OVERLOAD_SUMBER' : 'BERLEBIH',
+      reasonLabel: reasonParts.join(' · '),
+      matchedExistingTargetRack: matchedExisting,
+    });
+  }
+
+  const skuSet = new Set(items.map((i) => i.sku));
+  const fromSet = new Set(items.map((i) => i.fromLokasi));
+  const toSet = new Set(items.map((i) => i.toLokasi));
+
+  return {
+    direction,
+    mainBuildingId,
+    supportBuildingId,
+    items,
+    totalRecommendedPcs: items.reduce((s, i) => s + i.recommendedQty, 0),
+    totalRecommendedSkus: skuSet.size,
+    totalSourceRacks: fromSet.size,
+    totalTargetRacks: toSet.size,
+    criticalEmptyCount: 0,
+    thinCount: 0,
+    overloadSourceCount: items.filter((i) => i.urgency === 'OVERLOAD_SUMBER').length,
+    excessCount: items.filter((i) => i.urgency === 'BERLEBIH').length,
+    candidateSkusEvaluated: evaluatedSkuSet.size,
+    availableTargetRacks,
+  };
 }
 
 

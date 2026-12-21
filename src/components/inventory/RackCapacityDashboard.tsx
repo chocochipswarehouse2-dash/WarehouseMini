@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { NumberInput } from '../common/NumberInput';
-import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
 import {
   Layers,
   Sliders,
@@ -22,6 +21,8 @@ import {
   RefreshCw,
   Edit3,
   ArrowRight,
+  ArrowDownToLine,
+  ArrowUpFromLine,
   History,
   RotateCcw,
   Printer,
@@ -37,7 +38,7 @@ import {
   Users,
   Map as MapIcon,
   Building2,
-  MoreHorizontal,
+  Loader2,
 } from 'lucide-react';
 import type { StockRealtimeItem, UserSession, LogProdukItem, ProductItem, PutawayTask } from '../../types';
 import { supabaseFetch } from '../../services/supabase';
@@ -48,8 +49,13 @@ import { PutawayCreateModal } from './PutawayCreateModal';
 import { PutawayPreviewModal } from './PutawayPreviewModal';
 import { PutawayWorkspaceModal } from './PutawayWorkspaceModal';
 import { TargetedReplenishModal } from './TargetedReplenishModal';
+import { InterWarehouseReplenishModal } from './InterWarehouseReplenishModal';
 import { RackVisualElevationView } from './RackVisualElevationView';
 import { RackCapacityMobileView } from './RackCapacityMobileView';
+import {
+  createInterWarehousePickingTaskAndMeta,
+  printTransferPickingSuratJalanA4,
+} from '../../services/interWarehouseTransferService';
 import {
   fetchPutawayTasks,
   cancelPutawayTask,
@@ -122,6 +128,9 @@ import {
   getDefaultOverheadKoliPrefix,
   type AbcdToKoliRuleConfig,
   DEFAULT_ABCD_TO_KOLI_RULE,
+  type InterWarehouseDirection,
+  detectPrimaryAndSupportBuildings,
+  generateInterWarehouseTransferPlan,
 } from '../../services/rackCapacityService';
 
 interface RackCapacityDashboardProps {
@@ -320,8 +329,6 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isZonesExpanded, setIsZonesExpanded] = useState<boolean>(true);
-  const [isMoreActionsOpen, setIsMoreActionsOpen] = useState<boolean>(false);
-  const moreActionsTriggerRef = useRef<HTMLButtonElement>(null);
 
   // Selected Rack for Detail Drawer / Mobile Bottom Sheet
   const [selectedRackLokasi, setSelectedRackLokasi] = useState<string | null>(null);
@@ -443,6 +450,24 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
   const [putawayPanelTab, setPutawayPanelTab] = useState<'AKTIF' | 'RIWAYAT'>('AKTIF');
   const [previewPutawaySources, setPreviewPutawaySources] = useState<string[] | null>(null);
   const [replenishTargetLocations, setReplenishTargetLocations] = useState<string[] | null>(null);
+  const [interWhModalDirection, setInterWhModalDirection] = useState<InterWarehouseDirection | null>(null);
+  const [isCreatingSimPickingTask, setIsCreatingSimPickingTask] = useState<boolean>(false);
+  const [isToolsHubExpanded, setIsToolsHubExpanded] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('wms_rack_tools_hub_expanded_v1');
+      if (saved === '0' || saved === 'false') return false;
+    } catch {}
+    return true;
+  });
+  const toggleToolsHubExpanded = useCallback(() => {
+    setIsToolsHubExpanded((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('wms_rack_tools_hub_expanded_v1', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  }, []);
   const [activePutawayTask, setActivePutawayTask] = useState<PutawayTask | null>(() => {
     const saved = readActivePutawaySession();
     if (saved && !saved.isMinimized && saved.task?.status === 'AKTIF') {
@@ -565,6 +590,10 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         setIsPutawayCreateOpen(true);
       } else if (tool === 'recommendation') {
         setIsSimPanelOpen(true);
+      } else if (tool === 'replenish_wh1') {
+        setInterWhModalDirection('REPLENISH_TO_MAIN');
+      } else if (tool === 'pull_wh2') {
+        setInterWhModalDirection('PULL_FROM_MAIN');
       } else if (tool === 'setup' || tool === 'setup_buildings' || tool === 'setup_zones') {
         if (canManageCapacityConfig) {
           const normalized = normalizeAndMigrateRackConfig(config);
@@ -628,11 +657,79 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     [activePutawayTasks]
   );
 
+  // Inter-warehouse primary pair (Warehouse 1 <-> Warehouse 2) & live quick counts (0 byte egress)
+  const interWhPair = useMemo(() => {
+    const pair = detectPrimaryAndSupportBuildings(buildings);
+    const mainBld = buildings.find((b) => b.id === pair.mainBuildingId) || buildings[0];
+    const supBld = buildings.find((b) => b.id === pair.supportBuildingId) || buildings[buildings.length - 1];
+    return {
+      mainBuildingId: pair.mainBuildingId,
+      supportBuildingId: pair.supportBuildingId,
+      mainShortName: mainBld?.shortName || 'Warehouse 1',
+      supportShortName: supBld?.shortName || 'Warehouse 2',
+    };
+  }, [buildings]);
+
   // Compute all rack slots in real-time (enriched with Master Produk names & sizes)
   const allSlots = useMemo(
     () => computeAllRackSlots(config, stockRows, simulationMoves, catalogMap),
     [config, stockRows, simulationMoves, catalogMap]
   );
+
+  const interWhQuickCounts = useMemo(() => {
+    const rep = generateInterWarehouseTransferPlan({
+      direction: 'REPLENISH_TO_MAIN',
+      mainBuildingId: interWhPair.mainBuildingId,
+      supportBuildingId: interWhPair.supportBuildingId,
+      allSlots,
+      catalogMap,
+      existingMoves: simulationMoves,
+      reservedSourceQtyMap,
+      reservedDestQtyMap,
+      overheadKoliByTargetRack,
+      mainLowThreshold: Math.max(0, Number(config.refillTriggerThreshold) || 3),
+      supportAbundantThreshold: 6,
+      replenishMaxPerSku: Math.max(0, Number(config.refillMaxPerSkuAbcd) || 12),
+      safeOccupancyPercent: Math.max(50, Math.min(100, Number(config.safeOccupancyCapPercent) || 85)),
+      maxItems: 120,
+    });
+    const pull = generateInterWarehouseTransferPlan({
+      direction: 'PULL_FROM_MAIN',
+      mainBuildingId: interWhPair.mainBuildingId,
+      supportBuildingId: interWhPair.supportBuildingId,
+      allSlots,
+      catalogMap,
+      existingMoves: simulationMoves,
+      reservedSourceQtyMap,
+      reservedDestQtyMap,
+      mainExcessThreshold: Math.max(10, Number(config.evacuationRule?.minStockThreshold) || 15),
+      mainKeepBuffer: Math.max(2, Number(config.evacuationRule?.mandatoryPickingBuffer) || 6),
+      pullSupportFilter: 'PRIORITIZE_LOW',
+      supportLowThreshold: 3,
+      includeOverloadRacks: true,
+      pullEvacuatePercent: Math.max(20, Math.min(100, Number(config.evacuationRule?.evacuatePercent) || 60)),
+      safeOccupancyPercent: Math.max(50, Math.min(100, Number(config.safeOccupancyCapPercent) || 85)),
+      maxItems: 120,
+    });
+    return {
+      replenishSkus: rep.totalRecommendedSkus,
+      replenishPcs: rep.totalRecommendedPcs,
+      pullSkus: pull.totalRecommendedSkus,
+      pullPcs: pull.totalRecommendedPcs,
+    };
+  }, [
+    interWhPair,
+    allSlots,
+    catalogMap,
+    simulationMoves,
+    reservedSourceQtyMap,
+    reservedDestQtyMap,
+    overheadKoliByTargetRack,
+    config.refillTriggerThreshold,
+    config.refillMaxPerSkuAbcd,
+    config.safeOccupancyCapPercent,
+    config.evacuationRule,
+  ]);
 
   const slotByLokasi = useMemo(() => {
     const map = new Map<string, ComputedRackSlot>();
@@ -2583,42 +2680,22 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
             </div>
           </div>
 
-          {/* Toolbar Actions: Maks 1 tombol solid primary + outline netral + overflow Lainnya (tanpa shrink-0) */}
+          {/* Toolbar Actions: 1 tombol solid primary + Sinkron + toggle Pusat Alat Kapasitas */}
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            {canRelocateRack && (
-              <button
-                type="button"
-                onClick={() => {
-                  setRelocationInitialFromLocations([]);
-                  setRelocationInitialFromLoc('');
-                  setIsRelocationModalOpen(true);
-                }}
-                className="h-9 px-3.5 text-xs font-extrabold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
-                title="Pindahkan isi stok dari satu rak ke rak lain secara langsung (#OUT + #IN)"
-              >
-                <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
-                <span>Relokasi Rak</span>
-              </button>
-            )}
-
-            {canUsePutaway && (
-              <button
-                type="button"
-                onClick={() => setIsPutawayPanelOpen((prev) => !prev)}
-                className={`h-9 px-3 text-xs font-bold rounded-xl border transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                  isPutawayPanelOpen || activePutawayTasks.length > 0 || putawayOutboxCount > 0
-                    ? 'bg-cyan-50 dark:bg-cyan-950/60 text-cyan-700 dark:text-cyan-300 border-cyan-300 dark:border-cyan-700'
-                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60'
-                }`}
-                title="Lihat & kelola antrean Tugas Putaway aktif maupun riwayat"
-              >
-                <ClipboardList className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
-                <span>
-                  Tugas Putaway
-                  {activePutawayTasks.length > 0 ? ` (${activePutawayTasks.length})` : ''}
+            <button
+              type="button"
+              onClick={() => setInterWhModalDirection('REPLENISH_TO_MAIN')}
+              className="h-9 px-3.5 text-xs font-extrabold rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
+              title={`Rekomendasi Replenish & Tarik stok antara ${interWhPair.mainShortName} dan ${interWhPair.supportShortName}`}
+            >
+              <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
+              <span>Replenish &amp; Tarik</span>
+              {(interWhQuickCounts.replenishSkus > 0 || interWhQuickCounts.pullSkus > 0) && (
+                <span className="px-1.5 py-0.2 rounded-full bg-white/20 text-white text-[10px] font-mono font-bold tabular-nums">
+                  {interWhQuickCounts.replenishSkus + interWhQuickCounts.pullSkus}
                 </span>
-              </button>
-            )}
+              )}
+            </button>
 
             {onRefreshStock && (
               <button
@@ -2634,90 +2711,188 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
             )}
 
             <button
-              ref={moreActionsTriggerRef}
               type="button"
-              onClick={() => setIsMoreActionsOpen((prev) => !prev)}
+              onClick={toggleToolsHubExpanded}
               className={`h-9 px-3 text-xs font-bold rounded-xl border transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                isMoreActionsOpen || isSimPanelOpen || simulationMoves.length > 0
-                  ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-300 dark:border-indigo-700'
+                isToolsHubExpanded
+                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border-slate-300 dark:border-slate-700'
                   : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/60'
               }`}
-              title="Rekomendasi pindah rak, rekomendasi stock take, & pengaturan kapasitas"
-              aria-expanded={isMoreActionsOpen}
-              aria-haspopup="menu"
+              title="Tampilkan atau ringkas semua alat kapasitas rak"
+              aria-expanded={isToolsHubExpanded}
             >
-              <MoreHorizontal className="w-4 h-4 shrink-0" />
-              <span>Lainnya</span>
-              {simulationMoves.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-indigo-600 text-white text-[10px] font-mono font-bold tabular-nums">
-                  {simulationMoves.length}
-                </span>
+              {isToolsHubExpanded ? (
+                <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
               )}
+              <span>Alat Kapasitas</span>
             </button>
+          </div>
+        </div>
 
-            <ResponsiveMenuPopover
-              isOpen={isMoreActionsOpen}
-              onClose={() => setIsMoreActionsOpen(false)}
-              triggerRef={moreActionsTriggerRef}
-              title="Aksi Kapasitas Rak"
-              subtitle="Optimasi penataan, stock take & konfigurasi"
-              desktopWidth={268}
-              desktopAlign="right"
-            >
-              <div className="p-1.5 space-y-1">
+        {/* Unified Capacity Tools Hub (3 workflow groups — all tools collected in 1 scannable place) */}
+        {isToolsHubExpanded && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 min-w-0">
+            {/* Group 1: Transfer WH 1 <-> WH 2 */}
+            <div className="p-2.5 rounded-xl bg-slate-50/70 dark:bg-[#0E1420] border border-slate-200/80 dark:border-slate-800 space-y-1.5 min-w-0">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                  Transfer {interWhPair.mainShortName} ↔ {interWhPair.supportShortName}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsSimPanelOpen((prev) => !prev);
-                    setIsMoreActionsOpen(false);
-                  }}
-                  className={`w-full px-3 py-2.5 sm:py-2 rounded-xl text-left text-xs font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                    isSimPanelOpen || simulationMoves.length > 0
-                      ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
+                  onClick={() => setInterWhModalDirection('REPLENISH_TO_MAIN')}
+                  className="px-2.5 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900/70 bg-white dark:bg-slate-800/90 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  title={`Isi stok kurang/kosong di ${interWhPair.mainShortName} dari stok melimpah ${interWhPair.supportShortName}`}
                 >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                    <span className="truncate">Rekomendasi Pindah</span>
-                  </span>
+                  <ArrowDownToLine className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>Replenish {interWhPair.mainShortName}</span>
+                  {interWhQuickCounts.replenishSkus > 0 && (
+                    <span className="px-1.5 py-0.2 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-mono font-bold tabular-nums">
+                      {interWhQuickCounts.replenishSkus}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInterWhModalDirection('PULL_FROM_MAIN')}
+                  className="px-2.5 py-1.5 rounded-lg border border-sky-200 dark:border-sky-900/70 bg-white dark:bg-slate-800/90 hover:bg-sky-50 dark:hover:bg-sky-950/40 text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  title={`Tarik stok berlebih dari ${interWhPair.mainShortName} ke ${interWhPair.supportShortName}`}
+                >
+                  <ArrowUpFromLine className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                  <span>Tarik ke {interWhPair.supportShortName}</span>
+                  {interWhQuickCounts.pullSkus > 0 && (
+                    <span className="px-1.5 py-0.2 rounded bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 text-[10px] font-mono font-bold tabular-nums">
+                      {interWhQuickCounts.pullSkus}
+                    </span>
+                  )}
+                </button>
+                {canMultiSelectRacks && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMultiSelectMode(true);
+                      handleSelectEmptyFiltered();
+                      if (filteredEmptyTargetSlots.length === 0) {
+                        onNotify?.('Tidak ada rak kosong pada filter saat ini. Pilih rak longgar secara manual.', 'info');
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    title="Pilih rak kosong untuk diisi langsung dari Koli"
+                  >
+                    <Boxes className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span>Isi Rak Kosong</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Group 2: Operasi & Penataan Rak */}
+            <div className="p-2.5 rounded-xl bg-slate-50/70 dark:bg-[#0E1420] border border-slate-200/80 dark:border-slate-800 space-y-1.5 min-w-0">
+              <div className="px-0.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                Operasi &amp; Penataan Rak
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {canRelocateRack && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRelocationInitialFromLocations([]);
+                      setRelocationInitialFromLoc('');
+                      setIsRelocationModalOpen(true);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    title="Pindahkan isi stok dari satu rak ke rak lain secara langsung (#OUT + #IN)"
+                  >
+                    <ArrowRightLeft className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span>Relokasi Rak</span>
+                  </button>
+                )}
+                {canUsePutaway && (
+                  <button
+                    type="button"
+                    onClick={() => setIsPutawayPanelOpen((prev) => !prev)}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      isPutawayPanelOpen || activePutawayTasks.length > 0 || putawayOutboxCount > 0
+                        ? 'bg-cyan-50 dark:bg-cyan-950/60 text-cyan-700 dark:text-cyan-300 border-cyan-300 dark:border-cyan-700'
+                        : 'bg-white dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                    }`}
+                    title="Kelola antrean Tugas Putaway aktif maupun riwayat"
+                  >
+                    <ClipboardList className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                    <span>Tugas Putaway</span>
+                    {activePutawayTasks.length > 0 && (
+                      <span className="px-1.5 py-0.2 rounded bg-cyan-600 text-white text-[10px] font-mono font-bold tabular-nums">
+                        {activePutawayTasks.length}
+                      </span>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsSimPanelOpen((prev) => !prev)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    isSimPanelOpen || simulationMoves.length > 0
+                      ? 'bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border-purple-300 dark:border-purple-700'
+                      : 'bg-white dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                  }`}
+                  title="Rapikan Overload, Satukan SKU Terpencar, Evakuasi & Pindah Manual"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-purple-500 shrink-0" />
+                  <span>Saran Penataan</span>
                   {simulationMoves.length > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-mono font-bold shrink-0">
+                    <span className="px-1.5 py-0.2 rounded bg-purple-600 text-white text-[10px] font-mono font-bold tabular-nums">
                       {simulationMoves.length}
                     </span>
                   )}
                 </button>
+              </div>
+            </div>
 
+            {/* Group 3: Audit, Visual & Pengaturan */}
+            <div className="p-2.5 rounded-xl bg-slate-50/70 dark:bg-[#0E1420] border border-slate-200/80 dark:border-slate-800 space-y-1.5 min-w-0">
+              <div className="px-0.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                Audit, Denah &amp; Pengaturan
+              </div>
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsMoreActionsOpen(false);
-                    window.dispatchEvent(new CustomEvent('wms_open_stock_take_recommendations'));
-                  }}
-                  className="w-full px-3 py-2.5 sm:py-2 rounded-xl text-left text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 transition-colors cursor-pointer"
-                  title="Rekomendasi Stock Take Ulang & Reset Scan Data untuk lokasi anomali, minus, dan lokasi terkait"
+                  onClick={() => window.dispatchEvent(new CustomEvent('wms_open_stock_take_recommendations'))}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  title="Rekomendasi Stock Take Ulang untuk lokasi anomali, minus, dan terkait"
                 >
                   <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                  <span className="truncate">Rekomendasi Stock Take</span>
+                  <span>Stock Take Ulang</span>
                 </button>
-
+                {onOpenFloorplan2D && (
+                  <button
+                    type="button"
+                    onClick={onOpenFloorplan2D}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    title="Buka Denah Blueprint 2D & Editor 3D"
+                  >
+                    <MapIcon className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                    <span>Denah 2D &amp; 3D</span>
+                  </button>
+                )}
                 {canManageCapacityConfig && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setIsMoreActionsOpen(false);
-                      handleOpenSetupModal();
-                    }}
-                    className="w-full px-3 py-2.5 sm:py-2 rounded-xl text-left text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 transition-colors cursor-pointer"
+                    onClick={() => handleOpenSetupModal()}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-xs font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    title="Pengaturan gedung, zona, kapasitas, susunan rak & buffer"
                   >
                     <Sliders className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                    <span className="truncate">Setup Kapasitas</span>
+                    <span>Setup Kapasitas</span>
                   </button>
                 )}
               </div>
-            </ResponsiveMenuPopover>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Multi-Gudang / Multi-Ruko Building Filter Strip (Neutral Dark Active Pill — Single Primary Hierarchy) */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
@@ -3138,8 +3313,50 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 <>
                   <button
                     type="button"
+                    disabled={isCreatingSimPickingTask}
+                    onClick={async () => {
+                      setIsCreatingSimPickingTask(true);
+                      try {
+                        const result = await createInterWarehousePickingTaskAndMeta({
+                          direction: 'RELOCATION',
+                          fromBuildingName: interWhPair.mainShortName,
+                          toBuildingName: 'Rak Tujuan',
+                          createdBy: currentOperatorName,
+                          items: simulationMoves.map((m) => ({
+                            sku: m.sku,
+                            nama_produk: m.nama_produk,
+                            size: m.size || '-',
+                            fromLokasi: m.fromLokasi,
+                            toLokasi: m.toLokasi,
+                            qty: m.qty,
+                          })),
+                        });
+                        onNotify?.(
+                          `Tugas Picking ${result.noSj} berhasil dibuat & SJ A4 QR siap dicetak.`,
+                          'success'
+                        );
+                        await printTransferPickingSuratJalanA4(result.metaRecord);
+                      } catch (err: any) {
+                        onNotify?.(err?.message || 'Gagal membuat Tugas Picking.', 'error');
+                      } finally {
+                        setIsCreatingSimPickingTask(false);
+                      }
+                    }}
+                    className="px-3 py-2 text-xs font-extrabold bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs transition-colors"
+                    title="Buat Tugas Picking di aplikasi (RLK) & cetak Surat Jalan A4 ber-QR #OUT"
+                  >
+                    {isCreatingSimPickingTask ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ClipboardList className="w-3.5 h-3.5" />
+                    )}
+                    <span>Buat Tugas Picking &amp; A4</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleCopySimulationTask}
-                    className="px-3 py-2 text-xs font-extrabold bg-purple-600 hover:bg-purple-500 text-white rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs transition-colors"
+                    className="px-3 py-2 text-xs font-bold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-2xs transition-colors"
                   >
                     {copiedSimText ? (
                       <Check className="w-3.5 h-3.5" />
@@ -4083,6 +4300,13 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
           });
         }}
         onOpenSetupModal={handleOpenSetupModal}
+        onOpenReplenishWh1={() => setInterWhModalDirection('REPLENISH_TO_MAIN')}
+        onOpenPullWh2={() => setInterWhModalDirection('PULL_FROM_MAIN')}
+        onOpenStockTake={() => window.dispatchEvent(new CustomEvent('wms_open_stock_take_recommendations'))}
+        interWhReplenishCount={interWhQuickCounts.replenishSkus}
+        interWhPullCount={interWhQuickCounts.pullSkus}
+        mainBuildingLabel={interWhPair.mainShortName}
+        supportBuildingLabel={interWhPair.supportShortName}
         onRefreshStock={onRefreshStock}
         isRefreshingStock={isRefreshingStock}
         lastSyncedAt={lastSyncedAt}
@@ -7325,6 +7549,23 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
             loadPutawayTasks(true);
             setActivePutawayTask(created);
           }}
+          onNotify={onNotify}
+        />
+      )}
+
+      {interWhModalDirection && (
+        <InterWarehouseReplenishModal
+          isOpen={true}
+          initialDirection={interWhModalDirection}
+          allSlots={allSlots}
+          config={config}
+          catalogMap={catalogMap}
+          simulationMoves={simulationMoves}
+          reservedSourceQtyMap={reservedSourceQtyMap}
+          reservedDestQtyMap={reservedDestQtyMap}
+          overheadKoliByTargetRack={overheadKoliByTargetRack}
+          currentUser={currentOperatorName}
+          onClose={() => setInterWhModalDirection(null)}
           onNotify={onNotify}
         />
       )}

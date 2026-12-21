@@ -565,13 +565,18 @@ export function resolveStagingTargetForPicking(
   const tj = String(tujuan || '').trim().toUpperCase();
   if (!sj && !tj) return null;
 
-  // Peminjaman / Endorsement stays simple: no auto staging IN
+  // Peminjaman / Endorsement & Transfer Antar Gudang (RPL-/TRK-/RLK-) stay simple: no auto staging IN
   if (
     sj.startsWith('PJM') ||
     sj.startsWith('SPS') ||
+    /^(RPL|TRK|RLK)-/.test(sj) ||
     tj.includes('PEMINJAMAN') ||
     tj.includes('STUDIO') ||
-    tj.includes('ENDORSE')
+    tj.includes('ENDORSE') ||
+    tj.includes('REPLENISH') ||
+    tj.includes('TARIK WH') ||
+    tj.includes('TARIK RAK') ||
+    tj.includes('RELOKASI RAK')
   ) {
     return null;
   }

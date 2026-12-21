@@ -5,6 +5,8 @@ import {
   RefreshCw,
   SlidersHorizontal,
   ArrowRightLeft,
+  ArrowDownToLine,
+  ArrowUpFromLine,
   ClipboardList,
   Sparkles,
   CheckSquare,
@@ -17,6 +19,7 @@ import {
   Trash2,
   MapPin,
   Layers,
+  AlertTriangle,
 } from 'lucide-react';
 import type { PutawayTask } from '../../types';
 import type {
@@ -139,6 +142,13 @@ export interface RackCapacityMobileViewProps {
   onTogglePutawayPanel: () => void;
   onToggleSimPanel: () => void;
   onOpenSetupModal: () => void;
+  onOpenReplenishWh1: () => void;
+  onOpenPullWh2: () => void;
+  onOpenStockTake: () => void;
+  interWhReplenishCount?: number;
+  interWhPullCount?: number;
+  mainBuildingLabel?: string;
+  supportBuildingLabel?: string;
   onRefreshStock?: () => void;
   isRefreshingStock?: boolean;
   lastSyncedAt?: number;
@@ -246,6 +256,13 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
   onTogglePutawayPanel,
   onToggleSimPanel,
   onOpenSetupModal,
+  onOpenReplenishWh1,
+  onOpenPullWh2,
+  onOpenStockTake,
+  interWhReplenishCount = 0,
+  interWhPullCount = 0,
+  mainBuildingLabel = 'WH 1',
+  supportBuildingLabel = 'WH 2',
   onRefreshStock,
   isRefreshingStock,
   lastSyncedAt,
@@ -529,95 +546,173 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
         </div>
         )}
 
-        {/* 2B. INLINE QUICK TOOLS ROW (Zero Collision with Floating Bottom Navigation Dock) */}
-        <div className="grid grid-cols-4 gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800/80">
-          {canRelocateRack ? (
+        {/* 2B. UNIFIED QUICK TOOLS HUB (4x2 Grid, 48px Touch Targets, Zero Collision with Bottom Dock) */}
+        <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800/80 space-y-1.5">
+          <div className="flex items-center justify-between px-0.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Pusat Alat Kapasitas
+            </span>
+            <span className="text-[10px] text-slate-400">
+              {mainBuildingLabel} ↔ {supportBuildingLabel}
+            </span>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
             <button
               type="button"
-              onClick={onOpenRelocation}
-              className="min-h-[44px] px-1 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex flex-col items-center justify-center gap-0.5 text-indigo-600 dark:text-indigo-400 active:scale-[0.97] transition-transform cursor-pointer"
+              onClick={onOpenReplenishWh1}
+              className="relative min-h-[48px] px-1 py-1.5 rounded-xl bg-indigo-600 text-white flex flex-col items-center justify-center gap-0.5 active:scale-[0.97] transition-transform cursor-pointer shadow-xs"
             >
-              <ArrowRightLeft className="w-4 h-4 shrink-0" />
-              <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Relokasi</span>
+              <div className="relative">
+                <ArrowDownToLine className="w-4 h-4 shrink-0" />
+                {interWhReplenishCount > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[14px] px-0.5 rounded-full bg-white text-indigo-700 text-[8.5px] font-mono font-black flex items-center justify-center">
+                    {interWhReplenishCount > 99 ? '99+' : interWhReplenishCount}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] leading-none font-extrabold tracking-tight truncate max-w-full">Replenish</span>
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setIsFilterSheetOpen(true)}
-              className="min-h-[44px] px-1 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex flex-col items-center justify-center gap-0.5 text-slate-600 dark:text-slate-300 active:scale-[0.97] transition-transform cursor-pointer"
-            >
-              <SlidersHorizontal className="w-4 h-4 shrink-0" />
-              <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Zona</span>
-            </button>
-          )}
 
-          {canUsePutaway ? (
             <button
               type="button"
-              onClick={onTogglePutawayPanel}
-              className={`relative min-h-[44px] px-1 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 active:scale-[0.97] transition-transform cursor-pointer ${
-                isPutawayPanelOpen
-                  ? 'bg-cyan-50 dark:bg-cyan-950/60 border-cyan-300 dark:border-cyan-700 text-cyan-700 dark:text-cyan-300'
+              onClick={onOpenPullWh2}
+              className="relative min-h-[48px] px-1 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex flex-col items-center justify-center gap-0.5 text-slate-800 dark:text-slate-100 active:scale-[0.97] transition-transform cursor-pointer"
+            >
+              <div className="relative">
+                <ArrowUpFromLine className="w-4 h-4 shrink-0 text-sky-600 dark:text-sky-400" />
+                {interWhPullCount > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[14px] px-0.5 rounded-full bg-sky-600 text-white text-[8.5px] font-mono font-bold flex items-center justify-center">
+                    {interWhPullCount > 99 ? '99+' : interWhPullCount}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Tarik WH 2</span>
+            </button>
+
+            {canRelocateRack ? (
+              <button
+                type="button"
+                onClick={onOpenRelocation}
+                className="min-h-[48px] px-1 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex flex-col items-center justify-center gap-0.5 text-slate-700 dark:text-slate-200 active:scale-[0.97] transition-transform cursor-pointer"
+              >
+                <ArrowRightLeft className="w-4 h-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Relokasi</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsFilterSheetOpen(true)}
+                className="min-h-[48px] px-1 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex flex-col items-center justify-center gap-0.5 text-slate-600 dark:text-slate-300 active:scale-[0.97] transition-transform cursor-pointer"
+              >
+                <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Zona</span>
+              </button>
+            )}
+
+            {canUsePutaway ? (
+              <button
+                type="button"
+                onClick={onTogglePutawayPanel}
+                className={`relative min-h-[48px] px-1 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 active:scale-[0.97] transition-transform cursor-pointer ${
+                  isPutawayPanelOpen
+                    ? 'bg-cyan-50 dark:bg-cyan-950/60 border-cyan-300 dark:border-cyan-700 text-cyan-700 dark:text-cyan-300'
+                    : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200/80 dark:border-slate-700/80 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <div className="relative">
+                  <ClipboardList className="w-4 h-4 shrink-0" />
+                  {(activePutawayCount > 0 || putawayOutboxCount > 0) && (
+                    <span className="absolute -top-1.5 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-cyan-600 text-white text-[8.5px] font-mono font-bold flex items-center justify-center">
+                      {activePutawayCount || putawayOutboxCount}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Putaway</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsFilterSheetOpen(true)}
+                className="min-h-[48px] px-1 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex flex-col items-center justify-center gap-0.5 text-slate-700 dark:text-slate-200 active:scale-[0.97] transition-transform cursor-pointer"
+              >
+                <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Filter</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onToggleSimPanel}
+              className={`relative min-h-[48px] px-1 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 active:scale-[0.97] transition-transform cursor-pointer ${
+                isSimPanelOpen
+                  ? 'bg-purple-50 dark:bg-purple-950/60 border-purple-300 dark:border-purple-700 text-purple-700 dark:text-purple-300'
                   : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200/80 dark:border-slate-700/80 text-slate-700 dark:text-slate-200'
               }`}
             >
               <div className="relative">
-                <ClipboardList className="w-4 h-4 shrink-0" />
-                {(activePutawayCount > 0 || putawayOutboxCount > 0) && (
-                  <span className="absolute -top-1.5 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-cyan-600 text-white text-[8.5px] font-mono font-bold flex items-center justify-center">
-                    {activePutawayCount || putawayOutboxCount}
+                <Sparkles className="w-4 h-4 shrink-0" />
+                {simulationMovesCount > 0 && (
+                  <span className="absolute -top-1.5 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-purple-600 text-white text-[8.5px] font-mono font-bold flex items-center justify-center">
+                    {simulationMovesCount}
                   </span>
                 )}
               </div>
-              <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Putaway</span>
+              <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Saran Rak</span>
             </button>
-          ) : (
-            <div />
-          )}
 
-          <button
-            type="button"
-            onClick={onToggleSimPanel}
-            className={`relative min-h-[44px] px-1 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 active:scale-[0.97] transition-transform cursor-pointer ${
-              isSimPanelOpen
-                ? 'bg-purple-50 dark:bg-purple-950/60 border-purple-300 dark:border-purple-700 text-purple-700 dark:text-purple-300'
-                : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200/80 dark:border-slate-700/80 text-slate-700 dark:text-slate-200'
-            }`}
-          >
-            <div className="relative">
-              <Sparkles className="w-4 h-4 shrink-0" />
-              {simulationMovesCount > 0 && (
-                <span className="absolute -top-1.5 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-purple-600 text-white text-[8.5px] font-mono font-bold flex items-center justify-center">
-                  {simulationMovesCount}
-                </span>
-              )}
-            </div>
-            <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Saran Rak</span>
-          </button>
+            {canMultiSelectRacks ? (
+              <button
+                type="button"
+                onClick={onToggleMultiSelectMode}
+                className={`min-h-[48px] px-1 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 active:scale-[0.97] transition-transform cursor-pointer ${
+                  isMultiSelectMode
+                    ? 'bg-slate-900 border-slate-900 text-white dark:bg-indigo-600 dark:border-indigo-600'
+                    : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200/80 dark:border-slate-700/80 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <CheckSquare className="w-4 h-4 shrink-0" />
+                <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Pilih Rak</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsFilterSheetOpen(true)}
+                className="min-h-[48px] px-1 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex flex-col items-center justify-center gap-0.5 text-slate-700 dark:text-slate-200 active:scale-[0.97] transition-transform cursor-pointer"
+              >
+                <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Filter</span>
+              </button>
+            )}
 
-          {canMultiSelectRacks ? (
             <button
               type="button"
-              onClick={onToggleMultiSelectMode}
-              className={`min-h-[44px] px-1 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 active:scale-[0.97] transition-transform cursor-pointer ${
-                isMultiSelectMode
-                  ? 'bg-indigo-600 border-indigo-600 text-white'
-                  : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200/80 dark:border-slate-700/80 text-slate-700 dark:text-slate-200'
-              }`}
+              onClick={onOpenStockTake}
+              className="min-h-[48px] px-1 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex flex-col items-center justify-center gap-0.5 text-slate-700 dark:text-slate-200 active:scale-[0.97] transition-transform cursor-pointer"
             >
-              <CheckSquare className="w-4 h-4 shrink-0" />
-              <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Pilih Rak</span>
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-500" />
+              <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Stock Take</span>
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setIsFilterSheetOpen(true)}
-              className="min-h-[44px] px-1 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex flex-col items-center justify-center gap-0.5 text-slate-700 dark:text-slate-200 active:scale-[0.97] transition-transform cursor-pointer"
-            >
-              <SlidersHorizontal className="w-4 h-4 shrink-0" />
-              <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Filter</span>
-            </button>
-          )}
+
+            {canManageCapacityConfig ? (
+              <button
+                type="button"
+                onClick={onOpenSetupModal}
+                className="min-h-[48px] px-1 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex flex-col items-center justify-center gap-0.5 text-slate-700 dark:text-slate-200 active:scale-[0.97] transition-transform cursor-pointer"
+              >
+                <Sliders className="w-4 h-4 shrink-0 text-slate-500" />
+                <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Setup</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsFilterSheetOpen(true)}
+                className="min-h-[48px] px-1 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex flex-col items-center justify-center gap-0.5 text-slate-700 dark:text-slate-200 active:scale-[0.97] transition-transform cursor-pointer"
+              >
+                <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Filter</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

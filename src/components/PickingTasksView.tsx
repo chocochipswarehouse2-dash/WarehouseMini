@@ -10,6 +10,14 @@ import {
   sweepExpiredPickingTasksSupabase,
 } from '../services/pickingZoneAndAuditService';
 import {
+  isInterWarehouseOrRackTransferSj,
+  isInterWarehouseOrRackTransferTujuan,
+  fetchTransferMetaForSjs,
+  getTransferDirectionBadge,
+  printTransferPickingSuratJalanA4,
+  type TransferPickingMetaRecord,
+} from '../services/interWarehouseTransferService';
+import {
   Package,
   Search,
   Loader2,
@@ -276,8 +284,9 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
   const deferredSearch = useDeferredValue(search);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'SELESAI'>('ACTIVE');
   const [categoryFilter, setCategoryFilter] = useState<
-    'ALL' | 'BLOK_F' | 'PENGIRIMAN_STORE' | 'ORDER' | 'SPS' | 'MANUAL_ALTER' | 'RETUR' | 'KERANJANG_ORDER'
+    'ALL' | 'BLOK_F' | 'REPLENISH_TRANSFER' | 'PENGIRIMAN_STORE' | 'ORDER' | 'SPS' | 'MANUAL_ALTER' | 'RETUR' | 'KERANJANG_ORDER'
   >('ALL');
+  const [transferMetaMap, setTransferMetaMap] = useState<Record<string, TransferPickingMetaRecord>>({});
 
   // Realtime Stock cache per SKU across all warehouse locations
   const [realtimeSkuStocks, setRealtimeSkuStocks] = useState<Record<string, StockRealtimeItem[]>>({});
@@ -1975,11 +1984,14 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
   }, [rawItems, draftsRevision, fastFindCatalogProduct]);
 
   const getPickingCategory = useCallback(
-    (g: PickingSuratJalanGroup): 'PENGIRIMAN_STORE' | 'ORDER' | 'SPS' | 'MANUAL_ALTER' | 'RETUR' | 'KERANJANG_ORDER' => {
+    (g: PickingSuratJalanGroup): 'REPLENISH_TRANSFER' | 'PENGIRIMAN_STORE' | 'ORDER' | 'SPS' | 'MANUAL_ALTER' | 'RETUR' | 'KERANJANG_ORDER' => {
       const noSj = String(g.no_sj || '').toUpperCase();
       const tujuan = String(g.tujuan || '').toUpperCase();
       const catatan = String(g.catatan || '').toUpperCase();
 
+      if (isInterWarehouseOrRackTransferSj(noSj) || isInterWarehouseOrRackTransferTujuan(tujuan)) {
+        return 'REPLENISH_TRANSFER';
+      }
       if (
         noSj.startsWith('RTR-') ||
         tujuan.includes('RETUR') ||
@@ -2036,10 +2048,45 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
     return isBlokFSjCode(g.no_sj) || String(g.tujuan || '').toUpperCase().includes('[BLOK F]');
   }, []);
 
+  // Lazy-load route metadata ONLY when transfer SJs (RPL-/TRK-/RLK-) exist in current list (0 byte egress otherwise)
+  const transferSjKey = useMemo(() => {
+    const list = sjGroups
+      .map((g) => String(g.no_sj || '').trim().toUpperCase())
+      .filter((s) => isInterWarehouseOrRackTransferSj(s))
+      .sort();
+    return list.join(',');
+  }, [sjGroups]);
+
+  useEffect(() => {
+    if (!transferSjKey) return;
+    let active = true;
+    const sjs = transferSjKey.split(',').filter(Boolean);
+    fetchTransferMetaForSjs(sjs)
+      .then((map) => {
+        if (!active || map.size === 0) return;
+        setTransferMetaMap((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          map.forEach((val, key) => {
+            if (!next[key] || next[key].createdAt !== val.createdAt) {
+              next[key] = val;
+              changed = true;
+            }
+          });
+          return changed ? next : prev;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [transferSjKey]);
+
   const categoryCounts = React.useMemo(() => {
     const counts = {
       ALL: 0,
       BLOK_F: 0,
+      REPLENISH_TRANSFER: 0,
       PENGIRIMAN_STORE: 0,
       ORDER: 0,
       SPS: 0,
@@ -2352,6 +2399,62 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
   };
 
   const handlePrintSPS = async (group: PickingSuratJalanGroup) => {
+    const upperSj = String(group.no_sj || '').trim().toUpperCase();
+    if (isInterWarehouseOrRackTransferSj(upperSj) || isInterWarehouseOrRackTransferTujuan(group.tujuan)) {
+      let meta = transferMetaMap[upperSj];
+      if (!meta) {
+        const fetched = await fetchTransferMetaForSjs([upperSj]).catch(() => new Map());
+        meta = fetched.get(upperSj);
+      }
+      if (!meta) {
+        let invCode =
+          group.items
+            .map((it) => String(it.invoice_picking || '').trim().toUpperCase())
+            .find((inv) => inv.startsWith('WA')) || '';
+        if (!invCode) {
+          try {
+            const ensured = await ensurePickingInvoiceForSjSupabase(
+              group.no_sj,
+              group.tujuan || 'Replenish / Tarik Antar Gudang',
+              group.items.map((it) => ({
+                sku: it.sku,
+                nama_produk: resolveProductName(it.sku, it.nama_produk),
+                size: it.size || '-',
+                lokasi: it.lokasi || '-',
+                qty_req: Number(it.qty_req) || 1,
+              }))
+            );
+            invCode = ensured.invoice_picking || '';
+          } catch {}
+        }
+        const dir = upperSj.startsWith('RPL-')
+          ? 'REPLENISH_TO_MAIN'
+          : upperSj.startsWith('TRK-')
+          ? 'PULL_FROM_MAIN'
+          : 'RELOCATION';
+        meta = {
+          no_sj: upperSj,
+          invoice_picking: invCode,
+          direction: dir,
+          fromBuildingName: dir === 'REPLENISH_TO_MAIN' ? 'Warehouse 2' : dir === 'PULL_FROM_MAIN' ? 'Warehouse 1' : 'Gudang',
+          toBuildingName: dir === 'REPLENISH_TO_MAIN' ? 'Warehouse 1' : dir === 'PULL_FROM_MAIN' ? 'Warehouse 2' : 'Rak Tujuan',
+          title: group.tujuan || 'Transfer Antar Gudang',
+          createdBy: group.picker_name || currentUser || 'Admin',
+          createdAt: group.items[0]?.created_at || new Date().toISOString(),
+          items: group.items.map((it) => ({
+            sku: it.sku,
+            nama_produk: resolveProductName(it.sku, it.nama_produk),
+            size: resolveProductSize(it.sku, it.size),
+            fromLokasi: it.lokasi || '-',
+            toLokasi: '-',
+            qty: Number(it.qty_req) || 1,
+          })),
+        };
+      }
+      await printTransferPickingSuratJalanA4(meta);
+      return;
+    }
+
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
       onNotify('Popup terblokir, izinkan popup browser untuk cetak PDF', 'warning');
@@ -7673,6 +7776,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
             [
               { id: 'ALL', label: 'Semua' },
               { id: 'BLOK_F', label: 'Blok F' },
+              { id: 'REPLENISH_TRANSFER', label: 'Replenish / Tarik' },
               { id: 'PENGIRIMAN_STORE', label: 'Pengiriman Store' },
               { id: 'ORDER', label: 'Order' },
               { id: 'SPS', label: 'SPS' },
@@ -8051,6 +8155,18 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                       <span className="flex items-center gap-1 font-bold text-slate-700 dark:text-slate-300">
                         <Truck className="w-3.5 h-3.5 text-slate-400" /> {group.tujuan}
                       </span>
+                      {(() => {
+                        const tMeta = transferMetaMap[sjUpper];
+                        const tBadge = getTransferDirectionBadge(sjUpper, tMeta);
+                        if (!tBadge) return null;
+                        const destCount = tMeta ? new Set(tMeta.items.map((x) => x.toLokasi)).size : 0;
+                        return (
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${tBadge.colorCls}`}>
+                            {tBadge.shortLabel}
+                            {destCount > 0 ? ` · ${destCount} rak tujuan` : ''}
+                          </span>
+                        );
+                      })()}
                       <span>•</span>
                       <span>📅 {group.tanggal}</span>
                       {activePickers.length > 0 && (
