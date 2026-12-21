@@ -592,8 +592,12 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         setIsSimPanelOpen(true);
       } else if (tool === 'replenish_wh1') {
         setInterWhModalDirection('REPLENISH_TO_MAIN');
+      } else if (tool === 'replenish_wh2') {
+        setInterWhModalDirection('REPLENISH_KOLI_TO_WH2');
       } else if (tool === 'pull_wh2') {
         setInterWhModalDirection('PULL_FROM_MAIN');
+      } else if (tool === 'pull_wh2_koli') {
+        setInterWhModalDirection('PULL_WH2_TO_KOLI');
       } else if (tool === 'setup' || tool === 'setup_buildings' || tool === 'setup_zones') {
         if (canManageCapacityConfig) {
           const normalized = normalizeAndMigrateRackConfig(config);
@@ -693,8 +697,42 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
       safeOccupancyPercent: Math.max(50, Math.min(100, Number(config.safeOccupancyCapPercent) || 85)),
       maxItems: 120,
     });
+    const repWh2 = generateInterWarehouseTransferPlan({
+      direction: 'REPLENISH_KOLI_TO_WH2',
+      mainBuildingId: interWhPair.mainBuildingId,
+      supportBuildingId: interWhPair.supportBuildingId,
+      allSlots,
+      catalogMap,
+      existingMoves: simulationMoves,
+      reservedSourceQtyMap,
+      reservedDestQtyMap,
+      overheadKoliByTargetRack,
+      mainLowThreshold: Math.max(0, Number(config.refillTriggerThreshold) || 3),
+      supportAbundantThreshold: 6,
+      replenishMaxPerSku: Math.max(0, Number(config.refillMaxPerSkuAbcd) || 12),
+      safeOccupancyPercent: Math.max(50, Math.min(100, Number(config.safeOccupancyCapPercent) || 85)),
+      maxItems: 120,
+    });
     const pull = generateInterWarehouseTransferPlan({
       direction: 'PULL_FROM_MAIN',
+      mainBuildingId: interWhPair.mainBuildingId,
+      supportBuildingId: interWhPair.supportBuildingId,
+      allSlots,
+      catalogMap,
+      existingMoves: simulationMoves,
+      reservedSourceQtyMap,
+      reservedDestQtyMap,
+      mainExcessThreshold: Math.max(10, Number(config.evacuationRule?.minStockThreshold) || 15),
+      mainKeepBuffer: Math.max(2, Number(config.evacuationRule?.mandatoryPickingBuffer) || 6),
+      pullSupportFilter: 'PRIORITIZE_LOW',
+      supportLowThreshold: 3,
+      includeOverloadRacks: true,
+      pullEvacuatePercent: Math.max(20, Math.min(100, Number(config.evacuationRule?.evacuatePercent) || 60)),
+      safeOccupancyPercent: Math.max(50, Math.min(100, Number(config.safeOccupancyCapPercent) || 85)),
+      maxItems: 120,
+    });
+    const pullWh2Koli = generateInterWarehouseTransferPlan({
+      direction: 'PULL_WH2_TO_KOLI',
       mainBuildingId: interWhPair.mainBuildingId,
       supportBuildingId: interWhPair.supportBuildingId,
       allSlots,
@@ -714,8 +752,11 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     return {
       replenishSkus: rep.totalRecommendedSkus,
       replenishPcs: rep.totalRecommendedPcs,
+      replenishWh2Skus: repWh2.totalRecommendedSkus,
+      replenishWh2Pcs: repWh2.totalRecommendedPcs,
       pullSkus: pull.totalRecommendedSkus,
       pullPcs: pull.totalRecommendedPcs,
+      pullWh2KoliSkus: pullWh2Koli.totalRecommendedSkus,
     };
   }, [
     interWhPair,
@@ -1024,6 +1065,8 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
     }
 
     for (const s of buildingScopedSlots) {
+      // Lokasi Non-Aktif yang masih berisi stok fisik tidak ikut akumulasi kapasitas/utilisasi/%
+      if (s.isInactive) continue;
       const isOnProgress = isOnProgressSlot(s);
       const isRak = !isOnProgress && isRakSlot(s);
       const isKoli = !isOnProgress && isKoliSlot(s);
@@ -2690,9 +2733,9 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
             >
               <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
               <span>Replenish &amp; Tarik</span>
-              {(interWhQuickCounts.replenishSkus > 0 || interWhQuickCounts.pullSkus > 0) && (
+              {(interWhQuickCounts.replenishSkus > 0 || interWhQuickCounts.replenishWh2Skus > 0 || interWhQuickCounts.pullSkus > 0) && (
                 <span className="px-1.5 py-0.2 rounded-full bg-white/20 text-white text-[10px] font-mono font-bold tabular-nums">
-                  {interWhQuickCounts.replenishSkus + interWhQuickCounts.pullSkus}
+                  {interWhQuickCounts.replenishSkus + interWhQuickCounts.replenishWh2Skus + interWhQuickCounts.pullSkus}
                 </span>
               )}
             </button>
@@ -2758,6 +2801,20 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setInterWhModalDirection('REPLENISH_KOLI_TO_WH2')}
+                  className="px-2.5 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900/70 bg-white dark:bg-slate-800/90 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  title={`Isi stok kurang/kosong di rak utama ${interWhPair.supportShortName} (F–J) dari Koli aktif (R/V/Z/X/K+Rak)`}
+                >
+                  <ArrowDownToLine className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>Koli → {interWhPair.supportShortName}</span>
+                  {interWhQuickCounts.replenishWh2Skus > 0 && (
+                    <span className="px-1.5 py-0.2 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[10px] font-mono font-bold tabular-nums">
+                      {interWhQuickCounts.replenishWh2Skus}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setInterWhModalDirection('PULL_FROM_MAIN')}
                   className="px-2.5 py-1.5 rounded-lg border border-sky-200 dark:border-sky-900/70 bg-white dark:bg-slate-800/90 hover:bg-sky-50 dark:hover:bg-sky-950/40 text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                   title={`Tarik stok berlebih dari ${interWhPair.mainShortName} ke ${interWhPair.supportShortName}`}
@@ -2767,6 +2824,20 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                   {interWhQuickCounts.pullSkus > 0 && (
                     <span className="px-1.5 py-0.2 rounded bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 text-[10px] font-mono font-bold tabular-nums">
                       {interWhQuickCounts.pullSkus}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInterWhModalDirection('PULL_WH2_TO_KOLI')}
+                  className="px-2.5 py-1.5 rounded-lg border border-sky-200 dark:border-sky-900/70 bg-white dark:bg-slate-800/90 hover:bg-sky-50 dark:hover:bg-sky-950/40 text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  title={`Tarik stok berlebih (atau rak non-aktif) dari ${interWhPair.supportShortName} ke Koli aktif`}
+                >
+                  <ArrowUpFromLine className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                  <span>{interWhPair.supportShortName} → Koli</span>
+                  {interWhQuickCounts.pullWh2KoliSkus > 0 && (
+                    <span className="px-1.5 py-0.2 rounded bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 text-[10px] font-mono font-bold tabular-nums">
+                      {interWhQuickCounts.pullWh2KoliSkus}
                     </span>
                   )}
                 </button>
@@ -4301,9 +4372,11 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
         }}
         onOpenSetupModal={handleOpenSetupModal}
         onOpenReplenishWh1={() => setInterWhModalDirection('REPLENISH_TO_MAIN')}
+        onOpenReplenishWh2={() => setInterWhModalDirection('REPLENISH_KOLI_TO_WH2')}
         onOpenPullWh2={() => setInterWhModalDirection('PULL_FROM_MAIN')}
         onOpenStockTake={() => window.dispatchEvent(new CustomEvent('wms_open_stock_take_recommendations'))}
         interWhReplenishCount={interWhQuickCounts.replenishSkus}
+        interWhReplenishWh2Count={interWhQuickCounts.replenishWh2Skus}
         interWhPullCount={interWhQuickCounts.pullSkus}
         mainBuildingLabel={interWhPair.mainShortName}
         supportBuildingLabel={interWhPair.supportShortName}
@@ -4922,6 +4995,14 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                               title={`${reservedDestQtyMap.get(upperLoc)} pcs di-reserve tugas Putaway aktif`}
                             >
                               +{reservedDestQtyMap.get(upperLoc)} res
+                            </span>
+                          )}
+                          {slot.isInactive && (
+                            <span
+                              className="text-[9px] font-black px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700"
+                              title="Lokasi ditandai Non-Aktif namun masih berisi stok fisik. Pindahkan stoknya lewat Tarik WH 2 → Koli atau Relokasi."
+                            >
+                              NON-AKTIF
                             </span>
                           )}
                           {slot.isOverridden && (
@@ -5908,7 +5989,7 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                       >
                         <div className="sm:col-span-2">
                           <label className="block text-[10px] font-bold text-slate-400 mb-1">
-                            Nama Zona &amp; Tipe Wadah
+                            Nama Zona, Status &amp; Tipe Wadah
                           </label>
                           <div className="flex items-center gap-1.5">
                             <input
@@ -5921,6 +6002,22 @@ export const RackCapacityDashboard: React.FC<RackCapacityDashboardProps> = ({
                               }}
                               className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-bold bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                             />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = [...draftZones];
+                                next[idx] = { ...z, isActive: z.isActive === false ? true : false };
+                                setDraftZones(next);
+                              }}
+                              className={`px-2 py-1.5 text-[10.5px] font-bold rounded-lg border shrink-0 cursor-pointer ${
+                                z.isActive === false
+                                  ? 'bg-slate-200 dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300'
+                                  : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                              }`}
+                              title="Klik untuk mengaktifkan atau menon-aktifkan zona ini"
+                            >
+                              {z.isActive === false ? 'Non-Aktif' : 'Aktif'}
+                            </button>
                             <select
                               value={resolveZoneStorageType(z)}
                               onChange={(e) => {

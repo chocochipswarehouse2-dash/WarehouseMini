@@ -240,6 +240,7 @@ export const DEFAULT_WAREHOUSE_BUILDINGS: WarehouseBuilding[] = [
 ];
 
 export type StorageContainerType = 'RACK' | 'KOLI_BOX';
+export type StorageRoleTag = 'AUTO' | 'MAIN_RACK' | 'ACTIVE_KOLI' | 'OVERHEAD_KOLI' | 'REPAIR_KOLI';
 
 export interface RackUnitConfig {
   id: string;
@@ -266,6 +267,14 @@ export interface RackZoneRule {
   color: RackZoneColor;
   warehouseId?: string; // Target building ID (e.g. 'gudang_1', 'gudang_2_blok_f', 'gudang_3_wh_new')
   storageType?: StorageContainerType;
+  /** Optional explicit role tag: MAIN_RACK (A-E, F-J), ACTIVE_KOLI (R/V/Z/X), OVERHEAD_KOLI (KA..KJ), REPAIR_KOLI (CC/DF/PMK/TRANSIT) */
+  storageRole?: StorageRoleTag;
+  /** Explicit tag indicating this zone is a Rak Utama target for replenish & picking */
+  isMainRack?: boolean;
+  /** When false, entire zone is Non-Aktif (hidden when empty, excluded from capacity totals & replenish) */
+  isActive?: boolean;
+  /** Optional partial inactive ranges/codes inside this zone, e.g. "F025-F048, 50" */
+  inactiveRanges?: string;
   levelsPerUnit?: number;
   defaultColumnsPerUnit?: 3 | 4;
   tierOrder?: 'TOP_TO_BOTTOM' | 'BOTTOM_TO_TOP';
@@ -292,6 +301,10 @@ export interface RackLocationOverride {
   warehouseId?: string;
   notes?: string;
   isCustomLocation?: boolean;
+  /** When false, location is Non-Aktif (hidden when empty, excluded from capacity totals & replenish) */
+  isActive?: boolean;
+  /** Optional explicit Rak Utama tag override */
+  isMainRack?: boolean;
 }
 
 export interface AbcdToKoliRuleConfig {
@@ -482,6 +495,9 @@ export interface ComputedRackSlot {
   simulatedStatus: RackStatusLevel;
   isOverridden: boolean;
   isUnlimitedCapacity?: boolean;
+  isInactive?: boolean;
+  isMainRack?: boolean;
+  storageRole?: Exclude<StorageRoleTag, 'AUTO'> | 'OTHER';
   storageType?: StorageContainerType;
   notes?: string;
 }
@@ -489,6 +505,144 @@ export interface ComputedRackSlot {
 export function isSemanticKoliCode(lokasi: string): boolean {
   const l = String(lokasi || '').trim().toUpperCase();
   return /^K[A-Z]-?\d{1,4}$/i.test(l);
+}
+
+/**
+ * Parses partial inactive location ranges inside a zone.
+ * Accepts: "F025-F048", "F025..048", "25-48" (auto-prefixed with zone.prefix), "F025, F026, 30".
+ */
+export function parseInactiveLocationsSet(
+  zone: Pick<RackZoneRule, 'prefix' | 'inactiveRanges' | 'padLength'>
+): Set<string> {
+  const result = new Set<string>();
+  const raw = String(zone.inactiveRanges || '').trim();
+  if (!raw) return result;
+  const zonePref = String(zone.prefix || '').trim().toUpperCase();
+  const zonePad = Math.max(0, Number(zone.padLength ?? 3));
+
+  const formatNum = (pref: string, n: number, padLen: number) =>
+    `${pref}${padLen > 0 ? String(n).padStart(padLen, '0') : String(n)}`;
+
+  const tokens = raw
+    .toUpperCase()
+    .split(/[\s,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  for (const tok of tokens) {
+    // 1. Numeric-only range: 25-48 or 25..48
+    const numRange = tok.match(/^(\d+)(?:-|\.\.)(\d+)$/);
+    if (numRange && zonePref) {
+      const lo = Math.min(parseInt(numRange[1], 10), parseInt(numRange[2], 10));
+      const hi = Math.max(parseInt(numRange[1], 10), parseInt(numRange[2], 10));
+      if (hi - lo <= 1500) {
+        const padLen = Math.max(zonePad, numRange[1].length, numRange[2].length);
+        for (let n = lo; n <= hi; n++) {
+          result.add(formatNum(zonePref, n, padLen));
+          if (zonePad > 0 && zonePad !== padLen) result.add(formatNum(zonePref, n, zonePad));
+        }
+      }
+      continue;
+    }
+
+    // 2. Prefix range: F025-F048 or F025-048 or F025..F048
+    const prefRange = tok.match(/^([A-Z]+)(\d+)(?:-|\.\.)([A-Z]*)(\d+)$/);
+    if (prefRange) {
+      const [, p1, sStr, p2, eStr] = prefRange;
+      if (!p2 || p2 === p1) {
+        const lo = Math.min(parseInt(sStr, 10), parseInt(eStr, 10));
+        const hi = Math.max(parseInt(sStr, 10), parseInt(eStr, 10));
+        if (hi - lo <= 1500) {
+          const padLen = Math.max(sStr.length, eStr.length, p1 === zonePref ? zonePad : 0);
+          for (let n = lo; n <= hi; n++) {
+            result.add(formatNum(p1, n, padLen));
+          }
+        }
+        continue;
+      }
+    }
+
+    // 3. Single numeric token: 25 -> F025
+    if (/^\d+$/.test(tok) && zonePref) {
+      const n = parseInt(tok, 10);
+      result.add(formatNum(zonePref, n, zonePad));
+      continue;
+    }
+
+    result.add(tok);
+  }
+  return result;
+}
+
+/**
+ * Classifies the operational storage role of a zone matching WMS rules:
+ * - MAIN_RACK: Active picking display racks (WH 1: A-E, WH 2: F-J, or explicit isMainRack tag)
+ * - ACTIVE_KOLI: Active buffer Koli stock (R, V, Z, X)
+ * - OVERHEAD_KOLI: Semantic overhead Koli above main racks (K + rack prefix, e.g. KA, KF, KI)
+ * - REPAIR_KOLI: Repair/non-sellable stock (CC, DF, PMK, SORTIR, literal TRANSIT)
+ */
+export function resolveZoneStorageRole(
+  zone: Pick<RackZoneRule, 'area' | 'prefix' | 'staticLocations' | 'isMainRack' | 'storageRole'>
+): Exclude<StorageRoleTag, 'AUTO'> | 'OTHER' {
+  if (zone.storageRole && zone.storageRole !== 'AUTO') {
+    return zone.storageRole;
+  }
+  if (zone.isMainRack === true) {
+    return 'MAIN_RACK';
+  }
+  const areaUp = String(zone.area || '').trim().toUpperCase();
+  const prefUp = String(zone.prefix || '').trim().toUpperCase();
+  const statics = (zone.staticLocations || []).map((s) => String(s || '').trim().toUpperCase());
+
+  if (
+    areaUp === 'PERBAIKAN' ||
+    areaUp === 'SORTIR' ||
+    statics.includes('TRANSIT') ||
+    prefUp === 'TRANSIT' ||
+    prefUp === 'SORTIR' ||
+    ['CC', 'DF', 'PMK'].includes(prefUp)
+  ) {
+    return 'REPAIR_KOLI';
+  }
+  if (isSemanticKoliCode(`${prefUp}001`) || /^K[A-Z]$/.test(prefUp)) {
+    return 'OVERHEAD_KOLI';
+  }
+  if (
+    areaUp === 'KOLIAN' ||
+    areaUp === 'KOLI' ||
+    ['R', 'V', 'Z', 'X'].includes(prefUp)
+  ) {
+    return 'ACTIVE_KOLI';
+  }
+  if (
+    areaUp === 'BLOK F' ||
+    areaUp === 'ONPROGRESS' ||
+    areaUp === 'STAGING' ||
+    areaUp === 'AKSESORIS'
+  ) {
+    return 'OTHER';
+  }
+  if (
+    areaUp === 'WAREHOUSE' ||
+    areaUp === 'WAREHOUSE 2' ||
+    /^[A-J]$/.test(prefUp)
+  ) {
+    return 'MAIN_RACK';
+  }
+  return 'OTHER';
+}
+
+export function resolveZoneIsMainRack(
+  zone: Pick<RackZoneRule, 'area' | 'prefix' | 'staticLocations' | 'isMainRack' | 'storageRole'>
+): boolean {
+  if (typeof zone.isMainRack === 'boolean') return zone.isMainRack;
+  return resolveZoneStorageRole(zone) === 'MAIN_RACK';
+}
+
+export function getSuggestedOverheadKoliPrefix(prefix: string): string {
+  const clean = String(prefix || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!clean) return '';
+  return clean.startsWith('K') ? clean : `K${clean}`;
 }
 
 export function resolveZoneStorageType(
@@ -1930,7 +2084,8 @@ export function isExcludedFromWarehouseRelocation(area: string, lokasi: string):
     l === 'IG LIVE' ||
     l === 'SORTIR' ||
     l === 'ONLINE' ||
-    l === 'OFFLINE'
+    l === 'OFFLINE' ||
+    l === 'TRANSIT'
   ) {
     return true;
   }
@@ -2060,16 +2215,28 @@ export function computeAllRackSlots(
       maxCapacity: number;
       isOverridden: boolean;
       isUnlimitedCapacity?: boolean;
+      isInactive?: boolean;
+      isMainRack?: boolean;
+      storageRole?: Exclude<StorageRoleTag, 'AUTO'> | 'OTHER';
       storageType?: StorageContainerType;
       notes?: string;
     }
   >();
 
+  const inactiveSetByZoneId = new Map<string, Set<string>>();
+
   for (const zone of config.zones) {
     const locs = expandZoneLocations(zone);
     const zoneWhId = zone.warehouseId || getDefaultWarehouseIdForZone(zone);
     const zoneStorage = resolveZoneStorageType(zone);
+    const zoneRole = resolveZoneStorageRole(zone);
+    const zoneIsMain = resolveZoneIsMainRack(zone);
+    const zoneInactive = zone.isActive === false;
+    const partialInactive = parseInactiveLocationsSet(zone);
+    inactiveSetByZoneId.set(zone.id, partialInactive);
+
     for (const loc of locs) {
+      const locInactive = zoneInactive || partialInactive.has(loc);
       slotMetaMap.set(loc, {
         lokasi: loc,
         area: zone.area,
@@ -2081,6 +2248,9 @@ export function computeAllRackSlots(
         maxCapacity: zone.defaultMaxCapacity,
         isOverridden: false,
         isUnlimitedCapacity: Boolean(zone.isUnlimitedCapacity || isUnlimitedCapacityArea(zone.area, loc)),
+        isInactive: locInactive,
+        isMainRack: zoneIsMain,
+        storageRole: zoneRole,
         storageType: zoneStorage,
       });
     }
@@ -2094,6 +2264,7 @@ export function computeAllRackSlots(
     if (!parentZone) continue;
     const parentWhId = parentZone.warehouseId || getDefaultWarehouseIdForZone(parentZone);
     const overheadCap = Math.max(1, Number(parentZone.overheadKoliDefaultCapacity) || 50);
+    const parentInactive = parentZone.isActive === false;
     for (const kLocRaw of unit.overheadKoliLocations || []) {
       const kLoc = String(kLocRaw || '').trim().toUpperCase();
       if (!kLoc || slotMetaMap.has(kLoc)) continue;
@@ -2108,6 +2279,9 @@ export function computeAllRackSlots(
         maxCapacity: overheadCap,
         isOverridden: false,
         isUnlimitedCapacity: false,
+        isInactive: parentInactive,
+        isMainRack: false,
+        storageRole: 'OVERHEAD_KOLI',
         storageType: 'KOLI_BOX',
       });
     }
@@ -2129,6 +2303,8 @@ export function computeAllRackSlots(
         area: nextArea,
         isOverridden: true,
         isUnlimitedCapacity: isUnl,
+        isInactive: ov.isActive !== undefined ? ov.isActive === false : existing.isInactive,
+        isMainRack: ov.isMainRack !== undefined ? ov.isMainRack : existing.isMainRack,
         notes: ov.notes,
       });
     } else {
@@ -2142,6 +2318,12 @@ export function computeAllRackSlots(
           customAreaMeta?.isUnlimitedCapacity ||
           isUnlimitedCapacityArea(nextArea, loc)
       );
+      const role = resolveZoneStorageRole({
+        area: nextArea,
+        prefix: loc.replace(/\d+$/, ''),
+        staticLocations: [loc],
+        isMainRack: ov.isMainRack,
+      });
       slotMetaMap.set(loc, {
         lokasi: loc,
         area: nextArea,
@@ -2159,6 +2341,9 @@ export function computeAllRackSlots(
         maxCapacity: isUnl ? 0 : ov.maxCapacity > 0 ? ov.maxCapacity : inferred.defaultMaxCapacity,
         isOverridden: true,
         isUnlimitedCapacity: isUnl,
+        isInactive: ov.isActive === false,
+        isMainRack: ov.isMainRack !== undefined ? ov.isMainRack : role === 'MAIN_RACK',
+        storageRole: role,
         notes: ov.notes,
       });
     }
@@ -2199,6 +2384,8 @@ export function computeAllRackSlots(
         const isUnl = Boolean(
           matchedZone.isUnlimitedCapacity || isUnlimitedCapacityArea(matchedZone.area, loc)
         );
+        const partialInactive = inactiveSetByZoneId.get(matchedZone.id);
+        const locInactive = Boolean(matchedZone.isActive === false || partialInactive?.has(loc));
         slotMetaMap.set(loc, {
           lokasi: loc,
           area: matchedZone.area,
@@ -2210,8 +2397,16 @@ export function computeAllRackSlots(
           maxCapacity: isUnl ? 0 : matchedZone.defaultMaxCapacity,
           isOverridden: false,
           isUnlimitedCapacity: isUnl,
+          isInactive: locInactive,
+          isMainRack: resolveZoneIsMainRack(matchedZone),
+          storageRole: resolveZoneStorageRole(matchedZone),
         });
       } else {
+        const infRole = resolveZoneStorageRole({
+          area: inferred.area,
+          prefix: loc.replace(/\d+$/, ''),
+          staticLocations: [loc],
+        });
         slotMetaMap.set(loc, {
           lokasi: loc,
           area: inferred.area,
@@ -2227,12 +2422,17 @@ export function computeAllRackSlots(
           maxCapacity: inferred.isUnlimitedCapacity ? 0 : inferred.defaultMaxCapacity,
           isOverridden: false,
           isUnlimitedCapacity: Boolean(inferred.isUnlimitedCapacity || isUnlimitedCapacityArea(inferred.area, loc)),
+          isInactive: false,
+          isMainRack: infRole === 'MAIN_RACK',
+          storageRole: infRole,
         });
       }
     }
   });
 
   // 6. Compose final ComputedRackSlot list
+  //    Invarian: Lokasi Non-Aktif yang KOSONG (0 pcs) disembunyikan total dari kapasitas, grid, tabel & replenish.
+  //    Jika masih ada stok fisik aktual (> 0 pcs), tetap ditampilkan dengan flag `isInactive: true` (Anti-Stok-Tersembunyi).
   const result: ComputedRackSlot[] = [];
   slotMetaMap.forEach((meta, loc) => {
     const skuMap = stockByLoc.get(loc);
@@ -2242,6 +2442,10 @@ export function computeAllRackSlots(
     let currentQty = 0;
     for (let i = 0; i < items.length; i++) currentQty += items[i].qty;
 
+    if (meta.isInactive && currentQty <= 0) {
+      return;
+    }
+
     const simDelta = simDeltaByLoc.get(loc) || 0;
     const simulatedQty = Math.max(0, currentQty + simDelta);
     const isUnlimited = Boolean(meta.isUnlimitedCapacity || isUnlimitedCapacityArea(meta.area, loc));
@@ -2249,6 +2453,15 @@ export function computeAllRackSlots(
 
     const fillPercent = isUnlimited ? 0 : Math.round((currentQty / maxCap) * 100);
     const simulatedPercent = isUnlimited ? 0 : Math.round((simulatedQty / maxCap) * 100);
+
+    const effectiveRole =
+      meta.storageRole ||
+      resolveZoneStorageRole({
+        area: meta.area,
+        prefix: loc.replace(/\d+$/, ''),
+        staticLocations: [loc],
+        isMainRack: meta.isMainRack,
+      });
 
     result.push({
       lokasi: loc,
@@ -2271,6 +2484,9 @@ export function computeAllRackSlots(
       simulatedStatus: getRackStatusLevel(simulatedQty, maxCap, isUnlimited),
       isOverridden: meta.isOverridden,
       isUnlimitedCapacity: isUnlimited,
+      isInactive: Boolean(meta.isInactive),
+      isMainRack: meta.isMainRack !== undefined ? meta.isMainRack : effectiveRole === 'MAIN_RACK',
+      storageRole: effectiveRole,
       storageType: meta.storageType || resolveZoneStorageType(meta.area),
       notes: meta.notes,
     });
@@ -2489,11 +2705,11 @@ export function inferTargetAbcdPrefixForProduct(
 export function isPutawayEligibleSource(area: string, lokasi: string): boolean {
   const a = (area || '').trim().toUpperCase();
   const l = (lokasi || '').trim().toUpperCase();
-  if (!l || l === '-' || l === 'TANPA LOKASI') return false;
-  if (a === 'BLOK F' || a === 'PERBAIKAN' || a === 'ANOMALI' || a === 'WAREHOUSE' || a === 'AKSESORIS' || a === 'ONPROGRESS' || /^(NEW|BIS)\d{3}$/.test(l)) {
+  if (!l || l === '-' || l === 'TANPA LOKASI' || l === 'TRANSIT' || l === 'ONLINE' || l === 'OFFLINE') return false;
+  if (a === 'BLOK F' || a === 'PERBAIKAN' || a === 'ANOMALI' || a === 'WAREHOUSE' || a === 'WAREHOUSE 2' || a === 'AKSESORIS' || a === 'ONPROGRESS' || a === 'STAGING' || /^(NEW|BIS)\d{3}$/.test(l)) {
     return false;
   }
-  if (a === 'TRANSIT' || l === 'X' || l === 'TRANSIT' || /^X-?\d+$/.test(l)) {
+  if (a === 'TRANSIT' || l === 'X' || /^X-?\d+$/.test(l)) {
     return true;
   }
   if (a === 'KOLIAN' || a === 'KOLI' || /^[RVZ]-?\d+$/.test(l) || isSemanticKoliCode(l)) {
@@ -2850,7 +3066,8 @@ export function generateConsolidatedKoliRefillMoves(
 }
 
 export function isReplenishTargetSlot(slot: ComputedRackSlot): boolean {
-  if (!slot || slot.isUnlimitedCapacity || slot.maxCapacity <= 0) return false;
+  if (!slot || slot.isInactive || slot.isUnlimitedCapacity || slot.maxCapacity <= 0) return false;
+  if (slot.storageRole === 'REPAIR_KOLI') return false;
   if (isExcludedFromWarehouseRelocation(slot.area, slot.lokasi)) return false;
   if (isPutawayEligibleSource(slot.area, slot.lokasi)) return false;
   return true;
@@ -2951,12 +3168,12 @@ function isReplenishSourceLocation(
 ): boolean {
   const a = (area || '').trim().toUpperCase();
   const l = (lokasi || '').trim().toUpperCase();
+  if (l === 'TRANSIT' || a === 'PERBAIKAN' || a === 'SORTIR') return false;
   const isKoli =
-    a === 'KOLIAN' || a === 'KOLI' || /^[RVZ]-?\d+$/i.test(l) || isSemanticKoliCode(l);
+    a === 'KOLIAN' || a === 'KOLI' || /^[RVZX]-?\d+$/i.test(l) || l === 'X' || isSemanticKoliCode(l);
   if (isKoli) return true;
   if (sourceMode === 'KOLI_AND_TRANSIT') {
-    const isTransit = a === 'TRANSIT' || l === 'X' || l === 'TRANSIT' || /^X-?\d+$/i.test(l);
-    if (isTransit) return true;
+    if (l === 'X' || /^X-?\d+$/i.test(l)) return true;
   }
   return false;
 }
@@ -4132,7 +4349,11 @@ export function generateConsolidatedAbcdToKoliMoves(
 // 100% in-memory calculation (0 byte Supabase egress)
 // ============================================================================
 
-export type InterWarehouseDirection = 'REPLENISH_TO_MAIN' | 'PULL_FROM_MAIN';
+export type InterWarehouseDirection =
+  | 'REPLENISH_TO_MAIN'
+  | 'REPLENISH_KOLI_TO_WH2'
+  | 'PULL_FROM_MAIN'
+  | 'PULL_WH2_TO_KOLI';
 export type InterWarehouseReplenishSourceMode = 'ALL_SUPPORT' | 'KOLI_ONLY' | 'MAIN_RACKS_ONLY';
 export type InterWarehousePullTargetMode = 'AUTO_BALANCED' | 'PREFER_KOLI' | 'PREFER_RACKS';
 export type InterWarehousePullSupportFilter = 'PRIORITIZE_LOW' | 'ONLY_LOW' | 'ALL_ABUNDANT';
@@ -4246,20 +4467,33 @@ export function detectPrimaryAndSupportBuildings(
   };
 }
 
+function isKoliSlot(slot: ComputedRackSlot): boolean {
+  if (slot.storageRole === 'REPAIR_KOLI') return false;
+  if (slot.storageRole === 'ACTIVE_KOLI' || slot.storageRole === 'OVERHEAD_KOLI') return true;
+  return isKoliSlotArea(slot.area, slot.lokasi);
+}
+
 function isKoliSlotArea(area: string, lokasi: string): boolean {
   const a = (area || '').trim().toUpperCase();
   const l = (lokasi || '').trim().toUpperCase();
-  return a === 'KOLIAN' || a === 'KOLI' || /^[RVZ]-?\d+$/i.test(l) || isSemanticKoliCode(l);
+  if (l === 'TRANSIT' || a === 'PERBAIKAN' || a === 'SORTIR') return false;
+  return (
+    a === 'KOLIAN' ||
+    a === 'KOLI' ||
+    /^[RVZX]-?\d+$/i.test(l) ||
+    l === 'X' ||
+    isSemanticKoliCode(l)
+  );
 }
 
 function isTransitSlotArea(area: string, lokasi: string): boolean {
-  const a = (area || '').trim().toUpperCase();
   const l = (lokasi || '').trim().toUpperCase();
-  return a === 'TRANSIT' || l === 'X' || l === 'TRANSIT' || /^X-?\d+$/i.test(l);
+  return l === 'TRANSIT';
 }
 
 function isOperationalStorageSlot(slot: ComputedRackSlot): boolean {
   if (!slot || slot.isUnlimitedCapacity) return false;
+  if (slot.storageRole === 'REPAIR_KOLI') return false;
   if (isExcludedFromWarehouseRelocation(slot.area, slot.lokasi)) return false;
   return true;
 }
@@ -4379,7 +4613,9 @@ export function generateInterWarehouseTransferPlan(
     availableTargetRacks: [],
   };
 
-  if (!mainBuildingId || !supportBuildingId || mainBuildingId === supportBuildingId) {
+  const isSameWhKoliFlow =
+    direction === 'REPLENISH_KOLI_TO_WH2' || direction === 'PULL_WH2_TO_KOLI';
+  if (!isSameWhKoliFlow && (!mainBuildingId || !supportBuildingId || mainBuildingId === supportBuildingId)) {
     return emptyPlan;
   }
 
@@ -4436,12 +4672,29 @@ export function generateInterWarehouseTransferPlan(
 
   const mainSlots: ComputedRackSlot[] = [];
   const supportSlots: ComputedRackSlot[] = [];
+  const allActiveKoliSlots: ComputedRackSlot[] = [];
   for (const s of allSlots) {
     if (!isOperationalStorageSlot(s)) continue;
     const wh = s.warehouseId || 'gudang_1';
+    if (isKoliSlot(s) && !s.isInactive) {
+      allActiveKoliSlots.push(s);
+    }
     if (wh === mainBuildingId) mainSlots.push(s);
     else if (wh === supportBuildingId) supportSlots.push(s);
   }
+
+  // Strictly enforce active main racks vs active Koli based on user's tags (never target inactive racks)
+  const isMainTargetSlot = (s: ComputedRackSlot) =>
+    !s.isInactive && !isKoliSlot(s) && !isTransitSlotArea(s.area, s.lokasi) && s.isMainRack !== false;
+
+  const isReplenishMode =
+    direction === 'REPLENISH_TO_MAIN' || direction === 'REPLENISH_KOLI_TO_WH2';
+  const effectiveDestLabel = direction === 'REPLENISH_KOLI_TO_WH2' ? 'WH 2' : 'WH 1';
+  const effectiveSrcLabel = direction === 'REPLENISH_KOLI_TO_WH2' ? 'Koli' : 'WH 2';
+  const destPoolSlots =
+    direction === 'REPLENISH_KOLI_TO_WH2' ? supportSlots : mainSlots;
+  const sourcePoolSlots =
+    direction === 'REPLENISH_KOLI_TO_WH2' ? allActiveKoliSlots : supportSlots;
 
   const buildTotalBySku = (slots: ComputedRackSlot[], filterFn?: (s: ComputedRackSlot) => boolean) => {
     const total = new Map<string, number>();
@@ -4492,7 +4745,7 @@ export function generateInterWarehouseTransferPlan(
       }
       bins.push({
         slot: s,
-        isKoli: isKoliSlotArea(s.area, s.lokasi),
+        isKoli: isKoliSlot(s),
         isTransit: isTransitSlotArea(s.area, s.lokasi),
         safeCap,
         remainingSpace,
@@ -4503,28 +4756,28 @@ export function generateInterWarehouseTransferPlan(
     return bins;
   };
 
-  const mainStockAll = buildTotalBySku(mainSlots);
+  const mainStockAll = buildTotalBySku(mainSlots, (s) => !s.isInactive);
   const supportStockAll = buildTotalBySku(
     supportSlots,
-    (s) => !isTransitSlotArea(s.area, s.lokasi) || includeTransitInSupport
+    (s) => !s.isInactive && (!isTransitSlotArea(s.area, s.lokasi) || includeTransitInSupport)
   );
+  const destMainStock = buildTotalBySku(destPoolSlots, isMainTargetSlot);
 
-  // BRANCH A: REPLENISH RAK UTAMA (WH 2 -> WH 1)
-  if (direction === 'REPLENISH_TO_MAIN') {
+  // BRANCH A: REPLENISH RAK UTAMA (WH 2 -> WH 1  OR  KOLI -> WH 2)
+  if (isReplenishMode) {
     const sourceFilter = (s: ComputedRackSlot) => {
-      const isKoli = isKoliSlotArea(s.area, s.lokasi);
+      if (s.isInactive) return false;
+      const isKoli = isKoliSlot(s);
       const isTransit = isTransitSlotArea(s.area, s.lokasi);
       if (isTransit) return includeTransitInSupport;
+      if (direction === 'REPLENISH_KOLI_TO_WH2') return isKoli;
       if (replenishSourceMode === 'KOLI_ONLY') return isKoli;
       if (replenishSourceMode === 'MAIN_RACKS_ONLY') return !isKoli && !isTransit;
       return true;
     };
-    const filteredSupportStock = buildTotalBySku(supportSlots, sourceFilter);
+    const filteredSupportStock = buildTotalBySku(sourcePoolSlots, sourceFilter);
 
-    const targetBins = buildTargetBins(
-      mainSlots,
-      (s) => !isKoliSlotArea(s.area, s.lokasi) && !isTransitSlotArea(s.area, s.lokasi)
-    );
+    const targetBins = buildTargetBins(destPoolSlots, isMainTargetSlot);
     const availableTargetRacks = targetBins
       .filter((b) => b.remainingSpace > 0)
       .map((b) => ({
@@ -4556,7 +4809,10 @@ export function generateInterWarehouseTransferPlan(
 
     filteredSupportStock.byLoc.forEach((srcEntries, skuUp) => {
       const supportTotalQty = filteredSupportStock.total.get(skuUp) || 0;
-      const mainQty = mainStockAll.total.get(skuUp) || 0;
+      const mainQty =
+        direction === 'REPLENISH_KOLI_TO_WH2'
+          ? destMainStock.total.get(skuUp) || 0
+          : mainStockAll.total.get(skuUp) || 0;
       let alreadyQueuedToMain = 0;
       for (const b of targetBins) {
         alreadyQueuedToMain += queuedInByLocSku.get(`${b.slot.lokasi.toUpperCase()}__${skuUp}`) || 0;
@@ -4569,7 +4825,7 @@ export function generateInterWarehouseTransferPlan(
 
       const sortedSources = srcEntries
         .map((e) => {
-          const isKoli = isKoliSlotArea(e.slot.area, e.slot.lokasi);
+          const isKoli = isKoliSlot(e.slot);
           const isTransit = isTransitSlotArea(e.slot.area, e.slot.lokasi);
           const keepBuf = !isKoli && !isTransit ? Math.max(0, keepSupportRackBuffer) : 0;
           const takeable = Math.max(0, e.available - keepBuf);
@@ -4679,16 +4935,16 @@ export function generateInterWarehouseTransferPlan(
         if (matchedExisting) reasonParts.push('Satukan rak yang sama');
         reasonParts.push(
           isEmpty
-            ? `WH 1 kosong · WH 2 ada ${cand.supportTotalQty} pcs`
-            : `WH 1 sisa ${cand.mainQty} · WH 2 ada ${cand.supportTotalQty} pcs`
+            ? `${effectiveDestLabel} kosong · ${effectiveSrcLabel} ada ${cand.supportTotalQty} pcs`
+            : `${effectiveDestLabel} sisa ${cand.mainQty} · ${effectiveSrcLabel} ada ${cand.supportTotalQty} pcs`
         );
 
         items.push({
-          id: `rpl_${nowTs}_${seq++}`,
+          id: `${direction === 'REPLENISH_KOLI_TO_WH2' ? 'rp2' : 'rpl'}_${nowTs}_${seq++}`,
           key: `${src.slot.lokasi.toUpperCase()}::${bin.slot.lokasi.toUpperCase()}::${cand.sku}`,
           direction,
-          fromWarehouseId: supportBuildingId,
-          toWarehouseId: mainBuildingId,
+          fromWarehouseId: src.slot.warehouseId || supportBuildingId,
+          toWarehouseId: bin.slot.warehouseId || (direction === 'REPLENISH_KOLI_TO_WH2' ? supportBuildingId : mainBuildingId),
           fromLokasi: src.slot.lokasi,
           fromArea: src.slot.area,
           toLokasi: bin.slot.lokasi,
@@ -4734,11 +4990,16 @@ export function generateInterWarehouseTransferPlan(
     };
   }
 
-  // BRANCH B: TARIK DARI RAK UTAMA (WH 1 -> WH 2)
-  const supportTargetBins = buildTargetBins(
-    supportSlots,
-    (s) => !isTransitSlotArea(s.area, s.lokasi)
-  );
+  // BRANCH B: TARIK DARI RAK UTAMA (WH 1 -> WH 2  OR  WH 2 -> KOLI)
+  const isPullWh2ToKoli = direction === 'PULL_WH2_TO_KOLI';
+  const pullSourcePool = isPullWh2ToKoli ? supportSlots : mainSlots;
+  const pullTargetPool = isPullWh2ToKoli ? allActiveKoliSlots : supportSlots;
+  const pullTargetFilter = (s: ComputedRackSlot) => {
+    if (s.isInactive || isTransitSlotArea(s.area, s.lokasi)) return false;
+    if (isPullWh2ToKoli) return isKoliSlot(s);
+    return true;
+  };
+  const supportTargetBins = buildTargetBins(pullTargetPool, pullTargetFilter);
 
   const availableTargetRacks = supportTargetBins
     .filter((b) => b.remainingSpace > 0)
@@ -4764,6 +5025,7 @@ export function generateInterWarehouseTransferPlan(
     mainTotalQty: number;
     supportTotalQty: number;
     isOverloadRack: boolean;
+    isInactiveSource: boolean;
     moveQty: number;
     meta: ReturnType<typeof getSkuMeta>;
     priorityScore: number;
@@ -4771,10 +5033,15 @@ export function generateInterWarehouseTransferPlan(
 
   const pullCandidates: PullCandidate[] = [];
   const evaluatedSkuSet = new Set<string>();
+  const koliTotalBySku = buildTotalBySku(allActiveKoliSlots, (s) => !s.isInactive).total;
+  const wh2MainStockAll = buildTotalBySku(supportSlots, (s) => !isKoliSlot(s) && !isTransitSlotArea(s.area, s.lokasi)).total;
 
-  for (const s of mainSlots) {
-    if (isKoliSlotArea(s.area, s.lokasi) || isTransitSlotArea(s.area, s.lokasi)) continue;
-    const isOverloadRack = s.maxCapacity > 0 && s.currentQty > s.maxCapacity;
+  for (const s of pullSourcePool) {
+    if (isKoliSlot(s) || isTransitSlotArea(s.area, s.lokasi)) continue;
+    // Allow inactive racks with stock > 0 to be pulled out cleanly in PULL_WH2_TO_KOLI mode!
+    if (s.isInactive && !isPullWh2ToKoli) continue;
+    const isInactiveSource = Boolean(s.isInactive);
+    const isOverloadRack = !isInactiveSource && s.maxCapacity > 0 && s.currentQty > s.maxCapacity;
     const locUp = s.lokasi.toUpperCase();
 
     for (const it of s.items || []) {
@@ -4787,25 +5054,31 @@ export function generateInterWarehouseTransferPlan(
       const srcAvail = Math.max(0, srcQty - reserved - queuedOut);
       if (srcAvail <= 0) continue;
 
-      const mainTotalQty = mainStockAll.total.get(skuUp) || 0;
-      const supportTotalQty = supportStockAll.total.get(skuUp) || 0;
+      const mainTotalQty = isPullWh2ToKoli
+        ? wh2MainStockAll.get(skuUp) || 0
+        : mainStockAll.total.get(skuUp) || 0;
+      const supportTotalQty = isPullWh2ToKoli
+        ? koliTotalBySku.get(skuUp) || 0
+        : supportStockAll.total.get(skuUp) || 0;
       const isSupportLow = supportTotalQty <= supportLowThreshold;
 
       const qualifiesByExcess = mainTotalQty >= excessMin || srcQty >= excessMin;
       const qualifiesByOverload = includeOverloadRacks && isOverloadRack && srcQty > keepBuf;
-      if (!qualifiesByExcess && !qualifiesByOverload) continue;
-      if (pullSupportFilter === 'ONLY_LOW' && !isSupportLow) continue;
+      if (!isInactiveSource && !qualifiesByExcess && !qualifiesByOverload) continue;
+      if (!isInactiveSource && pullSupportFilter === 'ONLY_LOW' && !isSupportLow) continue;
 
       evaluatedSkuSet.add(skuUp);
 
-      const maxPullKeepingBuffer = Math.max(0, Math.min(srcAvail, srcQty - keepBuf));
+      const effectiveKeep = isInactiveSource ? 0 : keepBuf;
+      const maxPullKeepingBuffer = Math.max(0, Math.min(srcAvail, srcQty - effectiveKeep));
       if (maxPullKeepingBuffer <= 0) continue;
-      const desiredByPct = Math.round(srcQty * pct);
+      const desiredByPct = isInactiveSource ? maxPullKeepingBuffer : Math.round(srcQty * pct);
       const moveQty = Math.max(1, Math.min(maxPullKeepingBuffer, Math.max(1, desiredByPct)));
 
       const meta = getSkuMeta(skuUp, it.nama_produk, it.size);
 
       let score = 0;
+      if (isInactiveSource) score += 20000;
       if (pullSupportFilter === 'PRIORITIZE_LOW' && isSupportLow) {
         score += supportTotalQty === 0 ? 12000 : 8000;
       }
@@ -4820,6 +5093,7 @@ export function generateInterWarehouseTransferPlan(
         mainTotalQty,
         supportTotalQty,
         isOverloadRack,
+        isInactiveSource,
         moveQty,
         meta,
         priorityScore: score,
@@ -4886,22 +5160,26 @@ export function generateInterWarehouseTransferPlan(
     if (cand.meta.baseModel) bin.existingBaseModels.add(cand.meta.baseModel);
 
     const reasonParts: string[] = [];
-    if (cand.isOverloadRack) {
+    if (cand.isInactiveSource) {
+      reasonParts.push(`Rak ${cand.srcSlot.lokasi} non-aktif (kosongkan stok)`);
+    } else if (cand.isOverloadRack) {
       reasonParts.push(`Rak ${cand.srcSlot.lokasi} overload (${cand.srcSlot.currentQty}/${cand.srcSlot.maxCapacity})`);
     }
-    if (matchedExisting) reasonParts.push('Satukan stok di WH 2');
+    if (matchedExisting) reasonParts.push(isPullWh2ToKoli ? 'Satukan stok di Koli' : 'Satukan stok di WH 2');
     reasonParts.push(
-      cand.supportTotalQty === 0
+      isPullWh2ToKoli
+        ? `WH 2 ${cand.mainTotalQty} pcs · Koli ${cand.supportTotalQty} pcs · sisa ${cand.srcQty - actualQty} pcs`
+        : cand.supportTotalQty === 0
         ? `WH 1 berlebih (${cand.mainTotalQty} pcs) · WH 2 kosong`
         : `WH 1 ${cand.mainTotalQty} pcs · WH 2 ${cand.supportTotalQty} pcs · sisa ${cand.srcQty - actualQty} pcs`
     );
 
     items.push({
-      id: `trk_${nowTs}_${seq++}`,
+      id: `${isPullWh2ToKoli ? 'tk2' : 'trk'}_${nowTs}_${seq++}`,
       key: `${cand.srcSlot.lokasi.toUpperCase()}::${bin.slot.lokasi.toUpperCase()}::${cand.sku}`,
       direction,
-      fromWarehouseId: mainBuildingId,
-      toWarehouseId: supportBuildingId,
+      fromWarehouseId: cand.srcSlot.warehouseId || (isPullWh2ToKoli ? supportBuildingId : mainBuildingId),
+      toWarehouseId: bin.slot.warehouseId || supportBuildingId,
       fromLokasi: cand.srcSlot.lokasi,
       fromArea: cand.srcSlot.area,
       toLokasi: bin.slot.lokasi,
@@ -4914,10 +5192,10 @@ export function generateInterWarehouseTransferPlan(
       categoryLabel: cand.meta.categoryLabel,
       sourceWhTotalQty: cand.mainTotalQty,
       targetWhTotalQty: cand.supportTotalQty,
-      sourceLocAvailableQty: Math.max(0, Math.min(cand.srcAvail, cand.srcQty - keepBuf)),
+      sourceLocAvailableQty: Math.max(0, Math.min(cand.srcAvail, cand.isInactiveSource ? cand.srcQty : cand.srcQty - keepBuf)),
       sourceLocMaxCap: cand.srcSlot.maxCapacity,
       recommendedQty: actualQty,
-      urgency: cand.isOverloadRack ? 'OVERLOAD_SUMBER' : 'BERLEBIH',
+      urgency: cand.isOverloadRack || cand.isInactiveSource ? 'OVERLOAD_SUMBER' : 'BERLEBIH',
       reasonLabel: reasonParts.join(' · '),
       matchedExistingTargetRack: matchedExisting,
     });

@@ -180,4 +180,23 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
 - **Metadata Rute Lazy & Output Ganda (`interWarehouseTransferService.ts`)**:
   - `picking_list.lokasi` tetap menyimpan **exact `fromLokasi`** agar scan `#OUT` tetap 100% akurat. Pemetaan `toLokasi` per baris disimpan di `wms_system_docs` (`rack_replenish_transfer_meta_v1`, max 120 dokumen, lazy fetch hanya jika ada SJ `RPL-/TRK-/RLK-`, **0 byte egress** untuk sesi lain).
   - Surat Jalan A4 Picking wajib memakai **QR lokal `#OUT [invoice_picking]`** (`qrcode`), menampilkan `Rak Asal` & `Rak Tujuan` terpisah, `[ ] #OUT / [ ] #IN`, dan 3 tanda tangan.
-- **Pusat Alat Kapasitas Terpadu (`RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`)**: Semua alat (Replenish WH 1, Tarik ke WH 2, Isi Rak Kosong, Relokasi Rak, Tugas Putaway, Saran Penataan, Stock Take Ulang, Denah 2D/3D, Setup Kapasitas) wajib terkelompok rapi dalam **Pusat Alat Kapasitas** (Desktop 3 grup collapsible default terbuka + Mobile grid 4×2 `48px` bebas tabrakan Bottom Dock).
+- **Pusat Alat Kapasitas Terpadu (`RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`)**: Semua alat (Replenish WH 1, Koli → WH 2, Tarik ke WH 2, WH 2 → Koli, Isi Rak Kosong, Relokasi Rak, Tugas Putaway, Saran Penataan, Stock Take Ulang, Denah 2D/3D, Setup Kapasitas) wajib terkelompok rapi dalam **Pusat Alat Kapasitas** (Desktop 3 grup collapsible default terbuka + Mobile grid 3×3 `48px` bebas tabrakan Bottom Dock).
+
+---
+
+## 10. Tag `Rak Utama`, Klasifikasi Koli Aktif/Atas/Perbaikan & Lokasi Aktif / Non-Aktif (`v2.89.0`)
+
+- **4 Mode Replenish & Tarik (`generateInterWarehouseTransferPlan`, `interWarehouseTransferService.ts`)**:
+  - `REPLENISH_TO_MAIN` (`RPL-`): WH 2 → WH 1 Rak Utama (`A–E`).
+  - `REPLENISH_KOLI_TO_WH2` (`RP2-`): Koli Aktif (`R/V/Z/X` & `K+Prefix`) → WH 2 Rak Utama (`F–J`, evaluasi stok WH 2 mandiri).
+  - `PULL_FROM_MAIN` (`TRK-`): WH 1 Rak Utama → WH 2 (Rak Utama & Koli).
+  - `PULL_WH2_TO_KOLI` (`TK2-`): WH 2 Rak Utama (+ rak Non-Aktif yang masih berisi stok fisik) → Koli Aktif.
+- **Klasifikasi Role Zona (`resolveZoneStorageRole`, `resolveZoneIsMainRack`, `storageRole`, `isMainRack`)**:
+  - `MAIN_RACK` (`A–E` WH 1, `F–J` WH 2 — bisa di-tag khusus pada zona mana pun).
+  - `ACTIVE_KOLI` (`R, V, Z, X`). Literal `'TRANSIT'` bukan Koli Aktif!
+  - `OVERHEAD_KOLI` (`K` + prefix rak utama, mis. `KA001–KA004`, `KF001–KF004`, `KI001–KI004`).
+  - `REPAIR_KOLI` (`CC, DF, PMK, SORTIR, TRANSIT`) — selalu dikecualikan dari replenish, putaway, dan picking otomatis.
+- **Status Aktif / Non-Aktif & Invarian Anti-Stok-Tersembunyi (`isActive`, `inactiveRanges`, `parseInactiveLocationsSet`)**:
+  - `RackZoneRule` mendukung `isActive: false` (seluruh zona, mis. `I/J`) dan `inactiveRanges` parsial (mis. `F025-F048`, `25-48, 50`); `RackLocationOverride` mendukung `isActive` & `isMainRack`.
+  - Di `computeAllRackSlots()`: lokasi Non-Aktif dengan **`currentQty === 0` WAJIB disembunyikan** (`return`) dari kapasitas, `%`, grid, tabel, & replenish; lokasi Non-Aktif dengan **`currentQty > 0` WAJIB tetap tampil** berflag `isInactive: true` (badge `NON-AKTIF`) namun dikecualikan dari akumulasi kapasitas & target replenish (bisa dikosongkan lewat `TK2-` atau Relokasi).
+- **Preset 1-Klik Aman**: Di `InventoryAreaLocationSetupTab.tsx` → `Prefix & Zona Rak`, gunakan tombol **`Preset Standar WH 1/2 & Koli`** dengan konfirmasi inline (dilarang mengubah DB produksi diam-diam).

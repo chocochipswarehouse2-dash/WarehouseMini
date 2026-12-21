@@ -156,8 +156,36 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
   );
   const mainLabel = mainBuilding?.shortName || 'Warehouse 1';
   const supportLabel = supportBuilding?.shortName || 'Warehouse 2';
-  const fromWhName = direction === 'REPLENISH_TO_MAIN' ? supportLabel : mainLabel;
-  const toWhName = direction === 'REPLENISH_TO_MAIN' ? mainLabel : supportLabel;
+  const isReplenishMode =
+    direction === 'REPLENISH_TO_MAIN' || direction === 'REPLENISH_KOLI_TO_WH2';
+  const fromWhName =
+    direction === 'REPLENISH_TO_MAIN'
+      ? supportLabel
+      : direction === 'REPLENISH_KOLI_TO_WH2'
+      ? 'Koli Aktif'
+      : direction === 'PULL_FROM_MAIN'
+      ? mainLabel
+      : supportLabel;
+  const toWhName =
+    direction === 'REPLENISH_TO_MAIN'
+      ? mainLabel
+      : direction === 'REPLENISH_KOLI_TO_WH2'
+      ? supportLabel
+      : direction === 'PULL_FROM_MAIN'
+      ? supportLabel
+      : 'Koli Aktif';
+  const srcColLabel =
+    direction === 'REPLENISH_KOLI_TO_WH2'
+      ? 'Koli'
+      : direction === 'PULL_WH2_TO_KOLI'
+      ? supportLabel
+      : mainLabel;
+  const dstColLabel =
+    direction === 'REPLENISH_KOLI_TO_WH2'
+      ? supportLabel
+      : direction === 'PULL_WH2_TO_KOLI'
+      ? 'Koli'
+      : supportLabel;
 
   // Compute plan strictly in memory (0 byte egress, guarded by isOpen)
   const plan = useMemo(() => {
@@ -346,15 +374,21 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
 
   const handleCopyDraftWa = async () => {
     const targetRec: TransferPickingMetaRecord = createdRecord || {
-      no_sj: direction === 'REPLENISH_TO_MAIN' ? 'DRAFT-RPL' : 'DRAFT-TRK',
+      no_sj:
+        direction === 'REPLENISH_TO_MAIN'
+          ? 'DRAFT-RPL'
+          : direction === 'REPLENISH_KOLI_TO_WH2'
+          ? 'DRAFT-RP2'
+          : direction === 'PULL_FROM_MAIN'
+          ? 'DRAFT-TRK'
+          : 'DRAFT-TK2',
       invoice_picking: '',
       direction,
       fromBuildingName: fromWhName,
       toBuildingName: toWhName,
-      title:
-        direction === 'REPLENISH_TO_MAIN'
-          ? `Replenish ${fromWhName} → ${toWhName}`
-          : `Tarik ${fromWhName} → ${toWhName}`,
+      title: isReplenishMode
+        ? `Replenish ${fromWhName} → ${toWhName}`
+        : `Tarik ${fromWhName} → ${toWhName}`,
       createdBy: currentUser,
       createdAt: new Date().toISOString(),
       note: note.trim() || undefined,
@@ -442,17 +476,31 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
         : 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800';
     const badgeText =
       it.urgency === 'KRITIS_KOSONG'
-        ? 'Kosong WH 1'
+        ? `Kosong ${dstColLabel}`
         : it.urgency === 'TIPIS'
-        ? 'Tipis WH 1'
+        ? `Tipis ${dstColLabel}`
         : it.urgency === 'OVERLOAD_SUMBER'
-        ? 'Rak Overload'
-        : 'Berlebih WH 1';
+        ? it.reasonLabel.includes('non-aktif')
+          ? 'Non-Aktif'
+          : 'Rak Overload'
+        : `Berlebih ${srcColLabel}`;
 
-    const wh1Qty =
-      direction === 'REPLENISH_TO_MAIN' ? it.targetWhTotalQty : it.sourceWhTotalQty;
-    const wh2Qty =
-      direction === 'REPLENISH_TO_MAIN' ? it.sourceWhTotalQty : it.targetWhTotalQty;
+    const firstQty = isReplenishMode ? it.targetWhTotalQty : it.sourceWhTotalQty;
+    const secondQty = isReplenishMode ? it.sourceWhTotalQty : it.targetWhTotalQty;
+    const firstLabel = isReplenishMode
+      ? direction === 'REPLENISH_KOLI_TO_WH2'
+        ? supportLabel
+        : mainLabel
+      : direction === 'PULL_WH2_TO_KOLI'
+      ? supportLabel
+      : mainLabel;
+    const secondLabel = isReplenishMode
+      ? direction === 'REPLENISH_KOLI_TO_WH2'
+        ? 'Koli'
+        : supportLabel
+      : direction === 'PULL_WH2_TO_KOLI'
+      ? 'Koli'
+      : supportLabel;
 
     return (
       <div
@@ -491,27 +539,27 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                   <span className="font-mono text-slate-600 dark:text-slate-300">{it.sku}</span>
                   <span>
-                    {mainLabel}:{' '}
+                    {firstLabel}:{' '}
                     <strong
                       className={`font-mono tabular-nums ${
-                        wh1Qty === 0
+                        firstQty === 0
                           ? 'text-rose-600 dark:text-rose-400'
                           : 'text-slate-800 dark:text-slate-200'
                       }`}
                     >
-                      {wh1Qty} pcs
+                      {firstQty} pcs
                     </strong>
                   </span>
                   <span>
-                    {supportLabel}:{' '}
+                    {secondLabel}:{' '}
                     <strong
                       className={`font-mono tabular-nums ${
-                        wh2Qty === 0
+                        secondQty === 0
                           ? 'text-rose-600 dark:text-rose-400'
                           : 'text-slate-800 dark:text-slate-200'
                       }`}
                     >
-                      {wh2Qty} pcs
+                      {secondQty} pcs
                     </strong>
                   </span>
                 </div>
@@ -608,28 +656,50 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
             {/* Direction Switcher */}
             {!createdRecord && (
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex p-0.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 max-w-full overflow-x-auto no-scrollbar">
+                <div className="inline-flex p-0.5 rounded-xl bg-slate-200/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 max-w-full overflow-x-auto no-scrollbar gap-0.5">
                   <button
                     type="button"
                     onClick={() => setDirection('REPLENISH_TO_MAIN')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                    className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
                       direction === 'REPLENISH_TO_MAIN'
                         ? 'bg-white dark:bg-[#131d31] text-slate-900 dark:text-white shadow-2xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
                     }`}
                   >
-                    Replenish {mainLabel} ({supportLabel} → {mainLabel})
+                    Replenish {mainLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDirection('REPLENISH_KOLI_TO_WH2')}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                      direction === 'REPLENISH_KOLI_TO_WH2'
+                        ? 'bg-white dark:bg-[#131d31] text-slate-900 dark:text-white shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    }`}
+                  >
+                    Koli → {supportLabel}
                   </button>
                   <button
                     type="button"
                     onClick={() => setDirection('PULL_FROM_MAIN')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                    className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
                       direction === 'PULL_FROM_MAIN'
                         ? 'bg-white dark:bg-[#131d31] text-slate-900 dark:text-white shadow-2xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
                     }`}
                   >
-                    Tarik ke {supportLabel} ({mainLabel} → {supportLabel})
+                    Tarik {mainLabel} → {supportLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDirection('PULL_WH2_TO_KOLI')}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                      direction === 'PULL_WH2_TO_KOLI'
+                        ? 'bg-white dark:bg-[#131d31] text-slate-900 dark:text-white shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    }`}
+                  >
+                    Tarik {supportLabel} → Koli
                   </button>
                 </div>
 
@@ -772,11 +842,11 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
               </div>
 
               <div className={`${showFiltersMobile ? 'block' : 'hidden'} sm:block`}>
-                {direction === 'REPLENISH_TO_MAIN' ? (
+                {isReplenishMode ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
                     <div className="space-y-1">
                       <div className="text-[10.5px] font-bold text-slate-500">
-                        Kurang/Kosong di {mainLabel}
+                        Kurang/Kosong di {toWhName}
                       </div>
                       <div className="flex flex-wrap gap-1">
                         {[
@@ -810,7 +880,7 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
 
                     <div className="space-y-1">
                       <div className="text-[10.5px] font-bold text-slate-500">
-                        Melimpah di {supportLabel}
+                        Melimpah di {fromWhName}
                       </div>
                       <div className="flex flex-wrap gap-1">
                         {[3, 6, 10, 15].map((val) => (
@@ -857,33 +927,30 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
 
                     <div className="space-y-1">
                       <div className="text-[10.5px] font-bold text-slate-500">
-                        Sumber Stok {supportLabel}
+                        Sumber Stok {fromWhName}
                       </div>
-                      <select
-                        value={replenishSourceMode}
-                        onChange={(e) =>
-                          setReplenishSourceMode(e.target.value as InterWarehouseReplenishSourceMode)
-                        }
-                        className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
-                      >
-                        <option value="ALL_SUPPORT">Semua (Koli dulu, lalu Rak)</option>
-                        <option value="KOLI_ONLY">Hanya Koli (R/V/Z/KF/KG/KH)</option>
-                        <option value="MAIN_RACKS_ONLY">Hanya Rak (F/G/H)</option>
-                      </select>
-                      <label className="inline-flex items-center gap-1.5 text-[10.5px] text-slate-600 dark:text-slate-400 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={includeTransitInSupport}
-                          onChange={(e) => setIncludeTransitInSupport(e.target.checked)}
-                          className="rounded border-slate-300 text-indigo-600"
-                        />
-                        <span>Sertakan Transit (X)</span>
-                      </label>
+                      {direction === 'REPLENISH_KOLI_TO_WH2' ? (
+                        <div className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                          Koli Aktif (R/V/Z/X &amp; K+Rak)
+                        </div>
+                      ) : (
+                        <select
+                          value={replenishSourceMode}
+                          onChange={(e) =>
+                            setReplenishSourceMode(e.target.value as InterWarehouseReplenishSourceMode)
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                        >
+                          <option value="ALL_SUPPORT">Semua (Koli dulu, lalu Rak)</option>
+                          <option value="KOLI_ONLY">Hanya Koli (R/V/Z/X/K+Rak)</option>
+                          <option value="MAIN_RACKS_ONLY">Hanya Rak ({supportLabel})</option>
+                        </select>
+                      )}
                     </div>
 
                     <div className="space-y-1">
                       <div className="text-[10.5px] font-bold text-slate-500">
-                        Plafon {mainLabel} &amp; Sisa Rak {supportLabel}
+                        Plafon {toWhName}{direction === 'REPLENISH_TO_MAIN' ? ` & Sisa Rak ${supportLabel}` : ''}
                       </div>
                       <div className="flex items-center gap-1.5">
                         <select
@@ -895,16 +962,18 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
                           <option value={85}>Plafon 85%</option>
                           <option value={100}>Plafon 100%</option>
                         </select>
-                        <select
-                          value={keepSupportRackBuffer}
-                          onChange={(e) => setKeepSupportRackBuffer(Number(e.target.value))}
-                          className="flex-1 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-mono font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
-                          title="Sisakan pcs di rak F/G/H agar tidak kosong"
-                        >
-                          <option value={0}>Sisa 0</option>
-                          <option value={2}>Sisa 2</option>
-                          <option value={4}>Sisa 4</option>
-                        </select>
+                        {direction === 'REPLENISH_TO_MAIN' && (
+                          <select
+                            value={keepSupportRackBuffer}
+                            onChange={(e) => setKeepSupportRackBuffer(Number(e.target.value))}
+                            className="flex-1 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-mono font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                            title="Sisakan pcs di rak WH 2 agar tidak kosong"
+                          >
+                            <option value={0}>Sisa 0</option>
+                            <option value={2}>Sisa 2</option>
+                            <option value={4}>Sisa 4</option>
+                          </select>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1144,16 +1213,16 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
                 <div className="py-12 text-center space-y-2.5 bg-slate-50 dark:bg-[#0E1420] rounded-2xl border border-slate-200 dark:border-slate-800 p-6">
                   <Package className="w-9 h-9 text-slate-300 dark:text-slate-700 mx-auto" />
                   <div className="text-sm font-bold text-slate-800 dark:text-white">
-                    {direction === 'REPLENISH_TO_MAIN'
-                      ? `Belum Ada Produk yang Perlu Di-Replenish ke ${mainLabel}`
-                      : `Belum Ada Produk yang Perlu Ditarik ke ${supportLabel}`}
+                    {isReplenishMode
+                      ? `Belum Ada Produk yang Perlu Di-Replenish ke ${toWhName}`
+                      : `Belum Ada Produk yang Perlu Ditarik ke ${toWhName}`}
                   </div>
                   <p className="text-xs text-slate-500 max-w-lg mx-auto leading-relaxed">
-                    {direction === 'REPLENISH_TO_MAIN'
-                      ? `Tidak ditemukan produk dengan stok ${mainLabel} ${
+                    {isReplenishMode
+                      ? `Tidak ditemukan produk dengan stok ${toWhName} ${
                           onlyZeroInMain ? '0 pcs' : `≤ ${mainLowThreshold} pcs`
-                        } dan stok ${supportLabel} ≥ ${supportAbundantThreshold} pcs. Longgarkan batas variabel di atas untuk melihat kandidat lain.`
-                      : `Tidak ditemukan produk dengan stok ${mainLabel} ≥ ${mainExcessThreshold} pcs yang tersisa di atas buffer aman ${mainKeepBuffer} pcs. Turunkan batas berlebih atau ubah kondisi ${supportLabel}.`}
+                        } dan stok ${fromWhName} ≥ ${supportAbundantThreshold} pcs. Longgarkan batas variabel di atas untuk melihat kandidat lain.`
+                      : `Tidak ditemukan produk dengan stok ${fromWhName} ≥ ${mainExcessThreshold} pcs yang tersisa di atas buffer aman ${mainKeepBuffer} pcs. Turunkan batas berlebih atau ubah kondisi ${toWhName}.`}
                   </p>
                 </div>
               ) : viewMode === 'LIST' ? (
@@ -1201,7 +1270,7 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
             {/* Footer */}
             <div className="px-4 py-3 md:px-6 md:py-3.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0E1420] flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div className="text-[11px] text-slate-500 hidden md:block">
-                Membuat Tugas Picking di aplikasi ({direction === 'REPLENISH_TO_MAIN' ? 'RPL' : 'TRK'}) sekaligus mencetak Surat Jalan A4 ber-QR <span className="font-mono font-bold">#OUT</span>.
+                Membuat Tugas Picking di aplikasi ({direction === 'REPLENISH_TO_MAIN' ? 'RPL' : direction === 'REPLENISH_KOLI_TO_WH2' ? 'RP2' : direction === 'PULL_FROM_MAIN' ? 'TRK' : 'TK2'}) sekaligus mencetak Surat Jalan A4 ber-QR <span className="font-mono font-bold">#OUT</span>.
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2 w-full md:w-auto">
                 <button

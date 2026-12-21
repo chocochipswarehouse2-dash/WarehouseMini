@@ -8933,7 +8933,9 @@ export async function createPickingSuratJalanSupabase(
   const dateStr = nowIso.slice(2, 10).replace(/-/g, ''); // YYMMDD
   let tipeCode = 'SJL';
   if (cleanNoSj.startsWith('RPL-')) tipeCode = 'RPL';
+  else if (cleanNoSj.startsWith('RP2-')) tipeCode = 'RP2';
   else if (cleanNoSj.startsWith('TRK-')) tipeCode = 'TRK';
+  else if (cleanNoSj.startsWith('TK2-')) tipeCode = 'TK2';
   else if (cleanNoSj.startsWith('RLK-')) tipeCode = 'RLK';
   else if (cleanNoSj.includes('SPS')) tipeCode = 'SPS';
   else if (cleanNoSj.startsWith('RTR')) tipeCode = 'RTR';
@@ -9038,7 +9040,7 @@ export async function createPickingSuratJalanSupabase(
   // 0B. Level 2 Atomic Hard-Lock RPC (PostgreSQL pg_advisory_xact_lock) across all 4 channels
   //     Falls back transparently to Level 1 live reservation check when SQL RPC is not yet installed.
   //     Inter-warehouse replenish/pull/relocation tasks (RPL-/TRK-/RLK-) preserve their explicit source rack.
-  const isExplicitRackTransferSj = /^(RPL|TRK|RLK)-/.test(cleanNoSj);
+  const isExplicitRackTransferSj = /^(RPL|RP2|TRK|TK2|RLK)-/.test(cleanNoSj);
   let finalItemsToPersist: PickingListItem[] = newItems;
   let resolvedFinalInvoice = finalInvoice;
   let persistedViaAtomicRpc = false;

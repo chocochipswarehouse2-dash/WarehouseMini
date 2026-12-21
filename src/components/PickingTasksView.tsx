@@ -2429,15 +2429,37 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
         }
         const dir = upperSj.startsWith('RPL-')
           ? 'REPLENISH_TO_MAIN'
+          : upperSj.startsWith('RP2-')
+          ? 'REPLENISH_KOLI_TO_WH2'
           : upperSj.startsWith('TRK-')
           ? 'PULL_FROM_MAIN'
+          : upperSj.startsWith('TK2-')
+          ? 'PULL_WH2_TO_KOLI'
           : 'RELOCATION';
         meta = {
           no_sj: upperSj,
           invoice_picking: invCode,
           direction: dir,
-          fromBuildingName: dir === 'REPLENISH_TO_MAIN' ? 'Warehouse 2' : dir === 'PULL_FROM_MAIN' ? 'Warehouse 1' : 'Gudang',
-          toBuildingName: dir === 'REPLENISH_TO_MAIN' ? 'Warehouse 1' : dir === 'PULL_FROM_MAIN' ? 'Warehouse 2' : 'Rak Tujuan',
+          fromBuildingName:
+            dir === 'REPLENISH_TO_MAIN'
+              ? 'Warehouse 2'
+              : dir === 'REPLENISH_KOLI_TO_WH2'
+              ? 'Koli Aktif'
+              : dir === 'PULL_FROM_MAIN'
+              ? 'Warehouse 1'
+              : dir === 'PULL_WH2_TO_KOLI'
+              ? 'Warehouse 2'
+              : 'Gudang',
+          toBuildingName:
+            dir === 'REPLENISH_TO_MAIN'
+              ? 'Warehouse 1'
+              : dir === 'REPLENISH_KOLI_TO_WH2'
+              ? 'Warehouse 2'
+              : dir === 'PULL_FROM_MAIN'
+              ? 'Warehouse 2'
+              : dir === 'PULL_WH2_TO_KOLI'
+              ? 'Koli Aktif'
+              : 'Rak Tujuan',
           title: group.tujuan || 'Transfer Antar Gudang',
           createdBy: group.picker_name || currentUser || 'Admin',
           createdAt: group.items[0]?.created_at || new Date().toISOString(),

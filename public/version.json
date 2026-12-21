@@ -1,11 +1,13 @@
 {
-  "version": "v2.88.2",
-  "versionCode": 1082,
+  "version": "v2.89.0",
+  "versionCode": 1090,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1082-0904",
-  "releaseTitle": "WMS v2.88.2 — Perjelas Label Tag Scan Out via WA Grup",
+  "buildHash": "wms-261221-v1090-0926",
+  "releaseTitle": "WMS v2.89.0 — Replenish Koli->WH 2, Tag Rak Utama, Peran Koli & Lokasi Non-Aktif",
   "releaseNotes": [
-    "Mengubah label header menjadi Tag Scan Out WA dan footer menjadi Tag Scan Out via WA Grup agar tidak disalahartikan sebagai balasan selesai ambil tanpa scan out barang"
+    "Replenish & Tarik 4 mode: WH 2 ke WH 1 (RPL-), Koli ke WH 2 F-J (RP2-), WH 1 ke WH 2 (TRK-), dan WH 2 ke Koli (TK2-) lengkap Tugas Picking & SJ A4 QR #OUT",
+    "Setup lokasi mendukung Tag Rak Utama (isMainRack), peran Koli Aktif (R/V/Z/X), Koli Atas (K+Prefix), Koli Perbaikan (CC/DF/PMK/TRANSIT) & preset 1-klik aman",
+    "Status Aktif/Non-Aktif penuh zona (I/J) maupun rentang parsial (mis. F025-F048): lokasi kosong disembunyikan total, yang masih berstok tetap tampil berbadge NON-AKTIF"
   ],
   "minSupportedVersion": "v2.0.0"
 }

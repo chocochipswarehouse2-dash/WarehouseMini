@@ -15,18 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.88.2",
-  "versionCode": 1082,
+  "version": "v2.89.0",
+  "versionCode": 1090,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1082-0904",
-  "releaseTitle": "WMS v2.88.2 — Perjelas Label Tag Scan Out via WA Grup",
+  "buildHash": "wms-261221-v1090-0926",
+  "releaseTitle": "WMS v2.89.0 — Replenish Koli->WH 2, Tag Rak Utama, Peran Koli & Lokasi Non-Aktif",
   "releaseNotes": [
-    "Mengubah label header menjadi Tag Scan Out WA dan footer menjadi Tag Scan Out via WA Grup agar tidak disalahartikan sebagai balasan selesai ambil tanpa scan out barang"
+    "Replenish & Tarik 4 mode: WH 2 ke WH 1 (RPL-), Koli ke WH 2 F-J (RP2-), WH 1 ke WH 2 (TRK-), dan WH 2 ke Koli (TK2-) lengkap Tugas Picking & SJ A4 QR #OUT",
+    "Setup lokasi mendukung Tag Rak Utama (isMainRack), peran Koli Aktif (R/V/Z/X), Koli Atas (K+Prefix), Koli Perbaikan (CC/DF/PMK/TRANSIT) & preset 1-klik aman",
+    "Status Aktif/Non-Aktif penuh zona (I/J) maupun rentang parsial (mis. F025-F048): lokasi kosong disembunyikan total, yang masih berstok tetap tampil berbadge NON-AKTIF"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.88.2",
+    "versionCode": 1082,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1082-0904",
+    "releaseTitle": "WMS v2.88.2 — Perjelas Label Tag Scan Out via WA Grup",
+    "releaseNotes": [
+      "Mengubah label header menjadi Tag Scan Out WA dan footer menjadi Tag Scan Out via WA Grup agar tidak disalahartikan sebagai balasan selesai ambil tanpa scan out barang"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.88.1",
     "versionCode": 1081,
@@ -118,20 +131,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "100% Qty-Only: hapus analisa Value/Rp/AOV dari Analisa Pesanan & hapus toggle Nilai Rp dari Analisa & Balancing Stok",
       "Manual/Alter: tambahkan indikator Pack ✓ pada baris progres dan rapikan tampilan PCK-... di Menunggu Pickup/Drop",
       "Fix TS/runtime v2.85.0: PickingTasksView onNotify & onlineFulfilmentService mergeParsedOnlineWorkbooks"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.85.0",
-    "versionCode": 1050,
-    "buildDate": "20 Desember 2026",
-    "buildHash": "wms-261220-v1050-1224",
-    "releaseTitle": "WMS v2.85.0 — Analisa Pesanan Menyeluruh, Impor ZIP/RAR & Auto-Tutup Picking Kadaluarsa",
-    "releaseNotes": [
-      "Dashboard Analisa Pesanan lintas kanal (Harian, Mingguan, Bulanan, YoY, Layanan Kirim, Pembatalan, Produk & Size Mix, Export Excel)",
-      "Dukungan impor pesanan langsung dari arsip .zip dan .rar di Shopee, TikTok/Tokopedia, Website, WooCommerce, dan IG Live",
-      "Auto-tutup tugas picking kadaluarsa (aturan 3 kondisi tanpa #OUT palsu), freeze hambatan picking, dan aksi Bersihkan Kadaluarsa",
-      "Pemisahan kolom SKU/Produk/Size/Qty di Rekap Cut-Off dan tahap Menunggu Pickup/Drop Manual/Alter"
     ],
     "minSupportedVersion": "v2.0.0"
   }

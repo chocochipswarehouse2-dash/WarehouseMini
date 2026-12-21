@@ -33,6 +33,11 @@ import {
   normalizeAndMigrateRackConfig,
   persistRackCapacityConfig,
   resolveZoneStorageType,
+  resolveZoneStorageRole,
+  resolveZoneIsMainRack,
+  parseInactiveLocationsSet,
+  expandZoneLocations,
+  getSuggestedOverheadKoliPrefix,
   type CustomAreaDefinition,
   type DealposComparisonGroup,
   type PickingChannelId,
@@ -44,6 +49,7 @@ import {
   type RackZoneColor,
   type RackZoneRule,
   type StorageContainerType,
+  type StorageRoleTag,
 } from '../../services/rackCapacityService';
 import { getAreaFromLokasi } from '../../services/supabase';
 import {
@@ -335,6 +341,11 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
   const [zoneUnlimited, setZoneUnlimited] = useState(false);
   const [zoneColor, setZoneColor] = useState<RackZoneColor>('blue');
   const [zoneStorageType, setZoneStorageType] = useState<StorageContainerType>('RACK');
+  const [zoneStorageRole, setZoneStorageRole] = useState<StorageRoleTag>('AUTO');
+  const [zoneIsMainRack, setZoneIsMainRack] = useState<boolean>(false);
+  const [zoneIsActive, setZoneIsActive] = useState<boolean>(true);
+  const [zoneInactiveRanges, setZoneInactiveRanges] = useState<string>('');
+  const [showPresetConfirm, setShowPresetConfirm] = useState<boolean>(false);
 
   // Form Lokasi Spesifik (Override)
   const [ovSearch, setOvSearch] = useState('');
@@ -344,6 +355,8 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
   const [ovMaxCap, setOvMaxCap] = useState('30');
   const [ovCategory, setOvCategory] = useState('');
   const [ovNotes, setOvNotes] = useState('');
+  const [ovIsActive, setOvIsActive] = useState<boolean>(true);
+  const [ovIsMainRack, setOvIsMainRack] = useState<boolean>(false);
 
   // Form Komparasi DealPOS
   const [editingCompId, setEditingCompId] = useState<string | null>(null);
@@ -665,6 +678,10 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
     setZoneUnlimited(false);
     setZoneColor('blue');
     setZoneStorageType('RACK');
+    setZoneStorageRole('AUTO');
+    setZoneIsMainRack(false);
+    setZoneIsActive(true);
+    setZoneInactiveRanges('');
   };
 
   const startEditZone = (z: RackZoneRule) => {
@@ -684,6 +701,10 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
     setZoneUnlimited(Boolean(z.isUnlimitedCapacity));
     setZoneColor(z.color || 'blue');
     setZoneStorageType(resolveZoneStorageType(z));
+    setZoneStorageRole(z.storageRole || 'AUTO');
+    setZoneIsMainRack(resolveZoneIsMainRack(z));
+    setZoneIsActive(z.isActive !== false);
+    setZoneInactiveRanges(z.inactiveRanges || '');
   };
 
   const handleSaveZone = async (e: React.FormEvent) => {
@@ -720,6 +741,10 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
         color: zoneColor,
         warehouseId: zoneBuilding,
         storageType: zoneStorageType,
+        storageRole: zoneStorageRole,
+        isMainRack: zoneStorageRole === 'MAIN_RACK' ? true : zoneStorageRole !== 'AUTO' ? false : zoneIsMainRack,
+        isActive: zoneIsActive,
+        inactiveRanges: zoneInactiveRanges.trim() || undefined,
       };
     } else {
       const cleanPref = zonePrefix.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
@@ -748,6 +773,10 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
         color: zoneColor,
         warehouseId: zoneBuilding,
         storageType: zoneStorageType,
+        storageRole: zoneStorageRole,
+        isMainRack: zoneStorageRole === 'MAIN_RACK' ? true : zoneStorageRole !== 'AUTO' ? false : zoneIsMainRack,
+        isActive: zoneIsActive,
+        inactiveRanges: zoneInactiveRanges.trim() || undefined,
       };
     }
 
@@ -766,6 +795,126 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
     if (ok) {
       resetZoneForm();
     }
+  };
+
+  const handleToggleZoneActive = async (zone: RackZoneRule) => {
+    if (isSaving) return;
+    const nextActive = zone.isActive === false;
+    const nextDraft: RackCapacityConfig = {
+      ...draftConfig,
+      zones: (draftConfig.zones || []).map((z) =>
+        z.id === zone.id ? { ...z, isActive: nextActive } : z
+      ),
+    };
+    await commitConfigChange(
+      nextDraft,
+      `Zona "${zone.zoneName}" diubah menjadi ${nextActive ? 'Aktif' : 'Non-Aktif'}.`
+    );
+  };
+
+  const handleApplyStandardRackKoliPreset = async () => {
+    if (isSaving) return;
+    const currentZones = [...(draftConfig.zones || [])];
+    const wh2Building =
+      buildingsList.find((b) => b.id === 'gudang_3_wh_new' || /warehouse\s*2/i.test(b.shortName))?.id ||
+      buildingsList[buildingsList.length - 1]?.id ||
+      'gudang_3_wh_new';
+
+    const updatedZones: RackZoneRule[] = currentZones.map((z) => {
+      const p = String(z.prefix || '').trim().toUpperCase();
+      const a = String(z.area || '').trim().toUpperCase();
+      const statics = (z.staticLocations || []).map((s) => String(s || '').trim().toUpperCase());
+
+      if (['A', 'B', 'C', 'D', 'E'].includes(p) && a === 'WAREHOUSE') {
+        return { ...z, storageRole: 'MAIN_RACK', isMainRack: true, storageType: 'RACK' };
+      }
+      if (['F', 'G', 'H', 'I', 'J'].includes(p) && (a === 'WAREHOUSE 2' || z.warehouseId === wh2Building)) {
+        return { ...z, storageRole: 'MAIN_RACK', isMainRack: true, storageType: 'RACK' };
+      }
+      if (['R', 'V', 'Z', 'X'].includes(p)) {
+        return { ...z, storageRole: 'ACTIVE_KOLI', isMainRack: false, storageType: 'KOLI_BOX' };
+      }
+      if (/^K[A-J]$/.test(p) || (a === 'KOLIAN' && /^K[A-Z]$/.test(p))) {
+        return { ...z, storageRole: 'OVERHEAD_KOLI', isMainRack: false };
+      }
+      if (['CC', 'DF', 'PMK', 'SORTIR', 'TRANSIT'].includes(p) || statics.includes('TRANSIT') || a === 'PERBAIKAN') {
+        return { ...z, storageRole: 'REPAIR_KOLI', isMainRack: false, storageType: 'KOLI_BOX' };
+      }
+      return z;
+    });
+
+    const hasPref = (pref: string) =>
+      updatedZones.some(
+        (z) =>
+          String(z.prefix || '').trim().toUpperCase() === pref ||
+          (z.staticLocations || []).some((s) => String(s || '').trim().toUpperCase() === pref)
+      );
+
+    // Tambah I & J di WH 2 sebagai Non-Aktif (karena fisik belum tersedia)
+    if (!hasPref('I')) {
+      updatedZones.push({
+        id: `zone_wh2_i`,
+        area: areasList.some((a) => normArea(a.name) === 'WAREHOUSE 2') ? 'Warehouse 2' : 'Warehouse',
+        zoneName: 'Lokasi I',
+        prefix: 'I',
+        startNum: 1,
+        endNum: 48,
+        padLength: 3,
+        category: 'Umum',
+        defaultMaxCapacity: 70,
+        color: 'cyan',
+        warehouseId: wh2Building,
+        storageType: 'RACK',
+        storageRole: 'MAIN_RACK',
+        isMainRack: true,
+        isActive: false,
+      });
+    }
+    if (!hasPref('J')) {
+      updatedZones.push({
+        id: `zone_wh2_j`,
+        area: areasList.some((a) => normArea(a.name) === 'WAREHOUSE 2') ? 'Warehouse 2' : 'Warehouse',
+        zoneName: 'Lokasi J',
+        prefix: 'J',
+        startNum: 1,
+        endNum: 48,
+        padLength: 3,
+        category: 'Umum',
+        defaultMaxCapacity: 70,
+        color: 'purple',
+        warehouseId: wh2Building,
+        storageType: 'RACK',
+        storageRole: 'MAIN_RACK',
+        isMainRack: true,
+        isActive: false,
+      });
+    }
+    if (!hasPref('TRANSIT')) {
+      updatedZones.push({
+        id: 'zone_repair_transit_literal',
+        area: 'Perbaikan',
+        zoneName: 'Koli Perbaikan — TRANSIT',
+        prefix: 'TRANSIT',
+        startNum: 0,
+        endNum: 0,
+        padLength: 0,
+        staticLocations: ['TRANSIT'],
+        category: 'Transit (Perbaikan)',
+        defaultMaxCapacity: 50,
+        color: 'rose',
+        warehouseId: wh2Building,
+        storageType: 'KOLI_BOX',
+        storageRole: 'REPAIR_KOLI',
+        isMainRack: false,
+        isActive: true,
+      });
+    }
+
+    const ok = await commitConfigChange(
+      { ...draftConfig, zones: updatedZones },
+      'Preset standar diterapkan: Rak Utama A–E (WH 1) & F–H (WH 2), I–J Non-Aktif, Koli Aktif R/V/Z/X, Koli Atas K+Rak, & Perbaikan CC/DF/PMK/TRANSIT.'
+    );
+    if (ok) setShowPresetConfirm(false);
   };
 
   const handleDeleteZone = async (id: string) => {
@@ -804,6 +953,8 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
       maxCapacity: cap,
       category: ovCategory.trim() || undefined,
       notes: ovNotes.trim() || undefined,
+      isActive: ovIsActive,
+      isMainRack: ovIsMainRack,
     };
 
     const nextDraft: RackCapacityConfig = {
@@ -821,6 +972,8 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
       setOvCode('');
       setOvCategory('');
       setOvNotes('');
+      setOvIsActive(true);
+      setOvIsMainRack(false);
     }
   };
 
@@ -831,6 +984,8 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
     setOvMaxCap(String(ov.maxCapacity ?? 30));
     setOvCategory(ov.category || '');
     setOvNotes(ov.notes || '');
+    setOvIsActive(ov.isActive !== false);
+    setOvIsMainRack(Boolean(ov.isMainRack));
   };
 
   const handleDeleteOverride = async (code: string) => {
@@ -1699,6 +1854,43 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
 
             <div>
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                Tag Peran Lokasi (Replenish &amp; Koli)
+              </label>
+              <select
+                value={zoneStorageRole}
+                onChange={(e) => {
+                  const next = e.target.value as StorageRoleTag;
+                  setZoneStorageRole(next);
+                  if (next === 'MAIN_RACK') {
+                    setZoneIsMainRack(true);
+                    setZoneStorageType('RACK');
+                  } else if (next === 'ACTIVE_KOLI' || next === 'REPAIR_KOLI') {
+                    setZoneIsMainRack(false);
+                    setZoneStorageType('KOLI_BOX');
+                  } else if (next === 'OVERHEAD_KOLI') {
+                    setZoneIsMainRack(false);
+                  }
+                }}
+                className="w-full h-9 px-2.5 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              >
+                <option value="AUTO">Otomatis (Ikuti Area &amp; Prefix)</option>
+                <option value="MAIN_RACK">Rak Utama (A–E, F–J — Target Replenish)</option>
+                <option value="ACTIVE_KOLI">Koli Stok Aktif (R, V, Z, X)</option>
+                <option value="OVERHEAD_KOLI">Koli Atas Rak (K+Prefix, mis. KA/KF/KI)</option>
+                <option value="REPAIR_KOLI">Koli Perbaikan (CC, DF, PMK, TRANSIT)</option>
+              </select>
+              {zonePrefix.trim() && (zoneStorageRole === 'MAIN_RACK' || zoneIsMainRack) && (
+                <p className="text-[10.5px] text-slate-500 mt-1">
+                  Prefix Koli ke depan untuk rak ini:{' '}
+                  <strong className="font-mono text-indigo-600 dark:text-indigo-400">
+                    {getSuggestedOverheadKoliPrefix(zonePrefix)}001–{getSuggestedOverheadKoliPrefix(zonePrefix)}004
+                  </strong>
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
                 Tipe Wadah Penyimpanan
               </label>
               <select
@@ -1711,15 +1903,86 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
               </select>
             </div>
 
-            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={zoneUnlimited}
-                onChange={(e) => setZoneUnlimited(e.target.checked)}
-                className="rounded border-slate-300 text-indigo-600"
-              />
-              <span>Kapasitas tanpa batas pada zona ini</span>
-            </label>
+            {zoneMode === 'range' && (
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Rentang Lokasi Non-Aktif (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={zoneInactiveRanges}
+                  onChange={(e) => setZoneInactiveRanges(e.target.value.toUpperCase())}
+                  placeholder="Mis. F025-F048 atau 25-48, 50"
+                  className="w-full h-9 px-3 rounded-xl text-xs font-mono uppercase bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+                />
+                {(() => {
+                  const previewZone: RackZoneRule = {
+                    id: 'preview',
+                    area: zoneArea,
+                    zoneName: zoneName || 'Preview',
+                    prefix: zonePrefix.trim().toUpperCase(),
+                    startNum: Math.max(1, parseInt(zoneStart, 10) || 1),
+                    endNum: Math.max(1, parseInt(zoneEnd, 10) || 1),
+                    padLength: Math.min(4, Math.max(0, parseInt(zonePad, 10) || 0)),
+                    category: zoneCategory,
+                    defaultMaxCapacity: 30,
+                    color: zoneColor,
+                    inactiveRanges: zoneInactiveRanges,
+                  };
+                  const expanded = expandZoneLocations(previewZone);
+                  const inactSet = parseInactiveLocationsSet(previewZone);
+                  if (expanded.length === 0 || inactSet.size === 0) {
+                    return (
+                      <p className="text-[10.5px] text-slate-400 mt-1">
+                        Lokasi non-aktif otomatis disembunyikan dari kapasitas &amp; replenish (kecuali masih ada stok fisik).
+                      </p>
+                    );
+                  }
+                  const inactCount = expanded.filter((l) => inactSet.has(l)).length;
+                  const actCount = Math.max(0, expanded.length - inactCount);
+                  return (
+                    <p className="text-[10.5px] font-mono text-amber-700 dark:text-amber-300 mt-1">
+                      {actCount} aktif · {inactCount} non-aktif (dari {expanded.length} lokasi)
+                    </p>
+                  );
+                })()}
+              </div>
+            )}
+
+            <div className="space-y-1.5 pt-0.5">
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={zoneIsActive}
+                  onChange={(e) => setZoneIsActive(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600"
+                />
+                <span>Zona <strong>Aktif</strong> (bila dimatikan, seluruh rak zona disembunyikan &amp; dikecualikan dari replenish)</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={zoneStorageRole === 'MAIN_RACK' ? true : zoneIsMainRack}
+                  disabled={zoneStorageRole !== 'AUTO' && zoneStorageRole !== 'MAIN_RACK'}
+                  onChange={(e) => {
+                    setZoneIsMainRack(e.target.checked);
+                    if (e.target.checked) setZoneStorageRole('MAIN_RACK');
+                    else if (zoneStorageRole === 'MAIN_RACK') setZoneStorageRole('AUTO');
+                  }}
+                  className="rounded border-slate-300 text-indigo-600 disabled:opacity-50"
+                />
+                <span>Tandai sebagai <strong>Rak Utama</strong> (target replenish &amp; picking utama)</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={zoneUnlimited}
+                  onChange={(e) => setZoneUnlimited(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600"
+                />
+                <span>Kapasitas tanpa batas pada zona ini</span>
+              </label>
+            </div>
 
             <button
               type="submit"
@@ -1733,23 +1996,60 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
 
           {/* Daftar Zona */}
           <div className="xl:col-span-8 bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl overflow-hidden shadow-2xs">
-            <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">Daftar Prefix & Zona Rak</h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Semua prefix di bawah ini dibaca otomatis oleh Scanner, Inventory, dan Kapasitas Rak.
-                </p>
+            <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">Daftar Prefix & Zona Rak</h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Semua prefix di bawah ini dibaca otomatis oleh Scanner, Inventory, Kapasitas Rak, dan Replenish.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => setShowPresetConfirm((v) => !v)}
+                    className="h-8 px-2.5 rounded-xl text-xs font-bold border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Preset Standar WH 1/2 &amp; Koli</span>
+                  </button>
+                  <div className="relative flex-1 sm:w-52">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={zoneSearch}
+                      onChange={(e) => setZoneSearch(e.target.value)}
+                      placeholder="Cari prefix / zona / area..."
+                      className="w-full h-8 pl-8 pr-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
               </div>
-              <div className="relative w-full sm:w-56">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={zoneSearch}
-                  onChange={(e) => setZoneSearch(e.target.value)}
-                  placeholder="Cari prefix / zona / area..."
-                  className="w-full h-8 pl-8 pr-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
-                />
-              </div>
+
+              {showPresetConfirm && (
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-indigo-200 dark:border-indigo-800/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="min-w-[200px] flex-1 text-slate-700 dark:text-slate-200 leading-relaxed">
+                    Menandai <strong>A–E</strong> (WH 1) &amp; <strong>F–H</strong> (WH 2) sebagai <strong>Rak Utama</strong>, menambah <strong>I–J (Non-Aktif)</strong> di WH 2, menandai <strong>R/V/Z/X</strong> sebagai <strong>Koli Aktif</strong>, <strong>KA–KJ</strong> sebagai <strong>Koli Atas</strong>, serta <strong>CC/DF/PMK/TRANSIT</strong> sebagai <strong>Koli Perbaikan</strong>.
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowPresetConfirm(false)}
+                      className="h-8 px-2.5 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={handleApplyStandardRackKoliPreset}
+                      className="h-8 px-3 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer disabled:opacity-60"
+                    >
+                      {isSaving ? 'Menerapkan…' : 'Terapkan Sekarang'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80 max-h-[600px] overflow-auto">
@@ -1757,13 +2057,29 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
                 const colorMeta = getColorMeta(z.color);
                 const bName = buildingsList.find((b) => b.id === z.warehouseId)?.shortName || 'Gudang 1';
                 const isCustom = !BUILT_IN_ZONE_PREFIX_RE.test(String(z.prefix || '').toUpperCase());
+                const zActive = z.isActive !== false;
+                const zRole = resolveZoneStorageRole(z);
+                const zIsMain = resolveZoneIsMainRack(z);
+                const partialInact = parseInactiveLocationsSet(z);
+                const expandedCnt = expandZoneLocations(z).length;
+                const inactCnt = expandedCnt > 0 ? expandZoneLocations(z).filter((l) => partialInact.has(l)).length : 0;
+
+                const roleBadge = zIsMain
+                  ? { text: 'Rak Utama', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800' }
+                  : zRole === 'ACTIVE_KOLI'
+                  ? { text: 'Koli Aktif', cls: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800' }
+                  : zRole === 'OVERHEAD_KOLI'
+                  ? { text: 'Koli Atas', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800' }
+                  : zRole === 'REPAIR_KOLI'
+                  ? { text: 'Koli Perbaikan', cls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800' }
+                  : null;
 
                 return (
                   <div
                     key={z.id}
                     className={`px-4 py-3 flex flex-wrap items-center justify-between gap-2 ${
                       editingZoneId === z.id ? 'bg-indigo-50/40 dark:bg-indigo-950/20' : ''
-                    }`}
+                    } ${!zActive ? 'opacity-65 bg-slate-50/70 dark:bg-slate-900/40' : ''}`}
                   >
                     <div className="min-w-[200px] flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -1771,8 +2087,23 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
                         <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${colorMeta.badge}`}>
                           {z.area}
                         </span>
+                        {roleBadge && (
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${roleBadge.cls}`}>
+                            {roleBadge.text}
+                          </span>
+                        )}
+                        {!zActive && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-700 border border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
+                            Non-Aktif
+                          </span>
+                        )}
+                        {zActive && inactCnt > 0 && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
+                            {inactCnt} non-aktif
+                          </span>
+                        )}
                         {isCustom && (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
                             Kustom
                           </span>
                         )}
@@ -1794,10 +2125,31 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
                         <span>
                           {resolveZoneStorageType(z) === 'KOLI_BOX' ? 'Wadah: Koli/Box' : 'Wadah: Rak'}
                         </span>
+                        {z.inactiveRanges && (
+                          <>
+                            <span>·</span>
+                            <span className="font-mono text-amber-700 dark:text-amber-300">
+                              Non-aktif: {z.inactiveRanges}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleZoneActive(z)}
+                        disabled={isSaving}
+                        className={`h-8 px-2.5 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors disabled:opacity-50 ${
+                          zActive
+                            ? 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                            : 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                        title={zActive ? 'Non-aktifkan seluruh lokasi zona ini' : 'Aktifkan kembali zona ini'}
+                      >
+                        {zActive ? 'Non-Aktifkan' : 'Aktifkan'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => startEditZone(z)}
@@ -1973,6 +2325,27 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
                 />
               </div>
 
+              <div className="space-y-1.5 pt-0.5">
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ovIsActive}
+                    onChange={(e) => setOvIsActive(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600"
+                  />
+                  <span>Lokasi <strong>Aktif</strong> (matikan untuk menyembunyikan dari kapasitas &amp; replenish)</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ovIsMainRack}
+                    onChange={(e) => setOvIsMainRack(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600"
+                  />
+                  <span>Tandai sebagai <strong>Rak Utama</strong></span>
+                </label>
+              </div>
+
               <button
                 type="submit"
                 disabled={isSaving}
@@ -2027,6 +2400,16 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
                             <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${colorMeta.badge}`}>
                               {ov.area || 'Warehouse'}
                             </span>
+                            {ov.isMainRack && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800">
+                                Rak Utama
+                              </span>
+                            )}
+                            {ov.isActive === false && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-700 border border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
+                                Non-Aktif
+                              </span>
+                            )}
                             {bName && (
                               <span className="text-[11px] text-slate-400">{bName}</span>
                             )}

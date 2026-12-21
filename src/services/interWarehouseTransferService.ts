@@ -45,7 +45,7 @@ let inflightMetaPromise: Promise<TransferMetaStore> | null = null;
 
 export function isInterWarehouseOrRackTransferSj(noSj?: string | null): boolean {
   const clean = String(noSj || '').trim().toUpperCase();
-  return /^(RPL|TRK|RLK)-/.test(clean);
+  return /^(RPL|RP2|TRK|TK2|RLK)-/.test(clean);
 }
 
 export function isInterWarehouseOrRackTransferTujuan(tujuan?: string | null): boolean {
@@ -69,6 +69,22 @@ export function getTransferDirectionBadge(
       shortLabel: 'Replenish WH 1',
       colorCls:
         'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
+    };
+  }
+  if (meta?.direction === 'REPLENISH_KOLI_TO_WH2' || clean.startsWith('RP2-')) {
+    return {
+      label: meta ? `Replenish: ${meta.fromBuildingName} → ${meta.toBuildingName}` : 'Replenish Koli → WH 2',
+      shortLabel: 'Replenish WH 2',
+      colorCls:
+        'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
+    };
+  }
+  if (meta?.direction === 'PULL_WH2_TO_KOLI' || clean.startsWith('TK2-')) {
+    return {
+      label: meta ? `Tarik: ${meta.fromBuildingName} → ${meta.toBuildingName}` : 'Tarik WH 2 → Koli',
+      shortLabel: 'WH 2 → Koli',
+      colorCls:
+        'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800',
     };
   }
   if (meta?.direction === 'PULL_FROM_MAIN' || clean.startsWith('TRK-')) {
@@ -101,8 +117,12 @@ export function generateTransferSjCode(
   const prefix =
     direction === 'REPLENISH_TO_MAIN'
       ? 'RPL'
+      : direction === 'REPLENISH_KOLI_TO_WH2'
+      ? 'RP2'
       : direction === 'PULL_FROM_MAIN'
       ? 'TRK'
+      : direction === 'PULL_WH2_TO_KOLI'
+      ? 'TK2'
       : 'RLK';
   const rand = Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, '0');
   return `${prefix}-${yy}${mm}${dd}-${rand}`;
@@ -241,9 +261,9 @@ export async function createInterWarehousePickingTaskAndMeta(params: {
     .toUpperCase();
 
   const title =
-    params.direction === 'REPLENISH_TO_MAIN'
+    params.direction === 'REPLENISH_TO_MAIN' || params.direction === 'REPLENISH_KOLI_TO_WH2'
       ? `Replenish ${params.fromBuildingName} → ${params.toBuildingName}`
-      : params.direction === 'PULL_FROM_MAIN'
+      : params.direction === 'PULL_FROM_MAIN' || params.direction === 'PULL_WH2_TO_KOLI'
       ? `Tarik ${params.fromBuildingName} → ${params.toBuildingName}`
       : `Relokasi & Refill Rak`;
 
@@ -335,15 +355,15 @@ export function buildTransferWhatsAppMessage(record: TransferPickingMetaRecord):
   const totalPcs = record.items.reduce((s, i) => s + (Number(i.qty) || 0), 0);
   const uniqueSkus = new Set(record.items.map((i) => i.sku)).size;
   const headerEmoji =
-    record.direction === 'REPLENISH_TO_MAIN'
+    record.direction === 'REPLENISH_TO_MAIN' || record.direction === 'REPLENISH_KOLI_TO_WH2'
       ? '🔄'
-      : record.direction === 'PULL_FROM_MAIN'
+      : record.direction === 'PULL_FROM_MAIN' || record.direction === 'PULL_WH2_TO_KOLI'
       ? '📦'
       : '🚚';
   const heading =
-    record.direction === 'REPLENISH_TO_MAIN'
+    record.direction === 'REPLENISH_TO_MAIN' || record.direction === 'REPLENISH_KOLI_TO_WH2'
       ? 'PICKING REPLENISH RAK UTAMA'
-      : record.direction === 'PULL_FROM_MAIN'
+      : record.direction === 'PULL_FROM_MAIN' || record.direction === 'PULL_WH2_TO_KOLI'
       ? 'PICKING TARIK DARI RAK UTAMA'
       : 'PICKING RELOKASI & PENATAAN RAK';
 
@@ -418,9 +438,9 @@ export async function printTransferPickingSuratJalanA4(
   }
 
   const docTitle =
-    record.direction === 'REPLENISH_TO_MAIN'
+    record.direction === 'REPLENISH_TO_MAIN' || record.direction === 'REPLENISH_KOLI_TO_WH2'
       ? 'SURAT JALAN PICKING — REPLENISH RAK UTAMA'
-      : record.direction === 'PULL_FROM_MAIN'
+      : record.direction === 'PULL_FROM_MAIN' || record.direction === 'PULL_WH2_TO_KOLI'
       ? 'SURAT JALAN PICKING — TARIK DARI RAK UTAMA'
       : 'SURAT JALAN PICKING — RELOKASI & PENATAAN RAK';
 

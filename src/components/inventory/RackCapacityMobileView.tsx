@@ -143,9 +143,11 @@ export interface RackCapacityMobileViewProps {
   onToggleSimPanel: () => void;
   onOpenSetupModal: () => void;
   onOpenReplenishWh1: () => void;
+  onOpenReplenishWh2: () => void;
   onOpenPullWh2: () => void;
   onOpenStockTake: () => void;
   interWhReplenishCount?: number;
+  interWhReplenishWh2Count?: number;
   interWhPullCount?: number;
   mainBuildingLabel?: string;
   supportBuildingLabel?: string;
@@ -257,9 +259,11 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
   onToggleSimPanel,
   onOpenSetupModal,
   onOpenReplenishWh1,
+  onOpenReplenishWh2,
   onOpenPullWh2,
   onOpenStockTake,
   interWhReplenishCount = 0,
+  interWhReplenishWh2Count = 0,
   interWhPullCount = 0,
   mainBuildingLabel = 'WH 1',
   supportBuildingLabel = 'WH 2',
@@ -556,7 +560,7 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
               {mainBuildingLabel} ↔ {supportBuildingLabel}
             </span>
           </div>
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
               onClick={onOpenReplenishWh1}
@@ -570,7 +574,23 @@ export const RackCapacityMobileView: React.FC<RackCapacityMobileViewProps> = ({
                   </span>
                 )}
               </div>
-              <span className="text-[10px] leading-none font-extrabold tracking-tight truncate max-w-full">Replenish</span>
+              <span className="text-[10px] leading-none font-extrabold tracking-tight truncate max-w-full">Isi WH 1</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenReplenishWh2}
+              className="relative min-h-[48px] px-1 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-emerald-200 dark:border-emerald-800/70 flex flex-col items-center justify-center gap-0.5 text-slate-800 dark:text-slate-100 active:scale-[0.97] transition-transform cursor-pointer"
+            >
+              <div className="relative">
+                <ArrowDownToLine className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                {interWhReplenishWh2Count > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[14px] px-0.5 rounded-full bg-emerald-600 text-white text-[8.5px] font-mono font-bold flex items-center justify-center">
+                    {interWhReplenishWh2Count > 99 ? '99+' : interWhReplenishWh2Count}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] leading-none font-bold tracking-tight truncate max-w-full">Isi WH 2</span>
             </button>
 
             <button
