@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.88.0",
-  "versionCode": 1080,
+  "version": "v2.88.1",
+  "versionCode": 1081,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1080-0841",
-  "releaseTitle": "WMS v2.88.0 — Rekomendasi Replenish & Tarik WH 1 <-> WH 2 + Pusat Alat Kapasitas",
+  "buildHash": "wms-261221-v1081-0849",
+  "releaseTitle": "WMS v2.88.1 — Perapian Format Pesan WA Picking Batch",
   "releaseNotes": [
-    "Engine rekomendasi 2 arah 0-byte egress: Replenish WH 2 ke WH 1 (RPL-) & Tarik WH 1 ke WH 2 (TRK-) berbasis stok kosong/tipis vs melimpah/berlebih",
-    "Setiap tugas Replenish/Tarik/Relokasi langsung membuat Tugas Picking di app dan Surat Jalan A4 ber-QR lokal #OUT dengan kolom Rak Asal & Rak Tujuan (tanpa auto-staging)",
-    "Seluruh fitur Dashboard Kapasitas dirapikan ke Pusat Alat Kapasitas 3 grup di Desktop & grid 4x2 di Mobile lengkap dengan badge jumlah live SKU"
+    "Menyatukan format pesan WA picking Shopee, TikTok, Website, WooCommerce, Manual Shipment, IG Live, dan Blok F memakai tampilan pohon rapi ramah layar HP",
+    "Memisahkan bagian AMBIL DI RAK dari TIDAK ADA DI RAK sehingga tidak lagi muncul label Rak STOK KOSONG atau Rak KOSONG (TERPAKAI BATCH LAIN)",
+    "Merapikan nomor urut tunggal (#10 bukan #10 - #10), mencegah pengulangan ukuran di nama produk, dan menambahkan pengingat Scan WA di bagian bawah pesan panjang"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.88.0",
+    "versionCode": 1080,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1080-0841",
+    "releaseTitle": "WMS v2.88.0 — Rekomendasi Replenish & Tarik WH 1 <-> WH 2 + Pusat Alat Kapasitas",
+    "releaseNotes": [
+      "Engine rekomendasi 2 arah 0-byte egress: Replenish WH 2 ke WH 1 (RPL-) & Tarik WH 1 ke WH 2 (TRK-) berbasis stok kosong/tipis vs melimpah/berlebih",
+      "Setiap tugas Replenish/Tarik/Relokasi langsung membuat Tugas Picking di app dan Surat Jalan A4 ber-QR lokal #OUT dengan kolom Rak Asal & Rak Tujuan (tanpa auto-staging)",
+      "Seluruh fitur Dashboard Kapasitas dirapikan ke Pusat Alat Kapasitas 3 grup di Desktop & grid 4x2 di Mobile lengkap dengan badge jumlah live SKU"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.87.0",
     "versionCode": 1070,
@@ -117,18 +130,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "18 Desember 2026",
     "buildHash": "wms-261218-v1045-1840",
     "releaseTitle": "WMS v2.84.5 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Hilangkan awalan 'Size",
-      "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.84.4",
-    "versionCode": 1044,
-    "buildDate": "17 Desember 2026",
-    "buildHash": "wms-261217-v1044-1938",
-    "releaseTitle": "WMS v2.84.4 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Hilangkan awalan 'Size",
       "' pada stiker QR thermal saat produk tidak memiliki warna terpisah sehingga varian seperti Cherry Blossom atau Pink Ribbon tampil bersih langsung."

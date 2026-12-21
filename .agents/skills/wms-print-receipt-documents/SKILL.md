@@ -74,17 +74,23 @@ Before rendering any of the 5 formats, the data pipeline MUST enforce the exact 
   - `No` (`4%`) | `No. Pesanan & Resi / DealPOS` (`15%`, `font-mono`) | `Opsi Pengiriman` (`12%`) | `Nama Penerima & HP` (`15%`) | `Lokasi Rak / Store` (`10%`, bold `font-mono` shaded `bg-gray-50`) | `SKU & Nama Barang (+ Size & Instruksi Alter/Repair)` (`25%`) | `Qty` (`5%`, bold) | `Pick [ ]` (`4%`, physical checkbox `w-3.5 h-3.5 border border-black`) | `Catatan` (`10%`).
 
 ### Format 2: Picking List WA Grup (Fonnte Broadcast)
-- **Unified Tree Structure**:
-  Every Picking WA message (Manual Shipment, Retur Barang, SPS Peminjaman, and Refill Store) MUST use the exact same scannable tree format per item:
-  ```text
-  1. 📦 *[Nama Produk Bersih]*
-     ├ Size    : *[Size]*
-     ├ SKU     : `[SKU]`
-     ├ QTY     : *[Qty] pcs*
-     └ 📍 Lokasi: *[Lokasi Rak Prioritas / Kode Store]*
-  ```
+- **Unified Tree Structure (`src/utils/waPickingFormatter.ts` untuk Batch Picking)**:
+  - **Peminjaman (SPS) & Refill Store** (`whatsapp.ts`):
+    ```text
+    1. 📦 *[Nama Produk Bersih]*
+       ├ Size    : *[Size]*
+       ├ SKU     : `[SKU]`
+       ├ QTY     : *[Qty] pcs*
+       └ 📍 Lokasi: *[Lokasi Rak Prioritas / Kode Store]*
+    ```
+  - **Batch Picking Marketplace, Manual Shipment, IG Live & Blok F** (`formatWaPickingBatchMessage` di `src/utils/waPickingFormatter.ts`, dipakai oleh `generateOnlinePickingWaMessage`, `generateManualPickingWaMessage`, `commitManualBatchPicking` Blok F, `generateIgLivePickingWaMessage`, & Blok F susulan di `pickingZoneAndAuditService.ts` sejak **`v2.88.1`**):
+    - **Header ringkas**: Judul (`*PICKING [KANAL] · [KURIR]*`), `Batch:` / `SJ Blok F:` (monospace), `Urut: *#10*` (tunggal bila `seqStart === seqEnd`, bukan `#10 – #10`!) atau `*#10–#14*` + ringkasan pesanan/SKU/pcs, dan `Scan WA: \`#OUT [invoice_picking]\`` (diulang di bawah bila item `>= 4` agar mudah disalin di layar HP).
+    - **2 Bagian Terpisah (DILARANG `📍 Rak STOK KOSONG` / `📍 Rak KOSONG (TERPAKAI BATCH LAIN)`)**:
+      1. **`*AMBIL DI RAK (...)*`**: Dikelompokkan per lokasi prioritas dengan baris kosong pemisah antar rak & antar item; label lokasi dinamis (`📍 *Rak B039*`, `📍 *Koli R01*`, `📍 *Blok F · TIKTOK*`, `📍 *Transit · X*`, `📍 *OnProgress · NEW001*`).
+      2. **`*⚠️ TIDAK ADA DI RAK (N pcs)*`**: Semua item tanpa lokasi rak nyata (`-`, `STOK KOSONG`, `TERPAKAI_BATCH_LAIN`) dipisah bersih beserta `Status:` (+ batch penahan jika terpakai batch lain) dan `Stok Toko: DPM (13)` (format kurung koma alami, bukan `DPM [13]`).
+    - **Tree lines proporsional mobile (tanpa padding spasi sejajar)**: `├ Size: *M* · Qty: *1 pcs*` (otomatis menghapus duplikasi `(Size)` di akhir nama produk & tidak memunculkan baris `Size` bila `-`), `├ SKU: \`...\``, `├ Split:` (bila multi-rak), `├ Urut:` (hanya bila `totalOrders > 1`), `├ ✂️ *ALTERATION* ... → Meja Penjahit` (wajib tampil bila ada `alterNotes`), `├ Kurang:` (bila parsial), dan `└` otomatis pada baris terakhir setiap item.
 - **Header & Footer Metadata**:
-  - Header: Document Title (`*🚨 PICKING LIST [MODUL]*`), Document ID (`No. Pesanan` / `No. SJ` in backticks), Store/Customer info, PIC, Date/Time (`WIB`), Operator, and `Kode Antrian` (`invoice_picking` if applicable).
+  - Header: Document Title (`*🚨 PICKING LIST [MODUL]*` / `*PICKING [KANAL] · [KURIR]*`), Document ID (`No. Pesanan` / `No. SJ` / `Batch` in backticks), Store/Customer info (untuk dokumen satuan), PIC/Date/Time (`WIB`), Operator, dan `Scan WA` / `Kode Antrian` (`invoice_picking` if applicable).
   - Summary: `📋 *DAFTAR ITEM UNTUK PICKING ([X] Item / [Y] Pcs):*`
 - **Role & State Rule (`ManualShipmentTab` & `AlterationRepairTab`)**:
   - **Prinsip 2-Cetak + Penanda Batch**: Di `ManualShipmentTab`, pesanan tetap di `Baru` hingga **Picking List A4 (`is_picking_printed`) DAN Label Paket A6 (`is_label_printed`)** keduanya tercetak, sambil mengunci **Batch Pesanan (`batch_id`, `#daily_seq_no`)** sebagai penanda bersama di A4 maupun A6.

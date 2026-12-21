@@ -11,6 +11,7 @@ import {
   saveSystemDoc,
 } from './supabase';
 import { lookupProductBySku, buildProductLookupMap } from '../utils/productLookup';
+import { formatWaPickingBatchMessage } from '../utils/waPickingFormatter';
 import { sendFonnteMessage, DEFAULT_BLOK_F_PICKING_WA_GROUP } from './whatsapp';
 import { loadLocalRackCapacityConfig, type PickingChannelId } from './rackCapacityService';
 import { inferPickingChannelFromCode, sortLocationsByChannelStrategy } from '../utils/pickingAllocationEngine';
@@ -1375,17 +1376,23 @@ export async function sendShortageToBlokFPickingSupabase(params: {
   let waError: string | undefined;
   const target = String(blokFWaGroupTarget || '').trim() || DEFAULT_BLOK_F_PICKING_WA_GROUP;
   if (target) {
-    const lines = [
-      `📍 *TUGAS PICKING BLOK F (SUSULAN) — ${marketplaceLabel.toUpperCase()}*`,
-      `Kode SJ: *${blokFSj}* (Induk: ${cleanParent})`,
-      invoicePicking ? `Tag Scan WA: \`#OUT ${invoicePicking}\`` : '',
-      '',
-      ...items.map(
-        (it, i) => `${i + 1}. *${it.sku}* — ${it.nama_produk} × *${it.qty_req} pcs* · 📍 *${it.lokasi}*`
-      ),
-    ].filter(Boolean);
+    const waText = formatWaPickingBatchMessage({
+      title: `PICKING BLOK F (SUSULAN) · ${marketplaceLabel.toUpperCase()}`,
+      batchCode: blokFSj,
+      batchLabel: 'SJ Blok F',
+      parentBatchCode: cleanParent,
+      invoicePicking: invoicePicking || undefined,
+      items: items.map((it) => ({
+        sku: it.sku,
+        nama_produk: it.nama_produk,
+        size: it.size,
+        qty_req: Math.max(1, Number(it.qty_req) || 1),
+        lokasi: it.lokasi || 'BLOK F',
+      })),
+      resolveArea: getAreaFromLokasi,
+    });
     try {
-      const waRes = await sendFonnteMessage(target, lines.join('\n'));
+      const waRes = await sendFonnteMessage(target, waText);
       waSent = waRes.success;
       if (!waRes.success) waError = waRes.message;
     } catch (err: any) {

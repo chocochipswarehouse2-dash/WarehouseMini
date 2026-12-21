@@ -4,6 +4,14 @@
 
 ---
 
+## v2.88.1 — 21 Desember 2026
+- **Perapian Terpadu Format Pesan WhatsApp Picking Batch (`src/utils/waPickingFormatter.ts`, `onlineFulfilmentService.ts`, `gasManualShipment.ts`, `igLiveService.ts`, `pickingZoneAndAuditService.ts`, `.agents/skills/wms-print-receipt-documents/SKILL.md`)**:
+  - **Root Cause Tampilan WA Tidak Rapi di Layar HP**: Sebelumnya pesan WA picking Online/Manual/IG Live/Blok F memakai format baris tunggal padat tanpa jeda antar rak, menampilkan `#10 – #10` saat hanya 1 pesanan, menggabungkan status kosong menjadi label rancu `📍 Rak STOK KOSONG` / `📍 Rak KOSONG (TERPAKAI BATCH LAIN)`, dan menyebabkan `[#10]` / `pcs` terpotong ke baris berikutnya di layar mobile.
+  - **Formatter Terpadu `formatWaPickingBatchMessage` (0-Byte Egress)**: Menyatukan `generateOnlinePickingWaMessage`, `generateManualPickingWaMessage`, pesan Blok F inline di `commitManualBatchPicking`, `generateIgLivePickingWaMessage`, dan pesan Blok F susulan di `pickingZoneAndAuditService.ts` dengan format pohon (*tree*) ringkas ramah font proporsional WA mobile:
+    1. **Header rapi**: `Urut: *#10*` (bukan `#10 – #10` saat 1 pesanan), ringkasan `pesanan / SKU / pcs`, dan `Scan WA: \`#OUT [invoice_picking]\`` (diulang di bawah bila item `>= 4` agar mudah disalin tanpa scroll).
+    2. **2 Bagian Terpisah Jelas**: **`*AMBIL DI RAK*`** (dikelompokkan per lokasi dengan jeda baris kosong, label otomatis `Rak B039` / `Koli R01` / `Blok F · TIKTOK` / `Transit` / `OnProgress`) dan **`*⚠️ TIDAK ADA DI RAK*`** (item kosong / terpakai batch lain beserta kode batch penahan bila tersedia & `Stok Toko: DPM (13)`).
+    3. **Pencegahan Duplikasi & Penguatan Detail Operasional**: Menghapus pengulangan `(Size)` di akhir nama produk, menyembunyikan baris `Urut:` per item pada batch 1 pesanan, menampilkan `Split:` multi-rak, `Kurang:` akurat pada item parsial, dan tetap menampilkan instruksi `✂️ ALTERATION/REPAIR → Meja Penjahit` secara eksplisit.
+
 ## v2.88.0 — 21 Desember 2026
 - **Rekomendasi Replenish & Tarik Stok Antar Gudang (`WH 1 ↔ WH 2`), Tugas Picking & SJ A4 QR `#OUT`, serta Penyatuan Pusat Alat Dashboard Kapasitas (`rackCapacityService.ts`, `interWarehouseTransferService.ts`, `InterWarehouseReplenishModal.tsx`, `RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`, `PickingTasksView.tsx`, `supabase.ts`, `stockReservationService.ts`)**:
   - **Engine Rekomendasi 2 Arah 0-Byte Egress (`generateInterWarehouseTransferPlan`, `detectPrimaryAndSupportBuildings`)**: Kalkulasi murni in-memory berbasis `warehouseId` aktual (`Warehouse 1` / `gudang_1` ↔ `Warehouse 2` / `gudang_3_wh_new`, mengecualikan `Blok F`, `Perbaikan`, `OnProgress`, `Staging`, `Sortir`, & `Anomali`):

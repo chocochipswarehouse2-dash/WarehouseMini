@@ -19,6 +19,7 @@ import {
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 import { lookupProductBySku, getGlobalProductCatalogMap } from '../utils/productLookup';
 import { partialSearchMatch } from '../utils/sortUtils';
+import { formatWaPickingBatchMessage } from '../utils/waPickingFormatter';
 import { getAllStoreStocksForSku } from '../utils/storePullRequestUtils';
 import { getCachedHandoverList } from './pengirimanPaket';
 import {
@@ -5786,69 +5787,63 @@ export function generateOnlinePickingWaMessage(
 ): string {
   const mpTitle = getMarketplaceLabel(marketplace).toUpperCase();
   const isBlokF = block.zone === 'BLOK_F' || isBlokFSjCode(block.batchNoSj);
-  const lines: string[] = [];
-  if (isBlokF) {
-    lines.push(`📍 *TUGAS PICKING BLOK F — ${mpTitle} (${block.label.toUpperCase()})*`);
-    lines.push(`Kode SJ Blok F: *${block.batchNoSj}* (Induk: ${block.parentBatchNoSj || getParentBatchSjCode(block.batchNoSj)})`);
-  } else {
-    lines.push(`📦 *TUGAS PICKING ${mpTitle} — ${block.label.toUpperCase()}*`);
-    lines.push(`Kode Batch: *${block.batchNoSj}*`);
-  }
-  lines.push(`No. Urut: *#${block.seqStart} – #${block.seqEnd}* (${block.totalOrders} pesanan · ${block.totalPickQty} pcs)`);
-  if (invoicePicking) {
-    lines.push(`Tag Scan WA: \`#OUT ${invoicePicking}\``);
-  }
-  lines.push('');
+  const cleanCourierLabel = block.label.replace(/\s*·\s*BLOK F$/i, '').trim().toUpperCase();
 
   const itemsWithLoc =
     Array.isArray(block.allocatedItems) && block.allocatedItems.length > 0
       ? sortPickingItemsByLocationPriority(
           block.allocatedItems.map((it) => ({
-            ...it,
-            lokasi: it.isKosong && it.lokasi === '-' ? (it.kosongReason === 'TERPAKAI_BATCH_LAIN' ? 'KOSONG (TERPAKAI BATCH LAIN)' : 'STOK KOSONG') : it.lokasi || '-',
+            sku: it.sku,
+            nama_produk: it.nama_produk,
+            size: it.size,
+            qty_req: it.qty_req,
+            lokasi: it.lokasi || '-',
+            locationDetail: it.locationDetail,
+            isKosong: it.isKosong,
+            kosongReason: it.kosongReason,
             whQty: it.freeBeforeQty,
+            holdingBatches: it.holdingBatches,
             storeStocks: it.storeStocks || [],
+            orderSeqNos: it.orderSeqNos,
           })),
-          (it) => (it.isKosong && it.lokasi.includes('KOSONG') ? 'KOSONG' : it.lokasi)
+          (it) => (it.isKosong && isKosongOrEmptyLocation(it.lokasi) ? 'KOSONG' : it.lokasi)
         )
       : sortPickingItemsByLocationPriority(
           block.pickingItems.map((it) => {
             const avail = stockMap.get(it.sku);
             return {
-              ...it,
+              sku: it.sku,
+              nama_produk: it.nama_produk,
+              size: it.size,
+              qty_req: it.qty_req,
               lokasi: avail?.primaryLokasi || '-',
               locationDetail: avail?.primaryLokasi || '-',
               isKosong: (avail?.warehouseTotalQty ?? 0) < it.qty_req,
               whQty: avail?.warehouseTotalQty ?? 0,
               storeStocks: avail?.storeStocks || [],
+              orderSeqNos: it.orderSeqNos,
             };
           }),
           (it) => it.lokasi
         );
 
-  const byLoc = new Map<string, typeof itemsWithLoc>();
-  for (const it of itemsWithLoc) {
-    const key = it.lokasi || '-';
-    if (!byLoc.has(key)) byLoc.set(key, []);
-    byLoc.get(key)!.push(it);
-  }
-
-  for (const [loc, list] of byLoc.entries()) {
-    lines.push(`📍 *Rak ${loc}*`);
-    for (const it of list) {
-      const seqLabel = it.orderSeqNos.map((n) => `#${n}`).join(', ');
-      lines.push(`• *${it.sku}* — ${it.nama_produk} (${it.size}) × *${it.qty_req} pcs* [${seqLabel}]`);
-      if (it.isKosong || it.whQty < it.qty_req) {
-        const stTxt = it.storeStocks.length > 0
-          ? it.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ')
-          : 'Store kosong';
-        const note = it.locationDetail && it.locationDetail !== loc ? `${it.locationDetail} · ` : '';
-        lines.push(`  _⚠️ ${note}Store: ${stTxt}_`);
-      }
-    }
-  }
-
-  return lines.join('\n');
+  return formatWaPickingBatchMessage({
+    title: isBlokF
+      ? `PICKING BLOK F · ${mpTitle} (${cleanCourierLabel})`
+      : `PICKING ${mpTitle} · ${cleanCourierLabel}`,
+    batchCode: block.batchNoSj,
+    batchLabel: isBlokF ? 'SJ Blok F' : 'Batch',
+    parentBatchCode: isBlokF
+      ? block.parentBatchNoSj || getParentBatchSjCode(block.batchNoSj)
+      : undefined,
+    seqStart: block.seqStart,
+    seqEnd: block.seqEnd,
+    totalOrders: block.totalOrders,
+    totalPickQty: block.totalPickQty,
+    invoicePicking,
+    items: itemsWithLoc,
+    resolveArea: getAreaFromLokasi,
+  });
 }
 
 export async function resendOnlineBatchPickingWa(params: {

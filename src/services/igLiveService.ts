@@ -10,6 +10,7 @@ import {
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 import { cleanProductName, extractSizeFromSku } from '../utils/sortUtils';
 import { getGlobalProductCatalogMap, lookupProductBySku } from '../utils/productLookup';
+import { formatWaPickingBatchMessage } from '../utils/waPickingFormatter';
 import {
   getFonnteConfig,
   sendFonnteMessage,
@@ -1961,46 +1962,37 @@ export function generateIgLivePickingWaMessage(
   stockMap: Map<string, SkuAvailabilityInfo>,
   invoicePicking?: string
 ): string {
-  const lines: string[] = [];
-  lines.push(`*PICKING LIST IG LIVE — ${block.label.toUpperCase()}*`);
-  lines.push(`Batch: ${block.batchNoSj}${invoicePicking ? ` | Task: ${invoicePicking}` : ''}`);
-  lines.push(
-    `No. Urut Pesanan: #${block.seqStart} – #${block.seqEnd} (${block.totalOrders} pesanan · ${block.totalPickQty} pcs)`
-  );
-  lines.push(`Tanggal Urut: ${block.seqDate}`);
-  lines.push('──────────────────────');
-
-  const sortedItems = sortPickingItemsByLocationPriority(block.pickingItems, (it) => {
-    return stockMap.get(it.sku)?.primaryLokasi || '-';
-  });
-
-  const byArea = new Map<string, typeof sortedItems>();
-  for (const it of sortedItems) {
-    const lok = stockMap.get(it.sku)?.primaryLokasi || '-';
-    const area = getAreaFromLokasi(lok);
-    if (!byArea.has(area)) byArea.set(area, []);
-    byArea.get(area)!.push(it);
-  }
-
-  for (const [area, items] of byArea.entries()) {
-    lines.push(`\n*📍 AREA ${area.toUpperCase()}*`);
-    for (const it of items) {
+  const sortedItems = sortPickingItemsByLocationPriority(
+    block.pickingItems.map((it) => {
       const avail = stockMap.get(it.sku);
-      const lok = avail?.primaryLokasi || '-';
-      const whQty = avail?.warehouseTotalQty ?? 0;
-      const seqLabel = it.orderSeqNos.map((n) => `#${n}`).join(',');
-      lines.push(
-        `• [${lok}] *${it.sku}* — ${it.nama_produk} (${it.size}) × *${it.qty_req}* _(Stok: ${whQty} · Ord: ${seqLabel})_`
-      );
-      if (whQty < it.qty_req && avail?.storeStocks && avail.storeStocks.length > 0) {
-        lines.push(
-          `   ↳ ⚠️ Gudang kurang! Stok Toko: ${avail.storeStocks.map((s) => `${s.store}[${s.qty}]`).join(', ')}`
-        );
-      }
-    }
-  }
+      return {
+        sku: it.sku,
+        nama_produk: it.nama_produk,
+        size: it.size,
+        qty_req: it.qty_req,
+        lokasi: avail?.primaryLokasi || '-',
+        whQty: avail?.warehouseTotalQty ?? 0,
+        isKosong: (avail?.warehouseTotalQty ?? 0) < it.qty_req,
+        storeStocks: avail?.storeStocks || [],
+        orderSeqNos: it.orderSeqNos,
+      };
+    }),
+    (it) => it.lokasi
+  );
 
-  return lines.join('\n');
+  return formatWaPickingBatchMessage({
+    title: `PICKING IG LIVE · ${block.label.toUpperCase()}`,
+    batchCode: block.batchNoSj,
+    batchLabel: 'Batch',
+    seqStart: block.seqStart,
+    seqEnd: block.seqEnd,
+    seqDate: block.seqDate,
+    totalOrders: block.totalOrders,
+    totalPickQty: block.totalPickQty,
+    invoicePicking,
+    items: sortedItems,
+    resolveArea: getAreaFromLokasi,
+  });
 }
 
 export async function commitIgLiveBatchPicking(params: {

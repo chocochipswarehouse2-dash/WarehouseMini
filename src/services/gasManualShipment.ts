@@ -29,6 +29,7 @@ import {
 } from '../utils/alterationUtils';
 import { globalRealtimeStore } from './store';
 import { lookupProductBySku } from '../utils/productLookup';
+import { formatWaPickingBatchMessage } from '../utils/waPickingFormatter';
 import { getStoreCode } from '../utils/transactionGenerator';
 import {
   getFonnteConfig,
@@ -3653,59 +3654,39 @@ export function generateManualPickingWaMessage(
   stockMap: Map<string, ManualSkuAvailabilityInfo>,
   invoicePicking?: string
 ): string {
-  const lines: string[] = [];
-  lines.push(`📦 *TUGAS PICKING MANUAL SHIPMENT — ${block.label.toUpperCase()}*`);
-  lines.push(`Kode Batch: *${block.batchNoSj}*`);
-  lines.push(`No. Urut: *#${block.seqStart} – #${block.seqEnd}* (${block.totalOrders} pesanan · ${block.totalPickQty} pcs Gudang)`);
-  if (invoicePicking) {
-    lines.push(`Tag Scan WA: \`#OUT ${invoicePicking}\``);
-  }
-  lines.push('');
-
-  if (block.pickingItems.length === 0) {
-    lines.push('_Semua item pada batch ini dipenuhi dari Store Cabang (tidak ada pengambilan rak Gudang)._');
-    return lines.join('\n');
-  }
-
   const itemsWithLoc = sortManualPickingItemsByLocation(
     block.pickingItems.map((it) => {
       const avail = stockMap.get(it.sku);
       return {
-        ...it,
+        sku: it.sku,
+        nama_produk: it.nama_produk,
+        size: it.size,
+        qty_req: it.qty_req,
         lokasi: avail?.primaryLokasi || '-',
         whQty: avail?.warehouseTotalQty ?? 0,
+        isKosong: (avail?.warehouseTotalQty ?? 0) < it.qty_req,
         storeStocks: avail?.storeStocks || [],
+        orderSeqNos: it.orderSeqNos,
+        alterNotes: it.alterNotes,
       };
     }),
     (it) => it.lokasi
   );
 
-  const byLoc = new Map<string, typeof itemsWithLoc>();
-  for (const it of itemsWithLoc) {
-    const key = it.lokasi || '-';
-    if (!byLoc.has(key)) byLoc.set(key, []);
-    byLoc.get(key)!.push(it);
-  }
-
-  for (const [loc, list] of byLoc.entries()) {
-    lines.push(`📍 *Rak ${loc}*`);
-    for (const it of list) {
-      const seqLabel = it.orderSeqNos.map((n) => `#${n}`).join(', ');
-      lines.push(`• *${it.sku}* — ${it.nama_produk} (${it.size}) × *${it.qty_req} pcs* [${seqLabel}]`);
-      if (it.alterNotes && it.alterNotes.length > 0) {
-        for (const alt of it.alterNotes) {
-          const idTag = alt.idFormAlter ? ` [${alt.idFormAlter}]` : '';
-          lines.push(`  ✂️ *WAJIB ${alt.layananLabel.toUpperCase()} (#${alt.seqNo}${idTag} · ${alt.qty} pcs → Meja Penjahit):* ${alt.instruction}`);
-        }
-      }
-      if (it.whQty < it.qty_req && it.storeStocks.length > 0) {
-        const stTxt = it.storeStocks.map((s) => `${s.store} [${s.qty}]`).join(' · ');
-        lines.push(`  _⚠️ Stok gudang ${it.whQty} pcs · Store: ${stTxt}_`);
-      }
-    }
-  }
-
-  return lines.join('\n');
+  return formatWaPickingBatchMessage({
+    title: `PICKING MANUAL SHIPMENT · ${block.label.toUpperCase()}`,
+    batchCode: block.batchNoSj,
+    batchLabel: 'Batch',
+    seqStart: block.seqStart,
+    seqEnd: block.seqEnd,
+    totalOrders: block.totalOrders,
+    totalPickQty: block.totalPickQty,
+    invoicePicking,
+    items: itemsWithLoc,
+    emptyMessage:
+      '_Semua item pada batch ini dipenuhi dari Store Cabang (tidak ada pengambilan rak Gudang)._',
+    resolveArea: getAreaFromLokasi,
+  });
 }
 
 export interface EnsureManualBatchPickingResult {
@@ -4100,20 +4081,36 @@ export async function commitManualBatchPicking(params: {
         }
         if (!invoicePicking) invoicePicking = bfInvoice;
 
-        const bfLines = [
-          `📦 *TUGAS PICKING BLOK F — MANUAL SHIPMENT (${block.label.toUpperCase()})*`,
-          `No. SJ Blok F: *${bfSj}*`,
-          ...(bfInvoice ? [`Kode Scan WA: *#OUT ${bfInvoice}*`] : []),
-          `No. Urut Pesanan: *#${block.seqStart} – #${block.seqEnd}*`,
-          `────────────────────`,
-          ...alloc!.blokFItems.map(
-            (it, idx) =>
-              `${idx + 1}. *[${it.lokasi}]* ${it.sku} — ${it.nama_produk}${it.size && it.size !== '-' ? ` (${it.size})` : ''} × *${it.qty_req}*`
-          ),
-          `────────────────────`,
-          `⚠️ *Khusus area Blok F (Shopee/TikTok/IGLive/Studio).* Scan dengan kode *#OUT ${bfInvoice || bfSj}*.`,
-        ];
-        const bfWaText = bfLines.join('\n');
+        const sortedBfWaItems = sortManualPickingItemsByLocation(
+          alloc!.blokFItems.map((it) => ({
+            sku: it.sku,
+            nama_produk: it.nama_produk,
+            size: it.size,
+            qty_req: it.qty_req,
+            lokasi: it.lokasi || 'BLOK F',
+            locationDetail: it.locationDetail,
+            isKosong: it.isKosong,
+            kosongReason: it.kosongReason,
+            whQty: it.freeBeforeQty,
+            holdingBatches: it.holdingBatches,
+            storeStocks: it.storeStocks,
+            orderSeqNos: it.orderSeqNos,
+          })),
+          (it) => it.lokasi
+        );
+        const bfWaText = formatWaPickingBatchMessage({
+          title: `PICKING BLOK F · MANUAL SHIPMENT (${block.label.toUpperCase()})`,
+          batchCode: bfSj,
+          batchLabel: 'SJ Blok F',
+          parentBatchCode: block.batchNoSj,
+          seqStart: block.seqStart,
+          seqEnd: block.seqEnd,
+          totalOrders: block.totalOrders,
+          invoicePicking: bfInvoice,
+          items: sortedBfWaItems,
+          footerNote: '_Khusus area Blok F (Shopee, TikTok, IG Live, Studio)._',
+          resolveArea: getAreaFromLokasi,
+        });
         let bfWaSent = false;
         let bfWaError: string | undefined;
         if (sendWaFonnte) {
