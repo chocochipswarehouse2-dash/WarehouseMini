@@ -353,8 +353,11 @@ export function categorizeCancelReason(rawReason?: string | null): string {
   ) {
     return 'Keterlambatan / SLA Penjual';
   }
-  // 3. Internal — Dibatalkan Penjual / CS
-  if (/(dibatalkan oleh penjual|seller cancel|paket ditarik|diamankan oleh cs|kesalahan penjual)/.test(s)) {
+  // 3. Internal — Dibatalkan Penjual / CS (jangan salah klasifikasi bila alasan utamanya "Dibatalkan oleh Pembeli" lalu ditarik CS!)
+  if (/(dibatalkan oleh penjual|seller cancel|kesalahan penjual)/.test(s)) {
+    return 'Dibatalkan Penjual / Internal';
+  }
+  if (/(paket ditarik|diamankan oleh cs)/.test(s) && !/(dibatalkan oleh pembeli|buyer|\(user\))/.test(s)) {
     return 'Dibatalkan Penjual / Internal';
   }
   // 4. Pembayaran Gagal / Kadaluarsa
@@ -392,10 +395,12 @@ export function classifyCancelResponsibility(
     return 'buyer_payment';
   }
   const s = String(rawReason || '').toLowerCase();
+  const isBuyerCancel = /(dibatalkan oleh pembeli|buyer|\(user\))/.test(s);
   if (
-    /(produk habis|stok|habis|dibatalkan oleh penjual|penjual gagal mengirim|penjual tidak mengatur pengiriman|paket ditarik|diamankan oleh cs|kesalahan penjual)/.test(
+    /(produk habis|stok|habis|dibatalkan oleh penjual|penjual gagal mengirim|penjual tidak mengatur pengiriman|kesalahan penjual)/.test(
       s
-    )
+    ) ||
+    (!isBuyerCancel && /(paket ditarik|diamankan oleh cs)/.test(s))
   ) {
     return 'internal';
   }

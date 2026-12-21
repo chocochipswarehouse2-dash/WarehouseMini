@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Search, X } from 'lucide-react';
+import { ProductItem } from '../../types';
+import { buildProductLookupMap, lookupProductBySku } from '../../utils/productLookup';
 import {
   ANALYTICS_CHANNEL_LABELS,
   AnalyticsOrderRecord,
@@ -41,6 +43,7 @@ export interface OrderDrilldownModalProps {
   title: string;
   subtitle?: string;
   records: AnalyticsOrderRecord[];
+  productCatalog: ProductItem[];
   mode: 'cancel' | 'return' | 'cancel_and_return';
   initialResponsibility?: 'all' | CancelResponsibility;
   onClose: () => void;
@@ -52,6 +55,7 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
   title,
   subtitle,
   records,
+  productCatalog,
   mode,
   initialResponsibility = 'all',
   onClose,
@@ -79,6 +83,8 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
+  const catalogMap = useMemo(() => buildProductLookupMap(productCatalog), [productCatalog]);
+
   const enriched = useMemo(() => {
     return records.map((r) => {
       const cat =
@@ -91,13 +97,27 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
         r.outcome === 'cancelled'
           ? classifyCancelResponsibility(cat, r.cancelReasonRaw)
           : 'courier_other';
-      const skuSummary = r.items
+      const resolvedItems = r.items
         .filter((it) => it.item_type === 'sale')
-        .map((it) => `${it.sku} (${it.qty})`)
-        .join(', ');
-      return { r, cat, resp, skuSummary };
+        .map((it) => {
+          const lk =
+            it.sku && it.sku !== '-'
+              ? lookupProductBySku(it.sku, catalogMap, it.nama_produk, it.size)
+              : null;
+          const nama =
+            (lk?.found && lk.nama_produk ? lk.nama_produk : '') || it.nama_produk || it.sku;
+          const size =
+            (lk?.found && lk.size && lk.size !== '-' ? lk.size : '') ||
+            (it.size && it.size !== '-' ? it.size : '');
+          return { sku: it.sku, nama, size, qty: it.qty };
+        });
+      const itemSearchText = resolvedItems
+        .map((it) => `${it.sku} ${it.nama} ${it.size}`)
+        .join(' ')
+        .toLowerCase();
+      return { r, cat, resp, resolvedItems, itemSearchText };
     });
-  }, [records]);
+  }, [records, catalogMap]);
 
   const summary = useMemo(() => {
     let internal = 0;
@@ -145,7 +165,7 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
         row.r.orderNo.toLowerCase().includes(q) ||
         row.r.cancelReasonRaw.toLowerCase().includes(q) ||
         row.cat.toLowerCase().includes(q) ||
-        row.skuSummary.toLowerCase().includes(q) ||
+        row.itemSearchText.includes(q) ||
         row.r.courierNormalized.toLowerCase().includes(q)
       );
     });
@@ -161,7 +181,8 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
     if (filtered.length === 0) return;
     const file = exportDrilldownOrdersCsv(
       title,
-      filtered.map((x) => x.r)
+      filtered.map((x) => x.r),
+      productCatalog
     );
     onShowToast?.(`CSV rincian berhasil diunduh: ${file}`, 'success');
   };
@@ -333,7 +354,7 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
                 <th className="py-2 px-2 font-semibold whitespace-nowrap">No. Pesanan</th>
                 <th className="py-2 px-2 font-semibold">Kanal &amp; Kurir</th>
                 <th className="py-2 px-2 font-semibold text-right">Qty</th>
-                <th className="py-2 px-2 font-semibold">SKU</th>
+                <th className="py-2 px-2 font-semibold">Produk, Size &amp; SKU</th>
                 <th className="py-2 px-2 font-semibold">Kategori / Pihak</th>
                 <th className="py-2 pl-2 font-semibold">Alasan Lengkap</th>
               </tr>
@@ -346,7 +367,7 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
                   </td>
                 </tr>
               ) : (
-                slice.map(({ r, cat, resp, skuSummary }) => (
+                slice.map(({ r, cat, resp, resolvedItems }) => (
                   <tr
                     key={`${r.uid}-${r.outcome}`}
                     className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 align-top"
@@ -368,8 +389,25 @@ export const OrderDrilldownModal: React.FC<OrderDrilldownModalProps> = ({
                     <td className="py-2.5 px-2 text-right font-mono tabular-nums font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">
                       {fmtInt(r.totalQty)}
                     </td>
-                    <td className="py-2.5 px-2 font-mono text-[11px] text-slate-600 dark:text-slate-300 max-w-[180px] truncate" title={skuSummary}>
-                      {skuSummary || '-'}
+                    <td className="py-2.5 px-2 max-w-[240px]">
+                      {resolvedItems.length === 0 ? (
+                        <span className="text-slate-400">-</span>
+                      ) : (
+                        <div className="space-y-1">
+                          {resolvedItems.map((it, idx) => (
+                            <div key={`${it.sku}-${idx}`} className="leading-snug">
+                              <div className="text-[11px] font-semibold text-slate-800 dark:text-slate-100 line-clamp-1">
+                                {it.nama}
+                              </div>
+                              <div className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                                {it.sku}
+                                {it.size ? ` · Size ${it.size}` : ''}
+                                {` · ×${it.qty}`}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </td>
                     <td className="py-2.5 px-2 whitespace-nowrap">
                       <div className="font-medium text-slate-800 dark:text-slate-200">{cat}</div>

@@ -2705,7 +2705,12 @@ export async function exportOrderAnalyticsToExcel(
 /**
  * Ekspor CSV daftar pesanan hasil drill-down (0 byte egress, 100% Qty-Only).
  */
-export function exportDrilldownOrdersCsv(title: string, records: AnalyticsOrderRecord[]): string {
+export function exportDrilldownOrdersCsv(
+  title: string,
+  records: AnalyticsOrderRecord[],
+  productCatalog: ProductItem[] = []
+): string {
+  const catalogMap = buildProductLookupMap(productCatalog);
   const esc = (v: unknown) => {
     const s = String(v ?? '').replace(/\r?\n/g, ' ');
     return /[",;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -2718,7 +2723,7 @@ export function exportDrilldownOrdersCsv(title: string, records: AnalyticsOrderR
     'Kurir',
     'Tier Layanan',
     'Qty (pcs)',
-    'SKU Ringkas',
+    'Produk, Size & SKU',
     'Kategori Alasan',
     'Tanggung Jawab',
     'Alasan Lengkap',
@@ -2744,7 +2749,18 @@ export function exportDrilldownOrdersCsv(title: string, records: AnalyticsOrderR
         : '-';
     const skus = r.items
       .filter((it) => it.item_type === 'sale')
-      .map((it) => `${it.sku} (${it.qty})`)
+      .map((it) => {
+        const lk =
+          it.sku && it.sku !== '-'
+            ? lookupProductBySku(it.sku, catalogMap, it.nama_produk, it.size)
+            : null;
+        const nama =
+          (lk?.found && lk.nama_produk ? lk.nama_produk : '') || it.nama_produk || it.sku;
+        const size =
+          (lk?.found && lk.size && lk.size !== '-' ? lk.size : '') ||
+          (it.size && it.size !== '-' ? it.size : '');
+        return `${nama}${size ? ` (${size})` : ''} [${it.sku} ×${it.qty}]`;
+      })
       .join(' | ');
     lines.push(
       [

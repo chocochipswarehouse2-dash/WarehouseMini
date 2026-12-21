@@ -4,6 +4,12 @@
 
 ---
 
+## v2.86.2 — 21 Desember 2026
+- **Nama Produk & Size di Popup Drill-Down Pembatalan/Retur, Fix Precedence Batal Pembeli+CS, & Rebuild Snapshot `77.172` Pesanan (`orderAnalyticsSnapshotCodec.ts`, `orderAnalyticsService.ts`, `OrderAnalyticsDrilldownModals.tsx`, `OrderAnalyticsDashboardTab.tsx`)**:
+  - **Kolom `Produk, Size & SKU` (`OrderDrilldownModal` & CSV)**: Setiap baris pesanan di popup rincian batal/retur (dan **Export CSV**) kini menampilkan **Nama Produk**, **Size**, **SKU**, dan **Qty** hasil lookup Master Produk (`lookupProductBySku`, **0 byte egress**), serta bisa dicari langsung berdasarkan nama produk maupun ukuran.
+  - **Fix Precedence `Dibatalkan oleh Pembeli` + `Paket ditarik CS`**: Pesanan seperti `Dibatalkan oleh Pembeli. Alasan: Alasan Lainnya · Paket ditarik & diamankan oleh CS` kini tetap diklasifikasikan sebagai **`Dibatalkan Pembeli`** (`buyer_payment`), tidak lagi salah masuk ke **`Dibatalkan Penjual / Internal`**.
+  - **Rebuild Snapshot Live Supabase C**: Memadatkan ulang seluruh **`77.172` baris** `online_orders` (termasuk **`2.843` pesanan Shopee Juli 2026** yang baru di-import). Audit `online_import_jobs` juga mengonfirmasi `Shopee 2025-02` masih `0` baris karena file `Order.toship.20250201_20250228.xlsx` kosong (`0` baris) dan `Order.all.20250201_20250228.xlsx (+1 file)` hanya berisi `4.436` pesanan Januari 2025.
+
 ## v2.86.1 — 20 Desember 2026
 - **Drill-Down Pembatalan/Retur (Harian/Mingguan/Bulanan), Atribusi Batal Internal vs Pembeli di Layanan/Kurir, & Popup Semua Kota Tujuan (`orderAnalyticsSnapshotCodec.ts`, `orderAnalyticsService.ts`, `OrderAnalyticsDrilldownModals.tsx`, `OrderAnalyticsDashboardTab.tsx`, `.agents/skills/wms-order-analytics-playbook/SKILL.md`)**:
   - **Fix Prioritas Klasifikasi Alasan Batal (`categorizeCancelReason` + `classifyCancelResponsibility`)**: Menangkap **`1.249` pembatalan `Keterlambatan / SLA Penjual`** yang sebelumnya terserap ke `Pembayaran Gagal / Kadaluarsa` karena cek `otomatis oleh sistem` terlalu awal; kini terpisah akurat antara **`Internal / Tim`** (`1.436`: `1.249` SLA penjual, `156` stok habis, `31` dibatalkan penjual/CS), **`Pembeli & Pembayaran`** (`16.722`), dan **`Kurir / Lainnya`** (`290`) — berlaku instan pada snapshot lama tanpa rebuild (**0 byte egress**).

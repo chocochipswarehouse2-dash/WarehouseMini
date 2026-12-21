@@ -1,13 +1,13 @@
 {
-  "version": "v2.86.1",
-  "versionCode": 1061,
-  "buildDate": "20 Desember 2026",
-  "buildHash": "wms-261220-v1061-2335",
-  "releaseTitle": "WMS v2.86.1 — Drill-Down Pembatalan/Retur, Batal Internal Kurir & Semua Kota",
+  "version": "v2.86.2",
+  "versionCode": 1062,
+  "buildDate": "21 Desember 2026",
+  "buildHash": "wms-261221-v1062-0702",
+  "releaseTitle": "WMS v2.86.2 — Nama & Size Produk di Drill-Down Batal + Fix Batal Pembeli/CS",
   "releaseNotes": [
-    "Analisa Pesanan: breakdown pembatalan & retur per Hari/Minggu/Bulan, expand variasi alasan, popup daftar pesanan + Export CSV (0 byte egress)",
-    "Fix klasifikasi Keterlambatan/SLA Penjual (1.249 kasus tidak lagi masuk Pembayaran Gagal) & pemisahan Internal vs Pembeli di Layanan & Kurir",
-    "Popup Semua Kota Tujuan (559+ kota) dengan pencarian, filter provinsi, dan pagination 50/hal"
+    "Popup Rincian Batal/Retur dan Export CSV kini menampilkan Nama Produk, Size, SKU & Qty dari Master Produk (0 byte egress)",
+    "Fix klasifikasi Dibatalkan oleh Pembeli yang disertai catatan Paket ditarik CS agar tetap masuk Pembeli/Bayar (bukan Internal)",
+    "Rebuild snapshot terkompresi mencakup 2.843 pesanan Shopee Juli 2026 yang baru di-import"
   ],
   "minSupportedVersion": "v2.0.0"
 }

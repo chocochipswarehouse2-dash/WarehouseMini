@@ -15,20 +15,33 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.86.1",
-  "versionCode": 1061,
-  "buildDate": "20 Desember 2026",
-  "buildHash": "wms-261220-v1061-2335",
-  "releaseTitle": "WMS v2.86.1 — Drill-Down Pembatalan/Retur, Batal Internal Kurir & Semua Kota",
+  "version": "v2.86.2",
+  "versionCode": 1062,
+  "buildDate": "21 Desember 2026",
+  "buildHash": "wms-261221-v1062-0702",
+  "releaseTitle": "WMS v2.86.2 — Nama & Size Produk di Drill-Down Batal + Fix Batal Pembeli/CS",
   "releaseNotes": [
-    "Analisa Pesanan: breakdown pembatalan & retur per Hari/Minggu/Bulan, expand variasi alasan, popup daftar pesanan + Export CSV (0 byte egress)",
-    "Fix klasifikasi Keterlambatan/SLA Penjual (1.249 kasus tidak lagi masuk Pembayaran Gagal) & pemisahan Internal vs Pembeli di Layanan & Kurir",
-    "Popup Semua Kota Tujuan (559+ kota) dengan pencarian, filter provinsi, dan pagination 50/hal"
+    "Popup Rincian Batal/Retur dan Export CSV kini menampilkan Nama Produk, Size, SKU & Qty dari Master Produk (0 byte egress)",
+    "Fix klasifikasi Dibatalkan oleh Pembeli yang disertai catatan Paket ditarik CS agar tetap masuk Pembeli/Bayar (bukan Internal)",
+    "Rebuild snapshot terkompresi mencakup 2.843 pesanan Shopee Juli 2026 yang baru di-import"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.86.1",
+    "versionCode": 1061,
+    "buildDate": "20 Desember 2026",
+    "buildHash": "wms-261220-v1061-2335",
+    "releaseTitle": "WMS v2.86.1 — Drill-Down Pembatalan/Retur, Batal Internal Kurir & Semua Kota",
+    "releaseNotes": [
+      "Analisa Pesanan: breakdown pembatalan & retur per Hari/Minggu/Bulan, expand variasi alasan, popup daftar pesanan + Export CSV (0 byte egress)",
+      "Fix klasifikasi Keterlambatan/SLA Penjual (1.249 kasus tidak lagi masuk Pembayaran Gagal) & pemisahan Internal vs Pembeli di Layanan & Kurir",
+      "Popup Semua Kota Tujuan (559+ kota) dengan pencarian, filter provinsi, dan pagination 50/hal"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.86.0",
     "versionCode": 1060,
@@ -117,18 +130,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Tampilkan status Dipesan + Lepas Kunci untuk order manual pada lokasi DF/CC/PMK/SORTIR",
       "Perjelas pemisahan Staging OFFLINE (Refill Store/Bazaar) vs ONLINE (Marketplace) dari Keranjang Inventory",
       "Sambungkan Split Tugas Picking per Gedung ke pengiriman tugas & cetak SJ Picking A4 terpisah per gedung"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.84.1",
-    "versionCode": 1041,
-    "buildDate": "17 Desember 2026",
-    "buildHash": "wms-261217-v1041-1422",
-    "releaseTitle": "WMS v2.84.1 — Atomic Hard Lock Picking Multi-Jalur & Perapian Chip Staging",
-    "releaseNotes": [
-      "Tambah SQL RPC Atomic Hard Lock (pg_advisory_xact_lock) dengan fallback otomatis Level 1 untuk semua 4 jalur picking (Online, SJ Store, Peminjaman, Manual/Retur)",
-      "Rapikan label chip blok lokasi Staging di Inventory agar tidak terpotong"
     ],
     "minSupportedVersion": "v2.0.0"
   }

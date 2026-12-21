@@ -2496,6 +2496,7 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
           title={drilldownModal.title}
           subtitle={drilldownModal.subtitle}
           records={drilldownModal.records}
+          productCatalog={productCatalog}
           mode={drilldownModal.mode}
           initialResponsibility={drilldownModal.initialResponsibility}
           onClose={() => setDrilldownModal((prev) => ({ ...prev, open: false }))}
