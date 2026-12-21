@@ -547,12 +547,17 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
     setIsSweepingExpired(true);
     try {
       const res = await sweepExpiredPickingTasksSupabase();
-      const totalClosed = res.closedPackedBatches + res.closedCancelledBatches;
+      const totalClosed =
+        res.closedPackedBatches + res.closedCancelledBatches + (res.closedStaleBatches || 0);
       if (totalClosed > 0) {
         invalidatePickingListCache();
         await loadPickingList(true);
+        const parts: string[] = [];
+        if (res.closedPackedBatches > 0) parts.push(`${res.closedPackedBatches} sudah packing/kirim/selesai`);
+        if (res.closedCancelledBatches > 0) parts.push(`${res.closedCancelledBatches} dibatalkan`);
+        if ((res.closedStaleBatches || 0) > 0) parts.push(`${res.closedStaleBatches} lama >7 hari`);
         onNotify(
-          `${totalClosed} batch kadaluarsa dibersihkan (${res.closedPackedBatches} sudah packing/kirim, ${res.closedCancelledBatches} dibatalkan).`,
+          `${totalClosed} batch kadaluarsa dibersihkan (${parts.join(', ')}).`,
           'success'
         );
       } else {

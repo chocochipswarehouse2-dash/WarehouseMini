@@ -4,6 +4,16 @@
 
 ---
 
+## v2.89.1 — 21 Desember 2026
+- **Fix Paginasi Tugas Picking Aktif (`229 SJ` Terpotong), Fix `sweepExpiredPickingTasksSupabase` Anti-Timeout & Perluasan Kanal, serta Pembersihan Backlog `3.565` Baris (`src/services/supabase.ts`, `src/services/pickingZoneAndAuditService.ts`, `src/components/PickingTasksView.tsx`, `.agents/skills/wms-picking-completion-sync-guardrails/SKILL.md`)**:
+  - **Root Cause Dashboard `229 SJ`**: `fetchPickingListFromSupabase` membatasi baris `status=neq.SELESAI` dengan `limit=1000` sehingga terpotong pada 229 SJ terbaru dari aktual **`462 SJ` (`3.792` baris)**; kini dipaginasi per `1.000` baris (`order=id.asc`, maks `10` halaman, langsung berhenti saat `< 1.000` baris).
+  - **Perbaikan `sweepExpiredPickingTasksSupabase` & `autoClosePickingTasksForBatches`**:
+    - Paginasi penuh `picking_list`, `manual_shipment`, dan `autoClosePickingTasksForBatches` (mengatasi cap PostgREST `1.000` baris/request).
+    - Mengganti query `online_orders` `batch_id=in.(...)` yang rawan `57014 statement timeout` dengan paginasi `batch_id=not.is.null&order=id.desc` ber-*early exit* + guard `onlineScanComplete` (tidak pernah menandai yatim saat jaringan error).
+    - Memperluas cakupan sweep ke `MS[A-Z0-9]*-` (termasuk `MSLMP-`), `RTR-` (`retur_barang`), `SPS-/PJM-` (`peminjaman` berstatus `Dipinjam`/`SELESAI`/`Dikembalikan`/`Batal`), `TO./SJ/DO-` (`pengecekan_sj`), `PICK-` (>7 hari), serta batch online yatim (>7 hari) dengan tag `Auto-Selesai (Manual #OUT / Lama)` (`STALE_EXPIRED_PICKING_DAYS = 7`).
+    - **Proteksi Transfer Antar Gudang**: Mengecualikan mutlak prefix `RPL-`, `RP2-`, `TRK-`, `TK2-`, dan `RLK-` dari auto-close & sweep pesanan.
+  - **Pembersihan Backlog Produksi Supabase (0 `#OUT` Palsu)**: Atas konfirmasi user, `3.565` baris (`430` SJ / `401` batch induk) telah ditutup aman ke `SELESAI` (`3.074` baris sudah packing/kirim/selesai/dipinjam, `8` baris 100% batal, `483` baris lama >7 hari yatim/`TO.*`/`PICK-*`), menyisakan tepat **`32 SJ` aktif (`227` baris)** yang benar-benar masih berjalan (`16` Online, `6` MS `diproses`, `1` `TO.OMP.26.12.00297`, `9` `PICK-*` 14–19 Des).
+
 ## v2.89.0 — 21 Desember 2026
 - **Replenish & Tarik 4 Mode (`WH 2 → WH 1`, `Koli → WH 2`, `WH 1 → WH 2`, `WH 2 → Koli`), Tag `Rak Utama` & Peran Koli, serta Status Lokasi Aktif / Non-Aktif (`rackCapacityService.ts`, `interWarehouseTransferService.ts`, `InventoryAreaLocationSetupTab.tsx`, `InterWarehouseReplenishModal.tsx`, `RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`, `PickingTasksView.tsx`, `supabase.ts`, `stockReservationService.ts`)**:
   - **2 Mode Replenish + 2 Mode Tarik (`RP2-` & `TK2-`)**: Menambahkan **`Koli → WH 2` (`RP2-`)** yang mengisi rak utama WH 2 (`F–J`) langsung dari Koli aktif (`R, V, Z, X` & `K+Prefix` seperti `KA..KJ`) dengan evaluasi stok WH 2 mandiri (data live: `505` SKU ada di Koli namun kosong di `F/G/H`, `326` SKU di antaranya Koli `≥ 6 pcs`, plus `9` SKU tipis), serta **`WH 2 → Koli` (`TK2-`)** yang juga bisa mengevakuasi stok sisa di rak yang ditandai Non-Aktif. Keempat mode menghasilkan **Tugas Picking (`picking_list`)** + **SJ A4 QR lokal `#OUT [invoice_picking]`** tanpa auto-staging `ONLINE`/`OFFLINE`.

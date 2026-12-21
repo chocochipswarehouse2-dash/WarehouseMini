@@ -8231,19 +8231,32 @@ export async function fetchPickingListFromSupabase(forceRefresh = false): Promis
     } catch {}
 
     const INITIAL_PAGE_LIMIT = 1000;
+    const MAX_ACTIVE_PAGES = 10;
 
-    // Fetch recent picking_list rows (with exact total count) + all active (non-SELESAI) rows concurrently.
+    // Fetch recent picking_list rows (with exact total count) + ALL active (non-SELESAI) rows concurrently.
+    // Active rows are paginated beyond PostgREST's 1,000-row cap so Dashboard/Picking never truncate counts.
     // HARD GUARD: NEVER auto-insert rows from `peminjaman` during read/fetch.
+    const fetchAllActivePickingRows = async (): Promise<any[]> => {
+      const collected: any[] = [];
+      for (let page = 0; page < MAX_ACTIVE_PAGES; page++) {
+        const rows = await supabaseFetch<any[]>(
+          'picking_list',
+          'GET',
+          null,
+          `${PICKING_LIST_SELECT}&status=neq.SELESAI&order=id.asc&limit=${INITIAL_PAGE_LIMIT}&offset=${page * INITIAL_PAGE_LIMIT}`
+        );
+        if (!Array.isArray(rows) || rows.length === 0) break;
+        collected.push(...rows);
+        if (rows.length < INITIAL_PAGE_LIMIT) break;
+      }
+      return collected;
+    };
+
     const [recentRes, activeRes] = await Promise.allSettled([
       fetchPickingListPageWithExactCount(
         `${PICKING_LIST_SELECT}&order=created_at.desc&limit=${INITIAL_PAGE_LIMIT}`
       ),
-      supabaseFetch<any[]>(
-        'picking_list',
-        'GET',
-        null,
-        `${PICKING_LIST_SELECT}&status=neq.SELESAI&order=created_at.desc&limit=1000`
-      ),
+      fetchAllActivePickingRows(),
     ]);
 
     const combinedRows: any[] = [];
