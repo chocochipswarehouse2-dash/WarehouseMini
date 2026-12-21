@@ -15,22 +15,34 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.90.3",
-  "versionCode": 1103,
+  "version": "v2.90.4",
+  "versionCode": 1104,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1103-1745",
-  "releaseTitle": "WMS v2.90.3 — Urutan Kolom Kategori | Nama Produk | Size di Inventory",
+  "buildHash": "wms-261221-v1104-1909",
+  "releaseTitle": "WMS v2.90.4 — Perapihan Modal & Fix Tab Bar Pengaturan Fulfilment Online",
   "releaseNotes": [
-    "Menukar urutan kolom tabel Desktop Inventory menjadi Kategori",
-    "Nama Produk",
-    "Size",
-    "SKU agar selaras dengan ekspor CSV dan DealPOS",
-    "Melebarkan kolom Kategori (13%) dengan tampilan 2 baris (line-clamp-2) dan tooltip penuh saat hover agar nama kategori panjang terbaca jelas"
+    "Memperbaiki bar tab modal Pengaturan Fulfilment Online yang terpotong garis aktif dengan menambahkan shrink-0 dan min-h-0",
+    "Merapikan header, badge urutan store, tinggi & fokus input/select/tombol seragam, serta perataan grid form multi-kolom (items-end)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.90.3",
+    "versionCode": 1103,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1103-1745",
+    "releaseTitle": "WMS v2.90.3 — Urutan Kolom Kategori | Nama Produk | Size di Inventory",
+    "releaseNotes": [
+      "Menukar urutan kolom tabel Desktop Inventory menjadi Kategori",
+      "Nama Produk",
+      "Size",
+      "SKU agar selaras dengan ekspor CSV dan DealPOS",
+      "Melebarkan kolom Kategori (13%) dengan tampilan 2 baris (line-clamp-2) dan tooltip penuh saat hover agar nama kategori panjang terbaca jelas"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.90.2",
     "versionCode": 1102,
@@ -121,19 +133,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Menyatukan format pesan WA picking Shopee, TikTok, Website, WooCommerce, Manual Shipment, IG Live, dan Blok F memakai tampilan pohon rapi ramah layar HP",
       "Memisahkan bagian AMBIL DI RAK dari TIDAK ADA DI RAK sehingga tidak lagi muncul label Rak STOK KOSONG atau Rak KOSONG (TERPAKAI BATCH LAIN)",
       "Merapikan nomor urut tunggal (#10 bukan #10 - #10), mencegah pengulangan ukuran di nama produk, dan menambahkan pengingat Scan WA di bagian bawah pesan panjang"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.88.0",
-    "versionCode": 1080,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1080-0841",
-    "releaseTitle": "WMS v2.88.0 — Rekomendasi Replenish & Tarik WH 1 <-> WH 2 + Pusat Alat Kapasitas",
-    "releaseNotes": [
-      "Engine rekomendasi 2 arah 0-byte egress: Replenish WH 2 ke WH 1 (RPL-) & Tarik WH 1 ke WH 2 (TRK-) berbasis stok kosong/tipis vs melimpah/berlebih",
-      "Setiap tugas Replenish/Tarik/Relokasi langsung membuat Tugas Picking di app dan Surat Jalan A4 ber-QR lokal #OUT dengan kolom Rak Asal & Rak Tujuan (tanpa auto-staging)",
-      "Seluruh fitur Dashboard Kapasitas dirapikan ke Pusat Alat Kapasitas 3 grup di Desktop & grid 4x2 di Mobile lengkap dengan badge jumlah live SKU"
     ],
     "minSupportedVersion": "v2.0.0"
   }

@@ -1,15 +1,12 @@
 {
-  "version": "v2.90.3",
-  "versionCode": 1103,
+  "version": "v2.90.4",
+  "versionCode": 1104,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1103-1745",
-  "releaseTitle": "WMS v2.90.3 — Urutan Kolom Kategori | Nama Produk | Size di Inventory",
+  "buildHash": "wms-261221-v1104-1909",
+  "releaseTitle": "WMS v2.90.4 — Perapihan Modal & Fix Tab Bar Pengaturan Fulfilment Online",
   "releaseNotes": [
-    "Menukar urutan kolom tabel Desktop Inventory menjadi Kategori",
-    "Nama Produk",
-    "Size",
-    "SKU agar selaras dengan ekspor CSV dan DealPOS",
-    "Melebarkan kolom Kategori (13%) dengan tampilan 2 baris (line-clamp-2) dan tooltip penuh saat hover agar nama kategori panjang terbaca jelas"
+    "Memperbaiki bar tab modal Pengaturan Fulfilment Online yang terpotong garis aktif dengan menambahkan shrink-0 dan min-h-0",
+    "Merapikan header, badge urutan store, tinggi & fokus input/select/tombol seragam, serta perataan grid form multi-kolom (items-end)"
   ],
   "minSupportedVersion": "v2.0.0"
 }

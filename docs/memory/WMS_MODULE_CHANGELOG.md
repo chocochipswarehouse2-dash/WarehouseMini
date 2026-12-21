@@ -4,6 +4,12 @@
 
 ---
 
+## v2.90.4 — 21 Desember 2026
+- **Fix Tab Bar Terpotong (`shrink-0`) & Perapihan Modal Pengaturan Fulfilment Online (`src/components/PesananSaya/OnlineFulfilment/OnlineFulfilmentSetupModal.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
+  - **Root Cause Garis Aktif Membelah Teks `Prioritas Store & WA`**: Container tab memakai `overflow-x-auto` di dalam modal `flex flex-col max-h-[92vh]` tanpa `shrink-0`, sehingga CSS Flexbox menyusutkan tinggi bar tab (`min-height: 0`) saat isi tab panjang dan garis `border-b-2` memotong tengah teks tab.
+  - Menambahkan **`shrink-0`** pada handle mobile, header, tab bar (+ setiap tombol tab), dan footer, serta **`min-h-0`** pada body scrollable agar tab bar selalu utuh di semua tinggi layar.
+  - Merapikan visual modal: ikon header dalam container `w-9 h-9 rounded-xl`, nomor urut Store memakai badge lingkaran rata tengah + kolom kode `font-mono` sejajar, tinggi & fokus input/select/tombol seragam (`py-2`, fokus ring indigo), ikon `+` pada tombol `Store`/`Nomor`, `aria-label` lengkap, `cursor-pointer`, hover halus, serta `items-end` pada grid form multi-kolom.
+
 ## v2.90.3 — 21 Desember 2026
 - **Urutan Kolom Tabel Desktop Inventory `Kategori | Nama Produk | Size | SKU` & Keterbacaan Kategori (`src/components/inventory/InventoryList.tsx`, `.agents/skills/wms-inventory-area-location-comparison/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)**:
   - Menukar posisi kolom **`Kategori`** ke kolom ke-1 sebelum **`Nama Produk`** (`Kategori | Nama Produk | Size | SKU | Area | DP | Lokasi | Fisik | Dipesan | Tersedia`) agar selaras dengan urutan ekspor CSV (`buildAreaInventoryCsv`) dan DealPOS.

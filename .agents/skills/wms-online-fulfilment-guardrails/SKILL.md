@@ -217,6 +217,8 @@ Berlaku seragam di **Shopee**, **TikTok & Tokopedia**, **Website**, **WooCommerc
 15. **Tab Dashboard Analisa Pesanan Menyeluruh (`v2.85.0`, `OrderAnalyticsDashboardTab.tsx`, `orderAnalyticsService.ts`, `.agents/skills/wms-order-analytics-playbook/SKILL.md`)**:
     - Tab **`Analisa`** di `PesananSayaView.tsx` di-lazy-mount hanya saat dibuka dan **diblokir keras untuk akun Store** (`canAccessOrderAnalyticsTab(session)`).
     - Mematuhi `wms-order-analytics-playbook` (8 pilar: Tren Harian + Moving Average 7 Hari, Mingguan, Bulanan, YoY Jan–Des + YTD adil, 7 tier Layanan Pengiriman Instan/Same Day/Next Day/Reguler/Hemat/Kargo/Ambil Toko & Ekspedisi, Forensik Pembatalan & Pengembalian + Watchlist SKU, Produk/Pareto ABC/Size Mix/Kategori/Wilayah, Perbandingan Kanal, Keranjang & Repeat Buyer `UPT`/`AOV`, Jam Sibuk 24 jam WIB, serta Export Excel 7 sheet) dengan desain **Anti-SLOP** (flat surface, zero nested cards, zero pill clutter, max 1 solid primary button) dan **Zero-Waste Egress** (slim column select, progressive window `190 hari` vs `Seluruh Riwayat`, SWR 10 menit + in-flight dedup, tanpa `fetchStockForSkus`).
+16. **Invarian Layout Flex Modal Ber-Tab (`v2.90.4`, `OnlineFulfilmentSetupModal.tsx`)**:
+    - Pada modal `flex flex-col max-h-[92vh]`, bar tab dengan `overflow-x-auto` **WAJIB** diberi `shrink-0` (beserta header & footer, plus `min-h-0` pada body scrollable) agar CSS Flexbox tidak menyusutkan tinggi tab bar (`min-height: 0`) dan membuat `border-b-2` membelah teks tab saat isi tab panjang.
 
 
 
