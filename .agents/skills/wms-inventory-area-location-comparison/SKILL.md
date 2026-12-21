@@ -220,3 +220,15 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
   - **`BOTTOM`**: `BOTTOM/PANTS/CELANA/SKIRT/ROK/CULOTTE/JEANS/SHORTS?/SKORT` → **`B` (WH 1) / `G` (WH 2)**.
   - **`TOP`**: fallback `Top/Blouse/Shirt/Knit/Outer/Cardigan/Blazer/Jacket/Vest` → **`C` (WH 1) / `F` (WH 2)**.
 - **Cakupan Semua Engine Rekomendasi**: `generateLivePutawayRoute` (`putawayService.ts`), `generateConsolidatedKoliRefillMoves`, `generateTargetedRackReplenishPlan`, `generateInterWarehouseTransferPlan`, `generateConsolidatedOverloadMoves`, `getScatteredSkuSummary`, dan `generateConsolidatedSkuScatteredMoves` semuanya mencakup **WH 1 (`A–E`) dan WH 2 aktif (`F–I`)** secara konsisten.
+
+---
+
+## 12. Serian Ukuran Utuh Replenish & Pencarian Inventory Terstruktur Anti-Lag (`v2.90.1`)
+
+- **Guardrail Serian Utuh Replenish (`keepCompleteSizeRuns: true`, `rackCapacityService.ts` + `InterWarehouseReplenishModal.tsx`)**:
+  - `generateInterWarehouseTransferPlan` (cabang `REPLENISH_TO_MAIN` & `REPLENISH_KOLI_TO_WH2`) **WAJIB** mengelompokkan kandidat per **`baseModel`** terlebih dahulu (bukan mengurutkan SKU satuan per qty), mengurutkan size `XS → S → M → L → XL → XXL`, dan **dilarang memotong di tengah serian model** saat mencapai `maxItems`.
+  - Di insiden nyata `v2.90.0` (`Anmei Top` & `Viorica Top Blue` @ `F001`/`F002`), ranking per SKU membuat `S/M` (`31 pcs`) masuk Top-80 sementara `L/XL` (`19/15 pcs`) terpotong (`28/36` model pecah serian).
+  - `InterWarehouseReplenishModal` menyediakan pemilih **`~80 SKU (Serian Utuh)` / `~150 SKU (Serian Utuh)` / `Semua SKU`**.
+- **Guardrail Pencarian Inventory Terstruktur (`inventoryModel.ts`)**:
+  - **DILARANG** menggabungkan `locStr` (`"SHOPEE (1)"`) atau label grup komparasi (`"Siap Jual (Gudang Utama)"`) ke satu string `search` flat yang dicocokkan dengan `.includes()`. Pada insiden nyata, kata `"hope top"` salah mencocokkan semua `Top` di lokasi **`S[HOPE]E`**.
+  - `filterAreaRows`, `filterRows`, & `filterLocationRows` WAJIB memakai pencocokan terstruktur: `pLower`/`skuLower`/`kategoriLower` substring, `sizeLower` eksak, serta `areaLower` & `locCodesLower` **eksak atau prefix (`>= 2` karakter)**.

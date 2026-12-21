@@ -339,14 +339,32 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
   // 1. Stock store & realtime sync
   const { version: stockVersion, phase, error: stockError, isEmpty, lastSyncedAt, reload } = useInventoryStock();
 
-  // 2. Search, filters, and sort states
+  // 2. Search, filters, and sort states (120ms debounce prevents full 29k-row scans mid-keystroke)
   const [searchQuery, setSearchQuery] = useState('');
-  const deferredSearch = useDeferredValue(searchQuery);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    if (searchQuery === '') {
+      setDebouncedSearch('');
+      return;
+    }
+    const t = window.setTimeout(() => setDebouncedSearch(searchQuery), 120);
+    return () => window.clearTimeout(t);
+  }, [searchQuery]);
+  const deferredSearch = useDeferredValue(debouncedSearch);
 
   const [selectedArea, setSelectedArea] = useState<string>('ALL');
   const [selectedBlocks, setSelectedBlocks] = useState<string[]>([]);
   const [locationExpr, setLocationExpr] = useState<string>('');
-  const deferredLocationExpr = useDeferredValue(locationExpr);
+  const [debouncedLocationExpr, setDebouncedLocationExpr] = useState<string>('');
+  useEffect(() => {
+    if (locationExpr === '') {
+      setDebouncedLocationExpr('');
+      return;
+    }
+    const t = window.setTimeout(() => setDebouncedLocationExpr(locationExpr), 120);
+    return () => window.clearTimeout(t);
+  }, [locationExpr]);
+  const deferredLocationExpr = useDeferredValue(debouncedLocationExpr);
   const [stockStatus, setStockStatus] = useState<InventoryStockStatusFilter>('ADA_STOK');
   const [selectedSize, setSelectedSize] = useState<string>('ALL');
   const [sortOption, setSortOption] = useState<InventorySortOption>('NAME_ASC');
@@ -498,9 +516,14 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
     });
   }, [allAreaRows]);
 
-  // Step C: Filter Area Rows (including specific rack range / multi-block filter — 0 Byte Egress)
-  const filteredAreaRows = useMemo(() => {
-    return filterAreaRows(allAreaRows, {
+  // Step C: Pre-sort ONCE per (allAreaRows, sortOption) so typing never re-sorts or re-clones ~29k rows!
+  const presortedAreaRows = useMemo(() => {
+    return sortAreaRows(allAreaRows, sortOption);
+  }, [allAreaRows, sortOption]);
+
+  // Step D: Single linear O(N) structured filter pass (zero redundant groupRowsBySku/recalculateRowSpans!)
+  const sortedAreaRows = useMemo(() => {
+    return filterAreaRows(presortedAreaRows, {
       query: deferredSearch,
       selectedArea,
       stockStatus,
@@ -508,13 +531,10 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
       locationExpr: deferredLocationExpr,
       selectedBlocks,
       extraLocationBlocks: dynamicBlockOptions,
+      skipRowSpanRecalc: true,
     });
-  }, [allAreaRows, deferredSearch, selectedArea, stockStatus, selectedSize, deferredLocationExpr, selectedBlocks, dynamicBlockOptions]);
-
-  // Step D: Sort Area Rows
-  const sortedAreaRows = useMemo(() => {
-    return sortAreaRows(filteredAreaRows, sortOption);
-  }, [filteredAreaRows, sortOption]);
+  }, [presortedAreaRows, deferredSearch, selectedArea, stockStatus, selectedSize, deferredLocationExpr, selectedBlocks, dynamicBlockOptions]);
+  const filteredAreaRows = sortedAreaRows;
 
   // Step E: KPI Stats (calculated strictly on filtered physical rows)
   const stats = useMemo(() => {

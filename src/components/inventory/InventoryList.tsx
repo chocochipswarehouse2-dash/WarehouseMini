@@ -313,7 +313,7 @@ function computeCartEligibleForGroup(group: InventorySkuGroup) {
   return { positiveStock, positiveLocations };
 }
 
-export const InventoryList: React.FC<InventoryListProps> = ({
+export const InventoryList: React.FC<InventoryListProps> = React.memo(({
   rows = [],
   sort,
   onSort,
@@ -1189,6 +1189,6 @@ export const InventoryList: React.FC<InventoryListProps> = ({
       </div>
     </div>
   );
-};
+});
 
 export default InventoryList;

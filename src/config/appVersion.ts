@@ -15,22 +15,36 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.90.0",
-  "versionCode": 1100,
+  "version": "v2.90.1",
+  "versionCode": 1101,
   "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1100-1018",
-  "releaseTitle": "WMS v2.90.0 — Kategori Tunggal WH 1/2, Fallback SALE/SPECIAL & Slow Moving Dinamis",
+  "buildHash": "wms-261221-v1101-1246",
+  "releaseTitle": "WMS v2.90.1 — Serian Utuh Replenish, Fix Search Inventory & Anti-Lag",
   "releaseNotes": [
-    "Aturan tunggal WH 1 (A/B/C/D/E) & WH 2 (H/G/F/I) untuk Putaway, Refill Koli, Isi Rak Kosong, Replenish/Tarik WH 1<->2, Overload & SKU Terpencar",
-    "SALE/SPECIAL CONDITIONS diprioritaskan D -> E -> I (aktif) -> Koli WH 2, dan di/ke WH 2 langsung ke Koli WH 2 aktif",
-    "ONE SET/SET/JUMPSUIT dicek sebelum BOTTOM agar CLOTHING/ONE SET/SKIRT masuk A/H",
-    "Slow Moving dinamis 14/30/60 hari (default 60 hari, gabungan Online+Store dari Supabase C 0 egress DB utama, kecualikan produk baru ytd=0) dapat diubah sewaktu-waktu dari Setup & ketiga modal rekomendasi",
-    "Fix hidrasi cloud fetchRackCapacityConfig untuk rackUnits, slowMovingWindowDays, & pickingStrategies"
+    "Replenish antar gudang kini mengelompokkan per baseModel (XS->XXL) agar serian size tidak terpotong di tengah model (0 serian pecah di Top-80, Anmei Top & Viorica Top Blue 4/4 utuh) plus pilihan ~80 / ~150 / Semua SKU",
+    "Perbaikan bug pencarian Inventory (hope top tidak lagi mencocokkan lokasi S[HOPE]E) via pencocokan field terstruktur tanpa label grup komparasi",
+    "Optimasi anti-lag ketik InventoryView: pre-sort sekali per opsi urut, skipRowSpanRecalc saat filter linear, debounce 120ms, dan React.memo(InventoryList)",
+    "Update rule permanen GEMINI.md dan skill wms-inventory-area-location-comparison & wms-performance-anti-freeze"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.90.0",
+    "versionCode": 1100,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1100-1018",
+    "releaseTitle": "WMS v2.90.0 — Kategori Tunggal WH 1/2, Fallback SALE/SPECIAL & Slow Moving Dinamis",
+    "releaseNotes": [
+      "Aturan tunggal WH 1 (A/B/C/D/E) & WH 2 (H/G/F/I) untuk Putaway, Refill Koli, Isi Rak Kosong, Replenish/Tarik WH 1<->2, Overload & SKU Terpencar",
+      "SALE/SPECIAL CONDITIONS diprioritaskan D -> E -> I (aktif) -> Koli WH 2, dan di/ke WH 2 langsung ke Koli WH 2 aktif",
+      "ONE SET/SET/JUMPSUIT dicek sebelum BOTTOM agar CLOTHING/ONE SET/SKIRT masuk A/H",
+      "Slow Moving dinamis 14/30/60 hari (default 60 hari, gabungan Online+Store dari Supabase C 0 egress DB utama, kecualikan produk baru ytd=0) dapat diubah sewaktu-waktu dari Setup & ketiga modal rekomendasi",
+      "Fix hidrasi cloud fetchRackCapacityConfig untuk rackUnits, slowMovingWindowDays, & pickingStrategies"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.89.1",
     "versionCode": 1091,
@@ -118,19 +132,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Popup Rincian Batal/Retur dan Export CSV kini menampilkan Nama Produk, Size, SKU & Qty dari Master Produk (0 byte egress)",
       "Fix klasifikasi Dibatalkan oleh Pembeli yang disertai catatan Paket ditarik CS agar tetap masuk Pembeli/Bayar (bukan Internal)",
       "Rebuild snapshot terkompresi mencakup 2.843 pesanan Shopee Juli 2026 yang baru di-import"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.86.1",
-    "versionCode": 1061,
-    "buildDate": "20 Desember 2026",
-    "buildHash": "wms-261220-v1061-2335",
-    "releaseTitle": "WMS v2.86.1 — Drill-Down Pembatalan/Retur, Batal Internal Kurir & Semua Kota",
-    "releaseNotes": [
-      "Analisa Pesanan: breakdown pembatalan & retur per Hari/Minggu/Bulan, expand variasi alasan, popup daftar pesanan + Export CSV (0 byte egress)",
-      "Fix klasifikasi Keterlambatan/SLA Penjual (1.249 kasus tidak lagi masuk Pembayaran Gagal) & pemisahan Internal vs Pembeli di Layanan & Kurir",
-      "Popup Semua Kota Tujuan (559+ kota) dengan pencarian, filter provinsi, dan pagination 50/hal"
     ],
     "minSupportedVersion": "v2.0.0"
   }

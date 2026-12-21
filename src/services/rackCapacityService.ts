@@ -4723,7 +4723,10 @@ export interface InterWarehouseTransferOptions {
   overheadKoliByTargetRack?: Map<string, string[]>;
   // Shared
   safeOccupancyPercent?: number;
+  /** 0 = tanpa batas (tampilkan semua); default 80–120 */
   maxItems?: number;
+  /** Jika true (default), jangan memotong 1 model di tengah serian size (mis. S/M masuk tapi L/XL terpotong) */
+  keepCompleteSizeRuns?: boolean;
   // Replenish (Support WH 2 -> Main WH 1)
   mainLowThreshold?: number;
   onlyZeroInMain?: boolean;
@@ -4906,6 +4909,7 @@ export function generateInterWarehouseTransferPlan(
     overheadKoliByTargetRack,
     safeOccupancyPercent = 85,
     maxItems = 60,
+    keepCompleteSizeRuns = true,
     mainLowThreshold = 3,
     onlyZeroInMain = false,
     supportAbundantThreshold = 6,
@@ -5210,12 +5214,61 @@ export function generateInterWarehouseTransferPlan(
       });
     });
 
-    candidates.sort(
-      (a, b) =>
-        b.priorityScore - a.priorityScore ||
-        a.meta.baseModel.localeCompare(b.meta.baseModel) ||
-        getReplenishSizeRank(a.meta.size) - getReplenishSizeRank(b.meta.size)
-    );
+    const effectiveMaxItems = maxItems <= 0 ? Number.MAX_SAFE_INTEGER : maxItems;
+
+    // Group by baseModel when keepCompleteSizeRuns is enabled so S/M/L/XL always stay together!
+    const orderedCandidates: ReplenishCandidate[] = [];
+    const modelEndIndices = new Set<number>();
+
+    if (keepCompleteSizeRuns) {
+      const byModel = new Map<string, ReplenishCandidate[]>();
+      for (const c of candidates) {
+        const key = (c.meta.baseModel || c.sku).trim().toLowerCase();
+        const arr = byModel.get(key) || [];
+        arr.push(c);
+        byModel.set(key, arr);
+      }
+
+      const modelGroups = Array.from(byModel.entries()).map(([modelKey, list]) => {
+        list.sort(
+          (a, b) =>
+            getReplenishSizeRank(a.meta.size) - getReplenishSizeRank(b.meta.size) ||
+            a.sku.localeCompare(b.sku)
+        );
+        let bestScore = -Infinity;
+        let totalSupportQty = 0;
+        let hasEmpty = false;
+        for (const c of list) {
+          if (c.priorityScore > bestScore) bestScore = c.priorityScore;
+          totalSupportQty += c.supportTotalQty;
+          if (c.mainQty === 0) hasEmpty = true;
+        }
+        return { modelKey, list, bestScore, totalSupportQty, hasEmpty };
+      });
+
+      modelGroups.sort(
+        (a, b) =>
+          (a.hasEmpty !== b.hasEmpty ? (a.hasEmpty ? -1 : 1) : 0) ||
+          b.bestScore - a.bestScore ||
+          b.totalSupportQty - a.totalSupportQty ||
+          a.modelKey.localeCompare(b.modelKey)
+      );
+
+      for (const grp of modelGroups) {
+        for (const c of grp.list) {
+          orderedCandidates.push(c);
+        }
+        modelEndIndices.add(orderedCandidates.length - 1);
+      }
+    } else {
+      candidates.sort(
+        (a, b) =>
+          b.priorityScore - a.priorityScore ||
+          a.meta.baseModel.localeCompare(b.meta.baseModel) ||
+          getReplenishSizeRank(a.meta.size) - getReplenishSizeRank(b.meta.size)
+      );
+      orderedCandidates.push(...candidates);
+    }
 
     const items: InterWarehouseTransferItem[] = [];
     const nowTs = Date.now();
@@ -5257,12 +5310,14 @@ export function generateInterWarehouseTransferPlan(
       return { bin: best, matchedExisting: bestMatched, isOverhead: bestOverhead };
     };
 
-    for (const cand of candidates) {
-      if (items.length >= maxItems) break;
+    for (let cIdx = 0; cIdx < orderedCandidates.length; cIdx++) {
+      const cand = orderedCandidates[cIdx];
+      if (!keepCompleteSizeRuns && items.length >= effectiveMaxItems) break;
       let remNeed = cand.neededQty;
 
       for (const src of cand.sources) {
-        if (remNeed <= 0 || items.length >= maxItems) break;
+        if (remNeed <= 0) break;
+        if (!keepCompleteSizeRuns && items.length >= effectiveMaxItems) break;
         const { bin, matchedExisting, isOverhead } = pickBestMainTargetBin(cand, src.slot.lokasi);
         if (!bin) break;
 
@@ -5310,6 +5365,10 @@ export function generateInterWarehouseTransferPlan(
           isOverheadOfTarget: isOverhead,
           matchedExistingTargetRack: matchedExisting,
         });
+      }
+
+      if (keepCompleteSizeRuns && modelEndIndices.has(cIdx) && items.length >= effectiveMaxItems) {
+        break;
       }
     }
 

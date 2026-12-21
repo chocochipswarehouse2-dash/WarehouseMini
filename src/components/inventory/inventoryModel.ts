@@ -129,6 +129,8 @@ export interface InventoryRow {
   sizeOrder: number;
   pLower: string;
   skuLower: string;
+  sizeLower?: string;
+  locCodesLower?: string[];
   fisik: Record<KomparasiKey, number>;
   totalFisik: number;
   dp: Record<KomparasiKey, number>;
@@ -559,6 +561,8 @@ export function composeRows(bases: CatalogBase[], stockBySku: Map<string, StockR
       sizeOrder: base.sizeOrder,
       pLower: base.pLower,
       skuLower: base.skuLower,
+      sizeLower: base.size.toLowerCase(),
+      locCodesLower: agg ? agg.locs.map((l) => l.name.toLowerCase()) : [],
       fisik,
       totalFisik,
       dp: base.dp,
@@ -594,6 +598,8 @@ export function composeRows(bases: CatalogBase[], stockBySku: Map<string, StockR
       sizeOrder: getSizeOrder(size),
       pLower,
       skuLower,
+      sizeLower: size.toLowerCase(),
+      locCodesLower: agg.locs.map((l) => l.name.toLowerCase()),
       fisik: agg.fisik,
       totalFisik: agg.total,
       dp: emptyKomparasi(),
@@ -659,6 +665,15 @@ export interface InventoryFilter {
   onlySelisih: boolean;
 }
 
+function matchesStructuredLocation(locCodes: string[] | undefined, kw: string): boolean {
+  if (!locCodes || locCodes.length === 0) return false;
+  for (let i = 0; i < locCodes.length; i++) {
+    const code = locCodes[i];
+    if (code === kw || (kw.length >= 2 && code.startsWith(kw))) return true;
+  }
+  return false;
+}
+
 export function filterRows(rows: InventoryRow[], f: InventoryFilter): InventoryRow[] {
   const keywords = f.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (keywords.length === 0 && !f.onlyActive && !f.onlySelisih) return rows;
@@ -669,7 +684,13 @@ export function filterRows(rows: InventoryRow[], f: InventoryFilter): InventoryR
     if (f.onlySelisih && r.selisih === 0) continue;
     let ok = true;
     for (let k = 0; k < keywords.length; k++) {
-      if (!r.search.includes(keywords[k])) {
+      const kw = keywords[k];
+      const matched =
+        r.pLower.includes(kw) ||
+        r.skuLower.includes(kw) ||
+        (r.sizeLower ? r.sizeLower === kw : false) ||
+        matchesStructuredLocation(r.locCodesLower, kw);
+      if (!matched) {
         ok = false;
         break;
       }
@@ -887,7 +908,16 @@ export function filterLocationRows(rows: InventoryLocationRow[], f: InventoryFil
     if (f.onlySelisih && r.selisih === 0) continue;
     let ok = true;
     for (let k = 0; k < keywords.length; k++) {
-      if (!r.search.includes(keywords[k])) {
+      const kw = keywords[k];
+      const matched =
+        r.pLower.includes(kw) ||
+        r.skuLower.includes(kw) ||
+        r.size.toLowerCase() === kw ||
+        r.lokasiLower === kw ||
+        (kw.length >= 2 && r.lokasiLower.startsWith(kw)) ||
+        r.area.toLowerCase() === kw ||
+        (kw.length >= 2 && r.area.toLowerCase().startsWith(kw));
+      if (!matched) {
         ok = false;
         break;
       }
@@ -939,8 +969,10 @@ export interface InventoryAreaRow {
   locStr: string;
   pLower: string;
   skuLower: string;
+  sizeLower?: string;
   kategoriLower: string;
   areaLower: string;
+  locCodesLower?: string[];
   search: string;
   active: boolean;
   isNeg: boolean;
@@ -1362,9 +1394,11 @@ export function composeAreaRows(
           locStr,
           pLower,
           skuLower,
+          sizeLower: size.toLowerCase(),
           kategoriLower,
           areaLower,
-          search: `${pLower} ${skuLower} ${kategoriLower} ${size.toLowerCase()} ${areaLower} ${locStr.toLowerCase()} ${blk.group.label.toLowerCase()}`,
+          locCodesLower: entry.locs.map((l) => l.lokasi.toLowerCase()),
+          search: `${pLower} ${skuLower} ${kategoriLower} ${size.toLowerCase()} ${areaLower}`,
           active: isSkuActive,
           isNeg: entry.totalQty < 0,
           dp: blk.dp,
@@ -1440,9 +1474,11 @@ export function composeAreaRows(
         locStr: '-',
         pLower: base.pLower,
         skuLower: base.skuLower,
+        sizeLower: base.size.toLowerCase(),
         kategoriLower: base.kategori.toLowerCase(),
         areaLower,
-        search: `${base.pLower} ${base.skuLower} ${base.kategori.toLowerCase()} ${base.size.toLowerCase()} ${areaLower} ${grp.label.toLowerCase()}`,
+        locCodesLower: [],
+        search: `${base.pLower} ${base.skuLower} ${base.kategori.toLowerCase()} ${base.size.toLowerCase()} ${areaLower}`,
         active: isSkuActive,
         isNeg: false,
         dp: groupDps[gi],
@@ -1553,6 +1589,8 @@ export interface InventoryAreaFilter {
   locationExpr?: string; // e.g. "A001-005", "B, C", "A001-010, B001"
   selectedBlocks?: string[]; // e.g. ['B', 'C']
   extraLocationBlocks?: LocationBlockOption[];
+  /** Jika true, lewati recalculateRowSpans (cepat saat hasil langsung di-group/di-sort oleh pemanggil) */
+  skipRowSpanRecalc?: boolean;
 }
 
 export function filterAreaRows(rows: InventoryAreaRow[], f: InventoryAreaFilter): InventoryAreaRow[] {
@@ -1568,6 +1606,46 @@ export function filterAreaRows(rows: InventoryAreaRow[], f: InventoryAreaFilter)
   for (let i = 0; i < rows.length; i++) {
     let r = rows[i];
 
+    // Keyword check FIRST (fast fail before object cloning for location filter!)
+    if (keywords.length > 0) {
+      let ok = true;
+      const szLo = r.sizeLower ?? r.size.toLowerCase();
+      for (let k = 0; k < keywords.length; k++) {
+        const kw = keywords[k];
+        // Match structured fields ONLY:
+        // - Nama Produk / SKU / Kategori: substring match
+        // - Size: exact match (prevent "s" hitting "xs")
+        // - Area & Kode Rak: exact or prefix match (prevent "hope" hitting "SHOPEE"!)
+        // - Comparison Group label ("Siap Jual / Gudang Utama") is intentionally excluded!
+        const matched =
+          r.pLower.includes(kw) ||
+          r.skuLower.includes(kw) ||
+          r.kategoriLower.includes(kw) ||
+          szLo === kw ||
+          r.areaLower === kw ||
+          (kw.length >= 2 && r.areaLower.startsWith(kw)) ||
+          matchesStructuredLocation(r.locCodesLower, kw);
+        if (!matched) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) continue;
+    }
+
+    if (selAreaNorm) {
+      const rowAreaNorm = normalizeAreaKeyForCompare(r.area);
+      if (selAreaNorm === 'perbaikan') {
+        if (r.groupType !== 'PERBAIKAN' && rowAreaNorm !== 'perbaikan' && rowAreaNorm !== 'sortir') continue;
+      } else if (rowAreaNorm !== selAreaNorm) {
+        continue;
+      }
+    }
+
+    if (selSize) {
+      if (String(r.size || '').trim().toUpperCase() !== selSize) continue;
+    }
+
     // Jika filter lokasi spesifik / blok aktif (mis. A001-005 atau B & C),
     // potong lokasi & qty baris agar HANYA menghitung stok di lokasi yang diminta (0 Byte egress)
     if (locMatcher.isActive) {
@@ -1575,15 +1653,18 @@ export function filterAreaRows(rows: InventoryAreaRow[], f: InventoryAreaFilter)
       if (matchedLocs.length === 0) continue;
       let scopedQty = 0;
       let hasNeg = false;
+      const scopedLocCodes: string[] = [];
       for (let j = 0; j < matchedLocs.length; j++) {
         const q = Number(matchedLocs[j].qty) || 0;
         scopedQty += q;
         if (q < 0) hasNeg = true;
+        scopedLocCodes.push(matchedLocs[j].lokasi.toLowerCase());
       }
       const scopedLocStr = matchedLocs.map((l) => `${l.lokasi} (${l.qty})`).join(', ');
       r = {
         ...r,
         locations: matchedLocs,
+        locCodesLower: scopedLocCodes,
         qty: scopedQty,
         locStr: scopedLocStr,
         isNeg: scopedQty < 0 || hasNeg,
@@ -1606,31 +1687,11 @@ export function filterAreaRows(rows: InventoryAreaRow[], f: InventoryAreaFilter)
       if (!(r.qty < 0 || r.isNeg || hasNegLoc)) continue;
     }
 
-    if (selAreaNorm) {
-      const rowAreaNorm = normalizeAreaKeyForCompare(r.area);
-      if (selAreaNorm === 'perbaikan') {
-        if (r.groupType !== 'PERBAIKAN' && rowAreaNorm !== 'perbaikan' && rowAreaNorm !== 'sortir') continue;
-      } else if (rowAreaNorm !== selAreaNorm) {
-        continue;
-      }
-    }
-
-    if (selSize) {
-      if (String(r.size || '').trim().toUpperCase() !== selSize) continue;
-    }
-
-    let ok = true;
-    for (let k = 0; k < keywords.length; k++) {
-      if (!r.search.includes(keywords[k])) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) rawOut.push(r);
+    rawOut.push(r);
   }
 
-  // Recalculate rowSpans cleanly for the filtered subset
-  return recalculateRowSpans(rawOut);
+  // Skip heavy rowSpan cloning when caller already pre-sorted and groups rows downstream
+  return f.skipRowSpanRecalc ? rawOut : recalculateRowSpans(rawOut);
 }
 
 export interface InventoryAreaStats {

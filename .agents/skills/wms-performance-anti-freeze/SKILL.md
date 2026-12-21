@@ -77,6 +77,9 @@ For every finding reported (or when diagnosing a lagging page):
    - `MinimizedWorkspacesDock.tsx` & `OfflineProtectionBar.tsx` wajib membandingkan nilai objek draft (`isSameDraftSummary`) sebelum `setState`, melewati tick saat `document.visibilityState !== 'visible'`, dan memakai interval cadangan 15–20 detik karena semua event lokal sudah instan.
 9. **Mobile PWA GPU Relief (`src/index.css`)**:
    - Pada `@media (max-width: 767px)`, nonaktifkan `backdrop-filter: blur(...)` pada `.wms-liquid-glass-bar` / `.wms-liquid-glass-orb` serta matikan `.wms-page-enter` keyframe transform agar GPU seluler tidak melakukan re-blur seluruh layar saat scroll atau pindah menu.
+10. **Pre-Sort Sekali & Zero-Clone Filter Pipeline pada Tabel Besar (`InventoryView.tsx`, `inventoryModel.ts`, `InventoryList.tsx`)**:
+   - Pada katalog `28.000+` SKU (`InventoryAreaRow[]`), **DILARANG** menjalankan `filterAreaRows()` (dengan `recalculateRowSpans`) diikuti `sortAreaRows()` (yang memanggil `groupRowsBySku` + `recalculateRowSpans` ulang) di setiap ketikan search.
+   - **Pola Wajib**: (a) **pre-sort sekali** via `useMemo(() => sortAreaRows(allAreaRows, sortOption), [allAreaRows, sortOption])`; (b) filter linear $O(N)$ dari hasil pre-sort dengan `skipRowSpanRecalc: true` (karena `InventoryList` sudah memanggil `groupRowsBySku`); (c) **debounce `120ms`** pada `searchQuery` & `locationExpr` (input tetap controlled langsung agar ketikan responsif); (d) bungkus `InventoryList` dengan `React.memo`; dan (e) evaluasi keyword filter **sebelum** alokasi/cloning array lokasi.
 
 ### 3. Re-Run Audit & Verify Build
 - Re-run `node tools/wms_perf_audit.cjs scan` to verify the fixes, then run `npm run build` and proceed with `wms-app-release-update`.

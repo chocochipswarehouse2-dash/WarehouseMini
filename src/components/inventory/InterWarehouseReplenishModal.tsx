@@ -131,6 +131,7 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
   const [safeOccupancyPercent, setSafeOccupancyPercent] = useState<number>(
     Math.max(50, Math.min(100, Number(config.safeOccupancyCapPercent) || 85))
   );
+  const [maxItemsLimit, setMaxItemsLimit] = useState<number>(80);
   const [showFiltersMobile, setShowFiltersMobile] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<'ROUTE' | 'LIST' | 'TARGET'>('ROUTE');
@@ -210,7 +211,8 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
       reservedDestQtyMap,
       overheadKoliByTargetRack,
       safeOccupancyPercent,
-      maxItems: 80,
+      maxItems: maxItemsLimit,
+      keepCompleteSizeRuns: true,
       mainLowThreshold,
       onlyZeroInMain,
       supportAbundantThreshold,
@@ -240,6 +242,7 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
     reservedDestQtyMap,
     overheadKoliByTargetRack,
     safeOccupancyPercent,
+    maxItemsLimit,
     mainLowThreshold,
     onlyZeroInMain,
     supportAbundantThreshold,
@@ -1195,6 +1198,18 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
                       </span>
                     )}
                   </div>
+
+                  <select
+                    value={maxItemsLimit}
+                    onChange={(e) => setMaxItemsLimit(Number(e.target.value))}
+                    className="h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+                    title="Batas jumlah SKU (serian S/M/L/XL 1 model tetap dijaga utuh)"
+                    aria-label="Batas jumlah SKU"
+                  >
+                    <option value={80}>~80 SKU (Serian Utuh)</option>
+                    <option value={150}>~150 SKU (Serian Utuh)</option>
+                    <option value={0}>Semua SKU</option>
+                  </select>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
