@@ -4,6 +4,11 @@
 
 ---
 
+## v4.0.2 — 23 Desember 2026
+- **Fix Kolom `GEDUNG` Tabel Inventory Tertabrak `AREA` Saat Zoom In/Out (`src/components/inventory/InventoryList.tsx`)** — murni tata letak UI:
+  - **Root Cause**: kolom `Gedung` hanya `w-[6.5%] min-w-[64px]` sementara badge `Warehouse 2` / `Head Office` (`whitespace-nowrap`) ±100px, sehingga badge meluber ke kolom `Area` dan menempel pada badge `PERBAIKAN`/`WAREHOUSE`; SKU `F25ADB508…` ikut terpotong.
+  - Menyeimbangkan ulang 11 kolom (total tetap `100%`): `Kategori 10.5`, `Nama 14.5`, `Size 4`, `SKU 13.5`, `Gedung 9.5` (min `104px`), `Area 9.5` (min `100px`), `DP 6`, `Lokasi 8.5`, `Fisik 7`, `Dipesan 7.5`, `Tersedia 9.5`; lebar minimum tabel `1180px`; menambahkan `[&_th]:overflow-hidden [&_td]:overflow-hidden` (anti inter-column bleed) dan `max-w-full truncate` pada badge Gedung.
+
 ## v4.0.1 — 22 Desember 2026
 - **Theme Fidelity: Seluruh Halaman Kini Mengikuti Tema, Aksen & Nuansa Gelap Pilihan User (`src/index.css`, `src/utils/appearancePreferences.ts`, `src/App.tsx`, `src/components/SettingsModal.tsx`, `.agents/skills/wms-ui-ux-design-system/SKILL.md`)** — *murni tema UI, tanpa menyentuh logika bisnis / alur kerja / query*:
   - **Temuan audit**: hanya ~1.197 pemakaian `primary-*` (29 file) yang ikut tema, sedangkan **8.276 pemakaian `indigo-*` di 176 file** terkunci ke warna indigo, dan beberapa hex navy mode gelap belum dipetakan.

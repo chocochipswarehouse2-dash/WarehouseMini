@@ -631,30 +631,30 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
           1. DESKTOP VIEW: TABEL PER LOKASI & KOLOM PRODUK TERPISAH
           Kategori | Nama Produk | Size | SKU | Gedung | Area | DP | Lokasi | Fisik | Dipesan | Tersedia
           ======================================================== */}
-      <div className="hidden md:block min-w-[1120px]">
-        <table className="w-full border-collapse text-left lg:table-fixed">
+      <div className="hidden md:block min-w-[1180px]">
+        <table className="w-full border-collapse text-left lg:table-fixed [&_th]:overflow-hidden [&_td]:overflow-hidden">
           {/* STICKY TABLE HEADER */}
           <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-[#121824] text-slate-600 dark:text-slate-300 text-[10.5px] border-b-2 border-slate-300 dark:border-slate-600 shadow-xs backdrop-blur-xs">
             <tr>
-              <th className="py-2.5 px-2.5 w-[11.5%] min-w-[115px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2.5 w-[10.5%] min-w-[105px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Kategori" asc="KATEGORI_ASC" desc="KATEGORI_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-2.5 w-[15.5%] min-w-[145px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2.5 w-[14.5%] min-w-[140px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Nama Produk" asc="NAME_ASC" desc="NAME_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-1.5 text-center w-[5%] min-w-[48px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-1.5 text-center w-[4%] min-w-[44px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Size" asc="SIZE_ASC" desc="SIZE_DESC" sort={sort} onSort={onSort} className="justify-center" />
               </th>
-              <th className="py-2.5 px-2 w-[12.5%] min-w-[115px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2 w-[13.5%] min-w-[140px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="SKU" asc="SKU_ASC" desc="SKU_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-2 text-center w-[6.5%] min-w-[64px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2 text-center w-[9.5%] min-w-[104px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Gedung" asc="GEDUNG_ASC" desc="GEDUNG_DESC" sort={sort} onSort={onSort} className="justify-center" />
               </th>
-              <th className="py-2.5 px-2 w-[9%] min-w-[86px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2 w-[9.5%] min-w-[100px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Area" asc="AREA_ASC" desc="AREA_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-1.5 text-center w-[7%] min-w-[66px] bg-blue-50/50 dark:bg-blue-950/20 border-x border-slate-300 dark:border-slate-700">
+              <th className="py-2.5 px-1.5 text-center w-[6%] min-w-[60px] bg-blue-50/50 dark:bg-blue-950/20 border-x border-slate-300 dark:border-slate-700">
                 <div className="flex items-center justify-center gap-0.5">
                   <SortHead label="DP" asc="DP_ASC" desc="DP_DESC" sort={sort} onSort={onSort} className="justify-center text-blue-700 dark:text-blue-300" />
                   <QtyColumnFilterButton
@@ -665,10 +665,10 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                   />
                 </div>
               </th>
-              <th className="py-2.5 px-2 w-[9%] min-w-[82px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2 w-[8.5%] min-w-[84px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Lokasi" asc="LOC_ASC" desc="LOC_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-1.5 text-center w-[7.5%] min-w-[68px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-1.5 text-center w-[7%] min-w-[66px] border-r border-slate-300/80 dark:border-slate-700">
                 <div className="flex items-center justify-center gap-0.5">
                   <SortHead label="Fisik" asc="FISIK_ASC" desc="FISIK_DESC" sort={sort} onSort={onSort} className="justify-center" />
                   <QtyColumnFilterButton
@@ -679,7 +679,7 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                   />
                 </div>
               </th>
-              <th className="py-2.5 px-1.5 text-center w-[8%] min-w-[76px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-1.5 text-center w-[7.5%] min-w-[74px] border-r border-slate-300/80 dark:border-slate-700">
                 <div className="flex items-center justify-center gap-0.5">
                   <SortHead label="Dipesan" asc="DIPESAN_ASC" desc="DIPESAN_DESC" sort={sort} onSort={onSort} className="justify-center text-amber-600 dark:text-amber-400" compact />
                   <QtyColumnFilterButton
@@ -690,7 +690,7 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                   />
                 </div>
               </th>
-              <th className="py-2.5 px-1.5 text-center w-[8.5%] min-w-[78px]">
+              <th className="py-2.5 px-1.5 text-center w-[9.5%] min-w-[90px]">
                 <div className="flex items-center justify-center gap-0.5">
                   <SortHead label="Tersedia" asc="TERSEDIA_ASC" desc="TERSEDIA_DESC" sort={sort} onSort={onSort} className="justify-center text-emerald-600 dark:text-emerald-400" compact />
                   <QtyColumnFilterButton
@@ -885,7 +885,7 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                                 : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800';
                               return (
                                 <span
-                                  className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${badgeCls}`}
+                                  className={`inline-block max-w-full truncate align-middle px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${badgeCls}`}
                                   title={`Gedung: ${buildingLabel}`}
                                 >
                                   {buildingLabel}
