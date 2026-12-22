@@ -4,6 +4,13 @@
 
 ---
 
+## v2.92.7 — 22 Desember 2026
+- **Inventory Kolom `GEDUNG`, Sort `LOKASI`/`GEDUNG`/`DIPESAN`/`TERSEDIA`, Filter Qty Ala Excel & Auto-Lepas Lock Saat Pengecekan SJ Selesai (`src/services/gasTarikanMD.ts`, `src/services/rackCapacityService.ts`, `src/components/inventory/inventoryModel.ts`, `src/components/inventory/InventoryList.tsx`, `src/components/InventoryView.tsx`)**:
+  - **Auto-Lepas Lock `Dipesan` dari Pengecekan SJ**: `submitPengecekanSJ` kini otomatis memanggil `autoClosePickingTasksForBatches([cleanNoSj], 'packed_or_shipped')` + `invalidateBinReservationsCache()` (non-blocking) saat SJ disimpan berstatus `selesai`, agar lock `Dipesan` seperti `TO.OMP.26.12.00352` tidak menunggu TTL 24 jam.
+  - **Kolom `GEDUNG` (0-Egress, `WeakMap` O(1))**: menambahkan `resolveBuildingShortLabelForLocation` di `rackCapacityService.ts` dan kolom **`Gedung`** (`WH 1`, `WH 2`, `Blok F`) per baris lokasi di tabel Desktop `InventoryList.tsx`.
+  - **Sortir Lengkap**: mengaktifkan sort header `LOKASI` (`LOC_ASC`/`LOC_DESC` natural numeric), `GEDUNG` (`GEDUNG_ASC`/`GEDUNG_DESC`), `DIPESAN` (`DIPESAN_ASC`/`DIPESAN_DESC`), dan `TERSEDIA` (`TERSEDIA_ASC`/`TERSEDIA_DESC`) di `inventoryModel.ts`, `InventoryList.tsx`, dan `SORT_OPTIONS` `InventoryView.tsx`.
+  - **Filter Qty Ala Excel (`DP`, `Fisik`, `Dipesan`, `Tersedia`)**: menambahkan `QtyColumnFilterButton` (preset `Semua`, `= 0`, `> 0`, `< 0` + operator `=`, `>`, `≥`, `<`, `≤`, `Antara`) di header tabel Desktop + chip filter aktif di atas tabel dengan `filterAreaRowsByQty` (`0` byte egress tambahan).
+
 ## v2.92.6 — 22 Desember 2026
 - **Penyederhanaan Modul Replenish / Tarik Antar Gedung Tanpa Alokasi Rak Tujuan (`src/services/interWarehouseTransferService.ts`, `src/components/inventory/InterWarehouseReplenishModal.tsx`, `src/components/PickingTasksView.tsx`)**:
   - Menambahkan `isAreaOnlyTransferDirection` pada `interWarehouseTransferService.ts`: untuk 4 arah antar gedung (`RPL-`, `RP2-`, `TRK-`, `TK2-`), tugas picking menggunakan deskripsi tujuan gedung/area (`Warehouse 2 to Warehouse 1`) dan `toLokasi: ''` (tidak mengunci rak tujuan). Alur Relokasi Rak (`RLK-`, `RELOCATION`) tetap mempertahankan 8 kolom `Rak Asal` & `Rak Tujuan`.

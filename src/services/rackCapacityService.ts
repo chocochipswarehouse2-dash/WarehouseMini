@@ -5638,4 +5638,147 @@ export function generateInterWarehouseTransferPlan(
   };
 }
 
+interface BuildingLookupCache {
+  buildingNameById: Map<string, string>;
+  overrideWhByLoc: Map<string, string>;
+  staticZoneWhByLoc: Map<string, string>;
+  prefixZones: Array<{
+    prefix: string;
+    startNum: number;
+    endNum: number;
+    warehouseId: string;
+  }>;
+  wh1ShortLabel: string;
+  wh2ShortLabel: string;
+  blokFShortLabel: string;
+}
+
+const buildingLookupWeakCache = new WeakMap<RackCapacityConfig, BuildingLookupCache>();
+
+function buildBuildingLookupCache(cfg: RackCapacityConfig): BuildingLookupCache {
+  const existing = buildingLookupWeakCache.get(cfg);
+  if (existing) return existing;
+
+  const buildingNameById = new Map<string, string>();
+  const buildings = Array.isArray(cfg.buildings) ? cfg.buildings : [];
+  for (const b of buildings) {
+    if (!b?.id) continue;
+    const label = String(b.shortName || b.name || b.id).trim();
+    if (label) buildingNameById.set(String(b.id).trim(), label);
+  }
+
+  const overrideWhByLoc = new Map<string, string>();
+  if (cfg.overrides && typeof cfg.overrides === 'object') {
+    for (const [rawKey, ov] of Object.entries(cfg.overrides)) {
+      if (!ov?.warehouseId) continue;
+      const locUp = String(ov.lokasi || rawKey || '').trim().toUpperCase();
+      if (locUp) overrideWhByLoc.set(locUp, String(ov.warehouseId).trim());
+    }
+  }
+
+  const staticZoneWhByLoc = new Map<string, string>();
+  const prefixZones: BuildingLookupCache['prefixZones'] = [];
+  for (const z of Array.isArray(cfg.zones) ? cfg.zones : []) {
+    const whId = String(z.warehouseId || getDefaultWarehouseIdForZone(z)).trim();
+    if (!whId) continue;
+    for (const st of Array.isArray(z.staticLocations) ? z.staticLocations : []) {
+      const stUp = String(st || '').trim().toUpperCase();
+      if (stUp) staticZoneWhByLoc.set(stUp, whId);
+    }
+    const pref = String(z.prefix || '').trim().toUpperCase();
+    if (pref && typeof z.startNum === 'number' && typeof z.endNum === 'number') {
+      prefixZones.push({
+        prefix: pref,
+        startNum: Math.min(z.startNum, z.endNum),
+        endNum: Math.max(z.startNum, z.endNum),
+        warehouseId: whId,
+      });
+    }
+  }
+  prefixZones.sort((a, b) => b.prefix.length - a.prefix.length);
+
+  const wh1ShortLabel =
+    buildingNameById.get('gudang_1') ||
+    (buildings[0]?.shortName || buildings[0]?.name) ||
+    'WH 1';
+  const wh2ShortLabel =
+    buildingNameById.get('gudang_3_wh_new') ||
+    buildings.find((b) => /2/.test(String(b.shortName || b.name || '')))?.shortName ||
+    'WH 2';
+  const blokFShortLabel =
+    buildingNameById.get('gudang_2_blok_f') || 'Blok F';
+
+  const built: BuildingLookupCache = {
+    buildingNameById,
+    overrideWhByLoc,
+    staticZoneWhByLoc,
+    prefixZones,
+    wh1ShortLabel,
+    wh2ShortLabel,
+    blokFShortLabel,
+  };
+  buildingLookupWeakCache.set(cfg, built);
+  return built;
+}
+
+/**
+ * Resolves the short building label (e.g. `WH 1`, `WH 2`, `Blok F`) for a rack location.
+ * Uses a WeakMap cache per `RackCapacityConfig` instance so rendering 28k+ rows stays O(1) and lag-free.
+ */
+export function resolveBuildingShortLabelForLocation(
+  lokasi: string,
+  area?: string,
+  config?: RackCapacityConfig
+): string {
+  const cfg = config || loadLocalRackCapacityConfig();
+  const cache = buildBuildingLookupCache(cfg);
+  const normLoc = String(lokasi || '').trim().toUpperCase();
+  const areaUp = String(area || '').trim().toUpperCase();
+
+  if (normLoc && normLoc !== '-') {
+    const ovWhId = cache.overrideWhByLoc.get(normLoc);
+    if (ovWhId) {
+      return cache.buildingNameById.get(ovWhId) || ovWhId;
+    }
+
+    const staticWhId = cache.staticZoneWhByLoc.get(normLoc);
+    if (staticWhId) {
+      return cache.buildingNameById.get(staticWhId) || staticWhId;
+    }
+
+    for (let i = 0; i < cache.prefixZones.length; i++) {
+      const z = cache.prefixZones[i];
+      if (!normLoc.startsWith(z.prefix)) continue;
+      const tail = normLoc.slice(z.prefix.length);
+      if (/^\d+$/.test(tail)) {
+        const num = parseInt(tail, 10);
+        if (num >= z.startNum && num <= z.endNum) {
+          return cache.buildingNameById.get(z.warehouseId) || z.warehouseId;
+        }
+      }
+    }
+  }
+
+  if (areaUp === 'WAREHOUSE 2' || areaUp === 'WH 2' || areaUp === 'WH2') {
+    return cache.wh2ShortLabel;
+  }
+  if (areaUp === 'BLOK F' || areaUp === 'BLOKF') {
+    return cache.blokFShortLabel;
+  }
+  if (
+    areaUp === 'WAREHOUSE' ||
+    areaUp === 'WAREHOUSE 1' ||
+    areaUp === 'WH 1' ||
+    areaUp === 'WH1' ||
+    areaUp === 'KOLIAN' ||
+    areaUp === 'KOLI' ||
+    areaUp === 'AKSESORIS' ||
+    areaUp === 'TRANSIT'
+  ) {
+    return cache.wh1ShortLabel;
+  }
+  return '-';
+}
+
+
 

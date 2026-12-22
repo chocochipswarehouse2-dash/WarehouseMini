@@ -174,6 +174,21 @@ export async function savePengecekanSJToSupabase(record: PengecekanSJRecord): Pr
       await supabaseFetch('pengecekan_sj', 'POST', [insertPayload]);
     }
 
+    // Auto-tutup antrean picking_list & lepas lock 'Dipesan' ketika Pengecekan SJ selesai (non-blocking)
+    if (validStatus === 'selesai' && cleanNoSj) {
+      try {
+        const [{ autoClosePickingTasksForBatches }, { invalidateBinReservationsCache }] =
+          await Promise.all([
+            import('./pickingZoneAndAuditService'),
+            import('./stockReservationService'),
+          ]);
+        await autoClosePickingTasksForBatches([cleanNoSj], 'packed_or_shipped');
+        invalidateBinReservationsCache();
+      } catch (closeErr) {
+        console.warn('[PengecekanSJ] Gagal auto-tutup picking_list (non-blocking):', closeErr);
+      }
+    }
+
     // Update cache lokal (IndexedDB + localStorage slice) langsung agar sinkron seketika
     try {
       const cached = await getCachedPengecekanSJListAsync();

@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, ExternalLink, LayoutGrid, Lock, MapPin, Package, Table2, Unlock, Wrench, Boxes, ShoppingCart, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ExternalLink, Filter, LayoutGrid, Lock, MapPin, Package, Table2, Unlock, Wrench, Boxes, ShoppingCart, X } from 'lucide-react';
 import {
   type InventoryAreaRow,
+  type InventoryQtyFilters,
   type InventorySkuGroup,
   type InventorySortOption,
+  type QtyColumnFilter,
+  type QtyFilterOperator,
   groupRowsBySku,
+  isQtyFilterActive,
 } from './inventoryModel';
 import { isCorruptedColorCodeSize } from '../../utils/sortUtils';
 import { getPickingPriority, getRegisteredAreaRule } from '../../services/supabase';
@@ -261,6 +265,209 @@ const SortHead: React.FC<{
 };
 
 // ----------------------------------------------------------------
+// Excel-Style Column Qty Filter Popover
+// ----------------------------------------------------------------
+const QtyColumnFilterButton: React.FC<{
+  label: string;
+  filter?: QtyColumnFilter;
+  onChange?: (next?: QtyColumnFilter) => void;
+  align?: 'left' | 'right';
+}> = ({ label, filter, onChange, align = 'right' }) => {
+  const [open, setOpen] = useState(false);
+  const [op, setOp] = useState<QtyFilterOperator>(filter?.op || 'GT');
+  const [valStr, setValStr] = useState<string>(filter?.val !== undefined ? String(filter.val) : '0');
+  const [maxStr, setMaxStr] = useState<string>(filter?.max !== undefined ? String(filter.max) : '');
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const active = isQtyFilterActive(filter);
+
+  useEffect(() => {
+    if (!open) return;
+    setOp(filter?.op && filter.op !== 'ALL' ? filter.op : 'GT');
+    setValStr(filter?.val !== undefined ? String(filter.val) : '0');
+    setMaxStr(filter?.max !== undefined ? String(filter.max) : '');
+  }, [open, filter]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [open]);
+
+  if (!onChange) return null;
+
+  const applyFilter = (next?: QtyColumnFilter) => {
+    onChange(next);
+    setOpen(false);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedVal = valStr.trim() === '' ? undefined : Number(valStr);
+    const parsedMax = maxStr.trim() === '' ? undefined : Number(maxStr);
+    if (op === 'ALL') {
+      applyFilter(undefined);
+      return;
+    }
+    if (op === 'BETWEEN') {
+      if (
+        (parsedVal === undefined || !Number.isFinite(parsedVal)) &&
+        (parsedMax === undefined || !Number.isFinite(parsedMax))
+      ) {
+        applyFilter(undefined);
+        return;
+      }
+      applyFilter({
+        op,
+        val: parsedVal !== undefined && Number.isFinite(parsedVal) ? parsedVal : undefined,
+        max: parsedMax !== undefined && Number.isFinite(parsedMax) ? parsedMax : undefined,
+      });
+      return;
+    }
+    if (parsedVal === undefined || !Number.isFinite(parsedVal)) {
+      applyFilter(undefined);
+      return;
+    }
+    applyFilter({ op, val: parsedVal });
+  };
+
+  return (
+    <div ref={wrapperRef} className="relative inline-flex shrink-0">
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        title={active ? `Filter ${label} aktif — klik untuk ubah` : `Filter qty ${label}`}
+        aria-label={`Filter qty ${label}`}
+        className={`p-1 rounded transition-colors cursor-pointer ${
+          active
+            ? 'bg-indigo-600 text-white shadow-2xs'
+            : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 dark:hover:text-white dark:hover:bg-slate-700/70'
+        }`}
+      >
+        <Filter className="w-3 h-3" />
+      </button>
+
+      {open && (
+        <form
+          onSubmit={handleSubmit}
+          onClick={(e) => e.stopPropagation()}
+          className={`absolute top-full mt-1.5 z-40 w-56 bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl p-2.5 text-left space-y-2 normal-case font-normal ${
+            align === 'right' ? 'right-0' : 'left-0'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100 dark:border-slate-800">
+            <span className="text-[11px] font-extrabold text-slate-800 dark:text-white">
+              Filter {label}
+            </span>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-4 gap-1">
+            {[
+              { text: 'Semua', next: undefined },
+              { text: '= 0', next: { op: 'EQ' as const, val: 0 } },
+              { text: '> 0', next: { op: 'GT' as const, val: 0 } },
+              { text: '< 0', next: { op: 'LT' as const, val: 0 } },
+            ].map((q) => {
+              const isPresetActive =
+                q.next === undefined
+                  ? !active
+                  : filter?.op === q.next.op && filter?.val === q.next.val;
+              return (
+                <button
+                  key={q.text}
+                  type="button"
+                  onClick={() => applyFilter(q.next)}
+                  className={`px-1.5 py-1 rounded-md text-[10px] font-bold border cursor-pointer ${
+                    isPresetActive
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {q.text}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-1.5">
+            <select
+              value={op}
+              onChange={(e) => setOp(e.target.value as QtyFilterOperator)}
+              className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[11px] font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
+            >
+              <option value="EQ">Sama dengan (=)</option>
+              <option value="GT">Lebih besar dari (&gt;)</option>
+              <option value="GTE">Minimal (≥)</option>
+              <option value="LT">Lebih kecil dari (&lt;)</option>
+              <option value="LTE">Maksimal (≤)</option>
+              <option value="BETWEEN">Antara (min – max)</option>
+            </select>
+
+            <div className={`grid gap-1.5 ${op === 'BETWEEN' ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              <input
+                type="number"
+                inputMode="numeric"
+                value={valStr}
+                onChange={(e) => setValStr(e.target.value)}
+                placeholder={op === 'BETWEEN' ? 'Min' : 'Angka'}
+                className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs font-bold text-slate-900 dark:text-white"
+              />
+              {op === 'BETWEEN' && (
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  value={maxStr}
+                  onChange={(e) => setMaxStr(e.target.value)}
+                  placeholder="Max"
+                  className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-xs font-bold text-slate-900 dark:text-white"
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-1.5 pt-1">
+            <button
+              type="button"
+              onClick={() => applyFilter(undefined)}
+              className="px-2 py-1 rounded-lg text-[10.5px] font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+            >
+              Reset
+            </button>
+            <button
+              type="submit"
+              className="px-3 py-1 rounded-lg text-[10.5px] font-extrabold text-white bg-indigo-600 hover:bg-indigo-500 cursor-pointer"
+            >
+              Terapkan
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+};
+
+// ----------------------------------------------------------------
 // Main Inventory List Component
 // Side-by-Side (Desktop: Merged DP Table | Mobile: Grouped Cards)
 // Strictly No Discrepancy (Selisih) Column
@@ -283,6 +490,9 @@ export interface InventoryListProps {
   canReleaseReservation?: boolean;
   onReleaseReservationLock?: (params: { noSj: string; sku: string; lokasi?: string }) => Promise<boolean>;
   onReleaseFullSjLock?: (params: { noSj: string }) => Promise<boolean>;
+  qtyFilters?: InventoryQtyFilters;
+  onChangeQtyFilter?: (col: keyof InventoryQtyFilters, next?: QtyColumnFilter) => void;
+  resolveBuilding?: (lokasi: string, area: string) => string;
   resetKey: string;
 }
 
@@ -325,6 +535,9 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
   canReleaseReservation = false,
   onReleaseReservationLock,
   onReleaseFullSjLock,
+  qtyFilters,
+  onChangeQtyFilter,
+  resolveBuilding,
   resetKey,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -416,48 +629,77 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
       >
       {/* ========================================================
           1. DESKTOP VIEW: TABEL PER LOKASI & KOLOM PRODUK TERPISAH
-          Nama Produk | Kategori | Size | SKU | Area | DP | Lokasi | Fisik | Dipesan | Tersedia
+          Kategori | Nama Produk | Size | SKU | Gedung | Area | DP | Lokasi | Fisik | Dipesan | Tersedia
           ======================================================== */}
-      <div className="hidden md:block min-w-[1040px]">
+      <div className="hidden md:block min-w-[1120px]">
         <table className="w-full border-collapse text-left lg:table-fixed">
           {/* STICKY TABLE HEADER */}
           <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-[#121824] text-slate-600 dark:text-slate-300 text-[10.5px] border-b-2 border-slate-300 dark:border-slate-600 shadow-xs backdrop-blur-xs">
             <tr>
-              <th className="py-2.5 px-2.5 w-[13%] min-w-[125px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2.5 w-[11.5%] min-w-[115px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Kategori" asc="KATEGORI_ASC" desc="KATEGORI_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-3 w-[17%] min-w-[155px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2.5 w-[15.5%] min-w-[145px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Nama Produk" asc="NAME_ASC" desc="NAME_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-2 text-center w-[6%] min-w-[54px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-1.5 text-center w-[5%] min-w-[48px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Size" asc="SIZE_ASC" desc="SIZE_DESC" sort={sort} onSort={onSort} className="justify-center" />
               </th>
-              <th className="py-2.5 px-2.5 w-[14%] min-w-[125px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2 w-[12.5%] min-w-[115px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="SKU" asc="SKU_ASC" desc="SKU_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-2.5 w-[10%] min-w-[92px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2.5 px-2 text-center w-[6.5%] min-w-[64px] border-r border-slate-300/80 dark:border-slate-700">
+                <SortHead label="Gedung" asc="GEDUNG_ASC" desc="GEDUNG_DESC" sort={sort} onSort={onSort} className="justify-center" />
+              </th>
+              <th className="py-2.5 px-2 w-[9%] min-w-[86px] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Area" asc="AREA_ASC" desc="AREA_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-2 text-center w-[6%] min-w-[54px] bg-blue-50/50 dark:bg-blue-950/20 border-x border-slate-300 dark:border-slate-700">
-                <SortHead label="DP" asc="DP_ASC" desc="DP_DESC" sort={sort} onSort={onSort} className="justify-center text-blue-700 dark:text-blue-300" />
+              <th className="py-2.5 px-1.5 text-center w-[7%] min-w-[66px] bg-blue-50/50 dark:bg-blue-950/20 border-x border-slate-300 dark:border-slate-700">
+                <div className="flex items-center justify-center gap-0.5">
+                  <SortHead label="DP" asc="DP_ASC" desc="DP_DESC" sort={sort} onSort={onSort} className="justify-center text-blue-700 dark:text-blue-300" />
+                  <QtyColumnFilterButton
+                    label="DP"
+                    filter={qtyFilters?.dp}
+                    onChange={onChangeQtyFilter ? (n) => onChangeQtyFilter('dp', n) : undefined}
+                    align="left"
+                  />
+                </div>
               </th>
-              <th className="py-2.5 px-2.5 w-[11%] min-w-[94px] border-r border-slate-300/80 dark:border-slate-700">
-                <span className="font-extrabold uppercase text-[10.5px] text-slate-500 dark:text-slate-400">
-                  Lokasi
-                </span>
+              <th className="py-2.5 px-2 w-[9%] min-w-[82px] border-r border-slate-300/80 dark:border-slate-700">
+                <SortHead label="Lokasi" asc="LOC_ASC" desc="LOC_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-2 text-center w-[7%] min-w-[62px] border-r border-slate-300/80 dark:border-slate-700">
-                <SortHead label="Fisik" asc="FISIK_ASC" desc="FISIK_DESC" sort={sort} onSort={onSort} className="justify-center" />
+              <th className="py-2.5 px-1.5 text-center w-[7.5%] min-w-[68px] border-r border-slate-300/80 dark:border-slate-700">
+                <div className="flex items-center justify-center gap-0.5">
+                  <SortHead label="Fisik" asc="FISIK_ASC" desc="FISIK_DESC" sort={sort} onSort={onSort} className="justify-center" />
+                  <QtyColumnFilterButton
+                    label="Fisik"
+                    filter={qtyFilters?.fisik}
+                    onChange={onChangeQtyFilter ? (n) => onChangeQtyFilter('fisik', n) : undefined}
+                    align="right"
+                  />
+                </div>
               </th>
-              <th className="py-2.5 px-2 text-center w-[8%] min-w-[68px] border-r border-slate-300/80 dark:border-slate-700">
-                <span className="font-extrabold uppercase text-[10.5px] text-amber-600 dark:text-amber-400">
-                  Dipesan
-                </span>
+              <th className="py-2.5 px-1.5 text-center w-[8%] min-w-[76px] border-r border-slate-300/80 dark:border-slate-700">
+                <div className="flex items-center justify-center gap-0.5">
+                  <SortHead label="Dipesan" asc="DIPESAN_ASC" desc="DIPESAN_DESC" sort={sort} onSort={onSort} className="justify-center text-amber-600 dark:text-amber-400" compact />
+                  <QtyColumnFilterButton
+                    label="Dipesan"
+                    filter={qtyFilters?.dipesan}
+                    onChange={onChangeQtyFilter ? (n) => onChangeQtyFilter('dipesan', n) : undefined}
+                    align="right"
+                  />
+                </div>
               </th>
-              <th className="py-2.5 px-2 text-center w-[8%] min-w-[70px]">
-                <span className="font-extrabold uppercase text-[10.5px] text-emerald-600 dark:text-emerald-400">
-                  Tersedia
-                </span>
+              <th className="py-2.5 px-1.5 text-center w-[8.5%] min-w-[78px]">
+                <div className="flex items-center justify-center gap-0.5">
+                  <SortHead label="Tersedia" asc="TERSEDIA_ASC" desc="TERSEDIA_DESC" sort={sort} onSort={onSort} className="justify-center text-emerald-600 dark:text-emerald-400" compact />
+                  <QtyColumnFilterButton
+                    label="Tersedia"
+                    filter={qtyFilters?.tersedia}
+                    onChange={onChangeQtyFilter ? (n) => onChangeQtyFilter('tersedia', n) : undefined}
+                    align="right"
+                  />
+                </div>
               </th>
             </tr>
           </thead>
@@ -617,6 +859,32 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                               </td>
                             </>
                           )}
+
+                          {/* Gedung Cell (per lokasi) */}
+                          <td className="py-1.5 px-2 align-middle text-center border-r border-slate-200 dark:border-slate-700/70">
+                            {(() => {
+                              const buildingLabel = resolveBuilding
+                                ? resolveBuilding(locCode, row.area)
+                                : '-';
+                              if (!buildingLabel || buildingLabel === '-') {
+                                return <span className="text-[11px] text-slate-300 dark:text-slate-600">-</span>;
+                              }
+                              const bUp = buildingLabel.toUpperCase();
+                              const badgeCls = bUp.includes('2')
+                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800'
+                                : bUp.includes('BLOK') || bUp.includes('F')
+                                ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800'
+                                : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800';
+                              return (
+                                <span
+                                  className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${badgeCls}`}
+                                  title={`Gedung: ${buildingLabel}`}
+                                >
+                                  {buildingLabel}
+                                </span>
+                              );
+                            })()}
+                          </td>
 
                           {/* Area Badge (merged across locations in the same area row) */}
                           {isFirstInAreaRow && (

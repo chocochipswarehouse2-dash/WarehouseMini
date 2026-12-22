@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.92.6",
-  "versionCode": 1126,
+  "version": "v2.92.7",
+  "versionCode": 1127,
   "buildDate": "22 Desember 2026",
-  "buildHash": "wms-261222-v1126-1740",
-  "releaseTitle": "WMS v2.92.6 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261222-v1127-1749",
+  "releaseTitle": "WMS v2.92.7 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
     "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
@@ -29,6 +29,19 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.92.6",
+    "versionCode": 1126,
+    "buildDate": "22 Desember 2026",
+    "buildHash": "wms-261222-v1126-1740",
+    "releaseTitle": "WMS v2.92.6 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
+      "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
+      "Telah menyinkronkan 22/22 pesanan lama yang sudah packing SESUAI ke Menunggu Pickup/Drop"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.92.5",
     "versionCode": 1125,
@@ -114,18 +127,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Menambahkan tombol Copas / CSV tepat di samping input tambah Display Gantung/Stock yang langsung mengarah ke studio & jenis display aktif",
       "Menambahkan auto-paste multi-baris/tab pada input tambah serta memastikan modal tambah massal memakai shrink-0 dan min-h-0"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.91.3",
-    "versionCode": 1113,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1113-2147",
-    "releaseTitle": "WMS v2.91.3 — Singkatan Kode Store PNK & Setup Alias DealPOS",
-    "releaseNotes": [
-      "Memetakan PANAKKUKANG_MALL_MAKASSAR menjadi kode singkat PNK (Panakkukang Mall Makassar) di seluruh modul Fulfilment, Tarik Store, dan Diagnosa Hambatan",
-      "Menambahkan pengaturan Singkatan Kode Store/Bazaar di Pengaturan Fulfilment > Prioritas Store & WA serta mencegah badge lokasi panjang menembus kolom Aksi"
     ],
     "minSupportedVersion": "v2.0.0"
   }

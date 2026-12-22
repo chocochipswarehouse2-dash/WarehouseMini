@@ -50,10 +50,16 @@ import {
   buildAreaInventoryCsv,
   buildLocationDetailCsv,
   composeRows,
+  filterAreaRowsByQty,
+  formatQtyFilterBadge,
   getSizeOrder,
+  hasAnyActiveQtyFilter,
+  isQtyFilterActive,
   ALL_AREAS,
+  type InventoryQtyFilters,
   type InventorySortOption,
   type InventoryStockStatusFilter,
+  type QtyColumnFilter,
 } from './inventory/inventoryModel';
 import {
   buildDynamicLocationBlockOptions,
@@ -64,6 +70,7 @@ import {
   DEFAULT_CUSTOM_AREAS,
   fetchRackCapacityConfig,
   loadLocalRackCapacityConfig,
+  resolveBuildingShortLabelForLocation,
   type RackCapacityConfig,
 } from '../services/rackCapacityService';
 import {
@@ -111,6 +118,12 @@ const SORT_OPTIONS: Array<{ value: InventorySortOption; label: string; shortLabe
   { value: 'SKU_ASC', label: 'Kode SKU A–Z', shortLabel: 'SKU A–Z' },
   { value: 'SIZE_ASC', label: 'Size Kecil → Besar', shortLabel: 'Size ↑' },
   { value: 'AREA_ASC', label: 'Area A–Z', shortLabel: 'Area A–Z' },
+  { value: 'LOC_ASC', label: 'Lokasi A–Z', shortLabel: 'Lokasi ↑' },
+  { value: 'LOC_DESC', label: 'Lokasi Z–A', shortLabel: 'Lokasi ↓' },
+  { value: 'GEDUNG_ASC', label: 'Gedung A–Z', shortLabel: 'Gedung ↑' },
+  { value: 'GEDUNG_DESC', label: 'Gedung Z–A', shortLabel: 'Gedung ↓' },
+  { value: 'DIPESAN_DESC', label: 'Dipesan Terbanyak', shortLabel: 'Dipesan ↓' },
+  { value: 'TERSEDIA_DESC', label: 'Tersedia Terbanyak', shortLabel: 'Tersedia ↓' },
 ];
 
 const STOCK_STATUS_OPTIONS: Array<{ value: InventoryStockStatusFilter; label: string; shortLabel: string }> = [
@@ -368,6 +381,22 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
   const [stockStatus, setStockStatus] = useState<InventoryStockStatusFilter>('ADA_STOK');
   const [selectedSize, setSelectedSize] = useState<string>('ALL');
   const [sortOption, setSortOption] = useState<InventorySortOption>('NAME_ASC');
+  const [qtyFilters, setQtyFilters] = useState<InventoryQtyFilters>({});
+  const handleChangeQtyFilter = useCallback(
+    (col: keyof InventoryQtyFilters, next?: QtyColumnFilter) => {
+      setQtyFilters((prev) => {
+        const copy = { ...prev };
+        if (!next || !isQtyFilterActive(next)) delete copy[col];
+        else copy[col] = next;
+        return copy;
+      });
+    },
+    []
+  );
+  const resolveBuildingFn = useCallback(
+    (lokasi: string, area: string) => resolveBuildingShortLabelForLocation(lokasi, area, rackConfig),
+    [rackConfig]
+  );
   const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false);
   const actionsMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const [isMobileLocSheetOpen, setIsMobileLocSheetOpen] = useState(false);
@@ -410,7 +439,8 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
     locationExpr.trim() !== '' ||
     stockStatus !== 'ADA_STOK' ||
     selectedSize !== 'ALL' ||
-    sortOption !== 'NAME_ASC';
+    sortOption !== 'NAME_ASC' ||
+    hasAnyActiveQtyFilter(qtyFilters);
 
   const handleResetFilters = useCallback(() => {
     setSearchQuery('');
@@ -420,6 +450,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
     setStockStatus('ADA_STOK');
     setSelectedSize('ALL');
     setSortOption('NAME_ASC');
+    setQtyFilters({});
   }, []);
 
   // 3. Selected SKU for Detail Drawer
@@ -518,12 +549,15 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
 
   // Step C: Pre-sort ONCE per (allAreaRows, sortOption) so typing never re-sorts or re-clones ~29k rows!
   const presortedAreaRows = useMemo(() => {
-    return sortAreaRows(allAreaRows, sortOption);
-  }, [allAreaRows, sortOption]);
+    return sortAreaRows(allAreaRows, sortOption, {
+      binReservations,
+      resolveBuilding: resolveBuildingFn,
+    });
+  }, [allAreaRows, sortOption, binReservations, resolveBuildingFn]);
 
-  // Step D: Single linear O(N) structured filter pass (zero redundant groupRowsBySku/recalculateRowSpans!)
+  // Step D: Single linear O(N) structured filter pass + optional Excel-style column qty filter
   const sortedAreaRows = useMemo(() => {
-    return filterAreaRows(presortedAreaRows, {
+    const baseFiltered = filterAreaRows(presortedAreaRows, {
       query: deferredSearch,
       selectedArea,
       stockStatus,
@@ -533,7 +567,8 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
       extraLocationBlocks: dynamicBlockOptions,
       skipRowSpanRecalc: true,
     });
-  }, [presortedAreaRows, deferredSearch, selectedArea, stockStatus, selectedSize, deferredLocationExpr, selectedBlocks, dynamicBlockOptions]);
+    return filterAreaRowsByQty(baseFiltered, qtyFilters, binReservations);
+  }, [presortedAreaRows, deferredSearch, selectedArea, stockStatus, selectedSize, deferredLocationExpr, selectedBlocks, dynamicBlockOptions, qtyFilters, binReservations]);
   const filteredAreaRows = sortedAreaRows;
 
   // Step E: KPI Stats (calculated strictly on filtered physical rows)
@@ -1655,6 +1690,43 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
             </div>
           )}
 
+          {hasAnyActiveQtyFilter(qtyFilters) && (
+            <div className="flex flex-wrap items-center gap-1.5 px-1">
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                Filter Qty Aktif:
+              </span>
+              {(
+                [
+                  { col: 'dp', label: 'DP' },
+                  { col: 'fisik', label: 'Fisik' },
+                  { col: 'dipesan', label: 'Dipesan' },
+                  { col: 'tersedia', label: 'Tersedia' },
+                ] as const
+              ).map(({ col, label }) => {
+                const f = qtyFilters[col];
+                if (!isQtyFilterActive(f)) return null;
+                return (
+                  <button
+                    key={col}
+                    type="button"
+                    onClick={() => handleChangeQtyFilter(col, undefined)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[11px] font-mono font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer"
+                  >
+                    <span>{formatQtyFilterBadge(label, f)}</span>
+                    <X className="w-3 h-3" />
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setQtyFilters({})}
+                className="text-[11px] font-bold text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 ml-1 cursor-pointer"
+              >
+                Reset Filter Qty
+              </button>
+            </div>
+          )}
+
           {/* ========================================================
               3. VIRTUALIZED INVENTORY LIST
               ======================================================== */}
@@ -1698,7 +1770,10 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
               canReleaseReservation={canManageAreaSetup}
               onReleaseReservationLock={handleReleaseReservationLock}
               onReleaseFullSjLock={handleReleaseFullSjLock}
-              resetKey={`${selectedArea}_${deferredSearch}_${deferredLocationExpr}_${selectedBlocks.join(',')}_${stockStatus}_${selectedSize}_${sortOption}`}
+              qtyFilters={qtyFilters}
+              onChangeQtyFilter={handleChangeQtyFilter}
+              resolveBuilding={resolveBuildingFn}
+              resetKey={`${selectedArea}_${deferredSearch}_${deferredLocationExpr}_${selectedBlocks.join(',')}_${stockStatus}_${selectedSize}_${sortOption}_${JSON.stringify(qtyFilters)}`}
             />
           )}
 

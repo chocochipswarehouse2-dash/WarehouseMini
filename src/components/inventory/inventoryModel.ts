@@ -14,7 +14,7 @@
  */
 import type { ProductItem, StockRealtimeItem } from '../../types';
 import { isCorruptedSku } from '../../utils/anomalyUtils';
-import { isDummyProduct, getAreaFromLokasi } from '../../services/supabase';
+import { isDummyProduct, getAreaFromLokasi, getPickingPriority, getRegisteredAreaRule } from '../../services/supabase';
 import {
   cleanProductName,
   extractCleanSizeToken,
@@ -32,6 +32,10 @@ import {
   type DealposComparisonGroup,
   type RackZoneColor,
 } from '../../services/rackCapacityService';
+import {
+  buildSkuLocReservationKey,
+  type BinReservationSummary,
+} from '../../services/stockReservationService';
 
 // ========================================================
 // CONSTANTS (kolom area sesuai spesifikasi WMS / DealPOS)
@@ -68,16 +72,100 @@ export type InventorySortOption =
   | 'SKU_DESC'
   | 'AREA_ASC'
   | 'AREA_DESC'
+  | 'GEDUNG_ASC'
+  | 'GEDUNG_DESC'
   | 'QTY_DESC'
   | 'QTY_ASC'
   | 'LOC_ASC'
   | 'LOC_DESC'
   | 'FISIK_DESC'
   | 'FISIK_ASC'
+  | 'DIPESAN_DESC'
+  | 'DIPESAN_ASC'
+  | 'TERSEDIA_DESC'
+  | 'TERSEDIA_ASC'
   | 'DP_DESC'
   | 'DP_ASC'
   | 'SELISIH_DESC'
   | 'SELISIH_ASC';
+
+export type QtyFilterOperator = 'ALL' | 'EQ' | 'GT' | 'GTE' | 'LT' | 'LTE' | 'BETWEEN';
+
+export interface QtyColumnFilter {
+  op: QtyFilterOperator;
+  val?: number;
+  max?: number;
+}
+
+export interface InventoryQtyFilters {
+  dp?: QtyColumnFilter;
+  fisik?: QtyColumnFilter;
+  dipesan?: QtyColumnFilter;
+  tersedia?: QtyColumnFilter;
+}
+
+export function isQtyFilterActive(f?: QtyColumnFilter): boolean {
+  if (!f || f.op === 'ALL') return false;
+  if (f.op === 'BETWEEN') {
+    return (typeof f.val === 'number' && Number.isFinite(f.val)) || (typeof f.max === 'number' && Number.isFinite(f.max));
+  }
+  return typeof f.val === 'number' && Number.isFinite(f.val);
+}
+
+export function hasAnyActiveQtyFilter(filters?: InventoryQtyFilters): boolean {
+  if (!filters) return false;
+  return (
+    isQtyFilterActive(filters.dp) ||
+    isQtyFilterActive(filters.fisik) ||
+    isQtyFilterActive(filters.dipesan) ||
+    isQtyFilterActive(filters.tersedia)
+  );
+}
+
+export function matchesQtyFilter(value: number, filter?: QtyColumnFilter): boolean {
+  if (!isQtyFilterActive(filter)) return true;
+  const v = Number(value) || 0;
+  const target = Number(filter!.val);
+  switch (filter!.op) {
+    case 'EQ':
+      return v === target;
+    case 'GT':
+      return v > target;
+    case 'GTE':
+      return v >= target;
+    case 'LT':
+      return v < target;
+    case 'LTE':
+      return v <= target;
+    case 'BETWEEN': {
+      const hasMin = typeof filter!.val === 'number' && Number.isFinite(filter!.val);
+      const hasMax = typeof filter!.max === 'number' && Number.isFinite(filter!.max);
+      if (hasMin && v < filter!.val!) return false;
+      if (hasMax && v > filter!.max!) return false;
+      return true;
+    }
+    default:
+      return true;
+  }
+}
+
+export function formatQtyFilterBadge(label: string, filter?: QtyColumnFilter): string {
+  if (!isQtyFilterActive(filter)) return '';
+  const op = filter!.op;
+  const v = filter!.val;
+  const m = filter!.max;
+  if (op === 'EQ') return `${label} = ${v}`;
+  if (op === 'GT') return `${label} > ${v}`;
+  if (op === 'GTE') return `${label} ≥ ${v}`;
+  if (op === 'LT') return `${label} < ${v}`;
+  if (op === 'LTE') return `${label} ≤ ${v}`;
+  if (op === 'BETWEEN') {
+    if (typeof v === 'number' && typeof m === 'number') return `${label} ${v}–${m}`;
+    if (typeof v === 'number') return `${label} ≥ ${v}`;
+    if (typeof m === 'number') return `${label} ≤ ${m}`;
+  }
+  return label;
+}
 
 const SIZE_ORDER_MAP: Record<string, number> = {
   ALL: 0, DEFAULT: 1, FREE: 2, XS: 3, S: 4, M: 5, L: 6, XL: 7, XXL: 8, '3XL': 9, '4XL': 10,
@@ -1504,12 +1592,71 @@ export function composeAreaRows(
   return out;
 }
 
-export function sortAreaRows(rows: InventoryAreaRow[], option: InventorySortOption): InventoryAreaRow[] {
+function getGroupFirstLocAndArea(g: InventorySkuGroup): { loc: string; area: string } {
+  for (let i = 0; i < g.rows.length; i++) {
+    const r = g.rows[i];
+    if (r.locations && r.locations.length > 0) {
+      const code = String(r.locations[0].lokasi || '').trim().toUpperCase();
+      if (code && code !== '-') return { loc: code, area: r.area || '' };
+    }
+  }
+  return { loc: '', area: g.rows[0]?.area || '' };
+}
+
+function getGroupReservedAndAvailable(
+  g: InventorySkuGroup,
+  binReservations?: BinReservationSummary
+): { dipesan: number; tersedia: number } {
+  let dipesan = 0;
+  let tersedia = 0;
+  for (let i = 0; i < g.rows.length; i++) {
+    const r = g.rows[i];
+    const areaNorm = (r.area || '').trim().toUpperCase();
+    const isDoNotPickArea =
+      areaNorm === 'STAGING' ||
+      areaNorm === 'PERBAIKAN' ||
+      areaNorm === 'ANOMALI' ||
+      areaNorm === 'SORTIR' ||
+      (getRegisteredAreaRule(r.area)?.pickingPriority ?? 1) >= 6;
+    const locs = r.locations && r.locations.length > 0 ? r.locations : [];
+    for (let j = 0; j < locs.length; j++) {
+      const locCode = String(locs[j].lokasi || '').trim().toUpperCase();
+      if (!locCode || locCode === '-') continue;
+      const resQty =
+        areaNorm !== 'STAGING' && binReservations
+          ? binReservations.bySkuLoc.get(buildSkuLocReservationKey(g.sku, locCode))?.totalQty || 0
+          : 0;
+      dipesan += resQty;
+      if (!isDoNotPickArea && getPickingPriority(locCode, r.area) <= 4) {
+        tersedia += Math.max(0, (Number(locs[j].qty) || 0) - resQty);
+      }
+    }
+  }
+  return { dipesan, tersedia };
+}
+
+export function sortAreaRows(
+  rows: InventoryAreaRow[],
+  option: InventorySortOption,
+  sortOptions?: {
+    binReservations?: BinReservationSummary;
+    resolveBuilding?: (loc: string, area: string) => string;
+  }
+): InventoryAreaRow[] {
   // Sort at the SKU Group level to preserve contiguous rowSpan and area priority order
   const groups = groupRowsBySku(rows);
 
   const byName = (a: InventorySkuGroup, b: InventorySkuGroup): number =>
     cmpStr(a.pLower, b.pLower) || a.sizeOrder - b.sizeOrder || cmpStr(a.skuLower, b.skuLower);
+
+  const cmpNullableNatural = (aVal: string, bVal: string, dir: 1 | -1): number => {
+    const aEmpty = !aVal || aVal === '-';
+    const bEmpty = !bVal || bVal === '-';
+    if (aEmpty && bEmpty) return 0;
+    if (aEmpty) return 1;
+    if (bEmpty) return -1;
+    return dir * aVal.localeCompare(bVal, undefined, { numeric: true });
+  };
 
   switch (option) {
     case 'NAME_ASC':
@@ -1556,6 +1703,48 @@ export function sortAreaRows(rows: InventoryAreaRow[], option: InventorySortOpti
     case 'AREA_DESC':
       groups.sort((a, b) => cmpStr(b.rows[0]?.areaLower || '', a.rows[0]?.areaLower || '') || byName(a, b));
       break;
+    case 'LOC_ASC':
+    case 'LOC_DESC': {
+      const dir: 1 | -1 = option === 'LOC_ASC' ? 1 : -1;
+      const locCache = new Map<InventorySkuGroup, string>();
+      for (let i = 0; i < groups.length; i++) {
+        locCache.set(groups[i], getGroupFirstLocAndArea(groups[i]).loc);
+      }
+      groups.sort((a, b) => cmpNullableNatural(locCache.get(a) || '', locCache.get(b) || '', dir) || byName(a, b));
+      break;
+    }
+    case 'GEDUNG_ASC':
+    case 'GEDUNG_DESC': {
+      const dir: 1 | -1 = option === 'GEDUNG_ASC' ? 1 : -1;
+      const resolver = sortOptions?.resolveBuilding;
+      const bldCache = new Map<InventorySkuGroup, string>();
+      for (let i = 0; i < groups.length; i++) {
+        const info = getGroupFirstLocAndArea(groups[i]);
+        bldCache.set(groups[i], resolver ? resolver(info.loc, info.area) : '-');
+      }
+      groups.sort((a, b) => cmpNullableNatural(bldCache.get(a) || '-', bldCache.get(b) || '-', dir) || byName(a, b));
+      break;
+    }
+    case 'DIPESAN_DESC':
+    case 'DIPESAN_ASC': {
+      const dir: 1 | -1 = option === 'DIPESAN_ASC' ? 1 : -1;
+      const valCache = new Map<InventorySkuGroup, number>();
+      for (let i = 0; i < groups.length; i++) {
+        valCache.set(groups[i], getGroupReservedAndAvailable(groups[i], sortOptions?.binReservations).dipesan);
+      }
+      groups.sort((a, b) => dir * ((valCache.get(a) || 0) - (valCache.get(b) || 0)) || byName(a, b));
+      break;
+    }
+    case 'TERSEDIA_DESC':
+    case 'TERSEDIA_ASC': {
+      const dir: 1 | -1 = option === 'TERSEDIA_ASC' ? 1 : -1;
+      const valCache = new Map<InventorySkuGroup, number>();
+      for (let i = 0; i < groups.length; i++) {
+        valCache.set(groups[i], getGroupReservedAndAvailable(groups[i], sortOptions?.binReservations).tersedia);
+      }
+      groups.sort((a, b) => dir * ((valCache.get(a) || 0) - (valCache.get(b) || 0)) || byName(a, b));
+      break;
+    }
     default:
       groups.sort(byName);
       break;
@@ -1571,6 +1760,102 @@ export function sortAreaRows(rows: InventoryAreaRow[], option: InventorySortOpti
   }
 
   return recalculateRowSpans(sortedRows);
+}
+
+/**
+ * Excel-style column quantity filter for DP, Fisik, Dipesan, and Tersedia.
+ * Returns original `rows` reference when no filter is active (0 allocation).
+ */
+export function filterAreaRowsByQty(
+  rows: InventoryAreaRow[],
+  qtyFilters?: InventoryQtyFilters,
+  binReservations?: BinReservationSummary
+): InventoryAreaRow[] {
+  if (!hasAnyActiveQtyFilter(qtyFilters)) return rows;
+
+  const hasDp = isQtyFilterActive(qtyFilters?.dp);
+  const hasFisik = isQtyFilterActive(qtyFilters?.fisik);
+  const hasDipesan = isQtyFilterActive(qtyFilters?.dipesan);
+  const hasTersedia = isQtyFilterActive(qtyFilters?.tersedia);
+  const hasLocLevelFilter = hasFisik || hasDipesan || hasTersedia;
+
+  const out: InventoryAreaRow[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (hasDp && !matchesQtyFilter(row.dp, qtyFilters?.dp)) {
+      continue;
+    }
+
+    if (!hasLocLevelFilter) {
+      out.push(row);
+      continue;
+    }
+
+    const areaNorm = (row.area || '').trim().toUpperCase();
+    const isDoNotPickArea =
+      areaNorm === 'STAGING' ||
+      areaNorm === 'PERBAIKAN' ||
+      areaNorm === 'ANOMALI' ||
+      areaNorm === 'SORTIR' ||
+      (getRegisteredAreaRule(row.area)?.pickingPriority ?? 1) >= 6;
+
+    const rawLocs: AreaLocationEntry[] =
+      row.locations && row.locations.length > 0
+        ? row.locations
+        : [{ lokasi: '-', qty: row.qty, neg: row.qty < 0 }];
+
+    const keptLocs: AreaLocationEntry[] = [];
+    let keptTotal = 0;
+    for (let j = 0; j < rawLocs.length; j++) {
+      const loc = rawLocs[j];
+      const locCode = String(loc.lokasi || '-').trim().toUpperCase();
+      const hasValidLoc = locCode !== '-' && locCode !== '';
+      const isPickable =
+        hasValidLoc && !isDoNotPickArea && getPickingPriority(locCode, row.area) <= 4;
+      const fisikQty = Number(loc.qty) || 0;
+      const reservedQty =
+        hasValidLoc && areaNorm !== 'STAGING' && binReservations
+          ? binReservations.bySkuLoc.get(buildSkuLocReservationKey(row.sku, locCode))?.totalQty || 0
+          : 0;
+
+      if (hasFisik && !matchesQtyFilter(fisikQty, qtyFilters?.fisik)) continue;
+      if (hasDipesan && !matchesQtyFilter(reservedQty, qtyFilters?.dipesan)) continue;
+      if (hasTersedia) {
+        if (!isPickable) continue;
+        const availQty = Math.max(0, fisikQty - reservedQty);
+        if (!matchesQtyFilter(availQty, qtyFilters?.tersedia)) continue;
+      }
+
+      if (hasValidLoc) {
+        keptLocs.push(loc);
+      }
+      keptTotal += fisikQty;
+    }
+
+    if (row.locations && row.locations.length > 0) {
+      if (keptLocs.length === 0) continue;
+      if (keptLocs.length === row.locations.length) {
+        out.push(row);
+      } else {
+        out.push({
+          ...row,
+          locations: keptLocs,
+          qty: keptTotal,
+          locStr: keptLocs.map((l) => l.lokasi).join(', '),
+          locCodesLower: keptLocs.map((l) => l.lokasi.toLowerCase()),
+        });
+      }
+    } else {
+      // No physical location rows: keep row only if empty sentinel passed checks
+      const dummyFisik = Number(row.qty) || 0;
+      if (hasFisik && !matchesQtyFilter(dummyFisik, qtyFilters?.fisik)) continue;
+      if (hasDipesan && !matchesQtyFilter(0, qtyFilters?.dipesan)) continue;
+      if (hasTersedia) continue;
+      out.push(row);
+    }
+  }
+
+  return recalculateRowSpans(out);
 }
 
 export type InventoryStockStatusFilter =
