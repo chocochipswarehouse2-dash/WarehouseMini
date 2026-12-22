@@ -4,6 +4,11 @@
 
 ---
 
+## v2.92.10 — 22 Desember 2026
+- **Guard Anti-`STAGE-IN` Telat di `triggerAutoStagingInForPicking` (`src/services/stockReservationService.ts`)**:
+  - **Root Cause Audit Live (`271 pcs` / `127 SKU` nyangkut di `STAGING → OFFLINE` pada `TO.OMP.26.12.00349`, `00351`, `00355`, `00356`)**: Pengecekan SJ sudah **`selesai`** sekitar `15:13 WIB`, tetapi Tugas Picking baru ditutup pukul **`20:17 WIB`**, sehingga `triggerAutoStagingInForPicking` menyisipkan `STAGE-IN` telat tanpa memeriksa apakah Pengecekan SJ atau `EXIT-OFFLINE`/`EXIT-ONLINE` sudah tercatat.
+  - Kini sebelum menyisipkan `STAGE-IN`, `triggerAutoStagingInForPicking` mengecek `pengecekan_sj` (`status = 'selesai'` khusus `OFFLINE`) dan keberadaan `EXIT-${stagingLoc}-${cleanSjRef}` di `log_produk` — bila salah satu sudah ada, `STAGE-IN` otomatis dilewati (`return { executed: false, stagingLoc, insertedCount: 0 }`).
+
 ## v2.92.9 — 22 Desember 2026
 - **Rincian Alasan Batal & Drilldown Pesanan pada `Daftar Pantau SKU Batal Tinggi` (`src/services/orderAnalyticsService.ts`, `src/components/PesananSaya/OrderAnalyticsDashboardTab.tsx`)**:
   - Menambahkan `internalCancelledOrders` dan `cancelBreakdown` (`CancelBreakdownMiniRow[]`) pada `HighCancelSkuRow` di `computeOrderAnalytics` (0 byte egress tambahan).

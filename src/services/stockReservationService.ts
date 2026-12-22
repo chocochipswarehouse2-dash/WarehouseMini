@@ -654,6 +654,48 @@ export async function triggerAutoStagingInForPicking(params: {
   if (!cleanRef) return { executed: false, stagingLoc, insertedCount: 0 };
 
   const stageInvoice = `STAGE-IN-${cleanRef}`;
+  const cleanNoSj = String(params.noSj || '').trim();
+  const cleanSjRef = cleanNoSj.toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+
+  // Late AUTO_STAGE_IN guard: cegah stok hantu bila SJ / Exit Staging sudah selesai terlebih dulu
+  if (cleanSjRef) {
+    try {
+      const exitInvoiceCheck = `EXIT-${stagingLoc}-${cleanSjRef}`;
+      const [pjRows, exitRows] = await Promise.all([
+        stagingLoc === 'OFFLINE' && cleanNoSj
+          ? supabaseFetch<Array<{ status?: string }>>(
+              'pengecekan_sj',
+              'GET',
+              null,
+              `select=status&no_sj=eq.${encodeURIComponent(cleanNoSj)}&limit=1`
+            ).catch(() => [] as Array<{ status?: string }>)
+          : Promise.resolve([] as Array<{ status?: string }>),
+        supabaseFetch<Array<{ id?: number | string }>>(
+          'log_produk',
+          'GET',
+          null,
+          `select=id&invoice=eq.${encodeURIComponent(exitInvoiceCheck)}&type=eq.OUT&limit=1`
+        ).catch(() => [] as Array<{ id?: number | string }>),
+      ]);
+
+      const sjAlreadyDone =
+        stagingLoc === 'OFFLINE' &&
+        Array.isArray(pjRows) &&
+        pjRows.some((r) => String(r?.status || '').trim().toLowerCase() === 'selesai');
+      const alreadyExited = Array.isArray(exitRows) && exitRows.length > 0;
+
+      if (sjAlreadyDone || alreadyExited) {
+        console.info(
+          `[AutoStaging] Skip STAGE-IN ${stagingLoc} untuk ${cleanNoSj || cleanSjRef} karena ${
+            sjAlreadyDone ? 'Pengecekan SJ sudah selesai' : `${exitInvoiceCheck} sudah tercatat`
+          }.`
+        );
+        return { executed: false, stagingLoc, insertedCount: 0 };
+      }
+    } catch {
+      // Non-blocking: lanjutkan normal bila probe gagal
+    }
+  }
 
   // Aggregate items by SKU
   const qtyBySku = new Map<string, { sku: string; nama_produk: string; size: string; qty: number; sources: Set<string> }>();
