@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.92.8",
-  "versionCode": 1128,
+  "version": "v2.92.9",
+  "versionCode": 1129,
   "buildDate": "22 Desember 2026",
-  "buildHash": "wms-261222-v1128-1939",
-  "releaseTitle": "WMS v2.92.8 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261222-v1129-2001",
+  "releaseTitle": "WMS v2.92.9 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
     "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
@@ -29,6 +29,19 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.92.8",
+    "versionCode": 1128,
+    "buildDate": "22 Desember 2026",
+    "buildHash": "wms-261222-v1128-1939",
+    "releaseTitle": "WMS v2.92.8 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
+      "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
+      "Telah menyinkronkan 22/22 pesanan lama yang sudah packing SESUAI ke Menunggu Pickup/Drop"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.92.7",
     "versionCode": 1127,
@@ -116,18 +129,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Otomatis mencocokkan kanal asli saat petugas memindai No. Pesanan/Resi aktif lewat mode Scan Manual sehingga status tetap berpindah ke Menunggu Pickup/Drop",
       "Mengubah seluruh update status packing (online_orders, manual_shipment, retur_barang) menjadi await agar tidak gagal diam-diam saat tab ditutup cepat"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.92.0",
-    "versionCode": 1120,
-    "buildDate": "22 Desember 2026",
-    "buildHash": "wms-261222-v1120-1044",
-    "releaseTitle": "WMS v2.92.0 — Retur Barang Menunggu Pickup/Drop & Auto-Selesai Serah Terima",
-    "releaseNotes": [
-      "Menambahkan tahap & tab Menunggu Pickup/Drop pada Retur Barang ketika Scan Packing Universal berstatus sesuai (tanpa migrasi SQL, disimpan di history_logs)",
-      "Scan Serah Terima Kurir pada paket Retur Barang kini otomatis mengubah status ke Selesai (Selesai (Kurir) bila belum ber-resi manual) serta tersinkron ke tab Semua Pesanan"
     ],
     "minSupportedVersion": "v2.0.0"
   }

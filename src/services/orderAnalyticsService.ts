@@ -301,6 +301,8 @@ export interface HighCancelSkuRow {
   returnedOrders: number;
   cancelRatePct: number;
   cancelledQty: number;
+  internalCancelledOrders: number;
+  cancelBreakdown: CancelBreakdownMiniRow[];
 }
 
 export interface ProductAnalyticsRow {
@@ -1940,6 +1942,8 @@ export function computeOrderAnalytics(
       cancelledOrders: number;
       returnedOrders: number;
       cancelledQty: number;
+      internalCancelledOrders: number;
+      cancelCatCounts: Map<string, { responsibility: CancelResponsibility; orders: number }>;
     }
   >();
 
@@ -2207,6 +2211,8 @@ export function computeOrderAnalytics(
           cancelledOrders: 0,
           returnedOrders: 0,
           cancelledQty: 0,
+          internalCancelledOrders: 0,
+          cancelCatCounts: new Map(),
         };
         skuMap.set(cleanSku, sAcc);
       }
@@ -2214,8 +2220,16 @@ export function computeOrderAnalytics(
       if (!seenSkuInOrder.has(cleanSku)) {
         seenSkuInOrder.add(cleanSku);
         sAcc.totalOrders += 1;
-        if (r.outcome === 'cancelled') sAcc.cancelledOrders += 1;
-        else if (r.outcome === 'returned') sAcc.returnedOrders += 1;
+        if (r.outcome === 'cancelled') {
+          sAcc.cancelledOrders += 1;
+          if (cancelResp === 'internal') sAcc.internalCancelledOrders += 1;
+          const catEntry = sAcc.cancelCatCounts.get(effectiveCancelCat) || {
+            responsibility: cancelResp,
+            orders: 0,
+          };
+          catEntry.orders += 1;
+          sAcc.cancelCatCounts.set(effectiveCancelCat, catEntry);
+        } else if (r.outcome === 'returned') sAcc.returnedOrders += 1;
         else sAcc.netOrders += 1;
       }
 
@@ -2349,6 +2363,15 @@ export function computeOrderAnalytics(
       returnedOrders: s.returnedOrders,
       cancelRatePct: s.totalOrders > 0 ? (s.cancelledOrders / s.totalOrders) * 100 : 0,
       cancelledQty: s.cancelledQty,
+      internalCancelledOrders: s.internalCancelledOrders,
+      cancelBreakdown: Array.from(s.cancelCatCounts.entries())
+        .map(([category, info]) => ({
+          category,
+          responsibility: info.responsibility,
+          orders: info.orders,
+          shareOfCancelledPct: s.cancelledOrders > 0 ? (info.orders / s.cancelledOrders) * 100 : 0,
+        }))
+        .sort((a, b) => b.orders - a.orders),
     }))
     .sort((a, b) => {
       if (b.cancelledOrders !== a.cancelledOrders) return b.cancelledOrders - a.cancelledOrders;

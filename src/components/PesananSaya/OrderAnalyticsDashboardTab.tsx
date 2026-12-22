@@ -2180,7 +2180,7 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                       Daftar Pantau SKU Batal Tinggi
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Produk dengan frekuensi pembatalan terbanyak untuk audit ketersediaan stok dan akurasi katalog
+                      Produk dengan frekuensi pembatalan terbanyak beserta rincian alasan — klik Lihat untuk daftar pesanan lengkap.
                     </p>
                   </div>
 
@@ -2193,47 +2193,110 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                           <th className="py-2 px-2 font-semibold text-right">Batal</th>
                           <th className="py-2 px-2 font-semibold text-right">Total Ord</th>
                           <th className="py-2 px-2 font-semibold text-right">Qty Batal</th>
-                          <th className="py-2 pl-2 font-semibold text-right">Rasio Batal</th>
+                          <th className="py-2 px-2 font-semibold text-right">Rasio Batal</th>
+                          <th className="py-2 px-2 font-semibold min-w-[180px]">Alasan Utama</th>
+                          <th className="py-2 pl-2 font-semibold text-right">Rincian</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                         {analytics.highCancelSkus.length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="py-8 text-center text-slate-400">
+                            <td colSpan={8} className="py-8 text-center text-slate-400">
                               Tidak ada SKU dengan pembatalan pada periode ini.
                             </td>
                           </tr>
                         ) : (
-                          analytics.highCancelSkus.map((s) => (
-                            <tr
-                              key={`${s.sku}-${s.size}`}
-                              className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
-                            >
-                              <td className="py-2.5 pr-3">
-                                <div className="font-semibold text-slate-800 dark:text-slate-100 line-clamp-1">
-                                  {s.nama_produk}
-                                </div>
-                                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                                  {s.sku} · {s.category}
-                                </div>
-                              </td>
-                              <td className="py-2.5 px-2 text-slate-600 dark:text-slate-300 font-medium">
-                                {s.size}
-                              </td>
-                              <td className="py-2.5 px-2 text-right font-mono tabular-nums font-bold text-rose-700 dark:text-rose-400">
-                                {fmtInt(s.cancelledOrders)}
-                              </td>
-                              <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                                {fmtInt(s.totalOrders)}
-                              </td>
-                              <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                                {fmtInt(s.cancelledQty)}
-                              </td>
-                              <td className="py-2.5 pl-2 text-right font-mono tabular-nums font-semibold text-rose-700 dark:text-rose-400">
-                                {fmtDec(s.cancelRatePct, 1)}%
-                              </td>
-                            </tr>
-                          ))
+                          analytics.highCancelSkus.map((s) => {
+                            const openSkuCancelDetail = () => {
+                              const matching = analytics.scopedPeriodRecords.filter(
+                                (rec) =>
+                                  rec.outcome === 'cancelled' &&
+                                  rec.items.some(
+                                    (it) =>
+                                      it.item_type === 'sale' &&
+                                      (it.sku && it.sku !== '-' ? it.sku : '-') === s.sku &&
+                                      (s.sku !== '-' || it.nama_produk === s.nama_produk)
+                                  )
+                              );
+                              setDrilldownModal({
+                                open: true,
+                                title: `Rincian Batal · ${s.nama_produk} (${s.size})`,
+                                subtitle: `${s.sku} · ${fmtInt(s.cancelledOrders)} pesanan batal (${fmtDec(s.cancelRatePct, 1)}%)`,
+                                records: matching,
+                                mode: 'cancel',
+                                initialResponsibility: 'all',
+                              });
+                            };
+                            const topReasons = s.cancelBreakdown.slice(0, 2);
+                            const remainingCount = Math.max(0, s.cancelBreakdown.length - topReasons.length);
+                            return (
+                              <tr
+                                key={`${s.sku}-${s.size}`}
+                                onClick={openSkuCancelDetail}
+                                className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 cursor-pointer"
+                              >
+                                <td className="py-2.5 pr-3">
+                                  <div className="font-semibold text-slate-800 dark:text-slate-100 line-clamp-1">
+                                    {s.nama_produk}
+                                  </div>
+                                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                                    {s.sku} · {s.category}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-2 text-slate-600 dark:text-slate-300 font-medium">
+                                  {s.size}
+                                </td>
+                                <td className="py-2.5 px-2 text-right font-mono tabular-nums font-bold text-rose-700 dark:text-rose-400">
+                                  {fmtInt(s.cancelledOrders)}
+                                </td>
+                                <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                  {fmtInt(s.totalOrders)}
+                                </td>
+                                <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                  {fmtInt(s.cancelledQty)}
+                                </td>
+                                <td className="py-2.5 px-2 text-right font-mono tabular-nums font-semibold text-rose-700 dark:text-rose-400">
+                                  {fmtDec(s.cancelRatePct, 1)}%
+                                </td>
+                                <td className="py-2.5 px-2 text-[11px] leading-snug">
+                                  {topReasons.length === 0 ? (
+                                    <span className="text-slate-400">-</span>
+                                  ) : (
+                                    <div className="space-y-0.5">
+                                      {topReasons.map((br) => (
+                                        <div
+                                          key={br.category}
+                                          className={
+                                            br.responsibility === 'internal'
+                                              ? 'text-rose-700 dark:text-rose-400 font-semibold'
+                                              : 'text-slate-600 dark:text-slate-300'
+                                          }
+                                        >
+                                          {br.category}{' '}
+                                          <span className="font-mono tabular-nums">({fmtInt(br.orders)})</span>
+                                        </div>
+                                      ))}
+                                      {remainingCount > 0 && (
+                                        <div className="text-slate-400">+{remainingCount} lainnya</div>
+                                      )}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 pl-2 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openSkuCancelDetail();
+                                    }}
+                                    className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline cursor-pointer"
+                                  >
+                                    Lihat
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })
                         )}
                       </tbody>
                     </table>

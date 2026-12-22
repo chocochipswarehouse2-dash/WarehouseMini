@@ -4,6 +4,11 @@
 
 ---
 
+## v2.92.9 — 22 Desember 2026
+- **Rincian Alasan Batal & Drilldown Pesanan pada `Daftar Pantau SKU Batal Tinggi` (`src/services/orderAnalyticsService.ts`, `src/components/PesananSaya/OrderAnalyticsDashboardTab.tsx`)**:
+  - Menambahkan `internalCancelledOrders` dan `cancelBreakdown` (`CancelBreakdownMiniRow[]`) pada `HighCancelSkuRow` di `computeOrderAnalytics` (0 byte egress tambahan).
+  - Menambahkan kolom **`Alasan Utama`** (2 kategori alasan teratas per SKU dengan sorotan merah bila `Internal`) serta kolom **`Rincian`** (`Lihat` / klik baris) yang membuka modal **`Rincian Batal · <Produk> (<Size>)`** berisi seluruh daftar pesanan batal & alasan lengkap.
+
 ## v2.92.8 — 22 Desember 2026
 - **Fix Klasifikasi Pembatalan `"pembeli terlambat membayar"` & `"Pengiriman gagal · Paket ditarik CS"` (`src/utils/orderAnalyticsSnapshotCodec.ts`)**:
   - Memprioritaskan pengecekan eksplisit **`Pembayaran Gagal / Kadaluarsa` (`buyer_payment`)** sebelum regex SLA Penjual, serta menghapus kata polos `terlambat`/`telat`/`late`/`waktu habis` dari kategori `Keterlambatan / SLA Penjual` (`internal`) dan `habis` polos dari `Stok / Varian Kosong`.
