@@ -4,6 +4,10 @@
 
 ---
 
+## v2.92.14 — 22 Desember 2026
+- **Hapus Caption Channel Terpotong di Sel `DP` Tabel Inventory (`src/components/inventory/InventoryList.tsx`, `.agents/skills/wms-inventory-area-location-comparison/SKILL.md`)**:
+  - Mengembalikan kolom `DP` Desktop agar hanya menampilkan angka bersih (`block.dp.toLocaleString('id-ID')`) tanpa teks tambahan yang terpotong (`PERMAK + DEFECT ...`, `MAP + STUDIO + L...`). Rincian channel DealPOS tetap tersedia di tooltip `title` saat di-hover.
+
 ## v2.92.13 — 22 Desember 2026
 - **Auto-Save Debounced & Instant Sync `Komparasi DealPOS`, Anti-Double-Count `fallbackChannels` & Caption Channel di Kolom `DP` (`src/services/rackCapacityService.ts`, `src/components/inventory/inventoryModel.ts`, `src/components/inventory/InventoryAreaLocationSetupTab.tsx`, `src/components/inventory/InventoryList.tsx`, `.agents/skills/wms-inventory-area-location-comparison/SKILL.md`)**:
   - **Root Cause**: Perubahan di sub-tab `Komparasi DealPOS` sebelumnya hanya memodifikasi `draftConfig` lokal (belum auto-save seperti 4 tab lainnya), sehingga perubahan hilang bila pengguna berpindah ke tab Inventory tanpa menekan `Simpan Perubahan`. Selain itu, `fallbackChannels` (contoh: `WH`) bisa "mencuri"/menghitung ganda channel milik kelompok lain ketika pengguna memisahkan `Warehouse 1 ↔ MAP` dan `Warehouse 2 ↔ WH`.

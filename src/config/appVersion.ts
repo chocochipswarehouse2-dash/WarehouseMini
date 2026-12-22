@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.92.13",
-  "versionCode": 1133,
+  "version": "v2.92.14",
+  "versionCode": 1134,
   "buildDate": "22 Desember 2026",
-  "buildHash": "wms-261222-v1133-2317",
-  "releaseTitle": "WMS v2.92.13 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261222-v1134-2326",
+  "releaseTitle": "WMS v2.92.14 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
     "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
@@ -29,6 +29,19 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.92.13",
+    "versionCode": 1133,
+    "buildDate": "22 Desember 2026",
+    "buildHash": "wms-261222-v1133-2317",
+    "releaseTitle": "WMS v2.92.13 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
+      "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
+      "Telah menyinkronkan 22/22 pesanan lama yang sudah packing SESUAI ke Menunggu Pickup/Drop"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.92.12",
     "versionCode": 1132,
@@ -113,19 +126,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "22 Desember 2026",
     "buildHash": "wms-261222-v1126-1740",
     "releaseTitle": "WMS v2.92.6 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
-      "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
-      "Telah menyinkronkan 22/22 pesanan lama yang sudah packing SESUAI ke Menunggu Pickup/Drop"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.92.5",
-    "versionCode": 1125,
-    "buildDate": "22 Desember 2026",
-    "buildHash": "wms-261222-v1125-1436",
-    "releaseTitle": "WMS v2.92.5 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
       "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",

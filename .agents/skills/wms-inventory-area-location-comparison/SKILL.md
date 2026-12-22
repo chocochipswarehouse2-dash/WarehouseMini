@@ -83,7 +83,7 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
 3. **Blok Komparasi Multi-Grup (`composeAreaRows` & `InventoryComparisonBlock`)**:
    - Setiap grup aktif di `dealposComparisonGroups` memetakan 1 atau beberapa `wmsAreas` (contoh bawaan: `Warehouse + Koli + Aksesoris + Transit + OnProgress ↔ MAP`, `Blok F ↔ LIVE + STUDIO`, `Perbaikan ↔ PERMAK + DEFECT`).
    - User bebas menambah grup baru (mis. `Gudang Bazar ↔ BAZAR`), memecah grup (mis. `Koli` dikomparasi terpisah), atau menggabungkan beberapa channel DealPOS sekaligus.
-   - **Caption Channel di Sel `DP` (`InventoryList.tsx`)**: di bawah angka `DP` Desktop tampil caption ringkas `block.channelsText` (mis. `MAP`, `WH`, `PERMAK + DEFECT + QC`) agar setiap kelompok langsung terbedakan tanpa hover.
+   - **Sel `DP` Bersih (`InventoryList.tsx`, `v2.92.14`)**: tampilkan angka `block.dp` saja di tabel Desktop tanpa caption channel terpotong; rincian channel lengkap tetap tersedia lewat tooltip `title` saat hover.
    - **Invarian Nol Stok Tersembunyi (`comp_unassigned`)**: Area fisik WMS yang memiliki stok > 0 namun belum dimasukkan ke grup komparasi mana pun **WAJIB** tetap dirender dalam blok `comp_unassigned` (`DP = 0`) agar stok fisik tidak pernah hilang dari tabel Inventory.
    - Ekspor CSV Ringkasan (`buildAreaInventoryCsv`) menyertakan kolom `KELOMPOK_KOMPARASI` yang mengikuti setup user.
 
