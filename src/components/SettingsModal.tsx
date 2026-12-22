@@ -1,5 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { CacheManagerPanel } from './common/CacheManagerPanel';
+import { AppearanceSettingsPanel } from './common/AppearanceSettingsPanel';
+import type {
+  ThemePresetId,
+  ThemeModeId,
+  TableDensityId,
+  ChartPaletteId,
+} from '../utils/appearancePreferences';
 import {
   X,
   Settings,
@@ -160,6 +167,17 @@ export interface SettingsModalProps {
   setThemeFontSize?: (size: string) => void;
   themeIconStyle?: string;
   setThemeIconStyle?: (style: string) => void;
+  themePreset?: ThemePresetId;
+  setThemePreset?: (preset: ThemePresetId) => void;
+  themeMode?: ThemeModeId;
+  setThemeMode?: (mode: ThemeModeId) => void;
+  tableDensity?: TableDensityId;
+  setTableDensity?: (density: TableDensityId) => void;
+  chartPalette?: ChartPaletteId;
+  setChartPalette?: (palette: ChartPaletteId) => void;
+  reducedMotion?: boolean;
+  setReducedMotion?: (reduced: boolean) => void;
+  onResetAppearance?: () => void;
   mode?: 'modal' | 'page';
   initialTab?: SettingsTab;
 }
@@ -202,6 +220,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   setThemeFontSize = () => {},
   themeIconStyle = 'regular',
   setThemeIconStyle = () => {},
+  themePreset,
+  setThemePreset,
+  themeMode,
+  setThemeMode,
+  tableDensity = 'normal',
+  setTableDensity,
+  chartPalette = 'normal',
+  setChartPalette,
+  reducedMotion = false,
+  setReducedMotion,
+  onResetAppearance,
   mode = 'modal',
   initialTab,
 }) => {
@@ -1452,266 +1481,88 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* TAB: TEMA & TAMPILAN (AKSES SEMUA USER) */}
           {/* ========================================================================= */}
           {activeTab === 'theme' && (
-            <div className="space-y-6 animate-in fade-in duration-200">
-              <div className="bg-primary-50/50 dark:bg-primary-950/20 border border-primary-200/50 dark:border-primary-900/30 rounded-2xl p-4 flex items-center justify-between">
-                <div>
-                  <h4 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-primary-500" />
-                    Kustomisasi Tema & Tampilan Pribadi
-                  </h4>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Pengaturan tampilan ini berlaku khusus untuk perangkat & sesi Anda. Semua pengguna bebas memilih tema favorit.
-                  </p>
-                </div>
-                <span className="px-2.5 py-1 rounded-xl bg-primary-500 text-white text-[11px] font-black uppercase">
-                  {themeColor}
-                </span>
-              </div>
-
-              {/* 1. Mode Warna (Terang vs Gelap) */}
-              <div className="space-y-2">
-                <label className="text-xs font-extrabold text-slate-700 dark:text-slate-300 block">
-                  1. Mode Tampilan
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (setDarkMode) setDarkMode(false);
-                      else if (darkMode && onToggleDarkMode) onToggleDarkMode();
-                    }}
-                    className={`flex items-center justify-center gap-2.5 px-4 py-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                      !darkMode
-                        ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 shadow-sm ring-2 ring-primary-500/20'
-                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 hover:border-slate-300'
-                    }`}
-                  >
-                    <Sun className={`w-4 h-4 ${!darkMode ? 'text-primary-500' : ''}`} />
-                    <span>Mode Terang (Light)</span>
-                    {!darkMode && <Check className="w-4 h-4 text-primary-500 ml-1" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (setDarkMode) setDarkMode(true);
-                      else if (!darkMode && onToggleDarkMode) onToggleDarkMode();
-                    }}
-                    className={`flex items-center justify-center gap-2.5 px-4 py-3 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                      darkMode
-                        ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 shadow-sm ring-2 ring-primary-500/20'
-                        : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 text-slate-600 dark:text-slate-400 hover:border-slate-300'
-                    }`}
-                  >
-                    <Moon className={`w-4 h-4 ${darkMode ? 'text-primary-500' : ''}`} />
-                    <span>Mode Gelap (Dark)</span>
-                    {darkMode && <Check className="w-4 h-4 text-primary-500 ml-1" />}
-                  </button>
-                </div>
-
-                {/* Pilihan 5 Varian Mode Gelap (Lebih Light & Bebas Navy) */}
-                <div className="pt-2">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-extrabold text-slate-700 dark:text-slate-300">
-                      1B. Varian Mode Gelap (Lebih Terang & Bebas Navy)
-                    </span>
-                    <span className="text-[10px] font-bold text-primary-600 dark:text-primary-400">
-                      {darkVariant === 'dim'
-                        ? 'Twilight Dim (Paling Terang)'
-                        : darkVariant === 'warm'
-                        ? 'Warm Stone (Hangat)'
-                        : darkVariant === 'sage'
-                        ? 'Sage Mist (Hijau Abu)'
-                        : darkVariant === 'zinc'
-                        ? 'Modern Zinc (Netral)'
-                        : 'Soft Charcoal (Abu Lembut)'}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
-                    {[
-                      { id: 'soft', name: 'Soft Charcoal', desc: 'Abu Lembut (Default)', canvas: '#22252a', card: '#30353e' },
-                      { id: 'dim', name: 'Twilight Dim', desc: 'Paling Terang & Kalem', canvas: '#2a3038', card: '#3a424e' },
-                      { id: 'warm', name: 'Warm Stone', desc: 'Hangat Bebas Biru', canvas: '#252220', card: '#36312d' },
-                      { id: 'sage', name: 'Sage Mist', desc: 'Hijau Abu Sejuk', canvas: '#212826', card: '#303b37' },
-                      { id: 'zinc', name: 'Modern Zinc', desc: 'Monokrom Netral', canvas: '#18181b', card: '#27272a' },
-                    ].map((dv) => {
-                      const isSelected = darkMode && darkVariant === dv.id;
-                      return (
-                        <button
-                          key={dv.id}
-                          type="button"
-                          onClick={() => {
-                            setDarkVariant(dv.id);
-                            if (!darkMode) {
-                              if (setDarkMode) setDarkMode(true);
-                              else onToggleDarkMode();
-                            }
-                            onNotify(`Mode Gelap beralih ke: ${dv.name}`, 'info');
-                          }}
-                          className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                            isSelected
-                              ? 'border-primary-500 bg-primary-50/70 dark:bg-primary-950/40 text-primary-700 dark:text-primary-300 shadow-sm ring-2 ring-primary-500/20'
-                              : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
-                          }`}
-                        >
-                          <span className="w-7 h-7 rounded-lg shrink-0 border border-white/15 shadow-inner flex overflow-hidden">
-                            <span className="flex-1 h-full" style={{ backgroundColor: dv.canvas }} />
-                            <span className="flex-1 h-full" style={{ backgroundColor: dv.card }} />
-                          </span>
-                          <div className="min-w-0">
-                            <div className="text-xs font-bold leading-tight truncate">{dv.name}</div>
-                            <div className="text-[10px] text-slate-400 font-normal leading-tight truncate mt-0.5">{dv.desc}</div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* 2. Warna Aksen Tema */}
-              <div className="space-y-2">
-                <label className="text-xs font-extrabold text-slate-700 dark:text-slate-300 block">
-                  2. Pilihan Warna Aksen Utama
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-                  {[
-                    { id: 'rose', name: 'Rose / Pink', bg: 'bg-rose-500' },
-                    { id: 'pink', name: 'Pastel Pink', bg: 'bg-pink-400' },
-                    { id: 'fuchsia', name: 'Fuchsia', bg: 'bg-fuchsia-400' },
-                    { id: 'purple', name: 'Purple', bg: 'bg-purple-500' },
-                    { id: 'indigo', name: 'Midnight Indigo', bg: 'bg-indigo-500' },
-                    { id: 'blue', name: 'Ocean Blue', bg: 'bg-blue-500' },
-                    { id: 'sky', name: 'Pastel Sky', bg: 'bg-sky-400' },
-                    { id: 'cyan', name: 'Pastel Cyan', bg: 'bg-cyan-400' },
-                    { id: 'teal', name: 'Teal Forest', bg: 'bg-teal-500' },
-                    { id: 'emerald', name: 'Emerald', bg: 'bg-emerald-500' },
-                    { id: 'lime', name: 'Pastel Lime', bg: 'bg-lime-400' },
-                    { id: 'orange', name: 'Orange', bg: 'bg-orange-500' },
-                    { id: 'amber', name: 'Amber Sunset', bg: 'bg-amber-500' },
-                    { id: 'grey', name: 'Grey (Monokrom)', bg: 'bg-slate-500' },
-                  ].map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => {
-                        setThemeColor(t.id);
-                        onNotify(`Tema beralih ke: ${t.name}`, 'info');
-                      }}
-                      className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer text-left ${
-                        themeColor === t.id
-                          ? 'border-primary-500 bg-primary-50/70 dark:bg-primary-950/40 text-primary-700 dark:text-primary-300 shadow-sm ring-2 ring-primary-500/20'
-                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
-                      }`}
-                    >
-                      <span className={`w-4 h-4 rounded-full ${t.bg} shrink-0 shadow-xs flex items-center justify-center`}>
-                        {themeColor === t.id && <span className="w-1.5 h-1.5 rounded-full bg-white"></span>}
-                      </span>
-                      <span className="truncate">{t.name}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* 3. Gaya Tipografi (Font Family) */}
-              <div className="space-y-2">
-                <label className="text-xs font-extrabold text-slate-700 dark:text-slate-300 block">
-                  3. Gaya Huruf (Font Family)
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  {[
-                    { id: 'sans', name: 'Default (Plus Jakarta)' },
-                    { id: 'system', name: 'Bawaan Sistem (Laptop)' },
-                    { id: 'ios', name: 'iPhone (SF Pro)' },
-                    { id: 'samsung', name: 'Samsung Sans' },
-                    { id: 'inter', name: 'Inter (Modern)' },
-                    { id: 'rounded', name: 'Rounded (Quicksand)' },
-                    { id: 'serif', name: 'Serif (Playfair)' },
-                    { id: 'mono', name: 'Monospace (Tech)' },
-                  ].map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setThemeFont(f.id)}
-                      className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer text-center ${
-                        themeFont === f.id
-                          ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 ring-2 ring-primary-500/20'
-                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-slate-700 dark:text-slate-300 hover:border-slate-300'
-                      }`}
-                    >
-                      {f.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* 4. Ukuran Huruf & Gaya Ikon */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <label className="text-xs font-extrabold text-slate-700 dark:text-slate-300 block">
-                    4. Ukuran Huruf UI
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { id: 'small', label: 'Kecil' },
-                      { id: 'normal', label: 'Normal' },
-                      { id: 'large', label: 'Besar' },
-                    ].map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => setThemeFontSize(s.id)}
-                        className={`py-2 px-1 text-xs font-bold rounded-xl border transition-all cursor-pointer text-center ${
-                          themeFontSize === s.id
-                            ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 ring-2 ring-primary-500/20'
-                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-slate-600 dark:text-slate-400'
-                        }`}
-                      >
-                        {s.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-extrabold text-slate-700 dark:text-slate-300">
-                      5. Ketebalan Ikon (Icon Weight)
-                    </label>
-                    <span className="text-[10px] text-primary-600 dark:text-primary-400 font-bold">
-                      {themeIconStyle === 'light'
-                        ? 'Light (Tipis 1.25px)'
-                        : themeIconStyle === 'bold'
-                        ? 'Bold (Tebal 2.75px)'
-                        : 'Regular (Standar 2.0px)'}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { id: 'light', label: 'Light', desc: 'Tipis (1.25px)' },
-                      { id: 'regular', label: 'Regular', desc: 'Standar (2.0px)' },
-                      { id: 'bold', label: 'Bold', desc: 'Tebal (2.75px)' },
-                    ].map((ic) => (
-                      <button
-                        key={ic.id}
-                        type="button"
-                        onClick={() => {
-                          document.documentElement.setAttribute('data-theme-icon', ic.id);
-                          try { localStorage.setItem('wms_theme_icon', ic.id); } catch {}
-                          setThemeIconStyle(ic.id);
-                        }}
-                        className={`py-2 px-1 text-xs font-bold rounded-xl border transition-all cursor-pointer text-center ${
-                          themeIconStyle === ic.id
-                            ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300 ring-2 ring-primary-500/20'
-                            : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-slate-600 dark:text-slate-400'
-                        }`}
-                      >
-                        <div>{ic.label}</div>
-                        <div className="text-[9px] font-normal opacity-70 mt-0.5">{ic.desc}</div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
+            <div className="max-w-lg">
+              <AppearanceSettingsPanel
+                themePreset={
+                  themePreset ||
+                  (themeColor === 'amber' || themeColor === 'orange'
+                    ? 'vintage'
+                    : themeColor === 'grey'
+                    ? 'monokrom'
+                    : themeColor === 'teal' || themeColor === 'emerald' || themeColor === 'cyan'
+                    ? 'ceria'
+                    : themeColor === 'indigo' || themeColor === 'blue' || themeColor === 'purple'
+                    ? 'warna'
+                    : 'modern')
+                }
+                onSelectPreset={(presetId) => {
+                  const presetMap: Record<ThemePresetId, { color: string; darkVariant: string }> = {
+                    modern: { color: 'rose', darkVariant: 'soft' },
+                    vintage: { color: 'amber', darkVariant: 'warm' },
+                    monokrom: { color: 'grey', darkVariant: 'zinc' },
+                    ceria: { color: 'teal', darkVariant: 'sage' },
+                    warna: { color: 'indigo', darkVariant: 'dim' },
+                  };
+                  const target = presetMap[presetId];
+                  if (setThemePreset) setThemePreset(presetId);
+                  if (target) {
+                    setThemeColor(target.color);
+                    setDarkVariant(target.darkVariant);
+                  }
+                }}
+                themeMode={themeMode || (darkMode ? 'dark' : 'light')}
+                onSelectMode={(nextMode) => {
+                  if (setThemeMode) {
+                    setThemeMode(nextMode);
+                    return;
+                  }
+                  const nextDark =
+                    nextMode === 'dark'
+                      ? true
+                      : nextMode === 'light'
+                      ? false
+                      : typeof window !== 'undefined' &&
+                        window.matchMedia('(prefers-color-scheme: dark)').matches;
+                  if (setDarkMode) setDarkMode(nextDark);
+                  else if (nextDark !== darkMode) onToggleDarkMode();
+                }}
+                themeColor={themeColor}
+                onSelectColor={setThemeColor}
+                darkVariant={darkVariant}
+                onSelectDarkVariant={(variant) => {
+                  setDarkVariant(variant);
+                  if (!darkMode) {
+                    if (setThemeMode) setThemeMode('dark');
+                    else if (setDarkMode) setDarkMode(true);
+                    else onToggleDarkMode();
+                  }
+                }}
+                themeFont={themeFont}
+                onSelectFont={setThemeFont}
+                themeFontSize={themeFontSize}
+                onSelectFontSize={setThemeFontSize}
+                tableDensity={tableDensity}
+                onSelectTableDensity={(density) => {
+                  if (setTableDensity) setTableDensity(density);
+                }}
+                chartPalette={chartPalette}
+                onSelectChartPalette={(palette) => {
+                  if (setChartPalette) setChartPalette(palette);
+                }}
+                reducedMotion={reducedMotion}
+                onSelectReducedMotion={(reduced) => {
+                  if (setReducedMotion) setReducedMotion(reduced);
+                }}
+                themeIconStyle={themeIconStyle}
+                onSelectIconStyle={(style) => {
+                  document.documentElement.setAttribute('data-theme-icon', style);
+                  try {
+                    localStorage.setItem('wms_theme_icon', style);
+                  } catch {}
+                  setThemeIconStyle(style);
+                }}
+                onResetDefaults={onResetAppearance}
+              />
             </div>
           )}
           {/* ========================================================================= */}

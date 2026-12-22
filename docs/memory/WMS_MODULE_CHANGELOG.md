@@ -4,6 +4,23 @@
 
 ---
 
+## v4.0.0 — 22 Desember 2026
+- **Upgrade Resmi ke Generasi V4 (`v4.0.0`, `versionCode: 40000`) & Standarisasi Matriks SemVer Lintas Agen (`GEMINI.md`, `.agents/skills/wms-app-release-update/SKILL.md`, `tools/bump_version.cjs`)**:
+  - Menetapkan **WMS Standard SemVer Decision Matrix** (SemVer 2.0.0 + Conventional Commits + 4 Product Architecture Triggers) agar seluruh agen coding (`Antigravity` & `AI Studio`) menentukan `PATCH`, `MINOR`, dan `MAJOR` secara objektif dan konsisten (tidak lagi menumpuk puluhan rilis besar di `v2.x`).
+  - Memperbaiki bug overflow `versionCode` pada `tools/bump_version.cjs` menjadi rumus monotonik **`major * 10000 + minor * 100 + patch`** (`v4.0.0` → `40000`), menambahkan flag `--type <patch|minor|major>` / `--reason` / `--allow-same-notes`, serta memasang **Anti-Stale Release Notes Guard** pada `bump` maupun `verify-release` agar catatan rilis tidak pernah duplikat/basi seperti insiden `v2.92.8`–`v2.92.14`.
+  - Mencatat **WMS Architectural Generation Ledger**: **V1** (GAS/GSheet) → **V2** (Core Supabase WMS) → **V3** (Omnichannel & Supabase B + Universal Packing/Handover) → **V4 (`v4.0.0`)** (Multi-Gedung 2D/3D, ATP/Staging & Atomic Hard-Lock RPC, Supabase C BI Analytics + YoY, SemVer Decision Matrix & Minimalist Appearance Engine) → **V5** (roadmap Plan #8 Enterprise RBAC & 3-Gedung End-to-End).
+- **Minimalist Appearance & Theme Settings UI (`src/utils/appearancePreferences.ts`, `src/components/common/AppearanceSettingsPanel.tsx`, `src/components/ThemePickerModal.tsx`, `src/components/SettingsModal.tsx`, `src/App.tsx`, `src/index.css`)**:
+  - Merancang ulang modal **`Tampilan`** (tombol Tema Navbar) dan tab **`Tema`** di `SettingsModal` menggunakan satu komponen terpadu (`AppearanceSettingsPanel`, `React.memo`, 0 byte egress, tanpa nested cards/banner gradien) dengan gaya chip minimalis:
+    1. **`TEMA`**: 5 preset (`Modern`, `Vintage`, `Monokrom`, `Ceria`, `Penuh Warna`) + toggle opsional **`Warna aksen & nuansa gelap`** (14 aksen + 5 nuansa gelap, tertutup default agar ringkas).
+    2. **`MODE`**: `Ikut perangkat` (sinkron `prefers-color-scheme` realtime), `Terang`, `Gelap`.
+    3. **`HURUF`**: `Bawaan`, `Modern`, `Serif`, `Monospace` + toggle `+ Lainnya` (`Inter`, `iPhone`, `Samsung`, `Rounded`).
+    4. **`UKURAN TEKS`**: `Kecil`, `Normal`, `Besar` (sekaligus memperbaiki mismatch nilai lama `small` vs `compact` di `index.css`).
+    5. **`KEPADATAN TABEL`**: `Rapat`, `Normal`, `Longgar` (khusus `@media screen`, tidak mengubah cetakan Thermal/A4).
+    6. **`WARNA GRAFIK`**: `Normal`, `Ramah buta warna` (palet Okabe-Ito `--wms-chart-1..6` + override kelas SVG).
+    7. **`ANIMASI`**: `Normal`, `Dikurangi` (`data-reduced-motion="true"`).
+    8. **`IKON`**: `Tipis`, `Normal`, `Tebal`.
+  - Menghapus blok duplikat `[data-theme-color="blue"]` di `src/index.css` dan menambahkan tombol **`Reset bawaan`**.
+
 ## v2.92.14 — 22 Desember 2026
 - **Hapus Caption Channel Terpotong di Sel `DP` Tabel Inventory (`src/components/inventory/InventoryList.tsx`, `.agents/skills/wms-inventory-area-location-comparison/SKILL.md`)**:
   - Mengembalikan kolom `DP` Desktop agar hanya menampilkan angka bersih (`block.dp.toLocaleString('id-ID')`) tanpa teks tambahan yang terpotong (`PERMAK + DEFECT ...`, `MAP + STUDIO + L...`). Rincian channel DealPOS tetap tersedia di tooltip `title` saat di-hover.

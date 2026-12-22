@@ -49,7 +49,9 @@ html.dark {
 
   /* Standardized Font Scale Hierarchy */
   html[data-theme-font-size="compact"],
-  html[data-theme-font-size="compact"] body {
+  html[data-theme-font-size="compact"] body,
+  html[data-theme-font-size="small"],
+  html[data-theme-font-size="small"] body {
     font-size: 13.5px;
   }
   html[data-theme-font-size="normal"],
@@ -64,7 +66,9 @@ html.dark {
 
   @media (min-width: 640px) {
     html[data-theme-font-size="compact"],
-    html[data-theme-font-size="compact"] body {
+    html[data-theme-font-size="compact"] body,
+    html[data-theme-font-size="small"],
+    html[data-theme-font-size="small"] body {
       font-size: 14.5px;
     }
     html[data-theme-font-size="normal"],
@@ -123,6 +127,77 @@ html.dark {
   --text-main: #1f2937;
   --text-muted: #6b7280;
   --border-main: #e5e7eb;
+}
+
+/* Subtle Light-Mode Preset Surfaces */
+html[data-theme-preset="vintage"]:not(.dark) {
+  --bg-app: #f6f2ea;
+  --bg-card: #fffdf8;
+  --bg-card-alt: #faf6ee;
+  --border-main: #e6dfd3;
+}
+html[data-theme-preset="monokrom"]:not(.dark) {
+  --bg-app: #f4f4f5;
+  --bg-card: #ffffff;
+  --bg-card-alt: #fafafa;
+  --border-main: #e4e4e7;
+}
+html[data-theme-preset="ceria"]:not(.dark) {
+  --bg-app: #f2f8f7;
+  --bg-card: #ffffff;
+  --bg-card-alt: #f4faf9;
+  --border-main: #dcebe8;
+}
+
+/* Chart Palette Tokens (Standard vs Okabe-Ito Colorblind-Safe) */
+:root {
+  --wms-chart-1: #4f46e5;
+  --wms-chart-2: #10b981;
+  --wms-chart-3: #f59e0b;
+  --wms-chart-4: #f43f5e;
+  --wms-chart-5: #0ea5e9;
+  --wms-chart-6: #8b5cf6;
+}
+
+html[data-chart-palette="colorblind"] {
+  --wms-chart-1: #0072B2;
+  --wms-chart-2: #E69F00;
+  --wms-chart-3: #009E73;
+  --wms-chart-4: #CC79A7;
+  --wms-chart-5: #56B4E9;
+  --wms-chart-6: #D55E00;
+}
+
+html[data-chart-palette="colorblind"] svg .stroke-emerald-500,
+html[data-chart-palette="colorblind"] svg .stroke-emerald-600 {
+  stroke: #009E73 !important;
+}
+html[data-chart-palette="colorblind"] svg .fill-emerald-500,
+html[data-chart-palette="colorblind"] svg .fill-emerald-600 {
+  fill: #009E73 !important;
+}
+html[data-chart-palette="colorblind"] svg .stroke-rose-500,
+html[data-chart-palette="colorblind"] svg .stroke-rose-600,
+html[data-chart-palette="colorblind"] svg .stroke-red-500 {
+  stroke: #D55E00 !important;
+}
+html[data-chart-palette="colorblind"] svg .fill-rose-500,
+html[data-chart-palette="colorblind"] svg .fill-rose-600,
+html[data-chart-palette="colorblind"] svg .fill-red-500 {
+  fill: #D55E00 !important;
+}
+html[data-chart-palette="colorblind"] svg .stroke-indigo-500,
+html[data-chart-palette="colorblind"] svg .stroke-indigo-600 {
+  stroke: #0072B2 !important;
+}
+html[data-chart-palette="colorblind"] svg .fill-indigo-500,
+html[data-chart-palette="colorblind"] svg .fill-indigo-600 {
+  fill: #0072B2 !important;
+}
+html[data-chart-palette="colorblind"] svg .stroke-amber-500,
+html[data-chart-palette="colorblind"] svg .fill-amber-500 {
+  stroke: #E69F00 !important;
+  fill: #E69F00 !important;
 }
 
 /* ============================================================
@@ -361,20 +436,6 @@ html.dark .dark\:border-\[\#0f1523\] {
   --theme-950: #020617;
 }
 
-[data-theme-color="blue"] {
-  --theme-50: #eff6ff;
-  --theme-100: #dbeafe;
-  --theme-200: #bfdbfe;
-  --theme-300: #93c5fd;
-  --theme-400: #60a5fa;
-  --theme-500: #3b82f6;
-  --theme-600: #2563eb;
-  --theme-700: #1d4ed8;
-  --theme-800: #1e40af;
-  --theme-900: #1e3a8a;
-  --theme-950: #172554;
-}
-
 [data-theme-color="teal"] {
   --theme-50: #f0fdfa;
   --theme-100: #ccfbf1;
@@ -520,6 +581,32 @@ html.dark .dark\:border-\[\#0f1523\] {
   .wms-page-enter,
   .wms-header-title-enter {
     animation: none !important;
+  }
+}
+
+/* User Preference: Reduced Motion */
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* User Preference: Table Density (Screen-Only — Never Alters Thermal/A4 Prints) */
+@media screen {
+  html[data-table-density="compact"] table:not(.no-density) > tbody > tr > td,
+  html[data-table-density="compact"] table:not(.no-density) > thead > tr > th {
+    padding-top: 0.28rem !important;
+    padding-bottom: 0.28rem !important;
+    line-height: 1.25 !important;
+  }
+  html[data-table-density="relaxed"] table:not(.no-density) > tbody > tr > td,
+  html[data-table-density="relaxed"] table:not(.no-density) > thead > tr > th {
+    padding-top: 0.78rem !important;
+    padding-bottom: 0.78rem !important;
+    line-height: 1.45 !important;
   }
 }
 

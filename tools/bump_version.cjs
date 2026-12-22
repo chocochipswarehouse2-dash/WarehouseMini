@@ -38,6 +38,13 @@ function formatShortDateStamp(d = new Date()) {
   return `${yy}${mm}${dd}`;
 }
 
+function computeVersionCode(parts) {
+  const major = parts[0] || 0;
+  const minor = parts[1] || 0;
+  const patch = parts[2] || 0;
+  return major * 10000 + minor * 100 + patch;
+}
+
 function parseArgs(argv) {
   const args = {
     subcommand: 'bump',
@@ -46,6 +53,8 @@ function parseArgs(argv) {
     version: null,
     title: null,
     notes: null,
+    reason: null,
+    allowSameNotes: false,
     output: null
   };
 
@@ -59,12 +68,26 @@ function parseArgs(argv) {
       args.bump = 'minor';
     } else if (a === '--major') {
       args.bump = 'major';
+    } else if (a === '--patch') {
+      args.bump = 'patch';
+    } else if (a === '--type' && argv[i + 1]) {
+      const t = String(argv[++i]).toLowerCase().trim();
+      if (t === 'patch' || t === 'minor' || t === 'major') {
+        args.bump = t;
+      } else {
+        console.error(`[ERROR] Invalid --type "${t}". Expected: patch | minor | major`);
+        process.exit(1);
+      }
     } else if (a === '--version' && argv[i + 1]) {
       args.version = argv[++i];
     } else if (a === '--title' && argv[i + 1]) {
       args.title = argv[++i];
     } else if (a === '--notes' && argv[i + 1]) {
       args.notes = argv[++i];
+    } else if (a === '--reason' && argv[i + 1]) {
+      args.reason = argv[++i];
+    } else if (a === '--allow-same-notes') {
+      args.allowSameNotes = true;
     } else if (a === '--output' && argv[i + 1]) {
       args.output = argv[++i];
     }
@@ -81,7 +104,7 @@ function parseCurrentVersionInfo() {
   const pkg = JSON.parse(fs.readFileSync(PKG_PATH, 'utf8'));
   const verStr = pkg.version.startsWith('v') ? pkg.version : `v${pkg.version}`;
   const nums = verStr.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
-  const code = (nums[0] || 0) * 100 + (nums[1] || 0) * 10 + (nums[2] || 0);
+  const code = computeVersionCode(nums);
   return {
     version: verStr,
     versionCode: code,
@@ -134,7 +157,7 @@ function incrementSemver(ver, bumpType = 'patch') {
   return {
     semver: parts.join('.'),
     version: `v${parts.join('.')}`,
-    versionCode: parts[0] * 100 + parts[1] * 10 + parts[2]
+    versionCode: computeVersionCode(parts)
   };
 }
 
@@ -151,6 +174,18 @@ function runVerifyRelease(args) {
   }
   if (!tsVer || tsVer.version !== pubVer.version || tsVer.buildHash !== pubVer.buildHash) {
     issues.push(`Version/buildHash mismatch between src/config/appVersion.ts and public/version.json`);
+  }
+
+  // Anti-Stale Release Notes verification
+  const existingHistory = parseExistingHistory();
+  if (!Array.isArray(pubVer.releaseNotes) || pubVer.releaseNotes.length === 0) {
+    issues.push('Release notes missing or empty in public/version.json.');
+  } else if (existingHistory.length > 0 && Array.isArray(existingHistory[0].releaseNotes)) {
+    const prevNotes = existingHistory[0].releaseNotes.map(s => String(s).trim()).filter(Boolean);
+    const currNotes = pubVer.releaseNotes.map(s => String(s).trim()).filter(Boolean);
+    if (JSON.stringify(currNotes) === JSON.stringify(prevNotes)) {
+      issues.push(`Stale release notes detected: ${pubVer.version} has identical releaseNotes to ${existingHistory[0].version}. Provide fresh --notes on every bump.`);
+    }
   }
 
   // Check Multi-User Safe SW rules
@@ -258,16 +293,40 @@ function runBump(args) {
   }
 
   let nextVerObj;
+  let effectiveLevel = args.bump;
   if (args.version) {
     const clean = args.version.replace(/^v/i, '');
     const parts = clean.split('.').map(n => parseInt(n, 10) || 0);
+    while (parts.length < 3) parts.push(0);
+    const prevParts = String(current.version || 'v0.0.0').replace(/^v/i, '').split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
+    if (parts[0] > (prevParts[0] || 0)) effectiveLevel = 'major';
+    else if (parts[1] > (prevParts[1] || 0)) effectiveLevel = 'minor';
+    else effectiveLevel = 'patch';
     nextVerObj = {
-      semver: clean,
-      version: `v${clean}`,
-      versionCode: (parts[0] || 0) * 100 + (parts[1] || 0) * 10 + (parts[2] || 0)
+      semver: parts.slice(0, 3).join('.'),
+      version: `v${parts.slice(0, 3).join('.')}`,
+      versionCode: computeVersionCode(parts)
     };
   } else {
     nextVerObj = incrementSemver(current.version, args.bump);
+  }
+
+  // Anti-Stale Release Notes Guard (mandatory fresh --notes unless --allow-same-notes)
+  const parsedNotes = args.notes
+    ? args.notes.split('|').map(s => s.trim()).filter(Boolean)
+    : [];
+  if (!args.allowSameNotes) {
+    if (parsedNotes.length === 0) {
+      console.error('[ERROR] --notes wajib diisi dengan catatan rilis baru (pisahkan dengan "|"). Gunakan --allow-same-notes hanya untuk re-sync darurat.');
+      process.exit(1);
+    }
+    const prevNotes = Array.isArray(current.releaseNotes)
+      ? current.releaseNotes.map(s => String(s).trim()).filter(Boolean)
+      : [];
+    if (JSON.stringify(parsedNotes) === JSON.stringify(prevNotes)) {
+      console.error(`[ERROR] releaseNotes identik dengan versi sebelumnya (${current.version}). Perbarui --notes sesuai perubahan aktual (atau gunakan --allow-same-notes).`);
+      process.exit(1);
+    }
   }
 
   const now = new Date();
@@ -280,9 +339,7 @@ function runBump(args) {
     ? (args.title.includes(nextVerObj.version) ? args.title : `WMS ${nextVerObj.version} — ${args.title.replace(/^WMS\s+v[\d.]+\s*[—-]\s*/i, '')}`)
     : `WMS ${nextVerObj.version} — Pembaruan Sistem & Optimasi Operasional`;
 
-  const releaseNotes = args.notes
-    ? args.notes.split('|').map(s => s.trim()).filter(Boolean)
-    : current.releaseNotes;
+  const releaseNotes = parsedNotes.length > 0 ? parsedNotes : current.releaseNotes;
 
   const nextInfo = {
     version: nextVerObj.version,
@@ -370,9 +427,11 @@ export function isNewerVersion(
   if (args.output) {
     const outPath = path.resolve(ROOT, args.output);
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
-    fs.writeFileSync(outPath, JSON.stringify({ previousVersion: current.version, ...nextInfo }, null, 2) + '\n', 'utf8');
+    fs.writeFileSync(outPath, JSON.stringify({ previousVersion: current.version, bumpLevel: effectiveLevel, reason: args.reason || null, ...nextInfo }, null, 2) + '\n', 'utf8');
+    console.log(`[SEMVER MATRIX] Bump: ${effectiveLevel.toUpperCase()} (${current.version} -> ${nextInfo.version}, versionCode=${nextInfo.versionCode})${args.reason ? ` — ${args.reason}` : ''}`);
     console.log(`Success! Version bumped ${current.version} -> ${nextInfo.version} and written to: ${outPath}`);
   } else {
+    console.log(`[SEMVER MATRIX] Bump: ${effectiveLevel.toUpperCase()} (${current.version} -> ${nextInfo.version}, versionCode=${nextInfo.versionCode})${args.reason ? ` — ${args.reason}` : ''}`);
     console.log(`[VERSION BUMP] ${current.version} -> ${nextInfo.version} (${nextInfo.buildHash})`);
     console.log(`[RELEASE TITLE] ${nextInfo.releaseTitle}`);
   }

@@ -12,7 +12,7 @@ description: >-
 
 ## Overview
 
-This skill governs how the WMS Inventory application manages version numbers (`v2.5.x`), release notes (`VERSION_HISTORY`), role-aware FAQ synchronization (`initialStoreFaq.ts`), Service Worker lifecycle, and non-disruptive OTA updates for dozens of concurrently logged-in users across Store, Gudang, Packing, Produksi, HR, and Superadmin roles.
+This skill governs how the WMS Inventory application manages version numbers (`v4.x.y`), release notes (`VERSION_HISTORY`), role-aware FAQ synchronization (`initialStoreFaq.ts`), Service Worker lifecycle, and non-disruptive OTA updates for dozens of concurrently logged-in users across Store, Gudang, Packing, Produksi, HR, and Superadmin roles.
 
 ## Dependencies
 
@@ -27,7 +27,7 @@ This skill governs how the WMS Inventory application manages version numbers (`v
 Before running `npm run build` and pushing frontend changes in `src/` to `origin/main`, bump the version and verify multi-user release safety:
 
 ```bash
-node tools/bump_version.cjs bump --title "WMS v2.5.x — Ringkasan Fitur" --notes "Poin 1|Poin 2" --output C:/Users/Chocochips\ Warehouse/.gemini/antigravity/brain/release_bump.json
+node tools/bump_version.cjs bump --type patch --title "WMS v4.0.x — Ringkasan Perbaikan" --notes "Poin 1|Poin 2" --output C:/Users/Chocochips\ Warehouse/.gemini/antigravity/brain/release_bump.json
 node tools/bump_version.cjs verify-release --output C:/Users/Chocochips\ Warehouse/.gemini/antigravity/brain/release_verify.json
 ```
 
@@ -38,11 +38,14 @@ node tools/bump_version.cjs verify-release --output C:/Users/Chocochips\ Warehou
 1. **`bump` Subcommand** — Atomically increments `package.json`, `src/config/appVersion.ts` (including `VERSION_HISTORY`), and `public/version.json`:
    ```bash
    node tools/bump_version.cjs bump \
-     --title "WMS v2.5.x — <Judul Singkat Rilis>" \
+     --type patch \
+     --title "WMS v4.0.x — <Judul Singkat Rilis>" \
      --notes "<Catatan Rilis 1>|<Catatan Rilis 2>|<Catatan Rilis 3>" \
      --output <path/to/release_bump.json>
    ```
-   - Optional flags: `--minor`, `--major`, `--version v2.5.9`, `--sync-only`.
+   - Optional flags: `--type <patch|minor|major>`, `--minor`, `--major`, `--patch`, `--reason "<alasan singkat>"`, `--version v4.1.0`, `--allow-same-notes` (darurat saja), `--sync-only`.
+   - **Monotonic `versionCode`**: dihitung dengan rumus `major * 10000 + minor * 100 + patch` (contoh: `v4.0.0` → `40000`, `v4.1.2` → `40102`) sehingga tidak pernah regresi saat naik major.
+   - **Anti-Stale Release Notes Guard**: `bump` **wajib** menyertakan `--notes` baru yang tidak identik dengan versi sebelumnya; `verify-release` menolak rilis dengan `releaseNotes` kosong atau duplikat dari `VERSION_HISTORY[0]`.
 
 2. **`verify-release` Subcommand** — Validates version parity across all 3 files, checks Multi-User Safe SW rules (`skipWaiting: false`, no forced `window.location.reload()` in `onNeedRefresh`), and checks whether Order/Resolusi workflow changes require an FAQ update in `src/data/initialStoreFaq.ts`:
    ```bash
@@ -55,13 +58,28 @@ node tools/bump_version.cjs verify-release --output C:/Users/Chocochips\ Warehou
 - If any feature, button, modal, or workflow changed in `ManualShipmentTab.tsx`, `AlterationRepairTab.tsx`, or `ReturBarangTab.tsx`, review and update [`src/data/initialStoreFaq.ts`](file:///d:/Antigravity/WMS%20Inventory/src/data/initialStoreFaq.ts) first.
 - Strictly maintain **Store vs. Admin perspective** (never instruct Store PICs to click Admin-only buttons).
 
-### 2. Bump Version & Release Notes (`tools/bump_version.cjs bump`)
-- **Aturan Tegas SemVer (`MAJOR.MINOR.PATCH`)**:
-  - **`--major` (`v3.0.0`)**: Perombakan arsitektur besar / breaking changes menyeluruh.
-  - **`--minor` (`v2.X.0`)**: **WAJIB DIGUNAKAN saat menambahkan Fitur Baru Fungsional / Modul Baru** (seperti fitur *Asisten AI*, modul *Fulfilment Online*, *Live Chat*). Angka minor naik (`v2.6.x` → `v2.7.0`) dan digit patch di-reset ke `0`.
-  - **Default Patch (`v2.X.Y`)**: Digunakan untuk **Bug Fixes, Optimasi Performa, Perbaikan Tampilan/UI, atau Hotfix**.
-- Run `node tools/bump_version.cjs bump [--minor|--major] --title "..." --notes "..."` whenever `src/` files are modified for deployment.
-- Confirm that `package.json`, `src/config/appVersion.ts`, and `public/version.json` all share the exact new `version` and `buildHash`.
+### 2. WMS Standard SemVer Decision Matrix (`tools/bump_version.cjs bump`)
+Semua agen coding (**Antigravity & AI Studio**) WAJIB menentukan level bump secara objektif menggunakan standar **SemVer 2.0.0 + Conventional Commits + Product Architecture Gates** berikut (bukan menebak):
+
+| Level Bump | Tag Commit / CLI | Kriteria Wajib (Minimal 1 Terpenuhi) | Contoh Nyata WMS |
+| :--- | :--- | :--- | :--- |
+| **`PATCH`** (`vX.Y.Z+1`) | `fix`, `perf`, `style`, `refactor`, `chore`, `docs`, `hotfix` (`--type patch`, default) | Bug fix, perbaikan rumus/klasifikasi/sinkronisasi, optimasi performa/egress/timeout, penambahan index SQL, polish UI/copywriting minor, atau update docs/skill — **tanpa** menambah kemampuan baru bagi pengguna. | Fix `57014` timeout scan packing, fix klasifikasi alasan batal, relabel area `log_produk`, tweak spacing tombol. |
+| **`MINOR`** (`vX.Y+1.0`) | `feat` (`--type minor` / `--minor`) | Menambah **≥ 1 kemampuan baru yang langsung terasa pengguna** (modul, halaman, tab, modal aksi, mode tampilan, filter, ekspor, format cetak, otomasi WA/Email/AI tool) **ATAU** menambah tabel/kolom/konfigurasi DB secara *additive* (*backwards-compatible*). Mereset `patch` ke `0`. | Tambah tab `Analisa` YoY, shortcut Copas/CSV massal, export Excel baru, kolom `GEDUNG` & filter qty ala Excel. |
+| **`MAJOR`** (`vX+1.0.0`) | `feat!`, `arch!`, `BREAKING CHANGE` (`--type major` / `--major`) | Memenuhi **≥ 1 dari 4 Trigger Arsitektur**: (1) **Core Schema / Auth / RBAC Overhaul** pada tabel inti (`karyawan`/`users`, `log_produk`, `picking_list`, `online_orders`) atau isolasi hak akses lintas modul; (2) **Infrastructure / Domain Topology Shift** (tambah database Supabase baru, migrasi single→multi-gedung, atau menaikkan `minSupportedVersion`); (3) **Global UI / Navigation Paradigm Redesign** di mayoritas modul; (4) **Product Generation Milestone / Minor Roll-up** (penyelesaian 1 PRD besar lintas modul atau angka `minor` melampaui `.50` yang menandai generasi produk baru). | Migrasi Multi-Supabase (B/C), Multi-Gedung 2D/3D + ATP/Staging, perombakan UI Tampilan global, atau Plan #8 Enterprise RBAC & 3-Gedung. |
+
+- **Aturan Eksekusi Agen (Governance Rule)**:
+  - **`PATCH` & `MINOR`**: dieksekusi otomatis oleh agen sesuai matriks di atas.
+  - **`MAJOR`**: setiap kali task/PRD memenuhi salah satu dari 4 Trigger Arsitektur, agen **WAJIB proaktif menandai dan mengusulkan `--major` ke user** sebelum push (atau langsung mengeksekusi bila user sudah menyetujui).
+- **Release Notes Segar & Monotonic `versionCode`**:
+  - Setiap pemanggilan `tools/bump_version.cjs bump` wajib menyertakan `--title` dan `--notes` baru yang spesifik (unik dari rilis sebelumnya).
+  - `versionCode` selalu `major * 10000 + minor * 100 + patch`.
+- **WMS Architectural Generation Ledger**:
+  - **V1** (`pra-v2.0`): Prototipe awal berbasis Google Sheets / GAS & scan WA dasar.
+  - **V2** (`v2.0`–`v2.40`): WMS inti berbasis Supabase (`log_produk` ledger, PWA Scanner, SO, Putaway, Pengecekan SJ, Manual Shipment, Retur, HR/Payroll dasar, Live Chat, Asisten AI).
+  - **V3** (`v2.42`–`v2.63`): Era Omnichannel & Multi-Database (**Supabase B** `online_orders`, Universal Packing & Handover, Zero-Tolerance Egress).
+  - **V4** (`v4.0.0` — aktif): Era Multi-Gedung 2D/3D, ATP/Staging & Atomic Hard-Lock RPC, **Supabase C** BI Analytics & Balancing Stok + YoY, SemVer Decision Matrix, serta Minimalist Appearance Engine.
+  - **V5** *(roadmap — Plan #8)*: Enterprise RBAC End-to-End, struktur data karyawan & isolasi scope (`self`/`warehouse`/`all`), roster multi-gedung & GPS dinamis.
+- Confirm that `package.json`, `src/config/appVersion.ts`, and `public/version.json` all share the exact new `version`, `versionCode`, and `buildHash`.
 
 ### 3. Enforce Multi-User Safe OTA Rules (`tools/bump_version.cjs verify-release`)
 - **Zero Forced-Reload Mid-Work & Background Update Preparation**:

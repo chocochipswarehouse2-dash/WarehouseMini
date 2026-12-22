@@ -34,11 +34,10 @@ Sebelum memulai analisis, perencanaan, edit kode, atau perintah apa pun:
 ## 3. Post-Task: Memori Permanen, Bump Version, Build & Auto-Deploy
 Setelah modifikasi selesai, jalankan siklus rilis penuh:
 1. **Update Memori Permanen Global & Upgrade Skill (WAJIB)**: Perbarui skill terkait di `.agents/skills/` (atau buat skill guardrail baru setiap temuan bug/fitur baru agar semua agen memahami invarian terbarunya), perbarui `docs/memory/WMS_FEATURE_REGISTRY.md` (jika ada modul/fitur/invarian baru), dan tambahkan ringkasan perubahan di paling atas `docs/memory/WMS_MODULE_CHANGELOG.md`.
-2. **Semantic Versioning (`tools/bump_version.cjs`)**:
-   - `--major` (`v3.0.0`): Perombakan arsitektur besar / breaking changes.
-   - `--minor` (`v2.X.0`): **WAJIB** untuk penambahan fitur/modul baru.
-   - Default Patch (`v2.X.Y`): Bug fix, optimasi performa, penyesuaian UI/logic kecil.
-   - Jalankan `node tools/bump_version.cjs verify-release` untuk memastikan sinkronisasi versi, safety Service Worker, & memori permanen lolos (`passed: true`).
+2. **Semantic Versioning Matrix (`tools/bump_version.cjs` — detail lengkap di `.agents/skills/wms-app-release-update/SKILL.md`)**:
+   - **Patch** (`--type patch`, default): bug fix, perf/egress, index SQL, polish UI minor, docs/skill (tanpa fitur baru).
+   - **Minor** (`--type minor` / `--minor`): fitur/modul/tab/export/automasi baru atau perubahan DB *additive*.
+   - **Major** (`--type major` / `--major`): wajib usulkan ke user jika memenuhi ≥1 dari 4 trigger (Core Schema/RBAC, Topology Multi-DB/Multi-Gedung/`minSupportedVersion`, Global UI Redesign, atau PRD Milestone/minor > `.50`). Wajib `--notes` baru unik (anti-stale), `versionCode` monotonik (`M*10000+m*100+p`), lalu `node tools/bump_version.cjs verify-release` (`passed: true`).
 3. **Validate Build, Lint & Audit UI/Performa**: Jalankan `npm run build`, `npm run lint`, serta audit UI & performa pada file frontend yang diubah (`node tools/wms_ui_audit.cjs scan --target <path>` dan `node tools/wms_perf_audit.cjs scan --target <path> --output ...`) — pastikan `0` temuan `HIGH`/`CRITICAL`.
 4. **Deploy GAS (jika `gas/` berubah)**: Jalankan `node tools/gas_deploy.cjs`.
 5. **Commit & Push**: Commit perubahan beserta `package.json`, `src/config/appVersion.ts`, `public/version.json`, dan `docs/memory/*`, lalu `git push origin main`.

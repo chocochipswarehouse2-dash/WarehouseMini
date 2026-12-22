@@ -63,6 +63,18 @@ import { MobileOrientationWarning } from './components/MobileOrientationWarning'
 import { ToastContainer } from './components/Toast';
 import { SettingsModal } from './components/SettingsModal';
 import { ThemePickerModal } from './components/ThemePickerModal';
+import {
+  DEFAULT_APPEARANCE_PREFS,
+  normalizeFontSize,
+  normalizeTableDensity,
+  normalizeChartPalette,
+  readInitialThemeMode,
+  inferThemePreset,
+  type ThemePresetId,
+  type ThemeModeId,
+  type TableDensityId,
+  type ChartPaletteId,
+} from './utils/appearancePreferences';
 import { UpdateDatabaseModal } from './components/UpdateDatabaseModal';
 import { LocationPurgeModal } from './components/inventory/LocationPurgeModal';
 import { WmsAiModal } from './components/ai/WmsAiModal';
@@ -504,18 +516,54 @@ export default function App() {
     return null;
   });
 
-  // Dark / Light Theme Mode
+  // Dark / Light Theme Mode & Minimalist Appearance Engine
   const [themeColor, setThemeColor] = useState<string>(() => localStorage.getItem("wms_theme_color") || "rose");
   const [themeFont, setThemeFont] = useState<string>(() => localStorage.getItem("wms_theme_font") || "sans");
-  const [themeFontSize, setThemeFontSize] = useState<string>(() => localStorage.getItem("wms_theme_font_size") || "normal");
+  const [themeFontSize, setThemeFontSize] = useState<string>(() =>
+    normalizeFontSize(localStorage.getItem("wms_theme_font_size"))
+  );
   const [themeIconStyle, setThemeIconStyle] = useState<string>(() => localStorage.getItem("wms_theme_icon") || "regular");
-
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    const saved = localStorage.getItem('wms_dark_mode');
-    if (saved !== null) return saved === 'true';
-    return false; // Default to Light Mode as requested by user
-  });
   const [darkVariant, setDarkVariant] = useState<string>(() => localStorage.getItem('wms_dark_variant') || 'soft');
+  const [themeMode, setThemeMode] = useState<ThemeModeId>(() => readInitialThemeMode());
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false
+  );
+  const [themePreset, setThemePreset] = useState<ThemePresetId>(() =>
+    inferThemePreset(
+      localStorage.getItem('wms_theme_preset'),
+      localStorage.getItem('wms_theme_color') || 'rose',
+      localStorage.getItem('wms_dark_variant') || 'soft'
+    )
+  );
+  const [tableDensity, setTableDensity] = useState<TableDensityId>(() =>
+    normalizeTableDensity(localStorage.getItem('wms_table_density'))
+  );
+  const [chartPalette, setChartPalette] = useState<ChartPaletteId>(() =>
+    normalizeChartPalette(localStorage.getItem('wms_chart_palette'))
+  );
+  const [reducedMotion, setReducedMotion] = useState<boolean>(
+    () => localStorage.getItem('wms_reduced_motion') === 'true'
+  );
+
+  const darkMode = themeMode === 'system' ? systemPrefersDark : themeMode === 'dark';
+  const setDarkMode = useCallback((val: boolean) => {
+    setThemeMode(val ? 'dark' : 'light');
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    setSystemPrefersDark(mq.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', handleChange);
+      return () => mq.removeEventListener('change', handleChange);
+    }
+    mq.addListener(handleChange);
+    return () => mq.removeListener(handleChange);
+  }, []);
 
   // Notifications
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>(() =>
@@ -1445,7 +1493,8 @@ export default function App() {
     });
   };
 
-  // Apply dark mode class to html element
+  // Apply theme & appearance attributes to html element
+  const lastAppearanceSigRef = useRef<string>('');
   useEffect(() => {
     const metaThemeColor = document.querySelector('meta[name="theme-color"]');
     const darkMetaColors: Record<string, string> = {
@@ -1455,38 +1504,86 @@ export default function App() {
       sage: '#212826',
       zinc: '#18181b',
     };
+    const root = document.documentElement;
     if (darkMode) {
-      document.documentElement.classList.add('dark');
-      document.documentElement.setAttribute('data-theme', 'dark');
-      document.documentElement.style.colorScheme = 'dark';
+      root.classList.add('dark');
+      root.setAttribute('data-theme', 'dark');
+      root.style.colorScheme = 'dark';
       if (metaThemeColor) metaThemeColor.setAttribute('content', darkMetaColors[darkVariant] || '#22252a');
     } else {
-      document.documentElement.classList.remove('dark');
-      document.documentElement.setAttribute('data-theme', 'light');
-      document.documentElement.style.colorScheme = 'light';
+      root.classList.remove('dark');
+      root.setAttribute('data-theme', 'light');
+      root.style.colorScheme = 'light';
       if (metaThemeColor) metaThemeColor.setAttribute('content', '#ffffff');
     }
-    localStorage.setItem('wms_dark_mode', String(darkMode));
-    document.documentElement.setAttribute('data-dark-variant', darkVariant);
-    localStorage.setItem('wms_dark_variant', darkVariant);
-    document.documentElement.setAttribute('data-theme-color', themeColor);
-    localStorage.setItem('wms_theme_color', themeColor);
-    document.documentElement.setAttribute('data-theme-font', themeFont);
-    localStorage.setItem('wms_theme_font', themeFont);
-    document.documentElement.setAttribute('data-theme-font-size', themeFontSize);
-    localStorage.setItem('wms_theme_font_size', themeFontSize);
-    
-    // Remove previous font classes
-    document.documentElement.classList.remove('font-sans', 'font-system', 'font-ios', 'font-samsung', 'font-inter', 'font-mono', 'font-serif', 'font-rounded');
-    document.documentElement.classList.add(`font-${themeFont}`);
-    
-    document.documentElement.setAttribute('data-theme-icon', themeIconStyle);
-    localStorage.setItem('wms_theme_icon', themeIconStyle);
-  }, [darkMode, darkVariant, themeColor, themeFont, themeFontSize, themeIconStyle]);
+    const normalizedSize = normalizeFontSize(themeFontSize);
+    root.setAttribute('data-theme-preset', themePreset);
+    root.setAttribute('data-theme-mode', themeMode);
+    root.setAttribute('data-dark-variant', darkVariant);
+    root.setAttribute('data-theme-color', themeColor);
+    root.setAttribute('data-theme-font', themeFont);
+    root.setAttribute('data-theme-font-size', normalizedSize);
+    root.setAttribute('data-table-density', tableDensity);
+    root.setAttribute('data-chart-palette', chartPalette);
+    root.setAttribute('data-reduced-motion', String(reducedMotion));
+    root.setAttribute('data-theme-icon', themeIconStyle);
 
-  const toggleDarkMode = () => {
-    setDarkMode((prev) => !prev);
-  };
+    try {
+      localStorage.setItem('wms_dark_mode', String(darkMode));
+      localStorage.setItem('wms_theme_mode', themeMode);
+      localStorage.setItem('wms_theme_preset', themePreset);
+      localStorage.setItem('wms_dark_variant', darkVariant);
+      localStorage.setItem('wms_theme_color', themeColor);
+      localStorage.setItem('wms_theme_font', themeFont);
+      localStorage.setItem('wms_theme_font_size', normalizedSize);
+      localStorage.setItem('wms_table_density', tableDensity);
+      localStorage.setItem('wms_chart_palette', chartPalette);
+      localStorage.setItem('wms_reduced_motion', String(reducedMotion));
+      localStorage.setItem('wms_theme_icon', themeIconStyle);
+    } catch {}
+
+    // Remove previous font classes
+    root.classList.remove('font-sans', 'font-system', 'font-ios', 'font-samsung', 'font-inter', 'font-mono', 'font-serif', 'font-rounded');
+    root.classList.add(`font-${themeFont}`);
+
+    const sig = `${themePreset}|${themeMode}|${darkMode}|${darkVariant}|${themeColor}|${themeFont}|${normalizedSize}|${tableDensity}|${chartPalette}|${reducedMotion}|${themeIconStyle}`;
+    if (lastAppearanceSigRef.current && lastAppearanceSigRef.current !== sig) {
+      window.dispatchEvent(new CustomEvent('wms_appearance_updated'));
+    }
+    lastAppearanceSigRef.current = sig;
+  }, [
+    darkMode,
+    themeMode,
+    themePreset,
+    darkVariant,
+    themeColor,
+    themeFont,
+    themeFontSize,
+    tableDensity,
+    chartPalette,
+    reducedMotion,
+    themeIconStyle,
+  ]);
+
+  const toggleDarkMode = useCallback(() => {
+    setThemeMode((prev) => {
+      const effectiveDark = prev === 'system' ? systemPrefersDark : prev === 'dark';
+      return effectiveDark ? 'light' : 'dark';
+    });
+  }, [systemPrefersDark]);
+
+  const handleResetAppearance = useCallback(() => {
+    setThemePreset(DEFAULT_APPEARANCE_PREFS.themePreset);
+    setThemeMode(DEFAULT_APPEARANCE_PREFS.themeMode);
+    setThemeColor(DEFAULT_APPEARANCE_PREFS.themeColor);
+    setDarkVariant(DEFAULT_APPEARANCE_PREFS.darkVariant);
+    setThemeFont(DEFAULT_APPEARANCE_PREFS.themeFont);
+    setThemeFontSize(DEFAULT_APPEARANCE_PREFS.themeFontSize);
+    setTableDensity(DEFAULT_APPEARANCE_PREFS.tableDensity);
+    setChartPalette(DEFAULT_APPEARANCE_PREFS.chartPalette);
+    setReducedMotion(DEFAULT_APPEARANCE_PREFS.reducedMotion);
+    setThemeIconStyle(DEFAULT_APPEARANCE_PREFS.themeIconStyle);
+  }, []);
 
   // Toast helper (terdeduplikasi, maksimal 2 toast aktif, auto-hide singkat agar tidak memenuhi layar)
   const showToast = useCallback(
@@ -5626,6 +5723,17 @@ export default function App() {
                             setThemeFontSize={setThemeFontSize}
                             themeIconStyle={themeIconStyle}
                             setThemeIconStyle={setThemeIconStyle}
+                            themePreset={themePreset}
+                            setThemePreset={setThemePreset}
+                            themeMode={themeMode}
+                            setThemeMode={setThemeMode}
+                            tableDensity={tableDensity}
+                            setTableDensity={setTableDensity}
+                            chartPalette={chartPalette}
+                            setChartPalette={setChartPalette}
+                            reducedMotion={reducedMotion}
+                            setReducedMotion={setReducedMotion}
+                            onResetAppearance={handleResetAppearance}
                           />
                         )}
                       </div>
@@ -5817,6 +5925,17 @@ export default function App() {
                       setThemeFontSize={setThemeFontSize}
                       themeIconStyle={themeIconStyle}
                       setThemeIconStyle={setThemeIconStyle}
+                      themePreset={themePreset}
+                      setThemePreset={setThemePreset}
+                      themeMode={themeMode}
+                      setThemeMode={setThemeMode}
+                      tableDensity={tableDensity}
+                      setTableDensity={setTableDensity}
+                      chartPalette={chartPalette}
+                      setChartPalette={setChartPalette}
+                      reducedMotion={reducedMotion}
+                      setReducedMotion={setReducedMotion}
+                      onResetAppearance={handleResetAppearance}
                     />
                   )}
                 </React.Suspense>
@@ -5888,6 +6007,17 @@ export default function App() {
         setThemeFontSize={setThemeFontSize}
         themeIconStyle={themeIconStyle}
         setThemeIconStyle={setThemeIconStyle}
+        themePreset={themePreset}
+        setThemePreset={setThemePreset}
+        themeMode={themeMode}
+        setThemeMode={setThemeMode}
+        tableDensity={tableDensity}
+        setTableDensity={setTableDensity}
+        chartPalette={chartPalette}
+        setChartPalette={setChartPalette}
+        reducedMotion={reducedMotion}
+        setReducedMotion={setReducedMotion}
+        onResetAppearance={handleResetAppearance}
       />
 
       <ImportStokModal
@@ -5949,6 +6079,17 @@ export default function App() {
         setThemeFontSize={setThemeFontSize}
         themeIconStyle={themeIconStyle}
         setThemeIconStyle={setThemeIconStyle}
+        themePreset={themePreset}
+        setThemePreset={setThemePreset}
+        themeMode={themeMode}
+        setThemeMode={setThemeMode}
+        tableDensity={tableDensity}
+        setTableDensity={setTableDensity}
+        chartPalette={chartPalette}
+        setChartPalette={setChartPalette}
+        reducedMotion={reducedMotion}
+        setReducedMotion={setReducedMotion}
+        onResetAppearance={handleResetAppearance}
       />
 
       {/* Update Database Modal (Warehouse Only: 2 CSV Import to Supabase) */}
