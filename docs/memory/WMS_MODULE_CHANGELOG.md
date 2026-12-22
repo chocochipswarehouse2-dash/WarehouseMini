@@ -4,6 +4,13 @@
 
 ---
 
+## v2.92.0 — 22 Desember 2026
+- **Retur Barang 4 Tahap: `Menunggu Pickup/Drop` (Sudah Packing) & Auto-`Selesai` dari Scan Serah Terima Kurir (`src/services/returBarangService.ts`, `src/services/universalFulfilmentScanService.ts`, `src/services/unifiedOrdersService.ts`, `src/components/PusatResolusi/ReturBarangTab.tsx`, `src/components/PusatResolusi/ReturOrderViews.tsx`)**:
+  - Menambahkan helper `getReturPackingInfo`, `getReturHandoverInfo`, `isReturMenungguPickup`, dan `markReturOrderPackedInDb` (tanpa migrasi SQL, memakai `history_logs` JSONB pada `public.retur_barang` & fallback legacy `manual_shipment`).
+  - Saat **Scan Packing Universal** berstatus `sesuai` pada paket `retur_barang`, otomatis mencatat `SCAN_PACKING_CCTV` ke `history_logs` sehingga tiket berpindah ke tab **`Menunggu Pickup/Drop`** (baik di `ReturBarangTab` maupun tab gabungan `Semua Pesanan`).
+  - Saat **Scan Serah Terima Kurir** memproses paket `retur_barang`, otomatis mem-PATCH `status: 'dikirim'` bersama log `SERAH_TERIMA_KURIR`, dan `computeReturEffectiveStatus` langsung menghitungnya sebagai **`Selesai`** (`Selesai (Kurir)` jika tanpa resi manual).
+  - Menambahkan tab **`Menunggu Pickup/Drop`** di `ReturBarangTab`, badge & stripe border sky di `ReturOrderViews`, serta memperbarui label ekspor CSV & subjudul alur 4 tahap.
+
 ## v2.91.4 — 22 Desember 2026
 - **Shortcut `Copas / CSV` & Auto-Paste Massal pada Tambah Display Gantung/Stock (`src/components/peminjaman/LiveDisplayTab.tsx`)**:
   - Menambahkan tombol **`Copas / CSV`** tepat di samping input `+ Tambah ke Display Gantung/Stock` yang langsung membuka modal tambah massal dengan lokasi & jenis display (`Gantung`/`Stock`) sesuai pilihan aktif (sebelumnya tombol `Import CSV` hanya ada di pojok kanan header kartu).

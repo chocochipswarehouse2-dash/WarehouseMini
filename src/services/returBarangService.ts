@@ -271,12 +271,72 @@ export function generateReturOrderId(outletOrder?: string): string {
  * 2. Cetak Label A6 / Picking List (atau Input SJ DealPOS Gudang Retur) -> Pesanan Diproses ('diproses')
  * 3. Input No. Resi Pengiriman (atau Invoice Return selesai dengan resi) -> Pesanan Selesai ('dikirim')
  */
+export interface ReturPackingInfo {
+  isPacked: boolean;
+  packingNo?: string;
+  packedAt?: string;
+  packedBy?: string;
+  stationName?: string;
+}
+
+export interface ReturHandoverInfo {
+  isHandedOver: boolean;
+  handoverAt?: string;
+  handoverBy?: string;
+  details?: string;
+}
+
+const RETUR_PACKING_LOG_ACTIONS = new Set([
+  'SCAN_PACKING_CCTV',
+  'SUDAH_PACKING',
+  'PACKING_SELESAI',
+]);
+
+export function getReturPackingInfo(order: Partial<ReturBarangOrder>): ReturPackingInfo {
+  const logs = Array.isArray(order.history_logs) ? order.history_logs : [];
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const entry = logs[i];
+    if (!entry) continue;
+    const action = String(entry.action || '').trim().toUpperCase();
+    if (RETUR_PACKING_LOG_ACTIONS.has(action)) {
+      const details = String(entry.details || '');
+      const packMatch = details.match(/\b(PCK-[A-Z0-9-]+)\b/i);
+      return {
+        isPacked: true,
+        packingNo: packMatch ? packMatch[1].toUpperCase() : undefined,
+        packedAt: entry.timestamp || undefined,
+        packedBy: entry.actor || undefined,
+      };
+    }
+  }
+  return { isPacked: false };
+}
+
+export function getReturHandoverInfo(order: Partial<ReturBarangOrder>): ReturHandoverInfo {
+  const logs = Array.isArray(order.history_logs) ? order.history_logs : [];
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const entry = logs[i];
+    if (!entry) continue;
+    const action = String(entry.action || '').trim().toUpperCase();
+    if (action === 'SERAH_TERIMA_KURIR') {
+      return {
+        isHandedOver: true,
+        handoverAt: entry.timestamp || undefined,
+        handoverBy: entry.actor || undefined,
+        details: entry.details || undefined,
+      };
+    }
+  }
+  return { isHandedOver: false };
+}
+
 export function computeReturEffectiveStatus(order: Partial<ReturBarangOrder>): 'diterima' | 'diproses' | 'dikirim' | 'batal' | 'DELETED' {
   if (order.status === 'DELETED') return 'DELETED';
   if (order.status === 'batal') return 'batal';
 
   const hasResi = Boolean(order.no_resi && order.no_resi.trim());
-  if (hasResi || order.status === 'dikirim') {
+  const hasHandover = getReturHandoverInfo(order).isHandedOver;
+  if (hasResi || hasHandover || order.status === 'dikirim') {
     return 'dikirim';
   }
 
@@ -285,12 +345,19 @@ export function computeReturEffectiveStatus(order: Partial<ReturBarangOrder>): '
     (order.no_sj_gudang_retur && order.no_sj_gudang_retur.trim()) ||
     (order.no_invoice_return && order.no_invoice_return.trim())
   );
+  const hasPacking = getReturPackingInfo(order).isPacked;
 
-  if (hasPrintActivity || hasDealposActivity || order.status === 'diproses') {
+  if (hasPrintActivity || hasDealposActivity || hasPacking || order.status === 'diproses') {
     return 'diproses';
   }
 
   return 'diterima';
+}
+
+export function isReturMenungguPickup(order: Partial<ReturBarangOrder>): boolean {
+  const eff = computeReturEffectiveStatus(order);
+  if (eff !== 'diproses') return false;
+  return getReturPackingInfo(order).isPacked;
 }
 
 function serializeReturToDbPayload(order: ReturBarangOrder, isNew = false): any {
@@ -886,6 +953,96 @@ export async function updateReturOrder(
     return { success: true, message: 'Data Retur Barang berhasil diperbarui' };
   } catch (err: any) {
     return { success: false, message: err?.message || 'Gagal memperbarui data Retur Barang' };
+  }
+}
+
+export async function markReturOrderPackedInDb(params: {
+  noRetur: string;
+  packingNo: string;
+  packedAt: string;
+  packedBy: string;
+  packingStation?: string;
+}): Promise<boolean> {
+  const cleanNo = String(params.noRetur || '').trim();
+  if (!cleanNo) return false;
+
+  const newLogEntry: ReturHistoryLog = {
+    id: `pack_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`,
+    timestamp: params.packedAt || new Date().toISOString(),
+    actor: params.packedBy || 'Admin',
+    action: 'SCAN_PACKING_CCTV',
+    details: `Sudah packing (${params.packingNo}${params.packingStation ? ` · ${params.packingStation}` : ''}) — Menunggu Pickup/Drop`,
+  };
+  const nowIso = new Date().toISOString();
+
+  try {
+    const dedicatedRows = await supabaseFetch<any[]>(
+      'retur_barang',
+      'GET',
+      null,
+      `select=id,no_retur,status,history_logs&no_retur=eq.${encodeURIComponent(cleanNo)}&limit=1`
+    ).catch(() => [] as any[]);
+
+    if (Array.isArray(dedicatedRows) && dedicatedRows[0]) {
+      const row = dedicatedRows[0];
+      const prevLogs = Array.isArray(row.history_logs) ? row.history_logs : [];
+      const alreadyLogged = prevLogs.some(
+        (l: any) => l && l.action === 'SCAN_PACKING_CCTV' && String(l.details || '').includes(params.packingNo)
+      );
+      if (alreadyLogged) return true;
+      const nextStatus = row.status === 'diterima' ? 'diproses' : row.status;
+      await supabaseFetch(
+        'retur_barang',
+        'PATCH',
+        {
+          status: nextStatus,
+          history_logs: [...prevLogs, newLogEntry],
+          updated_at: nowIso,
+        },
+        `no_retur=eq.${encodeURIComponent(cleanNo)}`
+      );
+      invalidateReturOrdersCache();
+      return true;
+    }
+
+    // Fallback legacy jika baris RTR- masih ada di manual_shipment
+    const legacyRows = await supabaseFetch<any[]>(
+      'manual_shipment',
+      'GET',
+      null,
+      `select=id,status,notes_paket&no_pesanan=eq.${encodeURIComponent(cleanNo)}&limit=1`
+    ).catch(() => [] as any[]);
+
+    if (Array.isArray(legacyRows) && legacyRows[0]) {
+      const row = legacyRows[0];
+      const rawNotes = String(row.notes_paket || '');
+      const marker = '[RETUR_BARANG]:';
+      const idx = rawNotes.indexOf(marker);
+      if (idx >= 0) {
+        try {
+          const meta = JSON.parse(rawNotes.slice(idx + marker.length).trim());
+          const prevLogs = Array.isArray(meta.history_logs) ? meta.history_logs : [];
+          meta.history_logs = [...prevLogs, newLogEntry];
+          const nextNotes = `${rawNotes.slice(0, idx)}${marker}${JSON.stringify(meta)}`;
+          await supabaseFetch(
+            'manual_shipment',
+            'PATCH',
+            {
+              status: row.status === 'diterima' ? 'diproses' : row.status,
+              notes_paket: nextNotes,
+              updated_at: nowIso,
+            },
+            `no_pesanan=eq.${encodeURIComponent(cleanNo)}`
+          );
+          invalidateReturOrdersCache();
+          return true;
+        } catch {}
+      }
+    }
+    return false;
+  } catch (err) {
+    console.warn('[ReturBarang] Gagal menandai packing selesai:', err);
+    return false;
   }
 }
 

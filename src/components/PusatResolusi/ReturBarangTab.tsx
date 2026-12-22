@@ -83,6 +83,7 @@ import {
   deleteReturOrder,
   generateReturOrderId,
   computeReturEffectiveStatus,
+  isReturMenungguPickup,
   fetchPusatResolusiSettings,
   savePusatResolusiSettings,
   sendReturNotificationEmail,
@@ -933,7 +934,12 @@ export default function ReturBarangTab({
   const isReturDiproses = (o: ReturBarangOrder): boolean => {
     if (o.status === 'batal' || o.status === 'DELETED') return false;
     const eff = computeReturEffectiveStatus(o);
-    return eff === 'diproses';
+    return eff === 'diproses' && !isReturMenungguPickup(o);
+  };
+
+  const isReturMenungguPickupTab = (o: ReturBarangOrder): boolean => {
+    if (o.status === 'batal' || o.status === 'DELETED') return false;
+    return isReturMenungguPickup(o);
   };
 
   const isReturSelesai = (o: ReturBarangOrder): boolean => {
@@ -947,6 +953,7 @@ export default function ReturBarangTab({
     return {
       baru: active.filter(isReturPesananBaru).length,
       diproses: active.filter(isReturDiproses).length,
+      menunggu_pickup: active.filter(isReturMenungguPickupTab).length,
       selesai: active.filter(isReturSelesai).length,
       batal: active.filter(o => o.status === 'batal').length,
       semua: active.length,
@@ -957,6 +964,7 @@ export default function ReturBarangTab({
     const active = orders.filter(o => o.status !== 'DELETED');
     if (stageTab === 'baru') return active.filter(isReturPesananBaru);
     if (stageTab === 'diproses') return active.filter(isReturDiproses);
+    if (stageTab === 'menunggu_pickup') return active.filter(isReturMenungguPickupTab);
     if (stageTab === 'selesai') return active.filter(isReturSelesai);
     if (stageTab === 'batal') return active.filter(o => o.status === 'batal');
     return active;
@@ -1166,7 +1174,16 @@ export default function ReturBarangTab({
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = targetList.map(o => {
       const eff = computeReturEffectiveStatus(o);
-      const statusStr = o.status === 'batal' ? 'Dibatalkan' : eff === 'dikirim' ? 'Selesai' : eff === 'diproses' ? 'Diproses' : 'Baru';
+      const statusStr =
+        o.status === 'batal'
+          ? 'Dibatalkan'
+          : eff === 'dikirim'
+            ? 'Selesai'
+            : isReturMenungguPickup(o)
+              ? 'Menunggu Pickup/Drop'
+              : eff === 'diproses'
+                ? 'Diproses'
+                : 'Baru';
       const origStr = (o.produk_pesanan || []).map(it => `${it.sku} (${it.nama_produk} ${it.size || ''} x${it.qty})`).join(' | ');
       const repStr = (o.produk_pengganti || []).map(it => `${it.sku} (${it.nama_produk} ${it.size || ''} x${it.qty} · ${it.fulfillment})`).join(' | ');
       return [
@@ -2609,8 +2626,9 @@ _Pusat Resolusi WMS Chocochips_`;
                 </div>
                 <div className="hidden sm:flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                   <span>
-                    Alur 3 tahap: <b>Baru (CS)</b> · <b>Diproses (Label A6 / Picking / SJ Retur)</b> ·{' '}
-                    <b>Selesai (Resi &amp; Invoice Return)</b> · Database Cloud WMS Realtime
+                    Alur 4 tahap: <b>Baru (CS)</b> · <b>Diproses (Label A6 / Picking / SJ Retur)</b> ·{' '}
+                    <b>Menunggu Pickup/Drop (Sudah Packing)</b> ·{' '}
+                    <b>Selesai (Resi / Serah Terima Kurir)</b> · Database Cloud WMS Realtime
                   </span>
                 </div>
               </div>
@@ -2774,6 +2792,7 @@ _Pusat Resolusi WMS Chocochips_`;
                 [
                   { key: 'baru', label: 'Baru', count: stageCounts.baru },
                   { key: 'diproses', label: 'Diproses', count: stageCounts.diproses },
+                  { key: 'menunggu_pickup', label: 'Menunggu Pickup/Drop', count: stageCounts.menunggu_pickup },
                   { key: 'selesai', label: 'Selesai', count: stageCounts.selesai },
                   { key: 'batal', label: 'Dibatalkan', count: stageCounts.batal },
                   { key: 'semua', label: 'Semua', count: stageCounts.semua },

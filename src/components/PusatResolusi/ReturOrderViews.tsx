@@ -35,10 +35,13 @@ import {
   ReturOriginalItem,
   ReturReplacementItem,
   computeReturEffectiveStatus,
+  getReturHandoverInfo,
+  getReturPackingInfo,
+  isReturMenungguPickup,
 } from '../../services/returBarangService';
 import { StockRealtimeItem } from '../../services/supabase';
 
-export type ReturStageTab = 'baru' | 'diproses' | 'selesai' | 'batal' | 'semua';
+export type ReturStageTab = 'baru' | 'diproses' | 'menunggu_pickup' | 'selesai' | 'batal' | 'semua';
 export type ReturSortBy =
   | 'newest'
   | 'oldest'
@@ -93,6 +96,7 @@ function getStageStripeBorder(order: ReturBarangOrder): string {
   if (order.status === 'batal') return 'border-l-4 border-l-rose-500';
   const eff = computeReturEffectiveStatus(order);
   if (eff === 'dikirim') return 'border-l-4 border-l-emerald-500';
+  if (isReturMenungguPickup(order)) return 'border-l-4 border-l-sky-500';
   if (eff === 'diproses') return 'border-l-4 border-l-amber-500';
   return 'border-l-4 border-l-indigo-500';
 }
@@ -107,10 +111,20 @@ function getBadgeForRetur(order: ReturBarangOrder): { label: string; badgeClass:
   }
   const eff = computeReturEffectiveStatus(order);
   if (eff === 'dikirim') {
+    const handover = getReturHandoverInfo(order);
+    const hasResi = Boolean(order.no_resi && order.no_resi.trim());
     return {
-      label: 'Selesai',
+      label: handover.isHandedOver && !hasResi ? 'Selesai (Kurir)' : 'Selesai',
       badgeClass:
         'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
+    };
+  }
+  if (isReturMenungguPickup(order)) {
+    const pack = getReturPackingInfo(order);
+    return {
+      label: pack.packingNo ? `Siap Pickup · ${pack.packingNo}` : 'Menunggu Pickup/Drop',
+      badgeClass:
+        'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800',
     };
   }
   if (eff === 'diproses') {

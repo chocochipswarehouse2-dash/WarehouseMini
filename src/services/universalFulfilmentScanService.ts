@@ -29,7 +29,10 @@ import {
   markManualOrderPackedInDb,
   parseManualShipmentRow,
 } from './gasManualShipment';
-import { invalidateReturOrdersCache } from './returBarangService';
+import {
+  invalidateReturOrdersCache,
+  markReturOrderPackedInDb,
+} from './returBarangService';
 import { invalidateIgLiveOrdersCache } from './igLiveService';
 import { getLocalDbMeta, setLocalDbMeta } from './localDb';
 
@@ -1962,7 +1965,7 @@ export async function commitUniversalHandoverSession(params: {
             await supabaseFetch(
               'retur_barang',
               'PATCH',
-              { history_logs: nextLogs, updated_at: nowIso },
+              { status: 'dikirim', history_logs: nextLogs, updated_at: nowIso },
               `no_retur=eq.${encodeURIComponent(e.order.order_no)}`
             );
             return;
@@ -1994,7 +1997,7 @@ export async function commitUniversalHandoverSession(params: {
             await supabaseFetch(
               'manual_shipment',
               'PATCH',
-              { notes_paket: nextNotes, updated_at: nowIso },
+              { status: 'dikirim', notes_paket: nextNotes, updated_at: nowIso },
               `no_pesanan=eq.${encodeURIComponent(e.order.order_no)}`
             );
           }
@@ -2670,6 +2673,19 @@ export async function saveUniversalPackingRecord(params: {
       packingStation: params.stationName || '',
     }).catch((err) => {
       console.warn('[UniversalPacking] Gagal sinkron status Menunggu Pickup/Drop manual_shipment:', err);
+    });
+  }
+
+  // Retur Barang: tandai SCAN_PACKING_CCTV di history_logs agar otomatis pindah ke "Menunggu Pickup/Drop"
+  if (params.order.source === 'retur_barang' && computedStatus === 'sesuai') {
+    markReturOrderPackedInDb({
+      noRetur: params.order.order_no || params.order.raw_id,
+      packingNo: newRecord.packing_no,
+      packedAt: nowIso,
+      packedBy: params.operatorName || 'Admin',
+      packingStation: params.stationName || '',
+    }).catch((err) => {
+      console.warn('[UniversalPacking] Gagal sinkron status Menunggu Pickup/Drop retur_barang:', err);
     });
   }
 

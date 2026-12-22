@@ -15,19 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.91.4",
-  "versionCode": 1114,
+  "version": "v2.92.0",
+  "versionCode": 1120,
   "buildDate": "22 Desember 2026",
-  "buildHash": "wms-261222-v1114-1008",
-  "releaseTitle": "WMS v2.91.4 — Tombol Copas / CSV & Auto-Paste Display Gantung/Stock",
+  "buildHash": "wms-261222-v1120-1044",
+  "releaseTitle": "WMS v2.92.0 — Retur Barang Menunggu Pickup/Drop & Auto-Selesai Serah Terima",
   "releaseNotes": [
-    "Menambahkan tombol Copas / CSV tepat di samping input tambah Display Gantung/Stock yang langsung mengarah ke studio & jenis display aktif",
-    "Menambahkan auto-paste multi-baris/tab pada input tambah serta memastikan modal tambah massal memakai shrink-0 dan min-h-0"
+    "Menambahkan tahap & tab Menunggu Pickup/Drop pada Retur Barang ketika Scan Packing Universal berstatus sesuai (tanpa migrasi SQL, disimpan di history_logs)",
+    "Scan Serah Terima Kurir pada paket Retur Barang kini otomatis mengubah status ke Selesai (Selesai (Kurir) bila belum ber-resi manual) serta tersinkron ke tab Semua Pesanan"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.91.4",
+    "versionCode": 1114,
+    "buildDate": "22 Desember 2026",
+    "buildHash": "wms-261222-v1114-1008",
+    "releaseTitle": "WMS v2.91.4 — Tombol Copas / CSV & Auto-Paste Display Gantung/Stock",
+    "releaseNotes": [
+      "Menambahkan tombol Copas / CSV tepat di samping input tambah Display Gantung/Stock yang langsung mengarah ke studio & jenis display aktif",
+      "Menambahkan auto-paste multi-baris/tab pada input tambah serta memastikan modal tambah massal memakai shrink-0 dan min-h-0"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.91.3",
     "versionCode": 1113,
@@ -114,20 +126,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Teks BLOK F pada input lokasi dipetakan ke __BLOK_F__ agar tidak terpecah menjadi Rak F",
       "Zona rentang bernomor multi-huruf (KF/KG/KH/dst.) wajib alphaNumericPrefix, PERBAIKAN strict tanpa typo CCC006, static list exact match, dan hapus .includes() mentah (HOPE/IK/CC aman)",
       "Audit live 577 lokasi & 19 chip lulus 100% tanpa tumpang tindih (Failed: 0)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.90.1",
-    "versionCode": 1101,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1101-1246",
-    "releaseTitle": "WMS v2.90.1 — Serian Utuh Replenish, Fix Search Inventory & Anti-Lag",
-    "releaseNotes": [
-      "Replenish antar gudang kini mengelompokkan per baseModel (XS->XXL) agar serian size tidak terpotong di tengah model (0 serian pecah di Top-80, Anmei Top & Viorica Top Blue 4/4 utuh) plus pilihan ~80 / ~150 / Semua SKU",
-      "Perbaikan bug pencarian Inventory (hope top tidak lagi mencocokkan lokasi S[HOPE]E) via pencocokan field terstruktur tanpa label grup komparasi",
-      "Optimasi anti-lag ketik InventoryView: pre-sort sekali per opsi urut, skipRowSpanRecalc saat filter linear, debounce 120ms, dan React.memo(InventoryList)",
-      "Update rule permanen GEMINI.md dan skill wms-inventory-area-location-comparison & wms-performance-anti-freeze"
     ],
     "minSupportedVersion": "v2.0.0"
   }

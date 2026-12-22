@@ -27,6 +27,8 @@ import {
 } from './igLiveService';
 import {
   computeReturEffectiveStatus,
+  getReturHandoverInfo,
+  isReturMenungguPickup,
   fetchReturOrders,
   ReturBarangOrder,
   updateReturOrder,
@@ -593,12 +595,18 @@ export function normalizeReturToUnified(
   if (effective === 'diterima') {
     phase = 'siap_diproses';
     statusLabel = 'Retur Baru';
+  } else if (effective === 'diproses' && isReturMenungguPickup(o)) {
+    phase = 'menunggu_pickup';
+    statusLabel = 'Menunggu Pickup/Drop';
   } else if (effective === 'diproses') {
     phase = 'sedang_diproses';
     statusLabel = 'Diproses Gudang';
   } else if (effective === 'dikirim') {
     phase = 'selesai';
-    statusLabel = 'Pengganti Dikirim';
+    statusLabel =
+      getReturHandoverInfo(o).isHandedOver && !cleanResiValue(o.no_resi)
+        ? 'Serah Terima Kurir'
+        : 'Pengganti Dikirim';
   } else if (effective === 'batal') {
     phase = 'kendala_batal';
     statusLabel = 'Batal';

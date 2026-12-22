@@ -1,12 +1,12 @@
 {
-  "version": "v2.91.4",
-  "versionCode": 1114,
+  "version": "v2.92.0",
+  "versionCode": 1120,
   "buildDate": "22 Desember 2026",
-  "buildHash": "wms-261222-v1114-1008",
-  "releaseTitle": "WMS v2.91.4 — Tombol Copas / CSV & Auto-Paste Display Gantung/Stock",
+  "buildHash": "wms-261222-v1120-1044",
+  "releaseTitle": "WMS v2.92.0 — Retur Barang Menunggu Pickup/Drop & Auto-Selesai Serah Terima",
   "releaseNotes": [
-    "Menambahkan tombol Copas / CSV tepat di samping input tambah Display Gantung/Stock yang langsung mengarah ke studio & jenis display aktif",
-    "Menambahkan auto-paste multi-baris/tab pada input tambah serta memastikan modal tambah massal memakai shrink-0 dan min-h-0"
+    "Menambahkan tahap & tab Menunggu Pickup/Drop pada Retur Barang ketika Scan Packing Universal berstatus sesuai (tanpa migrasi SQL, disimpan di history_logs)",
+    "Scan Serah Terima Kurir pada paket Retur Barang kini otomatis mengubah status ke Selesai (Selesai (Kurir) bila belum ber-resi manual) serta tersinkron ke tab Semua Pesanan"
   ],
   "minSupportedVersion": "v2.0.0"
 }
