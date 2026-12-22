@@ -70,11 +70,12 @@ Setelah modifikasi selesai, jalankan siklus rilis penuh:
 ---
 
 ## 7. Area Mapping & Picking Prioritization (`getAreaFromLokasi`)
-- **Priority 1**: Warehouse (`A/B/C/D/E001-100`), Aksesoris (`BELT/CARD/GIFT/BOX...`), Transit (`X`/`TRANSIT`).
+- **Priority 1**: Warehouse (`A/B/C/D/E001-100`), Warehouse 2 (`F/G/H/I001-100`), Aksesoris (`BELT/CARD/GIFT/BOX...`), Transit (`X`/`TRANSIT`).
 - **Priority 2**: Kolian (`R0/V0/Z0...`).
 - **Priority 3**: Blok F (`TIKTOK`, `SHOPEE`, `STUDIO`, `IGLIVE`).
 - **Priority 4**: `OnProgress` (`NEW001–999` & `BIS001–999` — lokasi virtual stok on progress **tanpa batas kapasitas** sebagai penanda agar produk yang sudah mulai jual/distribusi/permintaan tidak disangka kosong/sold, diprioritaskan setelah stok fisik P1–P3 dan ikut tampil di `isPickingEligibleForPengecekan`).
-- **DO NOT PICK**: Perbaikan (`CC...`, `PMK...`, `DF...`, `SORTIR`), Sortir, & Anomali selalu dikecualikan dari picking otomatis. Khusus Pengecekan SJ memprioritaskan Priority 1 & 2 (plus `OnProgress` sebagai penanda virtual).
+- **DO NOT PICK**: Perbaikan (`CC...`, `PMK...`, `DF...`, `SORTIR`), Sortir, `Staging` (`ONLINE`/`OFFLINE`), & Anomali selalu dikecualikan dari picking otomatis. Khusus Pengecekan SJ memprioritaskan Priority 1 & 2 (plus `OnProgress` sebagai penanda virtual).
+- **Paritas Backend GAS Wajib**: Fungsi `getArea(lokasi)` di `gas/fonnte_handler.js` & `gas/Code.js` **WAJIB** selalu sinkron dengan `getAreaFromLokasi` (`F/G/H/I` → `Warehouse 2`, `ONLINE`/`OFFLINE` → `Staging`). Karena `stok_real_fisik` adalah VIEW yang di-`GROUP BY (sku, lokasi, area)`, ketidakcocokan label area antara WA & App akan memecah satu rak menjadi dua baris terpisah (`Anomali` + `Warehouse 2`).
 - **Resolusi Anomali**: Jika lokasi valid namun salah label area -> koreksi label `area` saja (DILARANG `ADJ_OUT`/`ADJ_IN`). Jika lokasi tidak valid di denah -> wajib verifikasi & approval manusia.
 
 ---

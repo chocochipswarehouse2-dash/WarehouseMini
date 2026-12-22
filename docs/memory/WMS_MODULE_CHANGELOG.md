@@ -4,6 +4,13 @@
 
 ---
 
+## v2.92.12 — 22 Desember 2026
+- **Fix Paritas Backend GAS `getArea()` untuk `Warehouse 2` (`F/G/H/I`) & `Staging` (`ONLINE`/`OFFLINE`) + Pembersihan Data Live `271 pcs` `OFFLINE` & Relabel `822` Baris `log_produk` (`gas/fonnte_handler.js`, `gas/Code.js`, `GEMINI.md`, `.agents/skills/wms-inventory-area-location-comparison/SKILL.md`, `.agents/skills/wms-pengecekan-sj-pengiriman-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)**:
+  - **Root Cause Split Row `stok_real_fisik`**: Karena `public.stok_real_fisik` adalah VIEW yang di-`GROUP BY (sku, lokasi, area)`, `getArea()` di GAS (`fonnte_handler.js` & `Code.js`) yang belum mengenali `F/G/H/I` (`Warehouse 2`) maupun `ONLINE`/`OFFLINE` (`Staging`) menyebabkan scan WA untuk rak Warehouse 2 tercatat sebagai `area='Anomali'` (`822` baris `log_produk`: `F: 554`, `G: 95`, `H: 173`), sehingga satu rak terpecah menjadi dua baris (`F007 (Anomali): +4` vs `F007 (Warehouse 2): -2`).
+  - Menambahkan aturan `^[FGHI]-?\d{1,4}$` → `'Warehouse 2'` dan `ONLINE`/`OFFLINE` → `'Staging'` di `gas/fonnte_handler.js` & `gas/Code.js` lalu deploy ulang GAS.
+  - **Data Cleanup Live Supabase (Atas Konfirmasi User)**: (1) menyisipkan `233` baris `OUT` (`271 pcs`, `EXIT-OFFLINE-<SJ>`, `AUTO_STAGE_EXIT|<SJ>|Cleanup Late Stage-In 20:17`) untuk membersihkan `STAGE-IN` telat 22 Des 20:17 WIB pada `TO.OMP.26.12.00349`, `00351`, `00355`, `00356` → sisa `OFFLINE = 0`; (2) mengoreksi label `area = 'Anomali'` → `'Warehouse 2'` pada `822` baris `log_produk` (tanpa `ADJ_IN`/`ADJ_OUT`) → `0` baris `F/G/H/I` berlabel `Anomali`, dan `BF26LTN64MRE@F007` menyatu menjadi `2` (`Warehouse 2`).
+  - Memperbarui aturan & skill (`GEMINI.md` §7, `wms-inventory-area-location-comparison`, `wms-pengecekan-sj-pengiriman-guardrails`, `WMS_FEATURE_REGISTRY.md`).
+
 ## v2.92.11 — 22 Desember 2026
 - **Deteksi & Visibilitas Anomali SKU Tanpa Master / Rusak di Inventory, CSV Export & Upgrade Skill (`src/utils/anomalyUtils.ts`, `src/components/inventory/inventoryModel.ts`, `src/components/inventory/InventoryList.tsx`, `src/components/InventoryView.tsx`, `.agents/skills/wms-product-lookup-integrity/SKILL.md`)**:
   - Memperkuat `isCorruptedSku` untuk mendeteksi karakter ilegal/glitch keyboard scanner (`(`, `)`, `` ` ``, dll. — contoh nyata `F26GTN7)(`HM`).

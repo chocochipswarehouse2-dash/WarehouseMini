@@ -238,3 +238,15 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
   - **`BLOK_F`** STRICT hanya `STUDIO`, `SHOPEE`, `TIKTOK`, `IGLIVE` (teks `"BLOK F"` di kotak lokasi juga dipetakan ke `__BLOK_F__`, bukan dipecah jadi `["BLOK","F"]`).
   - **`F`** (`Warehouse 2`) tampil mandiri sebagai chip **`F`** di samping `G`, `H`.
   - Seluruh zona rentang bernomor (`F`, `G`, `H`, `KF`, `KG`, `KH`, dll.) WAJIB `alphaNumericPrefix: true`, `PERBAIKAN` strict `/^(CC|PMK|DF)-?\d*$/` atau `SORTIR` (tidak menarik typo `CCC006`), `ON_PROGRESS` `/^(NEW|BIS)-?\d+$/`, static list (`STAGING: ONLINE/OFFLINE`) exact match, dan ekspresi teks `compileLocationFilter` **dilarang memakai `.includes()`** agar `"HOPE"` tidak mencocokkan `"SHOPEE"` dan `"CC"` tidak mencocokkan `"CCC006"`.
+
+---
+
+## 13. Paritas Backend GAS `getArea()` untuk `Warehouse 2` (`F/G/H/I`) & `Staging` (`v2.92.12`)
+
+- **Invarian Wajib**: Karena `public.stok_real_fisik` adalah **PostgreSQL VIEW** yang di-`GROUP BY (sku, lokasi, area)` (`tools/sql/master_propagation_trigger.sql`), ketidakcocokan nilai `area` antara **GAS Webhook WA** (`gas/fonnte_handler.js`, `gas/Code.js`) dan **Frontend Picking App** (`getAreaFromLokasi`) akan memecah **1 rak fisik** menjadi **2 baris terpisah** di database (mis. `F007 (Anomali): +4` dan `F007 (Warehouse 2): -2`).
+- **Aturan Wajib di `getArea(lokasi)` (GAS & Frontend)**:
+  - `^[ABCDE]-?\d{1,4}$` → `'Warehouse'`
+  - `^[FGHI]-?\d{1,4}$` → `'Warehouse 2'`
+  - `l === 'ONLINE' || l === 'OFFLINE'` → `'Staging'`
+- **Log Insiden & Pembersihan (`2026-12-22`, `v2.92.12`)**:
+  - Scan WA untuk rak `F/G/H` sebelumnya tercatat sebagai `area='Anomali'` (`822` baris `log_produk`: `F: 554`, `G: 95`, `H: 173`, `339` baris terpecah di `stok_real_fisik`). Diperbaiki dengan menambahkan aturan `Warehouse 2` & `Staging` di `gas/fonnte_handler.js` + `gas/Code.js` (deploy GAS) serta koreksi label `area='Warehouse 2'` pada `822` baris `log_produk` (**nol `ADJ_IN`/`ADJ_OUT`**). Verifikasi akhir: `0` baris `F/G/H/I` berlabel `Anomali`, dan `BF26LTN64MRE@F007` menyatu menjadi `2` (`Warehouse 2`).
