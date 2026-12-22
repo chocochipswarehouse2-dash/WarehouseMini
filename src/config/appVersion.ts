@@ -15,19 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.92.0",
-  "versionCode": 1120,
+  "version": "v2.92.1",
+  "versionCode": 1121,
   "buildDate": "22 Desember 2026",
-  "buildHash": "wms-261222-v1120-1044",
-  "releaseTitle": "WMS v2.92.0 — Retur Barang Menunggu Pickup/Drop & Auto-Selesai Serah Terima",
+  "buildHash": "wms-261222-v1121-1057",
+  "releaseTitle": "WMS v2.92.1 — Auto-Sync Packing Scan Manual & Await Transisi Menunggu Pickup/Drop",
   "releaseNotes": [
-    "Menambahkan tahap & tab Menunggu Pickup/Drop pada Retur Barang ketika Scan Packing Universal berstatus sesuai (tanpa migrasi SQL, disimpan di history_logs)",
-    "Scan Serah Terima Kurir pada paket Retur Barang kini otomatis mengubah status ke Selesai (Selesai (Kurir) bila belum ber-resi manual) serta tersinkron ke tab Semua Pesanan"
+    "Otomatis mencocokkan kanal asli saat petugas memindai No. Pesanan/Resi aktif lewat mode Scan Manual sehingga status tetap berpindah ke Menunggu Pickup/Drop",
+    "Mengubah seluruh update status packing (online_orders, manual_shipment, retur_barang) menjadi await agar tidak gagal diam-diam saat tab ditutup cepat"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.92.0",
+    "versionCode": 1120,
+    "buildDate": "22 Desember 2026",
+    "buildHash": "wms-261222-v1120-1044",
+    "releaseTitle": "WMS v2.92.0 — Retur Barang Menunggu Pickup/Drop & Auto-Selesai Serah Terima",
+    "releaseNotes": [
+      "Menambahkan tahap & tab Menunggu Pickup/Drop pada Retur Barang ketika Scan Packing Universal berstatus sesuai (tanpa migrasi SQL, disimpan di history_logs)",
+      "Scan Serah Terima Kurir pada paket Retur Barang kini otomatis mengubah status ke Selesai (Selesai (Kurir) bila belum ber-resi manual) serta tersinkron ke tab Semua Pesanan"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.91.4",
     "versionCode": 1114,
@@ -112,20 +124,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Size",
       "SKU agar selaras dengan ekspor CSV dan DealPOS",
       "Melebarkan kolom Kategori (13%) dengan tampilan 2 baris (line-clamp-2) dan tooltip penuh saat hover agar nama kategori panjang terbaca jelas"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.90.2",
-    "versionCode": 1102,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1102-1338",
-    "releaseTitle": "WMS v2.90.2 — Audit & Fix Filter Blok F vs Rak F Warehouse 2",
-    "releaseNotes": [
-      "Memisahkan chip Blok F (STUDIO/SHOPEE/TIKTOK/IGLIVE, 3 rak) dari Rak F Warehouse 2 (F001-F044, 41 rak) — chip F kini tampil mandiri di samping G/H",
-      "Teks BLOK F pada input lokasi dipetakan ke __BLOK_F__ agar tidak terpecah menjadi Rak F",
-      "Zona rentang bernomor multi-huruf (KF/KG/KH/dst.) wajib alphaNumericPrefix, PERBAIKAN strict tanpa typo CCC006, static list exact match, dan hapus .includes() mentah (HOPE/IK/CC aman)",
-      "Audit live 577 lokasi & 19 chip lulus 100% tanpa tumpang tindih (Failed: 0)"
     ],
     "minSupportedVersion": "v2.0.0"
   }

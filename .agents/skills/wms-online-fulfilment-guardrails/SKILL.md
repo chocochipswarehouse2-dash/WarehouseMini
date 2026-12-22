@@ -228,6 +228,9 @@ Berlaku seragam di **Shopee**, **TikTok & Tokopedia**, **Website**, **WooCommerc
 18. **Normalisasi & Setup Singkatan Kode Store/Bazaar (`v2.91.3`, `normalizeStoreChannelCode`, `registerCustomStoreCodeAliases`, `storeCodeAliases`)**:
     - Nama cabang DealPOS panjang (seperti `PANAKKUKANG_MALL_MAKASSAR`) wajib dinormalkan menjadi kode singkat (`PNK`, terdaftar di `STORE_CODE_TO_FULL_NAME` sebagai `Panakkukang Mall Makassar`) melalui `normalizeStoreChannelCode` di `getAllStoreStocksForSku`, `resolveStoreFullName`, & `diagnosePickingObstaclesForSkus`.
     - Alias kustom dikelola di `Pengaturan Fulfilment → Prioritas Store & WA` (`OnlineFulfilmentSetup.storeCodeAliases`, 0 migrasi SQL, 0 egress tambahan), dan badge `displayStoreStocks` pada kolom `LOKASI` wajib memakai `max-w-full truncate` + tooltip nama lengkap agar tidak pernah menembus kolom `AKSI`.
+19. **Sinkron Packing `Scan Manual` & Wajib `await` Transisi Status (`v2.92.1`, `saveUniversalPackingRecord`)**:
+    - Ketika petugas tidak sengaja memindai No. Pesanan/Resi aktif di mode **`Scan Manual`** (`source_type === 'manual_packing'`) dengan hasil `sesuai`, `saveUniversalPackingRecord` **WAJIB** melakukan auto-lookup tertarget (`lookupUniversalOrderByCode`) untuk mengaitkan record ke kanal aslinya (`shopee`/`tiktok`/`website`/`woocommerce`/`manual_shipment`/`alteration_repair`/`retur_barang`) dan memindahkan status ke **`Menunggu Pickup/Drop`**.
+    - Seluruh update status packing (`patchOnlineOrdersStatusDirect`, `markManualOrderPackedInDb`, `markReturOrderPackedInDb`) **WAJIB di-`await`** (dilarang *fire-and-forget*) agar penutupan tab cepat tidak membuat pesanan nyangkut di `Sedang Diproses`.
 
 
 

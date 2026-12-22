@@ -2612,17 +2612,34 @@ export async function saveUniversalPackingRecord(params: {
     }
   }
 
+  // Resolusi otomatis jika petugas tidak sengaja memindai No. Pesanan / Resi aktif melalui mode "Scan Manual"
+  // agar status pesanan (Online / Manual Shipment / Alter / Retur) tetap otomatis berpindah ke "Menunggu Pickup/Drop".
+  let effectiveOrder: UniversalOrderRecord = params.order;
+  if (params.order.source === 'manual_packing' && computedStatus === 'sesuai') {
+    const manualCode = String(params.order.order_no || params.order.tracking_no || '').trim();
+    if (manualCode) {
+      try {
+        const lookupRes = await lookupUniversalOrderByCode(manualCode);
+        if (lookupRes.bestMatch && lookupRes.bestMatch.source !== 'manual_packing') {
+          effectiveOrder = lookupRes.bestMatch;
+        }
+      } catch (err) {
+        console.warn('[UniversalPacking] Gagal auto-lookup pesanan dari Scan Manual:', err);
+      }
+    }
+  }
+
   const newRecord: UniversalPackingRecord = {
     id: `PACK-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
     packing_no: generateUniversalPackingNo(),
-    source_type: params.order.source,
-    source_label: params.order.source_label,
-    order_id: params.order.raw_id,
-    order_no: params.order.order_no,
-    tracking_no: params.order.tracking_no,
-    courier_name: params.order.courier_name,
-    recipient_name: params.order.recipient_name,
-    recipient_phone: params.order.recipient_phone,
+    source_type: effectiveOrder.source,
+    source_label: effectiveOrder.source_label,
+    order_id: effectiveOrder.raw_id,
+    order_no: effectiveOrder.order_no,
+    tracking_no: effectiveOrder.tracking_no || params.order.tracking_no,
+    courier_name: effectiveOrder.courier_name || params.order.courier_name,
+    recipient_name: effectiveOrder.recipient_name || params.order.recipient_name,
+    recipient_phone: effectiveOrder.recipient_phone || params.order.recipient_phone,
     operator_name: params.operatorName || 'Admin',
     operator_username: params.operatorUsername || '',
     station_name: params.stationName || 'Meja Packing 1',
@@ -2643,16 +2660,16 @@ export async function saveUniversalPackingRecord(params: {
 
   // Alur baku 5 tahap: Scan Packing CCTV (sesuai) memindahkan pesanan marketplace yang sudah diproses batch
   // ('processing' / 'packed') dari Sedang Diproses -> Menunggu Pickup/Drop ('ready_pickup').
-  // Dilarang memindahkan pesanan yang masih 'new' / 'preorder' (belum diproses batch/belum punya nomor urut).
+  // Wajib di-await agar tidak hilang saat tab ditutup cepat setelah simpan.
   if (
-    isOnlineMarketplaceSource(params.order.source) &&
+    isOnlineMarketplaceSource(effectiveOrder.source) &&
     computedStatus === 'sesuai' &&
-    (params.order.current_status === 'processing' || params.order.current_status === 'packed')
+    (effectiveOrder.current_status === 'processing' || effectiveOrder.current_status === 'packed')
   ) {
-    patchOnlineOrdersStatusDirect(
-      [params.order.raw_id],
+    await patchOnlineOrdersStatusDirect(
+      [effectiveOrder.raw_id],
       'ready_pickup',
-      [params.order.source],
+      [effectiveOrder.source],
       params.operatorName
     ).catch((err) => {
       console.warn('[UniversalPacking] Gagal update status ready_pickup online_orders:', err);
@@ -2662,11 +2679,11 @@ export async function saveUniversalPackingRecord(params: {
   // Manual Shipment / Alteration & Repair: tandai metadata packing di manual_shipment ([STORE_METADATA])
   // agar otomatis berpindah ke tahap "Menunggu Pickup/Drop" tanpa melanggar CHECK constraint status DB.
   if (
-    (params.order.source === 'manual_shipment' || params.order.source === 'alteration_repair') &&
+    (effectiveOrder.source === 'manual_shipment' || effectiveOrder.source === 'alteration_repair') &&
     computedStatus === 'sesuai'
   ) {
-    markManualOrderPackedInDb({
-      idOrNoPesanan: params.order.order_no || params.order.raw_id,
+    await markManualOrderPackedInDb({
+      idOrNoPesanan: effectiveOrder.order_no || effectiveOrder.raw_id,
       packingNo: newRecord.packing_no,
       packedAt: nowIso,
       packedBy: params.operatorName || 'Admin',
@@ -2677,9 +2694,9 @@ export async function saveUniversalPackingRecord(params: {
   }
 
   // Retur Barang: tandai SCAN_PACKING_CCTV di history_logs agar otomatis pindah ke "Menunggu Pickup/Drop"
-  if (params.order.source === 'retur_barang' && computedStatus === 'sesuai') {
-    markReturOrderPackedInDb({
-      noRetur: params.order.order_no || params.order.raw_id,
+  if (effectiveOrder.source === 'retur_barang' && computedStatus === 'sesuai') {
+    await markReturOrderPackedInDb({
+      noRetur: effectiveOrder.order_no || effectiveOrder.raw_id,
       packingNo: newRecord.packing_no,
       packedAt: nowIso,
       packedBy: params.operatorName || 'Admin',
@@ -2690,12 +2707,12 @@ export async function saveUniversalPackingRecord(params: {
   }
 
   // Idempotent Staging Exit (ONLINE) saat Scan Packing selesai ('sesuai') untuk order non-manual
-  if (computedStatus === 'sesuai' && params.order.source !== 'manual_packing') {
+  if (computedStatus === 'sesuai' && effectiveOrder.source !== 'manual_packing') {
     import('./stockReservationService')
       .then(({ triggerIdempotentStagingExit }) =>
         triggerIdempotentStagingExit({
           stagingLoc: 'ONLINE',
-          refCode: params.order.order_no,
+          refCode: effectiveOrder.order_no,
           operator: params.operatorName || 'Packer',
           items: (params.expectedItems || [])
             .filter((it) => it.item_type !== 'packaging' && it.sku)
@@ -2713,15 +2730,15 @@ export async function saveUniversalPackingRecord(params: {
   }
 
   // Auto-Tutup Tugas Picking Kadaluarsa (Kondisi 1: >= 1 pesanan batch selesai Packing -> tutup seluruh zona batch tanpa #OUT palsu)
-  if (computedStatus === 'sesuai' && params.order.source !== 'manual_packing') {
+  if (computedStatus === 'sesuai' && effectiveOrder.source !== 'manual_packing') {
     const closeTargets: string[] = [];
-    if (params.order.batch_id) closeTargets.push(params.order.batch_id);
+    if (effectiveOrder.batch_id) closeTargets.push(effectiveOrder.batch_id);
     if (
-      params.order.source === 'manual_shipment' ||
-      params.order.source === 'alteration_repair' ||
-      params.order.source === 'retur_barang'
+      effectiveOrder.source === 'manual_shipment' ||
+      effectiveOrder.source === 'alteration_repair' ||
+      effectiveOrder.source === 'retur_barang'
     ) {
-      if (params.order.order_no) closeTargets.push(params.order.order_no);
+      if (effectiveOrder.order_no) closeTargets.push(effectiveOrder.order_no);
     }
     if (closeTargets.length > 0) {
       import('./pickingZoneAndAuditService')

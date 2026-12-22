@@ -4,6 +4,11 @@
 
 ---
 
+## v2.92.1 — 22 Desember 2026
+- **Fix Status Pesanan Nyangkut di `Sedang Diproses` Saat Scan Packing via `Scan Manual` & `await` Update Status (`src/services/universalFulfilmentScanService.ts`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
+  - **Root Cause Audit Populasi Nyata (`22` pesanan aktif nyangkut)**: (1) **`8` Online (`261221G93N2TP7`, dll.)** di-scan lewat mode **`Scan Manual · Umum` (`manual_packing`)** sehingga melewati transisi `online_orders → ready_pickup`; (2) **`2` Online (`587936980741489981` TikTok, `261222HCA23C0K` Shopee)** + **`8` Manual Shipment** + **`4` Retur Barang** sudah di-scan mode normal namun gagal sinkron karena sebelumnya `patchOnlineOrdersStatusDirect` / `markManualOrderPackedInDb` / `markReturOrderPackedInDb` dijalankan *fire-and-forget* tanpa `await` (atau sebelum fitur packing retur/manual aktif).
+  - Kini `saveUniversalPackingRecord`: (1) otomatis melakukan `lookupUniversalOrderByCode` sekali saat `source === 'manual_packing' && status === 'sesuai'` untuk mengaitkan kanal asli & memindahkan status ke **`Menunggu Pickup/Drop`** (serta Staging Exit & auto-close picking); dan (2) me-`await` seluruh update status (`online_orders`, `manual_shipment`, `retur_barang`) agar tidak pernah hilang saat tab ditutup cepat.
+
 ## v2.92.0 — 22 Desember 2026
 - **Retur Barang 4 Tahap: `Menunggu Pickup/Drop` (Sudah Packing) & Auto-`Selesai` dari Scan Serah Terima Kurir (`src/services/returBarangService.ts`, `src/services/universalFulfilmentScanService.ts`, `src/services/unifiedOrdersService.ts`, `src/components/PusatResolusi/ReturBarangTab.tsx`, `src/components/PusatResolusi/ReturOrderViews.tsx`)**:
   - Menambahkan helper `getReturPackingInfo`, `getReturHandoverInfo`, `isReturMenungguPickup`, dan `markReturOrderPackedInDb` (tanpa migrasi SQL, memakai `history_logs` JSONB pada `public.retur_barang` & fallback legacy `manual_shipment`).
