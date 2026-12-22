@@ -4,6 +4,11 @@
 
 ---
 
+## v2.92.8 — 22 Desember 2026
+- **Fix Klasifikasi Pembatalan `"pembeli terlambat membayar"` & `"Pengiriman gagal · Paket ditarik CS"` (`src/utils/orderAnalyticsSnapshotCodec.ts`)**:
+  - Memprioritaskan pengecekan eksplisit **`Pembayaran Gagal / Kadaluarsa` (`buyer_payment`)** sebelum regex SLA Penjual, serta menghapus kata polos `terlambat`/`telat`/`late`/`waktu habis` dari kategori `Keterlambatan / SLA Penjual` (`internal`) dan `habis` polos dari `Stok / Varian Kosong`.
+  - Mengecualikan `pengiriman gagal|gagal kirim|belum dibayar|terlambat membayar` dari fallback `paket ditarik|diamankan oleh cs` di `categorizeCancelReason` maupun `classifyCancelResponsibility` agar pembatalan karena kurir/pembeli yang diamankan CS tidak salah masuk ke `Internal / Tim`.
+
 ## v2.92.7 — 22 Desember 2026
 - **Inventory Kolom `GEDUNG`, Sort `LOKASI`/`GEDUNG`/`DIPESAN`/`TERSEDIA`, Filter Qty Ala Excel & Auto-Lepas Lock Saat Pengecekan SJ Selesai (`src/services/gasTarikanMD.ts`, `src/services/rackCapacityService.ts`, `src/components/inventory/inventoryModel.ts`, `src/components/inventory/InventoryList.tsx`, `src/components/InventoryView.tsx`)**:
   - **Auto-Lepas Lock `Dipesan` dari Pengecekan SJ**: `submitPengecekanSJ` kini otomatis memanggil `autoClosePickingTasksForBatches([cleanNoSj], 'packed_or_shipped')` + `invalidateBinReservationsCache()` (non-blocking) saat SJ disimpan berstatus `selesai`, agar lock `Dipesan` seperti `TO.OMP.26.12.00352` tidak menunggu TTL 24 jam.

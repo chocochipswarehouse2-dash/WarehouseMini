@@ -1,9 +1,9 @@
 {
-  "version": "v2.92.7",
-  "versionCode": 1127,
+  "version": "v2.92.8",
+  "versionCode": 1128,
   "buildDate": "22 Desember 2026",
-  "buildHash": "wms-261222-v1127-1749",
-  "releaseTitle": "WMS v2.92.7 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261222-v1128-1939",
+  "releaseTitle": "WMS v2.92.8 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
     "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",

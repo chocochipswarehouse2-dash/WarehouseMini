@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.92.7",
-  "versionCode": 1127,
+  "version": "v2.92.8",
+  "versionCode": 1128,
   "buildDate": "22 Desember 2026",
-  "buildHash": "wms-261222-v1127-1749",
-  "releaseTitle": "WMS v2.92.7 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261222-v1128-1939",
+  "releaseTitle": "WMS v2.92.8 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
     "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
@@ -29,6 +29,19 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.92.7",
+    "versionCode": 1127,
+    "buildDate": "22 Desember 2026",
+    "buildHash": "wms-261222-v1127-1749",
+    "releaseTitle": "WMS v2.92.7 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
+      "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
+      "Telah menyinkronkan 22/22 pesanan lama yang sudah packing SESUAI ke Menunggu Pickup/Drop"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.92.6",
     "versionCode": 1126,
@@ -115,18 +128,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Menambahkan tahap & tab Menunggu Pickup/Drop pada Retur Barang ketika Scan Packing Universal berstatus sesuai (tanpa migrasi SQL, disimpan di history_logs)",
       "Scan Serah Terima Kurir pada paket Retur Barang kini otomatis mengubah status ke Selesai (Selesai (Kurir) bila belum ber-resi manual) serta tersinkron ke tab Semua Pesanan"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.91.4",
-    "versionCode": 1114,
-    "buildDate": "22 Desember 2026",
-    "buildHash": "wms-261222-v1114-1008",
-    "releaseTitle": "WMS v2.91.4 — Tombol Copas / CSV & Auto-Paste Display Gantung/Stock",
-    "releaseNotes": [
-      "Menambahkan tombol Copas / CSV tepat di samping input tambah Display Gantung/Stock yang langsung mengarah ke studio & jenis display aktif",
-      "Menambahkan auto-paste multi-baris/tab pada input tambah serta memastikan modal tambah massal memakai shrink-0 dan min-h-0"
     ],
     "minSupportedVersion": "v2.0.0"
   }

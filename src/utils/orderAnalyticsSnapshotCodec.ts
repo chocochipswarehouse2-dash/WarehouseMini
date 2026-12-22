@@ -341,30 +341,41 @@ export type CancelResponsibility = 'internal' | 'buyer_payment' | 'courier_other
 export function categorizeCancelReason(rawReason?: string | null): string {
   const s = String(rawReason || '').trim().toLowerCase();
   if (!s || s === '-') return 'Tanpa Keterangan / Sistem';
-  // 1. Internal — Stok / Varian Kosong
-  if (/(produk habis|stok|stock|habis|kosong|sold|out of stock|varian tidak tersedia|barang kosong)/.test(s)) {
+  // 1. Pembayaran Gagal / Kadaluarsa (prioritas eksplisit SEBELUM SLA Penjual agar "pembeli terlambat membayar" tidak salah masuk Internal!)
+  if (
+    /(belum dibayar|terlambat membayar|pembeli terlambat bayar|telat bayar|pembayaran gagal|gagal bayar|unpaid|payment fail|payment expired|pembayaran kadaluarsa)/.test(
+      s
+    )
+  ) {
+    return 'Pembayaran Gagal / Kadaluarsa';
+  }
+  // 2. Internal — Stok / Varian Kosong (hindari "habis" polos agar "waktu habis" tidak salah masuk Stok Kosong)
+  if (/(produk habis|stok habis|barang habis|stok|stock|kosong|sold|out of stock|varian tidak tersedia|barang kosong)/.test(s)) {
     return 'Stok / Varian Kosong';
   }
-  // 2. Internal — Keterlambatan / SLA Penjual (WAJIB dicek SEBELUM "otomatis oleh sistem"!)
+  // 3. Internal — Keterlambatan / SLA Penjual (hanya keterlambatan pengiriman/penjual, bukan pembeli terlambat bayar)
   if (
-    /(penjual gagal mengirim|penjual tidak mengatur pengiriman|gagal mengirimkan pesanan tepat waktu|tidak mengatur pengiriman tepat waktu|melewati batas pengiriman|telat kirim|terlambat kirim|terlambat|telat|pre.?order|overdue|late|waktu habis)/.test(
+    /(penjual gagal mengirim|penjual tidak mengatur pengiriman|gagal mengirimkan pesanan tepat waktu|tidak mengatur pengiriman tepat waktu|melewati batas pengiriman|telat kirim|terlambat kirim|batas waktu kirim|pre.?order|overdue|late ship)/.test(
       s
     )
   ) {
     return 'Keterlambatan / SLA Penjual';
   }
-  // 3. Internal — Dibatalkan Penjual / CS (jangan salah klasifikasi bila alasan utamanya "Dibatalkan oleh Pembeli" lalu ditarik CS!)
+  // 4. Internal — Dibatalkan Penjual / CS (kecualikan alasan utama pembeli / kurir / pembayaran meski diikuti catatan penarikan CS)
   if (/(dibatalkan oleh penjual|seller cancel|kesalahan penjual)/.test(s)) {
     return 'Dibatalkan Penjual / Internal';
   }
-  if (/(paket ditarik|diamankan oleh cs)/.test(s) && !/(dibatalkan oleh pembeli|buyer|\(user\))/.test(s)) {
+  if (
+    /(paket ditarik|diamankan oleh cs)/.test(s) &&
+    !/(dibatalkan oleh pembeli|buyer|\(user\)|pengiriman gagal|gagal kirim|belum dibayar|terlambat membayar)/.test(s)
+  ) {
     return 'Dibatalkan Penjual / Internal';
   }
-  // 4. Pembayaran Gagal / Kadaluarsa
-  if (/(belum dibayar|terlambat membayar|bayar|unpaid|payment|pembayaran|kadaluarsa|expired|auto.?cancel)/.test(s)) {
+  // 5. Pembayaran Gagal / Kadaluarsa (umum)
+  if (/(bayar|unpaid|payment|pembayaran|kadaluarsa|expired|auto.?cancel)/.test(s)) {
     return 'Pembayaran Gagal / Kadaluarsa';
   }
-  // 5. Dibatalkan Pembeli
+  // 6. Dibatalkan Pembeli
   if (
     /(dibatalkan oleh pembeli|pembeli|buyer|\(user\)|need to change|berubah pikiran|ubah pesanan|salah pilih|ganti alamat|pesan ulang|duplikat|double|tidak jadi|tidak perlu lagi|menemukan yang lebih murah|harga yang lebih terjangkau|voucher|cancel by customer|permintaan)/.test(
       s
@@ -372,7 +383,7 @@ export function categorizeCancelReason(rawReason?: string | null): string {
   ) {
     return 'Dibatalkan Pembeli';
   }
-  // 6. Kendala Kurir / Alamat
+  // 7. Kendala Kurir / Alamat
   if (/(kurir|pickup|pick.?up|alamat tidak|tidak terjangkau|gagal kirim|pengiriman|ekspedisi|driver)/.test(s)) {
     return 'Kendala Kurir / Alamat';
   }
@@ -395,12 +406,13 @@ export function classifyCancelResponsibility(
     return 'buyer_payment';
   }
   const s = String(rawReason || '').toLowerCase();
-  const isBuyerCancel = /(dibatalkan oleh pembeli|buyer|\(user\))/.test(s);
+  const isNonInternalReason =
+    /(dibatalkan oleh pembeli|buyer|\(user\)|pengiriman gagal|gagal kirim|belum dibayar|terlambat membayar)/.test(s);
   if (
-    /(produk habis|stok|habis|dibatalkan oleh penjual|penjual gagal mengirim|penjual tidak mengatur pengiriman|kesalahan penjual)/.test(
+    /(produk habis|stok habis|barang habis|stok|dibatalkan oleh penjual|penjual gagal mengirim|penjual tidak mengatur pengiriman|kesalahan penjual)/.test(
       s
     ) ||
-    (!isBuyerCancel && /(paket ditarik|diamankan oleh cs)/.test(s))
+    (!isNonInternalReason && /(paket ditarik|diamankan oleh cs)/.test(s))
   ) {
     return 'internal';
   }
