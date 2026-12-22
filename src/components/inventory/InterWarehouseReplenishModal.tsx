@@ -134,10 +134,9 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
   const [maxItemsLimit, setMaxItemsLimit] = useState<number>(80);
   const [showFiltersMobile, setShowFiltersMobile] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [viewMode, setViewMode] = useState<'ROUTE' | 'LIST' | 'TARGET'>('ROUTE');
+  const [viewMode, setViewMode] = useState<'ROUTE' | 'LIST'>('ROUTE');
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [customQtyByKey, setCustomQtyByKey] = useState<Record<string, number>>({});
-  const [customTargetByKey, setCustomTargetByKey] = useState<Record<string, string>>({});
   const [note, setNote] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [createdRecord, setCreatedRecord] = useState<TransferPickingMetaRecord | null>(null);
@@ -266,34 +265,30 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
     if (!isOpen || !plan) return;
     const keys = new Set<string>();
     const qtyInit: Record<string, number> = {};
-    const targetInit: Record<string, string> = {};
     for (const it of plan.items) {
       keys.add(it.key);
       qtyInit[it.key] = it.recommendedQty;
-      targetInit[it.key] = it.toLokasi;
     }
     setSelectedKeys(keys);
     setCustomQtyByKey(qtyInit);
-    setCustomTargetByKey(targetInit);
   }, [isOpen, plan]);
 
   const visibleItems = useMemo(() => {
     if (!isOpen || !plan) return [];
     const q = searchQuery.trim();
     if (!q) return plan.items;
-    return plan.items.filter((it) => {
-      const dest = customTargetByKey[it.key] || it.toLokasi;
-      return partialSearchMatch(
+    return plan.items.filter((it) =>
+      partialSearchMatch(
         q,
         it.sku,
         it.nama_produk,
         it.size,
         it.fromLokasi,
-        dest,
+        toWhName,
         it.categoryLabel
-      );
-    });
-  }, [isOpen, plan, searchQuery, customTargetByKey]);
+      )
+    );
+  }, [isOpen, plan, searchQuery, toWhName]);
 
   const selectionSummary = useMemo(() => {
     if (!isOpen || !plan) {
@@ -302,13 +297,11 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
         totalPcs: 0,
         uniqueSkus: 0,
         sourceRackCount: 0,
-        targetRackCount: 0,
       };
     }
     const checkedItems: InterWarehouseTransferItem[] = [];
     const skuSet = new Set<string>();
     const srcSet = new Set<string>();
-    const dstSet = new Set<string>();
     let totalPcs = 0;
 
     for (const it of plan.items) {
@@ -316,11 +309,9 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
       const rawQ = customQtyByKey[it.key] ?? it.recommendedQty;
       const qty = Math.max(0, Math.min(it.sourceLocAvailableQty, Math.floor(Number(rawQ) || 0)));
       if (qty <= 0) continue;
-      const dest = (customTargetByKey[it.key] || it.toLokasi).trim().toUpperCase();
-      checkedItems.push({ ...it, recommendedQty: qty, toLokasi: dest });
+      checkedItems.push({ ...it, recommendedQty: qty, toLokasi: '' });
       skuSet.add(it.sku);
       srcSet.add(it.fromLokasi.toUpperCase());
-      dstSet.add(dest);
       totalPcs += qty;
     }
 
@@ -329,9 +320,8 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
       totalPcs,
       uniqueSkus: skuSet.size,
       sourceRackCount: srcSet.size,
-      targetRackCount: dstSet.size,
     };
-  }, [isOpen, plan, selectedKeys, customQtyByKey, customTargetByKey]);
+  }, [isOpen, plan, selectedKeys, customQtyByKey]);
 
   const groupedItems = useMemo(() => {
     if (!isOpen || viewMode === 'LIST') return [];
@@ -340,14 +330,13 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
       { key: string; header: string; sub: string; items: InterWarehouseTransferItem[]; pcs: number }
     >();
     for (const it of visibleItems) {
-      const dest = customTargetByKey[it.key] || it.toLokasi;
-      const gKey = viewMode === 'ROUTE' ? `${it.fromLokasi}__${dest}` : dest;
+      const gKey = it.fromLokasi;
       let grp = map.get(gKey);
       if (!grp) {
         grp = {
           key: gKey,
-          header: viewMode === 'ROUTE' ? `${it.fromLokasi} → ${dest}` : `Tujuan ${dest}`,
-          sub: viewMode === 'ROUTE' ? `${it.fromArea} → ${it.toArea}` : `${it.toArea} · ${it.toCategory}`,
+          header: `Rak Asal ${it.fromLokasi}`,
+          sub: `${it.fromArea} → ${toWhName}`,
           items: [],
           pcs: 0,
         };
@@ -362,7 +351,7 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
     return Array.from(map.values()).sort((a, b) =>
       a.header.localeCompare(b.header, undefined, { numeric: true })
     );
-  }, [isOpen, viewMode, visibleItems, customTargetByKey, selectedKeys, customQtyByKey]);
+  }, [isOpen, viewMode, visibleItems, toWhName, selectedKeys, customQtyByKey]);
 
   if (!isOpen || !plan) return null;
 
@@ -402,9 +391,7 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
       direction,
       fromBuildingName: fromWhName,
       toBuildingName: toWhName,
-      title: isReplenishMode
-        ? `Replenish ${fromWhName} → ${toWhName}`
-        : `Tarik ${fromWhName} → ${toWhName}`,
+      title: `${fromWhName} to ${toWhName}`,
       createdBy: currentUser,
       createdAt: new Date().toISOString(),
       note: note.trim() || undefined,
@@ -413,7 +400,7 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
         nama_produk: it.nama_produk,
         size: it.size,
         fromLokasi: it.fromLokasi,
-        toLokasi: it.toLokasi,
+        toLokasi: '',
         qty: it.recommendedQty,
         reason: it.reasonLabel,
       })),
@@ -450,7 +437,7 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
           nama_produk: it.nama_produk,
           size: it.size,
           fromLokasi: it.fromLokasi,
-          toLokasi: it.toLokasi,
+          toLokasi: '',
           qty: it.recommendedQty,
           reason: it.reasonLabel,
         })),
@@ -481,7 +468,6 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
   const renderItemRow = (it: InterWarehouseTransferItem) => {
     const isChecked = selectedKeys.has(it.key);
     const chosenQty = customQtyByKey[it.key] ?? it.recommendedQty;
-    const chosenTarget = customTargetByKey[it.key] || it.toLokasi;
     const badgeCls =
       it.urgency === 'KRITIS_KOSONG'
         ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800'
@@ -592,29 +578,9 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
                   {it.fromLokasi}
                 </span>
                 <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
-                <select
-                  value={chosenTarget}
-                  disabled={!isChecked}
-                  onChange={(e) =>
-                    setCustomTargetByKey((prev) => ({ ...prev, [it.key]: e.target.value }))
-                  }
-                  className="px-1.5 py-0.5 rounded bg-indigo-50/70 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 font-mono font-bold text-[11px] text-indigo-800 dark:text-indigo-200 disabled:opacity-50 cursor-pointer"
-                  aria-label={`Rak tujuan untuk ${it.sku}`}
-                >
-                  {!plan.availableTargetRacks.some((r) => r.lokasi === it.toLokasi) && (
-                    <option value={it.toLokasi}>{it.toLokasi}</option>
-                  )}
-                  {plan.availableTargetRacks.slice(0, 120).map((r) => (
-                    <option key={r.lokasi} value={r.lokasi}>
-                      {r.lokasi} ({r.category}, sisa {r.freeSpace})
-                    </option>
-                  ))}
-                </select>
-                {it.matchedExistingTargetRack && (
-                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold hidden sm:inline">
-                    Satukan rak
-                  </span>
-                )}
+                <span className="px-1.5 py-0.5 rounded bg-indigo-50/70 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 font-bold text-[11px] text-indigo-800 dark:text-indigo-200">
+                  {toWhName}
+                </span>
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
@@ -792,7 +758,7 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
               <div className="flex justify-between gap-2">
                 <span className="text-slate-500">Rute Gedung</span>
                 <span className="font-bold text-slate-900 dark:text-white">
-                  {createdRecord.fromBuildingName} → {createdRecord.toBuildingName}
+                  {createdRecord.fromBuildingName} to {createdRecord.toBuildingName}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
@@ -1185,7 +1151,7 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
                     </strong>
                     <span className="text-slate-300 dark:text-slate-700">|</span>
                     <span>
-                      {selectionSummary.sourceRackCount} asal → {selectionSummary.targetRackCount} tujuan
+                      {selectionSummary.sourceRackCount} rak asal → {toWhName}
                     </span>
                     {plan.criticalEmptyCount > 0 && (
                       <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 font-bold font-sans">
@@ -1227,8 +1193,7 @@ export const InterWarehouseReplenishModal: React.FC<InterWarehouseReplenishModal
                   <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-0.5">
                     {(
                       [
-                        { id: 'ROUTE', label: 'Per Rute' },
-                        { id: 'TARGET', label: 'Per Tujuan' },
+                        { id: 'ROUTE', label: 'Per Rak Asal' },
                         { id: 'LIST', label: 'Daftar' },
                       ] as const
                     ).map((m) => (

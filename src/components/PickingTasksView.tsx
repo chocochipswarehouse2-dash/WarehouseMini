@@ -2473,7 +2473,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
             nama_produk: resolveProductName(it.sku, it.nama_produk),
             size: resolveProductSize(it.sku, it.size),
             fromLokasi: it.lokasi || '-',
-            toLokasi: '-',
+            toLokasi: '',
             qty: Number(it.qty_req) || 1,
           })),
         };
@@ -8186,7 +8186,13 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
                         const tMeta = transferMetaMap[sjUpper];
                         const tBadge = getTransferDirectionBadge(sjUpper, tMeta);
                         if (!tBadge) return null;
-                        const destCount = tMeta ? new Set(tMeta.items.map((x) => x.toLokasi)).size : 0;
+                        const destCount = tMeta
+                          ? new Set(
+                              tMeta.items
+                                .map((x) => String(x.toLokasi || '').trim())
+                                .filter((v) => v && v !== '-')
+                            ).size
+                          : 0;
                         return (
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${tBadge.colorCls}`}>
                             {tBadge.shortLabel}

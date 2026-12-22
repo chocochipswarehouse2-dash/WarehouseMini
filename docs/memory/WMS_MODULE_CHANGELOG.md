@@ -4,6 +4,12 @@
 
 ---
 
+## v2.92.6 — 22 Desember 2026
+- **Penyederhanaan Modul Replenish / Tarik Antar Gedung Tanpa Alokasi Rak Tujuan (`src/services/interWarehouseTransferService.ts`, `src/components/inventory/InterWarehouseReplenishModal.tsx`, `src/components/PickingTasksView.tsx`)**:
+  - Menambahkan `isAreaOnlyTransferDirection` pada `interWarehouseTransferService.ts`: untuk 4 arah antar gedung (`RPL-`, `RP2-`, `TRK-`, `TK2-`), tugas picking menggunakan deskripsi tujuan gedung/area (`Warehouse 2 to Warehouse 1`) dan `toLokasi: ''` (tidak mengunci rak tujuan). Alur Relokasi Rak (`RLK-`, `RELOCATION`) tetap mempertahankan 8 kolom `Rak Asal` & `Rak Tujuan`.
+  - Memperbarui cetakan SJ Picking A4 (`printTransferPickingSuratJalanA4`) untuk mode antar gedung menjadi tabel **7 kolom tanpa kolom `Rak Tujuan`**, dikelompokkan per `RAK ASAL`, dengan QR lokal **`#OUT <invoice_picking>`** tetap utuh agar scan WA Grup otomatis menyinkronkan Tugas Picking.
+  - Memperbarui `buildTransferWhatsAppMessage`, `InterWarehouseReplenishModal` (badge tujuan area `{toWhName}`, mode tampilan `Per Rak Asal` & `Daftar`, hapus dropdown `Rak Tujuan`), dan badge `PickingTasksView` (tanpa `· 0 rak tujuan`). Tidak mengubah Staging maupun parser/prefix WA GAS.
+
 ## v2.92.5 — 22 Desember 2026
 - **Akses Update Database Master (2 File CSV) Dibuka untuk Admin / Superadmin (`src/services/permissions.ts`, `src/components/UpdateDatabaseModal.tsx`, `src/components/SettingsModal.tsx`)**:
   - Memperluas `canAccessUpdateDatabase` (serta guard notifikasi `update-db-` / `pengaturan_sistem` di `canReceiveNotificationForTarget`) agar mengizinkan akun **Admin / Superadmin** (`admin`, `admin2`, `chocoadm`, `role: superadmin`) selain `warehouse`, sambil tetap memblokir akun Store/Outlet (`isStoreAccountSession`).

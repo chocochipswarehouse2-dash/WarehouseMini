@@ -43,6 +43,12 @@ let memoryMetaStore: TransferMetaStore | null = null;
 let memoryMetaFetchedAt = 0;
 let inflightMetaPromise: Promise<TransferMetaStore> | null = null;
 
+export function isAreaOnlyTransferDirection(
+  direction?: InterWarehouseDirection | 'RELOCATION' | null
+): boolean {
+  return direction !== 'RELOCATION';
+}
+
 export function isInterWarehouseOrRackTransferSj(noSj?: string | null): boolean {
   const clean = String(noSj || '').trim().toUpperCase();
   return /^(RPL|RP2|TRK|TK2|RLK)-/.test(clean);
@@ -260,12 +266,10 @@ export async function createInterWarehousePickingTaskAndMeta(params: {
     .trim()
     .toUpperCase();
 
-  const title =
-    params.direction === 'REPLENISH_TO_MAIN' || params.direction === 'REPLENISH_KOLI_TO_WH2'
-      ? `Replenish ${params.fromBuildingName} → ${params.toBuildingName}`
-      : params.direction === 'PULL_FROM_MAIN' || params.direction === 'PULL_WH2_TO_KOLI'
-      ? `Tarik ${params.fromBuildingName} → ${params.toBuildingName}`
-      : `Relokasi & Refill Rak`;
+  const areaOnly = isAreaOnlyTransferDirection(params.direction);
+  const title = areaOnly
+    ? `${params.fromBuildingName} to ${params.toBuildingName}`
+    : `Relokasi & Refill Rak`;
 
   // Aggregate by (sku, fromLokasi) ONLY if duplicate exact source+sku exists;
   // picking_list.lokasi stores exact source rack so scanner #OUT stays 100% accurate.
@@ -294,7 +298,7 @@ export async function createInterWarehousePickingTaskAndMeta(params: {
       ...it,
       sku: it.sku.trim().toUpperCase(),
       fromLokasi: it.fromLokasi.trim().toUpperCase(),
-      toLokasi: it.toLokasi.trim().toUpperCase(),
+      toLokasi: areaOnly ? '' : it.toLokasi.trim().toUpperCase(),
       size: it.size && it.size !== '-' ? it.size : '-',
       qty: Math.max(1, Math.round(Number(it.qty) || 1)),
     })),
@@ -328,13 +332,14 @@ export interface GroupedTransferRoute {
 }
 
 export function groupTransferItemsByRoute(
-  items: TransferRouteItemMeta[]
+  items: TransferRouteItemMeta[],
+  groupBySourceOnly = false
 ): GroupedTransferRoute[] {
   const map = new Map<string, GroupedTransferRoute>();
   for (const it of items || []) {
     const from = (it.fromLokasi || '-').trim().toUpperCase();
-    const to = (it.toLokasi || '-').trim().toUpperCase();
-    const key = `${from}::${to}`;
+    const to = groupBySourceOnly ? '' : (it.toLokasi || '-').trim().toUpperCase();
+    const key = groupBySourceOnly ? from : `${from}::${to}`;
     let grp = map.get(key);
     if (!grp) {
       grp = { routeKey: key, fromLokasi: from, toLokasi: to, items: [], totalPcs: 0 };
@@ -346,12 +351,15 @@ export function groupTransferItemsByRoute(
   return Array.from(map.values()).sort(
     (a, b) =>
       a.fromLokasi.localeCompare(b.fromLokasi, undefined, { numeric: true }) ||
-      a.toLokasi.localeCompare(b.toLokasi, undefined, { numeric: true })
+      (groupBySourceOnly
+        ? 0
+        : a.toLokasi.localeCompare(b.toLokasi, undefined, { numeric: true }))
   );
 }
 
 export function buildTransferWhatsAppMessage(record: TransferPickingMetaRecord): string {
-  const routes = groupTransferItemsByRoute(record.items);
+  const areaOnly = isAreaOnlyTransferDirection(record.direction);
+  const routes = groupTransferItemsByRoute(record.items, areaOnly);
   const totalPcs = record.items.reduce((s, i) => s + (Number(i.qty) || 0), 0);
   const uniqueSkus = new Set(record.items.map((i) => i.sku)).size;
   const headerEmoji =
@@ -371,7 +379,9 @@ export function buildTransferWhatsAppMessage(record: TransferPickingMetaRecord):
     `*${headerEmoji} ${heading}*`,
     `No. SJ   : \`${record.no_sj}\``,
     record.invoice_picking ? `Antrian  : \`${record.invoice_picking}\`` : '',
-    `Rute     : *${record.fromBuildingName} ➔ ${record.toBuildingName}*`,
+    areaOnly
+      ? `Tujuan   : *${record.fromBuildingName} to ${record.toBuildingName}*`
+      : `Rute     : *${record.fromBuildingName} ➔ ${record.toBuildingName}*`,
     `Tanggal  : ${new Date(record.createdAt).toLocaleString('id-ID', {
       day: '2-digit',
       month: 'short',
@@ -380,14 +390,20 @@ export function buildTransferWhatsAppMessage(record: TransferPickingMetaRecord):
       minute: '2-digit',
     })}`,
     `Pembuat  : ${formatOperatorWithPersonName(record.createdBy)}`,
-    `Total    : *${uniqueSkus} SKU / ${totalPcs} pcs* (${routes.length} rute rak)`,
+    areaOnly
+      ? `Total    : *${uniqueSkus} SKU / ${totalPcs} pcs* (${routes.length} rak asal)`
+      : `Total    : *${uniqueSkus} SKU / ${totalPcs} pcs* (${routes.length} rute rak)`,
     ``,
     `📋 *DAFTAR BARANG:*`,
   ].filter((l) => l !== '');
 
   let num = 1;
   for (const r of routes) {
-    lines.push(`\n*RUTE [${r.fromLokasi}] ➔ [${r.toLokasi}] (${r.totalPcs} pcs)*`);
+    lines.push(
+      areaOnly
+        ? `\n*RAK ASAL [${r.fromLokasi}] (${r.totalPcs} pcs)*`
+        : `\n*RUTE [${r.fromLokasi}] ➔ [${r.toLokasi}] (${r.totalPcs} pcs)*`
+    );
     for (const it of r.items) {
       const sz = it.size && it.size !== '-' ? it.size : 'ALL';
       lines.push(
@@ -395,7 +411,9 @@ export function buildTransferWhatsAppMessage(record: TransferPickingMetaRecord):
           `   ├ Size   : *${sz}*\n` +
           `   ├ SKU    : \`${it.sku}\`\n` +
           `   ├ QTY    : *${it.qty} pcs*\n` +
-          `   └ Lokasi : *${r.fromLokasi}* ➔ *${r.toLokasi}*`
+          (areaOnly
+            ? `   └ Rak Asal : *${r.fromLokasi}*`
+            : `   └ Lokasi : *${r.fromLokasi}* ➔ *${r.toLokasi}*`)
       );
     }
   }
@@ -403,7 +421,9 @@ export function buildTransferWhatsAppMessage(record: TransferPickingMetaRecord):
   if (record.invoice_picking) {
     lines.push(
       `\nScan WA setelah ambil: \`#OUT ${record.invoice_picking}\``,
-      `Setelah taruh di rak tujuan, scan \`#IN <RAK TUJUAN>\`.`
+      areaOnly
+        ? `Setelah tiba di ${record.toBuildingName}, simpan ke rak tujuan via Putaway atau scan #IN + #LOK [Rak Tujuan].`
+        : `Setelah taruh di rak tujuan, scan \`#IN <RAK TUJUAN>\`.`
     );
   }
   return lines.join('\n');
@@ -418,11 +438,12 @@ export async function printTransferPickingSuratJalanA4(
   record: TransferPickingMetaRecord
 ): Promise<void> {
   if (typeof document === 'undefined') return;
-  const routes = groupTransferItemsByRoute(record.items);
+  const areaOnly = isAreaOnlyTransferDirection(record.direction);
+  const routes = groupTransferItemsByRoute(record.items, areaOnly);
   const totalPcs = record.items.reduce((s, i) => s + (Number(i.qty) || 0), 0);
   const uniqueSkus = new Set(record.items.map((i) => i.sku)).size;
   const uniqueFrom = new Set(record.items.map((i) => i.fromLokasi)).size;
-  const uniqueTo = new Set(record.items.map((i) => i.toLokasi)).size;
+  const uniqueTo = new Set(record.items.map((i) => i.toLokasi).filter(Boolean)).size;
 
   const invCode = (record.invoice_picking || '').trim().toUpperCase();
   const qrPayload = invCode ? `#OUT ${invCode}` : `#OUT ${record.no_sj}`;
@@ -456,7 +477,15 @@ export async function printTransferPickingSuratJalanA4(
   let rowNum = 1;
   const bodyRowsHtml = routes
     .map((r, rIdx) => {
-      const routeHeader = `
+      const routeHeader = areaOnly
+        ? `
+        <tr style="background:#f1f5f9;">
+          <td colspan="7" style="padding:6px 8px;border:1px solid #000;font-size:10.5px;font-weight:900;">
+            RAK ASAL #${rIdx + 1}: [ ${escapeHtml(r.fromLokasi)} ]
+            &nbsp;&nbsp;&middot;&nbsp;&nbsp; ${r.items.length} SKU / ${r.totalPcs} pcs
+          </td>
+        </tr>`
+        : `
         <tr style="background:#f1f5f9;">
           <td colspan="8" style="padding:6px 8px;border:1px solid #000;font-size:10.5px;font-weight:900;">
             RUTE #${rIdx + 1}: DARI [ ${escapeHtml(r.fromLokasi)} ] &nbsp;&rarr;&nbsp; KE [ ${escapeHtml(r.toLokasi)} ]
@@ -467,7 +496,20 @@ export async function printTransferPickingSuratJalanA4(
         .map((it) => {
           const cleanName = resolveProductName(it.sku, it.nama_produk) || it.nama_produk || it.sku;
           const sz = it.size && it.size !== '-' ? it.size : 'ALL';
-          return `
+          return areaOnly
+            ? `
+            <tr>
+              <td style="padding:5px 6px;border:1px solid #000;text-align:center;font-family:monospace;">${rowNum++}</td>
+              <td style="padding:5px 6px;border:1px solid #000;text-align:center;font-family:monospace;font-weight:900;background:#f8fafc;">${escapeHtml(r.fromLokasi)}</td>
+              <td style="padding:5px 6px;border:1px solid #000;font-family:monospace;font-weight:700;">${escapeHtml(it.sku)}</td>
+              <td style="padding:5px 6px;border:1px solid #000;font-weight:600;">${escapeHtml(cleanName)}</td>
+              <td style="padding:5px 6px;border:1px solid #000;text-align:center;font-weight:700;">${escapeHtml(sz)}</td>
+              <td style="padding:5px 6px;border:1px solid #000;text-align:right;font-family:monospace;font-weight:900;">${it.qty}</td>
+              <td style="padding:5px 6px;border:1px solid #000;text-align:center;font-size:9.5px;font-family:monospace;white-space:nowrap;">
+                [ &nbsp; ] #OUT
+              </td>
+            </tr>`
+            : `
             <tr>
               <td style="padding:5px 6px;border:1px solid #000;text-align:center;font-family:monospace;">${rowNum++}</td>
               <td style="padding:5px 6px;border:1px solid #000;text-align:center;font-family:monospace;font-weight:900;background:#f8fafc;">${escapeHtml(r.fromLokasi)}</td>
@@ -520,7 +562,11 @@ export async function printTransferPickingSuratJalanA4(
       <div class="brand">WMS CHOCOCHIPS</div>
       <div class="doc-title">${escapeHtml(docTitle)}</div>
       <div class="route-line">
-        <strong>Rute Gedung:</strong> ${escapeHtml(record.fromBuildingName)} &rarr; ${escapeHtml(record.toBuildingName)}
+        ${
+          areaOnly
+            ? `<strong>Tujuan:</strong> ${escapeHtml(record.fromBuildingName)} to ${escapeHtml(record.toBuildingName)}`
+            : `<strong>Rute Gedung:</strong> ${escapeHtml(record.fromBuildingName)} &rarr; ${escapeHtml(record.toBuildingName)}`
+        }
       </div>
       <div style="margin-top:4px;font-family:monospace;font-size:10.5px;">
         <strong>NO. SJ:</strong> ${escapeHtml(record.no_sj)}
@@ -547,8 +593,12 @@ export async function printTransferPickingSuratJalanA4(
       <div class="meta-val">${totalPcs} pcs</div>
     </div>
     <div class="meta-col">
-      <div class="meta-label">Rute Rak</div>
-      <div class="meta-val">${uniqueFrom} Asal &rarr; ${uniqueTo} Tujuan</div>
+      <div class="meta-label">${areaOnly ? 'Rak Asal & Tujuan' : 'Rute Rak'}</div>
+      <div class="meta-val">${
+        areaOnly
+          ? `${uniqueFrom} Rak Asal &rarr; ${escapeHtml(record.toBuildingName)}`
+          : `${uniqueFrom} Asal &rarr; ${uniqueTo} Tujuan`
+      }</div>
     </div>
   </div>
 
@@ -556,19 +606,19 @@ export async function printTransferPickingSuratJalanA4(
     <thead>
       <tr>
         <th style="width:28px;text-align:center;">No</th>
-        <th style="width:62px;text-align:center;">Rak Asal</th>
-        <th style="width:62px;text-align:center;">Rak Tujuan</th>
-        <th style="width:110px;">Kode SKU</th>
+        <th style="width:68px;text-align:center;">Rak Asal</th>
+        ${areaOnly ? '' : '<th style="width:62px;text-align:center;">Rak Tujuan</th>'}
+        <th style="width:118px;">Kode SKU</th>
         <th>Nama Produk</th>
         <th style="width:46px;text-align:center;">Size</th>
         <th style="width:46px;text-align:right;">Qty</th>
-        <th style="width:108px;text-align:center;">Ceklis Scan</th>
+        <th style="width:${areaOnly ? '84px' : '108px'};text-align:center;">Ceklis Scan</th>
       </tr>
     </thead>
     <tbody>
       ${bodyRowsHtml}
       <tr style="background:#f1f5f9;font-weight:900;">
-        <td colspan="6" style="padding:6px 8px;border:1px solid #000;text-align:right;text-transform:uppercase;font-size:10px;">Total Keseluruhan (${uniqueSkus} SKU)</td>
+        <td colspan="${areaOnly ? 5 : 6}" style="padding:6px 8px;border:1px solid #000;text-align:right;text-transform:uppercase;font-size:10px;">Total Keseluruhan (${uniqueSkus} SKU)</td>
         <td style="padding:6px 6px;border:1px solid #000;text-align:right;font-family:monospace;">${totalPcs}</td>
         <td style="padding:6px 6px;border:1px solid #000;"></td>
       </tr>
@@ -578,7 +628,11 @@ export async function printTransferPickingSuratJalanA4(
   <div class="sop">
     <strong>Prosedur Kerja Picker:</strong>
     1. Ambil barang dari <strong>Rak Asal</strong> sesuai daftar, lalu scan QR <strong>${escapeHtml(qrPayload)}</strong> di aplikasi Tugas Picking atau WA agar tugas otomatis berstatus <strong>SELESAI</strong>.<br/>
-    2. Bawa ke <strong>Rak Tujuan</strong> (${escapeHtml(record.toBuildingName)}), rapikan barang, lalu scan <strong>#IN [Rak Tujuan]</strong> agar stok lokasi tercatat akurat.
+    ${
+      areaOnly
+        ? `2. Bawa barang ke <strong>${escapeHtml(record.toBuildingName)}</strong>, lalu simpan ke rak tujuan yang tersedia (via <strong>Putaway</strong> atau scan <strong>#IN</strong> + <strong>#LOK [Rak Tujuan]</strong>).`
+        : `2. Bawa ke <strong>Rak Tujuan</strong> (${escapeHtml(record.toBuildingName)}), rapikan barang, lalu scan <strong>#IN [Rak Tujuan]</strong> agar stok lokasi tercatat akurat.`
+    }
     ${record.note ? `<br/><strong>Catatan:</strong> ${escapeHtml(record.note)}` : ''}
   </div>
 

@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.92.5",
-  "versionCode": 1125,
+  "version": "v2.92.6",
+  "versionCode": 1126,
   "buildDate": "22 Desember 2026",
-  "buildHash": "wms-261222-v1125-1436",
-  "releaseTitle": "WMS v2.92.5 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261222-v1126-1740",
+  "releaseTitle": "WMS v2.92.6 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
     "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
@@ -29,6 +29,19 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.92.5",
+    "versionCode": 1125,
+    "buildDate": "22 Desember 2026",
+    "buildHash": "wms-261222-v1125-1436",
+    "releaseTitle": "WMS v2.92.5 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
+      "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
+      "Telah menyinkronkan 22/22 pesanan lama yang sudah packing SESUAI ke Menunggu Pickup/Drop"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.92.4",
     "versionCode": 1124,
@@ -113,18 +126,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Memetakan PANAKKUKANG_MALL_MAKASSAR menjadi kode singkat PNK (Panakkukang Mall Makassar) di seluruh modul Fulfilment, Tarik Store, dan Diagnosa Hambatan",
       "Menambahkan pengaturan Singkatan Kode Store/Bazaar di Pengaturan Fulfilment > Prioritas Store & WA serta mencegah badge lokasi panjang menembus kolom Aksi"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.91.2",
-    "versionCode": 1112,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1112-1959",
-    "releaseTitle": "WMS v2.91.2 — Opsi Semua Produk & Auto-Validasi Simpan Promo Freegift",
-    "releaseNotes": [
-      "Menambahkan pilihan eksplisit Semua Produk vs Produk Tertentu Saja pada aturan Promo Freegift Website & WooCommerce",
-      "Memperbaiki kasus simpan promo kosong (promoFreegiftRules: []) dengan auto-validasi & auto-commit form promo yang masih terbuka saat tombol Simpan Pengaturan diklik"
     ],
     "minSupportedVersion": "v2.0.0"
   }
