@@ -1,12 +1,12 @@
 {
-  "version": "v2.91.3",
-  "versionCode": 1113,
-  "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1113-2147",
-  "releaseTitle": "WMS v2.91.3 — Singkatan Kode Store PNK & Setup Alias DealPOS",
+  "version": "v2.91.4",
+  "versionCode": 1114,
+  "buildDate": "22 Desember 2026",
+  "buildHash": "wms-261222-v1114-1008",
+  "releaseTitle": "WMS v2.91.4 — Tombol Copas / CSV & Auto-Paste Display Gantung/Stock",
   "releaseNotes": [
-    "Memetakan PANAKKUKANG_MALL_MAKASSAR menjadi kode singkat PNK (Panakkukang Mall Makassar) di seluruh modul Fulfilment, Tarik Store, dan Diagnosa Hambatan",
-    "Menambahkan pengaturan Singkatan Kode Store/Bazaar di Pengaturan Fulfilment > Prioritas Store & WA serta mencegah badge lokasi panjang menembus kolom Aksi"
+    "Menambahkan tombol Copas / CSV tepat di samping input tambah Display Gantung/Stock yang langsung mengarah ke studio & jenis display aktif",
+    "Menambahkan auto-paste multi-baris/tab pada input tambah serta memastikan modal tambah massal memakai shrink-0 dan min-h-0"
   ],
   "minSupportedVersion": "v2.0.0"
 }

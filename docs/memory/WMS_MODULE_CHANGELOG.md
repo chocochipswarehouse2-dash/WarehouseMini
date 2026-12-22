@@ -4,6 +4,11 @@
 
 ---
 
+## v2.91.4 — 22 Desember 2026
+- **Shortcut `Copas / CSV` & Auto-Paste Massal pada Tambah Display Gantung/Stock (`src/components/peminjaman/LiveDisplayTab.tsx`)**:
+  - Menambahkan tombol **`Copas / CSV`** tepat di samping input `+ Tambah ke Display Gantung/Stock` yang langsung membuka modal tambah massal dengan lokasi & jenis display (`Gantung`/`Stock`) sesuai pilihan aktif (sebelumnya tombol `Import CSV` hanya ada di pojok kanan header kartu).
+  - Menambahkan intersepsi **`onPaste`** multi-baris/tab pada input tambah agar menempel daftar dari Excel/WA langsung membuka modal preview massal (`Tambah Massal — Copas / Import CSV`) dengan `shrink-0` header/footer & `min-h-0` body.
+
 ## v2.91.3 — 21 Desember 2026
 - **Singkatan Kode Store/Bazaar (`PANAKKUKANG_MALL_MAKASSAR → PNK`), Setup Alias di Pengaturan Fulfilment & Fix Overflow Badge Lokasi (`src/services/gasManualShipment.ts`, `src/utils/storePullRequestUtils.ts`, `src/services/onlineFulfilmentService.ts`, `src/services/pickingZoneAndAuditService.ts`, `OnlineFulfilmentSetupModal.tsx`, `OnlineMarketplaceTab.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
   - Menambahkan kode resmi **`PNK: 'Panakkukang Mall Makassar'`** ke `STORE_CODE_TO_FULL_NAME` serta pemetaan otomatis `PANAKKUKANG_MALL_MAKASSAR → PNK` (`BUILTIN_STORE_CODE_ALIASES` & `normalizeStoreChannelCode`) pada `getAllStoreStocksForSku`, `resolveStoreFullName`, dan `diagnosePickingObstaclesForSkus`.

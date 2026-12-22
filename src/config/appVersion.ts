@@ -15,19 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.91.3",
-  "versionCode": 1113,
-  "buildDate": "21 Desember 2026",
-  "buildHash": "wms-261221-v1113-2147",
-  "releaseTitle": "WMS v2.91.3 — Singkatan Kode Store PNK & Setup Alias DealPOS",
+  "version": "v2.91.4",
+  "versionCode": 1114,
+  "buildDate": "22 Desember 2026",
+  "buildHash": "wms-261222-v1114-1008",
+  "releaseTitle": "WMS v2.91.4 — Tombol Copas / CSV & Auto-Paste Display Gantung/Stock",
   "releaseNotes": [
-    "Memetakan PANAKKUKANG_MALL_MAKASSAR menjadi kode singkat PNK (Panakkukang Mall Makassar) di seluruh modul Fulfilment, Tarik Store, dan Diagnosa Hambatan",
-    "Menambahkan pengaturan Singkatan Kode Store/Bazaar di Pengaturan Fulfilment > Prioritas Store & WA serta mencegah badge lokasi panjang menembus kolom Aksi"
+    "Menambahkan tombol Copas / CSV tepat di samping input tambah Display Gantung/Stock yang langsung mengarah ke studio & jenis display aktif",
+    "Menambahkan auto-paste multi-baris/tab pada input tambah serta memastikan modal tambah massal memakai shrink-0 dan min-h-0"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.91.3",
+    "versionCode": 1113,
+    "buildDate": "21 Desember 2026",
+    "buildHash": "wms-261221-v1113-2147",
+    "releaseTitle": "WMS v2.91.3 — Singkatan Kode Store PNK & Setup Alias DealPOS",
+    "releaseNotes": [
+      "Memetakan PANAKKUKANG_MALL_MAKASSAR menjadi kode singkat PNK (Panakkukang Mall Makassar) di seluruh modul Fulfilment, Tarik Store, dan Diagnosa Hambatan",
+      "Menambahkan pengaturan Singkatan Kode Store/Bazaar di Pengaturan Fulfilment > Prioritas Store & WA serta mencegah badge lokasi panjang menembus kolom Aksi"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.91.2",
     "versionCode": 1112,
@@ -116,21 +128,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Perbaikan bug pencarian Inventory (hope top tidak lagi mencocokkan lokasi S[HOPE]E) via pencocokan field terstruktur tanpa label grup komparasi",
       "Optimasi anti-lag ketik InventoryView: pre-sort sekali per opsi urut, skipRowSpanRecalc saat filter linear, debounce 120ms, dan React.memo(InventoryList)",
       "Update rule permanen GEMINI.md dan skill wms-inventory-area-location-comparison & wms-performance-anti-freeze"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.90.0",
-    "versionCode": 1100,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1100-1018",
-    "releaseTitle": "WMS v2.90.0 — Kategori Tunggal WH 1/2, Fallback SALE/SPECIAL & Slow Moving Dinamis",
-    "releaseNotes": [
-      "Aturan tunggal WH 1 (A/B/C/D/E) & WH 2 (H/G/F/I) untuk Putaway, Refill Koli, Isi Rak Kosong, Replenish/Tarik WH 1<->2, Overload & SKU Terpencar",
-      "SALE/SPECIAL CONDITIONS diprioritaskan D -> E -> I (aktif) -> Koli WH 2, dan di/ke WH 2 langsung ke Koli WH 2 aktif",
-      "ONE SET/SET/JUMPSUIT dicek sebelum BOTTOM agar CLOTHING/ONE SET/SKIRT masuk A/H",
-      "Slow Moving dinamis 14/30/60 hari (default 60 hari, gabungan Online+Store dari Supabase C 0 egress DB utama, kecualikan produk baru ytd=0) dapat diubah sewaktu-waktu dari Setup & ketiga modal rekomendasi",
-      "Fix hidrasi cloud fetchRackCapacityConfig untuk rackUnits, slowMovingWindowDays, & pickingStrategies"
     ],
     "minSupportedVersion": "v2.0.0"
   }

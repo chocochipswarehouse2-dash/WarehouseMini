@@ -3148,6 +3148,17 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                       setAddInputText(e.target.value);
                       setAddDropdownOpen(true);
                     }}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData('text') || '';
+                      if (!pasted || !/[\r\n\t]/.test(pasted)) return;
+                      e.preventDefault();
+                      setAddDropdownOpen(false);
+                      setCsvTargetStudio(addStudioTarget);
+                      setCsvTargetDisplayType(addSupportsStock ? addDisplayTypeTarget : 'gantung');
+                      setCsvImportMode('merge');
+                      setCsvRawText(pasted);
+                      setCsvModalOpen(true);
+                    }}
                     onFocus={() => setAddDropdownOpen(true)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
@@ -3165,6 +3176,22 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
                     className="w-full h-10 pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0b1324] text-xs font-medium text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
                   />
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddDropdownOpen(false);
+                    setCsvTargetStudio(addStudioTarget);
+                    setCsvTargetDisplayType(addSupportsStock ? addDisplayTypeTarget : 'gantung');
+                    setCsvImportMode('merge');
+                    setCsvModalOpen(true);
+                  }}
+                  title="Tambah massal lewat copas daftar atau import CSV"
+                  className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Upload className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>Copas / CSV</span>
+                </button>
               </div>
 
               {/* Product Name Suggestions Dropdown */}
@@ -3621,23 +3648,24 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
       {csvModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="w-full sm:max-w-xl bg-white dark:bg-[#131d31] rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
-                <FileSpreadsheet className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <FileSpreadsheet className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Import Produk Display (CSV)
+                  Tambah Massal — Copas / Import CSV
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setCsvModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label="Tutup"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4 overflow-y-auto">
+            <div className="p-5 space-y-4 overflow-y-auto min-h-0 flex-1">
               <div className={`grid grid-cols-1 ${csvSupportsStock ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3 items-end`}>
                 <div>
                   <div className="h-5 mb-1 flex items-center">
@@ -3804,7 +3832,7 @@ export const LiveDisplayTab: React.FC<LiveDisplayTabProps> = React.memo(({
               )}
             </div>
 
-            <div className="px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2 bg-slate-50/50 dark:bg-slate-900/30">
+            <div className="px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2 bg-slate-50/50 dark:bg-slate-900/30 shrink-0">
               <button
                 type="button"
                 onClick={() => setCsvModalOpen(false)}
