@@ -564,10 +564,12 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
           });
           if (!bestMatch && lookupError) {
             playErrorBeep();
+            setOfflineMissCode(rawRef);
+            setOfflineMissServerError(lookupError);
             setFeedback({
               type: 'warn',
               msg: `Pengecekan otomatis "${rawRef}" tertunda karena gangguan koneksi server.`,
-              detail: `${lookupError} Silakan coba lagi di tab Scan Pesanan agar tidak salah tercatat sebagai Scan Manual.`,
+              detail: `${lookupError} Pilih "Coba Cari Lagi" untuk memeriksa pesanan, atau "Lanjut Scan Manual" bila memang paket manual di luar WMS.`,
             });
             return;
           }

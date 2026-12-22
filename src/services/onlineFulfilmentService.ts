@@ -7535,6 +7535,18 @@ export function buildStrictTrackingFormatCandidates(raw: string): string[] {
   return Array.from(alts);
 }
 
+const ACTIVE_LOOKUP_WMS_STATUSES = 'new,preorder,processing,packed,ready_pickup,pending,hold,check';
+const DEFAULT_LOOKUP_MARKETPLACES = ['shopee', 'tiktok', 'website', 'woocommerce', 'lazada'];
+
+function isStatementTimeoutError(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || '');
+  return msg.includes('57014') || msg.toLowerCase().includes('statement timeout');
+}
+
+function escapePostgrestInValue(val: string): string {
+  return `"${String(val || '').replace(/"/g, '')}"`;
+}
+
 export async function searchOnlineOrdersByTrackingOrOrderNo(
   query: string,
   marketplace?: OnlineMarketplace
@@ -7544,43 +7556,109 @@ export async function searchOnlineOrdersByTrackingOrOrderNo(
 
   const cleanUpper = clean.toUpperCase();
   const hasLowercase = clean !== cleanUpper;
+  const strictAlts = buildStrictTrackingFormatCandidates(clean);
+  const trackingCandidates = Array.from(
+    new Set([cleanUpper, ...(hasLowercase ? [clean] : []), ...strictAlts])
+  );
+  const expectedKey = normalizeStrictTrackingKey(clean);
+
+  const dedupOrders = (list: OnlineOrder[]): OnlineOrder[] => {
+    const map = new Map<string, OnlineOrder>();
+    for (const r of list) {
+      if (!r || !r.id) continue;
+      map.set(String(r.id), r);
+    }
+    return Array.from(map.values());
+  };
 
   if (tableModeKnown !== 'system_docs') {
     try {
       const mpFilter = marketplace ? `&marketplace=eq.${encodeURIComponent(marketplace)}` : '';
-      const encUpper = encodeURIComponent(cleanUpper);
-      // 1. PRIORITAS MUTLAK: Indexed exact eq (menghindari seq-scan ILIKE & error 57014 statement timeout di 79k+ baris)
-      const exactOrClauses = [`order_no.eq.${encUpper}`, `tracking_no.eq.${encUpper}`];
-      if (hasLowercase) {
-        const encRaw = encodeURIComponent(clean);
-        exactOrClauses.push(`order_no.eq.${encRaw}`, `tracking_no.eq.${encRaw}`);
-      }
-      const rows = await fulfilmentSupabaseFetch<OnlineOrder[]>(
-        'online_orders',
-        'GET',
-        null,
-        `select=${TARGETED_ORDER_LOOKUP_COLS}&or=(${exactOrClauses.join(',')})${mpFilter}&limit=5`
+      const targetMps = marketplace ? [marketplace] : DEFAULT_LOOKUP_MARKETPLACES;
+      const idCandidates = Array.from(
+        new Set(
+          targetMps.flatMap((mp) =>
+            hasLowercase ? [`${mp}_${cleanUpper}`, `${mp}_${clean}`] : [`${mp}_${cleanUpper}`]
+          )
+        )
       );
-      tableModeKnown = 'table';
-      if (Array.isArray(rows) && rows.length > 0) {
-        return rows;
-      }
+      const idInList = idCandidates.map(escapePostgrestInValue).join(',');
+      const trackingInList = trackingCandidates.map(escapePostgrestInValue).join(',');
 
-      // 2. FALLBACK SUPER KETAT (hanya jika exact match 0 hasil & hanya variasi spasi/'-' — tetap memakai eq berindeks)
-      const strictAlts = buildStrictTrackingFormatCandidates(clean);
-      if (strictAlts.length > 0) {
-        const expectedKey = normalizeStrictTrackingKey(clean);
-        const orClauses = strictAlts.map((alt) => `tracking_no.eq.${encodeURIComponent(alt)}`).join(',');
-        const altRows = await fulfilmentSupabaseFetch<OnlineOrder[]>(
+      // 1. PRIORITAS MUTLAK (0 full-table scan, ~100-200ms):
+      //    - 1A: Primary Key (id = `${marketplace}_${order_no}`) mencakup semua status termasuk Batal/Retur/Selesai
+      //    - 1B: Index idx_online_orders_wms_status (hanya ~120 baris aktif) untuk pencarian tracking_no
+      const [pkRows, activeTrackingRows] = await Promise.all([
+        fulfilmentSupabaseFetch<OnlineOrder[]>(
           'online_orders',
           'GET',
           null,
-          `select=${TARGETED_ORDER_LOOKUP_COLS}&or=(${orClauses})${mpFilter}&limit=5`
+          `select=${TARGETED_ORDER_LOOKUP_COLS}&id=in.(${encodeURIComponent(idInList)})${mpFilter}&limit=5`
+        ).catch((err) => {
+          if (isMissingTableError(err)) throw err;
+          return null;
+        }),
+        fulfilmentSupabaseFetch<OnlineOrder[]>(
+          'online_orders',
+          'GET',
+          null,
+          `select=${TARGETED_ORDER_LOOKUP_COLS}&wms_status=in.(${ACTIVE_LOOKUP_WMS_STATUSES})&tracking_no=in.(${encodeURIComponent(trackingInList)})${mpFilter}&limit=5`
+        ).catch((err) => {
+          if (isMissingTableError(err)) throw err;
+          return null;
+        }),
+      ]);
+      tableModeKnown = 'table';
+
+      const fastHits = dedupOrders([
+        ...(Array.isArray(pkRows) ? pkRows : []),
+        ...(Array.isArray(activeTrackingRows)
+          ? activeTrackingRows.filter(
+              (r) =>
+                String(r?.tracking_no || '').trim().toUpperCase() === cleanUpper ||
+                (strictAlts.length > 0 && normalizeStrictTrackingKey(r?.tracking_no || '') === expectedKey)
+            )
+          : []),
+      ]);
+      if (fastHits.length > 0) {
+        return fastHits;
+      }
+
+      // 2. FALLBACK ARSIP (khusus resi pesanan Batal/Retur/Selesai atau jika PK tidak cocok).
+      //    Retry 1x saat 57014 statement timeout (karena halaman tabel baru hangat di cache OS Postgres).
+      const runArchiveTrackingLookup = () =>
+        fulfilmentSupabaseFetch<OnlineOrder[]>(
+          'online_orders',
+          'GET',
+          null,
+          `select=${TARGETED_ORDER_LOOKUP_COLS}&tracking_no=in.(${encodeURIComponent(trackingInList)})${mpFilter}&limit=5`
         );
-        // Post-verifikasi deterministik: urutan alfanumerik HARUS 100% identik
-        return (Array.isArray(altRows) ? altRows : []).filter(
-          (r) => normalizeStrictTrackingKey(r?.tracking_no || '') === expectedKey
-        );
+
+      let archiveRows: OnlineOrder[] = [];
+      try {
+        archiveRows = await runArchiveTrackingLookup();
+      } catch (err) {
+        if (isMissingTableError(err)) throw err;
+        if (isStatementTimeoutError(err)) {
+          await new Promise((r) => setTimeout(r, 150));
+          archiveRows = await runArchiveTrackingLookup();
+        } else {
+          throw err;
+        }
+      }
+
+      const verifiedArchive = dedupOrders(
+        (Array.isArray(archiveRows) ? archiveRows : []).filter(
+          (r) =>
+            String(r?.tracking_no || '').trim().toUpperCase() === cleanUpper ||
+            (strictAlts.length > 0 && normalizeStrictTrackingKey(r?.tracking_no || '') === expectedKey)
+        )
+      );
+      if (verifiedArchive.length > 0) return verifiedArchive;
+
+      // Bila 1A gagal jaringan (bukan 0 hasil), laporkan error agar caller tidak salah menyimpulkan tidak ditemukan
+      if (pkRows === null && activeTrackingRows === null) {
+        throw new Error('Gagal memeriksa data pesanan online di server.');
       }
       return [];
     } catch (err) {

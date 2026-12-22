@@ -69,6 +69,21 @@ CREATE INDEX IF NOT EXISTS idx_online_orders_courier_group
 CREATE INDEX IF NOT EXISTS idx_online_orders_updated_at
   ON public.online_orders(updated_at DESC);
 
+-- Index pencarian cepat Scan Packing & Scan Serah Terima Kurir (anti-57014 statement timeout di 79k+ baris)
+CREATE INDEX IF NOT EXISTS idx_online_orders_order_no
+  ON public.online_orders(order_no);
+
+CREATE INDEX IF NOT EXISTS idx_online_orders_tracking_no
+  ON public.online_orders(tracking_no)
+  WHERE tracking_no IS NOT NULL AND tracking_no <> '';
+
+CREATE INDEX IF NOT EXISTS idx_online_orders_order_no_upper
+  ON public.online_orders(UPPER(order_no));
+
+CREATE INDEX IF NOT EXISTS idx_online_orders_tracking_no_upper
+  ON public.online_orders(UPPER(tracking_no))
+  WHERE tracking_no IS NOT NULL AND tracking_no <> '';
+
 ALTER TABLE public.online_orders ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Allow public all access online_orders" ON public.online_orders;

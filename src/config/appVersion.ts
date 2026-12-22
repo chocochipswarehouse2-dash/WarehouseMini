@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.92.3",
-  "versionCode": 1123,
+  "version": "v2.92.4",
+  "versionCode": 1124,
   "buildDate": "22 Desember 2026",
-  "buildHash": "wms-261222-v1123-1209",
-  "releaseTitle": "WMS v2.92.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261222-v1124-1217",
+  "releaseTitle": "WMS v2.92.4 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
     "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
@@ -29,6 +29,19 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.92.3",
+    "versionCode": 1123,
+    "buildDate": "22 Desember 2026",
+    "buildHash": "wms-261222-v1123-1209",
+    "releaseTitle": "WMS v2.92.3 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
+      "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
+      "Telah menyinkronkan 22/22 pesanan lama yang sudah packing SESUAI ke Menunggu Pickup/Drop"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.92.2",
     "versionCode": 1122,
@@ -111,18 +124,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Menambahkan tombol Copas Massal, Impor CSV/Excel (.csv/.xlsx/.xls/.txt/.tsv), Hapus Semua, dan tempel langsung multi-baris pada kedua daftar Promo Freegift (Produk Syarat & SKU Freegift)",
       "Mendukung deteksi kolom otomatis, penghapusan header, ekspansi nama produk eksak ke seluruh SKU size-nya, dan laporan SKU belum terdaftar di Master Produk (0 byte egress)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.91.0",
-    "versionCode": 1110,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1110-1942",
-    "releaseTitle": "WMS v2.91.0 — Promo Freegift Otomatis Khusus Website & WooCommerce",
-    "releaseNotes": [
-      "Menambahkan pengaturan Promo Freegift (khusus Website & WooCommerce) lengkap dengan tanggal mulai/berakhir WIB, minimal beli produk syarat saja (sebelum ongkir), toggle kelipatan, daftar produk syarat (+ Semua Size), dan urutan prioritas SKU freegift",
-      "Saat impor pesanan baru, sistem membaca stok gudang fisik live (Priority 1-3 dikurangi reservasi aktif), memilih 1 SKU freegift tersedia dari urutan teratas, menyuntikkan item [HADIAH] wajib picking & wajib scan packing, serta memberi peringatan bila stok freegift habis/kurang di preview impor"
     ],
     "minSupportedVersion": "v2.0.0"
   }
