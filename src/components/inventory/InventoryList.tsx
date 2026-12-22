@@ -796,6 +796,14 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                                   <div className="font-bold text-xs text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 leading-snug line-clamp-2 transition-colors">
                                     {group.produk}
                                   </div>
+                                  {(group.isCorruptedSkuFlag || group.isMissingMaster) && (
+                                    <span
+                                      className="inline-block mt-1 px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[9.5px] font-extrabold"
+                                      title="SKU tidak terdaftar di Master Produk (kemungkinan salah scan barcode)"
+                                    >
+                                      {group.isCorruptedSkuFlag ? 'SKU Rusak' : 'Tanpa Master'}
+                                    </span>
+                                  )}
                                 </button>
                               </td>
 
@@ -1137,6 +1145,14 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                           </span>
                         )}
                       </div>
+                      {(group.isCorruptedSkuFlag || group.isMissingMaster) && (
+                        <span
+                          className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[9px] font-extrabold"
+                          title="SKU tidak terdaftar di Master Produk (kemungkinan salah scan barcode)"
+                        >
+                          {group.isCorruptedSkuFlag ? 'SKU Rusak' : 'Tanpa Master'}
+                        </span>
+                      )}
                     </button>
 
                     <div className="flex items-center justify-between gap-1 min-w-0">
@@ -1308,6 +1324,14 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                   <div className="font-bold text-xs text-slate-900 dark:text-slate-100 leading-tight">
                     {group.produk}
                   </div>
+                  {(group.isCorruptedSkuFlag || group.isMissingMaster) && (
+                    <span
+                      className="inline-block mt-1 px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[9.5px] font-extrabold"
+                      title="SKU tidak terdaftar di Master Produk (kemungkinan salah scan barcode)"
+                    >
+                      {group.isCorruptedSkuFlag ? 'SKU Rusak' : 'Tanpa Master'}
+                    </span>
+                  )}
                   <div className="flex items-center gap-1.5 mt-1">
                     <span className="text-[10px] font-mono uppercase text-slate-400">
                       {group.kategori}

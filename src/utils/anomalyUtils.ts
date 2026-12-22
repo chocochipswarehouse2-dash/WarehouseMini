@@ -72,6 +72,11 @@ export function isCorruptedSku(rawSku: string | null | undefined): boolean {
     return true;
   }
 
+  // 1B. Illegal punctuation / scanner keyboard-glitch characters inside SKU (e.g. F26GTN7)(`HM)
+  if (/[(){}\[\]`'"!@$%^&=?<>;|\\]/.test(sku)) {
+    return true;
+  }
+
   // 2. Pre-order, order notes, or broadcast headers mistakenly used as SKU
   if (
     sku.includes('PRE ORDER') ||

@@ -4,6 +4,12 @@
 
 ---
 
+## v2.92.11 — 22 Desember 2026
+- **Deteksi & Visibilitas Anomali SKU Tanpa Master / Rusak di Inventory, CSV Export & Upgrade Skill (`src/utils/anomalyUtils.ts`, `src/components/inventory/inventoryModel.ts`, `src/components/inventory/InventoryList.tsx`, `src/components/InventoryView.tsx`, `.agents/skills/wms-product-lookup-integrity/SKILL.md`)**:
+  - Memperkuat `isCorruptedSku` untuk mendeteksi karakter ilegal/glitch keyboard scanner (`(`, `)`, `` ` ``, dll. — contoh nyata `F26GTN7)(`HM`).
+  - Menambahkan `isMissingMaster` & `isCorruptedSkuFlag` di `InventoryAreaRow`/`InventorySkuGroup`, badge merah **`SKU Rusak` / `Tanpa Master`** di Desktop & Mobile `InventoryList.tsx`, filter **`TANPA_MASTER`** (`Anomali Master`), tombol **`Anomali Master (N)`** + lazy-mounted `InventoryAnomalyModal` di `InventoryView.tsx`, serta kolom **`STATUS_MASTER`** (`OK` / `TANPA_MASTER` / `ANOMALI_SKU_RUSAK`) di `buildAreaInventoryCsv` & `buildLocationDetailCsv`.
+  - Menyempurnakan `.agents/skills/wms-product-lookup-integrity/SKILL.md` dengan aturan permanen #8 dan checklist regresi baru (0 byte egress tambahan).
+
 ## v2.92.10 — 22 Desember 2026
 - **Guard Anti-`STAGE-IN` Telat di `triggerAutoStagingInForPicking` (`src/services/stockReservationService.ts`)**:
   - **Root Cause Audit Live (`271 pcs` / `127 SKU` nyangkut di `STAGING → OFFLINE` pada `TO.OMP.26.12.00349`, `00351`, `00355`, `00356`)**: Pengecekan SJ sudah **`selesai`** sekitar `15:13 WIB`, tetapi Tugas Picking baru ditutup pukul **`20:17 WIB`**, sehingga `triggerAutoStagingInForPicking` menyisipkan `STAGE-IN` telat tanpa memeriksa apakah Pengecekan SJ atau `EXIT-OFFLINE`/`EXIT-ONLINE` sudah tercatat.

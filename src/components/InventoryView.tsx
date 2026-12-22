@@ -8,6 +8,7 @@ import {
   MapPin,
   Printer,
   AlertCircle,
+  AlertTriangle,
   X,
   Box,
   Boxes,
@@ -89,6 +90,7 @@ import { InventoryList } from './inventory/InventoryList';
 import { InventoryDetailDrawer } from './inventory/InventoryDetailDrawer';
 import { RackCapacityDashboard } from './inventory/RackCapacityDashboard';
 import { StockTakeRecommendationModal } from './inventory/StockTakeRecommendationModal';
+import { InventoryAnomalyModal } from './InventoryAnomalyModal';
 import { Warehouse3DVisualTab } from './inventory/Warehouse3DVisualTab';
 import { InventoryAreaLocationSetupTab } from './inventory/InventoryAreaLocationSetupTab';
 import { MutasiLogView } from './MutasiLogView';
@@ -131,6 +133,7 @@ const STOCK_STATUS_OPTIONS: Array<{ value: InventoryStockStatusFilter; label: st
   { value: 'FISIK_ONLY', label: 'Fisik di Rak > 0', shortLabel: 'Fisik > 0' },
   { value: 'DP_ONLY', label: 'Ada di DP, Fisik 0', shortLabel: 'DP > 0, Fisik 0' },
   { value: 'STOK_MINUS', label: 'Stok Minus / Anomali', shortLabel: 'Stok Minus' },
+  { value: 'TANPA_MASTER', label: 'Anomali Master (Tanpa Master)', shortLabel: 'Tanpa Master' },
   { value: 'ALL', label: 'Semua Master Produk', shortLabel: 'Semua Master' },
 ];
 
@@ -461,6 +464,7 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
   const [selectedExportLocation, setSelectedExportLocation] = useState('CC001');
   const [selectedExportLocations, setSelectedExportLocations] = useState<string[] | undefined>(undefined);
   const [isStockTakeRecOpen, setIsStockTakeRecOpen] = useState(false);
+  const [isAnomalyModalOpen, setIsAnomalyModalOpen] = useState(false);
 
   useEffect(() => {
     const handleOpenStockTakeRec = () => setIsStockTakeRecOpen(true);
@@ -575,6 +579,17 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
   const stats = useMemo(() => {
     return computeAreaStats(filteredAreaRows);
   }, [filteredAreaRows]);
+
+  const missingMasterSkuCount = useMemo(() => {
+    const seen = new Set<string>();
+    for (let i = 0; i < allAreaRows.length; i++) {
+      const r = allAreaRows[i];
+      if ((r.isMissingMaster || r.isCorruptedSkuFlag) && r.qty !== 0) {
+        seen.add(r.sku);
+      }
+    }
+    return seen.size;
+  }, [allAreaRows]);
 
   // Unique rack locations currently matching active location/block filter (for 1-click Lokasi & Print handoff)
   const matchedActiveLocationNames = useMemo(() => {
@@ -1690,40 +1705,55 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
             </div>
           )}
 
-          {hasAnyActiveQtyFilter(qtyFilters) && (
+          {(missingMasterSkuCount > 0 || hasAnyActiveQtyFilter(qtyFilters)) && (
             <div className="flex flex-wrap items-center gap-1.5 px-1">
-              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                Filter Qty Aktif:
-              </span>
-              {(
-                [
-                  { col: 'dp', label: 'DP' },
-                  { col: 'fisik', label: 'Fisik' },
-                  { col: 'dipesan', label: 'Dipesan' },
-                  { col: 'tersedia', label: 'Tersedia' },
-                ] as const
-              ).map(({ col, label }) => {
-                const f = qtyFilters[col];
-                if (!isQtyFilterActive(f)) return null;
-                return (
+              {missingMasterSkuCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIsAnomalyModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/60 cursor-pointer"
+                  title="Lihat & audit SKU yang tidak terdaftar di Master Produk"
+                >
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  <span>Anomali Master ({missingMasterSkuCount})</span>
+                </button>
+              )}
+              {hasAnyActiveQtyFilter(qtyFilters) && (
+                <>
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                    Filter Qty Aktif:
+                  </span>
+                  {(
+                    [
+                      { col: 'dp', label: 'DP' },
+                      { col: 'fisik', label: 'Fisik' },
+                      { col: 'dipesan', label: 'Dipesan' },
+                      { col: 'tersedia', label: 'Tersedia' },
+                    ] as const
+                  ).map(({ col, label }) => {
+                    const f = qtyFilters[col];
+                    if (!isQtyFilterActive(f)) return null;
+                    return (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() => handleChangeQtyFilter(col, undefined)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[11px] font-mono font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer"
+                      >
+                        <span>{formatQtyFilterBadge(label, f)}</span>
+                        <X className="w-3 h-3" />
+                      </button>
+                    );
+                  })}
                   <button
-                    key={col}
                     type="button"
-                    onClick={() => handleChangeQtyFilter(col, undefined)}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[11px] font-mono font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 cursor-pointer"
+                    onClick={() => setQtyFilters({})}
+                    className="text-[11px] font-bold text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 ml-1 cursor-pointer"
                   >
-                    <span>{formatQtyFilterBadge(label, f)}</span>
-                    <X className="w-3 h-3" />
+                    Reset Filter Qty
                   </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => setQtyFilters({})}
-                className="text-[11px] font-bold text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 ml-1 cursor-pointer"
-              >
-                Reset Filter Qty
-              </button>
+                </>
+              )}
             </div>
           )}
 
@@ -2046,6 +2076,17 @@ export const InventoryView: React.FC<InventoryViewProps> = React.memo(({
         onNotify={onNotify}
         onOpenScanner={() => setActiveTab('scanner')}
       />
+
+      {isAnomalyModalOpen && (
+        <InventoryAnomalyModal
+          isOpen={isAnomalyModalOpen}
+          onClose={() => setIsAnomalyModalOpen(false)}
+          productCatalog={productCatalog}
+          stockList={flatStockSnapshot}
+          userSession={session}
+          onDataFixed={handleManualRefresh}
+        />
+      )}
     </div>
   );
 });

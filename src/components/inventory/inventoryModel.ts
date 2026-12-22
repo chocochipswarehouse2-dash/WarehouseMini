@@ -1082,6 +1082,8 @@ export interface InventoryAreaRow {
   perbaikanFisikTotal: number;
   skuTotalFisik: number;
   skuTotalDp: number;
+  isMissingMaster?: boolean;
+  isCorruptedSkuFlag?: boolean;
 }
 
 export interface InventoryComparisonBlock {
@@ -1112,6 +1114,8 @@ export interface InventorySkuGroup {
   totalFisik: number;
   totalDp: number;
   active: boolean;
+  isMissingMaster?: boolean;
+  isCorruptedSkuFlag?: boolean;
   rows: InventoryAreaRow[];
 }
 
@@ -1168,6 +1172,8 @@ export function groupRowsBySku(rows: InventoryAreaRow[]): InventorySkuGroup[] {
         totalFisik: r.skuTotalFisik,
         totalDp: r.skuTotalDp,
         active: r.active,
+        isMissingMaster: Boolean(r.isMissingMaster),
+        isCorruptedSkuFlag: Boolean(r.isCorruptedSkuFlag),
         rows: [],
       };
       bMap = new Map<string, InventoryComparisonBlock>();
@@ -1176,6 +1182,8 @@ export function groupRowsBySku(rows: InventoryAreaRow[]): InventorySkuGroup[] {
       order.push(r.sku);
     }
 
+    if (r.isMissingMaster) g.isMissingMaster = true;
+    if (r.isCorruptedSkuFlag) g.isCorruptedSkuFlag = true;
     g.rows.push(r);
     if (r.groupType === 'PERBAIKAN') {
       g.perbaikanAreas.push(r);
@@ -1505,6 +1513,8 @@ export function composeAreaRows(
           perbaikanFisikTotal,
           skuTotalFisik,
           skuTotalDp,
+          isMissingMaster: !base,
+          isCorruptedSkuFlag: isCorruptedSku(cleanSku),
         });
         emittedInSku++;
       }
@@ -1585,6 +1595,8 @@ export function composeAreaRows(
         perbaikanFisikTotal: 0,
         skuTotalFisik: 0,
         skuTotalDp,
+        isMissingMaster: false,
+        isCorruptedSkuFlag: false,
       });
     }
   }
@@ -1863,6 +1875,7 @@ export type InventoryStockStatusFilter =
   | 'FISIK_ONLY'
   | 'DP_ONLY'
   | 'STOK_MINUS'
+  | 'TANPA_MASTER'
   | 'ALL';
 
 export interface InventoryAreaFilter {
@@ -1970,6 +1983,8 @@ export function filterAreaRows(rows: InventoryAreaRow[], f: InventoryAreaFilter)
     } else if (stockStatus === 'STOK_MINUS') {
       const hasNegLoc = r.locations.some((l) => l.qty < 0);
       if (!(r.qty < 0 || r.isNeg || hasNegLoc)) continue;
+    } else if (stockStatus === 'TANPA_MASTER') {
+      if (!(r.isMissingMaster || r.isCorruptedSkuFlag)) continue;
     }
 
     rawOut.push(r);
@@ -2017,10 +2032,15 @@ export function computeAreaStats(rows: InventoryAreaRow[]): InventoryAreaStats {
 }
 
 export function buildAreaInventoryCsv(rows: InventoryAreaRow[]): string {
-  const headers = ['KATEGORI', 'NAMA_PRODUK', 'SIZE', 'SKU', 'AREA', 'KELOMPOK_KOMPARASI', 'DEALPOS', 'QTY_FISIK', 'RINCIAN_LOKASI'];
+  const headers = ['KATEGORI', 'NAMA_PRODUK', 'SIZE', 'SKU', 'AREA', 'KELOMPOK_KOMPARASI', 'DEALPOS', 'QTY_FISIK', 'RINCIAN_LOKASI', 'STATUS_MASTER'];
   const lines: string[] = new Array(rows.length);
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
+    const masterStatus = r.isCorruptedSkuFlag
+      ? 'ANOMALI_SKU_RUSAK'
+      : r.isMissingMaster
+        ? 'TANPA_MASTER'
+        : 'OK';
     const cells: Array<string | number> = [
       csvText(r.kategori),
       csvText(r.produk),
@@ -2031,6 +2051,7 @@ export function buildAreaInventoryCsv(rows: InventoryAreaRow[]): string {
       r.dp,
       r.qty,
       csvText(r.locStr || '-'),
+      csvText(masterStatus),
     ];
     lines[i] = cells.join(',');
   }
@@ -2041,7 +2062,7 @@ export function buildAreaInventoryCsv(rows: InventoryAreaRow[]): string {
  * Ekspor CSV rinci 1 baris per (LOKASI_RAK + SKU) sesuai hasil filter lokasi aktif.
  */
 export function buildLocationDetailCsv(rows: InventoryAreaRow[]): string {
-  const headers = ['LOKASI_RAK', 'AREA', 'KATEGORI', 'NAMA_PRODUK', 'SIZE', 'SKU', 'QTY_DI_LOKASI', 'DEALPOS'];
+  const headers = ['LOKASI_RAK', 'AREA', 'KATEGORI', 'NAMA_PRODUK', 'SIZE', 'SKU', 'QTY_DI_LOKASI', 'DEALPOS', 'STATUS_MASTER'];
   const entries: Array<{
     lokasi: string;
     area: string;
@@ -2051,11 +2072,17 @@ export function buildLocationDetailCsv(rows: InventoryAreaRow[]): string {
     sku: string;
     qty: number;
     dp: number;
+    statusMaster: string;
   }> = [];
 
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     if (!r.locations || r.locations.length === 0) continue;
+    const statusMaster = r.isCorruptedSkuFlag
+      ? 'ANOMALI_SKU_RUSAK'
+      : r.isMissingMaster
+        ? 'TANPA_MASTER'
+        : 'OK';
     for (let j = 0; j < r.locations.length; j++) {
       const l = r.locations[j];
       if (!l || !l.lokasi || l.lokasi === '-') continue;
@@ -2068,6 +2095,7 @@ export function buildLocationDetailCsv(rows: InventoryAreaRow[]): string {
         sku: r.sku,
         qty: Number(l.qty) || 0,
         dp: r.dp,
+        statusMaster,
       });
     }
   }
@@ -2090,6 +2118,7 @@ export function buildLocationDetailCsv(rows: InventoryAreaRow[]): string {
       csvText(e.sku),
       e.qty,
       e.dp,
+      csvText(e.statusMaster),
     ].join(',')
   );
 

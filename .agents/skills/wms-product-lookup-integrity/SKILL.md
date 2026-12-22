@@ -25,6 +25,13 @@ description: Standar WAJIB lookup nama produk & size di WMS Inventory. Master Pr
 6. Setiap perubahan `master_produk` (import CSV atau skrip) WAJIB menaikkan epoch (`bumpCloudCacheEpoch('MASTER_IMPORT')`) atau `updated_at` agar delta sync di semua perangkat aktif.
 6. Nama dari katalog marketing (`katalogBatch.deskripsi`, `initial325bData`) hanyalah bantuan pencarian. Saat user memilih produk dan sebelum menyimpan, WAJIB disejajarkan ke master via `lookupProductBySku(sku)` / `alignItemWithMasterProduct`.
 7. Pencarian berdasarkan NAMA (AI/UI) boleh fuzzy untuk menemukan kandidat, tetapi nama & size yang DITAMPILKAN harus berasal dari baris master untuk SKU kandidat.
+8. **Deteksi & Visibilitas Anomali SKU Tanpa Master & SKU Rusak (`v2.92.11`, `isCorruptedSku`, `isMissingMaster`, `STATUS_MASTER`, `TANPA_MASTER`)**:
+   - `Area: Anomali` hanya mengecek validitas **kode lokasi rak** (`getAreaFromLokasi`). Validitas **SKU terhadap `master_produk`** WAJIB ditandai terpisah di seluruh permukaan Inventory:
+     - **`isCorruptedSku`** (`src/utils/anomalyUtils.ts`) wajib menangkap karakter ilegal/glitch keyboard scanner di dalam kode SKU (`(`, `)`, `` ` ``, `{`, `}`, `[`, `]`, `!`, `@`, `$`, `%`, `^`, `&`, `=`, `?`, `<`, `>`, `;`, `|`, `\`, `'`, `"`) — contoh nyata hasil scan WA `#IN`: `F26GTN7)(`HM`, `BFTPLTN68BUD`, `F2OQK071BU`, `F25LTN6486JM`, `CF26LSX04PID`, `F26JTN832CP`, `F26JTN832MR`.
+     - `composeAreaRows` (`inventoryModel.ts`) wajib mengisi `isMissingMaster: !base` dan `isCorruptedSkuFlag: isCorruptedSku(cleanSku)` pada baris fisik, serta `groupRowsBySku` meneruskannya ke `InventorySkuGroup`.
+     - Tabel **Inventory** (`InventoryList.tsx`, Desktop + Mobile Table/Card) wajib menampilkan badge merah **`SKU Rusak`** / **`Tanpa Master`**.
+     - Filter status **`TANPA_MASTER`** (`Anomali Master (Tanpa Master)`) dan tombol **`Anomali Master (N)`** di `InventoryView.tsx` wajib membuka `InventoryAnomalyModal` secara lazy-mounted (`isAnomalyModalOpen && <InventoryAnomalyModal />`, 0 komputasi saat tertutup).
+     - **Export CSV Inventory** (`buildAreaInventoryCsv` & `buildLocationDetailCsv`) wajib menyertakan kolom **`STATUS_MASTER`** (`OK` / `TANPA_MASTER` / `ANOMALI_SKU_RUSAK`).
 
 ## API Standar
 - `isCorruptedColorCodeSize(sku, size)` → boolean (true jika pseudo-size dari kode warna).
@@ -44,6 +51,8 @@ description: Standar WAJIB lookup nama produk & size di WMS Inventory. Master Pr
 - [ ] Tidak ada regex akhiran huruf baru (`/[A-Z0-9]([SML])$/`) di util lookup.
 - [ ] Tidak ada fallback `prefix.get(sku.slice(...))` untuk nama.
 - [ ] Form pilih produk memanggil `lookupProductBySku` saat select & saat submit.
+- [ ] SKU tidak terdaftar di `master_produk` atau mengandung karakter rusak scanner (`F26GTN7)(`HM`, `BFTPLTN68BUD`, `F2OQK071BU`) menampilkan badge merah **`SKU Rusak` / `Tanpa Master`** di Inventory (Desktop & Mobile) serta terjaring filter **`TANPA_MASTER`**.
+- [ ] Export CSV Inventory (`buildAreaInventoryCsv` & `buildLocationDetailCsv`) menyertakan kolom **`STATUS_MASTER`** (`OK` / `TANPA_MASTER` / `ANOMALI_SKU_RUSAK`).
 
 ## Audit Data Master
 Data `master_produk` bisa tercemar tebakan lama (size mengikuti akhiran SKU padahal saudara warna lain `Default`). Audit read-only: `docs/audits/AUDIT_MASTER_SIZE_SUSPECT_2026-11-12.csv`. **Koreksi baris master HANYA setelah verifikasi fisik & persetujuan eksplisit user/admin** (jangan cleanup otomatis).
