@@ -3117,7 +3117,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           Update Database Master (2 File CSV)
                         </h4>
                         <span className="text-[9px] px-1.5 py-0.2 bg-primary-100 dark:bg-primary-950 text-primary-700 dark:text-primary-300 font-extrabold rounded">
-                          WAREHOUSE ONLY
+                          ADMIN & WAREHOUSE
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">

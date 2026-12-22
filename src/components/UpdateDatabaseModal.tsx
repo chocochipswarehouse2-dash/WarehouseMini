@@ -23,7 +23,7 @@ import {
   Maximize2,
 } from 'lucide-react';
 import { UserSession, ProductItem } from '../types';
-import { canAccessUpdateDatabase, isWarehouseAccountOnly } from '../services/permissions';
+import { canAccessUpdateDatabase } from '../services/permissions';
 import {
   fetchMasterProdukCount,
   deleteEntireMasterProduk,
@@ -395,8 +395,8 @@ export const UpdateDatabaseModal: React.FC<UpdateDatabaseModalProps> = ({
   }, [isUpdating]);
 
   const sendWarehouseExclusiveNotification = (title: string, body: string, isSuccess: boolean) => {
-    // HARD CONSTRAINT: Notifikasi Update Database KHUSUS untuk akun `warehouse` saja
-    if (!isWarehouseAccountOnly(session)) return;
+    // Notifikasi Update Database khusus untuk akun Admin / Superadmin & Warehouse
+    if (!canAccessUpdateDatabase(session)) return;
 
     const notifTag = `update-db-${Date.now()}`;
     addNotificationToHub({
@@ -555,10 +555,10 @@ export const UpdateDatabaseModal: React.FC<UpdateDatabaseModalProps> = ({
             <AlertTriangle className="w-6 h-6" />
           </div>
           <h3 className="text-lg font-black text-slate-900 dark:text-white mb-2">
-            Akses Terbatas: Khusus Akun Warehouse
+            Akses Terbatas: Khusus Admin & Warehouse
           </h3>
           <p className="text-xs text-slate-600 dark:text-slate-400 mb-6">
-            Fitur Update Database Master Produk hanya dapat diakses oleh akun utama Warehouse.
+            Fitur Update Database Master Produk hanya dapat diakses oleh akun Admin / Superadmin & Warehouse.
           </p>
           <button
             type="button"

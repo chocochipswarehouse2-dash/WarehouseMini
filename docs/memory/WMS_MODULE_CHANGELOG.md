@@ -4,6 +4,12 @@
 
 ---
 
+## v2.92.5 — 22 Desember 2026
+- **Akses Update Database Master (2 File CSV) Dibuka untuk Admin / Superadmin (`src/services/permissions.ts`, `src/components/UpdateDatabaseModal.tsx`, `src/components/SettingsModal.tsx`)**:
+  - Memperluas `canAccessUpdateDatabase` (serta guard notifikasi `update-db-` / `pengaturan_sistem` di `canReceiveNotificationForTarget`) agar mengizinkan akun **Admin / Superadmin** (`admin`, `admin2`, `chocoadm`, `role: superadmin`) selain `warehouse`, sambil tetap memblokir akun Store/Outlet (`isStoreAccountSession`).
+  - **Tidak mengubah `isWarehouseAccountOnly`**, sehingga isolasi notifikasi pengajuan HR (lembur/cuti/izin pulang cepat) tetap khusus untuk akun `warehouse`.
+  - Memperbarui badge di `SettingsModal` (`ADMIN & WAREHOUSE`) serta guard notifikasi & pesan akses terbatas di `UpdateDatabaseModal`.
+
 ## v2.92.4 — 22 Desember 2026
 - **Fix Permanen `57014` Timeout Scan Packing Manual via Primary Key + Active-Index Lookup & SQL Index DDL (`src/services/onlineFulfilmentService.ts`, `src/components/packing/UniversalPackingWorkspace.tsx`, `tools/sql/fulfilment_online_jalur_c.sql`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
   - **Root Cause Lanjutan (Terbukti Live)**: Bahkan setelah mengganti `ilike` ke `eq` (`v2.92.3`), `or=(order_no.eq.261221G93N2TP7,tracking_no.eq.261221G93N2TP7)` **masih memicu `HTTP 500` `57014` (`3.393 ms`)** karena `public.online_orders` di Supabase B ternyata **belum punya index `tracking_no` maupun `order_no` tunggal** (hanya `PK id`, `UNIQUE(marketplace, order_no)`, `wms_status`, `courier_group`, `updated_at DESC`).

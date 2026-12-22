@@ -1484,16 +1484,19 @@ export const canSessionReceiveNotification = (
   }
 
   // J. ATURAN KHUSUS UPDATE DATABASE MASTER & PENGATURAN SISTEM:
-  // Hanya untuk akun utama `warehouse` yang memiliki akses ke fitur Update Database!
+  // Dibuka untuk akun Admin / Superadmin dan akun utama Warehouse (bukan akun Store/Outlet).
   if (tag.startsWith('update-db-') || page === 'pengaturan_sistem') {
-    return isWarehouseAccountOnly(session);
+    return canAccessUpdateDatabase(session);
   }
 
   return true;
 };
 
-export const canAccessUpdateDatabase = (session: UserSession | null): boolean =>
-  isWarehouseAccountOnly(session);
+export const canAccessUpdateDatabase = (session: UserSession | null): boolean => {
+  if (!session) return false;
+  if (isStoreAccountSession(session)) return false;
+  return isSuperadmin(session) || isWarehouseAccountOnly(session);
+};
 
 export const canKatalogProduk = (session: UserSession | null) =>
   hasPermission(session, 'menu_ops_katalog_produk') || isSuperadmin(session);
