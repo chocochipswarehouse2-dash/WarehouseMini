@@ -4,6 +4,12 @@
 
 ---
 
+## v2.92.3 — 22 Desember 2026
+- **Fix Scan Packing Sering "Tidak Ditemukan" (Indexed `eq` Anti-Timeout `57014` & Anti-Error-Swallowing) (`src/services/onlineFulfilmentService.ts`, `src/services/universalFulfilmentScanService.ts`, `src/components/Packing/UniversalPackingWorkspace.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
+  - **Root Cause Audit Live Supabase B (`79.383` baris `online_orders`)**: (1) `searchOnlineOrdersByTrackingOrOrderNo` memakai `or=(order_no.ilike.X,tracking_no.ilike.X)` yang tidak bisa memakai index B-Tree → *full sequential scan* → ter-reproduksi live **`HTTP 500` (`57014: canceling statement due to statement timeout`)**, dan `5,8×` lebih lambat saat 4 scan paralel (`1.124 ms` vs `194 ms`); (2) `lookupUniversalOrderByCode` menelan error timeout menjadi `{ bestMatch: null }` sehingga UI justru menulis *"belum ditemukan di data pesanan WMS"* dan mengarahkan petugas ke `Lanjut Scan Manual` (**8 dari 11** `manual_packing` hari ini ternyata pesanan Shopee asli di `online_orders`!); (3) **66 pesanan aktif** memiliki `tracking_no` kosong (`tiktok:processing: 41`, `shopee:processing: 6`, `shopee:new: 7`, `website:processing: 5`, dll.) sehingga scan resi `TSA-*` / `JY*` gagal sebelum impor ulang `Tab Semua`.
+  - Mengganti lookup exact & fallback pemisah (`-`/spasi) di `online_orders`, `manual_shipment`, `retur_barang`, dan `ig_live_orders` dari `ilike` ke **indexed `eq`** (`UPPER`, plus nilai asli bila ada huruf kecil).
+  - Menambahkan `lookupError` & `failedSources` pada `lookupUniversalOrderByCode`, tombol **`Coba Cari Lagi`** pada banner gangguan server di `UniversalPackingWorkspace.tsx`, pengaman auto-lookup di `handleStartManualSession` agar timeout tidak diam-diam masuk `Scan Manual`, serta panduan praktis impor ulang `Tab Semua` bila resi TikTok/Shopee belum tersimpan.
+
 ## v2.92.2 — 22 Desember 2026
 - **Komparasi YoY Harian/Mingguan/Bulanan di `Pergerakan Tren Pesanan` + Hide Banner Cakupan Arsip & Sinkronisasi `22` Pesanan Nyangkut (`src/services/orderAnalyticsService.ts`, `src/components/PesananSaya/OrderAnalyticsDashboardTab.tsx`)**:
   - Menambahkan garis pembanding **Tahun Lalu (YoY)** langsung pada grafik atas **`Pergerakan Tren Pesanan`** (untuk granularity `Harian`, `Mingguan`, dan `Bulanan` dengan tanggal sama tahun lalu, **0 byte** egress tambahan dari snapshot yang sudah berisi `2024–2026`), lengkap dengan toggle **`Bandingkan Tahun Lalu (YoY)`** (aktif default), legenda ringkas, titik sorot pada hover/klik, dan `% YoY` di baris **`Detail Titik`**.

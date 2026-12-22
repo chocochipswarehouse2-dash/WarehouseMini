@@ -7542,26 +7542,35 @@ export async function searchOnlineOrdersByTrackingOrOrderNo(
   const clean = String(query || '').trim().replace(/[*(),]/g, '');
   if (!clean) return [];
 
+  const cleanUpper = clean.toUpperCase();
+  const hasLowercase = clean !== cleanUpper;
+
   if (tableModeKnown !== 'system_docs') {
     try {
       const mpFilter = marketplace ? `&marketplace=eq.${encodeURIComponent(marketplace)}` : '';
-      // 1. PRIORITAS MUTLAK: Exact match (case-insensitive) tanpa wildcard
+      const encUpper = encodeURIComponent(cleanUpper);
+      // 1. PRIORITAS MUTLAK: Indexed exact eq (menghindari seq-scan ILIKE & error 57014 statement timeout di 79k+ baris)
+      const exactOrClauses = [`order_no.eq.${encUpper}`, `tracking_no.eq.${encUpper}`];
+      if (hasLowercase) {
+        const encRaw = encodeURIComponent(clean);
+        exactOrClauses.push(`order_no.eq.${encRaw}`, `tracking_no.eq.${encRaw}`);
+      }
       const rows = await fulfilmentSupabaseFetch<OnlineOrder[]>(
         'online_orders',
         'GET',
         null,
-        `select=${TARGETED_ORDER_LOOKUP_COLS}&or=(order_no.ilike.${encodeURIComponent(clean)},tracking_no.ilike.${encodeURIComponent(clean)})${mpFilter}&limit=5`
+        `select=${TARGETED_ORDER_LOOKUP_COLS}&or=(${exactOrClauses.join(',')})${mpFilter}&limit=5`
       );
       tableModeKnown = 'table';
       if (Array.isArray(rows) && rows.length > 0) {
         return rows;
       }
 
-      // 2. FALLBACK SUPER KETAT (hanya jika exact match 0 hasil & hanya variasi spasi/'-')
+      // 2. FALLBACK SUPER KETAT (hanya jika exact match 0 hasil & hanya variasi spasi/'-' — tetap memakai eq berindeks)
       const strictAlts = buildStrictTrackingFormatCandidates(clean);
       if (strictAlts.length > 0) {
         const expectedKey = normalizeStrictTrackingKey(clean);
-        const orClauses = strictAlts.map((alt) => `tracking_no.ilike.${encodeURIComponent(alt)}`).join(',');
+        const orClauses = strictAlts.map((alt) => `tracking_no.eq.${encodeURIComponent(alt)}`).join(',');
         const altRows = await fulfilmentSupabaseFetch<OnlineOrder[]>(
           'online_orders',
           'GET',

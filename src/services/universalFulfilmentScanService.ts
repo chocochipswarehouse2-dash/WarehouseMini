@@ -1287,13 +1287,26 @@ export async function lookupUniversalOrderByCode(
     prefetchedOnlineOrders?: OnlineOrder[];
     productCatalog?: ProductItem[] | Map<string, ProductItem> | null;
   }
-): Promise<{ bestMatch: UniversalOrderRecord | null; candidates: UniversalOrderRecord[]; fromOfflineCache?: boolean }> {
+): Promise<{
+  bestMatch: UniversalOrderRecord | null;
+  candidates: UniversalOrderRecord[];
+  fromOfflineCache?: boolean;
+  lookupError?: string;
+  failedSources?: string[];
+}> {
   const clean = sanitizeScanBarcodeInput(rawCode);
   if (!clean) return { bestMatch: null, candidates: [] };
 
   const cleanUpper = clean.toUpperCase();
   const safeClean = clean.replace(/[*(),]/g, '');
-  const enc = encodeURIComponent(safeClean);
+  const safeUpper = safeClean.toUpperCase();
+  const hasLowercase = safeClean !== safeUpper;
+  const encUpper = encodeURIComponent(safeUpper);
+  const encRaw = encodeURIComponent(safeClean);
+  const eqVals = hasLowercase ? [encUpper, encRaw] : [encUpper];
+  const buildOrEq = (cols: string[]) =>
+    cols.flatMap((c) => eqVals.map((v) => `${c}.eq.${v}`)).join(',');
+
   const candidates: UniversalOrderRecord[] = [];
   const seenUids = new Set<string>();
 
@@ -1321,12 +1334,12 @@ export async function lookupUniversalOrderByCode(
     return { bestMatch: cachedList[0] || null, candidates: cachedList, fromOfflineCache: true };
   }
 
-  let anyNetworkFailed = false;
+  const failedSources: string[] = [];
   const shouldQueryOnline = candidates.length === 0;
   const [onlineRows, manualRows, returRows, igLiveRows] = await Promise.all([
     shouldQueryOnline
       ? searchOnlineOrdersByTrackingOrOrderNo(safeClean).catch(() => {
-          anyNetworkFailed = true;
+          failedSources.push('Pesanan Online');
           return [] as OnlineOrder[];
         })
       : Promise.resolve([] as OnlineOrder[]),
@@ -1334,30 +1347,31 @@ export async function lookupUniversalOrderByCode(
       'manual_shipment',
       'GET',
       null,
-      `select=id,no_pesanan,nama_pengirim,nama_tujuan,no_telp_tujuan,alamat_tujuan,jasa_kirim,no_resi,no_transaksi_customer,status,notes_paket,items,created_at,updated_at&or=(no_pesanan.ilike.${enc},no_resi.ilike.${enc},no_transaksi_customer.ilike.${enc})&status=neq.DELETED&limit=5`
+      `select=id,no_pesanan,nama_pengirim,nama_tujuan,no_telp_tujuan,alamat_tujuan,jasa_kirim,no_resi,no_transaksi_customer,status,notes_paket,items,created_at,updated_at&or=(${buildOrEq(['no_pesanan', 'no_resi', 'no_transaksi_customer'])})&status=neq.DELETED&limit=5`
     ).catch(() => {
-      anyNetworkFailed = true;
+      failedSources.push('Manual Shipment');
       return [] as any[];
     }),
     supabaseFetch<any[]>(
       'retur_barang',
       'GET',
       null,
-      `select=id,no_retur,no_pesanan_asal,outlet_order,nama_customer,no_hp,alamat_lengkap,opsi_pengiriman,no_resi,produk_pengganti,status,created_at,updated_at&or=(no_retur.ilike.${enc},no_resi.ilike.${enc},no_pesanan_asal.ilike.${enc})&status=neq.DELETED&limit=5`
+      `select=id,no_retur,no_pesanan_asal,outlet_order,nama_customer,no_hp,alamat_lengkap,opsi_pengiriman,no_resi,produk_pengganti,status,created_at,updated_at&or=(${buildOrEq(['no_retur', 'no_resi', 'no_pesanan_asal'])})&status=neq.DELETED&limit=5`
     ).catch(() => {
-      anyNetworkFailed = true;
+      failedSources.push('Retur Barang');
       return [] as any[];
     }),
     supabaseFetch<any[]>(
       'ig_live_orders',
       'GET',
       null,
-      `select=no_pesanan,nama_pembeli,username_ig,no_telp,alamat_lengkap,ekspedisi,layanan,no_resi,status,items,updated_at&or=(no_pesanan.ilike.${enc},no_resi.ilike.${enc})&limit=5`
+      `select=no_pesanan,nama_pembeli,username_ig,no_telp,alamat_lengkap,ekspedisi,layanan,no_resi,status,items,updated_at&or=(${buildOrEq(['no_pesanan', 'no_resi'])})&limit=5`
     ).catch(() => {
-      anyNetworkFailed = true;
+      failedSources.push('IG Live');
       return [] as any[];
     }),
   ]);
+  const anyNetworkFailed = failedSources.length > 0;
 
   for (const o of Array.isArray(onlineRows) ? onlineRows : []) {
     pushCandidate(normalizeOnlineOrder(o, options?.productCatalog));
@@ -1391,7 +1405,7 @@ export async function lookupUniversalOrderByCode(
     const strictAlts = buildStrictTrackingFormatCandidates(safeClean);
     if (strictAlts.length > 0) {
       const expectedKey = normalizeStrictTrackingKey(safeClean);
-      const resiOr = strictAlts.map((alt) => `no_resi.ilike.${encodeURIComponent(alt)}`).join(',');
+      const resiOr = strictAlts.map((alt) => `no_resi.eq.${encodeURIComponent(alt)}`).join(',');
       const [altManual, altRetur, altIg] = await Promise.all([
         supabaseFetch<any[]>(
           'manual_shipment',
@@ -1445,11 +1459,17 @@ export async function lookupUniversalOrderByCode(
     cacheLookupOrdersLocally(candidates.slice(0, 5)).catch(() => {});
   }
 
+  const lookupError = anyNetworkFailed
+    ? `Koneksi ke sumber data (${failedSources.join(', ')}) sedang sibuk atau terputus.`
+    : undefined;
+
   candidates.sort((a, b) => scoreMatchedRecord(b, cleanUpper) - scoreMatchedRecord(a, cleanUpper));
   return {
     bestMatch: candidates[0] || null,
     candidates,
     fromOfflineCache,
+    lookupError,
+    failedSources: failedSources.length > 0 ? failedSources : undefined,
   };
 }
 

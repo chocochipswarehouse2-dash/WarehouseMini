@@ -138,6 +138,7 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
   const [isSyncingOutbox, setIsSyncingOutbox] = useState(false);
   const [isWarmingCache, setIsWarmingCache] = useState(false);
   const [offlineMissCode, setOfflineMissCode] = useState<string | null>(null);
+  const [offlineMissServerError, setOfflineMissServerError] = useState<string | null>(null);
 
   // Active Station State (restored from draft if any)
   const [stationMode, setStationMode] = useState<'order' | 'manual'>(() =>
@@ -427,6 +428,7 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
     setAmbiguousOrders(null);
     setRejectedOrderAlert(null);
     setOfflineMissCode(null);
+    setOfflineMissServerError(null);
     setLinkOrderInput('');
     setLastSavedRecord(null);
     const isManual = Boolean(order.manual_packing);
@@ -451,9 +453,10 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
       setAmbiguousOrders(null);
       setRejectedOrderAlert(null);
       setOfflineMissCode(null);
+      setOfflineMissServerError(null);
 
       try {
-        const { bestMatch, candidates, fromOfflineCache } = await lookupUniversalOrderByCode(clean, {
+        const { bestMatch, candidates, fromOfflineCache, lookupError } = await lookupUniversalOrderByCode(clean, {
           productCatalog,
         });
 
@@ -461,17 +464,22 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
           playErrorBeep();
           const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
           setOfflineMissCode(clean);
+          setOfflineMissServerError(!offlineNow && lookupError ? lookupError : null);
           setLinkOrderInput('');
           setFeedback({
-            type: offlineNow ? 'warn' : 'err',
+            type: offlineNow || lookupError ? 'warn' : 'err',
             msg: offlineNow
               ? `Mode Offline: "${clean}" belum ada di cache lokal. Anda dapat membuka Mode Scan Offline untuk merekam isi paket.`
-              : `Resi / No. Pesanan "${clean}" belum ditemukan di data pesanan WMS.`,
+              : lookupError
+                ? `Gagal memeriksa "${clean}" karena gangguan koneksi server.`
+                : `Resi / No. Pesanan "${clean}" belum ditemukan di data pesanan WMS.`,
             detail: offlineNow
               ? undefined
-              : 'Jika pesanan ada di Data Pesanan tetapi No. Resinya masih kosong, scan/ketik No. Pesanan pada label di bawah untuk langsung membuka pesanan & menyimpan resi ini.',
+              : lookupError
+                ? `${lookupError} Tekan "Coba Cari Lagi" — jangan langsung masuk Scan Manual jika pesanan sebenarnya sudah ada.`
+                : 'Jika pesanan ada di Data Pesanan tetapi No. Resinya masih kosong (sering terjadi pada TikTok/Shopee sebelum impor ulang Tab Semua), scan No. Pesanan pada label di bawah untuk langsung membuka pesanan & menautkan resi.',
           });
-          if (!offlineNow) {
+          if (!offlineNow && !lookupError) {
             setTimeout(() => linkOrderInputRef.current?.focus(), 80);
           }
           return;
@@ -551,9 +559,18 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
       if (!forceManual && rawRef.length >= 6 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
         setIsLookingUpOrder(true);
         try {
-          const { bestMatch, fromOfflineCache } = await lookupUniversalOrderByCode(rawRef, {
+          const { bestMatch, fromOfflineCache, lookupError } = await lookupUniversalOrderByCode(rawRef, {
             productCatalog,
           });
+          if (!bestMatch && lookupError) {
+            playErrorBeep();
+            setFeedback({
+              type: 'warn',
+              msg: `Pengecekan otomatis "${rawRef}" tertunda karena gangguan koneksi server.`,
+              detail: `${lookupError} Silakan coba lagi di tab Scan Pesanan agar tidak salah tercatat sebagai Scan Manual.`,
+            });
+            return;
+          }
           if (bestMatch) {
             setStationMode('order');
             setManualRefCode('');
@@ -1361,6 +1378,17 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                       />
                     </div>
                     <div className="flex items-center gap-1.5 sm:self-end shrink-0">
+                      {offlineMissServerError && (
+                        <button
+                          type="button"
+                          onClick={() => handleLookupOrder(offlineMissCode)}
+                          disabled={isLookingUpOrder || isLinkingOrder}
+                          className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${isLookingUpOrder ? 'animate-spin' : ''}`} />
+                          <span>Coba Cari Lagi</span>
+                        </button>
+                      )}
                       <button
                         type="submit"
                         disabled={isLinkingOrder || !linkOrderInput.trim()}

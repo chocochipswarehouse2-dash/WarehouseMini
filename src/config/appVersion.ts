@@ -15,11 +15,11 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.92.2",
-  "versionCode": 1122,
+  "version": "v2.92.3",
+  "versionCode": 1123,
   "buildDate": "22 Desember 2026",
-  "buildHash": "wms-261222-v1122-1105",
-  "releaseTitle": "WMS v2.92.2 — Komparasi YoY Harian di Tren Pesanan & Sembunyikan Banner Arsip",
+  "buildHash": "wms-261222-v1123-1209",
+  "releaseTitle": "WMS v2.92.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
     "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
     "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
@@ -29,6 +29,19 @@ export const CURRENT_APP_VERSION_INFO: VersionInfo = {
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.92.2",
+    "versionCode": 1122,
+    "buildDate": "22 Desember 2026",
+    "buildHash": "wms-261222-v1122-1105",
+    "releaseTitle": "WMS v2.92.2 — Komparasi YoY Harian di Tren Pesanan & Sembunyikan Banner Arsip",
+    "releaseNotes": [
+      "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
+      "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
+      "Telah menyinkronkan 22/22 pesanan lama yang sudah packing SESUAI ke Menunggu Pickup/Drop"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.92.1",
     "versionCode": 1121,
@@ -110,18 +123,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Menambahkan pengaturan Promo Freegift (khusus Website & WooCommerce) lengkap dengan tanggal mulai/berakhir WIB, minimal beli produk syarat saja (sebelum ongkir), toggle kelipatan, daftar produk syarat (+ Semua Size), dan urutan prioritas SKU freegift",
       "Saat impor pesanan baru, sistem membaca stok gudang fisik live (Priority 1-3 dikurangi reservasi aktif), memilih 1 SKU freegift tersedia dari urutan teratas, menyuntikkan item [HADIAH] wajib picking & wajib scan packing, serta memberi peringatan bila stok freegift habis/kurang di preview impor"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.90.4",
-    "versionCode": 1104,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1104-1909",
-    "releaseTitle": "WMS v2.90.4 — Perapihan Modal & Fix Tab Bar Pengaturan Fulfilment Online",
-    "releaseNotes": [
-      "Memperbaiki bar tab modal Pengaturan Fulfilment Online yang terpotong garis aktif dengan menambahkan shrink-0 dan min-h-0",
-      "Merapikan header, badge urutan store, tinggi & fokus input/select/tombol seragam, serta perataan grid form multi-kolom (items-end)"
     ],
     "minSupportedVersion": "v2.0.0"
   }
