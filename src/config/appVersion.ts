@@ -15,19 +15,32 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v2.92.1",
-  "versionCode": 1121,
+  "version": "v2.92.2",
+  "versionCode": 1122,
   "buildDate": "22 Desember 2026",
-  "buildHash": "wms-261222-v1121-1057",
-  "releaseTitle": "WMS v2.92.1 — Auto-Sync Packing Scan Manual & Await Transisi Menunggu Pickup/Drop",
+  "buildHash": "wms-261222-v1122-1105",
+  "releaseTitle": "WMS v2.92.2 — Komparasi YoY Harian di Tren Pesanan & Sembunyikan Banner Arsip",
   "releaseNotes": [
-    "Otomatis mencocokkan kanal asli saat petugas memindai No. Pesanan/Resi aktif lewat mode Scan Manual sehingga status tetap berpindah ke Menunggu Pickup/Drop",
-    "Mengubah seluruh update status packing (online_orders, manual_shipment, retur_barang) menjadi await agar tidak gagal diam-diam saat tab ditutup cepat"
+    "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
+    "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
+    "Telah menyinkronkan 22/22 pesanan lama yang sudah packing SESUAI ke Menunggu Pickup/Drop"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v2.92.1",
+    "versionCode": 1121,
+    "buildDate": "22 Desember 2026",
+    "buildHash": "wms-261222-v1121-1057",
+    "releaseTitle": "WMS v2.92.1 — Auto-Sync Packing Scan Manual & Await Transisi Menunggu Pickup/Drop",
+    "releaseNotes": [
+      "Otomatis mencocokkan kanal asli saat petugas memindai No. Pesanan/Resi aktif lewat mode Scan Manual sehingga status tetap berpindah ke Menunggu Pickup/Drop",
+      "Mengubah seluruh update status packing (online_orders, manual_shipment, retur_barang) menjadi await agar tidak gagal diam-diam saat tab ditutup cepat"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v2.92.0",
     "versionCode": 1120,
@@ -109,21 +122,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseNotes": [
       "Memperbaiki bar tab modal Pengaturan Fulfilment Online yang terpotong garis aktif dengan menambahkan shrink-0 dan min-h-0",
       "Merapikan header, badge urutan store, tinggi & fokus input/select/tombol seragam, serta perataan grid form multi-kolom (items-end)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.90.3",
-    "versionCode": 1103,
-    "buildDate": "21 Desember 2026",
-    "buildHash": "wms-261221-v1103-1745",
-    "releaseTitle": "WMS v2.90.3 — Urutan Kolom Kategori | Nama Produk | Size di Inventory",
-    "releaseNotes": [
-      "Menukar urutan kolom tabel Desktop Inventory menjadi Kategori",
-      "Nama Produk",
-      "Size",
-      "SKU agar selaras dengan ekspor CSV dan DealPOS",
-      "Melebarkan kolom Kategori (13%) dengan tampilan 2 baris (line-clamp-2) dan tooltip penuh saat hover agar nama kategori panjang terbaca jelas"
     ],
     "minSupportedVersion": "v2.0.0"
   }

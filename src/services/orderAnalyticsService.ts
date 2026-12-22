@@ -169,6 +169,10 @@ export interface TrendBucketPoint {
   instantSamedayOrders: number;
   movingAvg7Orders: number | null;
   isPartial: boolean;
+  prevYearTotalOrders?: number;
+  prevYearNetOrders?: number;
+  prevYearNetQty?: number;
+  prevYearLabel?: string;
 }
 
 export interface YoYMonthRow {
@@ -1640,6 +1644,85 @@ export function computeOrderAnalytics(
           : trendSeries[j].netOrders;
       }
       trendSeries[i].movingAvg7Orders = sum / count;
+    }
+  }
+
+  // Lampirkan pembanding tahun sebelumnya (YoY) untuk Harian, Mingguan, dan Bulanan (0 byte egress tambahan)
+  if (trendSeries.length > 0 && scopedRecords.length > 0) {
+    const dailyTotals = new Map<string, { total: number; net: number; qty: number }>();
+    for (const r of scopedRecords) {
+      let acc = dailyTotals.get(r.dateKeyWib);
+      if (!acc) {
+        acc = { total: 0, net: 0, qty: 0 };
+        dailyTotals.set(r.dateKeyWib, acc);
+      }
+      acc.total += 1;
+      if (r.outcome !== 'cancelled' && r.outcome !== 'returned') {
+        acc.net += 1;
+        acc.qty += r.totalQty;
+      }
+    }
+
+    const toPrevYearKey = (ymd: string): string => {
+      const y = Number(ymd.slice(0, 4));
+      if (!Number.isFinite(y) || y <= 2000) return '';
+      const md = ymd.slice(4); // -MM-DD
+      return `${y - 1}${md}`;
+    };
+
+    for (const pt of trendSeries) {
+      if (filter.granularity === 'monthly') {
+        const y = Number(pt.key.slice(0, 4));
+        const mm = pt.key.slice(5, 7);
+        const prevPrefix = `${y - 1}-${mm}-`;
+        let total = 0;
+        let net = 0;
+        let qty = 0;
+        for (const [dk, acc] of dailyTotals.entries()) {
+          if (dk.startsWith(prevPrefix)) {
+            total += acc.total;
+            net += acc.net;
+            qty += acc.qty;
+          }
+        }
+        pt.prevYearTotalOrders = total;
+        pt.prevYearNetOrders = net;
+        pt.prevYearNetQty = qty;
+        pt.prevYearLabel = `${MONTH_LABELS_ID[Math.max(0, Number(mm) - 1)] || mm} ${y - 1}`;
+      } else {
+        const pStart = toPrevYearKey(pt.startDate);
+        const pEnd = toPrevYearKey(pt.endDate);
+        if (!pStart || !pEnd) continue;
+        let total = 0;
+        let net = 0;
+        let qty = 0;
+        if (pStart === pEnd) {
+          const acc = dailyTotals.get(pStart);
+          if (acc) {
+            total = acc.total;
+            net = acc.net;
+            qty = acc.qty;
+          }
+        } else {
+          let cursor = pStart;
+          for (let guard = 0; guard < 40 && cursor <= pEnd; guard++) {
+            const acc = dailyTotals.get(cursor);
+            if (acc) {
+              total += acc.total;
+              net += acc.net;
+              qty += acc.qty;
+            }
+            cursor = shiftDateKey(cursor, 1);
+          }
+        }
+        pt.prevYearTotalOrders = total;
+        pt.prevYearNetOrders = net;
+        pt.prevYearNetQty = qty;
+        pt.prevYearLabel =
+          pStart === pEnd
+            ? `${formatShortDateId(pStart)} ${pStart.slice(0, 4)}`
+            : `${formatShortDateId(pStart)} – ${formatShortDateId(pEnd)} ${pEnd.slice(0, 4)}`;
+      }
     }
   }
 

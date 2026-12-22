@@ -4,6 +4,12 @@
 
 ---
 
+## v2.92.2 — 22 Desember 2026
+- **Komparasi YoY Harian/Mingguan/Bulanan di `Pergerakan Tren Pesanan` + Hide Banner Cakupan Arsip & Sinkronisasi `22` Pesanan Nyangkut (`src/services/orderAnalyticsService.ts`, `src/components/PesananSaya/OrderAnalyticsDashboardTab.tsx`)**:
+  - Menambahkan garis pembanding **Tahun Lalu (YoY)** langsung pada grafik atas **`Pergerakan Tren Pesanan`** (untuk granularity `Harian`, `Mingguan`, dan `Bulanan` dengan tanggal sama tahun lalu, **0 byte** egress tambahan dari snapshot yang sudah berisi `2024–2026`), lengkap dengan toggle **`Bandingkan Tahun Lalu (YoY)`** (aktif default), legenda ringkas, titik sorot pada hover/klik, dan `% YoY` di baris **`Detail Titik`**.
+  - Menambahkan tombol **`Sembunyikan`** (tersimpan di `localStorage` `wms_order_analytics_hide_missing_months_v1`) pada banner kuning `Cakupan arsip belum penuh` dengan link kecil **`Tampilkan info cakupan arsip`** bila ingin dibuka kembali.
+  - **Sinkronisasi Data Live Produksi (Atas Konfirmasi User)**: Seluruh **`22/22` pesanan** yang sudah punya record packing `SESUAI` namun nyangkut di `Sedang Diproses` (`10` Online → `ready_pickup`, `8` Manual Shipment → `is_packed=true`, `4` Retur Barang → `SCAN_PACKING_CCTV`) telah berhasil dipindahkan ke **`Menunggu Pickup/Drop`**.
+
 ## v2.92.1 — 22 Desember 2026
 - **Fix Status Pesanan Nyangkut di `Sedang Diproses` Saat Scan Packing via `Scan Manual` & `await` Update Status (`src/services/universalFulfilmentScanService.ts`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
   - **Root Cause Audit Populasi Nyata (`22` pesanan aktif nyangkut)**: (1) **`8` Online (`261221G93N2TP7`, dll.)** di-scan lewat mode **`Scan Manual · Umum` (`manual_packing`)** sehingga melewati transisi `online_orders → ready_pickup`; (2) **`2` Online (`587936980741489981` TikTok, `261222HCA23C0K` Shopee)** + **`8` Manual Shipment** + **`4` Retur Barang** sudah di-scan mode normal namun gagal sinkron karena sebelumnya `patchOnlineOrdersStatusDirect` / `markManualOrderPackedInDb` / `markReturOrderPackedInDb` dijalankan *fire-and-forget* tanpa `await` (atau sebelum fitur packing retur/manual aktif).

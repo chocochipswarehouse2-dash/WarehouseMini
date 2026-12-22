@@ -144,7 +144,8 @@ const TrendChartSvg: React.FC<{
   granularity: AnalyticsGranularity;
   selectedIdx: number | null;
   onSelectIdx: (idx: number | null) => void;
-}> = ({ series, metric, includeCancelled, granularity, selectedIdx, onSelectIdx }) => {
+  showPrevYear?: boolean;
+}> = ({ series, metric, includeCancelled, granularity, selectedIdx, onSelectIdx, showPrevYear = false }) => {
   const width = 880;
   const height = 248;
   const padLeft = 56;
@@ -159,6 +160,11 @@ const TrendChartSvg: React.FC<{
     return includeCancelled ? pt.totalOrders : pt.netOrders;
   };
 
+  const getPrevValue = (pt: TrendBucketPoint) => {
+    if (metric === 'qty') return pt.prevYearNetQty || 0;
+    return includeCancelled ? pt.prevYearTotalOrders || 0 : pt.prevYearNetOrders || 0;
+  };
+
   const maxVal = useMemo(() => {
     let m = 0;
     for (const pt of series) {
@@ -167,9 +173,13 @@ const TrendChartSvg: React.FC<{
       if (metric === 'orders' && pt.movingAvg7Orders && pt.movingAvg7Orders > m) {
         m = pt.movingAvg7Orders;
       }
+      if (showPrevYear) {
+        const pv = getPrevValue(pt);
+        if (pv > m) m = pv;
+      }
     }
     return m > 0 ? m * 1.12 : 10;
-  }, [series, metric, includeCancelled]);
+  }, [series, metric, includeCancelled, showPrevYear]);
 
   if (series.length === 0) {
     return (
@@ -198,6 +208,17 @@ const TrendChartSvg: React.FC<{
           .filter(Boolean)
           .join(' ')
       : '';
+
+  const prevYearPath = showPrevYear
+    ? series
+        .map((pt, idx) => {
+          const pv = getPrevValue(pt);
+          const cx = padLeft + idx * slotW + slotW / 2;
+          const cy = yOf(pv);
+          return `${idx === 0 ? 'M' : 'L'} ${cx.toFixed(1)} ${cy.toFixed(1)}`;
+        })
+        .join(' ')
+    : '';
 
   return (
     <div className="w-full overflow-x-auto">
@@ -300,6 +321,30 @@ const TrendChartSvg: React.FC<{
             </g>
           );
         })}
+
+        {prevYearPath && (
+          <path
+            d={prevYearPath}
+            fill="none"
+            stroke="#0ea5e9"
+            strokeWidth="2"
+            strokeDasharray="5 4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+
+        {showPrevYear &&
+          selectedIdx !== null &&
+          series[selectedIdx] && (
+            <circle
+              cx={padLeft + selectedIdx * slotW + slotW / 2}
+              cy={yOf(getPrevValue(series[selectedIdx]))}
+              r="4"
+              className="fill-sky-500 stroke-white dark:stroke-slate-900"
+              strokeWidth="1.5"
+            />
+          )}
 
         {maPath && (
           <path
@@ -467,6 +512,20 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
     const [selectedChannels, setSelectedChannels] = useState<AnalyticsChannel[]>([]);
     const [selectedTiers, setSelectedTiers] = useState<ShippingServiceTierKey[]>([]);
     const [includeCancelledInTrend, setIncludeCancelledInTrend] = useState<boolean>(true);
+    const [comparePrevYearTrend, setComparePrevYearTrend] = useState<boolean>(true);
+    const [hideMissingMonthsBanner, setHideMissingMonthsBanner] = useState<boolean>(() => {
+      try {
+        return localStorage.getItem('wms_order_analytics_hide_missing_months_v1') === '1';
+      } catch {
+        return false;
+      }
+    });
+    const toggleMissingMonthsBanner = (hide: boolean) => {
+      setHideMissingMonthsBanner(hide);
+      try {
+        localStorage.setItem('wms_order_analytics_hide_missing_months_v1', hide ? '1' : '0');
+      } catch {}
+    };
     const [trendMetric, setTrendMetric] = useState<TrendMetricMode>('orders');
     const [yoyMetric, setYoyMetric] = useState<'orders' | 'qty'>('orders');
     const [selectedTrendIdx, setSelectedTrendIdx] = useState<number | null>(null);
@@ -1199,36 +1258,115 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
                           <span>Sertakan batal</span>
                         </label>
                       )}
+
+                      {analytics.trendSeries.some((pt) => (pt.prevYearTotalOrders || 0) > 0) && (
+                        <label className="inline-flex items-center gap-1.5 text-xs text-sky-700 dark:text-sky-300 font-semibold cursor-pointer select-none pl-1">
+                          <input
+                            type="checkbox"
+                            checked={comparePrevYearTrend}
+                            onChange={(e) => setComparePrevYearTrend(e.target.checked)}
+                            className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                          />
+                          <span>Bandingkan Tahun Lalu (YoY)</span>
+                        </label>
+                      )}
                     </div>
                   </div>
 
-                  <TrendChartSvg
-                    series={analytics.trendSeries}
-                    metric={trendMetric}
-                    includeCancelled={includeCancelledInTrend}
-                    granularity={granularity}
-                    selectedIdx={selectedTrendIdx}
-                    onSelectIdx={setSelectedTrendIdx}
-                  />
+                  {(() => {
+                    const hasPrevData = analytics.trendSeries.some(
+                      (pt) => (pt.prevYearTotalOrders || 0) > 0
+                    );
+                    const showOverlay = comparePrevYearTrend && hasPrevData;
+                    return (
+                      <>
+                        {showOverlay && (
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="inline-block w-2.5 h-2.5 rounded-xs bg-indigo-500/85" />
+                              Periode ini
+                            </span>
+                            {trendMetric === 'orders' && granularity === 'daily' && (
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="inline-block w-4 h-0.5 bg-slate-900 dark:bg-amber-400" />
+                                Rata-rata 7 hari
+                              </span>
+                            )}
+                            <span className="inline-flex items-center gap-1.5 text-sky-700 dark:text-sky-300 font-semibold">
+                              <span className="inline-block w-4 h-0 border-t-2 border-dashed border-sky-500" />
+                              Tahun lalu (tanggal sama)
+                            </span>
+                          </div>
+                        )}
+                        <TrendChartSvg
+                          series={analytics.trendSeries}
+                          metric={trendMetric}
+                          includeCancelled={includeCancelledInTrend}
+                          granularity={granularity}
+                          selectedIdx={selectedTrendIdx}
+                          onSelectIdx={setSelectedTrendIdx}
+                          showPrevYear={showOverlay}
+                        />
+                      </>
+                    );
+                  })()}
 
                   {/* Inspection Strip (Unboxed Flat Divider, Zero Nested Card) */}
-                  {inspectedPoint && (
-                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">
-                        Detail Titik: {inspectedPoint.label}
-                        {inspectedPoint.isPartial ? ' (Periode berjalan *)' : ''}
+                  {inspectedPoint && (() => {
+                    const currVal =
+                      trendMetric === 'qty'
+                        ? inspectedPoint.netQty
+                        : includeCancelledInTrend
+                          ? inspectedPoint.totalOrders
+                          : inspectedPoint.netOrders;
+                    const prevVal =
+                      trendMetric === 'qty'
+                        ? inspectedPoint.prevYearNetQty || 0
+                        : includeCancelledInTrend
+                          ? inspectedPoint.prevYearTotalOrders || 0
+                          : inspectedPoint.prevYearNetOrders || 0;
+                    const showPrevDetail =
+                      comparePrevYearTrend &&
+                      analytics.trendSeries.some((pt) => (pt.prevYearTotalOrders || 0) > 0);
+                    const deltaPct = prevVal > 0 ? ((currVal - prevVal) / prevVal) * 100 : null;
+                    return (
+                      <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200">
+                          Detail Titik: {inspectedPoint.label}
+                          {inspectedPoint.isPartial ? ' (Periode berjalan *)' : ''}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600 dark:text-slate-300 tabular-nums">
+                          <span>Total: <strong>{fmtInt(inspectedPoint.totalOrders)}</strong></span>
+                          <span>Bersih: <strong>{fmtInt(inspectedPoint.netOrders)}</strong></span>
+                          <span className="text-rose-700 dark:text-rose-400">
+                            Batal: <strong>{fmtInt(inspectedPoint.cancelledOrders)}</strong>
+                          </span>
+                          <span>Qty: <strong>{fmtInt(inspectedPoint.netQty)} pcs</strong></span>
+                          <span>Kilat: <strong>{fmtInt(inspectedPoint.instantSamedayOrders)}</strong></span>
+                          {showPrevDetail && (
+                            <span className="text-sky-700 dark:text-sky-300">
+                              {inspectedPoint.prevYearLabel || 'Tahun lalu'}:{' '}
+                              <strong>
+                                {fmtInt(prevVal)} {trendMetric === 'qty' ? 'pcs' : 'pesanan'}
+                              </strong>
+                              {deltaPct !== null && (
+                                <strong
+                                  className={
+                                    deltaPct >= 0
+                                      ? ' text-emerald-700 dark:text-emerald-400 ml-1'
+                                      : ' text-rose-700 dark:text-rose-400 ml-1'
+                                  }
+                                >
+                                  ({deltaPct >= 0 ? '+' : ''}
+                                  {fmtDec(deltaPct, 1)}%)
+                                </strong>
+                              )}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600 dark:text-slate-300 tabular-nums">
-                        <span>Total: <strong>{fmtInt(inspectedPoint.totalOrders)}</strong></span>
-                        <span>Bersih: <strong>{fmtInt(inspectedPoint.netOrders)}</strong></span>
-                        <span className="text-rose-700 dark:text-rose-400">
-                          Batal: <strong>{fmtInt(inspectedPoint.cancelledOrders)}</strong>
-                        </span>
-                        <span>Qty: <strong>{fmtInt(inspectedPoint.netQty)} pcs</strong></span>
-                        <span>Kilat: <strong>{fmtInt(inspectedPoint.instantSamedayOrders)}</strong></span>
-                      </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                 </section>
 
                 {/* Perbandingan Tahun-ke-Tahun (Year-over-Year / YoY) */}
@@ -1281,21 +1419,42 @@ export const OrderAnalyticsDashboardTab: React.FC<OrderAnalyticsDashboardTabProp
 
                   {/* Ringkasan Tahunan */}
                   {analytics.missingMonthsByChannel.length > 0 && (
-                    <div className="rounded-lg border border-amber-200 dark:border-amber-900/70 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
-                      <strong>Cakupan arsip belum penuh:</strong>{' '}
-                      {analytics.missingMonthsByChannel.map((g, i) => (
-                        <span key={g.channel}>
-                          {i > 0 ? ' · ' : ''}
-                          {g.label} belum memiliki data bulan{' '}
-                          <span className="font-mono">
-                            {g.months.length > 4
-                              ? `${g.months[0]} s/d ${g.months[g.months.length - 1]} (${g.months.length} bln)`
-                              : g.months.join(', ')}
-                          </span>
-                        </span>
-                      ))}
-                      . Perbandingan YoY perlu dibaca dengan mempertimbangkan bulan yang belum diimpor.
-                    </div>
+                    hideMissingMonthsBanner ? (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => toggleMissingMonthsBanner(false)}
+                          className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                        >
+                          Tampilkan info cakupan arsip ({analytics.missingMonthsByChannel.length} kanal)
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="rounded-lg border border-amber-200 dark:border-amber-900/70 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 leading-relaxed flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <strong>Cakupan arsip belum penuh:</strong>{' '}
+                          {analytics.missingMonthsByChannel.map((g, i) => (
+                            <span key={g.channel}>
+                              {i > 0 ? ' · ' : ''}
+                              {g.label} belum memiliki data bulan{' '}
+                              <span className="font-mono">
+                                {g.months.length > 4
+                                  ? `${g.months[0]} s/d ${g.months[g.months.length - 1]} (${g.months.length} bln)`
+                                  : g.months.join(', ')}
+                              </span>
+                            </span>
+                          ))}
+                          . Perbandingan YoY perlu dibaca dengan mempertimbangkan bulan yang belum diimpor.
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => toggleMissingMonthsBanner(true)}
+                          className="text-[11px] font-semibold text-amber-800/80 dark:text-amber-200/80 hover:text-amber-950 dark:hover:text-white whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded hover:bg-amber-100/80 dark:hover:bg-amber-900/40 cursor-pointer"
+                        >
+                          Sembunyikan
+                        </button>
+                      </div>
+                    )
                   )}
 
                   {analytics.yoyYearTotals.length > 0 && (
