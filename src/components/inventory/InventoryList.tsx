@@ -918,7 +918,14 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                               {isFisikOnlyBlock ? (
                                 <span className="text-xs font-semibold opacity-50">—</span>
                               ) : (
-                                block.dp.toLocaleString('id-ID')
+                                <>
+                                  <div>{block.dp.toLocaleString('id-ID')}</div>
+                                  {block.channelsText && (
+                                    <div className="text-[9px] font-mono font-semibold opacity-70 leading-tight mt-0.5 truncate max-w-[88px] mx-auto">
+                                      {block.channelsText}
+                                    </div>
+                                  )}
+                                </>
                               )}
                             </td>
                           )}

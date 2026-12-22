@@ -1777,6 +1777,22 @@ export async function fetchRackCapacityConfig(forceRefresh = false): Promise<Rac
   return promise;
 }
 
+/**
+ * Instant 0-egress local preview sync for draft config changes (e.g., Komparasi DealPOS chip toggles).
+ * Normalizes rules, updates localStorage cache WITHOUT overwriting server watermark, and notifies listeners
+ * so InventoryView reflects changes immediately while debounced Supabase persistence runs in the background.
+ */
+export function previewLocalRackCapacityConfig(config: RackCapacityConfig): RackCapacityConfig {
+  const normalized = normalizeAndMigrateRackConfig(config);
+  saveLocalRackCapacityConfig(normalized);
+  try {
+    window.dispatchEvent(new CustomEvent('wms_rack_capacity_config_updated', { detail: normalized }));
+  } catch {
+    // ignore dispatch errors outside browser
+  }
+  return normalized;
+}
+
 export async function persistRackCapacityConfig(
   config: RackCapacityConfig,
   updatedBy = 'Admin'

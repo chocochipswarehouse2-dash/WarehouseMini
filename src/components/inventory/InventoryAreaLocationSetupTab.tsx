@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -32,6 +32,7 @@ import {
   loadLocalRackCapacityConfig,
   normalizeAndMigrateRackConfig,
   persistRackCapacityConfig,
+  previewLocalRackCapacityConfig,
   resolveZoneStorageType,
   resolveZoneStorageRole,
   resolveZoneIsMainRack,
@@ -368,6 +369,36 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
   // State Prioritas Picking Multi-Gedung & Staging
   const [selectedPickingChannel, setSelectedPickingChannel] = useState<PickingChannelId>('online');
 
+  // Auto-save debounce & flush-on-unmount khusus Komparasi DealPOS (0ms local sync, 1 write/burst ke Supabase)
+  const mountedRef = useRef(true);
+  const draftConfigRef = useRef<RackCapacityConfig>(draftConfig);
+  draftConfigRef.current = draftConfig;
+  const actorNameRef = useRef<string>(session?.name || session?.username || 'Admin');
+  actorNameRef.current = session?.name || session?.username || 'Admin';
+  const compSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingCompDraftRef = useRef<RackCapacityConfig | null>(null);
+  const onConfigSavedRef = useRef(onConfigSaved);
+  onConfigSavedRef.current = onConfigSaved;
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+  const [compAutoSaveState, setCompAutoSaveState] = useState<'idle' | 'pending' | 'saving' | 'saved'>('idle');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (compSaveTimerRef.current) {
+        clearTimeout(compSaveTimerRef.current);
+        compSaveTimerRef.current = null;
+      }
+      const pending = pendingCompDraftRef.current;
+      if (pending) {
+        pendingCompDraftRef.current = null;
+        void persistRackCapacityConfig(pending, actorNameRef.current).catch(() => {});
+      }
+    };
+  }, []);
+
   // Sinkronisasi awal dari server (Watermark Gate ~150B — 0 byte bila tidak berubah)
   useEffect(() => {
     let alive = true;
@@ -538,7 +569,70 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
   // ========================================================
   // HANDLERS: SIMPAN / BATAL / RESET
   // ========================================================
+  const clearPendingComparisonSave = () => {
+    if (compSaveTimerRef.current) {
+      clearTimeout(compSaveTimerRef.current);
+      compSaveTimerRef.current = null;
+    }
+    pendingCompDraftRef.current = null;
+  };
+
+  const scheduleComparisonAutoSave = (nextDraft: RackCapacityConfig) => {
+    draftConfigRef.current = nextDraft;
+    setDraftConfig(nextDraft);
+    // 0ms local sync ke InventoryView & localStorage tanpa menimpa server watermark (0 byte egress)
+    previewLocalRackCapacityConfig(nextDraft);
+
+    pendingCompDraftRef.current = nextDraft;
+    setCompAutoSaveState('pending');
+
+    if (compSaveTimerRef.current) {
+      clearTimeout(compSaveTimerRef.current);
+    }
+    compSaveTimerRef.current = setTimeout(() => {
+      compSaveTimerRef.current = null;
+      const pending = pendingCompDraftRef.current;
+      if (!pending) return;
+
+      if (mountedRef.current) setCompAutoSaveState('saving');
+      const actorName = actorNameRef.current;
+      const normalized = normalizeAndMigrateRackConfig({
+        ...pending,
+        updatedAt: new Date().toISOString(),
+        updatedBy: actorName,
+      });
+
+      void persistRackCapacityConfig(normalized, actorName)
+        .then((saved) => {
+          const isLatest = pendingCompDraftRef.current === pending;
+          if (isLatest) {
+            pendingCompDraftRef.current = null;
+          }
+          if (mountedRef.current) {
+            setSavedConfig(saved);
+            if (isLatest) {
+              setDraftConfig(saved);
+              draftConfigRef.current = saved;
+              setCompAutoSaveState('saved');
+            }
+          }
+          onConfigSavedRef.current?.(saved);
+        })
+        .catch((err: any) => {
+          if (mountedRef.current) {
+            setCompAutoSaveState('idle');
+            onNotifyRef.current?.(
+              `Perubahan aktif lokal, namun gagal sinkron ke Supabase: ${err?.message || String(err)}`,
+              'error'
+            );
+          }
+        });
+    }, 800);
+  };
+
   const commitConfigChange = async (nextDraft: RackCapacityConfig, successMessage: string): Promise<boolean> => {
+    clearPendingComparisonSave();
+    setCompAutoSaveState('idle');
     setDraftConfig(nextDraft);
     setIsSaving(true);
     try {
@@ -551,6 +645,7 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
       const saved = await persistRackCapacityConfig(normalized, actorName);
       setSavedConfig(saved);
       setDraftConfig(saved);
+      draftConfigRef.current = saved;
       onConfigSaved?.(saved);
       onNotify?.(successMessage, 'success');
       return true;
@@ -566,14 +661,19 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
   };
 
   const handleSave = async () => {
+    clearPendingComparisonSave();
     await commitConfigChange(
-      draftConfig,
+      draftConfigRef.current,
       'Pengaturan Area, Prefix, Lokasi & Komparasi DealPOS berhasil disimpan dan langsung aktif di seluruh WMS.'
     );
   };
 
   const handleDiscard = () => {
+    clearPendingComparisonSave();
+    setCompAutoSaveState('idle');
     setDraftConfig(savedConfig);
+    draftConfigRef.current = savedConfig;
+    previewLocalRackCapacityConfig(savedConfig);
     setEditingZoneId(null);
     setEditingCompId(null);
     onNotify?.('Perubahan yang belum disimpan telah dibatalkan.', 'info');
@@ -1030,76 +1130,78 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
   };
 
   // ========================================================
-  // HANDLERS: KOMPARASI DEALPOS
+  // HANDLERS: KOMPARASI DEALPOS (Instant Local Sync + 800ms Debounced Auto-Save)
   // ========================================================
+  const getCurrentCompGroups = (cfg: RackCapacityConfig): DealposComparisonGroup[] =>
+    cfg.dealposComparisonGroups && cfg.dealposComparisonGroups.length > 0
+      ? cfg.dealposComparisonGroups
+      : DEFAULT_DEALPOS_COMPARISON_GROUPS;
+
   const handleAddComparisonGroup = () => {
+    const prev = draftConfigRef.current;
+    const current = getCurrentCompGroups(prev);
     const newId = `comp_custom_${Date.now()}`;
     const newGroup: DealposComparisonGroup = {
       id: newId,
-      label: `Kelompok Baru ${comparisonGroups.length + 1}`,
+      label: `Kelompok Baru ${current.length + 1}`,
       color: 'emerald',
       wmsAreas: [],
       dealposChannels: [],
       fallbackChannels: [],
       fallbackAreaOnDpOnly: '',
     };
-    setDraftConfig((prev) => ({
+    const nextDraft: RackCapacityConfig = {
       ...prev,
-      dealposComparisonGroups: [...comparisonGroups, newGroup],
-    }));
+      dealposComparisonGroups: [...current, newGroup],
+    };
     setEditingCompId(newId);
+    scheduleComparisonAutoSave(nextDraft);
   };
 
   const updateComparisonGroup = (id: string, updater: (g: DealposComparisonGroup) => DealposComparisonGroup) => {
-    setDraftConfig((prev) => {
-      const current =
-        prev.dealposComparisonGroups && prev.dealposComparisonGroups.length > 0
-          ? prev.dealposComparisonGroups
-          : DEFAULT_DEALPOS_COMPARISON_GROUPS;
-      return {
-        ...prev,
-        dealposComparisonGroups: current.map((g) => (g.id === id ? updater(g) : g)),
-      };
-    });
+    const prev = draftConfigRef.current;
+    const current = getCurrentCompGroups(prev);
+    const nextDraft: RackCapacityConfig = {
+      ...prev,
+      dealposComparisonGroups: current.map((g) => (g.id === id ? updater(g) : g)),
+    };
+    scheduleComparisonAutoSave(nextDraft);
   };
 
   const handleToggleAreaInComp = (groupId: string, areaName: string) => {
     const key = normArea(areaName);
-    setDraftConfig((prev) => {
-      const current =
-        prev.dealposComparisonGroups && prev.dealposComparisonGroups.length > 0
-          ? prev.dealposComparisonGroups
-          : DEFAULT_DEALPOS_COMPARISON_GROUPS;
-      const target = current.find((g) => g.id === groupId);
-      const alreadyInTarget = Boolean(target?.wmsAreas.some((w) => normArea(w) === key));
+    const prev = draftConfigRef.current;
+    const current = getCurrentCompGroups(prev);
+    const target = current.find((g) => g.id === groupId);
+    const alreadyInTarget = Boolean(target?.wmsAreas.some((w) => normArea(w) === key));
 
-      return {
-        ...prev,
-        dealposComparisonGroups: current.map((g) => {
-          if (g.id === groupId) {
-            const nextAreas = alreadyInTarget
-              ? g.wmsAreas.filter((w) => normArea(w) !== key)
-              : [...g.wmsAreas, areaName];
-            return {
-              ...g,
-              wmsAreas: nextAreas,
-              fallbackAreaOnDpOnly:
-                nextAreas.length > 0 && !nextAreas.some((w) => normArea(w) === normArea(g.fallbackAreaOnDpOnly || ''))
-                  ? nextAreas[0]
-                  : g.fallbackAreaOnDpOnly,
-            };
-          }
-          // Jika ditambahkan ke grup target, lepaskan dari grup lain agar tidak tumpang tindih
-          if (!alreadyInTarget) {
-            return {
-              ...g,
-              wmsAreas: g.wmsAreas.filter((w) => normArea(w) !== key),
-            };
-          }
-          return g;
-        }),
-      };
-    });
+    const nextDraft: RackCapacityConfig = {
+      ...prev,
+      dealposComparisonGroups: current.map((g) => {
+        if (g.id === groupId) {
+          const nextAreas = alreadyInTarget
+            ? g.wmsAreas.filter((w) => normArea(w) !== key)
+            : [...g.wmsAreas, areaName];
+          return {
+            ...g,
+            wmsAreas: nextAreas,
+            fallbackAreaOnDpOnly:
+              nextAreas.length > 0 && !nextAreas.some((w) => normArea(w) === normArea(g.fallbackAreaOnDpOnly || ''))
+                ? nextAreas[0]
+                : g.fallbackAreaOnDpOnly,
+          };
+        }
+        // Jika ditambahkan ke grup target, lepaskan dari grup lain agar tidak tumpang tindih
+        if (!alreadyInTarget) {
+          return {
+            ...g,
+            wmsAreas: g.wmsAreas.filter((w) => normArea(w) !== key),
+          };
+        }
+        return g;
+      }),
+    };
+    scheduleComparisonAutoSave(nextDraft);
   };
 
   const handleToggleChannelInComp = (
@@ -1109,35 +1211,66 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
   ) => {
     const upper = code.trim().toUpperCase();
     if (!upper) return;
-    updateComparisonGroup(groupId, (g) => {
-      const list = g[field] || [];
-      const exists = list.includes(upper);
-      return {
-        ...g,
-        [field]: exists ? list.filter((c) => c !== upper) : [...list, upper],
-      };
-    });
+    const prev = draftConfigRef.current;
+    const current = getCurrentCompGroups(prev);
+    const target = current.find((g) => g.id === groupId);
+    const turningOn = !(target?.[field] || []).includes(upper);
+
+    const nextDraft: RackCapacityConfig = {
+      ...prev,
+      dealposComparisonGroups: current.map((g) => {
+        if (g.id === groupId) {
+          const list = g[field] || [];
+          const nextList = turningOn ? [...list, upper] : list.filter((c) => c !== upper);
+          const nextFallback =
+            field === 'dealposChannels' && !turningOn
+              ? (g.fallbackChannels || []).filter((c) => c !== upper)
+              : field === 'fallbackChannels'
+              ? nextList
+              : g.fallbackChannels;
+          return {
+            ...g,
+            [field]: nextList,
+            fallbackChannels: nextFallback,
+          };
+        }
+        // Saat sebuah channel diaktifkan eksplisit di grup ini, bersihkan dari fallbackChannels grup lain
+        if (field === 'dealposChannels' && turningOn && (g.fallbackChannels || []).includes(upper)) {
+          return {
+            ...g,
+            fallbackChannels: (g.fallbackChannels || []).filter((c) => c !== upper),
+          };
+        }
+        return g;
+      }),
+    };
+    scheduleComparisonAutoSave(nextDraft);
   };
 
   const handleMoveCompGroup = (idx: number, dir: -1 | 1) => {
+    const prev = draftConfigRef.current;
+    const current = getCurrentCompGroups(prev);
     const nextIdx = idx + dir;
-    if (nextIdx < 0 || nextIdx >= comparisonGroups.length) return;
-    const copy = comparisonGroups.slice();
+    if (nextIdx < 0 || nextIdx >= current.length) return;
+    const copy = current.slice();
     const [moved] = copy.splice(idx, 1);
     copy.splice(nextIdx, 0, moved);
-    setDraftConfig((prev) => ({ ...prev, dealposComparisonGroups: copy }));
+    scheduleComparisonAutoSave({ ...prev, dealposComparisonGroups: copy });
   };
 
   const handleDeleteCompGroup = (id: string) => {
-    if (comparisonGroups.length <= 1) {
+    const prev = draftConfigRef.current;
+    const current = getCurrentCompGroups(prev);
+    if (current.length <= 1) {
       onNotify?.('Minimal harus ada 1 kelompok komparasi DealPOS.', 'warning');
       return;
     }
-    setDraftConfig((prev) => ({
+    const nextDraft: RackCapacityConfig = {
       ...prev,
-      dealposComparisonGroups: comparisonGroups.filter((g) => g.id !== id),
-    }));
+      dealposComparisonGroups: current.filter((g) => g.id !== id),
+    };
     if (editingCompId === id) setEditingCompId(null);
+    scheduleComparisonAutoSave(nextDraft);
   };
 
   // Filter daftar zona & overrides
@@ -2535,12 +2668,29 @@ export const InventoryAreaLocationSetupTab: React.FC<InventoryAreaLocationSetupT
             {/* Daftar Kelompok Komparasi */}
             <div className="xl:col-span-8 space-y-3">
               <div className="bg-white dark:bg-[#111722] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    Aturan Komparasi Stok Fisik vs DealPOS
-                  </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Pasangkan Area fisik WMS dengan satu atau beberapa channel DealPOS. Setiap kelompok akan memiliki kolom angka DP sendiri di tabel Inventory.
+                <div className="min-w-[220px] flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                      Aturan Komparasi Stok Fisik vs DealPOS
+                    </h3>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        compAutoSaveState === 'pending' || compAutoSaveState === 'saving'
+                          ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800'
+                          : compAutoSaveState === 'saved'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+                          : 'bg-slate-50 text-slate-500 border-slate-200 dark:bg-slate-900 dark:text-slate-400 dark:border-slate-700'
+                      }`}
+                    >
+                      {compAutoSaveState === 'pending' || compAutoSaveState === 'saving'
+                        ? 'Menyimpan...'
+                        : compAutoSaveState === 'saved'
+                        ? 'Tersimpan otomatis'
+                        : 'Auto-sync aktif'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Pasangkan Area fisik WMS dengan satu atau beberapa channel DealPOS. Setiap perubahan langsung tampil di tabel Inventory dan tersimpan otomatis.
                   </p>
                 </div>
                 <button

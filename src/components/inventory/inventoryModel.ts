@@ -463,10 +463,13 @@ export function discoverAvailableDealposChannels(catalog: ProductItem[]): Discov
 
 /**
  * Evaluasi nilai angka DealPOS untuk 1 kelompok komparasi kustom terhadap CatalogBase sebuah SKU.
+ * `assignedElsewhere`: daftar channel DealPOS yang sudah secara eksplisit dipasangkan ke kelompok lain
+ * agar `fallbackChannels` tidak pernah "mencuri" atau menghitung ganda channel milik kelompok lain.
  */
 export function evaluateDealposGroupQty(
   base: CatalogBase | undefined,
-  group: DealposComparisonGroup
+  group: DealposComparisonGroup,
+  assignedElsewhere?: Set<string>
 ): number {
   if (!base || !group.dealposChannels || group.dealposChannels.length === 0) return 0;
 
@@ -484,7 +487,7 @@ export function evaluateDealposGroupQty(
     const fbSeen = new Set<string>();
     for (let i = 0; i < group.fallbackChannels.length; i++) {
       const code = String(group.fallbackChannels[i] || '').trim().toUpperCase();
-      if (!code || fbSeen.has(code)) continue;
+      if (!code || fbSeen.has(code) || assignedElsewhere?.has(code)) continue;
       fbSeen.add(code);
       fbSum += base.allDealposChannels[code] || 0;
     }
@@ -1282,16 +1285,32 @@ export function composeAreaRows(
     }
   }
 
+  // Precompute channel DealPOS yang sudah secara eksplisit dimiliki grup lain (anti double-count fallbackChannels)
+  const assignedElsewhereByGroup: Set<string>[] = activeGroups.map((_, gi) => {
+    const others = new Set<string>();
+    for (let gj = 0; gj < activeGroups.length; gj++) {
+      if (gj === gi) continue;
+      const chs = activeGroups[gj].dealposChannels || [];
+      for (let c = 0; c < chs.length; c++) {
+        const up = String(chs[c] || '').trim().toUpperCase();
+        if (up) others.add(up);
+      }
+    }
+    return others;
+  });
+
   const seenSkus = new Set<string>();
 
-  // Helper prioritizing areas: Warehouse, Koli, Blok F, Transit, Aksesoris, OnProgress, Custom Areas, then Sortir & Perbaikan
+  // Helper prioritizing areas: Warehouse, Warehouse 2, Koli, Blok F, Transit, Aksesoris, OnProgress, Staging, Custom Areas, then Sortir & Perbaikan
   const areaPriority: Record<string, number> = {
     'Warehouse': 1,
-    'Koli': 2,
-    'Blok F': 3,
-    'Transit': 4,
-    'Aksesoris': 5,
-    'OnProgress': 6,
+    'Warehouse 2': 2,
+    'Koli': 3,
+    'Blok F': 4,
+    'Transit': 5,
+    'Aksesoris': 6,
+    'OnProgress': 7,
+    'Staging': 8,
     'Sortir': 90,
     'Perbaikan': 91,
     'Anomali': 99,
@@ -1332,10 +1351,19 @@ export function composeAreaRows(
     const kategoriLower = kategori.toLowerCase();
 
     // Hitung nilai DealPOS untuk setiap kelompok komparasi aktif
-    const groupDps: number[] = activeGroups.map((g) => evaluateDealposGroupQty(base, g));
-    // Fallback kompatibilitas bila seluruh grup = 0 tetapi base.dpTotal > 0 (pada grup default pertama)
+    const groupDps: number[] = activeGroups.map((g, gi) =>
+      evaluateDealposGroupQty(base, g, assignedElsewhereByGroup[gi])
+    );
+    // Fallback kompatibilitas HANYA untuk katalog legacy tanpa breakdown `allDealposChannels`
     const sumGroupDps = groupDps.reduce((a, b) => a + b, 0);
-    if (sumGroupDps === 0 && (base?.dpTotal || 0) > 0 && activeGroups.length > 0 && activeGroups[0].id === 'comp_commercial') {
+    const hasPerChannelMap = Boolean(base && Object.keys(base.allDealposChannels || {}).length > 0);
+    if (
+      !hasPerChannelMap &&
+      sumGroupDps === 0 &&
+      (base?.dpTotal || 0) > 0 &&
+      activeGroups.length > 0 &&
+      activeGroups[0].id === 'comp_commercial'
+    ) {
       groupDps[0] = base!.dpTotal;
     }
 
@@ -1527,9 +1555,18 @@ export function composeAreaRows(
     if (seenSkus.has(base.sku)) continue;
     seenSkus.add(base.sku);
 
-    const groupDps: number[] = activeGroups.map((g) => evaluateDealposGroupQty(base, g));
+    const groupDps: number[] = activeGroups.map((g, gi) =>
+      evaluateDealposGroupQty(base, g, assignedElsewhereByGroup[gi])
+    );
     const sumGroupDps = groupDps.reduce((a, b) => a + b, 0);
-    if (sumGroupDps === 0 && (base.dpTotal || 0) > 0 && activeGroups.length > 0 && activeGroups[0].id === 'comp_commercial') {
+    const hasPerChannelMap = Object.keys(base.allDealposChannels || {}).length > 0;
+    if (
+      !hasPerChannelMap &&
+      sumGroupDps === 0 &&
+      (base.dpTotal || 0) > 0 &&
+      activeGroups.length > 0 &&
+      activeGroups[0].id === 'comp_commercial'
+    ) {
       groupDps[0] = base.dpTotal;
     }
 

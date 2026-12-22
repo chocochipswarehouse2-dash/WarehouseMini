@@ -76,12 +76,14 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
 1. **Penangkapan Seluruh Channel DealPOS (`CatalogBase.allDealposChannels`)**:
    - Saat membangun `CatalogBase`, sistem menyimpan seluruh pasangan `channelName -> qty` numerik dari `dealpos_channels` (termasuk `MAP`, `LIVE`, `STUDIO`, `PERMAK`, `DEFECT`, `ALL_AREA_COLS`, serta kolom toko/gudang DealPOS tambahan apa pun yang ada di CSV master).
    - `discoverAvailableDealposChannels(catalog)` memindai seluruh nama channel DealPOS yang tersedia langsung dari memori katalog (**0 byte egress**), lalu menampilkannya sebagai chip pilihan siap klik di tab **Komparasi DealPOS**.
-2. **Evaluasi Grup (`evaluateDealposGroupQty`)**:
+2. **Evaluasi Grup (`evaluateDealposGroupQty`, `assignedElsewhere`)**:
    - Menjumlahkan semua channel yang dipilih di `group.dealposChannels`.
-   - Jika hasilnya `0` dan tidak ada key primer yang ditemukan, namun `group.fallbackChannels` memiliki nilai (contoh: `MAP` fallback ke `WAREHOUSE`), otomatis memakai fallback agar kompatibel dengan variasi ekspor DealPOS.
+   - Jika hasilnya `0` dan tidak ada key primer yang ditemukan, namun `group.fallbackChannels` memiliki nilai, otomatis memakai fallback **KECUALI** channel fallback tersebut sudah secara eksplisit ditetapkan ke kelompok komparasi lain (`assignedElsewhereByGroup`, **anti-double-count saat split `Warehouse 1 ↔ MAP` vs `Warehouse 2 ↔ WH`**).
+   - Fallback legacy `base.dpTotal` hanya dijalankan bila katalog benar-benar tidak memiliki breakdown `allDealposChannels`.
 3. **Blok Komparasi Multi-Grup (`composeAreaRows` & `InventoryComparisonBlock`)**:
    - Setiap grup aktif di `dealposComparisonGroups` memetakan 1 atau beberapa `wmsAreas` (contoh bawaan: `Warehouse + Koli + Aksesoris + Transit + OnProgress ↔ MAP`, `Blok F ↔ LIVE + STUDIO`, `Perbaikan ↔ PERMAK + DEFECT`).
    - User bebas menambah grup baru (mis. `Gudang Bazar ↔ BAZAR`), memecah grup (mis. `Koli` dikomparasi terpisah), atau menggabungkan beberapa channel DealPOS sekaligus.
+   - **Caption Channel di Sel `DP` (`InventoryList.tsx`)**: di bawah angka `DP` Desktop tampil caption ringkas `block.channelsText` (mis. `MAP`, `WH`, `PERMAK + DEFECT + QC`) agar setiap kelompok langsung terbedakan tanpa hover.
    - **Invarian Nol Stok Tersembunyi (`comp_unassigned`)**: Area fisik WMS yang memiliki stok > 0 namun belum dimasukkan ke grup komparasi mana pun **WAJIB** tetap dirender dalam blok `comp_unassigned` (`DP = 0`) agar stok fisik tidak pernah hilang dari tabel Inventory.
    - Ekspor CSV Ringkasan (`buildAreaInventoryCsv`) menyertakan kolom `KELOMPOK_KOMPARASI` yang mengikuti setup user.
 
@@ -106,6 +108,7 @@ DILARANG mengubah urutan prioritas ini tanpa audit regresi penuh:
 - **Simulator, Detektor Anomali, & Discovery Channel DealPOS**: 100% berjalan di memori dari `productCatalog` dan `stockRows` yang sudah dimuat (**0 byte egress Supabase**).
 - **Simpan Perubahan**:
   - `InventoryAreaLocationSetupTab.tsx`: Penambahan/edit/hapus **Area kustom**, **Prefix & Zona Rak**, dan **Lokasi Spesifik (Overrides)** **WAJIB** memanggil `commitConfigChange` -> `persistRackCapacityConfig` ke `wms_system_docs` (`rack_capacity_config_v1`) **secara langsung (auto-persist)** agar perubahan tidak pernah hilang saat user berpindah tab (`InventoryView` meng-unmount tab yang tidak aktif).
+  - **Khusus Sub-Tab `Komparasi DealPOS` (`v2.92.13`)**: seluruh 6 handler (`handleAddComparisonGroup`, `updateComparisonGroup`, `handleToggleAreaInComp`, `handleToggleChannelInComp`, `handleMoveCompGroup`, `handleDeleteCompGroup`) **WAJIB** menggunakan **`previewLocalRackCapacityConfig`** (0ms sync lokal ke `InventoryView`, **0 byte egress**, tidak menimpa server watermark) + **`scheduleComparisonAutoSave` debounce `800ms`** (1 Supabase write per burst klik chip) + **flush-on-unmount** saat tab ditutup/pindah. `handleToggleChannelInComp` juga otomatis membersihkan konflik `fallbackChannels` lintas grup.
   - `RackCapacityDashboard.tsx` (Setup Modal): Penambahan Gedung/Ruko (`handleAddBuilding`) & Zona (`handleAddCustomZone`) juga wajib langsung mem-persist ke Supabase (`persistRackCapacityConfig`) dan menampilkan error eksplisit bila gagal.
 - **Tampilan Area Dinamis Berbasis Setup & Anti-Duplikasi UI (`RackCapacityDashboard.tsx`, `RackCapacityMobileView.tsx`)**:
   - **DILARANG** melakukan *hardcode* label Area di kartu segmen (`Rak Utama (A–E)`, `Penyimpanan Koli`, dll.). Kartu Area **WAJIB** dibentuk secara dinamis dari `summaryStats.areas` yang bersumber langsung dari `config.customAreas` + zona aktif di gedung yang dipilih (termasuk nama Area kustom seperti `Warehouse 2` dengan ringkasan prefix nyata mis. `F, G · 48 lok`, serta warna badge/bar dari konfigurasi).
