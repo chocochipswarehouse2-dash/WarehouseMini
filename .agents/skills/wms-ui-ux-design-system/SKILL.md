@@ -27,6 +27,17 @@ All components MUST support both Light Mode and Dark Mode (`dark:`) using the fo
 
 ---
 
+## 1B. Theme Fidelity Law (Aksen Wajib Ikut Tema — `v4.0.1`)
+
+Pilihan tema user (Modern / Vintage / Monokrom / Ceria / Penuh Warna + aksen + nuansa gelap) harus terlihat di **seluruh** halaman:
+1. **Kelas `indigo-*` = aksen utama tema.** `src/index.css` mengalihkan `--color-indigo-50…950` ke `--theme-50…950`, jadi `bg-indigo-600`, `text-indigo-700`, `ring-indigo-500`, gradien `from-indigo-*` otomatis berganti warna saat tema diubah. Untuk komponen baru, utamakan `primary-*` (setara); jangan memakai `blue/violet/purple/fuchsia` sebagai aksen utama.
+2. **Warna status tetap semantik** dan TIDAK ikut tema: `emerald` (sukses), `amber` (peringatan), `rose/red` (bahaya), `sky/blue` (info proses). Jangan dipakai sebagai aksen merek.
+3. **DILARANG hex navy mentah** (`dark:bg-[#0f172a]`, `dark:bg-[#131d31]`, dst.) untuk latar mode gelap. Pakai `dark:bg-slate-900/800/950` (sudah dipetakan ke varian gelap pilihan user) atau variabel `var(--dm-canvas|surface|card|elevated|border)`. Hex lama yang tersisa dipetakan di `index.css`; jika menemukan hex navy baru, tambahkan ke daftar peta di sana.
+4. **`bg-white` tanpa `dark:`** hanya boleh untuk area cetak, preview label/struk, dan lightbox foto. Selain itu wajib pasangan `dark:bg-slate-900`.
+5. Kepadatan tabel & palet grafik: gunakan `<table>`/kelas standar agar `data-table-density` dan `--wms-chart-1..6` bekerja; tabel cetak diberi `no-density`.
+
+---
+
 ## 2. Typography & Sizing Scale (Standar Ukuran)
 
 Maintain strict typographic hierarchy so high-density warehouse data remains effortless to scan:

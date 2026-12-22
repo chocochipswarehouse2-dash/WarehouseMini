@@ -207,7 +207,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenUpdateModal,
   onNotify,
   productCatalog = [],
-  themeColor = 'rose',
+  themeColor = 'indigo',
   setThemeColor = () => {},
   darkMode = false,
   setDarkMode,

@@ -70,6 +70,7 @@ import {
   normalizeChartPalette,
   readInitialThemeMode,
   inferThemePreset,
+  migrateAppearanceV401,
   type ThemePresetId,
   type ThemeModeId,
   type TableDensityId,
@@ -517,7 +518,10 @@ export default function App() {
   });
 
   // Dark / Light Theme Mode & Minimalist Appearance Engine
-  const [themeColor, setThemeColor] = useState<string>(() => localStorage.getItem("wms_theme_color") || "rose");
+  const [themeColor, setThemeColor] = useState<string>(() => {
+    migrateAppearanceV401();
+    return localStorage.getItem("wms_theme_color") || "indigo";
+  });
   const [themeFont, setThemeFont] = useState<string>(() => localStorage.getItem("wms_theme_font") || "sans");
   const [themeFontSize, setThemeFontSize] = useState<string>(() =>
     normalizeFontSize(localStorage.getItem("wms_theme_font_size"))
@@ -533,7 +537,7 @@ export default function App() {
   const [themePreset, setThemePreset] = useState<ThemePresetId>(() =>
     inferThemePreset(
       localStorage.getItem('wms_theme_preset'),
-      localStorage.getItem('wms_theme_color') || 'rose',
+      localStorage.getItem('wms_theme_color') || 'indigo',
       localStorage.getItem('wms_dark_variant') || 'soft'
     )
   );

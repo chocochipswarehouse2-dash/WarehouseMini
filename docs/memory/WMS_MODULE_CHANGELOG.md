@@ -4,6 +4,14 @@
 
 ---
 
+## v4.0.1 — 22 Desember 2026
+- **Theme Fidelity: Seluruh Halaman Kini Mengikuti Tema, Aksen & Nuansa Gelap Pilihan User (`src/index.css`, `src/utils/appearancePreferences.ts`, `src/App.tsx`, `src/components/SettingsModal.tsx`, `.agents/skills/wms-ui-ux-design-system/SKILL.md`)** — *murni tema UI, tanpa menyentuh logika bisnis / alur kerja / query*:
+  - **Temuan audit**: hanya ~1.197 pemakaian `primary-*` (29 file) yang ikut tema, sedangkan **8.276 pemakaian `indigo-*` di 176 file** terkunci ke warna indigo, dan beberapa hex navy mode gelap belum dipetakan.
+  - Mengalihkan `--color-indigo-50…950` ke `--theme-50…950` di `index.css` (override `html`, bukan per-file) sehingga seluruh tombol, tab aktif, badge, fokus, & gradien beraksen indigo otomatis mengikuti tema. Warna status (`emerald`/`amber`/`rose`/`sky`) tetap semantik.
+  - Memetakan 9 hex navy tambahan (`#0b1120`, `#0B1220`, `#0d1424`, `#0e1525`, `#101622`, `#111722`, `#111b2e`, `#131a2c`, `#1b2336`) ke variabel `--dm-*` varian gelap aktif.
+  - Aksen bawaan preset `Modern` dikembalikan ke `indigo` (tampilan lama tetap sama); preset `Penuh Warna` kini `rose`; `:root` default = indigo (tanpa kedip saat boot). Migrasi sekali jalan `migrateAppearanceV401()` (`wms_theme_migrated_v401`) memulihkan perangkat yang sempat tersimpan `rose` otomatis.
+  - Menambahkan **Theme Fidelity Law** (§1B) di skill `wms-ui-ux-design-system`: aksen wajib `indigo`/`primary-*`, larangan hex navy mentah, aturan `bg-white` hanya untuk cetak/preview/lightbox.
+
 ## v4.0.0 — 22 Desember 2026
 - **Upgrade Resmi ke Generasi V4 (`v4.0.0`, `versionCode: 40000`) & Standarisasi Matriks SemVer Lintas Agen (`GEMINI.md`, `.agents/skills/wms-app-release-update/SKILL.md`, `tools/bump_version.cjs`)**:
   - Menetapkan **WMS Standard SemVer Decision Matrix** (SemVer 2.0.0 + Conventional Commits + 4 Product Architecture Triggers) agar seluruh agen coding (`Antigravity` & `AI Studio`) menentukan `PATCH`, `MINOR`, dan `MAJOR` secara objektif dan konsisten (tidak lagi menumpuk puluhan rilis besar di `v2.x`).

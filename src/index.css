@@ -309,8 +309,46 @@ html.dark .dark\:bg-\[\#1E293B\] {
   background-color: var(--dm-card) !important;
 }
 
+html.dark .dark\:bg-\[\#0b1120\],
+html.dark .dark\:bg-\[\#0B1220\],
+html.dark .dark\:bg-\[\#0d1424\],
+html.dark .dark\:bg-\[\#0e1525\] {
+  background-color: var(--dm-canvas) !important;
+}
+
+html.dark .dark\:bg-\[\#101622\],
+html.dark .dark\:bg-\[\#111722\],
+html.dark .dark\:bg-\[\#111b2e\],
+html.dark .dark\:bg-\[\#131a2c\] {
+  background-color: var(--dm-surface) !important;
+}
+
+html.dark .dark\:bg-\[\#1b2336\] {
+  background-color: var(--dm-card) !important;
+}
+
 html.dark .dark\:border-\[\#0f1523\] {
   border-color: var(--dm-surface) !important;
+}
+
+/* ============================================================
+ * ACCENT FIDELITY (v4.0.1): kelas `indigo-*` = aksen utama WMS.
+ * Dialihkan ke palet tema aktif agar SELURUH halaman (tombol, tab aktif,
+ * badge, fokus, gradien) mengikuti pilihan tema tanpa mengubah markup.
+ * Warna status (emerald/amber/rose/sky) sengaja TIDAK diubah.
+ * ============================================================ */
+html {
+  --color-indigo-50: var(--theme-50);
+  --color-indigo-100: var(--theme-100);
+  --color-indigo-200: var(--theme-200);
+  --color-indigo-300: var(--theme-300);
+  --color-indigo-400: var(--theme-400);
+  --color-indigo-500: var(--theme-500);
+  --color-indigo-600: var(--theme-600);
+  --color-indigo-700: var(--theme-700);
+  --color-indigo-800: var(--theme-800);
+  --color-indigo-900: var(--theme-900);
+  --color-indigo-950: var(--theme-950);
 }
 
 /* Sleek minimalist scrollbar */
@@ -351,7 +389,6 @@ html.dark .dark\:border-\[\#0f1523\] {
   --color-primary-950: var(--theme-950);
 }
 
-:root,
 [data-theme-color="rose"] {
   --theme-50: #fff1f2;
   --theme-100: #ffe4e6;
@@ -450,6 +487,7 @@ html.dark .dark\:border-\[\#0f1523\] {
   --theme-950: #042f2e;
 }
 
+:where(:root),
 [data-theme-color="indigo"] {
   --theme-50: #eef2ff;
   --theme-100: #e0e7ff;

@@ -24,7 +24,7 @@ export const THEME_PRESETS: ThemePresetDefinition[] = [
     id: 'modern',
     label: 'Modern',
     caption: 'Tampilan sekarang — netral hangat',
-    color: 'rose',
+    color: 'indigo',
     darkVariant: 'soft',
   },
   {
@@ -52,7 +52,7 @@ export const THEME_PRESETS: ThemePresetDefinition[] = [
     id: 'warna',
     label: 'Penuh Warna',
     caption: 'Tegas & hidup — aksen cerah',
-    color: 'indigo',
+    color: 'rose',
     darkVariant: 'dim',
   },
 ];
@@ -199,7 +199,7 @@ export const COLORBLIND_CHART_COLORS = [
 export const DEFAULT_APPEARANCE_PREFS = {
   themePreset: 'modern' as ThemePresetId,
   themeMode: 'light' as ThemeModeId,
-  themeColor: 'rose',
+  themeColor: 'indigo',
   darkVariant: 'soft',
   themeFont: 'sans',
   themeFontSize: 'normal' as ThemeFontSizeId,
@@ -267,8 +267,35 @@ export function inferThemePreset(
   if (themeColor === 'amber' || themeColor === 'orange') return 'vintage';
   if (themeColor === 'grey') return 'monokrom';
   if (themeColor === 'teal' || themeColor === 'emerald' || themeColor === 'cyan') return 'ceria';
-  if (themeColor === 'indigo' || themeColor === 'blue' || themeColor === 'purple') return 'warna';
+  if (
+    themeColor === 'rose' ||
+    themeColor === 'pink' ||
+    themeColor === 'fuchsia' ||
+    themeColor === 'blue' ||
+    themeColor === 'purple'
+  ) {
+    return 'warna';
+  }
   return 'modern';
+}
+
+/**
+ * Migrasi sekali jalan v4.0.1: aksen bawaan lama `rose` (yang tidak pernah dipilih
+ * sadar oleh user) dikembalikan ke `indigo` agar tampilan aplikasi tetap sama,
+ * dan preset `Penuh Warna` lama (indigo) diselaraskan ke definisi barunya (rose).
+ */
+export function migrateAppearanceV401(): void {
+  try {
+    if (localStorage.getItem('wms_theme_migrated_v401') === '1') return;
+    const color = localStorage.getItem('wms_theme_color');
+    const preset = localStorage.getItem('wms_theme_preset');
+    if (color === 'rose' && (!preset || preset === 'modern')) {
+      localStorage.setItem('wms_theme_color', 'indigo');
+    } else if (preset === 'warna' && color === 'indigo') {
+      localStorage.setItem('wms_theme_color', 'rose');
+    }
+    localStorage.setItem('wms_theme_migrated_v401', '1');
+  } catch {}
 }
 
 export function getChartColors(palette?: ChartPaletteId): string[] {
