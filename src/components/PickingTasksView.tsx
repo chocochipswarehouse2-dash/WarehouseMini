@@ -1050,22 +1050,32 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
           setDraftsRevision((r) => r + 1);
           scheduleRealtimeSjRefresh(targetSj, 150);
         })
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'picking_list' },
-          (payload: any) => {
-            const changedSj = String(payload?.new?.no_sj || payload?.old?.no_sj || '')
-              .toUpperCase()
-              .trim();
-            if (!changedSj) return;
-            const currentOpenSj = activeSJRef.current?.no_sj?.toUpperCase().trim();
-            // Coalesce burst row updates (e.g. 40 rows updated at once) into 1 single fetch per SJ
-            scheduleRealtimeSjRefresh(changedSj, currentOpenSj === changedSj ? 220 : 500);
-          }
-        )
+        // NOTE: postgres_changes `picking_list` TIDAK di-subscribe ulang di sini karena
+        // App.tsx (`wms-realtime-activity`) sudah menerima WAL & meneruskannya ke `globalRealtimeStore`.
+        // Menghindari 2x Realtime WAL egress per tab aktif (Desktop Multi-Tab Keep-Alive).
         .subscribe();
       collabChannelRef.current = channel;
     }
+
+    const unsubPickingRealtime = globalRealtimeStore.subscribe('picking_list', (payload: any) => {
+      const sjSet = new Set<string>();
+      const directSj = String(payload?.new?.no_sj || payload?.old?.no_sj || '')
+        .toUpperCase()
+        .trim();
+      if (directSj) sjSet.add(directSj);
+      if (Array.isArray(payload?.new?.rows)) {
+        for (const r of payload.new.rows) {
+          const rowSj = String(r?.no_sj || '').toUpperCase().trim();
+          if (rowSj) sjSet.add(rowSj);
+        }
+      }
+      if (sjSet.size === 0) return;
+      const currentOpenSj = activeSJRef.current?.no_sj?.toUpperCase().trim();
+      sjSet.forEach((changedSj) => {
+        // Coalesce burst row updates (e.g. 40 rows updated at once) into 1 single fetch per SJ
+        scheduleRealtimeSjRefresh(changedSj, currentOpenSj === changedSj ? 220 : 500);
+      });
+    });
 
     // Throttled fallback polling (Realtime broadcast + postgres_changes handle instant updates;
     // probe a ~200B active+latest signature before running full 800-row fallback fetch)
@@ -1166,6 +1176,7 @@ const PickingTasksViewInner: React.FC<PickingTasksViewProps> = React.memo(({
 
     return () => {
       clearInterval(pollInterval);
+      unsubPickingRealtime();
       pendingRefreshTimers.forEach((t) => clearTimeout(t));
       pendingRefreshTimers.clear();
       if (sb && channel) {

@@ -4,6 +4,12 @@
 
 ---
 
+## v4.0.3 — 23 Desember 2026
+- **Tambal 3 Celah Kebocoran Egress Supabase dari Audit 21–22 Des (`~254–288 MB/hari`) (`src/services/gasTarikanMD.ts`, `src/services/supabase.ts`, `src/components/PickingTasksView.tsx`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`)** — *100% mempertahankan seluruh alur operasional*:
+  - **Preserve Watermark `pengecekan_sj` (`gasTarikanMD.ts`)**: `savePengecekanSJToSupabase` dan `deletePengecekanSJFromSupabase` sebelumnya menghapus `IDB_WATERMARK_KEY_RECORDS` ke `null`, memicu *full download* **`1.228` baris (`26,01 MB`)** pada panggilan `fetchPengecekanSJList()` berikutnya (32 update pada 22 Des). Kini `maxUpdatedAt` server dipertahankan dan hanya `totalCount` yang disesuaikan delta baris, sehingga panggilan berikutnya cukup menarik delta `updated_at=gt.<wm>` (`~20 KB`).
+  - **Smart Delta Guard `syncSmartLowEgressCache` (`supabase.ts`)**: (a) menaikkan ambang `logGap` dari `2.000` → `5.000` (`CASE 3` paginasi `5 × 1.000` kolom ringan `id,sku`, dengan fallback otomatis ke 1× `fetchSupabaseStokFisikDirect` bila `> 1.200` SKU unik berubah) agar hari sibuk `2,3k–2,8k` scan tidak memaksa full-refresh `stok_real_fisik` (`1,12 MB`); (b) pada `CASE 2.5` (`master_produk`), bila `wms_cache_epoch` baru sudah mencatat `lastDeltaCount > 5.000`, langsung lewati 5 halaman delta (`~1,2 MB`) menuju full fetch (`7,2 MB`) tanpa *double-download*.
+  - **Deduplikasi Realtime `picking_list` (`PickingTasksView.tsx`)**: menghapus listener ganda `postgres_changes` `picking_list` di channel `wms_picking_live_collab` dan beralih ke `globalRealtimeStore.subscribe('picking_list', ...)` yang sudah dipasok tunggal oleh `App.tsx` (termasuk dukungan `broadcast('new_picking_task')`), memangkas `50%` WAL Realtime `picking_list` per tab aktif tanpa mengubah kolaborasi live picker.
+
 ## v4.0.2 — 23 Desember 2026
 - **Fix Kolom `GEDUNG` Tabel Inventory Tertabrak `AREA` Saat Zoom In/Out (`src/components/inventory/InventoryList.tsx`)** — murni tata letak UI:
   - **Root Cause**: kolom `Gedung` hanya `w-[6.5%] min-w-[64px]` sementara badge `Warehouse 2` / `Head Office` (`whitespace-nowrap`) ±100px, sehingga badge meluber ke kolom `Area` dan menempel pada badge `PERBAIKAN`/`WAREHOUSE`; SKU `F25ADB508…` ikut terpotong.

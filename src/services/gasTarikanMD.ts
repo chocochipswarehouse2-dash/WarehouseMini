@@ -211,7 +211,20 @@ export async function savePengecekanSJToSupabase(record: PengecekanSJRecord): Pr
       memoryPengecekanCache = updatedCache;
       memoryPengecekanLastFetch = Date.now();
       await persistPengecekanSJCache(updatedCache);
-      await setLocalDbMeta(IDB_WATERMARK_KEY_RECORDS, null).catch(() => {});
+      // Pertahankan watermark server (jangan reset ke null agar tidak memicu full-fetch 26 MB!).
+      // Hanya sesuaikan selisih totalCount baris untuk insert/dedup lokal; biarkan maxUpdatedAt
+      // tetap di timestamp server terakhir agar delta `updated_at=gt.<wm>` menangkap perubahan
+      // sendiri maupun perangkat lain secara hemat egress.
+      const existingLocalWm = await getLocalDbMeta<{ maxUpdatedAt?: string; totalCount?: number }>(
+        IDB_WATERMARK_KEY_RECORDS
+      ).catch(() => null);
+      if (existingLocalWm?.maxUpdatedAt && typeof existingLocalWm.totalCount === 'number') {
+        const countDelta = savedId ? 1 - existingRows.length : 1;
+        await setLocalDbMeta(IDB_WATERMARK_KEY_RECORDS, {
+          maxUpdatedAt: existingLocalWm.maxUpdatedAt,
+          totalCount: Math.max(0, existingLocalWm.totalCount + countDelta),
+        }).catch(() => {});
+      }
     } catch {}
 
     return true;
@@ -262,10 +275,21 @@ export async function deletePengecekanSJFromSupabase(no_sj: string): Promise<boo
     try {
       const cached = await getCachedPengecekanSJListAsync();
       const updatedCache = cached.filter(r => r.no_sj !== cleanNoSj);
+      const removedCount = Math.max(0, cached.length - updatedCache.length);
       memoryPengecekanCache = updatedCache;
       memoryPengecekanLastFetch = Date.now();
       await persistPengecekanSJCache(updatedCache);
-      await setLocalDbMeta(IDB_WATERMARK_KEY_RECORDS, null).catch(() => {});
+      // Pertahankan maxUpdatedAt & kurangi totalCount lokal sesuai baris yang dihapus
+      // agar penghapusan sendiri tidak memaksa full-fetch 26 MB pada panggilan berikutnya.
+      const existingLocalWm = await getLocalDbMeta<{ maxUpdatedAt?: string; totalCount?: number }>(
+        IDB_WATERMARK_KEY_RECORDS
+      ).catch(() => null);
+      if (existingLocalWm?.maxUpdatedAt && typeof existingLocalWm.totalCount === 'number' && removedCount > 0) {
+        await setLocalDbMeta(IDB_WATERMARK_KEY_RECORDS, {
+          maxUpdatedAt: existingLocalWm.maxUpdatedAt,
+          totalCount: Math.max(0, existingLocalWm.totalCount - removedCount),
+        }).catch(() => {});
+      }
     } catch {}
 
     return true;

@@ -10308,18 +10308,21 @@ export async function syncSmartLowEgressCache(): Promise<SmartDeltaSyncResult> {
       let cloudStockResetEpoch = 0;
       let cloudMasterImportEpoch = 0;
       let cloudMasterDeltaEpoch = 0;
+      let cloudMasterLastDeltaCount = 0;
       if (epochDocRes.status === 'fulfilled' && Array.isArray(epochDocRes.value) && epochDocRes.value[0]?.content) {
         try {
           const parsed = JSON.parse(epochDocRes.value[0].content);
           cloudStockResetEpoch = Number(parsed?.stockResetEpoch) || 0;
           cloudMasterImportEpoch = Number(parsed?.masterImportEpoch) || 0;
           cloudMasterDeltaEpoch = Number(parsed?.masterDeltaEpoch) || 0;
+          cloudMasterLastDeltaCount = Number(parsed?.lastDeltaCount) || 0;
         } catch {}
       }
 
       const localLastLogId = Number(localStorage.getItem('wms_last_seen_log_id') || '0');
       const localStockResetEpoch = Number(localStorage.getItem('wms_last_stock_reset_epoch') || '0');
       const localMasterImportEpoch = Number(localStorage.getItem('wms_last_master_import_epoch') || '0');
+      const localMasterDeltaEpoch = Number(localStorage.getItem('wms_last_master_delta_epoch') || '0');
       const hasInitialLocationSync = localStorage.getItem('wms_loc_sync_v6_done') === 'true';
 
       // CASE 1: Full Master Refresh ONLY if local IndexedDB is empty, Superadmin triggered Reset Penuh (`masterImportEpoch`),
@@ -10361,12 +10364,13 @@ export async function syncSmartLowEgressCache(): Promise<SmartDeltaSyncResult> {
         return result;
       }
 
-      // CASE 2: Stock Reset / Location Purge epoch changed OR laptop has never done v6 location sync OR >2000 logs behind
+      // CASE 2: Stock Reset / Location Purge epoch changed OR laptop has never done v6 location sync OR >5000 logs behind
+      // (Raised from 2000 -> 5000 so a busy 2.3k-2.8k scan day stays on lightweight per-SKU delta instead of full 1.1 MB reload)
       const logGap = latestLogId > 0 && localLastLogId > 0 ? latestLogId - localLastLogId : 0;
       const needsFullStockLocationRefresh =
         !hasInitialLocationSync ||
         (cloudStockResetEpoch > 0 && cloudStockResetEpoch > localStockResetEpoch) ||
-        logGap > 2000;
+        logGap > 5000;
 
       if (needsFullStockLocationRefresh) {
         // Fetch ONLY active stok_real_fisik (skipping the 28,000 rows of master_produk -> saves >93% egress!)
@@ -10415,25 +10419,33 @@ export async function syncSmartLowEgressCache(): Promise<SmartDeltaSyncResult> {
           } else if (cloudWm > localWm) {
             const PAGE_SIZE = 1000;
             const MAX_DELTA_PAGES = 5;
+            const MAX_DELTA_ROWS = PAGE_SIZE * MAX_DELTA_PAGES;
+            // Short-circuit straight to full fetch when wms_cache_epoch already tells us >5,000 rows changed
+            // (avoids double-downloading 5 delta pages ~1.2 MB + full catalog ~7.2 MB per device)
+            const shouldSkipDeltaToFull =
+              cloudMasterDeltaEpoch > localMasterDeltaEpoch &&
+              cloudMasterLastDeltaCount > MAX_DELTA_ROWS;
             const allChangedRows: any[] = [];
             let hitCap = false;
 
-            for (let page = 0; page < MAX_DELTA_PAGES; page++) {
-              const pageRows = await supabaseFetch<any[]>(
-                'master_produk',
-                'GET',
-                null,
-                `select=sku,nama_produk,kategori,size,price,dealpos_channels,updated_at&updated_at=gt.${encodeURIComponent(localWm)}&order=updated_at.asc,sku.asc&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`
-              );
-              if (!Array.isArray(pageRows) || pageRows.length === 0) break;
-              for (let rIdx = 0; rIdx < pageRows.length; rIdx++) {
-                allChangedRows.push(pageRows[rIdx]);
+            if (!shouldSkipDeltaToFull) {
+              for (let page = 0; page < MAX_DELTA_PAGES; page++) {
+                const pageRows = await supabaseFetch<any[]>(
+                  'master_produk',
+                  'GET',
+                  null,
+                  `select=sku,nama_produk,kategori,size,price,dealpos_channels,updated_at&updated_at=gt.${encodeURIComponent(localWm)}&order=updated_at.asc,sku.asc&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`
+                );
+                if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+                for (let rIdx = 0; rIdx < pageRows.length; rIdx++) {
+                  allChangedRows.push(pageRows[rIdx]);
+                }
+                if (pageRows.length < PAGE_SIZE) break;
+                if (page === MAX_DELTA_PAGES - 1) hitCap = true;
               }
-              if (pageRows.length < PAGE_SIZE) break;
-              if (page === MAX_DELTA_PAGES - 1) hitCap = true;
             }
 
-            if (hitCap && allChangedRows.length >= PAGE_SIZE * MAX_DELTA_PAGES) {
+            if (shouldSkipDeltaToFull || (hitCap && allChangedRows.length >= MAX_DELTA_ROWS)) {
               const freshCatalog = await fetchMasterProductsFromSupabase(50000, true);
               if (freshCatalog.length > 0) {
                 await saveProductsToLocalDb(freshCatalog, 'replace').catch(() => {});
@@ -10572,11 +10584,11 @@ export async function syncSmartLowEgressCache(): Promise<SmartDeltaSyncResult> {
       let stockDeltaCount = 0;
       if (latestLogId > 0 && latestLogId !== localLastLogId) {
         if (localLastLogId > 0 && latestLogId > localLastLogId) {
-          // Paginate up to 2,000 log rows (2 x 1,000) so PostgREST's 1,000-row cap never drops mutations
+          // Paginate up to 5,000 log rows (5 x 1,000, tiny id+sku columns) so busy days stay on delta sync
           let cursorId = localLastLogId;
           let maxFetchedLogId = localLastLogId;
           const skuSet = new Set<string>();
-          for (let page = 0; page < 2; page++) {
+          for (let page = 0; page < 5; page++) {
             const deltaLogs = await supabaseFetch<Array<{ id?: number; sku: string }>>(
               'log_produk',
               'GET',
@@ -10595,7 +10607,24 @@ export async function syncSmartLowEgressCache(): Promise<SmartDeltaSyncResult> {
             cursorId = maxFetchedLogId;
           }
           const changedSkus = Array.from(skuSet);
-          if (changedSkus.length > 0) {
+          if (changedSkus.length > 1200) {
+            // Too many distinct SKUs changed (e.g. huge SO): 1 full stok_real_fisik pull is cheaper than 15+ chunked SKU calls
+            const activeStocks = await fetchSupabaseStokFisikDirect(true);
+            if (activeStocks && activeStocks.length > 0) {
+              const updatedProducts = await replaceAllProductLocationsInLocalDb(activeStocks, { skipSaveStocks: true });
+              if (updatedProducts && updatedProducts.length > 0) {
+                memoryProductCache = updatedProducts;
+                memoryProductLastFetch = Date.now();
+                setGlobalProductCatalog(updatedProducts);
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('wms_full_locations_refreshed', { detail: updatedProducts }));
+                  window.dispatchEvent(new CustomEvent('wms_catalog_updated'));
+                }
+              }
+            }
+            didStockDelta = true;
+            stockDeltaCount = changedSkus.length;
+          } else if (changedSkus.length > 0) {
             await fetchStockForSkus(changedSkus, { forceRefresh: true, emitStockDelta: true });
             didStockDelta = true;
             stockDeltaCount = changedSkus.length;
