@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { NumberInput } from './common/NumberInput';
 import { ResponsiveMenuPopover } from './common/ResponsiveMenuPopover';
 import { MobileExpandingTabs, ExpandingTabItem } from './common/MobileExpandingTabs';
+import { PageInfoButton } from './common/PageInfoButton';
 import { 
   Calendar, Briefcase, Plus, X, UploadCloud, FileText, Image as ImageIcon, 
   CheckCircle2, ChevronLeft, ChevronRight, Clock, MapPin, User, Tag, 
@@ -1775,14 +1776,16 @@ export const AgendaView: React.FC<AgendaViewProps> = ({ session, onShowToast, in
                 <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
                   Agenda, Task &amp; Project
                 </h1>
+                <PageInfoButton title="Info Agenda, Task & Project">
+                  <p>
+                    Kalender event &amp; distribusi, delegasi tugas karyawan, serta catatan project.
+                  </p>
+                </PageInfoButton>
                 <span className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                   Cloud Sync
                 </span>
               </div>
-              <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
-                Kalender event &amp; distribusi, delegasi tugas karyawan, serta catatan project.
-              </p>
             </div>
           </div>
 

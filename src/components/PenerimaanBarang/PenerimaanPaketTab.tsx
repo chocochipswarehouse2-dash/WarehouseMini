@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { NumberInput } from '../common/NumberInput';
+import { PageInfoButton } from '../common/PageInfoButton';
 import {
   Package,
   Calendar,
@@ -380,14 +381,16 @@ export const PenerimaanPaketTab: React.FC<PenerimaanPaketTabProps> = ({ session,
           onSubmit={handleSubmit}
           className="bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs p-4 sm:p-6 space-y-5"
         >
-          <div className="border-b border-slate-100 dark:border-slate-800/80 pb-3">
+          <div className="border-b border-slate-100 dark:border-slate-800/80 pb-3 flex items-center gap-1.5">
             <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Package className="w-4 h-4 text-blue-500" />
               <span>Input Penerimaan Paket Ekspedisi</span>
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Form pencatatan penerimaan paket dari kurir ekspedisi (JNE, J&T, SiCepat, dll).
-            </p>
+            <PageInfoButton title="Info Penerimaan Paket">
+              <p>
+                Form pencatatan penerimaan paket dari kurir ekspedisi (JNE, J&amp;T, SiCepat, dll).
+              </p>
+            </PageInfoButton>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

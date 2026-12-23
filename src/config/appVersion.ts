@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.2.3",
-  "versionCode": 40203,
+  "version": "v4.2.4",
+  "versionCode": 40204,
   "buildDate": "23 Desember 2026",
-  "buildHash": "wms-261223-v40203-0845",
-  "releaseTitle": "WMS v4.2.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261223-v40204-0852",
+  "releaseTitle": "WMS v4.2.4 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambah tombol copy No. Pesanan di Manual/Alter & input resi satuan inline langsung di halaman meniru Deskripsi JNE"
+    "Sembunyikan deskripsi alur & panduan AI-slop di seluruh halaman ke tombol info rapi PageInfoButton"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.2.3",
+    "versionCode": 40203,
+    "buildDate": "23 Desember 2026",
+    "buildHash": "wms-261223-v40203-0845",
+    "releaseTitle": "WMS v4.2.3 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Tambah tombol copy No. Pesanan di Manual/Alter & input resi satuan inline langsung di halaman meniru Deskripsi JNE"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.2.2",
     "versionCode": 40202,
@@ -104,19 +115,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Seluruh halaman kini mengikuti tema, warna aksen, dan nuansa gelap pilihan pengguna (tombol, tab aktif, badge, fokus, gradien)",
       "Pemetaan tambahan latar mode gelap agar nuansa gelap seragam di semua modul",
       "Aksen bawaan Modern tetap indigo, preset Penuh Warna kini rose, dengan migrasi otomatis pengaturan lama"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.0.0",
-    "versionCode": 40000,
-    "buildDate": "22 Desember 2026",
-    "buildHash": "wms-261222-v40000-2341",
-    "releaseTitle": "WMS v4.0.0 — Generasi Multi-Gedung, BI Analytics, SemVer Matrix & Tampilan Minimalis",
-    "releaseNotes": [
-      "Upgrade resmi ke Generasi V4 (v4.0.0) dengan Matriks Standar SemVer (PATCH/MINOR/MAJOR) & versionCode monotonik untuk seluruh agen",
-      "Desain ulang pengaturan Tema & Tampilan bergaya minimalis (Tema, Mode Ikut Perangkat, Huruf, Ukuran Teks, Kepadatan Tabel, Warna Grafik ramah buta warna, Animasi & Ikon)",
-      "Sinkronisasi satu komponen terpadu di tombol Tema Navbar dan Pengaturan Sistem dengan 0 byte egress"
     ],
     "minSupportedVersion": "v2.0.0"
   }

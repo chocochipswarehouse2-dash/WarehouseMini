@@ -1,11 +1,11 @@
 {
-  "version": "v4.2.3",
-  "versionCode": 40203,
+  "version": "v4.2.4",
+  "versionCode": 40204,
   "buildDate": "23 Desember 2026",
-  "buildHash": "wms-261223-v40203-0845",
-  "releaseTitle": "WMS v4.2.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261223-v40204-0852",
+  "releaseTitle": "WMS v4.2.4 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambah tombol copy No. Pesanan di Manual/Alter & input resi satuan inline langsung di halaman meniru Deskripsi JNE"
+    "Sembunyikan deskripsi alur & panduan AI-slop di seluruh halaman ke tombol info rapi PageInfoButton"
   ],
   "minSupportedVersion": "v2.0.0"
 }

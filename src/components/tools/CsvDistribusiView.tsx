@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { PageInfoButton } from '../common/PageInfoButton';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import {
@@ -275,13 +276,15 @@ export const CsvDistribusiView: React.FC<CsvDistribusiViewProps> = ({ products, 
     <div className="w-full max-w-full px-2 sm:px-4 lg:px-6 py-4 space-y-5">
       {/* Header */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
+        <div className="flex items-center gap-1.5">
           <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
             CSV Distribusi (Alokasi Excel Multi-Store)
           </h1>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            Import 1 atau banyak file Excel pembagian stock (Reguler / Back In Stock), pecah otomatis menjadi CSV DealPOS per store dalam 1 ZIP.
-          </p>
+          <PageInfoButton title="Info CSV Distribusi">
+            <p>
+              Import 1 atau banyak file Excel pembagian stock (Reguler / Back In Stock), pecah otomatis menjadi CSV DealPOS per store dalam 1 ZIP.
+            </p>
+          </PageInfoButton>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

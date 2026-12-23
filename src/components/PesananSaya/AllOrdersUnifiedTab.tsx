@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { ProductItem, UserSession } from '../../types';
+import { PageInfoButton } from '../common/PageInfoButton';
 import { buildProductLookupMap } from '../../utils/productLookup';
 import { isStoreAccountSession } from '../../services/permissions';
 import {
@@ -562,18 +563,20 @@ export const AllOrdersUnifiedTab: React.FC<AllOrdersUnifiedTabProps> = ({
               <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
                 Semua Pesanan Lintas Kanal
               </h2>
+              <PageInfoButton title="Semua Pesanan Lintas Kanal">
+                <p>
+                  Gabungan aktif semua kanal pesanan &amp; retur. Klik nomor pesanan untuk detail atau perbarui resi langsung.
+                </p>
+              </PageInfoButton>
               <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
                 {filteredSortedOrders.length.toLocaleString('id-ID')} pesanan
               </span>
-            </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              Gabungan aktif semua kanal pesanan &amp; retur. Klik baris untuk detail atau perbarui resi langsung.
               {lastSyncedAt > 0 && (
-                <span className="ml-1.5 font-mono">
+                <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
                   · Sinkron {formatDateTimeShort(new Date(lastSyncedAt).toISOString())}
                 </span>
               )}
-            </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">

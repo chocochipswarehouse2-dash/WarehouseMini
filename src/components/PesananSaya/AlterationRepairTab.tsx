@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { NumberInput } from '../common/NumberInput';
+import { PageInfoButton } from '../common/PageInfoButton';
 import {
   Scissors,
   Wrench,
@@ -912,13 +913,13 @@ export const AlterationRepairTab: React.FC<AlterationRepairTabProps> = ({
               <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
                 Alteration & Repair
               </h2>
+              <PageInfoButton title="Form Alterasi & Repair">
+                <p>Form pendaftaran tiket perbaikan &amp; alterasi pakaian (Store &amp; Internal Warehouse).</p>
+              </PageInfoButton>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 font-bold">
                 Form Input
               </span>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Form pendaftaran tiket perbaikan & alterasi pakaian (Store & Internal Warehouse)
-            </p>
           </div>
         </div>
 

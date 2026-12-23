@@ -4,6 +4,15 @@
 
 ---
 
+## v4.2.4 — 23 Desember 2026
+- **Anti-Slop Audit Seluruh Halaman: Komponen `<PageInfoButton>` & Sembunyikan Deskripsi Alur Header (`src/components/common/PageInfoButton.tsx`, `.agents/skills/wms-antislop-copy/SKILL.md`, 24 modul view/tab)**:
+  - Menambahkan komponen bersama **`PageInfoButton`** (ikon `Info` bulat rapi di samping judul `<h1>`/`<h2>`, popover portal viewport-safe `max-w-[min(360px,calc(100vw-24px))]`, tutup lewat klik luar / `Esc` / tombol `X`, 0 query egress).
+  - Mengaudit & memindahkan deskripsi alur/panduan statis panjang dari bawah header ke dalam `<PageInfoButton>` di **24 file** lintas seluruh modul:
+    - **Pesanan Saya / Pusat Resolusi / Pengiriman**: `RekapToolbar`, `AllOrdersUnifiedTab` (timestamp `Sinkron` tetap tampil inline), `DistribusiStoreTab`, `ManualShipmentTab`, `AlterationRepairTab`, `ReturBarangTab` (Form & Rekap), `PengirimanStoreTab`.
+    - **Gudang / Packing / JNE / Perbaikan / SO / Katalog / Cetak / Agenda / CSV**: `JneRekapView`, `PackingView`, `StockOpnameView`, `PerbaikanView` (5 header/banner tab), `KatalogProdukView`, `CetakLabelView`, `CetakBarcodeProdukView`, `AgendaView`, `TrelloView`, `CsvDistribusiView`.
+    - **Penerimaan Barang & HR**: `PenerimaanPaketTab`, `MutasiStoreTab`, `DocumentPhotoBatchScanTab`, `HrRekapView`, `KaryawanView`, `RosterShiftView`, `HrApprovalView`.
+  - Mempertahankan informasi operasional dinamis (jumlah item/pesanan, status/waktu sinkron, badge periode, dan pesan error/akses).
+
 ## v4.2.3 — 23 Desember 2026
 - **Tombol Copy No. Pesanan & Input Resi Satuan Inline di Manual/Alter Meniru Deskripsi JNE (`src/components/PesananSaya/RekapOrderViews.tsx`, `src/components/PesananSaya/ManualShipmentTab.tsx`)**:
   - **Tombol Copy No. Pesanan**: menambahkan ikon `Copy` → `Check` (`stopPropagation()`) tepat di samping `#no_pesanan` pada Tabel Desktop, Card View, dan Tabel Mobile Ringkas di modul Manual Shipment / Alterasi & Repair.

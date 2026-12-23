@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { PageInfoButton } from './common/PageInfoButton';
 import { Package, QrCode, Printer, Barcode } from 'lucide-react';
 import { ProductItem, UserSession } from '../types';
 import { LabelPaketTab, LabelItem, generatePackageId, createQrDataUrl, QrCodeImage } from './CetakLabel/LabelPaketTab';
@@ -72,13 +73,15 @@ export const CetakLabelView: React.FC<CetakLabelViewProps> = ({
           <div className="p-2 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-xl border border-indigo-100 dark:border-indigo-900/60 shrink-0">
             <Printer className="w-5 h-5" />
           </div>
-          <div>
+          <div className="flex items-center gap-1.5">
             <h1 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
               Cetak Label &amp; Barcode WMS
             </h1>
-            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
-              Stiker QR Prefix Rak (#LOK, #IN, #OUT, #SO), Label Pengiriman Paket, &amp; Cetak Barcode Produk (50×20 mm)
-            </p>
+            <PageInfoButton title="Info Cetak Label">
+              <p>
+                Stiker QR Prefix Rak (#LOK, #IN, #OUT, #SO), Label Pengiriman Paket, &amp; Cetak Barcode Produk (50×20 mm).
+              </p>
+            </PageInfoButton>
           </div>
         </div>
 

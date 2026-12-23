@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { PageInfoButton } from '../common/PageInfoButton';
 import {
   Calendar,
   Search,
@@ -2180,6 +2181,13 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
               <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
                 {rosterMode === 'jadwal' ? 'Jadwal Roster Shift Gudang' : 'Roster Hasil Absensi Karyawan'}
               </h2>
+              <PageInfoButton title={rosterMode === 'jadwal' ? 'Info Jadwal Roster' : 'Info Hasil Absensi'}>
+                <p>
+                  {rosterMode === 'jadwal'
+                    ? 'Menampilkan & mengatur jadwal shift kerja murni (Shift 1/2/3/Libur) tanpa tertumpuk status absensi.'
+                    : 'Menampilkan & mengedit hasil presensi aktual (Tepat Waktu, Telat, Cuti/Sakit/Izin, Bolos) tanpa mengubah Jadwal Shift.'}
+                </p>
+              </PageInfoButton>
               {userIsAdmin ? (
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                   <Shield className="w-3 h-3" /> Admin Mode
@@ -2190,11 +2198,6 @@ export const RosterShiftView: React.FC<RosterShiftViewProps> = ({ session, onSho
                 </span>
               )}
             </div>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              {rosterMode === 'jadwal'
-                ? 'Menampilkan & mengatur jadwal shift kerja murni (Shift 1/2/3/Libur) tanpa tertumpuk status absensi'
-                : 'Menampilkan & mengedit hasil presensi aktual (Tepat Waktu, Telat, Cuti/Sakit/Izin, Bolos) tanpa mengubah Jadwal Shift'}
-            </p>
 
             {/* 2 Opsi Tampilan Roster Terpisah: Jadwal Shift vs Hasil Absensi */}
             <div className="inline-flex items-center gap-1 p-1 mt-3 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">

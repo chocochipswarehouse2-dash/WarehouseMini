@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
+import { PageInfoButton } from '../common/PageInfoButton';
 import {
   RefreshCw,
   Printer,
@@ -465,13 +466,15 @@ export const TrelloView: React.FC<TrelloViewProps> = ({
                 <h1 className="text-base sm:text-xl font-black text-slate-900 dark:text-white tracking-tight truncate">
                   Koleksi Upload (Trello UP)
                 </h1>
+                <PageInfoButton title="Info Koleksi Upload">
+                  <p>
+                    Susunan baju upload mingguan, integrasi foto Google Drive &amp; cetak format A4.
+                  </p>
+                </PageInfoButton>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/60 shrink-0">
                   Live Database
                 </span>
               </div>
-              <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                Susunan baju upload mingguan, integrasi foto Google Drive & cetak format A4
-              </p>
             </div>
           </div>
 

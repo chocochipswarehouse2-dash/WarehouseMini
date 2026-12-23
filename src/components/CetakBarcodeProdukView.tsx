@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PageInfoButton } from './common/PageInfoButton';
 import * as XLSX from 'xlsx';
 import {
   Check,
@@ -459,6 +460,11 @@ export const CetakBarcodeProdukView: React.FC<CetakBarcodeProdukViewProps> = ({
             <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
               Pencetak Label Barcode &amp; QR Thermal
             </h1>
+            <PageInfoButton title="Info Cetak Barcode Thermal">
+              <p>
+                Cetak langsung via thermal printer roll dengan pengaturan font, ukuran &amp; kalibrasi posisi global.
+              </p>
+            </PageInfoButton>
             <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
               50×20 mm
             </span>
@@ -466,9 +472,6 @@ export const CetakBarcodeProdukView: React.FC<CetakBarcodeProdukViewProps> = ({
               {config.lineMode === '1' ? '1 Line (Single)' : '2 Line (Twin)'}
             </span>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Cetak langsung via thermal printer roll dengan pengaturan font, ukuran &amp; kalibrasi posisi global.
-          </p>
         </div>
 
         <button

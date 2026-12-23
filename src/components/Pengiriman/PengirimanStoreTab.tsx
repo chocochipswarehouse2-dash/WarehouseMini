@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { NumberInput } from '../common/NumberInput';
+import { PageInfoButton } from '../common/PageInfoButton';
 import {
   Store,
   Calendar,
@@ -1936,14 +1937,16 @@ export const PengirimanStoreTab: React.FC<PengirimanStoreTabProps> = ({
         <div className="bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs p-3.5 sm:p-5 space-y-4">
           {/* Header */}
           <div className="border-b border-slate-200/80 dark:border-slate-800 pb-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
+            <div className="min-w-0 flex items-center gap-1.5">
               <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
                 <Store className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
                 <span>Input Barang ke Antrean Dispatched</span>
               </h3>
-              <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                Catat barang per toko. Foto cukup per barang — dokumentasi muatan keseluruhan dilakukan saat proses Kirim.
-              </p>
+              <PageInfoButton title="Input Antrean Dispatched">
+                <p>
+                  Catat barang per toko. Foto cukup per barang — dokumentasi muatan keseluruhan dilakukan saat proses Kirim.
+                </p>
+              </PageInfoButton>
             </div>
 
             <div className="inline-flex items-center gap-2 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/70 px-3 py-1.5 rounded-xl text-xs font-bold text-indigo-700 dark:text-indigo-300 shrink-0">

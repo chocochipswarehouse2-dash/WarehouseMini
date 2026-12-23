@@ -47,3 +47,10 @@ Semua agen coding WAJIB menulis label, judul kartu, tombol, placeholder, tooltip
 - **Singkat & Operasional**: Gunakan kata yang langsung dipahami admin/operator (`Perlu Isi Deskripsi`, `Belum Ada Tagihan`, `Simpan`, `Hapus`).
 - **Konsisten Istilah Domain**: Gunakan `No. Resi` / `Cnote`, `Deskripsi`, `Ongkir`, `Tujuan`, `Penerima`, `Google Sheets`.
 - **Maksimal 1 Kalimat Pendek untuk Subjudul**: Jika tombol sudah jelas (`Tambah / Import`, `Sinkron`), jangan ulangi instruksinya panjang lebar di paragraf.
+
+---
+
+## 4. Sembunyikan Deskripsi Alur / Panduan Halaman di `<PageInfoButton>`
+- **Dilarang** menaruh paragraf statis penjelas alur kerja (mis. `"Alur Manual/Alter: Cetak Picking A4 + Label A6 → Diproses → Scan Packing → ..."`), deskripsi fitur generik, atau panduan shortcut panjang langsung di bawah `<h1>`/`<h2>` header halaman.
+- Gunakan komponen bersama `src/components/common/PageInfoButton.tsx` (ikon info bulat kecil tepat di samping judul `<h1>`/`<h2>`). Klik membuka popover portal yang viewport-safe (`Escape` / klik luar untuk tutup).
+- **Tetap tampilkan inline**: informasi operasional dinamis seperti jumlah data (`120 pesanan`), status sinkron (`Sync 08.45`), periode aktif (`Periode 26–25`), atau badge role/peringatan error.

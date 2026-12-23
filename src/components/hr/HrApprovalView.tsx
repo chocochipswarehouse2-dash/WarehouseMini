@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { NumberInput } from '../common/NumberInput';
+import { PageInfoButton } from '../common/PageInfoButton';
 import {
   CheckCircle2,
   XCircle,
@@ -953,17 +954,19 @@ export const HrApprovalView: React.FC<HrApprovalViewProps> = ({ session, onShowT
             <ShieldCheck className="w-6 h-6" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-xl font-black text-slate-900 dark:text-white">
                 Pusat Persetujuan &amp; Validasi Operasional
               </h1>
+              <PageInfoButton title="Info Pusat Persetujuan">
+                <p>
+                  Validasi lembur, cuti, tukar shift otomatis, dan izin pulang lebih awal karyawan warehouse.
+                </p>
+              </PageInfoButton>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border border-purple-300 dark:border-purple-800">
                 KHUSUS ADMIN / ATASAN
               </span>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Validasi lembur, cuti, tukar shift otomatis, dan izin pulang lebih awal karyawan warehouse
-            </p>
           </div>
         </div>
 

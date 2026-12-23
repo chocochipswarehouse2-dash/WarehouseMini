@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { PageInfoButton } from './common/PageInfoButton';
 import {
   UploadCloud,
   FileSpreadsheet,
@@ -1447,10 +1448,12 @@ export const KatalogProdukView: React.FC<KatalogProdukViewProps> = ({ session, o
             <div>
               <h1 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-slate-100 tracking-tight flex items-center gap-2">
                 <span>Katalog Produk WMS</span>
+                <PageInfoButton title="Info Katalog Produk">
+                  <p>
+                    Katalog model pakaian &amp; rincian varian multi-koleksi serta cetak dokumen katalog produk.
+                  </p>
+                </PageInfoButton>
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Katalog model pakaian & rincian varian multi-koleksi serta cetak dokumen katalog produk.
-              </p>
             </div>
           </div>
         </div>

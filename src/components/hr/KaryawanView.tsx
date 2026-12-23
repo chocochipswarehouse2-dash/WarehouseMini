@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { NumberInput } from '../common/NumberInput';
+import { PageInfoButton } from '../common/PageInfoButton';
 import {
   Users,
   Search,
@@ -471,17 +472,19 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
               <Users className="w-6 h-6" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-lg font-black text-slate-900 dark:text-white">
                   Direktori Karyawan &amp; Penilaian KPI
                 </h1>
+                <PageInfoButton title="Info Direktori Karyawan">
+                  <p>
+                    Manajemen data karyawan, kontak, akun, dan skor KPI kedisiplinan absensi.
+                  </p>
+                </PageInfoButton>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-teal-100 dark:bg-teal-950 text-teal-700 dark:text-teal-300">
                   {karyawanList.length} Staf
                 </span>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Manajemen data karyawan, kontak, akun, dan skor KPI kedisiplinan absensi
-              </p>
             </div>
           </div>
 

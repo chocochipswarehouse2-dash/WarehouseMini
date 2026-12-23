@@ -1,4 +1,5 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
+import { PageInfoButton } from '../common/PageInfoButton';
 import {
   Camera,
   ImagePlus,
@@ -1084,14 +1085,16 @@ export const DocumentPhotoBatchScanTab: React.FC<DocumentPhotoBatchScanTabProps>
         }`}
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800/80 pb-3.5">
-          <div>
+          <div className="flex items-center gap-1.5">
             <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Camera className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
               <span>Scan Foto Dokumen Lampiran</span>
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Foto form pengiriman atau catatan mutasi (1 foto = 1 data). Kamera langsung di dalam aplikasi agar cepat & bebas reload di HP.
-            </p>
+            <PageInfoButton title="Info Scan Foto Dokumen">
+              <p>
+                Foto form pengiriman atau catatan mutasi (1 foto = 1 data). Kamera langsung di dalam aplikasi agar cepat &amp; bebas reload di HP.
+              </p>
+            </PageInfoButton>
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">

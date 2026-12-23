@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { PackageOpen, ScanBarcode, Lock } from 'lucide-react';
 import { UserSession, ProductItem } from '../types';
 import { MobileExpandingTabs } from './common/MobileExpandingTabs';
+import { PageInfoButton } from './common/PageInfoButton';
 import { UniversalPackingWorkspace } from './packing/UniversalPackingWorkspace';
 import { UniversalHandoverWorkspace } from './packing/UniversalHandoverWorkspace';
 import { canAccessPackingScan, canAccessPackingHandover } from '../services/permissions';
@@ -134,17 +135,19 @@ export const PackingView: React.FC<PackingViewProps> = ({
     <div className="p-2.5 sm:p-4 space-y-4 w-full max-w-full pb-24">
       {/* Header + 2-Tab Mode Switcher */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div>
+        <div className="flex items-center gap-1.5">
           <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
             {activeMode === 'packing'
               ? 'Scan Packing & Verifikasi Pesanan'
               : 'Scan Serah Terima Kurir (Universal)'}
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {activeMode === 'packing'
-              ? 'Cocokkan isi paket via scan SKU lintas channel dengan timestamp petugas untuk bukti banding marketplace.'
-              : 'Scan resi / no. pesanan lintas channel + kamera HP, otomatis masuk Menunggu Pickup/Drop & cetak Surat Jalan.'}
-          </p>
+          <PageInfoButton title={activeMode === 'packing' ? 'Info Mode Packing' : 'Info Serah Terima Kurir'}>
+            <p>
+              {activeMode === 'packing'
+                ? 'Cocokkan isi paket via scan SKU lintas channel dengan timestamp petugas untuk bukti banding marketplace.'
+                : 'Scan resi / no. pesanan lintas channel + kamera HP, otomatis masuk Menunggu Pickup/Drop & cetak Surat Jalan.'}
+            </p>
+          </PageInfoButton>
         </div>
 
         {tabItems.length > 1 && (

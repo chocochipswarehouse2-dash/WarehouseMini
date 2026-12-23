@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { NumberInput } from '../common/NumberInput';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
+import { PageInfoButton } from '../common/PageInfoButton';
 import { getSavedModuleSubTab, saveModuleSubTab } from '../../utils/workspaceState';
 import {
   FileSpreadsheet,
@@ -1165,13 +1166,15 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
             <div className="p-3 rounded-2xl bg-primary-500/10 text-primary-500">
               <FileSpreadsheet className="w-6 h-6" />
             </div>
-            <div>
+            <div className="flex items-center gap-2">
               <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white">
                 Rekap & Laporan Karyawan
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Rekap kehadiran, keterlambatan, lemburan disetujui, dan cuti karyawan
-              </p>
+              <PageInfoButton title="Info Rekap Karyawan">
+                <p>
+                  Rekap kehadiran, keterlambatan, lemburan disetujui, dan cuti karyawan.
+                </p>
+              </PageInfoButton>
             </div>
           </div>
         </div>

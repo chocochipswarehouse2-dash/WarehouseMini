@@ -2,6 +2,7 @@ import React, { useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import { NumberInput } from '../common/NumberInput';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
 import { MobileExpandingTabs } from '../common/MobileExpandingTabs';
+import { PageInfoButton } from '../common/PageInfoButton';
 import {
   Upload, RefreshCw, Send, ChevronDown, ChevronUp, CheckCircle2,
   AlertTriangle, Package, FileText, Trash2, ClipboardCheck, X,
@@ -2337,13 +2338,13 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
             <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/25 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
               <ClipboardCheck className="w-5 h-5" />
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex items-center gap-1.5">
               <h1 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white leading-tight truncate">
                 Pengecekan Surat Jalan
               </h1>
-              <p className="hidden sm:block text-xs text-slate-400 truncate">
-                Pengecekan surat jalan, antrean draft, komparasi scan &amp; riwayat penerimaan
-              </p>
+              <PageInfoButton title="Pengecekan Surat Jalan">
+                <p>Pengecekan surat jalan, antrean draft, komparasi scan &amp; riwayat penerimaan.</p>
+              </PageInfoButton>
             </div>
           </div>
 

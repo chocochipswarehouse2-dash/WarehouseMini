@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { NumberInput } from '../common/NumberInput';
+import { PageInfoButton } from '../common/PageInfoButton';
 import {
   Store,
   Calendar,
@@ -970,14 +971,16 @@ export const MutasiStoreTab: React.FC<MutasiStoreTabProps> = ({ session, onShowT
           {/* SECTION 1: HEADER INFORMASI KIRIMAN STORE */}
           <div className="bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800/80 pb-3">
-              <div>
+              <div className="flex items-center gap-1.5">
                 <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <Store className="w-4 h-4 text-emerald-500" />
                   <span>Informasi Sesi Kiriman Dari Store</span>
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Tentukan tanggal penerimaan, asal store, dan nomor surat jalan utama untuk pengelompokan laporan.
-                </p>
+                <PageInfoButton title="Info Sesi Kiriman Store">
+                  <p>
+                    Tentukan tanggal penerimaan, asal store, dan nomor surat jalan utama untuk pengelompokan laporan.
+                  </p>
+                </PageInfoButton>
               </div>
 
               {draftItems.length > 0 && (

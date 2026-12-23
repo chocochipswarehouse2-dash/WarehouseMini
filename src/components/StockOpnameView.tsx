@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
+import { PageInfoButton } from './common/PageInfoButton';
 import {
   RefreshCw,
   Search,
@@ -722,17 +723,19 @@ export const StockOpnameView: React.FC<StockOpnameViewProps> = React.memo(({
               <ClipboardList className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                Stock Opname (SO)
+              <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100 flex items-center gap-2 flex-wrap">
+                <span>Stock Opname (SO)</span>
+                <PageInfoButton title="Info Stock Opname">
+                  <p>
+                    Audit fisik vs sistem WMS, otorisasi persetujuan penyesuaian stok, dan log riwayat SO.
+                  </p>
+                </PageInfoButton>
                 {pendingCount > 0 && (
                   <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 animate-pulse">
                     {pendingCount} Menunggu Approval
                   </span>
                 )}
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Audit fisik vs sistem WMS, otorisasi persetujuan penyesuaian stok, dan log riwayat SO.
-              </p>
             </div>
           </div>
 

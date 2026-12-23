@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { PageInfoButton } from './common/PageInfoButton';
 import {
   Receipt,
   FileSpreadsheet,
@@ -1312,6 +1313,15 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
               <h1 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
                 Rekap Tagihan JNE
               </h1>
+              <PageInfoButton title="Info Rekap Tagihan JNE">
+                <p>
+                  Sinkron otomatis dengan Google Sheets <b>{activeConfig.label}</b>. Klik deskripsi untuk mengisi langsung, atau tekan{' '}
+                  <kbd className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px] border border-slate-200 dark:border-slate-700">
+                    Ctrl+V
+                  </kbd>{' '}
+                  untuk tempel screenshot tagihan/resi.
+                </p>
+              </PageInfoButton>
               <a
                 href={activeConfig.gsheetUrl}
                 target="_blank"
@@ -1329,13 +1339,6 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                 {syncSource === 'gviz' ? ' (Mode Baca Langsung)' : ''}
               </span>
             </div>
-            <p className="hidden sm:block text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
-              Sinkron otomatis dengan Google Sheets <b>{activeConfig.label}</b> — klik deskripsi untuk mengisi langsung, atau tekan{' '}
-              <kbd className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px] border border-slate-200 dark:border-slate-700">
-                Ctrl+V
-              </kbd>{' '}
-              untuk tempel screenshot tagihan/resi.
-            </p>
           </div>
 
           {/* Kanan: 1 Primary CTA + Refresh + Utility `⋯` + 2-Mode Switcher */}

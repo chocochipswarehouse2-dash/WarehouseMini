@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, useDeferredValue } from 'react';
 import { NumberInput } from '../common/NumberInput';
+import { PageInfoButton } from '../common/PageInfoButton';
 import {
   Package, PackageCheck, Search, Plus, Trash2, Send, RefreshCw, Printer, AlertTriangle, AlertCircle, Check, CheckCircle2, FileText, ChevronDown, QrCode, ShoppingBag, X, MapPin, Truck, History, Calendar, User, ArrowLeft, Copy, Clock, MessageCircle, MessageSquare, ExternalLink, Store, FileCheck, Layers, AlertOctagon, RotateCcw, Ban, SendHorizonal, Scissors, Sparkles, Camera, Image as ImageIcon, Upload, Eye, Loader2, Mail, Filter, Cog, Play, CheckSquare, Building2, LayoutGrid, Table, GitFork, ShieldAlert, HelpCircle, ArrowUpDown, MoreHorizontal
 } from 'lucide-react';
@@ -1937,13 +1938,13 @@ _WMS Warehouse System_`;
             <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
               <Package className="w-5 h-5" />
             </div>
-            <div>
+            <div className="flex items-center gap-1.5">
               <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
                 {editingOrder ? 'Edit Pesanan Manual Shipment' : 'Form Pengiriman Manual Shipment'}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Input data pesanan store untuk pengiriman ke customer
-              </p>
+              <PageInfoButton title="Form Manual Shipment">
+                <p>Input data pesanan store untuk pengiriman ke customer.</p>
+              </PageInfoButton>
             </div>
           </div>
           {pengirim && (

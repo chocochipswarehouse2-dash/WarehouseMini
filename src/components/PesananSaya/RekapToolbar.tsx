@@ -28,6 +28,7 @@ import { ManualCourierGroup } from '../../types';
 import { MANUAL_COURIER_GROUP_LABELS, MANUAL_COURIER_GROUP_ORDER } from '../../services/gasManualShipment';
 import { OutletContactInfo } from '../../services/gasManualShipment';
 import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
+import { PageInfoButton } from '../common/PageInfoButton';
 
 export type RekapStageTab = 'baru' | 'diproses' | 'menunggu_pickup' | 'selesai' | 'batal' | 'semua';
 export type RekapStoreDirection = 'all' | 'outgoing' | 'incoming';
@@ -298,6 +299,20 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
             <h2 className="text-[15px] sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
               Rekap Pesanan Manual Shipment
             </h2>
+            <PageInfoButton
+              title={isStoreUser || !userIsAdmin ? 'Info Pesanan Toko' : 'Alur Manual / Alter'}
+            >
+              {isStoreUser || !userIsAdmin ? (
+                <p>
+                  Pantau pesanan toko Anda, cetak SJ Struk, tandai pengiriman ke gudang, dan bagikan resi ke customer.
+                </p>
+              ) : (
+                <p>
+                  <b>Cetak Picking A4</b> + <b>Label A6</b> → <b>Diproses</b> → <b>Scan Packing</b> →{' '}
+                  <b>Menunggu Pickup/Drop</b> → <b>Input Resi / Jadwal Store</b> → <b>Selesai</b>.
+                </p>
+              )}
+            </PageInfoButton>
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums">
               {filteredOrdersCount.toLocaleString('id-ID')}
               {filteredOrdersCount !== scopedOrdersCount ? ` / ${scopedOrdersCount.toLocaleString('id-ID')}` : ''}{' '}
@@ -308,19 +323,6 @@ export const RekapToolbar: React.FC<RekapToolbarProps> = ({
                 Store: {userAssignedStore}
               </span>
             )}
-          </div>
-          <div className="hidden sm:flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            <span>
-              {isStoreUser || !userIsAdmin ? (
-                'Pantau pesanan toko Anda, cetak SJ Struk, tandai pengiriman ke gudang, dan bagikan resi ke customer.'
-              ) : (
-                <>
-                  Alur Manual/Alter: <b>Cetak Picking A4</b> + <b>Label A6</b> ➔ <b>Diproses</b> ➔{' '}
-                  <b>Scan Packing</b> ➔ otomatis ke <b>Menunggu Pickup/Drop</b> ➔ <b>Input Resi / Jadwal Store</b> ➔{' '}
-                  <b>Selesai</b>
-                </>
-              )}
-            </span>
           </div>
         </div>
 

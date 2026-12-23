@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { NumberInput } from '../common/NumberInput';
 import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
+import { PageInfoButton } from '../common/PageInfoButton';
 import {
   ReturOrderViews,
   ReturActionSheetModal,
@@ -1935,13 +1936,13 @@ _Pusat Resolusi WMS Chocochips_`;
                 <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-200/60 dark:border-rose-800/60">
                   <ArrowRightLeft className="w-5 h-5" />
                 </div>
-                <div>
+                <div className="flex items-center gap-1.5">
                   <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
                     {editingOrder ? `Edit Tiket Retur — ${editingOrder.no_retur}` : 'Form Registrasi Retur Barang (Pusat Resolusi)'}
                   </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Tim CS menginput data retur customer beserta produk pengganti & opsi fulfillment
-                  </p>
+                  <PageInfoButton title="Form Retur Barang">
+                    <p>Tim CS menginput data retur customer beserta produk pengganti &amp; opsi fulfillment.</p>
+                  </PageInfoButton>
                 </div>
               </div>
               {editingOrder && (
@@ -2619,16 +2620,15 @@ _Pusat Resolusi WMS Chocochips_`;
                   <h2 className="text-[15px] sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
                     Rekap Tiket Retur Barang
                   </h2>
+                  <PageInfoButton title="Alur Retur Barang">
+                    <p>
+                      <b>Baru (CS)</b> → <b>Diproses (Label A6 / Picking / SJ Retur)</b> →{' '}
+                      <b>Menunggu Pickup/Drop (Sudah Packing)</b> → <b>Selesai (Resi / Serah Terima Kurir)</b>.
+                    </p>
+                  </PageInfoButton>
                   <span className="text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums">
                     {filteredOrders.length.toLocaleString('id-ID')}
                     {filteredOrders.length !== stageCounts.semua ? ` / ${stageCounts.semua.toLocaleString('id-ID')}` : ''} tiket
-                  </span>
-                </div>
-                <div className="hidden sm:flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  <span>
-                    Alur 4 tahap: <b>Baru (CS)</b> · <b>Diproses (Label A6 / Picking / SJ Retur)</b> ·{' '}
-                    <b>Menunggu Pickup/Drop (Sudah Packing)</b> ·{' '}
-                    <b>Selesai (Resi / Serah Terima Kurir)</b> · Database Cloud WMS Realtime
                   </span>
                 </div>
               </div>

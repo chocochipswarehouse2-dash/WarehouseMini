@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
 import { NumberInput } from './common/NumberInput';
 import { MobileExpandingTabs } from './common/MobileExpandingTabs';
+import { PageInfoButton } from './common/PageInfoButton';
 import {
   Wrench,
   Scissors,
@@ -1832,6 +1833,11 @@ export const PerbaikanView: React.FC<PerbaikanViewProps> = React.memo(({
                     <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
                       Antrean Pakaian Reject
                     </h2>
+                    <PageInfoButton title="Info Antrean Reject">
+                      <p>
+                        Daftar pakaian rusak hasil temuan QC atau gudang yang menunggu arahan sortir Kepala QC (Cuci, Permak, atau Defect).
+                      </p>
+                    </PageInfoButton>
                     <span className="px-2 py-0.5 rounded-full text-xs font-mono font-bold bg-rose-100 text-rose-700 dark:bg-rose-950/80 dark:text-rose-300">
                       {stats.totalReject} pcs
                     </span>
@@ -1841,9 +1847,6 @@ export const PerbaikanView: React.FC<PerbaikanViewProps> = React.memo(({
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Daftar pakaian rusak hasil temuan QC atau gudang yang menunggu arahan sortir Kepala QC (Cuci, Permak, atau Defect).
-                  </p>
                 </div>
               </div>
 
@@ -1898,13 +1901,15 @@ export const PerbaikanView: React.FC<PerbaikanViewProps> = React.memo(({
                       <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
                         Pengerjaan Perbaikan Pakaian
                       </h2>
+                      <PageInfoButton title="Info Pengerjaan Perbaikan">
+                        <p>
+                          Pilih kriteria pengerjaan: <strong>Cuci</strong> (Laundry di Rak CC) atau <strong>Permak</strong> (Jahit di Rak PMK).
+                        </p>
+                      </PageInfoButton>
                       <span className="px-2 py-0.5 rounded-full text-xs font-mono font-bold bg-amber-100 text-amber-700 dark:bg-amber-950/80 dark:text-amber-300">
                         {stats.totalCuci + stats.totalPermak} total
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Pilih kriteria pengerjaan: <strong>Cuci</strong> (Laundry di Rak CC) atau <strong>Permak</strong> (Jahit di Rak PMK).
-                    </p>
                   </div>
                 </div>
 
@@ -1992,13 +1997,15 @@ export const PerbaikanView: React.FC<PerbaikanViewProps> = React.memo(({
                       <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
                         Ruang Defect & Obral Defect
                       </h2>
+                      <PageInfoButton title="Info Ruang Defect">
+                        <p>
+                          Pakaian cacat permanen di Rak DF-01 yang menunggu otorisasi ACC harga diskon atau obral event bazaar.
+                        </p>
+                      </PageInfoButton>
                       <span className="px-2 py-0.5 rounded-full text-xs font-mono font-bold bg-purple-100 text-purple-700 dark:bg-purple-950/80 dark:text-purple-300">
                         {stats.totalDefect} di rak DF
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Pakaian cacat permanen di Rak DF-01 yang menunggu otorisasi ACC harga diskon atau obral event bazaar.
-                    </p>
                   </div>
                 </div>
 
@@ -2067,13 +2074,18 @@ export const PerbaikanView: React.FC<PerbaikanViewProps> = React.memo(({
                 </span>
               )}
             </div>
-            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white flex items-center gap-2.5">
+            <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white flex items-center gap-2">
               <span>Pengelolaan Reject, Cuci, Permak & Defect</span>
+              <PageInfoButton
+                title="Alur Pengelolaan Perbaikan & Defect"
+                className="text-slate-300 hover:text-white hover:bg-white/10"
+              >
+                <p>
+                  Siklus terpadu pendataan pakaian rusak, sortir Kepala QC, pemantauan laundry &amp; jahit,
+                  hingga otorisasi ACC harga defect obral dengan integrasi stok inventori.
+                </p>
+              </PageInfoButton>
             </h1>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed font-medium">
-              Siklus terpadu pendataan pakaian rusak, sortir Kepala QC, pemantauan laundry & jahit,
-              hingga otorisasi ACC harga defect obral dengan integrasi stok inventori.
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -2277,14 +2289,16 @@ export const PerbaikanView: React.FC<PerbaikanViewProps> = React.memo(({
       {activeTab === 'input' && (
         <div className="bg-white dark:bg-[#131d31] p-2 sm:p-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
           <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
-            <div>
+            <div className="flex items-center gap-2">
               <h2 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                 <Plus className="w-5 h-5 text-primary-500" />
                 <span>Form Pendataan Produk Rusak (Reject) & Sortir Sekaligus</span>
               </h2>
-              <p className="text-xs text-slate-500">
-                Produk reject adalah barang rusak yang belum terdata saat ini. Pendataan ini dilakukan sekaligus dengan sortir arah penanganan (Cuci [CC], Permak [PMK], atau Defect [DF]).
-              </p>
+              <PageInfoButton title="Info Pendataan Reject">
+                <p>
+                  Produk reject adalah barang rusak yang belum terdata saat ini. Pendataan dilakukan sekaligus dengan sortir arah penanganan (Cuci [CC], Permak [PMK], atau Defect [DF]).
+                </p>
+              </PageInfoButton>
             </div>
             <button
               type="button"
