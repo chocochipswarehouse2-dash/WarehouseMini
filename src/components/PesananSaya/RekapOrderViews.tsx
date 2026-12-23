@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Ban,
@@ -24,6 +24,7 @@ import {
   MapPin,
   ChevronDown,
   ChevronUp,
+  X,
 } from 'lucide-react';
 import { ManualShipmentItem, ManualShipmentOrder, ManualCourierGroup, ProductItem } from '../../types';
 import {
@@ -97,8 +98,11 @@ export interface RekapOrderViewsProps {
   outlets: Array<{ id?: string; nama: string; kode?: string; no_wa?: string }>;
   copiedSj: string | null;
   copiedResi: string | null;
+  copiedOrderNo?: string | null;
   onCopySj: (sj: string) => void;
   onCopyResi: (orderNo: string, resi: string) => void;
+  onCopyOrderNo?: (orderNo: string) => void;
+  onSaveInlineResi?: (order: ManualShipmentOrder, newResi: string) => Promise<boolean>;
   // Batch sequence & live stock/picking maps
   seqEstimateMap: Map<string, number>;
   stockMap: Map<string, ManualSkuAvailabilityInfo>;
@@ -176,8 +180,11 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   outlets,
   copiedSj,
   copiedResi,
+  copiedOrderNo,
   onCopySj,
   onCopyResi,
+  onCopyOrderNo,
+  onSaveInlineResi,
   seqEstimateMap,
   stockMap,
   pickingProgress,
@@ -213,7 +220,78 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
   onPreviewPhoto,
 }) => {
   const [expandedOrderKeys, setExpandedOrderKeys] = useState<Set<string>>(new Set());
+  const [editingResiKey, setEditingResiKey] = useState<string | null>(null);
+  const [inlineResiValue, setInlineResiValue] = useState<string>('');
+  const [savingResiKeys, setSavingResiKeys] = useState<Set<string>>(new Set());
+  const [savedFlashResiKeys, setSavedFlashResiKeys] = useState<Set<string>>(new Set());
+  const inlineResiInputRef = useRef<HTMLInputElement | null>(null);
   const showLokasiColumn = stageTab !== 'selesai' && stageTab !== 'batal';
+
+  useEffect(() => {
+    if (!editingResiKey) return;
+    const rafId = requestAnimationFrame(() => {
+      inlineResiInputRef.current?.focus();
+      inlineResiInputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [editingResiKey]);
+
+  const startInlineEditResi = (order: ManualShipmentOrder) => {
+    setEditingResiKey(getOrderKey(order));
+    setInlineResiValue(order.no_resi || '');
+  };
+
+  const commitInlineResi = async (order: ManualShipmentOrder, advanceNext: boolean = false) => {
+    const key = getOrderKey(order);
+    const trimmed = inlineResiValue.trim();
+    const prevResi = (order.no_resi || '').trim();
+
+    let nextOrderToEdit: ManualShipmentOrder | null = null;
+    if (advanceNext) {
+      const currIdx = filteredOrders.findIndex((o) => getOrderKey(o) === key);
+      if (currIdx !== -1) {
+        for (let i = currIdx + 1; i < filteredOrders.length; i++) {
+          const candidate = filteredOrders[i];
+          if (!isKirimKeStore(candidate) && candidate.status !== 'batal') {
+            nextOrderToEdit = candidate;
+            break;
+          }
+        }
+      }
+    }
+
+    if (nextOrderToEdit) {
+      setEditingResiKey(getOrderKey(nextOrderToEdit));
+      setInlineResiValue(nextOrderToEdit.no_resi || '');
+    } else {
+      setEditingResiKey(null);
+    }
+
+    if (!trimmed || trimmed === prevResi || !onSaveInlineResi) {
+      return;
+    }
+
+    setSavingResiKeys((prev) => new Set(prev).add(key));
+    try {
+      const ok = await onSaveInlineResi(order, trimmed);
+      if (ok) {
+        setSavedFlashResiKeys((prev) => new Set(prev).add(key));
+        setTimeout(() => {
+          setSavedFlashResiKeys((prev) => {
+            const next = new Set(prev);
+            next.delete(key);
+            return next;
+          });
+        }, 2200);
+      }
+    } finally {
+      setSavingResiKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  };
 
   const toggleExpandItems = (key: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -313,7 +391,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
             shortLabel: 'Input Resi',
             icon: <Truck className="w-3.5 h-3.5 shrink-0" />,
             variant: 'primary',
-            onClick: () => onInputResi(order),
+            onClick: () => (onSaveInlineResi ? startInlineEditResi(order) : onInputResi(order)),
           };
         }
         if (isPackedReady && userIsAdmin && !needsResi && !order.tgl_jadwal_kirim_store) {
@@ -349,7 +427,7 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
             shortLabel: 'Input Resi',
             icon: <Truck className="w-3.5 h-3.5 shrink-0" />,
             variant: 'primary',
-            onClick: () => onInputResi(order),
+            onClick: () => (onSaveInlineResi ? startInlineEditResi(order) : onInputResi(order)),
           };
         }
         if (userIsAdmin && isKirimKeStore(order) && !order.tgl_jadwal_kirim_store) {
@@ -611,8 +689,25 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
 
                   {/* Line 2: Order ID · Batch · Store · Pcs · Kurir */}
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 flex-wrap leading-tight">
-                    <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
-                      #{order.no_pesanan}
+                    <span className="inline-flex items-center gap-0.5 font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                      <span>#{order.no_pesanan}</span>
+                      {onCopyOrderNo && order.no_pesanan && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onCopyOrderNo(order.no_pesanan!);
+                          }}
+                          title="Salin No. Pesanan"
+                          className="p-0.5 rounded text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer shrink-0"
+                        >
+                          {copiedOrderNo === order.no_pesanan ? (
+                            <Check className="w-3 h-3 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                        </button>
+                      )}
                     </span>
                     {order.batch_id && (
                       <>
@@ -981,13 +1076,32 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                             className="py-2.5 px-2 border-r border-slate-200/80 dark:border-slate-800"
                           >
                             <div className="space-y-1">
-                              <button
-                                type="button"
-                                onClick={() => onOpenDetail(order)}
-                                className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 text-left break-all cursor-pointer"
-                              >
-                                #{order.no_pesanan}
-                              </button>
+                              <div className="flex items-start gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenDetail(order)}
+                                  className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 text-left break-all cursor-pointer"
+                                >
+                                  #{order.no_pesanan}
+                                </button>
+                                {onCopyOrderNo && order.no_pesanan && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onCopyOrderNo(order.no_pesanan!);
+                                    }}
+                                    title="Salin No. Pesanan"
+                                    className="p-0.5 mt-0.5 rounded text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer shrink-0"
+                                  >
+                                    {copiedOrderNo === order.no_pesanan ? (
+                                      <Check className="w-3 h-3 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="w-3 h-3" />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
 
                               {order.batch_id && (
                                 <div className="font-mono text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold break-all">
@@ -1175,47 +1289,141 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                                 </div>
                               ) : (
                                 <div className="text-[10.5px]">
-                                  {order.no_resi ? (
-                                    <div className="flex items-center gap-1 font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                                      <span className="truncate" title={order.no_resi}>
-                                        {order.no_resi}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => onCopyResi(order.no_pesanan || '', order.no_resi || '')}
-                                        className="text-slate-400 hover:text-emerald-600 p-0.5 cursor-pointer shrink-0"
-                                        title="Salin No. Resi"
-                                      >
-                                        {copiedResi === order.no_pesanan ? (
-                                          <Check className="w-3 h-3 text-emerald-600" />
-                                        ) : (
-                                          <Copy className="w-3 h-3" />
+                                  {(() => {
+                                    const isEditingThisResi = editingResiKey === key;
+                                    const isSavingThisResi = savingResiKeys.has(key);
+                                    const isSavedFlashThisResi = savedFlashResiKeys.has(key);
+
+                                    if (userIsAdmin && isEditingThisResi) {
+                                      return (
+                                        <div className="space-y-1">
+                                          <div className="flex items-center gap-1">
+                                            <input
+                                              ref={inlineResiInputRef}
+                                              type="text"
+                                              value={inlineResiValue}
+                                              onChange={(e) => setInlineResiValue(e.target.value)}
+                                              onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                  e.preventDefault();
+                                                  void commitInlineResi(order, !e.shiftKey);
+                                                } else if (e.key === 'Escape') {
+                                                  setEditingResiKey(null);
+                                                }
+                                              }}
+                                              placeholder="Ketik/scan resi, Enter"
+                                              className="flex-1 min-w-0 px-2 py-1 rounded-lg text-[11px] font-mono font-semibold bg-white dark:bg-slate-900 border-2 border-indigo-500 text-slate-900 dark:text-white focus:outline-none"
+                                            />
+                                            <button
+                                              type="button"
+                                              onClick={() => void commitInlineResi(order, false)}
+                                              title="Simpan resi"
+                                              className="w-6 h-6 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                                            >
+                                              <Check className="w-3 h-3" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setEditingResiKey(null)}
+                                              title="Batal"
+                                              className="w-6 h-6 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 cursor-pointer"
+                                            >
+                                              <X className="w-3 h-3" />
+                                            </button>
+                                          </div>
+                                          <div className="text-[9.5px] text-slate-400 leading-tight">
+                                            Enter simpan &amp; lanjut · Esc batal
+                                          </div>
+                                        </div>
+                                      );
+                                    }
+
+                                    if (order.no_resi) {
+                                      return (
+                                        <div className="space-y-0.5">
+                                          <div className="flex items-center gap-1 font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                                            {userIsAdmin && onSaveInlineResi ? (
+                                              <button
+                                                type="button"
+                                                onClick={() => startInlineEditResi(order)}
+                                                title={`Klik untuk ubah resi (${order.no_resi})`}
+                                                className="truncate hover:underline cursor-pointer text-left"
+                                              >
+                                                {order.no_resi}
+                                              </button>
+                                            ) : (
+                                              <span className="truncate" title={order.no_resi}>
+                                                {order.no_resi}
+                                              </span>
+                                            )}
+                                            <button
+                                              type="button"
+                                              onClick={() => onCopyResi(order.no_pesanan || '', order.no_resi || '')}
+                                              className="text-slate-400 hover:text-emerald-600 p-0.5 cursor-pointer shrink-0"
+                                              title="Salin No. Resi"
+                                            >
+                                              {copiedResi === order.no_pesanan ? (
+                                                <Check className="w-3 h-3 text-emerald-600" />
+                                              ) : (
+                                                <Copy className="w-3 h-3" />
+                                              )}
+                                            </button>
+                                            {userIsAdmin && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  onSaveInlineResi ? startInlineEditResi(order) : onInputResi(order)
+                                                }
+                                                className="text-[9.5px] font-sans font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer ml-0.5 shrink-0"
+                                              >
+                                                Ubah
+                                              </button>
+                                            )}
+                                          </div>
+                                          {isSavingThisResi && (
+                                            <div className="inline-flex items-center gap-1 text-[9.5px] text-indigo-600 dark:text-indigo-400 font-semibold">
+                                              <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                              <span>Menyimpan...</span>
+                                            </div>
+                                          )}
+                                          {!isSavingThisResi && isSavedFlashThisResi && (
+                                            <div className="inline-flex items-center gap-1 text-[9.5px] text-emerald-600 dark:text-emerald-400 font-semibold">
+                                              <Check className="w-2.5 h-2.5" />
+                                              <span>Tersimpan</span>
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    }
+
+                                    if (userIsAdmin && onSaveInlineResi) {
+                                      return (
+                                        <button
+                                          type="button"
+                                          onClick={() => startInlineEditResi(order)}
+                                          title="Klik untuk isi nomor resi langsung di baris ini"
+                                          className="w-full text-left rounded-lg px-2 py-1 bg-amber-50/70 hover:bg-amber-100/70 dark:bg-amber-950/30 dark:hover:bg-amber-950/50 border border-dashed border-amber-300 dark:border-amber-800 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 transition-colors cursor-pointer"
+                                        >
+                                          + Isi Resi
+                                        </button>
+                                      );
+                                    }
+
+                                    return (
+                                      <div className="flex items-center justify-between gap-1">
+                                        <span className="text-slate-400">Belum ada resi</span>
+                                        {userIsAdmin && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onInputResi(order)}
+                                            className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                                          >
+                                            + Input Resi
+                                          </button>
                                         )}
-                                      </button>
-                                      {userIsAdmin && (
-                                        <button
-                                          type="button"
-                                          onClick={() => onInputResi(order)}
-                                          className="text-[9.5px] font-sans font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer ml-0.5"
-                                        >
-                                          Ubah
-                                        </button>
-                                      )}
-                                    </div>
-                                  ) : (
-                                    <div className="flex items-center justify-between gap-1">
-                                      <span className="text-slate-400">Belum ada resi</span>
-                                      {userIsAdmin && (
-                                        <button
-                                          type="button"
-                                          onClick={() => onInputResi(order)}
-                                          className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                                        >
-                                          + Input Resi
-                                        </button>
-                                      )}
-                                    </div>
-                                  )}
+                                      </div>
+                                    );
+                                  })()}
                                 </div>
                               )}
 
@@ -1749,13 +1957,32 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                     </span>
                   )}
                   <div className="min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => onOpenDetail(order)}
-                      className="font-mono text-xs font-extrabold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer block truncate"
-                    >
-                      #{order.no_pesanan}
-                    </button>
+                    <div className="flex items-center gap-1 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => onOpenDetail(order)}
+                        className="font-mono text-xs font-extrabold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer block truncate"
+                      >
+                        #{order.no_pesanan}
+                      </button>
+                      {onCopyOrderNo && order.no_pesanan && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onCopyOrderNo(order.no_pesanan!);
+                          }}
+                          title="Salin No. Pesanan"
+                          className="p-0.5 rounded text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer shrink-0"
+                        >
+                          {copiedOrderNo === order.no_pesanan ? (
+                            <Check className="w-3 h-3 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                        </button>
+                      )}
+                    </div>
                     <div className="flex items-center gap-1 text-[10.5px] text-slate-400 dark:text-slate-500 tabular-nums">
                       <span>
                         {new Date(order.created_at || '').toLocaleDateString('id-ID', {
@@ -2178,33 +2405,108 @@ export const RekapOrderViews: React.FC<RekapOrderViewsProps> = ({
                         <span className="text-[9.5px] uppercase tracking-wide font-semibold text-slate-400">
                           Resi · {totalPcs} pcs
                         </span>
-                        {userIsAdmin && (
+                        {userIsAdmin && editingResiKey !== key && (
                           <button
                             type="button"
-                            onClick={() => onInputResi(order)}
+                            onClick={() =>
+                              onSaveInlineResi ? startInlineEditResi(order) : onInputResi(order)
+                            }
                             className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
                           >
                             {order.no_resi ? 'Ubah' : '+ Input'}
                           </button>
                         )}
                       </div>
-                      {order.no_resi ? (
-                        <button
-                          type="button"
-                          onClick={() => onCopyResi(order.no_pesanan || '', order.no_resi || '')}
-                          className="flex items-center gap-1 font-mono font-bold text-emerald-700 dark:text-emerald-400 max-w-full cursor-pointer"
-                          title="Ketuk untuk salin No. Resi"
-                        >
-                          <span className="truncate">{order.no_resi}</span>
-                          {copiedResi === order.no_pesanan ? (
-                            <Check className="w-3 h-3 shrink-0" />
-                          ) : (
-                            <Copy className="w-3 h-3 text-slate-400 shrink-0" />
-                          )}
-                        </button>
-                      ) : (
-                        <span className="text-slate-400 dark:text-slate-500">Menunggu Resi</span>
-                      )}
+                      {(() => {
+                        const isEditingThisResi = editingResiKey === key;
+                        const isSavingThisResi = savingResiKeys.has(key);
+                        const isSavedFlashThisResi = savedFlashResiKeys.has(key);
+
+                        if (userIsAdmin && isEditingThisResi) {
+                          return (
+                            <div className="flex items-center gap-1 mt-0.5">
+                              <input
+                                ref={inlineResiInputRef}
+                                type="text"
+                                value={inlineResiValue}
+                                onChange={(e) => setInlineResiValue(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    void commitInlineResi(order, false);
+                                  } else if (e.key === 'Escape') {
+                                    setEditingResiKey(null);
+                                  }
+                                }}
+                                placeholder="No. resi"
+                                className="flex-1 min-w-0 px-2 py-1 rounded-lg text-[11px] font-mono font-semibold bg-white dark:bg-slate-900 border-2 border-indigo-500 text-slate-900 dark:text-white focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void commitInlineResi(order, false)}
+                                title="Simpan resi"
+                                className="w-6 h-6 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                              >
+                                <Check className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingResiKey(null)}
+                                title="Batal"
+                                className="w-6 h-6 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        if (order.no_resi) {
+                          return (
+                            <div className="space-y-0.5">
+                              <button
+                                type="button"
+                                onClick={() => onCopyResi(order.no_pesanan || '', order.no_resi || '')}
+                                className="flex items-center gap-1 font-mono font-bold text-emerald-700 dark:text-emerald-400 max-w-full cursor-pointer"
+                                title="Ketuk untuk salin No. Resi"
+                              >
+                                <span className="truncate">{order.no_resi}</span>
+                                {copiedResi === order.no_pesanan ? (
+                                  <Check className="w-3 h-3 shrink-0" />
+                                ) : (
+                                  <Copy className="w-3 h-3 text-slate-400 shrink-0" />
+                                )}
+                              </button>
+                              {isSavingThisResi && (
+                                <div className="inline-flex items-center gap-1 text-[9.5px] text-indigo-600 dark:text-indigo-400 font-semibold">
+                                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                  <span>Menyimpan...</span>
+                                </div>
+                              )}
+                              {!isSavingThisResi && isSavedFlashThisResi && (
+                                <div className="inline-flex items-center gap-1 text-[9.5px] text-emerald-600 dark:text-emerald-400 font-semibold">
+                                  <Check className="w-2.5 h-2.5" />
+                                  <span>Tersimpan</span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        if (userIsAdmin && onSaveInlineResi) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => startInlineEditResi(order)}
+                              className="w-full mt-0.5 text-left rounded-lg px-2 py-1 bg-amber-50/70 hover:bg-amber-100/70 dark:bg-amber-950/30 dark:hover:bg-amber-950/50 border border-dashed border-amber-300 dark:border-amber-800 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 cursor-pointer"
+                            >
+                              + Isi Resi
+                            </button>
+                          );
+                        }
+
+                        return <span className="text-slate-400 dark:text-slate-500">Menunggu Resi</span>;
+                      })()}
                     </>
                   )}
                 </div>

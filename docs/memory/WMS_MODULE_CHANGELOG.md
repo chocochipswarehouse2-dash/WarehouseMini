@@ -4,6 +4,12 @@
 
 ---
 
+## v4.2.3 — 23 Desember 2026
+- **Tombol Copy No. Pesanan & Input Resi Satuan Inline di Manual/Alter Meniru Deskripsi JNE (`src/components/PesananSaya/RekapOrderViews.tsx`, `src/components/PesananSaya/ManualShipmentTab.tsx`)**:
+  - **Tombol Copy No. Pesanan**: menambahkan ikon `Copy` → `Check` (`stopPropagation()`) tepat di samping `#no_pesanan` pada Tabel Desktop, Card View, dan Tabel Mobile Ringkas di modul Manual Shipment / Alterasi & Repair.
+  - **Input Resi Satuan Inline**: mengekstrak helper bersama `saveSingleOrderResi` di `ManualShipmentTab.tsx` (update optimistik + auto-receive item store + notif live chat & email tanpa reload `loadOrders(true)` agar hemat egress). Di Tabel Desktop & Card View `RekapOrderViews.tsx`, tombol **`+ Isi Resi`** / klik resi / **`Ubah`** langsung membuka input inline di baris (pola sama seperti **Deskripsi JNE**: `Enter` simpan & otomatis lanjut ke pesanan berikutnya di Tabel Desktop, `Shift+Enter` simpan tanpa pindah, `Esc` batal, indikator `Menyimpan...` / `Tersimpan`).
+  - **Tetap Terjaga**: **`BulkUpdateResiModal`** (Input Resi Massal) tetap di popup modal, dan `resiModalOrder` tetap tersedia sebagai fallback dari detail pesanan / action sheet / tabel mobile ringkas.
+
 ## v4.2.2 — 23 Desember 2026
 - **Fix Tabel Desktop Inventory 100% Fluid & Anti-Clip Saat Zoom In/Out (`src/components/inventory/InventoryList.tsx`)**:
   - Menghapus `min-w-[1180px]` pada wrapper tabel, semua `min-w-[...]` pada 11 header `<th>`, serta `[&_th]:overflow-hidden [&_td]:overflow-hidden` pada `<table>` sehingga tabel tidak meluber memotong `KATEGORI`/`TERSEDIA` saat zoom in dan popover **`Dipesan`** (`absolute`) / dropdown filter tidak lagi terpotong.

@@ -1,11 +1,11 @@
 {
-  "version": "v4.2.2",
-  "versionCode": 40202,
+  "version": "v4.2.3",
+  "versionCode": 40203,
   "buildDate": "23 Desember 2026",
-  "buildHash": "wms-261223-v40202-0836",
-  "releaseTitle": "WMS v4.2.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261223-v40203-0845",
+  "releaseTitle": "WMS v4.2.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Fix tabel Desktop Inventory agar 100% fluid & seluruh 11 kolom wrap rapi tanpa terpotong saat zoom in/out"
+    "Tambah tombol copy No. Pesanan di Manual/Alter & input resi satuan inline langsung di halaman meniru Deskripsi JNE"
   ],
   "minSupportedVersion": "v2.0.0"
 }

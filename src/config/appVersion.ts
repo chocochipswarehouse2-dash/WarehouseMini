@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.2.2",
-  "versionCode": 40202,
+  "version": "v4.2.3",
+  "versionCode": 40203,
   "buildDate": "23 Desember 2026",
-  "buildHash": "wms-261223-v40202-0836",
-  "releaseTitle": "WMS v4.2.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261223-v40203-0845",
+  "releaseTitle": "WMS v4.2.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Fix tabel Desktop Inventory agar 100% fluid & seluruh 11 kolom wrap rapi tanpa terpotong saat zoom in/out"
+    "Tambah tombol copy No. Pesanan di Manual/Alter & input resi satuan inline langsung di halaman meniru Deskripsi JNE"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.2.2",
+    "versionCode": 40202,
+    "buildDate": "23 Desember 2026",
+    "buildHash": "wms-261223-v40202-0836",
+    "releaseTitle": "WMS v4.2.2 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Fix tabel Desktop Inventory agar 100% fluid & seluruh 11 kolom wrap rapi tanpa terpotong saat zoom in/out"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.2.1",
     "versionCode": 40201,
@@ -106,19 +117,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Upgrade resmi ke Generasi V4 (v4.0.0) dengan Matriks Standar SemVer (PATCH/MINOR/MAJOR) & versionCode monotonik untuk seluruh agen",
       "Desain ulang pengaturan Tema & Tampilan bergaya minimalis (Tema, Mode Ikut Perangkat, Huruf, Ukuran Teks, Kepadatan Tabel, Warna Grafik ramah buta warna, Animasi & Ikon)",
       "Sinkronisasi satu komponen terpadu di tombol Tema Navbar dan Pengaturan Sistem dengan 0 byte egress"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.92.14",
-    "versionCode": 1134,
-    "buildDate": "22 Desember 2026",
-    "buildHash": "wms-261222-v1134-2326",
-    "releaseTitle": "WMS v2.92.14 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
-      "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
-      "Telah menyinkronkan 22/22 pesanan lama yang sudah packing SESUAI ke Menunggu Pickup/Drop"
     ],
     "minSupportedVersion": "v2.0.0"
   }

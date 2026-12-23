@@ -362,6 +362,7 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
   // Modal WhatsApp Template untuk PIC Store kirim ke Customer
   const [waModalOrder, setWaModalOrder] = useState<ManualShipmentOrder | null>(null);
   const [copiedResi, setCopiedResi] = useState<string | null>(null);
+  const [copiedOrderNo, setCopiedOrderNo] = useState<string | null>(null);
   const [copiedUpdateMsg, setCopiedUpdateMsg] = useState<boolean>(false);
 
   // Modal Konfirmasi & Salin Pesan Pembaruan (Diff Log)
@@ -4367,23 +4368,24 @@ _WMS Warehouse System_`;
     setInputResiValue(targetOrder.no_resi || '');
   };
 
-  const handleSaveResiModal = async () => {
-    if (!resiModalOrder) return;
-    if (!inputResiValue.trim()) {
+  const saveSingleOrderResi = async (
+    targetOrder: ManualShipmentOrder,
+    rawResi: string
+  ): Promise<boolean> => {
+    const cleanResi = rawResi.trim();
+    if (!cleanResi) {
       onShowToast('Silakan masukkan nomor resi', 'warning');
-      return;
+      return false;
     }
 
-    const cleanResi = inputResiValue.trim();
-    const no_pesanan = resiModalOrder.no_pesanan || (resiModalOrder as any).id;
-    setIsSavingResi(true);
+    const no_pesanan = targetOrder.no_pesanan || (targetOrder as any).id;
     try {
       const success = await updateShipmentResi(no_pesanan, cleanResi);
       if (success) {
         const nowIso = new Date().toISOString();
         const autoReceiveItems = (itemsList?: ManualShipmentItem[]) =>
           (itemsList || []).map((it) => {
-            if (isStoreFulfilledItem(resiModalOrder, it) && it.item_status !== 'sold_out' && it.item_status !== 'cancelled' && !it.received_at_warehouse) {
+            if (isStoreFulfilledItem(targetOrder, it) && it.item_status !== 'sold_out' && it.item_status !== 'cancelled' && !it.received_at_warehouse) {
               return {
                 ...it,
                 received_at_warehouse: true,
@@ -4394,13 +4396,13 @@ _WMS Warehouse System_`;
             return it;
           });
 
-        const updatedItemsForDb = autoReceiveItems(resiModalOrder.items);
-        const hadUnreceivedStoreItems = (resiModalOrder.items || []).some(
-          (it) => isStoreFulfilledItem(resiModalOrder, it) && it.item_status !== 'sold_out' && it.item_status !== 'cancelled' && !it.received_at_warehouse
+        const updatedItemsForDb = autoReceiveItems(targetOrder.items);
+        const hadUnreceivedStoreItems = (targetOrder.items || []).some(
+          (it) => isStoreFulfilledItem(targetOrder, it) && it.item_status !== 'sold_out' && it.item_status !== 'cancelled' && !it.received_at_warehouse
         );
         if (hadUnreceivedStoreItems) {
           editManualShipment({
-            ...resiModalOrder,
+            ...targetOrder,
             no_resi: cleanResi,
             status: 'dikirim',
             items: updatedItemsForDb,
@@ -4415,21 +4417,33 @@ _WMS Warehouse System_`;
 
         // OTOMATIS LIVE CHAT WMS: Kirim notifikasi update resi ke Grup Store
         const resiActor = session?.name || getUserPersonName(session?.username) || session?.username || 'Admin Gudang';
-        void notifyOrderResiUpdatedToChat(resiModalOrder, cleanResi, resiActor);
+        void notifyOrderResiUpdatedToChat(targetOrder, cleanResi, resiActor);
 
         // NOTIFIKASI EMAIL RESI (Chocochips Official) ke Store & Customer jika dilampirkan
         triggerOrderEmailNotifications(
-          { ...resiModalOrder, no_resi: cleanResi, status: 'dikirim' },
+          { ...targetOrder, no_resi: cleanResi, status: 'dikirim' },
           'status_dikirim'
         ).catch((err) => console.warn('Resi email trigger error:', err));
 
-        setResiModalOrder(null);
-        loadOrders(true);
+        return true;
       } else {
         onShowToast('Gagal memperbarui nomor resi di database', 'error');
+        return false;
       }
     } catch (err: any) {
       onShowToast(`Error: ${err?.message || 'Gagal menyimpan resi'}`, 'error');
+      return false;
+    }
+  };
+
+  const handleSaveResiModal = async () => {
+    if (!resiModalOrder) return;
+    setIsSavingResi(true);
+    try {
+      const ok = await saveSingleOrderResi(resiModalOrder, inputResiValue);
+      if (ok) {
+        setResiModalOrder(null);
+      }
     } finally {
       setIsSavingResi(false);
     }
@@ -6479,6 +6493,12 @@ _WMS Warehouse System_`;
             onProcessSingleOrderBatch={(o) => handleOpenProcessBatchModal(o)}
             copiedSj={copiedSj}
             copiedResi={copiedResi}
+            copiedOrderNo={copiedOrderNo}
+            onCopyOrderNo={(orderNo) => {
+              copyToClipboard(orderNo, `No. Pesanan ${orderNo} disalin!`);
+              setCopiedOrderNo(orderNo);
+              setTimeout(() => setCopiedOrderNo((prev) => (prev === orderNo ? null : prev)), 2000);
+            }}
             onCopySj={(sj) => {
               copyToClipboard(sj, `No. SJ ${sj} disalin!`);
               setCopiedSj(sj);
@@ -6489,6 +6509,7 @@ _WMS Warehouse System_`;
               setCopiedResi(orderNo);
               setTimeout(() => setCopiedResi(null), 2000);
             }}
+            onSaveInlineResi={(order, newResi) => saveSingleOrderResi(order, newResi)}
             getOrderStatusBadgeInfo={getOrderStatusBadgeInfo}
             isOrderIncomingFulfillment={isOrderIncomingFulfillment}
             isStoreFulfilledItem={isStoreFulfilledItem}
