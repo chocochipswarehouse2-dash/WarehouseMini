@@ -4,6 +4,12 @@
 
 ---
 
+## v4.2.2 — 23 Desember 2026
+- **Fix Tabel Desktop Inventory 100% Fluid & Anti-Clip Saat Zoom In/Out (`src/components/inventory/InventoryList.tsx`)**:
+  - Menghapus `min-w-[1180px]` pada wrapper tabel, semua `min-w-[...]` pada 11 header `<th>`, serta `[&_th]:overflow-hidden [&_td]:overflow-hidden` pada `<table>` sehingga tabel tidak meluber memotong `KATEGORI`/`TERSEDIA` saat zoom in dan popover **`Dipesan`** (`absolute`) / dropdown filter tidak lagi terpotong.
+  - Menjadikan tabel `w-full table-fixed` dengan proporsi fluid tepat `100%` (`Kategori 10 | Nama Produk 15 | Size 4.5 | SKU 13 | Gedung 9 | Area 9.5 | DP 6.5 | Lokasi 8.5 | Fisik 7 | Dipesan 8 | Tersedia 9`) dan padding responsif `px-1.5 xl:px-2`.
+  - **Full-Table Anti-Clip Audit (seluruh 11 kolom)**: `SortHead` wrap-safe (hapus `whitespace-nowrap`, `flex-wrap` untuk sort+filter), `Kategori` (`[overflow-wrap:anywhere]`, hapus `line-clamp-2`), `Nama Produk` (`break-words`, hapus `line-clamp-2`), `SKU` (`flex-wrap` + `break-all`, hapus `truncate`), `Gedung` (`whitespace-normal break-words`, hapus `truncate whitespace-nowrap`), `Area` (`<AreaBadge compact />`), `Lokasi` (`whitespace-normal break-all`), serta badge `Staging`/`Jangan Pick` di `Tersedia` (`whitespace-normal break-words`).
+
 ## v4.2.1 — 23 Desember 2026
 - **Full-Table Anti-Clip Audit Log Produk (`Area`, `SKU`, `Lokasi`, `Operator`, `Invoice`, `Type`), `AreaBadge` Wrap-Safe & Perapihan Topbar `DesktopWorkspaceTabBar` Saat Zoom In (`src/components/MutasiLogView.tsx`, `src/components/inventory/InventoryList.tsx`, `src/components/common/DesktopWorkspaceTabBar.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`)**:
   - **`AreaBadge` (`InventoryList.tsx`)**: menambahkan `max-w-full whitespace-normal break-words text-center leading-tight` agar badge `WAREHOUSE`/`WAREHOUSE 2`/`PERBAIKAN` tidak pernah terpotong horizontal di kolom sempit.

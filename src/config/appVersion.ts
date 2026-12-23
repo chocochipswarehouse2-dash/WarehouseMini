@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.2.1",
-  "versionCode": 40201,
+  "version": "v4.2.2",
+  "versionCode": 40202,
   "buildDate": "23 Desember 2026",
-  "buildHash": "wms-261223-v40201-0832",
-  "releaseTitle": "WMS v4.2.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261223-v40202-0836",
+  "releaseTitle": "WMS v4.2.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Fix seluruh kolom tabel Log Produk (Area, SKU, Lokasi, Operator, Invoice) anti-terpotong saat zoom in & rapikan topbar DesktopWorkspaceTabBar agar 4 tab tidak kepenuhan"
+    "Fix tabel Desktop Inventory agar 100% fluid & seluruh 11 kolom wrap rapi tanpa terpotong saat zoom in/out"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.2.1",
+    "versionCode": 40201,
+    "buildDate": "23 Desember 2026",
+    "buildHash": "wms-261223-v40201-0832",
+    "releaseTitle": "WMS v4.2.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Fix seluruh kolom tabel Log Produk (Area, SKU, Lokasi, Operator, Invoice) anti-terpotong saat zoom in & rapikan topbar DesktopWorkspaceTabBar agar 4 tab tidak kepenuhan"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.2.0",
     "versionCode": 40200,
@@ -104,19 +115,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "buildDate": "22 Desember 2026",
     "buildHash": "wms-261222-v1134-2326",
     "releaseTitle": "WMS v2.92.14 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
-      "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",
-      "Telah menyinkronkan 22/22 pesanan lama yang sudah packing SESUAI ke Menunggu Pickup/Drop"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v2.92.13",
-    "versionCode": 1133,
-    "buildDate": "22 Desember 2026",
-    "buildHash": "wms-261222-v1133-2317",
-    "releaseTitle": "WMS v2.92.13 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Menambahkan overlay garis putus-putus Tahun Lalu (YoY) langsung pada grafik Pergerakan Tren Pesanan (Harian/Mingguan/Bulanan, toggle aktif default, lengkap % YoY di Detail Titik)",
       "Menambahkan tombol Sembunyikan (tersimpan lokal) pada banner kuning Cakupan arsip belum penuh dengan tautan tampilkan ulang",

@@ -1,11 +1,11 @@
 {
-  "version": "v4.2.1",
-  "versionCode": 40201,
+  "version": "v4.2.2",
+  "versionCode": 40202,
   "buildDate": "23 Desember 2026",
-  "buildHash": "wms-261223-v40201-0832",
-  "releaseTitle": "WMS v4.2.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261223-v40202-0836",
+  "releaseTitle": "WMS v4.2.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Fix seluruh kolom tabel Log Produk (Area, SKU, Lokasi, Operator, Invoice) anti-terpotong saat zoom in & rapikan topbar DesktopWorkspaceTabBar agar 4 tab tidak kepenuhan"
+    "Fix tabel Desktop Inventory agar 100% fluid & seluruh 11 kolom wrap rapi tanpa terpotong saat zoom in/out"
   ],
   "minSupportedVersion": "v2.0.0"
 }

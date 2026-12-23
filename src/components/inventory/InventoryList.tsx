@@ -248,7 +248,7 @@ const SortHead: React.FC<{
     <button
       type="button"
       onClick={() => onSort(sort === desc ? asc : desc)}
-      className={`flex items-center ${compact ? 'gap-0.5' : 'gap-1'} font-extrabold uppercase hover:text-indigo-600 dark:hover:text-amber-400 cursor-pointer transition-colors whitespace-nowrap ${
+      className={`flex items-center ${compact ? 'gap-0.5' : 'gap-1'} font-extrabold uppercase hover:text-indigo-600 dark:hover:text-amber-400 cursor-pointer transition-colors min-w-0 whitespace-normal leading-tight text-left ${
         isActive ? 'text-indigo-700 dark:text-amber-400' : ''
       } ${className}`}
     >
@@ -631,32 +631,32 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
           1. DESKTOP VIEW: TABEL PER LOKASI & KOLOM PRODUK TERPISAH
           Kategori | Nama Produk | Size | SKU | Gedung | Area | DP | Lokasi | Fisik | Dipesan | Tersedia
           ======================================================== */}
-      <div className="hidden md:block min-w-[1180px]">
-        <table className="w-full border-collapse text-left lg:table-fixed [&_th]:overflow-hidden [&_td]:overflow-hidden">
+      <div className="hidden md:block w-full">
+        <table className="w-full table-fixed border-collapse text-left">
           {/* STICKY TABLE HEADER */}
           <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-[#121824] text-slate-600 dark:text-slate-300 text-[10.5px] border-b-2 border-slate-300 dark:border-slate-600 shadow-xs backdrop-blur-xs">
             <tr>
-              <th className="py-2.5 px-2.5 w-[10.5%] min-w-[105px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2 px-1.5 xl:px-2 w-[10%] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Kategori" asc="KATEGORI_ASC" desc="KATEGORI_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-2.5 w-[14.5%] min-w-[140px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2 px-1.5 xl:px-2 w-[15%] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="Nama Produk" asc="NAME_ASC" desc="NAME_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-1.5 text-center w-[4%] min-w-[44px] border-r border-slate-300/80 dark:border-slate-700">
-                <SortHead label="Size" asc="SIZE_ASC" desc="SIZE_DESC" sort={sort} onSort={onSort} className="justify-center" />
+              <th className="py-2 px-1 text-center w-[4.5%] border-r border-slate-300/80 dark:border-slate-700">
+                <SortHead label="Size" asc="SIZE_ASC" desc="SIZE_DESC" sort={sort} onSort={onSort} className="justify-center" compact />
               </th>
-              <th className="py-2.5 px-2 w-[13.5%] min-w-[140px] border-r border-slate-300/80 dark:border-slate-700">
+              <th className="py-2 px-1.5 xl:px-2 w-[13%] border-r border-slate-300/80 dark:border-slate-700">
                 <SortHead label="SKU" asc="SKU_ASC" desc="SKU_DESC" sort={sort} onSort={onSort} />
               </th>
-              <th className="py-2.5 px-2 text-center w-[9.5%] min-w-[104px] border-r border-slate-300/80 dark:border-slate-700">
-                <SortHead label="Gedung" asc="GEDUNG_ASC" desc="GEDUNG_DESC" sort={sort} onSort={onSort} className="justify-center" />
+              <th className="py-2 px-1.5 xl:px-2 text-center w-[9%] border-r border-slate-300/80 dark:border-slate-700">
+                <SortHead label="Gedung" asc="GEDUNG_ASC" desc="GEDUNG_DESC" sort={sort} onSort={onSort} className="justify-center text-center" compact />
               </th>
-              <th className="py-2.5 px-2 w-[9.5%] min-w-[100px] border-r border-slate-300/80 dark:border-slate-700">
-                <SortHead label="Area" asc="AREA_ASC" desc="AREA_DESC" sort={sort} onSort={onSort} />
+              <th className="py-2 px-1.5 xl:px-2 w-[9.5%] border-r border-slate-300/80 dark:border-slate-700">
+                <SortHead label="Area" asc="AREA_ASC" desc="AREA_DESC" sort={sort} onSort={onSort} compact />
               </th>
-              <th className="py-2.5 px-1.5 text-center w-[6%] min-w-[60px] bg-blue-50/50 dark:bg-blue-950/20 border-x border-slate-300 dark:border-slate-700">
-                <div className="flex items-center justify-center gap-0.5">
-                  <SortHead label="DP" asc="DP_ASC" desc="DP_DESC" sort={sort} onSort={onSort} className="justify-center text-blue-700 dark:text-blue-300" />
+              <th className="py-2 px-1.5 text-center w-[6.5%] bg-blue-50/50 dark:bg-blue-950/20 border-x border-slate-300 dark:border-slate-700">
+                <div className="flex flex-wrap items-center justify-center gap-0.5">
+                  <SortHead label="DP" asc="DP_ASC" desc="DP_DESC" sort={sort} onSort={onSort} className="justify-center text-blue-700 dark:text-blue-300" compact />
                   <QtyColumnFilterButton
                     label="DP"
                     filter={qtyFilters?.dp}
@@ -665,12 +665,12 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                   />
                 </div>
               </th>
-              <th className="py-2.5 px-2 w-[8.5%] min-w-[84px] border-r border-slate-300/80 dark:border-slate-700">
-                <SortHead label="Lokasi" asc="LOC_ASC" desc="LOC_DESC" sort={sort} onSort={onSort} />
+              <th className="py-2 px-1.5 xl:px-2 w-[8.5%] border-r border-slate-300/80 dark:border-slate-700">
+                <SortHead label="Lokasi" asc="LOC_ASC" desc="LOC_DESC" sort={sort} onSort={onSort} compact />
               </th>
-              <th className="py-2.5 px-1.5 text-center w-[7%] min-w-[66px] border-r border-slate-300/80 dark:border-slate-700">
-                <div className="flex items-center justify-center gap-0.5">
-                  <SortHead label="Fisik" asc="FISIK_ASC" desc="FISIK_DESC" sort={sort} onSort={onSort} className="justify-center" />
+              <th className="py-2 px-1.5 text-center w-[7%] border-r border-slate-300/80 dark:border-slate-700">
+                <div className="flex flex-wrap items-center justify-center gap-0.5">
+                  <SortHead label="Fisik" asc="FISIK_ASC" desc="FISIK_DESC" sort={sort} onSort={onSort} className="justify-center" compact />
                   <QtyColumnFilterButton
                     label="Fisik"
                     filter={qtyFilters?.fisik}
@@ -679,8 +679,8 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                   />
                 </div>
               </th>
-              <th className="py-2.5 px-1.5 text-center w-[7.5%] min-w-[74px] border-r border-slate-300/80 dark:border-slate-700">
-                <div className="flex items-center justify-center gap-0.5">
+              <th className="py-2 px-1.5 text-center w-[8%] border-r border-slate-300/80 dark:border-slate-700">
+                <div className="flex flex-wrap items-center justify-center gap-0.5">
                   <SortHead label="Dipesan" asc="DIPESAN_ASC" desc="DIPESAN_DESC" sort={sort} onSort={onSort} className="justify-center text-amber-600 dark:text-amber-400" compact />
                   <QtyColumnFilterButton
                     label="Dipesan"
@@ -690,8 +690,8 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                   />
                 </div>
               </th>
-              <th className="py-2.5 px-1.5 text-center w-[9.5%] min-w-[90px]">
-                <div className="flex items-center justify-center gap-0.5">
+              <th className="py-2 px-1.5 text-center w-[9%]">
+                <div className="flex flex-wrap items-center justify-center gap-0.5">
                   <SortHead label="Tersedia" asc="TERSEDIA_ASC" desc="TERSEDIA_DESC" sort={sort} onSort={onSort} className="justify-center text-emerald-600 dark:text-emerald-400" compact />
                   <QtyColumnFilterButton
                     label="Tersedia"
@@ -775,17 +775,17 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                             <>
                               <td
                                 rowSpan={totalSkuLocRows}
-                                className="py-2.5 px-2.5 align-top border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
+                                className="py-2 px-1.5 xl:px-2 align-top border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
                                 title={group.kategori || '-'}
                               >
-                                <span className="text-[10.5px] font-mono font-semibold uppercase text-slate-600 dark:text-slate-300 leading-snug line-clamp-2 break-words block">
+                                <span className="text-[10.5px] font-mono font-semibold uppercase text-slate-600 dark:text-slate-300 leading-tight [overflow-wrap:anywhere] block">
                                   {group.kategori || '-'}
                                 </span>
                               </td>
 
                               <td
                                 rowSpan={totalSkuLocRows}
-                                className="py-2.5 px-3 align-top border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
+                                className="py-2 px-1.5 xl:px-2 align-top border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
                               >
                                 <button
                                   type="button"
@@ -793,7 +793,7 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                                   className="text-left w-full group cursor-pointer"
                                   title={`${group.produk} — Klik untuk audit SKU & riwayat mutasi`}
                                 >
-                                  <div className="font-bold text-xs text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 leading-snug line-clamp-2 transition-colors">
+                                  <div className="font-bold text-xs text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 leading-snug break-words transition-colors">
                                     {group.produk}
                                   </div>
                                   {(group.isCorruptedSkuFlag || group.isMissingMaster) && (
@@ -809,7 +809,7 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
 
                               <td
                                 rowSpan={totalSkuLocRows}
-                                className="py-2.5 px-2 align-top text-center border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
+                                className="py-2 px-1 align-top text-center border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
                               >
                                 <span className="inline-block px-1.5 py-0.5 rounded font-mono text-[10.5px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
                                   {group.size ? group.size : '-'}
@@ -818,11 +818,11 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
 
                               <td
                                 rowSpan={totalSkuLocRows}
-                                className="py-2.5 px-2.5 align-top border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
+                                className="py-2 px-1.5 xl:px-2 align-top border-r border-slate-200 dark:border-slate-700/70 bg-white/40 dark:bg-transparent"
                               >
-                                <div className="flex items-center justify-between gap-1">
+                                <div className="flex flex-wrap items-center justify-between gap-1">
                                   <span
-                                    className="font-mono text-xs font-bold text-slate-700 dark:text-slate-300 truncate"
+                                    className="font-mono text-xs font-bold text-slate-700 dark:text-slate-300 break-all leading-tight"
                                     title={group.sku}
                                   >
                                     {group.sku}
@@ -869,7 +869,7 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                           )}
 
                           {/* Gedung Cell (per lokasi) */}
-                          <td className="py-1.5 px-2 align-middle text-center border-r border-slate-200 dark:border-slate-700/70">
+                          <td className="py-1.5 px-1.5 align-middle text-center border-r border-slate-200 dark:border-slate-700/70">
                             {(() => {
                               const buildingLabel = resolveBuilding
                                 ? resolveBuilding(locCode, row.area)
@@ -885,7 +885,7 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                                 : 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800';
                               return (
                                 <span
-                                  className={`inline-block max-w-full truncate align-middle px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${badgeCls}`}
+                                  className={`inline-block max-w-full align-middle px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-normal break-words text-center leading-tight ${badgeCls}`}
                                   title={`Gedung: ${buildingLabel}`}
                                 >
                                   {buildingLabel}
@@ -898,9 +898,9 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                           {isFirstInAreaRow && (
                             <td
                               rowSpan={locEntries.length}
-                              className="py-2 px-2.5 align-middle border-r border-slate-200 dark:border-slate-700/70"
+                              className="py-1.5 px-1.5 align-middle text-center border-r border-slate-200 dark:border-slate-700/70"
                             >
-                              <AreaBadge area={row.area} />
+                              <AreaBadge area={row.area} compact />
                             </td>
                           )}
 
@@ -908,7 +908,7 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                           {isFirstInBlock && (
                             <td
                               rowSpan={blockLocRows}
-                              className={`py-2 px-2 align-middle text-center font-mono text-sm font-black border-x border-slate-300/80 dark:border-slate-700 ${style.dpCellDesktop}`}
+                              className={`py-1.5 px-1.5 align-middle text-center font-mono text-sm font-black border-x border-slate-300/80 dark:border-slate-700 ${style.dpCellDesktop}`}
                               title={
                                 isFisikOnlyBlock
                                   ? `${block.label} (Fisik saja — belum dikaitkan dengan channel DealPOS)`
@@ -924,7 +924,7 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                           )}
 
                           {/* Lokasi Cell (1 lokasi per baris) */}
-                          <td className="py-1.5 px-2.5 align-middle border-r border-slate-200 dark:border-slate-700/70">
+                          <td className="py-1.5 px-1.5 align-middle border-r border-slate-200 dark:border-slate-700/70">
                             {!hasValidLoc ? (
                               <span className="text-[11px] italic text-slate-300 dark:text-slate-600">-</span>
                             ) : (
@@ -932,7 +932,7 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                                 type="button"
                                 onClick={() => onLoc(loc.lokasi)}
                                 title={`Cetak / Ekspor Lokasi ${loc.lokasi} (${loc.qty} pcs)`}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-bold border transition-colors shadow-2xs cursor-pointer ${style.locBtn}`}
+                                className={`inline-flex items-center justify-center max-w-full whitespace-normal break-all text-center leading-tight gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-mono font-bold border transition-colors shadow-2xs cursor-pointer ${style.locBtn}`}
                               >
                                 <span>{loc.lokasi}</span>
                               </button>
@@ -940,12 +940,12 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                           </td>
 
                           {/* Fisik Cell (per lokasi) */}
-                          <td className="py-1.5 px-2 align-middle text-center border-r border-slate-200 dark:border-slate-700/70 font-mono tabular-nums">
+                          <td className="py-1.5 px-1.5 align-middle text-center border-r border-slate-200 dark:border-slate-700/70 font-mono tabular-nums">
                             <QtyCell v={loc.qty} isBold />
                           </td>
 
                           {/* Dipesan Cell (ATP Bin Reservation + Rincian & Lepas Kunci) */}
-                          <td className="py-1.5 px-2 align-middle text-center border-r border-slate-200 dark:border-slate-700/70 relative font-mono tabular-nums">
+                          <td className="py-1.5 px-1.5 align-middle text-center border-r border-slate-200 dark:border-slate-700/70 relative font-mono tabular-nums">
                             {!isLocationPickable && reservedQty === 0 ? (
                               <span className="text-slate-300 dark:text-slate-600 text-[11px]">—</span>
                             ) : reservedQty > 0 ? (
@@ -1048,10 +1048,10 @@ export const InventoryList: React.FC<InventoryListProps> = React.memo(({
                           </td>
 
                           {/* Tersedia Cell (Fisik - Dipesan untuk rak pickable; '—' untuk Staging/Perbaikan) */}
-                          <td className="py-1.5 px-2 align-middle text-center font-mono tabular-nums">
+                          <td className="py-1.5 px-1.5 align-middle text-center font-mono tabular-nums">
                             {availableQty === null ? (
                               <span
-                                className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
+                                className="inline-flex items-center justify-center max-w-full whitespace-normal break-words text-center leading-tight px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
                                 title={
                                   areaNorm === 'STAGING'
                                     ? 'Lokasi Staging (meja packing / cek SJ) tidak ikut stok tersedia picking'
