@@ -20,6 +20,7 @@ import { ProductItem, UserSession, ManualShipmentOrder, ManualShipmentItem, Manu
 import { canAccessPickingObstacles, hasPermission, isNonStoreChocoAccount, isStoreAccountSession, isSuperadmin } from '../../services/permissions';
 import { PhysicalScanInput } from '../PhysicalScanInput';
 import { AlterationRepairTab } from './AlterationRepairTab';
+import { StoreServicesHubTab, StoreServiceSubTab } from './StoreServices/StoreServicesHubTab';
 import { AlterationRepairReceiptModal } from './AlterationRepairReceiptModal';
 import { SuratJalanAlterReceiptModal } from './SuratJalanAlterReceiptModal';
 import { WaStoreNoticeModal } from './WaStoreNoticeModal';
@@ -194,15 +195,25 @@ export const ManualShipmentTab: React.FC<ManualShipmentViewProps> = ({
     }
   };
 
-  const [activeTab, setActiveTab] = useState<'form' | 'alteration_repair' | 'rekap'>(() => {
+  const [activeTab, setActiveTab] = useState<'form' | 'alteration_repair' | 'rekap' | 'store_services'>(() => {
     if (typeof window !== 'undefined') {
       const pending = (window as any).__wms_pending_pesanan_target;
-      if (pending?.manualSubTab === 'rekap' || pending?.manualSubTab === 'form' || pending?.manualSubTab === 'alteration_repair') {
+      if (
+        pending?.manualSubTab === 'rekap' ||
+        pending?.manualSubTab === 'form' ||
+        pending?.manualSubTab === 'alteration_repair' ||
+        pending?.manualSubTab === 'store_services'
+      ) {
         return pending.manualSubTab;
       }
     }
     return userIsAdmin ? 'rekap' : 'form';
   });
+  const [hasVisitedStoreServices, setHasVisitedStoreServices] = useState<boolean>(
+    () => activeTab === 'store_services'
+  );
+  const [storeServicesInitialSubTab, setStoreServicesInitialSubTab] =
+    useState<StoreServiceSubTab>('barcode');
   const [filterOrderType, setFilterOrderType] = useState<'all' | 'manual_shipment' | 'manual_pure' | 'manual_with_alter' | 'alteration_repair'>('all');
   const [filterAlterStatus, setFilterAlterStatus] = useState<'all' | 'manual_with_alter' | 'all_alter' | 'no_alter'>('all');
   const [isBulkResiModalOpen, setIsBulkResiModalOpen] = useState(false);
@@ -1268,8 +1279,24 @@ _WMS Warehouse System_`;
     const applyPesananTarget = (target: any) => {
       if (!target) return;
       const targetSubTab = target.manualSubTab || 'rekap';
-      if (targetSubTab === 'rekap' || targetSubTab === 'form' || targetSubTab === 'alteration_repair') {
+      if (
+        targetSubTab === 'rekap' ||
+        targetSubTab === 'form' ||
+        targetSubTab === 'alteration_repair' ||
+        targetSubTab === 'store_services'
+      ) {
         setActiveTab(targetSubTab);
+        if (targetSubTab === 'store_services') {
+          setHasVisitedStoreServices(true);
+          if (
+            target.storeServiceSubTab === 'barcode' ||
+            target.storeServiceSubTab === 'cek_sj' ||
+            target.storeServiceSubTab === 'buying_staff' ||
+            target.storeServiceSubTab === 'request_produk'
+          ) {
+            setStoreServicesInitialSubTab(target.storeServiceSubTab);
+          }
+        }
       }
       if (targetSubTab === 'form' && target.draft) {
         applyManualShipmentDraft(target.draft);
@@ -6583,9 +6610,9 @@ _WMS Warehouse System_`;
   return (
     <>
     <div className="w-full max-w-full p-0 animate-in fade-in duration-300 print:hidden">
-      {/* Tab Navigation - All 3 tabs visible on mobile (zero cut-off), clean inline toolbar on desktop */}
+      {/* Tab Navigation - Responsive 4-tab bar with zero cut-off on mobile and clean inline toolbar on desktop */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2.5 sm:mb-3.5">
-        <div className="grid grid-cols-3 sm:inline-flex items-center p-1 bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80 rounded-xl shadow-2xs gap-1">
+        <div className="grid grid-cols-2 sm:inline-flex items-center p-1 bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80 rounded-xl shadow-2xs gap-1">
           <button
             type="button"
             id="tab-manual-form"
@@ -6639,6 +6666,28 @@ _WMS Warehouse System_`;
             <span className="hidden sm:inline whitespace-nowrap">Rekap Pesanan</span>
             <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-300 tabular-nums shrink-0">
               {scopedOrders.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            id="tab-manual-store-services"
+            className={`py-2 sm:py-1.5 px-2 sm:px-3.5 text-xs sm:text-sm font-semibold rounded-lg transition-all duration-150 flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer min-w-0 ${
+              activeTab === 'store_services'
+                ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs font-bold'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+            onClick={() => {
+              setHasVisitedStoreServices(true);
+              setActiveTab('store_services');
+            }}
+            title="Layanan Store (Tahap Pengembangan Uji Coba): Request Barcode, Cek Surat Jalan, Buying Staff & Request Produk"
+          >
+            <Layers className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-indigo-500" />
+            <span className="truncate sm:hidden">Layanan</span>
+            <span className="hidden sm:inline whitespace-nowrap">Layanan Store</span>
+            <span className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 whitespace-nowrap shrink-0">
+              Uji Coba
             </span>
           </button>
         </div>
@@ -6711,6 +6760,20 @@ _WMS Warehouse System_`;
         <div className={activeTab === 'rekap' ? 'block' : 'hidden'}>
           {renderRekap()}
         </div>
+
+        {hasVisitedStoreServices && (
+          <div className={activeTab === 'store_services' ? 'block' : 'hidden'}>
+            <StoreServicesHubTab
+              session={session}
+              productCatalog={productCatalog}
+              isStoreUser={isStoreUser}
+              userAssignedStore={userAssignedStore}
+              userIsAdmin={userIsAdmin}
+              initialSubTab={storeServicesInitialSubTab}
+              onShowToast={onShowToast}
+            />
+          </div>
+        )}
       </div>
 
       {arReceiptOrder && (

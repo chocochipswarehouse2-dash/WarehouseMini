@@ -1,0 +1,1382 @@
+/**
+ * =============================================================================
+ * STORE SERVICES HUB SERVICE (4 Fitur Layanan Tambahan Halaman Store)
+ * =============================================================================
+ * 1. Request Barcode Pengganti (`store_barcode_requests`)
+ * 2. Pengecekan Surat Jalan Store Private (`store_sj_checks`)
+ * 3. Buying Staff + Email HRD/Finance/MD (`store_buying_staff_requests`)
+ * 4. Request Produk ke Store (`store_product_requests`)
+ * 5. Konfigurasi Email Buying Staff (`store_services_settings`)
+ *
+ * Arsitektur Hemat Egress (Zero-Tolerance Egress Compliant):
+ * - Database Utama: Supabase B (vxongwtxmhjixhzeoidp) agar beban transaksi
+ *   Layanan Store terpisah dari Supabase A (inti stok & picking).
+ * - Fallback Otomatis Zero-Downtime: jika tabel SQL Supabase B belum dijalankan,
+ *   otomatis menyimpan di `wms_system_docs` (`wms_store_services_*_v1`) dengan
+ *   Watermark Gate `updated_at` (~150B) + SWR 60s + in-flight dedup + IndexedDB.
+ * - Foto Dokumentasi SJ Store: kompresi kualitas sedang (1440px, q=0.78 agar teks
+ *   tetap terbaca jelas) lalu diunggah ke Google Drive via GAS (0 byte di Supabase).
+ * - Komunikasi: Direct Live Chat 1-on-1 ke `@warehouse` (bukan grup MS/Alter)
+ *   sehingga privasi antar-store terjaga penuh.
+ */
+
+import * as XLSX from 'xlsx';
+import { ProductItem, UserSession } from '../types';
+import {
+  fetchSupabaseWatermark,
+  getSystemDocs,
+  saveSystemDoc,
+} from './supabase';
+import {
+  fulfilmentSupabaseFetch,
+  fetchFulfilmentWatermark,
+  isFulfilmentMissingTableError,
+} from './onlineFulfilmentService';
+import { getLocalDbMeta, setLocalDbMeta } from './localDb';
+import { getFullStoreName, isSameStore } from './gasManualShipment';
+import { getStoreCode } from '../utils/transactionGenerator';
+import { lookupProductBySku } from '../utils/productLookup';
+import {
+  extractCleanSizeToken,
+  isRealSize,
+  resolveProductDisplaySize,
+  resolveProductName,
+} from '../utils/sortUtils';
+import { normalizeDateToIso } from './gasTarikanMD';
+import { liveChatManager, ChatContextTag } from './liveChatService';
+import { getFormalStoreBrandName, sendEmailViaGas } from './emailService';
+import { addNotificationToHub } from './notificationHubService';
+
+// =============================================================================
+// TYPES & INTERFACES
+// =============================================================================
+
+export type StoreServiceSubTab =
+  | 'barcode'
+  | 'cek_sj'
+  | 'buying_staff'
+  | 'request_produk';
+
+export type BarcodeRequestStatus =
+  | 'pending'
+  | 'printed'
+  | 'shipped'
+  | 'completed'
+  | 'cancelled';
+
+export interface StoreBarcodeRequestItem {
+  id: string;
+  sku: string;
+  nama_produk: string;
+  size: string;
+  price: string;
+  qty: number;
+}
+
+export interface StoreBarcodeRequestRecord {
+  id: string;
+  request_no: string;
+  store_name: string;
+  store_code: string;
+  pic_store: string;
+  created_by_username: string;
+  status: BarcodeRequestStatus;
+  notes: string;
+  items: StoreBarcodeRequestItem[];
+  total_sku: number;
+  total_qty: number;
+  printed_by?: string;
+  printed_at?: string;
+  shipping_schedule_date?: string;
+  shipping_note?: string;
+  shipped_at?: string;
+  completed_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type StoreSjCheckStatus = 'draft' | 'selesai' | 'dilaporkan';
+
+export interface StoreSjCheckItem {
+  sku: string;
+  nama_produk: string;
+  size?: string;
+  category?: string;
+  qty_sj: number;
+  qty_fisik: number;
+  is_extra?: boolean;
+  note?: string;
+}
+
+export interface StoreSjCheckRecord {
+  id: string;
+  no_sj: string;
+  tanggal_sj: string;
+  store_name: string;
+  store_code: string;
+  source_name: string;
+  destination_name: string;
+  pic_store: string;
+  created_by_username: string;
+  status: StoreSjCheckStatus;
+  file_name: string;
+  items: StoreSjCheckItem[];
+  photo_urls: string[];
+  total_qty_sj: number;
+  total_qty_fisik: number;
+  total_kurang: number;
+  total_lebih: number;
+  notes: string;
+  shared_chat_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type BuyingStaffStatus =
+  | 'submitted'
+  | 'emailed'
+  | 'approved'
+  | 'completed'
+  | 'rejected';
+
+export interface BuyingStaffItem {
+  id: string;
+  sku: string;
+  nama_produk: string;
+  size: string;
+  qty: number;
+  price: number;
+  fulfillment: string; // 'Gudang Pusat (Warehouse)' atau nama store tertentu
+  note?: string;
+}
+
+export interface BuyingStaffRecord {
+  id: string;
+  request_no: string;
+  store_name: string;
+  store_code: string;
+  pic_pengaju: string;
+  nama_karyawan: string;
+  nik_karyawan: string;
+  divisi_karyawan: string;
+  no_telp_karyawan: string;
+  metode_bayar: string;
+  no_sj_to_wh: string;
+  items: BuyingStaffItem[];
+  total_qty: number;
+  total_nominal: number;
+  status: BuyingStaffStatus;
+  notes: string;
+  email_status: 'pending' | 'sent' | 'failed' | 'skipped';
+  email_recipients: string[];
+  email_sent_at?: string;
+  email_error?: string;
+  processed_by?: string;
+  processed_at?: string;
+  created_by_username: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BuyingStaffEmailConfig {
+  hrd_emails: string[];
+  finance_emails: string[];
+  md_emails: string[];
+  warehouse_cc_emails: string[];
+  auto_send_on_submit: boolean;
+  subject_prefix: string;
+  updated_by?: string;
+  updated_at?: string;
+}
+
+export type StoreProductDeliveryOption = 'kurir_internal' | 'instan_sameday';
+export type StoreProductCoordinationStatus =
+  | 'not_required'
+  | 'waiting_wh_confirm'
+  | 'stock_confirmed'
+  | 'stock_sold';
+export type StoreProductRequestStatus =
+  | 'submitted'
+  | 'coordinated'
+  | 'scheduled'
+  | 'shipped'
+  | 'completed'
+  | 'cancelled';
+
+export interface StoreProductRequestItem {
+  id: string;
+  sku: string;
+  nama_produk: string;
+  size: string;
+  qty: number;
+  wh_stock_ref?: number;
+  note?: string;
+}
+
+export interface StoreProductRequestRecord {
+  id: string;
+  request_no: string;
+  store_name: string;
+  store_code: string;
+  pic_store: string;
+  created_by_username: string;
+  delivery_option: StoreProductDeliveryOption;
+  coordination_status: StoreProductCoordinationStatus;
+  coordination_note: string;
+  coordination_confirmed_by?: string;
+  coordination_confirmed_at?: string;
+  instant_courier_note: string;
+  shipping_schedule_date?: string;
+  purpose: string;
+  notes: string;
+  items: StoreProductRequestItem[];
+  total_sku: number;
+  total_qty: number;
+  status: StoreProductRequestStatus;
+  processed_by?: string;
+  processed_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export const DEFAULT_BUYING_STAFF_EMAIL_CONFIG: BuyingStaffEmailConfig = {
+  hrd_emails: [],
+  finance_emails: [],
+  md_emails: [],
+  warehouse_cc_emails: ['chocochips.warehouse2@gmail.com'],
+  auto_send_on_submit: true,
+  subject_prefix: '[Buying Staff]',
+};
+
+// =============================================================================
+// GENERIC DUAL-STORAGE REPOSITORY (SUPABASE B + FALLBACK WMS_SYSTEM_DOCS)
+// WITH WATERMARK GATE (~150B) + SWR 60s + INDEXEDDB + IN-FLIGHT DEDUP
+// =============================================================================
+
+const SWR_TTL_MS = 60_000;
+const MAX_DOC_FALLBACK_RECORDS = 400;
+
+interface CollectionSpec {
+  table: string;
+  docKey: string;
+  idbKey: string;
+}
+
+const COLLECTIONS: Record<StoreServiceSubTab, CollectionSpec> = {
+  barcode: {
+    table: 'store_barcode_requests',
+    docKey: 'wms_store_barcode_requests_v1',
+    idbKey: 'wms_idb_store_barcode_requests_v1',
+  },
+  cek_sj: {
+    table: 'store_sj_checks',
+    docKey: 'wms_store_sj_checks_v1',
+    idbKey: 'wms_idb_store_sj_checks_v1',
+  },
+  buying_staff: {
+    table: 'store_buying_staff_requests',
+    docKey: 'wms_store_buying_staff_v1',
+    idbKey: 'wms_idb_store_buying_staff_v1',
+  },
+  request_produk: {
+    table: 'store_product_requests',
+    docKey: 'wms_store_product_requests_v1',
+    idbKey: 'wms_idb_store_product_requests_v1',
+  },
+};
+
+const SETTINGS_SPEC: CollectionSpec = {
+  table: 'store_services_settings',
+  docKey: 'wms_store_services_buying_email_cfg_v1',
+  idbKey: 'wms_idb_store_services_buying_email_cfg_v1',
+};
+
+interface CachedListEnvelope<T> {
+  items: T[];
+  storageMode: 'supabase_b' | 'system_docs';
+  watermark: string;
+  count: number;
+  fetchedAt: number;
+}
+
+const listCacheMap = new Map<string, CachedListEnvelope<any>>();
+const inflightListMap = new Map<string, Promise<any[]>>();
+const missingTableSet = new Set<string>();
+
+function sortByCreatedDesc<T extends { created_at?: string; updated_at?: string }>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => {
+    const ta = new Date(a.created_at || a.updated_at || 0).getTime() || 0;
+    const tb = new Date(b.created_at || b.updated_at || 0).getTime() || 0;
+    return tb - ta;
+  });
+}
+
+function parseJsonArray<T>(raw: unknown): T[] {
+  if (Array.isArray(raw)) return raw as T[];
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+async function fetchCollectionRecords<T extends { id: string; created_at?: string; updated_at?: string }>(
+  key: StoreServiceSubTab,
+  forceRefresh = false
+): Promise<{ items: T[]; storageMode: 'supabase_b' | 'system_docs' }> {
+  const spec = COLLECTIONS[key];
+  const now = Date.now();
+
+  if (!forceRefresh) {
+    const mem = listCacheMap.get(key) as CachedListEnvelope<T> | undefined;
+    if (mem && now - mem.fetchedAt < SWR_TTL_MS) {
+      return { items: mem.items, storageMode: mem.storageMode };
+    }
+  }
+
+  const inflight = inflightListMap.get(key);
+  if (inflight && !forceRefresh) {
+    const items = await inflight;
+    const mem = listCacheMap.get(key);
+    return { items, storageMode: mem?.storageMode || 'supabase_b' };
+  }
+
+  const run = (async (): Promise<T[]> => {
+    // 1. Load IndexedDB baseline (0-byte)
+    let idbEnvelope: { items: T[]; watermark: string; count: number; storageMode: 'supabase_b' | 'system_docs' } | null = null;
+    try {
+      const raw = await getLocalDbMeta<any>(spec.idbKey);
+      if (raw && Array.isArray(raw.items)) {
+        idbEnvelope = {
+          items: raw.items,
+          watermark: String(raw.watermark || ''),
+          count: Number(raw.count) || raw.items.length,
+          storageMode: raw.storageMode === 'system_docs' ? 'system_docs' : 'supabase_b',
+        };
+      }
+    } catch {}
+
+    // 2. Try Supabase B primary table (unless already known missing in this session)
+    if (!missingTableSet.has(spec.table)) {
+      try {
+        const wm = await fetchFulfilmentWatermark(spec.table, 'updated_at');
+        if (
+          !forceRefresh &&
+          wm &&
+          idbEnvelope &&
+          idbEnvelope.storageMode === 'supabase_b' &&
+          wm.totalCount >= 0 &&
+          wm.totalCount === idbEnvelope.count &&
+          wm.latestMarker === idbEnvelope.watermark
+        ) {
+          listCacheMap.set(key, {
+            items: idbEnvelope.items,
+            storageMode: 'supabase_b',
+            watermark: wm.latestMarker,
+            count: wm.totalCount,
+            fetchedAt: Date.now(),
+          });
+          return idbEnvelope.items;
+        }
+
+        const rows = await fulfilmentSupabaseFetch<T[]>(
+          spec.table,
+          'GET',
+          null,
+          'select=*&order=created_at.desc&limit=350'
+        );
+        const normalized = sortByCreatedDesc(Array.isArray(rows) ? rows : []);
+        const latestWm = wm?.latestMarker || normalized[0]?.updated_at || new Date().toISOString();
+        const totalCount = wm && wm.totalCount >= 0 ? wm.totalCount : normalized.length;
+
+        listCacheMap.set(key, {
+          items: normalized,
+          storageMode: 'supabase_b',
+          watermark: latestWm,
+          count: totalCount,
+          fetchedAt: Date.now(),
+        });
+        await setLocalDbMeta(spec.idbKey, {
+          items: normalized,
+          watermark: latestWm,
+          count: totalCount,
+          storageMode: 'supabase_b',
+        }).catch(() => {});
+        return normalized;
+      } catch (err) {
+        if (isFulfilmentMissingTableError(err)) {
+          missingTableSet.add(spec.table);
+        } else {
+          console.warn(`[StoreServices] Supabase B ${spec.table} fallback ke system_docs:`, err);
+        }
+      }
+    }
+
+    // 3. Fallback ke `wms_system_docs` dengan Watermark Gate ~150B
+    try {
+      const wmDoc = await fetchSupabaseWatermark(
+        'wms_system_docs',
+        'updated_at',
+        `section_id=eq.${encodeURIComponent(spec.docKey)}`
+      );
+      if (
+        !forceRefresh &&
+        wmDoc &&
+        idbEnvelope &&
+        idbEnvelope.storageMode === 'system_docs' &&
+        wmDoc.latestMarker &&
+        wmDoc.latestMarker === idbEnvelope.watermark
+      ) {
+        listCacheMap.set(key, {
+          items: idbEnvelope.items,
+          storageMode: 'system_docs',
+          watermark: wmDoc.latestMarker,
+          count: idbEnvelope.items.length,
+          fetchedAt: Date.now(),
+        });
+        return idbEnvelope.items;
+      }
+
+      const docs = await getSystemDocs(spec.docKey, true);
+      const doc = Array.isArray(docs) ? docs[0] : undefined;
+      const items = sortByCreatedDesc(parseJsonArray<T>(doc?.content));
+      const latestWm = wmDoc?.latestMarker || doc?.updated_at || new Date().toISOString();
+
+      listCacheMap.set(key, {
+        items,
+        storageMode: 'system_docs',
+        watermark: latestWm,
+        count: items.length,
+        fetchedAt: Date.now(),
+      });
+      await setLocalDbMeta(spec.idbKey, {
+        items,
+        watermark: latestWm,
+        count: items.length,
+        storageMode: 'system_docs',
+      }).catch(() => {});
+      return items;
+    } catch (err) {
+      console.warn(`[StoreServices] Fallback system_docs ${spec.docKey} gagal:`, err);
+      return idbEnvelope?.items || [];
+    }
+  })();
+
+  inflightListMap.set(key, run);
+  try {
+    const items = await run;
+    const mem = listCacheMap.get(key);
+    return { items, storageMode: mem?.storageMode || 'system_docs' };
+  } finally {
+    if (inflightListMap.get(key) === run) {
+      inflightListMap.delete(key);
+    }
+  }
+}
+
+async function upsertCollectionRecord<T extends { id: string; created_at?: string; updated_at?: string }>(
+  key: StoreServiceSubTab,
+  record: T
+): Promise<T> {
+  const spec = COLLECTIONS[key];
+  const nowIso = new Date().toISOString();
+  const payload: T = {
+    ...record,
+    created_at: record.created_at || nowIso,
+    updated_at: nowIso,
+  };
+
+  let savedToSupabaseB = false;
+  if (!missingTableSet.has(spec.table)) {
+    try {
+      await fulfilmentSupabaseFetch(
+        spec.table,
+        'POST',
+        [payload],
+        'on_conflict=id',
+        false
+      );
+      savedToSupabaseB = true;
+    } catch (err) {
+      if (isFulfilmentMissingTableError(err)) {
+        missingTableSet.add(spec.table);
+      } else {
+        console.warn(`[StoreServices] Upsert Supabase B ${spec.table} fallback ke system_docs:`, err);
+      }
+    }
+  }
+
+  if (!savedToSupabaseB) {
+    const docs = await getSystemDocs(spec.docKey, true).catch(() => []);
+    const existing = parseJsonArray<T>(docs?.[0]?.content);
+    const filtered = existing.filter((r) => r.id !== payload.id);
+    const nextList = sortByCreatedDesc([payload, ...filtered]).slice(0, MAX_DOC_FALLBACK_RECORDS);
+    await saveSystemDoc({
+      section_id: spec.docKey,
+      title: `Store Services — ${key}`,
+      content: JSON.stringify(nextList),
+      updated_at: nowIso,
+    });
+    listCacheMap.set(key, {
+      items: nextList,
+      storageMode: 'system_docs',
+      watermark: nowIso,
+      count: nextList.length,
+      fetchedAt: Date.now(),
+    });
+    await setLocalDbMeta(spec.idbKey, {
+      items: nextList,
+      watermark: nowIso,
+      count: nextList.length,
+      storageMode: 'system_docs',
+    }).catch(() => {});
+    return payload;
+  }
+
+  // Update memory & IDB cache optimistically after Supabase B upsert
+  const prev = listCacheMap.get(key)?.items || [];
+  const nextList = sortByCreatedDesc([
+    payload,
+    ...prev.filter((r: T) => r.id !== payload.id),
+  ]);
+  listCacheMap.set(key, {
+    items: nextList,
+    storageMode: 'supabase_b',
+    watermark: nowIso,
+    count: nextList.length,
+    fetchedAt: Date.now(),
+  });
+  await setLocalDbMeta(spec.idbKey, {
+    items: nextList,
+    watermark: nowIso,
+    count: nextList.length,
+    storageMode: 'supabase_b',
+  }).catch(() => {});
+  return payload;
+}
+
+async function deleteCollectionRecord<T extends { id: string }>(
+  key: StoreServiceSubTab,
+  id: string
+): Promise<void> {
+  const spec = COLLECTIONS[key];
+  const nowIso = new Date().toISOString();
+
+  let deletedFromSupabaseB = false;
+  if (!missingTableSet.has(spec.table)) {
+    try {
+      await fulfilmentSupabaseFetch(
+        spec.table,
+        'DELETE',
+        null,
+        `id=eq.${encodeURIComponent(id)}`,
+        false
+      );
+      deletedFromSupabaseB = true;
+    } catch (err) {
+      if (isFulfilmentMissingTableError(err)) {
+        missingTableSet.add(spec.table);
+      } else {
+        console.warn(`[StoreServices] Delete Supabase B ${spec.table} fallback:`, err);
+      }
+    }
+  }
+
+  if (!deletedFromSupabaseB) {
+    const docs = await getSystemDocs(spec.docKey, true).catch(() => []);
+    const existing = parseJsonArray<T>(docs?.[0]?.content);
+    const nextList = existing.filter((r) => r.id !== id);
+    await saveSystemDoc({
+      section_id: spec.docKey,
+      title: `Store Services — ${key}`,
+      content: JSON.stringify(nextList),
+      updated_at: nowIso,
+    });
+    listCacheMap.set(key, {
+      items: nextList,
+      storageMode: 'system_docs',
+      watermark: nowIso,
+      count: nextList.length,
+      fetchedAt: Date.now(),
+    });
+    await setLocalDbMeta(spec.idbKey, {
+      items: nextList,
+      watermark: nowIso,
+      count: nextList.length,
+      storageMode: 'system_docs',
+    }).catch(() => {});
+    return;
+  }
+
+  const prev = listCacheMap.get(key)?.items || [];
+  const nextList = prev.filter((r: T) => r.id !== id);
+  listCacheMap.set(key, {
+    items: nextList,
+    storageMode: 'supabase_b',
+    watermark: nowIso,
+    count: nextList.length,
+    fetchedAt: Date.now(),
+  });
+  await setLocalDbMeta(spec.idbKey, {
+    items: nextList,
+    watermark: nowIso,
+    count: nextList.length,
+    storageMode: 'supabase_b',
+  }).catch(() => {});
+}
+
+export function invalidateStoreServicesCache(key?: StoreServiceSubTab): void {
+  if (key) {
+    listCacheMap.delete(key);
+  } else {
+    listCacheMap.clear();
+  }
+}
+
+// =============================================================================
+// HELPERS: TICKET NUMBER, PRIVACY SCOPE & DIRECT LIVE CHAT KE @WAREHOUSE
+// =============================================================================
+
+export function generateStoreServiceTicketNo(prefix: 'BRC' | 'BUY' | 'RQS'): string {
+  const now = new Date();
+  const yy = String(now.getFullYear()).slice(-2);
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const rand = Math.floor(100 + Math.random() * 900);
+  return `${prefix}-${yy}${mm}${dd}-${rand}`;
+}
+
+export function doesRecordBelongToStoreSession(
+  record: { store_name?: string; store_code?: string; created_by_username?: string },
+  session: UserSession | null,
+  assignedStoreName: string
+): boolean {
+  if (!session) return false;
+  const me = String(session.username || '').trim().toLowerCase();
+  const creator = String(record.created_by_username || '').trim().toLowerCase();
+  if (me && creator && me === creator) return true;
+
+  const recStore = getFullStoreName(record.store_name || record.store_code || '');
+  const myStore = getFullStoreName(assignedStoreName || session.store_name || session.store_code || '');
+  if (recStore && myStore && isSameStore(recStore, myStore)) return true;
+
+  const recCode = String(record.store_code || getStoreCode(recStore)).trim().toUpperCase();
+  const myCode = String(session.store_code || getStoreCode(myStore)).trim().toUpperCase();
+  if (recCode && myCode && recCode === myCode) return true;
+
+  return false;
+}
+
+/**
+ * Kirim pesan Live Chat langsung (1-on-1 Direct Message) ke akun `@warehouse`
+ * (atau dari `@warehouse` ke akun Store terkait). TIDAK membuat grup baru.
+ */
+export async function sendDirectChatToWarehouse(params: {
+  session: UserSession | null;
+  text: string;
+  attachmentUrl?: string;
+  contextTags?: ChatContextTag[];
+  targetUsernameOverride?: string;
+  targetDisplayNameOverride?: string;
+  openChatPanel?: boolean;
+}): Promise<{ success: boolean; roomId?: string; error?: string }> {
+  const { session, text, attachmentUrl, contextTags, targetUsernameOverride, targetDisplayNameOverride } = params;
+  if (!session?.username) {
+    return { success: false, error: 'Sesi login tidak ditemukan.' };
+  }
+
+  const me = session.username.trim().toLowerCase();
+  let targetUsername = (targetUsernameOverride || 'warehouse').trim().toLowerCase();
+  let targetName = (targetDisplayNameOverride || 'Warehouse Pusat').trim();
+  let targetRole = targetUsername === 'warehouse' ? 'Superadmin' : 'Store';
+
+  // Cegah self-DM apabila pengirim memang akun warehouse
+  if (me === targetUsername) {
+    return {
+      success: false,
+      error: 'Anda sedang login sebagai akun tujuan. Buka Live Chat untuk membalas langsung ke akun Store terkait.',
+    };
+  }
+
+  try {
+    const room = await liveChatManager.openOrCreateDirectRoom({
+      username: targetUsername,
+      name: targetName,
+      role: targetRole,
+    });
+    if (!room) {
+      return { success: false, error: 'Gagal membuka ruang Live Chat langsung.' };
+    }
+
+    const res = await liveChatManager.sendMessage({
+      roomId: room.id,
+      text,
+      attachmentUrl: attachmentUrl && !attachmentUrl.startsWith('data:') ? attachmentUrl : undefined,
+      contextTags,
+    });
+    if (!res.success) {
+      return { success: false, error: res.error || 'Gagal mengirim pesan Live Chat.' };
+    }
+
+    if (params.openChatPanel && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('wms_open_live_chat_room', {
+          detail: { roomId: room.id, roomName: room.name },
+        })
+      );
+    }
+
+    return { success: true, roomId: room.id };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Gagal menghubungi Live Chat.' };
+  }
+}
+
+export function resolveStoreUsernameHint(storeNameOrCode?: string): string {
+  const code = getStoreCode(storeNameOrCode || '').trim().toLowerCase();
+  if (!code) return '';
+  if (code === 'lvt' || code === 'lvl') return 'chocolvl';
+  return `choco${code}`;
+}
+
+export function notifyStoreServiceEvent(params: {
+  title: string;
+  body: string;
+  tag: string;
+}): void {
+  try {
+    addNotificationToHub({
+      title: params.title,
+      body: params.body,
+      category: 'pesanan',
+      target: {
+        page: 'pesanan_saya',
+        subTab: 'manual_shipment',
+        manualSubTab: 'store_services',
+        tag: params.tag,
+      },
+    });
+  } catch {}
+}
+
+// =============================================================================
+// 1. BARCODE REQUEST API
+// =============================================================================
+
+export async function fetchStoreBarcodeRequests(forceRefresh = false) {
+  return fetchCollectionRecords<StoreBarcodeRequestRecord>('barcode', forceRefresh);
+}
+
+export async function saveStoreBarcodeRequest(record: StoreBarcodeRequestRecord) {
+  return upsertCollectionRecord<StoreBarcodeRequestRecord>('barcode', record);
+}
+
+export async function deleteStoreBarcodeRequest(id: string) {
+  return deleteCollectionRecord<StoreBarcodeRequestRecord>('barcode', id);
+}
+
+// =============================================================================
+// 2. STORE SJ CHECK API + CSV/EXCEL PARSER + FORMATTER SELISIH WA/CHAT
+// =============================================================================
+
+export async function fetchStoreSjChecks(forceRefresh = false) {
+  return fetchCollectionRecords<StoreSjCheckRecord>('cek_sj', forceRefresh);
+}
+
+export async function saveStoreSjCheck(record: StoreSjCheckRecord) {
+  return upsertCollectionRecord<StoreSjCheckRecord>('cek_sj', record);
+}
+
+export async function deleteStoreSjCheck(id: string) {
+  return deleteCollectionRecord<StoreSjCheckRecord>('cek_sj', id);
+}
+
+export interface ParsedStoreSjImportGroup {
+  no_sj: string;
+  tanggal_sj: string;
+  source_name: string;
+  destination_name: string;
+  file_name: string;
+  items: StoreSjCheckItem[];
+}
+
+function parseCsvLineRfc4180(line: string): string[] {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if ((ch === ',' || ch === ';') && !inQuotes) {
+      result.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current.trim());
+  return result;
+}
+
+function parseRowsMatrixToStoreSjGroups(
+  matrix: string[][],
+  fileName: string,
+  productCatalog: ProductItem[]
+): ParsedStoreSjImportGroup[] {
+  if (!matrix || matrix.length < 2) {
+    throw new Error(`File ${fileName} kosong atau tidak memiliki baris data.`);
+  }
+
+  const headers = matrix[0].map((h) => String(h || '').replace(/"/g, '').trim().toLowerCase());
+  const col = {
+    date: headers.findIndex((h) => h === 'date' || h === 'tanggal' || h === 'tgl' || h === 'delivery date'),
+    noSj: headers.findIndex(
+      (h) =>
+        h === 'number delivery' ||
+        h === 'number_delivery' ||
+        h === 'no sj' ||
+        h === 'no_sj' ||
+        h === 'nomor delivery' ||
+        h === 'delivery number' ||
+        h === 'no. sj' ||
+        h === 'no_surat_jalan' ||
+        h === 'surat jalan' ||
+        h === 'delivery note'
+    ),
+    category: headers.findIndex((h) => h === 'category' || h === 'kategori'),
+    product: headers.findIndex(
+      (h) =>
+        h === 'product' ||
+        h === 'produk' ||
+        h === 'nama produk' ||
+        h === 'nama_produk' ||
+        h === 'product name' ||
+        h === 'item name' ||
+        h === 'nama barang' ||
+        h === 'nama_barang' ||
+        h === 'nama item' ||
+        h === 'description' ||
+        h === 'deskripsi' ||
+        h === 'item' ||
+        h === 'name'
+    ),
+    variant: headers.findIndex(
+      (h) =>
+        h === 'variant' ||
+        h === 'variasi' ||
+        h === 'varian' ||
+        h === 'size' ||
+        h === 'warna' ||
+        h === 'ukuran'
+    ),
+    code: headers.findIndex(
+      (h) =>
+        h === 'code' ||
+        h === 'sku' ||
+        h === 'item code' ||
+        h === 'kode produk' ||
+        h === 'barcode' ||
+        h === 'kode barang'
+    ),
+    qty: headers.findIndex((h) => h === 'qty' || h === 'quantity' || h === 'jumlah' || h === 'qty sj'),
+    source: headers.findIndex(
+      (h) => h === 'source' || h === 'asal' || h === 'dari' || h === 'pengirim' || h === 'outlet asal'
+    ),
+    dest: headers.findIndex(
+      (h) => h === 'destination' || h === 'tujuan' || h === 'ke' || h === 'penerima' || h === 'outlet tujuan'
+    ),
+  };
+
+  if (col.code < 0) {
+    throw new Error(`File ${fileName}: Kolom kode SKU/Code tidak ditemukan.`);
+  }
+
+  const catalogMap = new Map<string, ProductItem>();
+  for (const p of productCatalog || []) {
+    const k = String(p.k || (p as any).sku || '').toUpperCase().trim();
+    if (k) catalogMap.set(k, p);
+  }
+
+  const groupMap = new Map<
+    string,
+    {
+      no_sj: string;
+      tanggal_sj: string;
+      source_name: string;
+      destination_name: string;
+      skuMap: Map<string, StoreSjCheckItem>;
+    }
+  >();
+
+  for (let i = 1; i < matrix.length; i++) {
+    const row = matrix[i];
+    if (!row || row.every((c) => !String(c || '').trim())) continue;
+    const get = (idx: number) => (idx >= 0 ? String(row[idx] ?? '').replace(/"/g, '').trim() : '');
+
+    const rawSku = get(col.code);
+    if (!rawSku) continue;
+    const cleanSku = rawSku.toUpperCase().trim();
+
+    let rowNoSj = get(col.noSj);
+    if (!rowNoSj) rowNoSj = fileName.replace(/\.[^/.]+$/, '').trim();
+    const rowSource = get(col.source) || 'Gudang Pusat';
+    const rowDest = get(col.dest) || 'Store';
+    const rowDate = normalizeDateToIso(get(col.date));
+    const qty = Math.max(0, parseInt(get(col.qty) || '0', 10) || 0);
+
+    const rawProd = get(col.product);
+    const rawVar = get(col.variant);
+    const catProd = catalogMap.get(cleanSku) || lookupProductBySku(cleanSku, productCatalog);
+
+    let nama = rawProd || rawVar || '';
+    if (!nama || nama.toUpperCase() === cleanSku) {
+      nama = String(catProd?.p || (catProd as any)?.nama_produk || catProd?.n || rawSku).trim();
+    }
+    nama = resolveProductName(cleanSku, nama, catProd || undefined);
+
+    const detectedSize =
+      resolveProductDisplaySize(
+        cleanSku,
+        rawVar,
+        catProd?.s ? String(catProd.s) : ((catProd as any)?.size ? String((catProd as any).size) : undefined)
+      ) || (rawVar && isRealSize(rawVar) ? extractCleanSizeToken(rawVar) : '');
+    const effectiveSize = detectedSize && detectedSize !== '-' ? detectedSize : '';
+    const category = get(col.category) || String(catProd?.category || catProd?.c || '').trim();
+
+    const groupKey = `${rowNoSj.toUpperCase()}___${rowSource.toUpperCase()}___${rowDest.toUpperCase()}`;
+    if (!groupMap.has(groupKey)) {
+      groupMap.set(groupKey, {
+        no_sj: rowNoSj,
+        tanggal_sj: rowDate,
+        source_name: rowSource,
+        destination_name: rowDest,
+        skuMap: new Map(),
+      });
+    }
+
+    const grp = groupMap.get(groupKey)!;
+    const existingItem = grp.skuMap.get(cleanSku);
+    if (existingItem) {
+      existingItem.qty_sj += qty;
+    } else {
+      grp.skuMap.set(cleanSku, {
+        sku: cleanSku,
+        nama_produk: nama,
+        size: effectiveSize || undefined,
+        category: category || undefined,
+        qty_sj: qty,
+        qty_fisik: 0,
+      });
+    }
+  }
+
+  return Array.from(groupMap.values()).map((g) => ({
+    no_sj: g.no_sj,
+    tanggal_sj: g.tanggal_sj,
+    source_name: g.source_name,
+    destination_name: g.destination_name,
+    file_name: fileName,
+    items: Array.from(g.skuMap.values()),
+  }));
+}
+
+export async function parseStoreSjFile(
+  file: File,
+  productCatalog: ProductItem[]
+): Promise<ParsedStoreSjImportGroup[]> {
+  const lowerName = file.name.toLowerCase();
+  if (lowerName.endsWith('.csv') || lowerName.endsWith('.txt')) {
+    const text = await file.text();
+    const lines = text.trim().split(/\r?\n/);
+    const matrix = lines.map((line) => parseCsvLineRfc4180(line));
+    return parseRowsMatrixToStoreSjGroups(matrix, file.name, productCatalog);
+  }
+
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) {
+    throw new Error(`Sheet tidak ditemukan di file ${file.name}.`);
+  }
+  const sheet = workbook.Sheets[firstSheetName];
+  const rawRows = XLSX.utils.sheet_to_json<any[]>(sheet, { header: 1, defval: '' });
+  const matrix = rawRows.map((row) =>
+    Array.isArray(row) ? row.map((cell) => String(cell ?? '').trim()) : []
+  );
+  return parseRowsMatrixToStoreSjGroups(matrix, file.name, productCatalog);
+}
+
+export function computeStoreSjTotals(items: StoreSjCheckItem[]) {
+  let total_qty_sj = 0;
+  let total_qty_fisik = 0;
+  let total_kurang = 0;
+  let total_lebih = 0;
+  for (const it of items) {
+    const sj = Number(it.qty_sj) || 0;
+    const fisik = Number(it.qty_fisik) || 0;
+    total_qty_sj += sj;
+    total_qty_fisik += fisik;
+    if (fisik < sj) total_kurang += sj - fisik;
+    if (fisik > sj) total_lebih += fisik - sj;
+  }
+  return { total_qty_sj, total_qty_fisik, total_kurang, total_lebih };
+}
+
+export function buildStoreSjDiscrepancyMessage(record: StoreSjCheckRecord): string {
+  const kurangItems = record.items.filter((it) => (Number(it.qty_fisik) || 0) < (Number(it.qty_sj) || 0));
+  const lebihItems = record.items.filter((it) => (Number(it.qty_fisik) || 0) > (Number(it.qty_sj) || 0));
+  const totals = computeStoreSjTotals(record.items);
+
+  const lines: string[] = [
+    `*LAPORAN PENGECEKAN SURAT JALAN STORE*`,
+    `Store: *${record.store_name}*${record.pic_store ? ` (PIC: ${record.pic_store})` : ''}`,
+    `No. SJ: *${record.no_sj}*`,
+    `Tanggal SJ: ${record.tanggal_sj || '-'}`,
+    `Asal → Tujuan: ${record.source_name || '-'} → ${record.destination_name || record.store_name}`,
+    `Ringkasan: SJ *${totals.total_qty_sj} pcs* | Fisik *${totals.total_qty_fisik} pcs* | Kurang *${totals.total_kurang}* | Lebih *${totals.total_lebih}*`,
+  ];
+
+  if (kurangItems.length === 0 && lebihItems.length === 0) {
+    lines.push('', 'Status: *LENGKAP / SESUAI (0 selisih)*');
+  } else {
+    if (kurangItems.length > 0) {
+      lines.push('', `*SELISIH KURANG (${kurangItems.length} SKU / -${totals.total_kurang} pcs):*`);
+      kurangItems.forEach((it, idx) => {
+        const diff = (Number(it.qty_sj) || 0) - (Number(it.qty_fisik) || 0);
+        const sz = it.size ? ` [${it.size}]` : '';
+        lines.push(`${idx + 1}. ${it.sku} — ${it.nama_produk}${sz} (SJ: ${it.qty_sj}, Fisik: ${it.qty_fisik}, Kurang: -${diff})`);
+      });
+    }
+    if (lebihItems.length > 0) {
+      lines.push('', `*SELISIH LEBIH / EKSTRA (${lebihItems.length} SKU / +${totals.total_lebih} pcs):*`);
+      lebihItems.forEach((it, idx) => {
+        const diff = (Number(it.qty_fisik) || 0) - (Number(it.qty_sj) || 0);
+        const sz = it.size ? ` [${it.size}]` : '';
+        const extraTag = it.is_extra ? ' [EKSTRA]' : '';
+        lines.push(`${idx + 1}. ${it.sku} — ${it.nama_produk}${sz}${extraTag} (SJ: ${it.qty_sj}, Fisik: ${it.qty_fisik}, Lebih: +${diff})`);
+      });
+    }
+  }
+
+  if (record.notes?.trim()) {
+    lines.push('', `Catatan: ${record.notes.trim()}`);
+  }
+
+  const photos = (record.photo_urls || []).filter((u) => u && !u.startsWith('data:'));
+  if (photos.length > 0) {
+    lines.push('', `Foto Dokumentasi (${photos.length}):`);
+    photos.forEach((u, i) => lines.push(`${i + 1}. ${u}`));
+  }
+
+  return lines.join('\n');
+}
+
+// =============================================================================
+// 3. BUYING STAFF API + EMAIL SETUP (HRD, FINANCE, MD)
+// =============================================================================
+
+export async function fetchBuyingStaffRequests(forceRefresh = false) {
+  return fetchCollectionRecords<BuyingStaffRecord>('buying_staff', forceRefresh);
+}
+
+export async function saveBuyingStaffRequest(record: BuyingStaffRecord) {
+  return upsertCollectionRecord<BuyingStaffRecord>('buying_staff', record);
+}
+
+export async function deleteBuyingStaffRequest(id: string) {
+  return deleteCollectionRecord<BuyingStaffRecord>('buying_staff', id);
+}
+
+let emailConfigMemCache: { value: BuyingStaffEmailConfig; fetchedAt: number; watermark: string } | null = null;
+
+export function parseEmailListInput(raw: string): string[] {
+  return Array.from(
+    new Set(
+      String(raw || '')
+        .split(/[\n,;]+/)
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => e.includes('@') && e.includes('.'))
+    )
+  );
+}
+
+export async function fetchBuyingStaffEmailConfig(forceRefresh = false): Promise<BuyingStaffEmailConfig> {
+  const now = Date.now();
+  if (!forceRefresh && emailConfigMemCache && now - emailConfigMemCache.fetchedAt < SWR_TTL_MS) {
+    return emailConfigMemCache.value;
+  }
+
+  let localSnap: { value: BuyingStaffEmailConfig; watermark: string } | null = null;
+  try {
+    const raw = await getLocalDbMeta<any>(SETTINGS_SPEC.idbKey);
+    if (raw && raw.value) {
+      localSnap = { value: { ...DEFAULT_BUYING_STAFF_EMAIL_CONFIG, ...raw.value }, watermark: String(raw.watermark || '') };
+    }
+  } catch {}
+
+  if (!missingTableSet.has(SETTINGS_SPEC.table)) {
+    try {
+      const rows = await fulfilmentSupabaseFetch<any[]>(
+        SETTINGS_SPEC.table,
+        'GET',
+        null,
+        'select=setting_key,setting_value,updated_by,updated_at&setting_key=eq.buying_staff_email_config&limit=1'
+      );
+      if (Array.isArray(rows) && rows[0]?.setting_value) {
+        const cfg: BuyingStaffEmailConfig = {
+          ...DEFAULT_BUYING_STAFF_EMAIL_CONFIG,
+          ...rows[0].setting_value,
+          updated_by: rows[0].updated_by,
+          updated_at: rows[0].updated_at,
+        };
+        emailConfigMemCache = { value: cfg, fetchedAt: now, watermark: String(rows[0].updated_at || '') };
+        await setLocalDbMeta(SETTINGS_SPEC.idbKey, { value: cfg, watermark: emailConfigMemCache.watermark }).catch(() => {});
+        return cfg;
+      }
+    } catch (err) {
+      if (isFulfilmentMissingTableError(err)) {
+        missingTableSet.add(SETTINGS_SPEC.table);
+      }
+    }
+  }
+
+  try {
+    const wm = await fetchSupabaseWatermark(
+      'wms_system_docs',
+      'updated_at',
+      `section_id=eq.${encodeURIComponent(SETTINGS_SPEC.docKey)}`
+    );
+    if (!forceRefresh && wm && localSnap && wm.latestMarker && wm.latestMarker === localSnap.watermark) {
+      emailConfigMemCache = { value: localSnap.value, fetchedAt: now, watermark: wm.latestMarker };
+      return localSnap.value;
+    }
+
+    const docs = await getSystemDocs(SETTINGS_SPEC.docKey, true);
+    const rawContent = docs?.[0]?.content;
+    let parsed: Partial<BuyingStaffEmailConfig> = {};
+    if (typeof rawContent === 'string' && rawContent.trim()) {
+      try {
+        parsed = JSON.parse(rawContent);
+      } catch {}
+    } else if (rawContent && typeof rawContent === 'object') {
+      parsed = rawContent as Partial<BuyingStaffEmailConfig>;
+    }
+    const cfg: BuyingStaffEmailConfig = {
+      ...DEFAULT_BUYING_STAFF_EMAIL_CONFIG,
+      ...parsed,
+    };
+    const latestWm = wm?.latestMarker || docs?.[0]?.updated_at || new Date().toISOString();
+    emailConfigMemCache = { value: cfg, fetchedAt: now, watermark: latestWm };
+    await setLocalDbMeta(SETTINGS_SPEC.idbKey, { value: cfg, watermark: latestWm }).catch(() => {});
+    return cfg;
+  } catch {
+    return localSnap?.value || DEFAULT_BUYING_STAFF_EMAIL_CONFIG;
+  }
+}
+
+export async function saveBuyingStaffEmailConfig(
+  config: BuyingStaffEmailConfig,
+  updatedBy?: string
+): Promise<BuyingStaffEmailConfig> {
+  const nowIso = new Date().toISOString();
+  const clean: BuyingStaffEmailConfig = {
+    hrd_emails: Array.from(new Set(config.hrd_emails.map((e) => e.trim().toLowerCase()).filter(Boolean))),
+    finance_emails: Array.from(new Set(config.finance_emails.map((e) => e.trim().toLowerCase()).filter(Boolean))),
+    md_emails: Array.from(new Set(config.md_emails.map((e) => e.trim().toLowerCase()).filter(Boolean))),
+    warehouse_cc_emails: Array.from(new Set(config.warehouse_cc_emails.map((e) => e.trim().toLowerCase()).filter(Boolean))),
+    auto_send_on_submit: Boolean(config.auto_send_on_submit),
+    subject_prefix: (config.subject_prefix || '[Buying Staff]').trim(),
+    updated_by: updatedBy || config.updated_by || 'warehouse',
+    updated_at: nowIso,
+  };
+
+  let savedToB = false;
+  if (!missingTableSet.has(SETTINGS_SPEC.table)) {
+    try {
+      await fulfilmentSupabaseFetch(
+        SETTINGS_SPEC.table,
+        'POST',
+        [
+          {
+            setting_key: 'buying_staff_email_config',
+            setting_value: clean,
+            updated_by: clean.updated_by,
+            updated_at: nowIso,
+          },
+        ],
+        'on_conflict=setting_key',
+        false
+      );
+      savedToB = true;
+    } catch (err) {
+      if (isFulfilmentMissingTableError(err)) {
+        missingTableSet.add(SETTINGS_SPEC.table);
+      }
+    }
+  }
+
+  if (!savedToB) {
+    await saveSystemDoc({
+      section_id: SETTINGS_SPEC.docKey,
+      title: 'Konfigurasi Email Buying Staff (HRD, Finance, MD)',
+      content: JSON.stringify(clean),
+      updated_at: nowIso,
+    });
+  }
+
+  emailConfigMemCache = { value: clean, fetchedAt: Date.now(), watermark: nowIso };
+  await setLocalDbMeta(SETTINGS_SPEC.idbKey, { value: clean, watermark: nowIso }).catch(() => {});
+  return clean;
+}
+
+export function isStoreFulfillmentSource(fulfillment?: string): boolean {
+  const f = String(fulfillment || '').trim().toLowerCase();
+  if (!f) return false;
+  if (f.includes('gudang') || f.includes('warehouse') || f.includes('marketplace') || f === 'wh') {
+    return false;
+  }
+  return true;
+}
+
+export function buyingStaffRequiresSjToWh(items: BuyingStaffItem[]): boolean {
+  return (items || []).some((it) => isStoreFulfillmentSource(it.fulfillment));
+}
+
+export function buildBuyingStaffEmailHtml(
+  record: BuyingStaffRecord,
+  config: BuyingStaffEmailConfig
+): { subject: string; html: string; fromName: string } {
+  const brandName = getFormalStoreBrandName(record.store_name);
+  const prefix = config.subject_prefix || '[Buying Staff]';
+  const subject = `${prefix} Pengajuan Pembelian Karyawan ${record.nama_karyawan} — ${record.request_no}`;
+
+  const fmtRp = (n: number) =>
+    n > 0 ? `Rp ${Math.round(n).toLocaleString('id-ID')}` : '-';
+
+  const rowsHtml = (record.items || [])
+    .map(
+      (it, idx) => `
+      <tr style="border-bottom: 1px solid #e2e8f0;">
+        <td style="padding: 9px 8px; text-align: center; font-size: 12px; color: #64748b;">${idx + 1}</td>
+        <td style="padding: 9px 8px; font-size: 12px; color: #0f172a; font-weight: 600;">${it.nama_produk || '-'}</td>
+        <td style="padding: 9px 8px; text-align: center; font-size: 12px; color: #334155;">${it.size || '-'}</td>
+        <td style="padding: 9px 8px; font-size: 11px; font-family: monospace; color: #475569;">${it.sku || '-'}</td>
+        <td style="padding: 9px 8px; text-align: center; font-size: 12px; font-weight: 700; color: #0f172a;">${it.qty || 1}</td>
+        <td style="padding: 9px 8px; font-size: 12px; color: #1e293b;">${it.fulfillment || 'Gudang Pusat'}</td>
+        <td style="padding: 9px 8px; text-align: right; font-size: 12px; font-family: monospace; color: #0f172a;">${fmtRp((Number(it.price) || 0) * (Number(it.qty) || 1))}</td>
+      </tr>
+    `
+    )
+    .join('');
+
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head><meta charset="utf-8"><title>${subject}</title></head>
+    <body style="margin:0;padding:20px;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+      <div style="max-width:680px;margin:0 auto;background:#ffffff;border-radius:8px;overflow:hidden;border:1px solid #e2e8f0;">
+        <div style="background:#0f172a;color:#ffffff;padding:24px;">
+          <div style="font-size:12px;letter-spacing:1.4px;text-transform:uppercase;color:#94a3b8;font-weight:700;">CHOCOCHIPS INTERNAL · BUYING STAFF</div>
+          <div style="font-size:18px;font-weight:800;margin-top:6px;">Pengajuan Pembelian Produk Karyawan</div>
+          <div style="font-size:12px;color:#cbd5e1;margin-top:4px;">No. Pengajuan: ${record.request_no} · Store: ${brandName}</div>
+        </div>
+        <div style="padding:22px;">
+          <table style="width:100%;border-collapse:collapse;font-size:12.5px;color:#334155;margin-bottom:16px;background:#f8fafc;border:1px solid #e2e8f0;">
+            <tr><td style="padding:8px 12px;width:180px;color:#64748b;font-weight:600;">Nama Karyawan</td><td style="padding:8px 12px;font-weight:700;color:#0f172a;">${record.nama_karyawan}${record.nik_karyawan ? ` (NIK: ${record.nik_karyawan})` : ''}</td></tr>
+            <tr><td style="padding:8px 12px;color:#64748b;font-weight:600;">Divisi / Store</td><td style="padding:8px 12px;">${record.divisi_karyawan || '-'} · ${record.store_name}</td></tr>
+            <tr><td style="padding:8px 12px;color:#64748b;font-weight:600;">PIC Pengaju</td><td style="padding:8px 12px;">${record.pic_pengaju || '-'}</td></tr>
+            <tr><td style="padding:8px 12px;color:#64748b;font-weight:600;">Metode Pembayaran</td><td style="padding:8px 12px;font-weight:600;">${record.metode_bayar || 'Potong Gaji'}</td></tr>
+            ${record.no_sj_to_wh ? `<tr><td style="padding:8px 12px;color:#64748b;font-weight:600;">No. Surat Jalan to WH</td><td style="padding:8px 12px;font-family:monospace;font-weight:700;color:#0f172a;">${record.no_sj_to_wh}</td></tr>` : ''}
+            ${record.notes ? `<tr><td style="padding:8px 12px;color:#64748b;font-weight:600;">Catatan</td><td style="padding:8px 12px;">${record.notes}</td></tr>` : ''}
+          </table>
+
+          <div style="font-size:13px;font-weight:700;color:#0f172a;margin-bottom:8px;">Rincian Produk & Sumber Fulfilment (${record.total_qty} pcs)</div>
+          <table style="width:100%;border-collapse:collapse;border:1px solid #e2e8f0;">
+            <thead>
+              <tr style="background:#f1f5f9;text-align:left;font-size:11px;text-transform:uppercase;color:#475569;border-bottom:2px solid #cbd5e1;">
+                <th style="padding:8px;text-align:center;width:32px;">No</th>
+                <th style="padding:8px;">Nama Produk</th>
+                <th style="padding:8px;text-align:center;width:54px;">Size</th>
+                <th style="padding:8px;width:110px;">SKU</th>
+                <th style="padding:8px;text-align:center;width:44px;">Qty</th>
+                <th style="padding:8px;width:140px;">Fulfilment</th>
+                <th style="padding:8px;text-align:right;width:100px;">Estimasi</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <div style="text-align:right;margin-top:12px;font-size:13px;font-weight:700;color:#0f172a;">
+            Total Qty: ${record.total_qty} pcs · Estimasi Nilai: ${fmtRp(record.total_nominal)}
+          </div>
+        </div>
+        <div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 22px;font-size:11px;color:#64748b;text-align:center;">
+          Dikirim otomatis oleh sistem layanan Store Chocochips kepada tim HRD, Finance, dan MD.
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  return { subject, html, fromName: brandName };
+}
+
+export async function dispatchBuyingStaffEmail(
+  record: BuyingStaffRecord,
+  configOverride?: BuyingStaffEmailConfig
+): Promise<{ success: boolean; recipients: string[]; message: string }> {
+  const config = configOverride || (await fetchBuyingStaffEmailConfig(false));
+  const primaryRecipients = Array.from(
+    new Set([
+      ...(config.hrd_emails || []),
+      ...(config.finance_emails || []),
+      ...(config.md_emails || []),
+    ].filter(Boolean))
+  );
+  const ccRecipients = Array.from(
+    new Set((config.warehouse_cc_emails || []).filter((e) => e && !primaryRecipients.includes(e)))
+  );
+
+  if (primaryRecipients.length === 0) {
+    return {
+      success: false,
+      recipients: [],
+      message: 'Alamat email HRD / Finance / MD belum diatur oleh Warehouse.',
+    };
+  }
+
+  const { subject, html, fromName } = buildBuyingStaffEmailHtml(record, config);
+  const res = await sendEmailViaGas({
+    to: primaryRecipients.join(','),
+    cc: ccRecipients.length > 0 ? ccRecipients.join(',') : undefined,
+    subject,
+    htmlBody: html,
+    fromName,
+  });
+
+  return {
+    success: res.success,
+    recipients: [...primaryRecipients, ...ccRecipients],
+    message: res.message,
+  };
+}
+
+// =============================================================================
+// 4. STORE PRODUCT REQUEST API
+// =============================================================================
+
+export async function fetchStoreProductRequests(forceRefresh = false) {
+  return fetchCollectionRecords<StoreProductRequestRecord>('request_produk', forceRefresh);
+}
+
+export async function saveStoreProductRequest(record: StoreProductRequestRecord) {
+  return upsertCollectionRecord<StoreProductRequestRecord>('request_produk', record);
+}
+
+export async function deleteStoreProductRequest(id: string) {
+  return deleteCollectionRecord<StoreProductRequestRecord>('request_produk', id);
+}

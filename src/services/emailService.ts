@@ -11,6 +11,8 @@ export type EmailNotificationEvent =
 
 interface SendEmailParams {
   to: string;
+  cc?: string;
+  bcc?: string;
   subject: string;
   htmlBody: string;
   fromName?: string;
@@ -47,13 +49,19 @@ export async function sendEmailViaGas(params: SendEmailParams): Promise<{ succes
       return { success: false, message: 'GAS URL belum diatur' };
     }
 
-    const payload = {
+    const payload: Record<string, any> = {
       action: 'sendEmail',
       to: params.to.trim(),
       subject: params.subject.trim(),
       htmlBody: params.htmlBody,
       fromName: params.fromName || 'Chocochips',
     };
+    if (params.cc && params.cc.trim()) {
+      payload.cc = params.cc.trim();
+    }
+    if (params.bcc && params.bcc.trim()) {
+      payload.bcc = params.bcc.trim();
+    }
 
     const res = await fetch(endpoint, {
       method: 'POST',
