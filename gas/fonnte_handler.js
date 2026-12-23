@@ -87,7 +87,8 @@ var ALLOWED_GROUPS_LOG_PRODUCT = [
 function handleWhatsAppScan(payload) {
   try {
     var sender = payload.sender || payload.pengirim || payload.from || payload.phone || '';
-    var actualSender = payload.participant || sender;
+    var rawMember = String(payload.member || payload.participant || payload.author || payload.member_phone || '').trim().replace(/@(s\.whatsapp\.net|c\.us|lid)$/i, '');
+    var actualSender = (rawMember && rawMember.indexOf('@g.us') === -1) ? rawMember : sender;
     var name = payload.pushname || payload.name || actualSender;
     var message = (payload.message || payload.pesan || payload.text || '').trim();
     

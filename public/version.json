@@ -1,11 +1,11 @@
 {
-  "version": "v4.0.3",
-  "versionCode": 40003,
+  "version": "v4.1.0",
+  "versionCode": 40100,
   "buildDate": "23 Desember 2026",
-  "buildHash": "wms-261223-v40003-0734",
-  "releaseTitle": "WMS v4.0.3 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261223-v40100-0747",
+  "releaseTitle": "WMS v4.1.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambal 3 celah egress Supabase (preserve watermark pengecekan_sj 26MB, smart delta guard logGap 5000 & skip double-download master_produk, deduplikasi Realtime picking_list)"
+    "Tabel Log Produk 12 kolom terpisah, Edit Invoice grup lokasi/area (pindah 1 grup atau sebagian terpilih), Mapping Operator WA ke Akun WMS & fix ekstraksi nomor member Fonnte"
   ],
   "minSupportedVersion": "v2.0.0"
 }

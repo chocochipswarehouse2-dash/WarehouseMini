@@ -61,6 +61,161 @@ const BASELINE_USER_NAMES: Record<string, string> = {
 // In-memory cache loaded with baseline + persisted custom mappings
 let inMemoryUserMap: Record<string, string> = { ...BASELINE_USER_NAMES };
 
+export interface WaOperatorAliasRule {
+  id: string;
+  matchKey: string;
+  targetUsername: string;
+  targetName?: string;
+  note?: string;
+  updatedAt: string;
+}
+
+const WA_OPERATOR_ALIASES_STORAGE_KEY = 'wms_wa_operator_aliases_v1';
+
+let waOperatorAliasRules: WaOperatorAliasRule[] = [];
+let waAliasExactMap = new Map<string, WaOperatorAliasRule>();
+let waAliasPhoneMap = new Map<string, WaOperatorAliasRule>();
+let waAliasPushnameMap = new Map<string, WaOperatorAliasRule>();
+
+function rebuildWaOperatorAliasMaps(rules: WaOperatorAliasRule[]): void {
+  const exactMap = new Map<string, WaOperatorAliasRule>();
+  const phoneMap = new Map<string, WaOperatorAliasRule>();
+  const pushnameMap = new Map<string, WaOperatorAliasRule>();
+
+  for (const rawRule of Array.isArray(rules) ? rules : []) {
+    const cleanKey = String(rawRule?.matchKey || '').trim().toLowerCase();
+    const cleanTarget = String(rawRule?.targetUsername || '').trim().toLowerCase();
+    if (!cleanKey || !cleanTarget) continue;
+
+    const rule: WaOperatorAliasRule = {
+      id: String(rawRule.id || `${cleanKey}__${cleanTarget}`),
+      matchKey: String(rawRule.matchKey || '').trim(),
+      targetUsername: cleanTarget,
+      targetName: rawRule.targetName ? String(rawRule.targetName).trim() : undefined,
+      note: rawRule.note ? String(rawRule.note).trim() : undefined,
+      updatedAt: rawRule.updatedAt || new Date().toISOString(),
+    };
+
+    // Always index full exact key (e.g. ". | 120363410159735625@g.us")
+    exactMap.set(cleanKey, rule);
+
+    // If bare phone number / digits-only (not a group ID)
+    if (!cleanKey.includes('|') && !cleanKey.endsWith('@g.us')) {
+      const digits = cleanKey.replace(/[^\d]/g, '');
+      if (digits.length >= 8 && digits.length === cleanKey.replace(/[\s+\-()]/g, '').length) {
+        phoneMap.set(digits, rule);
+      } else if (cleanKey.length >= 2 && /[a-z0-9]/i.test(cleanKey)) {
+        pushnameMap.set(cleanKey, rule);
+      }
+    }
+  }
+
+  waOperatorAliasRules = Array.isArray(rules) ? rules.slice() : [];
+  waAliasExactMap = exactMap;
+  waAliasPhoneMap = phoneMap;
+  waAliasPushnameMap = pushnameMap;
+}
+
+/**
+ * Register WA Operator -> WMS Account alias rules in memory (0ms lookup).
+ */
+export function registerWaOperatorAliases(rules: WaOperatorAliasRule[]): void {
+  rebuildWaOperatorAliasMaps(rules);
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(WA_OPERATOR_ALIASES_STORAGE_KEY, JSON.stringify(waOperatorAliasRules));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+}
+
+export function getRegisteredWaOperatorAliases(): WaOperatorAliasRule[] {
+  return waOperatorAliasRules;
+}
+
+/**
+ * Resolve a raw operator string from WA scans to a mapped WMS account.
+ * Precedence:
+ * 1. Exact full trimmed lowercase match (e.g. ". | 120363410159735625@g.us")
+ * 2. Phone/ID part after `|` (ONLY when not ending with `@g.us`, digits normalized)
+ * 3. Pushname before `|` (only if length >= 2 and contains alphanumeric characters)
+ */
+export function resolveWaOperatorAlias(
+  rawOperator?: string | null
+): { targetUsername: string; targetName: string; rule: WaOperatorAliasRule } | null {
+  if (!rawOperator || typeof rawOperator !== 'string') return null;
+  if (waOperatorAliasRules.length === 0) return null;
+
+  const trimmed = rawOperator.trim();
+  if (!trimmed || trimmed === '-') return null;
+  const lower = trimmed.toLowerCase();
+
+  let matched: WaOperatorAliasRule | undefined = waAliasExactMap.get(lower);
+
+  if (!matched && trimmed.includes('|')) {
+    const parts = trimmed.split('|');
+    const pushPart = parts[0].trim().toLowerCase();
+    const idPart = parts.slice(1).join('|').trim().toLowerCase();
+
+    if (idPart && !idPart.endsWith('@g.us')) {
+      const digits = idPart.replace(/[^\d]/g, '');
+      if (digits.length >= 8) {
+        matched = waAliasPhoneMap.get(digits) || waAliasExactMap.get(idPart);
+      }
+    }
+
+    if (!matched && pushPart.length >= 2 && /[a-z0-9]/i.test(pushPart)) {
+      matched = waAliasPushnameMap.get(pushPart);
+    }
+  } else if (!matched && !lower.endsWith('@g.us')) {
+    const digits = lower.replace(/[^\d]/g, '');
+    if (digits.length >= 8 && digits.length === lower.replace(/[\s+\-()]/g, '').length) {
+      matched = waAliasPhoneMap.get(digits);
+    } else if (lower.length >= 2 && /[a-z0-9]/i.test(lower)) {
+      matched = waAliasPushnameMap.get(lower);
+    }
+  }
+
+  if (!matched) return null;
+  const targetUsername = matched.targetUsername;
+  const resolvedName =
+    (matched.targetName && matched.targetName.trim()) ||
+    getUserPersonName(targetUsername, targetUsername.toUpperCase());
+
+  return {
+    targetUsername,
+    targetName: resolvedName,
+    rule: matched,
+  };
+}
+
+/**
+ * Returns selectable WMS account options for UI mapping dropdowns.
+ */
+export function getKnownUserOptions(): Array<{ username: string; name: string }> {
+  const byUsername = new Map<string, string>();
+  const addEntry = (rawKey: string, rawName: string) => {
+    const key = String(rawKey || '').trim().toLowerCase();
+    const name = String(rawName || '').trim();
+    if (!key || !name) return;
+    if (!byUsername.has(key) || byUsername.get(key)!.toLowerCase() === key) {
+      byUsername.set(key, name);
+    }
+  };
+
+  for (const [k, v] of Object.entries(BASELINE_USER_NAMES)) {
+    addEntry(k, v);
+  }
+  for (const [k, v] of Object.entries(inMemoryUserMap)) {
+    addEntry(k, v);
+  }
+
+  return Array.from(byUsername.entries())
+    .map(([username, name]) => ({ username, name }))
+    .sort((a, b) => a.username.localeCompare(b.username, 'id'));
+}
+
 // Initialize from localStorage if available
 try {
   if (typeof window !== 'undefined') {
@@ -78,6 +233,13 @@ try {
           }
           inMemoryUserMap[cleanK] = cleanV;
         }
+      }
+    }
+    const savedWaAliases = localStorage.getItem(WA_OPERATOR_ALIASES_STORAGE_KEY);
+    if (savedWaAliases) {
+      const parsedAliases = JSON.parse(savedWaAliases);
+      if (Array.isArray(parsedAliases)) {
+        rebuildWaOperatorAliasMaps(parsedAliases);
       }
     }
   }
@@ -179,6 +341,12 @@ export function formatOperatorWithPersonName(rawOperator?: string | null): strin
 
   const trimmed = rawOperator.trim();
   if (!trimmed || trimmed === '-') return '-';
+
+  // Check WA Operator -> WMS Account alias mapping first
+  const aliasMatch = resolveWaOperatorAlias(trimmed);
+  if (aliasMatch) {
+    return `${aliasMatch.targetName} (${aliasMatch.targetUsername.toUpperCase()} · WA)`;
+  }
 
   // Handle pipe separated strings: "wh0004 | Staging"
   if (trimmed.includes('|')) {

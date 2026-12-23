@@ -25,7 +25,7 @@ description: Guardrails, schema constraints, watermark/SWR/dedup patterns, measu
 | `master_produk` | ~29.885 SKU | **~7.5 MB** | IndexedDB `localDb.ts` + sync count & cooldown 6 jam (`wms_master_synced_cloud_count`, `wms_master_last_full_sync_at`) |
 | `stok_real_fisik` | ~7.086 baris aktif | **~1.2 MB** | Memory cache (`getMemoryStokFisikCache`) + `reload(false)` saat background refresh selesai |
 | `penerimaan_produksi` | ~1.548 baris | **~780 KB** | SWR 5m + watermark `id` & `count=exact` (`wms_local_penerimaan_watermark_v1`) |
-| `wms_system_docs` | ~47 dokumen | **687.5 KB** (semua) / **112.9 KB** (`recount_audit_results`) | Filter wajib `section_id=eq.<key>&limit=1` + watermark `updated_at` (~120–150B) termasuk `rack_capacity_config_v1` (SWR 60s + in-flight dedup) |
+| `wms_system_docs` | ~47 dokumen | **687.5 KB** (semua) / **112.9 KB** (`recount_audit_results`) | Filter wajib `section_id=eq.<key>&limit=1` + watermark `updated_at` (~120–150B) termasuk `rack_capacity_config_v1` dan `wa_operator_aliases_v1` (SWR 60s + in-flight dedup) |
 | `qc_reports` | ~669 baris | **496.9 KB** | Cache 5 menit (`LaporanQcView`) |
 | `wms_settings` | 2 baris | **392.7 KB** (`katalog_manual_data` 203 KB + `recount_audit_map` 93.5 KB) | Watermark gate `updated_at` (~150B) + `LS_SETTINGS_SNAPSHOT_KEY` + dedup |
 | `picking_list` | 7.841 total (`limit=800`) | **279.4 KB/call** | Probe ringan **~200B** pada polling 60s (`status=neq.SELESAI&limit=50` + `created_at.desc&limit=1`); full fetch hanya jika signature berubah |

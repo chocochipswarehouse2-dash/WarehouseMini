@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue, useRef } from 'react';
 import { NumberInput } from './common/NumberInput';
 import {
   RefreshCw,
@@ -35,6 +35,9 @@ import {
   Globe,
   MoreHorizontal,
   Table2,
+  Link2,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { AppActionSheet } from './common/AppActionSheet';
 import { AreaBadge } from './inventory/InventoryList';
@@ -53,13 +56,25 @@ import {
   deleteLogProdukByDateRange,
   getAreaFromLokasi,
   supabaseFetch,
+  fetchWmsUsersFromSupabase,
 } from '../services/supabase';
+import {
+  fetchWaOperatorAliases,
+  saveWaOperatorAliases,
+  loadLocalWaOperatorAliases,
+  type WaOperatorAliasRule,
+} from '../services/waOperatorAliasService';
 import { globalRealtimeStore } from '../services/store';
 import { getAllInventoryStocksFromLocalDb } from '../services/localDb';
 import { showGlobalLoading, hideGlobalLoading } from '../utils/globalLoading';
 import { hasPermission, isSuperadmin } from '../services/permissions';
 import { partialSearchMatch, cleanProductName, resolveProductName, resolveProductDisplaySize } from '../utils/sortUtils';
-import { formatOperatorWithPersonName } from '../utils/userResolver';
+import {
+  formatOperatorWithPersonName,
+  getKnownUserOptions,
+  registerUserNames,
+  resolveWaOperatorAlias,
+} from '../utils/userResolver';
 
 interface MutasiLogViewProps {
   session?: UserSession | null;
@@ -190,6 +205,20 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
   const [editInvoiceItems, setEditInvoiceItems] = useState<EditableLogItem[]>([]);
   const [isEditLoading, setIsEditLoading] = useState(false);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [selectedEditIndices, setSelectedEditIndices] = useState<Set<number>>(new Set());
+  const [groupLocationDrafts, setGroupLocationDrafts] = useState<Record<string, string>>({});
+  const [collapsedEditGroups, setCollapsedEditGroups] = useState<Set<string>>(new Set());
+
+  // WA Operator -> WMS Account Alias Mapping State
+  const [aliasRevision, setAliasRevision] = useState(0);
+  const [isWaAliasModalOpen, setIsWaAliasModalOpen] = useState(false);
+  const [waAliasRules, setWaAliasRules] = useState<WaOperatorAliasRule[]>(() => loadLocalWaOperatorAliases());
+  const [waAliasDraftKey, setWaAliasDraftKey] = useState('');
+  const [waAliasDraftTarget, setWaAliasDraftTarget] = useState('');
+  const [waAliasDraftNote, setWaAliasDraftNote] = useState('');
+  const [isSavingWaAliases, setIsSavingWaAliases] = useState(false);
+  const [knownUsers, setKnownUsers] = useState<Array<{ username: string; name: string }>>(() => getKnownUserOptions());
+  const hasLoadedUsersForAliasRef = useRef(false);
 
   // Mode Ringkas Baku (Always Enabled as Standard WMS View)
   const isConsolidatedMode = true;
@@ -365,7 +394,126 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
 
   useEffect(() => {
     loadLogs();
+    fetchWaOperatorAliases(false)
+      .then((rules) => setWaAliasRules(rules))
+      .catch(() => {});
+
+    const handleAliasUpdated = () => {
+      setWaAliasRules(loadLocalWaOperatorAliases());
+      setAliasRevision((r) => r + 1);
+    };
+    window.addEventListener('wms_wa_operator_aliases_updated', handleAliasUpdated);
+    return () => {
+      window.removeEventListener('wms_wa_operator_aliases_updated', handleAliasUpdated);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!isWaAliasModalOpen || hasLoadedUsersForAliasRef.current) return;
+    hasLoadedUsersForAliasRef.current = true;
+    fetchWmsUsersFromSupabase()
+      .then((users) => {
+        if (Array.isArray(users) && users.length > 0) {
+          registerUserNames(users);
+          setKnownUsers(getKnownUserOptions());
+        }
+      })
+      .catch(() => {});
+  }, [isWaAliasModalOpen]);
+
+  const openWaAliasModal = (prefillOperator?: string) => {
+    setWaAliasRules(loadLocalWaOperatorAliases());
+    setKnownUsers(getKnownUserOptions());
+    if (prefillOperator && prefillOperator.trim()) {
+      setWaAliasDraftKey(prefillOperator.trim());
+      const existing = resolveWaOperatorAlias(prefillOperator.trim());
+      if (existing) {
+        setWaAliasDraftTarget(existing.targetUsername);
+        setWaAliasDraftNote(existing.rule.note || '');
+      }
+    }
+    setIsWaAliasModalOpen(true);
+  };
+
+  const detectedUnmappedWaOperators = useMemo(() => {
+    if (!isWaAliasModalOpen) return [] as Array<{ raw: string; count: number }>;
+    const counts = new Map<string, number>();
+    for (let i = 0; i < logs.length; i++) {
+      const l = logs[i];
+      if (getLogSource(l) !== 'WA') continue;
+      const raw = String(l.operator || '').trim();
+      if (!raw || raw === '-') continue;
+      if (resolveWaOperatorAlias(raw)) continue;
+      counts.set(raw, (counts.get(raw) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([raw, count]) => ({ raw, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 30);
+  }, [isWaAliasModalOpen, logs, aliasRevision]);
+
+  const handleSaveWaAliasRule = async () => {
+    const cleanKey = waAliasDraftKey.trim();
+    const cleanTarget = waAliasDraftTarget.trim().toLowerCase();
+    if (!cleanKey) {
+      if (onNotify) onNotify('Masukkan ID Operator WA atau pilih dari daftar terdeteksi.', 'warning');
+      return;
+    }
+    if (!cleanTarget) {
+      if (onNotify) onNotify('Pilih akun WMS tujuan terlebih dahulu.', 'warning');
+      return;
+    }
+    const targetObj = knownUsers.find((u) => u.username.toLowerCase() === cleanTarget);
+    const nextRule: WaOperatorAliasRule = {
+      id: `wa_alias_${cleanKey.toLowerCase()}`,
+      matchKey: cleanKey,
+      targetUsername: cleanTarget,
+      targetName: targetObj?.name || cleanTarget.toUpperCase(),
+      note: waAliasDraftNote.trim() || undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextRules = [
+      nextRule,
+      ...waAliasRules.filter((r) => r.matchKey.trim().toLowerCase() !== cleanKey.toLowerCase()),
+    ];
+    setIsSavingWaAliases(true);
+    try {
+      const actor = session?.username || session?.name || 'Admin WMS';
+      const res = await saveWaOperatorAliases(nextRules, actor);
+      if (res.success) {
+        setWaAliasRules(res.rules);
+        setWaAliasDraftKey('');
+        setWaAliasDraftTarget('');
+        setWaAliasDraftNote('');
+        setAliasRevision((r) => r + 1);
+        if (onNotify) {
+          onNotify(`Berhasil menautkan "${cleanKey}" ke ${nextRule.targetName} (${cleanTarget.toUpperCase()}).`, 'success');
+        }
+      } else if (onNotify) {
+        onNotify(res.error || 'Gagal menyimpan mapping operator WA.', 'error');
+      }
+    } finally {
+      setIsSavingWaAliases(false);
+    }
+  };
+
+  const handleDeleteWaAliasRule = async (ruleId: string, label: string) => {
+    const nextRules = waAliasRules.filter((r) => r.id !== ruleId);
+    setIsSavingWaAliases(true);
+    try {
+      const actor = session?.username || session?.name || 'Admin WMS';
+      const res = await saveWaOperatorAliases(nextRules, actor);
+      if (res.success) {
+        setWaAliasRules(res.rules);
+        setAliasRevision((r) => r + 1);
+        if (onNotify) onNotify(`Mapping "${label}" dihapus.`, 'info');
+      } else if (onNotify) {
+        onNotify(res.error || 'Gagal menghapus mapping.', 'error');
+      }
+    } finally {
+      setIsSavingWaAliases(false);
+    }
+  };
 
   // Calculate Source Counts
   const sourceCounts = useMemo(() => {
@@ -459,6 +607,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
             (log.lokasi && log.lokasi.toLowerCase().includes(kw)) ||
             (log.nama_produk && log.nama_produk.toLowerCase().includes(kw)) ||
             (log.operator && log.operator.toLowerCase().includes(kw)) ||
+            (log.operator && formatOperatorWithPersonName(log.operator).toLowerCase().includes(kw)) ||
             (log.keterangan && log.keterangan.toLowerCase().includes(kw)) ||
             (log.area && log.area.toLowerCase().includes(kw)) ||
             (log.type && log.type.toLowerCase().includes(kw)) ||
@@ -619,6 +768,9 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
   // Open Edit Modal for an Invoice
   const handleOpenEditInvoice = async (invoice: string) => {
     setEditingInvoice(invoice);
+    setSelectedEditIndices(new Set());
+    setGroupLocationDrafts({});
+    setCollapsedEditGroups(new Set());
     setIsEditLoading(true);
 
     try {
@@ -707,6 +859,93 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
     });
   };
 
+  // Group Edit Invoice items by (lokasi, area) while preserving original indices
+  const editInvoiceGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        lokasi: string;
+        area: string;
+        items: Array<{ item: EditableLogItem; idx: number }>;
+        totalQty: number;
+      }
+    >();
+    editInvoiceItems.forEach((item, idx) => {
+      const locNorm = String(item.lokasi || '').trim().toUpperCase() || '-';
+      const areaNorm = getAreaFromLokasi(locNorm === '-' ? '' : locNorm);
+      const key = `${locNorm}__${areaNorm}`;
+      let group = map.get(key);
+      if (!group) {
+        group = { key, lokasi: locNorm, area: areaNorm, items: [], totalQty: 0 };
+        map.set(key, group);
+      }
+      group.items.push({ item, idx });
+      group.totalQty += Number(item.qty) || 0;
+    });
+    return Array.from(map.values()).sort((a, b) => a.lokasi.localeCompare(b.lokasi, 'id'));
+  }, [editInvoiceItems]);
+
+  const handleToggleEditIndex = (idx: number) => {
+    setSelectedEditIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+  };
+
+  const handleToggleEditGroupSelection = (indices: number[]) => {
+    setSelectedEditIndices((prev) => {
+      const next = new Set(prev);
+      const allChecked = indices.length > 0 && indices.every((i) => next.has(i));
+      indices.forEach((i) => {
+        if (allChecked) next.delete(i);
+        else next.add(i);
+      });
+      return next;
+    });
+  };
+
+  const handleToggleCollapseEditGroup = (groupKey: string) => {
+    setCollapsedEditGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
+
+  const handleMoveGroupLocation = (groupKey: string, groupIndices: number[]) => {
+    const targetLoc = String(groupLocationDrafts[groupKey] || '').trim().toUpperCase();
+    if (!targetLoc) {
+      if (onNotify) onNotify('Masukkan kode lokasi tujuan terlebih dahulu (contoh: B038).', 'warning');
+      return;
+    }
+    const targetArea = getAreaFromLokasi(targetLoc);
+    const selectedInGroup = groupIndices.filter((i) => selectedEditIndices.has(i));
+    const targetIndices = selectedInGroup.length > 0 ? selectedInGroup : groupIndices;
+    const targetSet = new Set(targetIndices);
+
+    setEditInvoiceItems((prev) =>
+      prev.map((it, i) =>
+        targetSet.has(i) ? { ...it, lokasi: targetLoc, area: targetArea } : it
+      )
+    );
+    setSelectedEditIndices((prev) => {
+      const next = new Set(prev);
+      targetIndices.forEach((i) => next.delete(i));
+      return next;
+    });
+    setGroupLocationDrafts((prev) => ({ ...prev, [groupKey]: '' }));
+    if (onNotify) {
+      onNotify(
+        `${targetIndices.length} produk dipindahkan ke ${targetLoc} (${targetArea}). Klik Simpan untuk menerapkan.`,
+        'info'
+      );
+    }
+  };
+
   // Save changes to invoice
   const handleSaveInvoiceEdit = async () => {
     if (!editInvoiceItems.length || !editingInvoice) return;
@@ -790,6 +1029,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
         setLogs((prev) => prev.filter((it) => !idsSet.has(String(it.id))));
         if (fromModal) {
           setEditInvoiceItems((prev) => prev.filter((it) => !idsSet.has(String(it.id))));
+          setSelectedEditIndices(new Set());
         }
 
         try {
@@ -1022,7 +1262,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
       `"${(l.area || '').replace(/"/g, '""')}"`,
       l.qty || 1,
       l.stok_saat_itu ?? 0,
-      `"${(l.operator || '').replace(/"/g, '""')}"`,
+      `"${formatOperatorWithPersonName(l.operator).replace(/"/g, '""')}"`,
       `"${(l.keterangan || '').replace(/"/g, '""')}"`,
     ]);
 
@@ -1223,6 +1463,17 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                 <span className="font-mono font-bold text-[11px] tabular-nums">{anomalyLocationCount}</span>
               </button>
             )}
+
+            {/* WA Operator Mapping Button */}
+            <button
+              type="button"
+              onClick={() => openWaAliasModal()}
+              className="inline-flex items-center gap-1.5 px-3 min-h-[40px] text-xs font-semibold bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl transition-colors cursor-pointer"
+              title="Hubungkan ID Operator WA ke akun WMS"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Mapping WA</span>
+            </button>
 
             {/* Neutral Refresh */}
             <button
@@ -1834,10 +2085,10 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
 
                 {/* DESKTOP STRUCTURED INVENTORY-STYLE TABLE */}
                 <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse lg:table-fixed">
+                  <table className="w-full min-w-[1160px] text-left text-xs border-collapse table-fixed [&_th]:overflow-hidden [&_td]:overflow-hidden">
                     <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-[#121824] text-slate-600 dark:text-slate-300 text-[10.5px] font-extrabold uppercase tracking-wider border-b-2 border-slate-300 dark:border-slate-600">
                       <tr>
-                        <th className="py-2.5 px-2.5 w-[4%] text-center border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2.5 px-2 w-[3%] text-center border-r border-slate-300/80 dark:border-slate-700">
                           <input
                             type="checkbox"
                             className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 cursor-pointer"
@@ -1845,28 +2096,40 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                             onChange={toggleSelectAll}
                           />
                         </th>
-                        <th className="py-2.5 px-3 w-[25%] border-r border-slate-300/80 dark:border-slate-700">
-                          Produk &amp; SKU
+                        <th className="py-2.5 px-2 w-[6.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
+                          Type
                         </th>
-                        <th className="py-2.5 px-2.5 w-[12%] border-r border-slate-300/80 dark:border-slate-700">
-                          Tipe &amp; Waktu
+                        <th className="py-2.5 px-2 w-[8%] border-r border-slate-300/80 dark:border-slate-700">
+                          Waktu
                         </th>
-                        <th className="py-2.5 px-2.5 w-[15%] border-r border-slate-300/80 dark:border-slate-700">
-                          Invoice
+                        <th className="py-2.5 px-2 w-[11.5%] border-r border-slate-300/80 dark:border-slate-700">
+                          SKU
                         </th>
-                        <th className="py-2.5 px-2.5 w-[13%] border-r border-slate-300/80 dark:border-slate-700">
-                          Area &amp; Lokasi
+                        <th className="py-2.5 px-2.5 w-[16.5%] border-r border-slate-300/80 dark:border-slate-700">
+                          Nama Produk
                         </th>
-                        <th className="py-2.5 px-2 w-[7%] text-center border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2.5 px-1.5 w-[4.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
+                          Size
+                        </th>
+                        <th className="py-2.5 px-1.5 w-[5.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
                           Qty
                         </th>
-                        <th className="py-2.5 px-2 w-[7%] text-center bg-slate-200/45 dark:bg-slate-800/50 border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2.5 px-1.5 w-[5.5%] text-center bg-slate-200/45 dark:bg-slate-800/50 border-r border-slate-300/80 dark:border-slate-700">
                           Stok
                         </th>
-                        <th className="py-2.5 px-2.5 w-[12%] border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2.5 px-2 w-[8%] border-r border-slate-300/80 dark:border-slate-700">
+                          Area
+                        </th>
+                        <th className="py-2.5 px-2 w-[7.5%] border-r border-slate-300/80 dark:border-slate-700">
+                          Lokasi
+                        </th>
+                        <th className="py-2.5 px-2 w-[11%] border-r border-slate-300/80 dark:border-slate-700">
                           Operator
                         </th>
-                        <th className="py-2.5 px-2 w-[5%] text-center">Aksi</th>
+                        <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-300/80 dark:border-slate-700">
+                          Invoice
+                        </th>
+                        <th className="py-2.5 px-1 w-[3%] text-center">Aksi</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -1883,17 +2146,22 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                         const isLocAnomaly = resolvedArea === 'Anomali';
                         const src = getLogSource(item);
                         const stokSaatItu = item.stok_saat_itu ?? 0;
+                        const formattedOperator = formatOperatorWithPersonName(item.operator);
+                        const operatorTooltip =
+                          item.operator && item.operator !== formattedOperator
+                            ? `${formattedOperator} (Asli: ${item.operator})`
+                            : formattedOperator;
 
                         return (
                           <tr
-                            key={item.id || `${item.invoice}_${item.sku}_${item.created_at}`}
+                            key={`${item.id || `${item.invoice}_${item.sku}_${item.created_at}`}_${aliasRevision}`}
                             className={`transition-colors ${
                               isSelected
                                 ? 'bg-indigo-50/50 dark:bg-indigo-950/20'
                                 : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
                             }`}
                           >
-                            <td className="py-2.5 px-2.5 text-center border-r border-slate-200 dark:border-slate-800">
+                            <td className="py-2.5 px-2 text-center border-r border-slate-200 dark:border-slate-800">
                               <input
                                 type="checkbox"
                                 className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 cursor-pointer"
@@ -1904,43 +2172,125 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                               />
                             </td>
 
-                            {/* Produk + Size (Prominent) | SKU (Secondary) */}
-                            <td className="py-2.5 px-3 border-r border-slate-200 dark:border-slate-800">
-                              <div className="flex items-start justify-between gap-2 min-w-0">
-                                <span
-                                  className="font-bold text-[12.5px] text-slate-900 dark:text-slate-100 leading-snug line-clamp-2"
-                                  title={displayName}
-                                >
-                                  {displayName}
-                                </span>
-                                {displaySize && (
-                                  <span className="px-1.5 py-0.5 rounded font-mono text-[11px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 shrink-0 leading-none">
-                                    {displaySize}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="font-mono text-[10.5px] font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5 select-all">
-                                {item.sku}
-                              </div>
+                            {/* Type */}
+                            <td className="py-2.5 px-1.5 text-center border-r border-slate-200 dark:border-slate-800">
+                              <span
+                                className={`inline-flex items-center gap-1 max-w-full px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${style.badge}`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
+                                <span className="truncate">{item.type}</span>
+                              </span>
                             </td>
 
-                            {/* Tipe & Waktu */}
-                            <td className="py-2.5 px-2.5 whitespace-nowrap border-r border-slate-200 dark:border-slate-800">
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${style.badge}`}
-                              >
-                                <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
-                                {item.type}
-                              </span>
-                              <div className="text-[10px] text-slate-400 mt-1 font-mono tabular-nums">
+                            {/* Waktu */}
+                            <td className="py-2.5 px-2 whitespace-nowrap border-r border-slate-200 dark:border-slate-800">
+                              <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums truncate">
                                 {formatShortTime(item.created_at)}
                               </div>
                             </td>
 
-                            {/* Invoice */}
+                            {/* SKU */}
+                            <td className="py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
+                              <div className="font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate select-all" title={item.sku}>
+                                {item.sku}
+                              </div>
+                            </td>
+
+                            {/* Nama Produk */}
                             <td className="py-2.5 px-2.5 border-r border-slate-200 dark:border-slate-800">
+                              <span
+                                className="font-bold text-[12px] text-slate-900 dark:text-slate-100 leading-snug line-clamp-2"
+                                title={displayName}
+                              >
+                                {displayName}
+                              </span>
+                            </td>
+
+                            {/* Size */}
+                            <td className="py-2.5 px-1.5 text-center border-r border-slate-200 dark:border-slate-800">
+                              {displaySize ? (
+                                <span className="inline-flex px-1.5 py-0.5 rounded font-mono text-[10.5px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 max-w-full truncate leading-none">
+                                  {displaySize}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400 text-[11px]">-</span>
+                              )}
+                            </td>
+
+                            {/* Qty */}
+                            <td
+                              className={`py-2.5 px-1.5 text-center whitespace-nowrap font-mono tabular-nums border-r border-slate-200 dark:border-slate-800 ${style.cellBg}`}
+                            >
+                              <span className={`font-black text-[12.5px] ${style.qty}`}>
+                                {style.prefix}
+                                {item.qty}
+                              </span>
+                            </td>
+
+                            {/* Stok */}
+                            <td
+                              className="py-2.5 px-1.5 text-center whitespace-nowrap font-mono tabular-nums bg-slate-50/70 dark:bg-slate-800/35 border-r border-slate-200 dark:border-slate-800"
+                              title={`Sisa stok di ${item.lokasi || 'rak'} saat transaksi: ${stokSaatItu} pcs`}
+                            >
+                              <span
+                                className={`font-black text-[12.5px] ${
+                                  stokSaatItu < 0
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : stokSaatItu === 0
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-slate-900 dark:text-slate-100'
+                                }`}
+                              >
+                                {stokSaatItu}
+                              </span>
+                            </td>
+
+                            {/* Area */}
+                            <td className="py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
+                              <div className="max-w-full truncate">
+                                {isLocAnomaly ? (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded border text-[9.5px] font-bold uppercase leading-none bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 max-w-full truncate">
+                                    Anomali
+                                  </span>
+                                ) : (
+                                  <AreaBadge area={resolvedArea} compact />
+                                )}
+                              </div>
+                            </td>
+
+                            {/* Lokasi */}
+                            <td className="py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
+                              <span
+                                className={`inline-flex items-center max-w-full truncate px-1.5 py-0.5 rounded-md text-[11px] font-mono font-bold border ${
+                                  isLocAnomaly
+                                    ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                                    : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                                }`}
+                                title={item.lokasi || '-'}
+                              >
+                                {item.lokasi || '-'}
+                              </span>
+                            </td>
+
+                            {/* Operator & Catatan */}
+                            <td className="py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
+                              <div className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200 text-[11px] min-w-0">
+                                <User className="w-3 h-3 text-slate-400 shrink-0" />
+                                <span className="truncate" title={operatorTooltip}>
+                                  {formattedOperator}
+                                </span>
+                              </div>
+                              {item.keterangan && (
+                                <div className="text-[10px] text-slate-400 truncate italic mt-0.5" title={item.keterangan}>
+                                  &ldquo;{item.keterangan}&rdquo;
+                                </div>
+                              )}
+                            </td>
+
+                            {/* Invoice */}
+                            <td className="py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
                               <div className="flex items-center gap-1 min-w-0">
-                                <span className="font-mono font-semibold text-slate-800 dark:text-slate-100 text-[11px] truncate select-all">
+                                <span className="font-mono font-semibold text-slate-800 dark:text-slate-100 text-[10.5px] truncate select-all" title={item.invoice || '-'}>
                                   {item.invoice || '-'}
                                 </span>
                                 {item.invoice && item.invoice !== '-' && (
@@ -1958,89 +2308,22 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                                   </button>
                                 )}
                               </div>
-                              <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-slate-400">
-                                <span>{src === 'WA' ? 'WhatsApp' : src === 'WEB' ? 'Web App' : 'System'}</span>
+                              <div className="flex items-center gap-1 mt-0.5 text-[9.5px] text-slate-400 truncate">
+                                <span>{src === 'WA' ? 'WA' : src === 'WEB' ? 'Web' : 'Sys'}</span>
                                 {item.raw_count && item.raw_count > 1 && (
                                   <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
-                                    · {item.raw_count}x scan
+                                    · {item.raw_count}x
                                   </span>
                                 )}
                               </div>
-                            </td>
-
-                            {/* Area & Lokasi */}
-                            <td className="py-2.5 px-2.5 whitespace-nowrap border-r border-slate-200 dark:border-slate-800">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span
-                                  className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-bold border ${
-                                    isLocAnomaly
-                                      ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
-                                      : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-                                  }`}
-                                >
-                                  {item.lokasi || '-'}
-                                </span>
-                              </div>
-                              <div className="mt-1">
-                                {isLocAnomaly ? (
-                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded border text-[9.5px] font-bold uppercase leading-none bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800">
-                                    Anomali
-                                  </span>
-                                ) : (
-                                  <AreaBadge area={resolvedArea} compact />
-                                )}
-                              </div>
-                            </td>
-
-                            {/* Qty (Dedicated Centered Column) */}
-                            <td
-                              className={`py-2.5 px-2 text-center whitespace-nowrap font-mono tabular-nums border-r border-slate-200 dark:border-slate-800 ${style.cellBg}`}
-                            >
-                              <span className={`font-black text-[13px] ${style.qty}`}>
-                                {style.prefix}
-                                {item.qty}
-                              </span>
-                            </td>
-
-                            {/* Stok (Dedicated Centered Column) */}
-                            <td
-                              className="py-2.5 px-2 text-center whitespace-nowrap font-mono tabular-nums bg-slate-50/70 dark:bg-slate-800/35 border-r border-slate-200 dark:border-slate-800"
-                              title={`Sisa stok di ${item.lokasi || 'rak'} saat transaksi: ${stokSaatItu} pcs`}
-                            >
-                              <span
-                                className={`font-black text-[13px] ${
-                                  stokSaatItu < 0
-                                    ? 'text-rose-600 dark:text-rose-400'
-                                    : stokSaatItu === 0
-                                    ? 'text-amber-600 dark:text-amber-400'
-                                    : 'text-slate-900 dark:text-slate-100'
-                                }`}
-                              >
-                                {stokSaatItu}
-                              </span>
-                            </td>
-
-                            {/* Operator & Catatan */}
-                            <td className="py-2.5 px-2.5 border-r border-slate-200 dark:border-slate-800">
-                              <div className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200 text-[11px] min-w-0">
-                                <User className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span className="truncate" title={formatOperatorWithPersonName(item.operator)}>
-                                  {formatOperatorWithPersonName(item.operator)}
-                                </span>
-                              </div>
-                              {item.keterangan && (
-                                <div className="text-[10px] text-slate-400 truncate italic mt-0.5" title={item.keterangan}>
-                                  &ldquo;{item.keterangan}&rdquo;
-                                </div>
-                              )}
                             </td>
 
                             {/* Aksi */}
-                            <td className="py-2.5 px-2 text-center whitespace-nowrap">
+                            <td className="py-2.5 px-1 text-center whitespace-nowrap">
                               <button
                                 type="button"
                                 onClick={() => setActionSheetLog(item)}
-                                className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center cursor-pointer transition-colors"
+                                className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center cursor-pointer transition-colors"
                                 title="Aksi log"
                               >
                                 <MoreHorizontal className="w-4 h-4" />
@@ -2089,7 +2372,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
             </div>
 
             {/* Modal Header */}
-            <div className="px-4 sm:px-5 py-3 bg-slate-50/70 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+            <div className="px-4 sm:px-5 py-3 bg-slate-50/70 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
                   <span>Edit Invoice</span>
@@ -2098,7 +2381,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                   </span>
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  {editInvoiceItems.length} item unik dalam invoice ini
+                  {editInvoiceItems.length} item unik dalam {editInvoiceGroups.length} grup lokasi · Isi lokasi baru di header grup untuk memindah 1 grup sekaligus, atau centang sebagian produk saja untuk memecahnya ke lokasi berbeda.
                 </p>
               </div>
 
@@ -2115,7 +2398,10 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
 
                 <button
                   type="button"
-                  onClick={() => setEditingInvoice(null)}
+                  onClick={() => {
+                    setEditingInvoice(null);
+                    setSelectedEditIndices(new Set());
+                  }}
                   className="w-9 h-9 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 bg-slate-100 dark:bg-slate-800 rounded-xl inline-flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" />
@@ -2124,7 +2410,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
             </div>
 
             {/* Modal Body */}
-            <div className="p-3 sm:p-4 overflow-y-auto flex-1 space-y-2.5">
+            <div className="p-3 sm:p-4 overflow-y-auto flex-1 min-h-0 space-y-3">
               {isEditLoading ? (
                 <div className="py-12 flex flex-col items-center justify-center gap-2">
                   <Loader2 className="w-6 h-6 text-indigo-600 animate-spin" />
@@ -2136,155 +2422,278 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {editInvoiceItems.map((item, idx) => (
-                    <div
-                      key={item.id || idx}
-                      className="p-3 sm:p-3.5 bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 rounded-2xl space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[11px] font-bold font-mono text-slate-500">
-                            Item #{idx + 1}
-                          </span>
-                          {item.merged_ids && item.merged_ids.length > 1 && (
-                            <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
-                              Gabungan {item.merged_ids.length} baris
+                  {editInvoiceGroups.map((group) => {
+                    const groupIndices = group.items.map((x) => x.idx);
+                    const selectedInGroup = groupIndices.filter((i) => selectedEditIndices.has(i));
+                    const allChecked = groupIndices.length > 0 && selectedInGroup.length === groupIndices.length;
+                    const isCollapsed = collapsedEditGroups.has(group.key);
+                    const isGroupAnomaly = group.area === 'Anomali';
+                    const draftLoc = groupLocationDrafts[group.key] || '';
+                    const draftArea = draftLoc.trim() ? getAreaFromLokasi(draftLoc.trim()) : '';
+                    const isDraftAnomaly = draftArea === 'Anomali';
+
+                    return (
+                      <div
+                        key={group.key}
+                        className="border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden bg-white dark:bg-slate-900"
+                      >
+                        {/* Group Header + Bulk Location Move */}
+                        <div className="px-3 sm:px-3.5 py-2.5 bg-slate-100/80 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-2.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={allChecked}
+                              onChange={() => handleToggleEditGroupSelection(groupIndices)}
+                              className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-600 cursor-pointer shrink-0"
+                              title="Pilih semua produk dalam grup lokasi ini"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleToggleCollapseEditGroup(group.key)}
+                              className="inline-flex items-center gap-1.5 text-left cursor-pointer min-w-0"
+                              title={isCollapsed ? 'Tampilkan daftar produk' : 'Sembunyikan daftar produk'}
+                            >
+                              {isCollapsed ? (
+                                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                              )}
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-md font-mono text-xs font-extrabold border shrink-0 ${
+                                  isGroupAnomaly
+                                    ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                                    : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-slate-300 dark:border-slate-600'
+                                }`}
+                              >
+                                {group.lokasi}
+                              </span>
+                              <AreaBadge area={group.area} compact />
+                            </button>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums shrink-0">
+                              {group.items.length} item · {group.totalQty} pcs
                             </span>
-                          )}
+                            {selectedInGroup.length > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold shrink-0">
+                                {selectedInGroup.length} dipilih
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={draftLoc}
+                              onChange={(e) =>
+                                setGroupLocationDrafts((prev) => ({
+                                  ...prev,
+                                  [group.key]: e.target.value.toUpperCase(),
+                                }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleMoveGroupLocation(group.key, groupIndices);
+                                }
+                              }}
+                              placeholder="Lokasi baru (mis. B038)"
+                              className="w-36 sm:w-40 px-2.5 min-h-[34px] text-xs font-mono font-bold uppercase bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+                            />
+                            {draftArea && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                  isDraftAnomaly
+                                    ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                                    : 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                                }`}
+                              >
+                                {draftArea}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleMoveGroupLocation(group.key, groupIndices)}
+                              disabled={!draftLoc.trim()}
+                              className={`px-2.5 min-h-[34px] text-[11px] font-bold rounded-lg transition-colors inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                selectedInGroup.length > 0
+                                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                  : 'bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600'
+                              }`}
+                            >
+                              <ArrowRightLeft className="w-3 h-3 shrink-0" />
+                              <span>
+                                {selectedInGroup.length > 0
+                                  ? `Pindah ${selectedInGroup.length} Terpilih`
+                                  : `Pindah 1 Grup (${group.items.length})`}
+                              </span>
+                            </button>
+                          </div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSingleItem(item.id, item.sku, true, item.merged_ids)}
-                          className="text-xs text-rose-600 dark:text-rose-400 font-semibold inline-flex items-center gap-1 cursor-pointer hover:underline"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Hapus</span>
-                        </button>
-                      </div>
+                        {/* Group Items */}
+                        {!isCollapsed && (
+                          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {group.items.map(({ item, idx }) => {
+                              const isRowChecked = selectedEditIndices.has(idx);
+                              const editArea = getAreaFromLokasi(item.lokasi || '');
+                              const isEditLocAnomaly = editArea === 'Anomali';
 
-                      <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5">
-                        <div className="col-span-2 sm:col-span-3">
-                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                            Kategori Mutasi
-                          </label>
-                          <select
-                            value={item.type}
-                            onChange={(e) => handleItemFieldChange(idx, 'type', e.target.value)}
-                            className="w-full px-2.5 min-h-[40px] text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 font-semibold focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                          >
-                            <option value="IN">IN (Barang Masuk)</option>
-                            <option value="OUT">OUT (Barang Keluar)</option>
-                            <option value="ADJ_IN">ADJ_IN (Penyesuaian Masuk)</option>
-                            <option value="ADJ_OUT">ADJ_OUT (Penyesuaian Keluar)</option>
-                            <option value="SO">SO (Stock Opname)</option>
-                          </select>
-                        </div>
-
-                        <div className="col-span-2 sm:col-span-4">
-                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                            Barcode SKU
-                          </label>
-                          <input
-                            type="text"
-                            value={item.sku}
-                            onChange={(e) => handleItemFieldChange(idx, 'sku', e.target.value)}
-                            className="w-full px-2.5 min-h-[40px] text-xs font-mono font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                            placeholder="Contoh: F26DBH348CRL"
-                          />
-                        </div>
-
-                        <div className="col-span-1 sm:col-span-3">
-                          {(() => {
-                            const editArea = getAreaFromLokasi(item.lokasi || '');
-                            const isEditLocAnomaly = editArea === 'Anomali';
-                            return (
-                              <>
-                                <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 truncate">
-                                  Lokasi ({' '}
-                                  <span
-                                    className={
-                                      isEditLocAnomaly
-                                        ? 'text-rose-600 dark:text-rose-400'
-                                        : 'text-indigo-600 dark:text-indigo-400'
-                                    }
-                                  >
-                                    {editArea}
-                                  </span>
-                                  )
-                                </label>
-                                <input
-                                  type="text"
-                                  value={item.lokasi}
-                                  onChange={(e) => handleItemFieldChange(idx, 'lokasi', e.target.value)}
-                                  className={`w-full px-2.5 min-h-[40px] text-xs font-mono font-bold uppercase bg-white dark:bg-slate-800 border rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-hidden ${
-                                    isEditLocAnomaly
-                                      ? 'border-rose-400 dark:border-rose-700 text-rose-600 dark:text-rose-400'
-                                      : 'border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-400'
+                              return (
+                                <div
+                                  key={item.id || idx}
+                                  className={`p-3 sm:p-3.5 transition-colors space-y-2 ${
+                                    isRowChecked
+                                      ? 'bg-indigo-50/45 dark:bg-indigo-950/20'
+                                      : 'bg-slate-50/40 dark:bg-slate-900/60'
                                   }`}
-                                  placeholder="B038"
-                                />
-                              </>
-                            );
-                          })()}
-                        </div>
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <input
+                                        type="checkbox"
+                                        checked={isRowChecked}
+                                        onChange={() => handleToggleEditIndex(idx)}
+                                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 dark:border-slate-600 cursor-pointer shrink-0"
+                                      />
+                                      <span className="text-[11px] font-bold font-mono text-slate-500 shrink-0">
+                                        #{idx + 1}
+                                      </span>
+                                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                                        {item.nama_produk || item.sku}
+                                      </span>
+                                      {item.size && item.size !== '-' && (
+                                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-[10px] font-bold text-slate-700 dark:text-slate-200 shrink-0">
+                                          {item.size}
+                                        </span>
+                                      )}
+                                      {item.merged_ids && item.merged_ids.length > 1 && (
+                                        <span className="px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold shrink-0">
+                                          {item.merged_ids.length}x gabung
+                                        </span>
+                                      )}
+                                    </div>
 
-                        <div className="col-span-1 sm:col-span-2">
-                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Qty</label>
-                          <NumberInput
-                            min={1}
-                            value={item.qty ?? 1}
-                            selectOnFocus
-                            onValueChange={(val) => handleItemFieldChange(idx, 'qty', Math.max(1, val))}
-                            className="w-full px-2.5 min-h-[40px] text-xs font-mono font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                          />
-                        </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteSingleItem(item.id, item.sku, true, item.merged_ids)}
+                                      className="text-xs text-rose-600 dark:text-rose-400 font-semibold inline-flex items-center gap-1 cursor-pointer hover:underline shrink-0"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <span>Hapus</span>
+                                    </button>
+                                  </div>
 
-                        <div className="col-span-2 sm:col-span-7">
-                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                            Nama Produk
-                          </label>
-                          <input
-                            type="text"
-                            value={item.nama_produk}
-                            onChange={(e) => handleItemFieldChange(idx, 'nama_produk', e.target.value)}
-                            className="w-full px-2.5 min-h-[40px] text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                          />
-                        </div>
+                                  <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end pl-6">
+                                    <div className="col-span-2 sm:col-span-3">
+                                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                        Kategori
+                                      </label>
+                                      <select
+                                        value={item.type}
+                                        onChange={(e) => handleItemFieldChange(idx, 'type', e.target.value)}
+                                        className="w-full px-2 min-h-[36px] text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 font-semibold focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+                                      >
+                                        <option value="IN">IN (Masuk)</option>
+                                        <option value="OUT">OUT (Keluar)</option>
+                                        <option value="ADJ_IN">ADJ_IN</option>
+                                        <option value="ADJ_OUT">ADJ_OUT</option>
+                                        <option value="SO">SO (Opname)</option>
+                                      </select>
+                                    </div>
 
-                        <div className="col-span-2 sm:col-span-5">
-                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                            Catatan / Keterangan
-                          </label>
-                          <input
-                            type="text"
-                            value={item.keterangan}
-                            onChange={(e) => handleItemFieldChange(idx, 'keterangan', e.target.value)}
-                            placeholder="Alasan edit / keterangan"
-                            className="w-full px-2.5 min-h-[40px] text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
-                          />
-                        </div>
+                                    <div className="col-span-2 sm:col-span-3">
+                                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                        Barcode SKU
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={item.sku}
+                                        onChange={(e) => handleItemFieldChange(idx, 'sku', e.target.value)}
+                                        className="w-full px-2 min-h-[36px] text-xs font-mono font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+                                        placeholder="F26DBH348CRL"
+                                      />
+                                    </div>
+
+                                    <div className="col-span-1 sm:col-span-2">
+                                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1 truncate">
+                                        Lokasi ({' '}
+                                        <span
+                                          className={
+                                            isEditLocAnomaly
+                                              ? 'text-rose-600 dark:text-rose-400'
+                                              : 'text-indigo-600 dark:text-indigo-400'
+                                          }
+                                        >
+                                          {editArea}
+                                        </span>
+                                        )
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={item.lokasi}
+                                        onChange={(e) => handleItemFieldChange(idx, 'lokasi', e.target.value)}
+                                        className={`w-full px-2 min-h-[36px] text-xs font-mono font-bold uppercase bg-white dark:bg-slate-800 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:outline-hidden ${
+                                          isEditLocAnomaly
+                                            ? 'border-rose-400 dark:border-rose-700 text-rose-600 dark:text-rose-400'
+                                            : 'border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-400'
+                                        }`}
+                                        placeholder="B038"
+                                      />
+                                    </div>
+
+                                    <div className="col-span-1 sm:col-span-1">
+                                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Qty</label>
+                                      <NumberInput
+                                        min={1}
+                                        value={item.qty ?? 1}
+                                        selectOnFocus
+                                        onValueChange={(val) => handleItemFieldChange(idx, 'qty', Math.max(1, val))}
+                                        className="w-full px-2 min-h-[36px] text-xs font-mono font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+                                      />
+                                    </div>
+
+                                    <div className="col-span-2 sm:col-span-3">
+                                      <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                        Catatan
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={item.keterangan}
+                                        onChange={(e) => handleItemFieldChange(idx, 'keterangan', e.target.value)}
+                                        placeholder="Keterangan"
+                                        className="w-full px-2 min-h-[36px] text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+                                      />
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
 
             {/* Modal Footer */}
-            <div className="px-4 sm:px-5 pt-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:pb-3.5 bg-slate-50/70 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+            <div className="px-4 sm:px-5 pt-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:pb-3.5 bg-slate-50/70 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div className="text-xs text-slate-500 font-mono tabular-nums">
                 <strong className="text-slate-900 dark:text-white">{editInvoiceItems.length}</strong> item ·{' '}
+                <strong className="text-slate-900 dark:text-white">{editInvoiceGroups.length}</strong> grup ·{' '}
                 <strong className="text-indigo-600 dark:text-indigo-400">
                   {editInvoiceItems.reduce((acc, it) => acc + (Number(it.qty) || 0), 0)} pcs
                 </strong>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   disabled={isSavingEdit}
-                  onClick={() => setEditingInvoice(null)}
+                  onClick={() => {
+                    setEditingInvoice(null);
+                    setSelectedEditIndices(new Set());
+                  }}
                   className="px-3.5 min-h-[40px] text-xs font-semibold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 rounded-xl transition-colors cursor-pointer"
                 >
                   Batal
@@ -2717,6 +3126,17 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                           },
                         ]
                       : []),
+                    ...(getLogSource(actionSheetLog) === 'WA' && actionSheetLog.operator
+                      ? [
+                          {
+                            id: 'link-wa-operator',
+                            label: 'Tautkan Operator WA ke Akun',
+                            description: actionSheetLog.operator,
+                            icon: <Link2 className="w-4 h-4" />,
+                            onClick: () => openWaAliasModal(actionSheetLog.operator),
+                          },
+                        ]
+                      : []),
                     {
                       id: 'toggle-select',
                       label:
@@ -2788,6 +3208,13 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
             title: 'Data & Ekspor',
             items: [
               {
+                id: 'wa-operator-mapping',
+                label: 'Mapping Operator WA',
+                description: 'Tautkan ID/nomor WhatsApp ke akun WMS',
+                icon: <Link2 className="w-4 h-4" />,
+                onClick: () => openWaAliasModal(),
+              },
+              {
                 id: 'refresh-logs',
                 label: 'Muat Ulang Penuh',
                 description: 'Ambil data terbaru dari Supabase',
@@ -2835,6 +3262,166 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
             : []),
         ]}
       />
+
+      {/* MODAL: MAPPING OPERATOR WA -> AKUN WMS */}
+      {isWaAliasModalOpen && (
+        <div className="fixed inset-0 z-[130] bg-slate-950/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="w-full max-w-2xl bg-white dark:bg-slate-900 border-t sm:border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-4 sm:px-5 py-3 bg-slate-50/70 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Link2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span>Mapping Operator WA ke Akun WMS</span>
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Tautkan ID grup, nama WA, atau nomor HP pengirim scan WA ke akun karyawan agar tampil rapi di tabel &amp; CSV.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsWaAliasModalOpen(false)}
+                className="w-9 h-9 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 bg-slate-100 dark:bg-slate-800 rounded-xl inline-flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto flex-1 min-h-0 space-y-4">
+              {/* Form Tambah/Ubah Mapping */}
+              <div className="p-3.5 rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                  <div className="sm:col-span-5">
+                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                      ID / Nama Operator WA
+                    </label>
+                    <input
+                      type="text"
+                      value={waAliasDraftKey}
+                      onChange={(e) => setWaAliasDraftKey(e.target.value)}
+                      placeholder="mis. . | 120363410159735625@g.us atau 62812..."
+                      className="w-full px-2.5 min-h-[38px] text-xs font-mono bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+                    />
+                  </div>
+                  <div className="sm:col-span-4">
+                    <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                      Akun WMS Tujuan
+                    </label>
+                    <select
+                      value={waAliasDraftTarget}
+                      onChange={(e) => setWaAliasDraftTarget(e.target.value)}
+                      className="w-full px-2.5 min-h-[38px] text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 font-semibold focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+                    >
+                      <option value="">-- Pilih Akun --</option>
+                      {knownUsers.map((u) => (
+                        <option key={u.username} value={u.username}>
+                          {u.username.toUpperCase()} — {u.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-3">
+                    <button
+                      type="button"
+                      disabled={isSavingWaAliases || !waAliasDraftKey.trim() || !waAliasDraftTarget}
+                      onClick={handleSaveWaAliasRule}
+                      className="w-full px-3 min-h-[38px] text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      {isSavingWaAliases ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Save className="w-3.5 h-3.5" />
+                      )}
+                      <span>Simpan</span>
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={waAliasDraftNote}
+                  onChange={(e) => setWaAliasDraftNote(e.target.value)}
+                  placeholder="Catatan opsional (mis. HP gudang blok A)"
+                  className="w-full px-2.5 min-h-[34px] text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+                />
+              </div>
+
+              {/* Operator WA Terdeteksi Belum Ditautkan */}
+              {detectedUnmappedWaOperators.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Operator WA Terdeteksi Belum Tertaut ({detectedUnmappedWaOperators.length})
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {detectedUnmappedWaOperators.map((entry) => (
+                      <button
+                        key={entry.raw}
+                        type="button"
+                        onClick={() => setWaAliasDraftKey(entry.raw)}
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-mono bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                        title="Klik untuk isi otomatis ke kolom ID Operator WA"
+                      >
+                        <span className="truncate max-w-[220px]">{entry.raw}</span>
+                        <span className="text-[10px] font-bold opacity-75">({entry.count}x)</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Daftar Aturan Mapping Aktif */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Aturan Mapping Aktif ({waAliasRules.length})
+                </div>
+                {waAliasRules.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl">
+                    Belum ada mapping operator WA. Pilih ID dari daftar di atas atau ketik manual.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                    {waAliasRules.map((rule) => (
+                      <div
+                        key={rule.id}
+                        className="px-3 py-2.5 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                            {rule.matchKey}
+                          </div>
+                          <div className="text-[11px] text-indigo-600 dark:text-indigo-400 font-semibold mt-0.5">
+                            → {rule.targetName || rule.targetUsername.toUpperCase()} ({rule.targetUsername.toUpperCase()})
+                            {rule.note && (
+                              <span className="text-slate-400 font-normal"> · {rule.note}</span>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isSavingWaAliases}
+                          onClick={() => handleDeleteWaAliasRule(rule.id, rule.matchKey)}
+                          className="px-2 py-1 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="px-4 sm:px-5 pt-3 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:pb-3.5 bg-slate-50/70 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsWaAliasModalOpen(false)}
+                className="px-4 min-h-[38px] text-xs font-semibold bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl transition-colors cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 });
