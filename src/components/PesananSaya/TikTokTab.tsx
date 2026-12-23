@@ -23,6 +23,7 @@ import {
   User,
   MapPin,
   Copy,
+  Check,
   ChevronDown,
   ChevronUp,
   ScanBarcode,
@@ -33,6 +34,12 @@ import {
 import QRCode from 'qrcode';
 import { UserSession, ProductItem } from '../../types';
 import { StickyTableScrollContainer } from './StickyTableScrollContainer';
+import { OnlineOrderPackingStatus } from './OnlineOrderPackingStatus';
+import {
+  fetchOnlinePackingIndex,
+  lookupOnlinePackingInfo,
+  type ManualAlterPackingInfo,
+} from '../../services/universalFulfilmentScanService';
 import { ResponsiveMenuPopover } from '../common/ResponsiveMenuPopover';
 import { canAccessPickingObstacles, isSuperadmin } from '../../services/permissions';
 import { playSuccessBeep, playErrorBeep } from '../../services/audio';
@@ -504,6 +511,23 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
   const [reprintModalMode, setReprintModalMode] = useState<'checklist' | 'picking_sj' | 'label_a6' | null>(null);
   const [showHandoverModal, setShowHandoverModal] = useState(false);
   const [detailOrder, setDetailOrder] = useState<OnlineOrder | null>(null);
+  const [onlinePackingIndex, setOnlinePackingIndex] = useState<Map<string, ManualAlterPackingInfo>>(
+    () => new Map()
+  );
+  const [copiedOrderNo, setCopiedOrderNo] = useState<string | null>(null);
+
+  const handleCopyOrderNo = useCallback((orderNo: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (!orderNo) return;
+    try {
+      navigator.clipboard.writeText(orderNo);
+      setCopiedOrderNo(orderNo);
+      setTimeout(() => setCopiedOrderNo((prev) => (prev === orderNo ? null : prev)), 1800);
+      onShowToast(`No. pesanan ${orderNo} disalin`, 'info');
+    } catch {
+      onShowToast('Gagal menyalin nomor pesanan', 'warning');
+    }
+  }, [onShowToast]);
   const [actionOrder, setActionOrder] = useState<OnlineOrder | null>(null);
   const [deleteConfirmOrders, setDeleteConfirmOrders] = useState<OnlineOrder[] | null>(null);
   const [deletingOrders, setDeletingOrders] = useState(false);
@@ -714,6 +738,19 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
 
   useEffect(() => {
     loadAll(false);
+    fetchOnlinePackingIndex(false)
+      .then((m) => setOnlinePackingIndex(m))
+      .catch(() => {});
+
+    const onPackUpdated = () => {
+      fetchOnlinePackingIndex(false)
+        .then((m) => setOnlinePackingIndex(m))
+        .catch(() => {});
+    };
+    window.addEventListener('wms_universal_packing_updated', onPackUpdated);
+    return () => {
+      window.removeEventListener('wms_universal_packing_updated', onPackUpdated);
+    };
   }, []);
 
   const loadAllRef = useRef(loadAll);
@@ -2868,8 +2905,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                             return (
                               <tr
                                 key={`${order.id}-item-${itemIdx}`}
-                                onClick={() => setDetailOrder(order)}
-                                className={`${zebraBg} hover:bg-indigo-50/40 dark:hover:bg-slate-800/70 cursor-pointer transition-colors ${
+                                className={`${zebraBg} hover:bg-indigo-50/40 dark:hover:bg-slate-800/70 transition-colors ${
                                   itemIdx === 0 ? isFirstRowGroupBorder : 'border-t border-slate-200 dark:border-slate-800'
                                 }`}
                               >
@@ -2916,11 +2952,28 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                                               </span>
                                             )}
                                           </div>
-                                          <div
-                                            className="font-mono font-bold text-[11px] text-slate-900 dark:text-white break-all mt-1"
-                                            title={order.order_no}
-                                          >
-                                            {order.order_no}
+                                          <div className="flex items-start gap-1 mt-1 min-w-0">
+                                            <button
+                                              type="button"
+                                              onClick={() => setDetailOrder(order)}
+                                              className="font-mono font-bold text-[11px] text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline text-left break-all cursor-pointer"
+                                              title="Klik untuk melihat detail pesanan"
+                                            >
+                                              {order.order_no}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={(e) => handleCopyOrderNo(order.order_no, e)}
+                                              className="p-0.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 rounded cursor-pointer shrink-0 transition-colors"
+                                              title="Salin nomor pesanan"
+                                              aria-label={`Salin ${order.order_no}`}
+                                            >
+                                              {copiedOrderNo === order.order_no ? (
+                                                <Check className="w-3 h-3 text-emerald-500" />
+                                              ) : (
+                                                <Copy className="w-3 h-3" />
+                                              )}
+                                            </button>
                                           </div>
                                           <div className="mt-1">{renderChannelBadge(order.order_source)}</div>
                                           {order.batch_id && (
@@ -2989,6 +3042,11 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                                           </span>
                                         </div>
                                       )}
+                                      <OnlineOrderPackingStatus
+                                        order={order}
+                                        packInfo={lookupOnlinePackingInfo(onlinePackingIndex, order)}
+                                        pickSummaryLabel={pickSummaryBadge?.label}
+                                      />
                                       <div
                                         className="font-mono text-[10px] text-slate-700 dark:text-slate-200 break-all"
                                         title={order.tracking_no}
@@ -3237,8 +3295,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
 
                           {hasExpandRow && (
                             <tr
-                              onClick={() => setDetailOrder(order)}
-                              className={`${zebraBg} border-t border-slate-200 dark:border-slate-800 cursor-pointer`}
+                              className={`${zebraBg} border-t border-slate-200 dark:border-slate-800`}
                             >
                               <td colSpan={showLokasiCol ? 4 : 3} className="py-1 px-2 border-r border-slate-200 dark:border-slate-700/80">
                                 <button
@@ -3281,8 +3338,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                 return (
                   <div
                     key={order.id}
-                    onClick={() => setDetailOrder(order)}
-                    className={`p-3 flex items-start justify-between gap-2.5 active:bg-slate-50 dark:active:bg-slate-800/50 ${accent.borderLeft}`}
+                    className={`p-3 flex items-start justify-between gap-2.5 ${accent.borderLeft}`}
                   >
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
@@ -3316,7 +3372,34 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                             {pickSummaryBadge.label}
                           </span>
                         )}
-                        <span className="font-mono text-slate-500">{order.order_no}</span>
+                        <div className="inline-flex items-center gap-1 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => setDetailOrder(order)}
+                            className="font-mono text-slate-700 dark:text-slate-200 font-semibold hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline cursor-pointer"
+                            title="Klik untuk melihat detail pesanan"
+                          >
+                            {order.order_no}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => handleCopyOrderNo(order.order_no, e)}
+                            className="p-0.5 text-slate-400 hover:text-indigo-600 rounded cursor-pointer shrink-0"
+                            title="Salin nomor pesanan"
+                          >
+                            {copiedOrderNo === order.order_no ? (
+                              <Check className="w-3 h-3 text-emerald-500" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                          </button>
+                        </div>
+                        <OnlineOrderPackingStatus
+                          order={order}
+                          packInfo={lookupOnlinePackingInfo(onlinePackingIndex, order)}
+                          pickSummaryLabel={pickSummaryBadge?.label}
+                          compact
+                        />
                         {showDeadlineCol && order.ship_by_deadline && (
                           <OnlineDeadlineCountdown
                             deadlineStr={order.ship_by_deadline}
@@ -3373,8 +3456,7 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
               return (
                 <div
                   key={order.id}
-                  onClick={() => setDetailOrder(order)}
-                  className={`rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs flex flex-col divide-y divide-slate-100 dark:divide-slate-800 cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors ${accent.borderLeft}`}
+                  className={`rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs flex flex-col divide-y divide-slate-100 dark:divide-slate-800 transition-colors ${accent.borderLeft}`}
                 >
                   {/* 1. Header */}
                   <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
@@ -3407,10 +3489,27 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                         </span>
                       )}
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-xs font-bold text-slate-900 dark:text-white truncate">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => setDetailOrder(order)}
+                            className="font-mono text-xs font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline truncate cursor-pointer text-left"
+                            title="Klik untuk melihat detail pesanan"
+                          >
                             {order.order_no}
-                          </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => handleCopyOrderNo(order.order_no, e)}
+                            className="p-0.5 text-slate-400 hover:text-indigo-600 rounded cursor-pointer shrink-0"
+                            title="Salin nomor pesanan"
+                          >
+                            {copiedOrderNo === order.order_no ? (
+                              <Check className="w-3 h-3 text-emerald-500" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                          </button>
                           {renderChannelBadge(order.order_source)}
                         </div>
                         <div className="text-[10px] text-slate-500 dark:text-slate-400">
@@ -3427,6 +3526,12 @@ export const TikTokTab: React.FC<TikTokTabProps> = ({
                           {pickSummaryBadge.label}
                         </span>
                       )}
+                      <OnlineOrderPackingStatus
+                        order={order}
+                        packInfo={lookupOnlinePackingInfo(onlinePackingIndex, order)}
+                        pickSummaryLabel={pickSummaryBadge?.label}
+                        compact
+                      />
                     </div>
                   </div>
 

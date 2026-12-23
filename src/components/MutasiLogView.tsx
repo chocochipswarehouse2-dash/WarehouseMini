@@ -216,9 +216,19 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
   const [waAliasDraftKey, setWaAliasDraftKey] = useState('');
   const [waAliasDraftTarget, setWaAliasDraftTarget] = useState('');
   const [waAliasDraftNote, setWaAliasDraftNote] = useState('');
+  const [waAliasFeedback, setWaAliasFeedback] = useState<{ type: 'success' | 'error' | 'info'; msg: string } | null>(null);
   const [isSavingWaAliases, setIsSavingWaAliases] = useState(false);
   const [knownUsers, setKnownUsers] = useState<Array<{ username: string; name: string }>>(() => getKnownUserOptions());
   const hasLoadedUsersForAliasRef = useRef(false);
+
+  // Filter Modal Multi-Choice Type Dropdown & Double-Protection Bulk Delete Modal
+  const [isTypeDropdownOpen, setIsTypeDropdownOpen] = useState(false);
+  const [deleteFilteredGuard, setDeleteFilteredGuard] = useState<{
+    isOpen: boolean;
+    count: number;
+    acknowledged: boolean;
+    confirmText: string;
+  }>({ isOpen: false, count: 0, acknowledged: false, confirmText: '' });
 
   // Mode Ringkas Baku (Always Enabled as Standard WMS View)
   const isConsolidatedMode = true;
@@ -424,6 +434,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
   const openWaAliasModal = (prefillOperator?: string) => {
     setWaAliasRules(loadLocalWaOperatorAliases());
     setKnownUsers(getKnownUserOptions());
+    setWaAliasFeedback(null);
     if (prefillOperator && prefillOperator.trim()) {
       setWaAliasDraftKey(prefillOperator.trim());
       const existing = resolveWaOperatorAlias(prefillOperator.trim());
@@ -433,6 +444,9 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
       }
     }
     setIsWaAliasModalOpen(true);
+    fetchWaOperatorAliases(false)
+      .then((rules) => setWaAliasRules(rules))
+      .catch(() => {});
   };
 
   const detectedUnmappedWaOperators = useMemo(() => {
@@ -477,6 +491,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
       ...waAliasRules.filter((r) => r.matchKey.trim().toLowerCase() !== cleanKey.toLowerCase()),
     ];
     setIsSavingWaAliases(true);
+    setWaAliasFeedback(null);
     try {
       const actor = session?.username || session?.name || 'Admin WMS';
       const res = await saveWaOperatorAliases(nextRules, actor);
@@ -486,11 +501,13 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
         setWaAliasDraftTarget('');
         setWaAliasDraftNote('');
         setAliasRevision((r) => r + 1);
-        if (onNotify) {
-          onNotify(`Berhasil menautkan "${cleanKey}" ke ${nextRule.targetName} (${cleanTarget.toUpperCase()}).`, 'success');
-        }
-      } else if (onNotify) {
-        onNotify(res.error || 'Gagal menyimpan mapping operator WA.', 'error');
+        const msg = `Berhasil menautkan "${cleanKey}" ke ${nextRule.targetName} (${cleanTarget.toUpperCase()}).`;
+        setWaAliasFeedback({ type: 'success', msg });
+        if (onNotify) onNotify(msg, 'success');
+      } else {
+        const msg = res.error || 'Gagal menyimpan mapping operator WA.';
+        setWaAliasFeedback({ type: 'error', msg });
+        if (onNotify) onNotify(msg, 'error');
       }
     } finally {
       setIsSavingWaAliases(false);
@@ -498,17 +515,25 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
   };
 
   const handleDeleteWaAliasRule = async (ruleId: string, label: string) => {
-    const nextRules = waAliasRules.filter((r) => r.id !== ruleId);
+    const cleanLabel = label.trim().toLowerCase();
+    const nextRules = waAliasRules.filter(
+      (r) => r.id !== ruleId && r.matchKey.trim().toLowerCase() !== cleanLabel
+    );
     setIsSavingWaAliases(true);
+    setWaAliasFeedback(null);
     try {
       const actor = session?.username || session?.name || 'Admin WMS';
       const res = await saveWaOperatorAliases(nextRules, actor);
       if (res.success) {
         setWaAliasRules(res.rules);
         setAliasRevision((r) => r + 1);
-        if (onNotify) onNotify(`Mapping "${label}" dihapus.`, 'info');
-      } else if (onNotify) {
-        onNotify(res.error || 'Gagal menghapus mapping.', 'error');
+        const msg = `Mapping "${label}" berhasil dihapus dari server.`;
+        setWaAliasFeedback({ type: 'info', msg });
+        if (onNotify) onNotify(msg, 'info');
+      } else {
+        const msg = res.error || 'Gagal menghapus mapping.';
+        setWaAliasFeedback({ type: 'error', msg });
+        if (onNotify) onNotify(msg, 'error');
       }
     } finally {
       setIsSavingWaAliases(false);
@@ -1139,47 +1164,57 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
     });
   };
 
-  // Delete All Filtered
+  // Delete All Filtered (Double-Protection Guard — No Undo)
+  const hasRealFilterForDelete = activeFilterCount > 0 || debouncedSearch.trim().length > 0;
+
   const handleDeleteFiltered = () => {
     if (filteredLogs.length === 0) return;
-    
-    setConfirmModal({
-      title: 'Hapus Semua Hasil Filter',
-      message: `PERINGATAN: Anda akan menghapus ${filteredLogs.length} baris mutasi secara permanen sesuai filter pencarian yang aktif saat ini. Yakin lanjutkan?`,
-      confirmLabel: 'Hapus Semua Filtered',
-      isDanger: true,
-      onConfirm: async () => {
-        setConfirmModal(null);
-        setIsActionLoading(true);
-        setIsBulkMenuOpen(false);
-        showGlobalLoading('Menghapus hasil filter...');
-
-        const idsArray = filteredLogs.map(l => l.id).filter(id => id != null) as (string | number)[];
-        const idsSet = new Set(idsArray);
-        
-        try {
-          const res = await deleteLogProdukBatch(idsArray);
-          if (res.success) {
-            setLogs((prev) => prev.filter((it) => !idsSet.has(it.id!)));
-            setSelectedIds(new Set());
-            if (onNotify) {
-              if (res.count > 0) {
-                onNotify(`${res.count} item mutasi hasil filter berhasil dihapus.`, 'success');
-              } else {
-                onNotify('Item hasil filter berhasil dibersihkan dari tampilan.', 'info');
-              }
-            }
-          } else {
-            if (onNotify) onNotify(`Gagal menghapus item: ${res.error}`, 'error');
-          }
-        } catch (err: any) {
-          if (onNotify) onNotify(`Error: ${err.message}`, 'error');
-        } finally {
-          setIsActionLoading(false);
-          hideGlobalLoading();
-        }
-      },
+    if (!hasRealFilterForDelete) {
+      if (onNotify) onNotify('Aktifkan minimal 1 filter atau kata kunci pencarian sebelum hapus massal.', 'warning');
+      return;
+    }
+    setDeleteFilteredGuard({
+      isOpen: true,
+      count: filteredLogs.length,
+      acknowledged: false,
+      confirmText: '',
     });
+  };
+
+  const executeConfirmedDeleteFiltered = async () => {
+    const expectedPhrase = `HAPUS ${deleteFilteredGuard.count}`;
+    if (!deleteFilteredGuard.acknowledged || deleteFilteredGuard.confirmText.trim().toUpperCase() !== expectedPhrase) {
+      return;
+    }
+    setDeleteFilteredGuard({ isOpen: false, count: 0, acknowledged: false, confirmText: '' });
+    setIsActionLoading(true);
+    setIsBulkMenuOpen(false);
+    showGlobalLoading('Menghapus hasil filter...');
+
+    const idsArray = filteredLogs.map((l) => l.id).filter((id) => id != null) as (string | number)[];
+    const idsSet = new Set(idsArray);
+
+    try {
+      const res = await deleteLogProdukBatch(idsArray);
+      if (res.success) {
+        setLogs((prev) => prev.filter((it) => !idsSet.has(it.id!)));
+        setSelectedIds(new Set());
+        if (onNotify) {
+          if (res.count > 0) {
+            onNotify(`${res.count} item mutasi hasil filter berhasil dihapus.`, 'success');
+          } else {
+            onNotify('Item hasil filter berhasil dibersihkan dari tampilan.', 'info');
+          }
+        }
+      } else {
+        if (onNotify) onNotify(`Gagal menghapus item: ${res.error}`, 'error');
+      }
+    } catch (err: any) {
+      if (onNotify) onNotify(`Error: ${err.message}`, 'error');
+    } finally {
+      setIsActionLoading(false);
+      hideGlobalLoading();
+    }
   };
 
   // Delete By Date Range
@@ -1333,17 +1368,14 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
     });
   };
 
-  const quickTypeTabs: { id: string; label: string; values: string[] }[] = [
-    { id: 'ALL', label: 'Semua', values: ['ALL'] },
-    { id: 'IN', label: 'Masuk (IN)', values: ['IN'] },
-    { id: 'OUT', label: 'Keluar (OUT)', values: ['OUT'] },
-    { id: 'SO', label: 'Opname (SO)', values: ['SO'] },
-    { id: 'ADJ', label: 'Adjustment', values: ['ADJ_IN', 'ADJ_OUT'] },
-  ];
-
-  const isQuickTabActive = (values: string[]) => {
-    if (values.includes('ALL')) return typeFilters.includes('ALL') || typeFilters.length === 0;
-    return values.length === typeFilters.length && values.every((v) => typeFilters.includes(v));
+  const formatDateParts = (iso?: string) => {
+    if (!iso) return { date: '-', time: '' };
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return { date: '-', time: '' };
+    return {
+      date: d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' }),
+      time: d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+    };
   };
 
   return (
@@ -1577,26 +1609,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
           </div>
         </div>
 
-        {/* ROW 3: Horizontal-Swipe Quick Type Filter Strip */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
-          {quickTypeTabs.map((tab) => {
-            const active = isQuickTabActive(tab.values);
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setTypeFilters(tab.values)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-                  active
-                    ? 'bg-indigo-600 text-white shadow-2xs'
-                    : 'bg-slate-100/80 hover:bg-slate-200/70 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+        {/* Tipe Mutasi dipindahkan ke dropdown multi-choice di dalam menu Filter */}
 
         {/* Active Secondary Filter Chips (Only shown when real filters or search are active) */}
         {(activeFilterCount > 0 || searchQuery.trim().length > 0) && (
@@ -2083,53 +2096,55 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                   </table>
                 </div>
 
-                {/* DESKTOP STRUCTURED INVENTORY-STYLE TABLE */}
+                {/* DESKTOP STRUCTURED INVENTORY-STYLE TABLE (Fluid Anti-Clip + 2-Line Waktu + Sticky Aksi) */}
                 <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full min-w-[1160px] text-left text-xs border-collapse table-fixed [&_th]:overflow-hidden [&_td]:overflow-hidden">
-                    <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-[#121824] text-slate-600 dark:text-slate-300 text-[10.5px] font-extrabold uppercase tracking-wider border-b-2 border-slate-300 dark:border-slate-600">
+                  <table className="w-full text-left text-xs border-collapse table-fixed [&_th]:overflow-hidden [&_td]:overflow-hidden">
+                    <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-[#121824] text-slate-600 dark:text-slate-300 text-[10px] font-extrabold uppercase tracking-wider border-b-2 border-slate-300 dark:border-slate-600">
                       <tr>
-                        <th className="py-2.5 px-2 w-[3%] text-center border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1 w-[2.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
                           <input
                             type="checkbox"
-                            className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 cursor-pointer"
+                            className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 cursor-pointer"
                             checked={allCurrentIds.size > 0 && selectedIds.size >= allCurrentIds.size}
                             onChange={toggleSelectAll}
                           />
                         </th>
-                        <th className="py-2.5 px-2 w-[6.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1 w-[6.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
                           Type
                         </th>
-                        <th className="py-2.5 px-2 w-[8%] border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1.5 w-[6.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
                           Waktu
                         </th>
-                        <th className="py-2.5 px-2 w-[11.5%] border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1.5 w-[11.5%] border-r border-slate-300/80 dark:border-slate-700">
                           SKU
                         </th>
-                        <th className="py-2.5 px-2.5 w-[16.5%] border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1.5 w-[16.5%] border-r border-slate-300/80 dark:border-slate-700">
                           Nama Produk
                         </th>
-                        <th className="py-2.5 px-1.5 w-[4.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1 w-[4%] text-center border-r border-slate-300/80 dark:border-slate-700">
                           Size
                         </th>
-                        <th className="py-2.5 px-1.5 w-[5.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1 w-[5%] text-center border-r border-slate-300/80 dark:border-slate-700">
                           Qty
                         </th>
-                        <th className="py-2.5 px-1.5 w-[5.5%] text-center bg-slate-200/45 dark:bg-slate-800/50 border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1 w-[5%] text-center bg-slate-200/45 dark:bg-slate-800/50 border-r border-slate-300/80 dark:border-slate-700">
                           Stok
                         </th>
-                        <th className="py-2.5 px-2 w-[8%] border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1.5 w-[7.5%] border-r border-slate-300/80 dark:border-slate-700">
                           Area
                         </th>
-                        <th className="py-2.5 px-2 w-[7.5%] border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1.5 w-[7.5%] border-r border-slate-300/80 dark:border-slate-700">
                           Lokasi
                         </th>
-                        <th className="py-2.5 px-2 w-[11%] border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1.5 w-[12.5%] border-r border-slate-300/80 dark:border-slate-700">
                           Operator
                         </th>
-                        <th className="py-2.5 px-2 w-[9.5%] border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1.5 w-[11.5%] border-r border-slate-300/80 dark:border-slate-700">
                           Invoice
                         </th>
-                        <th className="py-2.5 px-1 w-[3%] text-center">Aksi</th>
+                        <th className="py-2 px-1 w-[3.5%] text-center sticky right-0 z-10 bg-slate-100 dark:bg-[#121824] border-l border-slate-300/80 dark:border-slate-700">
+                          Aksi
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -2151,6 +2166,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                           item.operator && item.operator !== formattedOperator
                             ? `${formattedOperator} (Asli: ${item.operator})`
                             : formattedOperator;
+                        const timeParts = formatDateParts(item.created_at);
 
                         return (
                           <tr
@@ -2161,10 +2177,10 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                                 : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
                             }`}
                           >
-                            <td className="py-2.5 px-2 text-center border-r border-slate-200 dark:border-slate-800">
+                            <td className="py-2 px-1 text-center border-r border-slate-200 dark:border-slate-800">
                               <input
                                 type="checkbox"
-                                className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 cursor-pointer"
+                                className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 cursor-pointer"
                                 checked={isSelected}
                                 onChange={() =>
                                   toggleSelection(item.merged_ids && item.merged_ids.length > 0 ? item.merged_ids : item.id!)
@@ -2173,33 +2189,39 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                             </td>
 
                             {/* Type */}
-                            <td className="py-2.5 px-1.5 text-center border-r border-slate-200 dark:border-slate-800">
+                            <td className="py-2 px-1 text-center border-r border-slate-200 dark:border-slate-800">
                               <span
-                                className={`inline-flex items-center gap-1 max-w-full px-1.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${style.badge}`}
+                                className={`inline-flex items-center gap-1 max-w-full px-1.5 py-0.5 rounded-md text-[9.5px] font-bold uppercase tracking-wider ${style.badge}`}
                               >
                                 <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
                                 <span className="truncate">{item.type}</span>
                               </span>
                             </td>
 
-                            {/* Waktu */}
-                            <td className="py-2.5 px-2 whitespace-nowrap border-r border-slate-200 dark:border-slate-800">
-                              <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono tabular-nums truncate">
-                                {formatShortTime(item.created_at)}
+                            {/* Waktu (2 baris ringkas agar tidak terpotong saat zoom in) */}
+                            <td
+                              className="py-2 px-1 text-center border-r border-slate-200 dark:border-slate-800"
+                              title={formatShortTime(item.created_at)}
+                            >
+                              <div className="text-[10.5px] leading-tight text-slate-700 dark:text-slate-200 font-semibold whitespace-nowrap">
+                                {timeParts.date}
+                              </div>
+                              <div className="text-[10px] leading-tight text-slate-500 dark:text-slate-400 font-mono tabular-nums whitespace-nowrap mt-0.5">
+                                {timeParts.time}
                               </div>
                             </td>
 
                             {/* SKU */}
-                            <td className="py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
-                              <div className="font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate select-all" title={item.sku}>
+                            <td className="py-2 px-1.5 border-r border-slate-200 dark:border-slate-800">
+                              <div className="font-mono text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 truncate select-all" title={item.sku}>
                                 {item.sku}
                               </div>
                             </td>
 
                             {/* Nama Produk */}
-                            <td className="py-2.5 px-2.5 border-r border-slate-200 dark:border-slate-800">
+                            <td className="py-2 px-1.5 border-r border-slate-200 dark:border-slate-800">
                               <span
-                                className="font-bold text-[12px] text-slate-900 dark:text-slate-100 leading-snug line-clamp-2"
+                                className="font-bold text-[11.5px] text-slate-900 dark:text-slate-100 leading-snug line-clamp-2 break-words"
                                 title={displayName}
                               >
                                 {displayName}
@@ -2207,21 +2229,21 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                             </td>
 
                             {/* Size */}
-                            <td className="py-2.5 px-1.5 text-center border-r border-slate-200 dark:border-slate-800">
+                            <td className="py-2 px-1 text-center border-r border-slate-200 dark:border-slate-800">
                               {displaySize ? (
-                                <span className="inline-flex px-1.5 py-0.5 rounded font-mono text-[10.5px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 max-w-full truncate leading-none">
+                                <span className="inline-flex px-1 py-0.5 rounded font-mono text-[10px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 max-w-full truncate leading-none">
                                   {displaySize}
                                 </span>
                               ) : (
-                                <span className="text-slate-400 text-[11px]">-</span>
+                                <span className="text-slate-400 text-[10.5px]">-</span>
                               )}
                             </td>
 
                             {/* Qty */}
                             <td
-                              className={`py-2.5 px-1.5 text-center whitespace-nowrap font-mono tabular-nums border-r border-slate-200 dark:border-slate-800 ${style.cellBg}`}
+                              className={`py-2 px-1 text-center whitespace-nowrap font-mono tabular-nums border-r border-slate-200 dark:border-slate-800 ${style.cellBg}`}
                             >
-                              <span className={`font-black text-[12.5px] ${style.qty}`}>
+                              <span className={`font-black text-[12px] ${style.qty}`}>
                                 {style.prefix}
                                 {item.qty}
                               </span>
@@ -2229,11 +2251,11 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
 
                             {/* Stok */}
                             <td
-                              className="py-2.5 px-1.5 text-center whitespace-nowrap font-mono tabular-nums bg-slate-50/70 dark:bg-slate-800/35 border-r border-slate-200 dark:border-slate-800"
+                              className="py-2 px-1 text-center whitespace-nowrap font-mono tabular-nums bg-slate-50/70 dark:bg-slate-800/35 border-r border-slate-200 dark:border-slate-800"
                               title={`Sisa stok di ${item.lokasi || 'rak'} saat transaksi: ${stokSaatItu} pcs`}
                             >
                               <span
-                                className={`font-black text-[12.5px] ${
+                                className={`font-black text-[12px] ${
                                   stokSaatItu < 0
                                     ? 'text-rose-600 dark:text-rose-400'
                                     : stokSaatItu === 0
@@ -2246,10 +2268,10 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                             </td>
 
                             {/* Area */}
-                            <td className="py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
+                            <td className="py-2 px-1.5 border-r border-slate-200 dark:border-slate-800">
                               <div className="max-w-full truncate">
                                 {isLocAnomaly ? (
-                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded border text-[9.5px] font-bold uppercase leading-none bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 max-w-full truncate">
+                                  <span className="inline-flex items-center px-1 py-0.5 rounded border text-[9px] font-bold uppercase leading-none bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 max-w-full truncate">
                                     Anomali
                                   </span>
                                 ) : (
@@ -2259,9 +2281,9 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                             </td>
 
                             {/* Lokasi */}
-                            <td className="py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
+                            <td className="py-2 px-1.5 border-r border-slate-200 dark:border-slate-800">
                               <span
-                                className={`inline-flex items-center max-w-full truncate px-1.5 py-0.5 rounded-md text-[11px] font-mono font-bold border ${
+                                className={`inline-flex items-center max-w-full truncate px-1.5 py-0.5 rounded-md text-[10.5px] font-mono font-bold border ${
                                   isLocAnomaly
                                     ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
                                     : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700'
@@ -2273,24 +2295,24 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                             </td>
 
                             {/* Operator & Catatan */}
-                            <td className="py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
-                              <div className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200 text-[11px] min-w-0">
+                            <td className="py-2 px-1.5 border-r border-slate-200 dark:border-slate-800">
+                              <div className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200 text-[10.5px] min-w-0">
                                 <User className="w-3 h-3 text-slate-400 shrink-0" />
                                 <span className="truncate" title={operatorTooltip}>
                                   {formattedOperator}
                                 </span>
                               </div>
                               {item.keterangan && (
-                                <div className="text-[10px] text-slate-400 truncate italic mt-0.5" title={item.keterangan}>
+                                <div className="text-[9.5px] text-slate-400 truncate italic mt-0.5" title={item.keterangan}>
                                   &ldquo;{item.keterangan}&rdquo;
                                 </div>
                               )}
                             </td>
 
                             {/* Invoice */}
-                            <td className="py-2.5 px-2 border-r border-slate-200 dark:border-slate-800">
-                              <div className="flex items-center gap-1 min-w-0">
-                                <span className="font-mono font-semibold text-slate-800 dark:text-slate-100 text-[10.5px] truncate select-all" title={item.invoice || '-'}>
+                            <td className="py-2 px-1.5 border-r border-slate-200 dark:border-slate-800">
+                              <div className="flex items-center gap-0.5 min-w-0">
+                                <span className="font-mono font-semibold text-slate-800 dark:text-slate-100 text-[10px] truncate select-all" title={item.invoice || '-'}>
                                   {item.invoice || '-'}
                                 </span>
                                 {item.invoice && item.invoice !== '-' && (
@@ -2318,8 +2340,14 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                               </div>
                             </td>
 
-                            {/* Aksi */}
-                            <td className="py-2.5 px-1 text-center whitespace-nowrap">
+                            {/* Aksi (Sticky Right agar tidak pernah tenggelam saat zoom in) */}
+                            <td
+                              className={`py-2 px-1 text-center whitespace-nowrap sticky right-0 z-10 border-l border-slate-200 dark:border-slate-800 ${
+                                isSelected
+                                  ? 'bg-indigo-50 dark:bg-indigo-950'
+                                  : 'bg-white dark:bg-[#0E1420]'
+                              }`}
+                            >
                               <button
                                 type="button"
                                 onClick={() => setActionSheetLog(item)}
@@ -2947,50 +2975,82 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                 </div>
               </div>
 
-              {/* 3. Jenis Mutasi */}
-              <div>
+              {/* 3. Jenis Mutasi (Dropdown Multiple Choice) */}
+              <div className="relative">
                 <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1.5 uppercase tracking-wider">
-                  Jenis Mutasi
+                  Tipe Mutasi (Multiple Choice)
                 </label>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setTypeFilters(['ALL'])}
-                    className={`px-3 min-h-[36px] rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
-                      typeFilters.includes('ALL')
-                        ? 'bg-indigo-600 border-indigo-600 text-white'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    Semua
-                  </button>
-                  {['IN', 'OUT', 'ADJ_IN', 'ADJ_OUT', 'SO'].map((val) => {
-                    const active = typeFilters.includes(val) && !typeFilters.includes('ALL');
-                    return (
+                {(() => {
+                  const typeOptions = [
+                    { val: 'IN', label: 'Masuk (IN)' },
+                    { val: 'OUT', label: 'Keluar (OUT)' },
+                    { val: 'SO', label: 'Opname (SO)' },
+                    { val: 'ADJ_IN', label: 'Adjustment Masuk (ADJ_IN)' },
+                    { val: 'ADJ_OUT', label: 'Adjustment Keluar (ADJ_OUT)' },
+                  ];
+                  const isAllSelected = typeFilters.includes('ALL') || typeFilters.length === 0;
+                  const summaryLabel = isAllSelected
+                    ? 'Semua Tipe Mutasi'
+                    : typeFilters.join(', ');
+                  return (
+                    <>
                       <button
-                        key={val}
                         type="button"
-                        onClick={() => {
-                          setTypeFilters((prev) => {
-                            const withoutAll = prev.filter((p) => p !== 'ALL');
-                            if (withoutAll.includes(val)) {
-                              const next = withoutAll.filter((p) => p !== val);
-                              return next.length === 0 ? ['ALL'] : next;
-                            }
-                            return [...withoutAll, val];
-                          });
-                        }}
-                        className={`px-3 min-h-[36px] rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-500 text-indigo-700 dark:text-indigo-300'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
-                        }`}
+                        onClick={() => setIsTypeDropdownOpen((o) => !o)}
+                        className="w-full px-3 min-h-[40px] bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 font-semibold flex items-center justify-between gap-2 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
                       >
-                        {val}
+                        <span className="truncate">{summaryLabel}</span>
+                        <ChevronDown
+                          className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+                            isTypeDropdownOpen ? 'rotate-180' : ''
+                          }`}
+                        />
                       </button>
-                    );
-                  })}
-                </div>
+                      {isTypeDropdownOpen && (
+                        <div className="mt-1.5 p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg space-y-1">
+                          <label className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer font-bold text-slate-800 dark:text-slate-100">
+                            <input
+                              type="checkbox"
+                              checked={isAllSelected}
+                              onChange={() => setTypeFilters(['ALL'])}
+                              className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
+                            />
+                            <span>Semua Tipe</span>
+                          </label>
+                          <div className="border-t border-slate-100 dark:border-slate-800 my-1" />
+                          {typeOptions.map((opt) => {
+                            const checked = !isAllSelected && typeFilters.includes(opt.val);
+                            return (
+                              <label
+                                key={opt.val}
+                                className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer text-slate-700 dark:text-slate-200 font-medium"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    setTypeFilters((prev) => {
+                                      const withoutAll = prev.filter((p) => p !== 'ALL');
+                                      const next = withoutAll.includes(opt.val)
+                                        ? withoutAll.filter((p) => p !== opt.val)
+                                        : [...withoutAll, opt.val];
+                                      if (next.length === 0 || next.length === typeOptions.length) {
+                                        return ['ALL'];
+                                      }
+                                      return next;
+                                    });
+                                  }}
+                                  className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
+                                />
+                                <span>{opt.label}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
 
               {/* 4. Area Gudang */}
@@ -3039,16 +3099,17 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
               {userIsAdmin && (
                 <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
                   <label className="block text-[10px] font-bold text-rose-600 dark:text-rose-400 uppercase tracking-wider">
-                    Aksi Administrator (Hapus Massal)
+                    Aksi Administrator (Hapus Massal — Tidak Bisa Undo)
                   </label>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
+                      disabled={!hasRealFilterForDelete || filteredLogs.length === 0}
                       onClick={() => {
                         setIsFilterModalOpen(false);
                         handleDeleteFiltered();
                       }}
-                      className="min-h-[40px] px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-300 font-bold text-center cursor-pointer transition-colors"
+                      className="min-h-[40px] px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-300 font-bold text-center cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       Hapus Hasil Filter ({filteredLogs.length})
                     </button>
@@ -3063,6 +3124,11 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                       Rentang Tanggal...
                     </button>
                   </div>
+                  {!hasRealFilterForDelete && (
+                    <p className="text-[10.5px] text-amber-700 dark:text-amber-300">
+                      Aktifkan minimal 1 filter atau pencarian sebelum menggunakan hapus massal.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -3250,10 +3316,12 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                     {
                       id: 'delete-filtered',
                       label: 'Hapus Semua Hasil Filter',
-                      description: `${filteredLogs.length} baris log sesuai filter aktif`,
+                      description: hasRealFilterForDelete
+                        ? `${filteredLogs.length} baris log sesuai filter aktif (proteksi ganda)`
+                        : 'Aktifkan minimal 1 filter/pencarian terlebih dahulu',
                       icon: <Trash2 className="w-4 h-4" />,
                       tone: 'danger' as const,
-                      disabled: filteredLogs.length === 0,
+                      disabled: !hasRealFilterForDelete || filteredLogs.length === 0,
                       onClick: () => handleDeleteFiltered(),
                     },
                   ],
@@ -3287,6 +3355,20 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
             </div>
 
             <div className="p-4 overflow-y-auto flex-1 min-h-0 space-y-4">
+              {waAliasFeedback && (
+                <div
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold border ${
+                    waAliasFeedback.type === 'error'
+                      ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                      : waAliasFeedback.type === 'success'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-sky-50 dark:bg-sky-950/50 border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300'
+                  }`}
+                >
+                  {waAliasFeedback.msg}
+                </div>
+              )}
+
               {/* Form Tambah/Ubah Mapping */}
               <div className="p-3.5 rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
@@ -3417,6 +3499,93 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                 className="px-4 min-h-[38px] text-xs font-semibold bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl transition-colors cursor-pointer"
               >
                 Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: PROTEKSI GANDA HAPUS MASSAL HASIL FILTER (NO-UNDO GUARD) */}
+      {deleteFilteredGuard.isOpen && (
+        <div className="fixed inset-0 z-[140] bg-slate-950/70 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900 rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+            <div className="px-4 py-3 bg-rose-50 dark:bg-rose-950/50 border-b border-rose-200 dark:border-rose-900 flex items-center justify-between gap-2 shrink-0">
+              <h3 className="text-sm font-bold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>Konfirmasi Hapus Permanen</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() =>
+                  setDeleteFilteredGuard({ isOpen: false, count: 0, acknowledged: false, confirmText: '' })
+                }
+                className="w-8 h-8 rounded-lg text-rose-400 hover:text-rose-600 inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3 text-xs">
+              <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/70 text-rose-800 dark:text-rose-200 space-y-1">
+                <p className="font-bold">
+                  Anda akan menghapus <span className="font-mono underline">{deleteFilteredGuard.count.toLocaleString('id-ID')}</span> baris log secara permanen.
+                </p>
+                <p className="text-[11px] opacity-90">
+                  Tindakan ini <strong>tidak dapat dibatalkan (no undo)</strong> dan akan langsung memengaruhi perhitungan stok fisik.
+                </p>
+              </div>
+
+              <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deleteFilteredGuard.acknowledged}
+                  onChange={(e) =>
+                    setDeleteFilteredGuard((prev) => ({ ...prev, acknowledged: e.target.checked }))
+                  }
+                  className="mt-0.5 w-4 h-4 rounded text-rose-600 focus:ring-rose-500 shrink-0"
+                />
+                <span className="text-slate-700 dark:text-slate-200 font-semibold leading-snug">
+                  Saya paham penghapusan ini permanen dan tidak bisa di-undo.
+                </span>
+              </label>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Ketik <span className="font-mono text-rose-600 dark:text-rose-400">HAPUS {deleteFilteredGuard.count}</span> untuk konfirmasi:
+                </label>
+                <input
+                  type="text"
+                  value={deleteFilteredGuard.confirmText}
+                  onChange={(e) =>
+                    setDeleteFilteredGuard((prev) => ({ ...prev, confirmText: e.target.value }))
+                  }
+                  placeholder={`HAPUS ${deleteFilteredGuard.count}`}
+                  className="w-full px-3 min-h-[40px] text-xs font-mono font-bold uppercase bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-xl text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-rose-500 focus:outline-hidden"
+                />
+              </div>
+            </div>
+
+            <div className="px-4 py-3 bg-slate-50/70 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  setDeleteFilteredGuard({ isOpen: false, count: 0, acknowledged: false, confirmText: '' })
+                }
+                className="px-3.5 min-h-[38px] text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={
+                  !deleteFilteredGuard.acknowledged ||
+                  deleteFilteredGuard.confirmText.trim().toUpperCase() !== `HAPUS ${deleteFilteredGuard.count}`
+                }
+                onClick={executeConfirmedDeleteFiltered}
+                className="px-4 min-h-[38px] text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-xl inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Hapus Permanen</span>
               </button>
             </div>
           </div>

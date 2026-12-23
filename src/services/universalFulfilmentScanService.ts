@@ -1449,6 +1449,47 @@ export async function lookupUniversalOrderByCode(
     }
   }
 
+  // Fallback case-insensitive eksak (tanpa wildcard) pada tabel kecil Supabase A bila exact eq belum menemukan hasil
+  if (candidates.length === 0 && safeUpper.length >= 4 && !isOffline) {
+    const encIlike = encodeURIComponent(safeUpper);
+    const [ciManual, ciRetur, ciIg] = await Promise.all([
+      supabaseFetch<any[]>(
+        'manual_shipment',
+        'GET',
+        null,
+        `select=id,no_pesanan,nama_pengirim,nama_tujuan,no_telp_tujuan,alamat_tujuan,jasa_kirim,no_resi,no_transaksi_customer,status,notes_paket,items,created_at,updated_at&or=(no_pesanan.ilike.${encIlike},no_resi.ilike.${encIlike},no_transaksi_customer.ilike.${encIlike})&status=neq.DELETED&limit=5`
+      ).catch(() => [] as any[]),
+      supabaseFetch<any[]>(
+        'retur_barang',
+        'GET',
+        null,
+        `select=id,no_retur,no_pesanan_asal,outlet_order,nama_customer,no_hp,alamat_lengkap,opsi_pengiriman,no_resi,produk_pengganti,status,created_at,updated_at&or=(no_retur.ilike.${encIlike},no_resi.ilike.${encIlike},no_pesanan_asal.ilike.${encIlike})&status=neq.DELETED&limit=5`
+      ).catch(() => [] as any[]),
+      supabaseFetch<any[]>(
+        'ig_live_orders',
+        'GET',
+        null,
+        `select=no_pesanan,nama_pembeli,username_ig,no_telp,alamat_lengkap,ekspedisi,layanan,no_resi,status,items,updated_at&or=(no_pesanan.ilike.${encIlike},no_resi.ilike.${encIlike})&limit=5`
+      ).catch(() => [] as any[]),
+    ]);
+    for (const r of Array.isArray(ciRetur) ? ciRetur : []) {
+      const rCode = String(r?.no_retur || r?.no_pesanan || '').trim().toUpperCase();
+      if (rCode) returOrderNos.add(rCode);
+      pushCandidate(normalizeReturRow(r, options?.productCatalog));
+    }
+    for (const m of Array.isArray(ciManual) ? ciManual : []) {
+      const noPes = String(m?.no_pesanan || '').trim().toUpperCase();
+      if (noPes.startsWith('RTR-')) {
+        if (!returOrderNos.has(noPes)) pushCandidate(normalizeReturRow(m, options?.productCatalog));
+      } else {
+        pushCandidate(normalizeManualOrAlterRow(m, options?.productCatalog));
+      }
+    }
+    for (const ig of Array.isArray(ciIg) ? ciIg : []) {
+      pushCandidate(normalizeIgLiveRow(ig, options?.productCatalog));
+    }
+  }
+
   // Fallback ke cache lokal jika offline / error / belum ada hasil online
   let fromOfflineCache = false;
   if (candidates.length === 0) {
@@ -2293,7 +2334,7 @@ export async function fetchUniversalPackingRecords(
 
 export interface ManualAlterPackingInfo {
   packing_no: string;
-  source_type: 'manual_shipment' | 'alteration_repair';
+  source_type: UniversalOrderSource;
   order_id: string;
   order_no: string;
   tracking_no: string;
@@ -2311,6 +2352,8 @@ interface ManualAlterPackingIdxSnap {
 }
 
 const MANUAL_ALTER_PACKING_IDX_IDB_KEY = 'wms_manual_alter_packing_idx_v1';
+const ONLINE_PACKING_IDX_IDB_KEY = 'wms_online_packing_idx_v1';
+const ONLINE_PACKING_SOURCES = new Set<string>(['shopee', 'tiktok', 'website', 'woocommerce', 'lazada']);
 const MANUAL_ALTER_PACKING_IDX_COLS =
   'packing_no,source_type,order_id,order_no,tracking_no,status,completed_at,operator_name,station_name,handover_no,handed_over_at,updated_at';
 
@@ -2321,6 +2364,18 @@ let manualAlterPackingIdxCache: {
   ts: number;
 } | null = null;
 let inflightManualAlterPackingIdx: Promise<Map<string, ManualAlterPackingInfo>> | null = null;
+
+let onlinePackingIdxCache: {
+  map: Map<string, ManualAlterPackingInfo>;
+  watermark: string;
+  count: number;
+  ts: number;
+} | null = null;
+let inflightOnlinePackingIdx: Promise<Map<string, ManualAlterPackingInfo>> | null = null;
+
+export function invalidateOnlinePackingIndexCache(): void {
+  onlinePackingIdxCache = null;
+}
 
 function buildManualAlterPackingMap(rows: ManualAlterPackingInfo[]): Map<string, ManualAlterPackingInfo> {
   const map = new Map<string, ManualAlterPackingInfo>();
@@ -2333,6 +2388,175 @@ function buildManualAlterPackingMap(rows: ManualAlterPackingInfo[]): Map<string,
     if (resiKey && resiKey !== '-' && !map.has(resiKey)) map.set(resiKey, r);
   }
   return map;
+}
+
+function extractOnlinePackingRows(list: UniversalPackingRecord[]): ManualAlterPackingInfo[] {
+  return list
+    .filter((r) => ONLINE_PACKING_SOURCES.has(r.source_type) && r.status === 'sesuai')
+    .map((r) => ({
+      packing_no: r.packing_no,
+      source_type: r.source_type,
+      order_id: r.order_id,
+      order_no: r.order_no,
+      tracking_no: r.tracking_no,
+      completed_at: r.completed_at || r.updated_at || r.created_at,
+      operator_name: r.operator_name,
+      station_name: r.station_name,
+      handover_no: r.handover_no || undefined,
+      handed_over_at: r.handed_over_at || undefined,
+    }));
+}
+
+/**
+ * Mengambil indeks ringan pesanan Online Marketplace (Shopee/TikTok/Website/WooCommerce/Lazada)
+ * yang sudah memiliki record packing 'sesuai'. Watermark-gated (~150B), SWR 60 dtk, IDB cached.
+ */
+export async function fetchOnlinePackingIndex(
+  forceRefresh = false
+): Promise<Map<string, ManualAlterPackingInfo>> {
+  if (!forceRefresh && packingCache && Date.now() - packingCache.ts < SWR_TTL_MS) {
+    const derived = buildManualAlterPackingMap(extractOnlinePackingRows(packingCache.list));
+    onlinePackingIdxCache = {
+      map: derived,
+      watermark: packingCache.watermark,
+      count: packingCache.count,
+      ts: packingCache.ts,
+    };
+    return derived;
+  }
+
+  if (
+    !forceRefresh &&
+    onlinePackingIdxCache &&
+    Date.now() - onlinePackingIdxCache.ts < SWR_TTL_MS
+  ) {
+    return onlinePackingIdxCache.map;
+  }
+
+  if (!forceRefresh && inflightOnlinePackingIdx) {
+    return inflightOnlinePackingIdx;
+  }
+
+  const run = async (): Promise<Map<string, ManualAlterPackingInfo>> => {
+    let baseMap = onlinePackingIdxCache?.map || null;
+    let baseWm = onlinePackingIdxCache?.watermark || '';
+    let baseCount = onlinePackingIdxCache?.count || 0;
+
+    if ((!baseMap || !baseWm) && !forceRefresh) {
+      const snap = await getLocalDbMeta<ManualAlterPackingIdxSnap>(ONLINE_PACKING_IDX_IDB_KEY).catch(() => null);
+      if (snap && Array.isArray(snap.rows)) {
+        baseMap = buildManualAlterPackingMap(snap.rows);
+        baseWm = snap.watermark || '';
+        baseCount = Number(snap.count) || 0;
+        onlinePackingIdxCache = {
+          map: baseMap,
+          watermark: baseWm,
+          count: baseCount,
+          ts: Date.now() - 10000,
+        };
+      }
+    }
+
+    if (packingStorageMode !== 'system_docs') {
+      try {
+        const wmProbe = await fetchFulfilmentWatermark('universal_packing_records', 'updated_at');
+        if (
+          !forceRefresh &&
+          baseMap &&
+          baseWm &&
+          wmProbe &&
+          wmProbe.latestMarker === baseWm &&
+          wmProbe.totalCount === baseCount
+        ) {
+          onlinePackingIdxCache = {
+            map: baseMap,
+            watermark: baseWm,
+            count: baseCount,
+            ts: Date.now(),
+          };
+          return baseMap;
+        }
+
+        const rows = await fulfilmentSupabaseFetch<any[]>(
+          'universal_packing_records',
+          'GET',
+          null,
+          `select=${MANUAL_ALTER_PACKING_IDX_COLS}&source_type=in.(shopee,tiktok,website,woocommerce,lazada)&status=eq.sesuai&order=completed_at.desc&limit=500`
+        );
+        const normalized: ManualAlterPackingInfo[] = (Array.isArray(rows) ? rows : []).map((r) => ({
+          packing_no: String(r.packing_no || ''),
+          source_type: (String(r.source_type || 'shopee') as UniversalOrderSource),
+          order_id: String(r.order_id || ''),
+          order_no: String(r.order_no || ''),
+          tracking_no: String(r.tracking_no || ''),
+          completed_at: String(r.completed_at || r.updated_at || ''),
+          operator_name: String(r.operator_name || ''),
+          station_name: String(r.station_name || ''),
+          handover_no: String(r.handover_no || '') || undefined,
+          handed_over_at: String(r.handed_over_at || '') || undefined,
+        }));
+
+        const map = buildManualAlterPackingMap(normalized);
+        const wm =
+          wmProbe?.latestMarker ||
+          (Array.isArray(rows) ? rows.reduce((acc, r) => (String(r?.updated_at || '') > acc ? String(r.updated_at) : acc), '') : '');
+        const totalCount = wmProbe && wmProbe.totalCount >= 0 ? wmProbe.totalCount : normalized.length;
+
+        packingStorageMode = 'table';
+        onlinePackingIdxCache = { map, watermark: wm, count: totalCount, ts: Date.now() };
+        setLocalDbMeta(ONLINE_PACKING_IDX_IDB_KEY, {
+          rows: normalized,
+          watermark: wm,
+          count: totalCount,
+        } satisfies ManualAlterPackingIdxSnap).catch(() => {});
+        return map;
+      } catch (err) {
+        if (!isFulfilmentMissingTableError(err)) {
+          return baseMap || new Map();
+        }
+        packingStorageMode = 'system_docs';
+      }
+    }
+
+    const allRecords = await fetchUniversalPackingRecords(forceRefresh).catch(() => [] as UniversalPackingRecord[]);
+    const extracted = extractOnlinePackingRows(allRecords);
+    const map = buildManualAlterPackingMap(extracted);
+    onlinePackingIdxCache = {
+      map,
+      watermark: packingCache?.watermark || '',
+      count: packingCache?.count || extracted.length,
+      ts: Date.now(),
+    };
+    return map;
+  };
+
+  inflightOnlinePackingIdx = run().finally(() => {
+    inflightOnlinePackingIdx = null;
+  });
+  return inflightOnlinePackingIdx;
+}
+
+export function lookupOnlinePackingInfo(
+  packingMap: Map<string, ManualAlterPackingInfo> | null | undefined,
+  order: { id?: string; order_no?: string; tracking_no?: string }
+): ManualAlterPackingInfo | null {
+  if (!packingMap || packingMap.size === 0) return null;
+  const idKey = String(order.id || '').trim().toUpperCase();
+  if (idKey) {
+    const hit = packingMap.get(idKey);
+    if (hit) return hit;
+  }
+  const noKey = String(order.order_no || '').trim().toUpperCase();
+  if (noKey) {
+    const hit = packingMap.get(noKey);
+    if (hit) return hit;
+  }
+  const resiKey = String(order.tracking_no || '').trim().toUpperCase();
+  if (resiKey && resiKey !== '-') {
+    const hit = packingMap.get(resiKey);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 function extractManualAlterPackingRows(list: UniversalPackingRecord[]): ManualAlterPackingInfo[] {
@@ -2806,6 +3030,12 @@ export async function saveUniversalPackingRecord(params: {
     count: updatedList.length,
     ts: Date.now(),
   };
+  onlinePackingIdxCache = {
+    map: buildManualAlterPackingMap(extractOnlinePackingRows(updatedList)),
+    watermark: nowIso,
+    count: updatedList.length,
+    ts: Date.now(),
+  };
   setLocalDbMeta(PACKING_IDB_KEY, {
     list: updatedList,
     watermark: nowIso,
@@ -2837,6 +3067,12 @@ export async function deleteUniversalPackingRecord(id: string, actor: string): P
   const syncManualIdxAndNotify = () => {
     manualAlterPackingIdxCache = {
       map: buildManualAlterPackingMap(extractManualAlterPackingRows(updatedList)),
+      watermark: nowIso,
+      count: updatedList.length,
+      ts: Date.now(),
+    };
+    onlinePackingIdxCache = {
+      map: buildManualAlterPackingMap(extractOnlinePackingRows(updatedList)),
       watermark: nowIso,
       count: updatedList.length,
       ts: Date.now(),

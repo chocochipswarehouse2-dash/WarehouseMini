@@ -150,12 +150,30 @@ export async function saveWaOperatorAliases(
   const normalized = normalizeRules(rules);
   try {
     const nowIso = new Date().toISOString();
-    await saveSystemDoc({
-      section_id: WA_OPERATOR_ALIASES_DOC_ID,
-      content: JSON.stringify(normalized),
-      updated_by: updatedBy,
-      updated_at: nowIso,
-    });
+    try {
+      await saveSystemDoc({
+        section_id: WA_OPERATOR_ALIASES_DOC_ID,
+        content: JSON.stringify(normalized),
+        updated_by: updatedBy,
+        updated_at: nowIso,
+      });
+    } catch (postErr) {
+      // Explicit PATCH fallback if POST on_conflict=section_id fails on an existing doc
+      try {
+        await supabaseFetch(
+          'wms_system_docs',
+          'PATCH',
+          {
+            content: JSON.stringify(normalized),
+            updated_by: updatedBy,
+            updated_at: nowIso,
+          },
+          `section_id=eq.${encodeURIComponent(WA_OPERATOR_ALIASES_DOC_ID)}`
+        );
+      } catch {
+        throw postErr;
+      }
+    }
 
     // Sync exact server updated_at watermark (~120B) so other refreshes see zero diff
     let serverWm = '';

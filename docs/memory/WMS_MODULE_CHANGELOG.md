@@ -4,6 +4,15 @@
 
 ---
 
+## v4.2.0 — 23 Desember 2026
+- **Status Packing Seragam Marketplace, Popup Detail Khusus Klik No. Pesanan + Copy, Fix Hapus Mapping WA, Tabel Log Produk Fluid Anti-Clip Zoom, Filter Multi-Choice & Proteksi Ganda Hapus Massal (`universalFulfilmentScanService.ts`, `OnlineOrderPackingStatus.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `AllOrdersUnifiedTab.tsx`, `waOperatorAliasService.ts`, `MutasiLogView.tsx`)**:
+  - **Status Packing Seragam di Marketplace**: menambahkan `fetchOnlinePackingIndex` (watermark gate `updated_at` ~150B, SWR 60s, IDB cached `wms_online_packing_idx_v1`) dan komponen bersama `OnlineOrderPackingStatus` untuk menampilkan **`Sudah Packing · HH.mm` + `PCK-xxxxxx`** serta checklist **`Pick ✓ · Label ✓ · Pack ✓`** di `ShopeeTab`, `TikTokTab`, dan `OnlineMarketplaceTab` (desktop & mobile) selaras `Manual/Alter`.
+  - **Popup Detail Pesanan Hanya Saat Klik No. Pesanan + Tombol Copy**: menghapus `onClick` baris penuh (`<tr>` / kartu) di `ShopeeTab`, `TikTokTab`, `OnlineMarketplaceTab`, dan `AllOrdersUnifiedTab`; kini popup detail hanya terbuka saat mengklik **`No. Pesanan`** dengan ikon **Copy** terpisah (`stopPropagation()`) tepat di sampingnya.
+  - **Hardening Lookup Scan Packing**: menambahkan fallback case-insensitive eksak (`ilike` tanpa wildcard) pada tabel kecil Supabase A (`manual_shipment`, `retur_barang`, `ig_live_orders`) di `lookupUniversalOrderByCode`.
+  - **Fix Hapus Mapping Operator WA**: menambahkan fallback `PATCH` pada `saveWaOperatorAliases`, filter hapus ganda (`id` & `matchKey`), serta banner feedback inline di dalam modal `z-[130]`.
+  - **Tabel Log Produk Fluid Anti-Tenggelam Saat Zoom + Waktu 2 Baris**: menghapus `min-w-[1160px]`, menyeimbangkan 13 kolom fluid `100%`, memecah kolom **`Waktu`** menjadi 2 baris (`22 Des` / `22.08` tanpa terpotong), dan membuat kolom **`Aksi`** `sticky right-0` berlatar solid agar tidak pernah keluar layar saat zoom in.
+  - **Filter Tipe Mutasi Dropdown Multi-Choice & Proteksi Ganda Hapus Massal**: memindahkan strip `Semua | IN | OUT | SO | Adjustment` ke dalam dropdown multi-choice ber-checkbox di modal Filter; menonaktifkan `Hapus Hasil Filter` saat belum ada filter/pencarian aktif serta memasang modal konfirmasi ganda (centang pernyataan + ketik `HAPUS <N>`).
+
 ## v4.1.0 — 23 Desember 2026
 - **Tabel Log Produk 12 Kolom, Edit Invoice Grup Lokasi/Area, Mapping Operator WA & Fix Nomor Member Fonnte (`src/components/MutasiLogView.tsx`, `src/services/waOperatorAliasService.ts`, `src/utils/userResolver.ts`, `gas/fonnte_handler.js`, `gas/Code.js`, `.agents/skills/wms-supabase-egress-guardrails/SKILL.md`, `docs/memory/WMS_FEATURE_REGISTRY.md`)**:
   - **Urutan Kolom Tabel Desktop Log Produk**: `[Checkbox] | Type | Waktu | SKU | Nama Produk | Size | Qty | Stok | Area | Lokasi | Operator | Invoice | Aksi` dengan `min-w-[1160px] table-fixed` & overflow protection agar kolom tetap rapi (tampilan mobile & kartu tidak berubah).

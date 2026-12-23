@@ -1,11 +1,11 @@
 {
-  "version": "v4.1.0",
-  "versionCode": 40100,
+  "version": "v4.2.0",
+  "versionCode": 40200,
   "buildDate": "23 Desember 2026",
-  "buildHash": "wms-261223-v40100-0747",
-  "releaseTitle": "WMS v4.1.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261223-v40200-0811",
+  "releaseTitle": "WMS v4.2.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tabel Log Produk 12 kolom terpisah, Edit Invoice grup lokasi/area (pindah 1 grup atau sebagian terpilih), Mapping Operator WA ke Akun WMS & fix ekstraksi nomor member Fonnte"
+    "Status packing seragam di pesanan marketplace, popup detail hanya klik No Pesanan + tombol Copy, fix hapus mapping operator WA, tabel Log Produk fluid anti-tenggelam saat zoom, dropdown filter multi-choice & proteksi ganda hapus massal"
   ],
   "minSupportedVersion": "v2.0.0"
 }

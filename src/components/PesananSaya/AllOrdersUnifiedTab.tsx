@@ -128,6 +128,23 @@ export const AllOrdersUnifiedTab: React.FC<AllOrdersUnifiedTabProps> = ({
 
   const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
   const [detailOrder, setDetailOrder] = useState<UnifiedOrderRecord | null>(null);
+  const [copiedOrderNo, setCopiedOrderNo] = useState<string | null>(null);
+
+  const handleCopyOrderNo = useCallback(
+    (orderNo: string, e?: React.MouseEvent) => {
+      if (e) e.stopPropagation();
+      if (!orderNo || orderNo === '-') return;
+      try {
+        navigator.clipboard.writeText(orderNo);
+        setCopiedOrderNo(orderNo);
+        setTimeout(() => setCopiedOrderNo((prev) => (prev === orderNo ? null : prev)), 1800);
+        onShowToast(`No. pesanan ${orderNo} disalin`, 'info');
+      } catch {
+        onShowToast('Gagal menyalin nomor pesanan', 'warning');
+      }
+    },
+    [onShowToast]
+  );
   const [resiModalOrder, setResiModalOrder] = useState<UnifiedOrderRecord | null>(null);
   const [resiInput, setResiInput] = useState('');
   const [returInvoiceInput, setReturInvoiceInput] = useState('');
@@ -881,8 +898,7 @@ export const AllOrdersUnifiedTab: React.FC<AllOrdersUnifiedTabProps> = ({
                   return (
                     <tr
                       key={o.uid}
-                      onClick={() => setDetailOrder(o)}
-                      className={`cursor-pointer transition-colors hover:bg-indigo-50/40 dark:hover:bg-indigo-950/20 ${
+                      className={`transition-colors hover:bg-indigo-50/40 dark:hover:bg-indigo-950/20 ${
                         idx % 2 === 1 ? 'bg-slate-50/40 dark:bg-slate-900/20' : ''
                       }`}
                     >
@@ -905,8 +921,28 @@ export const AllOrdersUnifiedTab: React.FC<AllOrdersUnifiedTabProps> = ({
                             </span>
                           )}
                         </div>
-                        <div className="font-mono font-bold text-slate-900 dark:text-white truncate">
-                          {o.orderNo}
+                        <div className="flex items-center gap-1 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => setDetailOrder(o)}
+                            className="font-mono font-bold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline text-left truncate cursor-pointer"
+                            title="Klik untuk melihat detail pesanan"
+                          >
+                            {o.orderNo}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => handleCopyOrderNo(o.orderNo, e)}
+                            className="p-0.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 rounded cursor-pointer shrink-0 transition-colors"
+                            title="Salin nomor pesanan"
+                            aria-label={`Salin ${o.orderNo}`}
+                          >
+                            {copiedOrderNo === o.orderNo ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-500" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
                         </div>
                         {o.referenceOrderNo && (
                           <div className="text-[10.5px] font-mono text-slate-500 truncate">
@@ -1035,8 +1071,7 @@ export const AllOrdersUnifiedTab: React.FC<AllOrdersUnifiedTabProps> = ({
             return (
               <div
                 key={o.uid}
-                onClick={() => setDetailOrder(o)}
-                className="p-3.5 rounded-2xl bg-white dark:bg-[#161F30] border border-slate-200 dark:border-slate-800 space-y-2.5 cursor-pointer hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
+                className="p-3.5 rounded-2xl bg-white dark:bg-[#161F30] border border-slate-200 dark:border-slate-800 space-y-2.5 transition-colors"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 space-y-1">
@@ -1057,8 +1092,28 @@ export const AllOrdersUnifiedTab: React.FC<AllOrdersUnifiedTabProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="font-mono font-bold text-xs text-slate-900 dark:text-white truncate">
-                      {o.orderNo}
+                    <div className="flex items-center gap-1 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setDetailOrder(o)}
+                        className="font-mono font-bold text-xs text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline text-left truncate cursor-pointer"
+                        title="Klik untuk melihat detail pesanan"
+                      >
+                        {o.orderNo}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => handleCopyOrderNo(o.orderNo, e)}
+                        className="p-0.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 rounded cursor-pointer shrink-0 transition-colors"
+                        title="Salin nomor pesanan"
+                        aria-label={`Salin ${o.orderNo}`}
+                      >
+                        {copiedOrderNo === o.orderNo ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-500" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                     </div>
                   </div>
 
