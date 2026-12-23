@@ -4,6 +4,13 @@
 
 ---
 
+## v4.2.1 — 23 Desember 2026
+- **Full-Table Anti-Clip Audit Log Produk (`Area`, `SKU`, `Lokasi`, `Operator`, `Invoice`, `Type`), `AreaBadge` Wrap-Safe & Perapihan Topbar `DesktopWorkspaceTabBar` Saat Zoom In (`src/components/MutasiLogView.tsx`, `src/components/inventory/InventoryList.tsx`, `src/components/common/DesktopWorkspaceTabBar.tsx`, `.agents/skills/wms-table-card-split-views/SKILL.md`)**:
+  - **`AreaBadge` (`InventoryList.tsx`)**: menambahkan `max-w-full whitespace-normal break-words text-center leading-tight` agar badge `WAREHOUSE`/`WAREHOUSE 2`/`PERBAIKAN` tidak pernah terpotong horizontal di kolom sempit.
+  - **Seluruh 13 Kolom Tabel Desktop `MutasiLogView`**: menghapus `[&_th]:overflow-hidden [&_td]:overflow-hidden` dan single-line `truncate` pada `Type`, `SKU`, `Nama Produk`, `Size`, `Area`, `Lokasi`, `Operator`, dan `Invoice` — menggantinya dengan `break-all leading-tight` / `break-words` sehingga seluruh kode/teks terbaca penuh saat zoom in; `Waktu` tetap 2 baris dan `Aksi` tetap `sticky right-0`.
+  - **`DesktopWorkspaceTabBar`**: menyembunyikan label teks sekunder di bawah `xl` (`Tab 4/4` → `4/4`, `Buka Tab`, `Asisten AI`, `Panel Samping` dengan tooltip penuh), serta mengizinkan tab tidak aktif menyusut rapi (`min-w-[82px] max-w-[148px] shrink`) agar seluruh 4 tab tetap terlihat utuh tanpa tertutup `+ Buka Tab`.
+  - **Aturan Permanen Skill (`wms-table-card-split-views/SKILL.md`)**: menambahkan kewajiban **Full-Table Anti-Clip Audit** agar seluruh kolom saudara diaudit sekaligus saat memperbaiki pemotongan zoom-in.
+
 ## v4.2.0 — 23 Desember 2026
 - **Status Packing Seragam Marketplace, Popup Detail Khusus Klik No. Pesanan + Copy, Fix Hapus Mapping WA, Tabel Log Produk Fluid Anti-Clip Zoom, Filter Multi-Choice & Proteksi Ganda Hapus Massal (`universalFulfilmentScanService.ts`, `OnlineOrderPackingStatus.tsx`, `ShopeeTab.tsx`, `TikTokTab.tsx`, `OnlineMarketplaceTab.tsx`, `AllOrdersUnifiedTab.tsx`, `waOperatorAliasService.ts`, `MutasiLogView.tsx`)**:
   - **Status Packing Seragam di Marketplace**: menambahkan `fetchOnlinePackingIndex` (watermark gate `updated_at` ~150B, SWR 60s, IDB cached `wms_online_packing_idx_v1`) dan komponen bersama `OnlineOrderPackingStatus` untuk menampilkan **`Sudah Packing · HH.mm` + `PCK-xxxxxx`** serta checklist **`Pick ✓ · Label ✓ · Pack ✓`** di `ShopeeTab`, `TikTokTab`, dan `OnlineMarketplaceTab` (desktop & mobile) selaras `Manual/Alter`.

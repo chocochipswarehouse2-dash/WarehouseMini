@@ -2096,9 +2096,9 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                   </table>
                 </div>
 
-                {/* DESKTOP STRUCTURED INVENTORY-STYLE TABLE (Fluid Anti-Clip + 2-Line Waktu + Sticky Aksi) */}
+                {/* DESKTOP STRUCTURED INVENTORY-STYLE TABLE (Fluid Full Anti-Clip + 2-Line Waktu + Sticky Aksi) */}
                 <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse table-fixed [&_th]:overflow-hidden [&_td]:overflow-hidden">
+                  <table className="w-full text-left text-xs border-collapse table-fixed">
                     <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-[#121824] text-slate-600 dark:text-slate-300 text-[10px] font-extrabold uppercase tracking-wider border-b-2 border-slate-300 dark:border-slate-600">
                       <tr>
                         <th className="py-2 px-1 w-[2.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
@@ -2112,34 +2112,34 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                         <th className="py-2 px-1 w-[6.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
                           Type
                         </th>
-                        <th className="py-2 px-1.5 w-[6.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1 w-[6.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
                           Waktu
                         </th>
                         <th className="py-2 px-1.5 w-[11.5%] border-r border-slate-300/80 dark:border-slate-700">
                           SKU
                         </th>
-                        <th className="py-2 px-1.5 w-[16.5%] border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1.5 w-[15%] border-r border-slate-300/80 dark:border-slate-700">
                           Nama Produk
                         </th>
                         <th className="py-2 px-1 w-[4%] text-center border-r border-slate-300/80 dark:border-slate-700">
                           Size
                         </th>
-                        <th className="py-2 px-1 w-[5%] text-center border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1 w-[4.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
                           Qty
                         </th>
-                        <th className="py-2 px-1 w-[5%] text-center bg-slate-200/45 dark:bg-slate-800/50 border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1 w-[4.5%] text-center bg-slate-200/45 dark:bg-slate-800/50 border-r border-slate-300/80 dark:border-slate-700">
                           Stok
                         </th>
-                        <th className="py-2 px-1.5 w-[7.5%] border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1 w-[8.5%] text-center border-r border-slate-300/80 dark:border-slate-700">
                           Area
                         </th>
-                        <th className="py-2 px-1.5 w-[7.5%] border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1 w-[7%] text-center border-r border-slate-300/80 dark:border-slate-700">
                           Lokasi
                         </th>
-                        <th className="py-2 px-1.5 w-[12.5%] border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1.5 w-[13.5%] border-r border-slate-300/80 dark:border-slate-700">
                           Operator
                         </th>
-                        <th className="py-2 px-1.5 w-[11.5%] border-r border-slate-300/80 dark:border-slate-700">
+                        <th className="py-2 px-1.5 w-[12.5%] border-r border-slate-300/80 dark:border-slate-700">
                           Invoice
                         </th>
                         <th className="py-2 px-1 w-[3.5%] text-center sticky right-0 z-10 bg-slate-100 dark:bg-[#121824] border-l border-slate-300/80 dark:border-slate-700">
@@ -2191,10 +2191,10 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                             {/* Type */}
                             <td className="py-2 px-1 text-center border-r border-slate-200 dark:border-slate-800">
                               <span
-                                className={`inline-flex items-center gap-1 max-w-full px-1.5 py-0.5 rounded-md text-[9.5px] font-bold uppercase tracking-wider ${style.badge}`}
+                                className={`inline-flex items-center justify-center gap-1 max-w-full px-1.5 py-0.5 rounded-md text-[9.5px] font-bold uppercase tracking-wider leading-tight break-words text-center ${style.badge}`}
                               >
                                 <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
-                                <span className="truncate">{item.type}</span>
+                                <span>{item.type}</span>
                               </span>
                             </td>
 
@@ -2213,7 +2213,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
 
                             {/* SKU */}
                             <td className="py-2 px-1.5 border-r border-slate-200 dark:border-slate-800">
-                              <div className="font-mono text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 truncate select-all" title={item.sku}>
+                              <div className="font-mono text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 break-all leading-tight select-all" title={item.sku}>
                                 {item.sku}
                               </div>
                             </td>
@@ -2221,7 +2221,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                             {/* Nama Produk */}
                             <td className="py-2 px-1.5 border-r border-slate-200 dark:border-slate-800">
                               <span
-                                className="font-bold text-[11.5px] text-slate-900 dark:text-slate-100 leading-snug line-clamp-2 break-words"
+                                className="font-bold text-[11.5px] text-slate-900 dark:text-slate-100 leading-snug break-words"
                                 title={displayName}
                               >
                                 {displayName}
@@ -2231,7 +2231,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                             {/* Size */}
                             <td className="py-2 px-1 text-center border-r border-slate-200 dark:border-slate-800">
                               {displaySize ? (
-                                <span className="inline-flex px-1 py-0.5 rounded font-mono text-[10px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 max-w-full truncate leading-none">
+                                <span className="inline-flex px-1 py-0.5 rounded font-mono text-[10px] font-extrabold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 max-w-full break-words leading-tight">
                                   {displaySize}
                                 </span>
                               ) : (
@@ -2268,22 +2268,20 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                             </td>
 
                             {/* Area */}
-                            <td className="py-2 px-1.5 border-r border-slate-200 dark:border-slate-800">
-                              <div className="max-w-full truncate">
-                                {isLocAnomaly ? (
-                                  <span className="inline-flex items-center px-1 py-0.5 rounded border text-[9px] font-bold uppercase leading-none bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 max-w-full truncate">
-                                    Anomali
-                                  </span>
-                                ) : (
-                                  <AreaBadge area={resolvedArea} compact />
-                                )}
-                              </div>
+                            <td className="py-2 px-1 text-center border-r border-slate-200 dark:border-slate-800">
+                              {isLocAnomaly ? (
+                                <span className="inline-flex items-center justify-center max-w-full whitespace-normal break-words text-center px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase leading-tight bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800">
+                                  Anomali
+                                </span>
+                              ) : (
+                                <AreaBadge area={resolvedArea} compact />
+                              )}
                             </td>
 
                             {/* Lokasi */}
-                            <td className="py-2 px-1.5 border-r border-slate-200 dark:border-slate-800">
+                            <td className="py-2 px-1 text-center border-r border-slate-200 dark:border-slate-800">
                               <span
-                                className={`inline-flex items-center max-w-full truncate px-1.5 py-0.5 rounded-md text-[10.5px] font-mono font-bold border ${
+                                className={`inline-flex items-center justify-center max-w-full break-all leading-tight px-1.5 py-0.5 rounded-md text-[10.5px] font-mono font-bold border ${
                                   isLocAnomaly
                                     ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
                                     : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700'
@@ -2296,14 +2294,14 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
 
                             {/* Operator & Catatan */}
                             <td className="py-2 px-1.5 border-r border-slate-200 dark:border-slate-800">
-                              <div className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200 text-[10.5px] min-w-0">
-                                <User className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span className="truncate" title={operatorTooltip}>
+                              <div className="flex items-start gap-1 font-medium text-slate-700 dark:text-slate-200 text-[10.5px] min-w-0">
+                                <User className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
+                                <span className="break-all leading-tight min-w-0" title={operatorTooltip}>
                                   {formattedOperator}
                                 </span>
                               </div>
                               {item.keterangan && (
-                                <div className="text-[9.5px] text-slate-400 truncate italic mt-0.5" title={item.keterangan}>
+                                <div className="text-[9.5px] text-slate-400 break-words line-clamp-2 leading-tight italic mt-0.5" title={item.keterangan}>
                                   &ldquo;{item.keterangan}&rdquo;
                                 </div>
                               )}
@@ -2311,8 +2309,8 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
 
                             {/* Invoice */}
                             <td className="py-2 px-1.5 border-r border-slate-200 dark:border-slate-800">
-                              <div className="flex items-center gap-0.5 min-w-0">
-                                <span className="font-mono font-semibold text-slate-800 dark:text-slate-100 text-[10px] truncate select-all" title={item.invoice || '-'}>
+                              <div className="flex items-start gap-1 min-w-0">
+                                <span className="font-mono font-semibold text-slate-800 dark:text-slate-100 text-[10px] break-all leading-tight flex-1 min-w-0 select-all" title={item.invoice || '-'}>
                                   {item.invoice || '-'}
                                 </span>
                                 {item.invoice && item.invoice !== '-' && (
@@ -2330,7 +2328,7 @@ export const MutasiLogView: React.FC<MutasiLogViewProps> = React.memo(({
                                   </button>
                                 )}
                               </div>
-                              <div className="flex items-center gap-1 mt-0.5 text-[9.5px] text-slate-400 truncate">
+                              <div className="flex items-center gap-1 mt-0.5 text-[9.5px] text-slate-400">
                                 <span>{src === 'WA' ? 'WA' : src === 'WEB' ? 'Web' : 'Sys'}</span>
                                 {item.raw_count && item.raw_count > 1 && (
                                   <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">

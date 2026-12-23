@@ -218,7 +218,7 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
   return (
     <div
       data-wms-sticky-topbar="true"
-      className="hidden lg:flex items-center justify-between gap-2 px-4 py-1.5 bg-white dark:bg-[#101726] border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 print:hidden select-none"
+      className="hidden lg:flex items-center justify-between gap-2 px-3 xl:px-4 py-1.5 bg-white dark:bg-[#101726] border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 print:hidden select-none"
     >
       {/* Left: Multi-Tab Keep-Alive Bar + Anchored "Buka Tab" Trigger */}
       <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -226,11 +226,12 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
           className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0"
         >
           <div
-            className="flex items-center gap-1 h-8 px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800/90 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 shrink-0 border border-slate-200/60 dark:border-slate-700/60 font-mono tabular-nums"
+            className="flex items-center gap-1 h-8 px-2 rounded-xl bg-slate-100 dark:bg-slate-800/90 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 shrink-0 border border-slate-200/60 dark:border-slate-700/60 font-mono tabular-nums"
             title={`Mode Multitasking Laptop/PC Aktif: Maksimal ${maxKeepAliveTabs} halaman ditahan tetap hidup (Keep-Alive) tanpa reset form/filter.`}
           >
-            <Layers className="w-3 h-3 text-indigo-500" />
-            <span>Tab {visibleTabs.length}/{maxKeepAliveTabs}</span>
+            <Layers className="w-3 h-3 text-indigo-500 shrink-0" />
+            <span className="hidden xl:inline">Tab </span>
+            <span>{visibleTabs.length}/{maxKeepAliveTabs}</span>
           </div>
 
           {visibleTabs.map((tabPage) => {
@@ -242,18 +243,18 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
             return (
               <div
                 key={tabPage}
-                className={`group flex items-center gap-1.5 h-8 pl-2.5 pr-1.5 rounded-xl text-xs transition-all shrink-0 border whitespace-nowrap ${
+                className={`group flex items-center gap-1 h-8 pl-2 pr-1 rounded-xl text-xs transition-all border whitespace-nowrap ${
                   isActive
-                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs font-bold'
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs font-bold shrink-0 min-w-[96px] max-w-[165px]'
                     : isCompanion
-                    ? 'bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border-purple-300 dark:border-purple-800 font-semibold'
-                    : 'bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 border-slate-200/80 dark:border-slate-700/70 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium'
+                    ? 'bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border-purple-300 dark:border-purple-800 font-semibold shrink min-w-[82px] max-w-[148px]'
+                    : 'bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 border-slate-200/80 dark:border-slate-700/70 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium shrink min-w-[82px] max-w-[148px]'
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => onSelectTab(tabPage)}
-                  className="flex items-center gap-1.5 cursor-pointer truncate max-w-[160px]"
+                  className="flex items-center gap-1.5 cursor-pointer min-w-0 flex-1"
                   title={`Buka tab ${meta.label} (Instan tanpa reset halaman)`}
                 >
                   <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-indigo-500 dark:text-indigo-400'}`} />
@@ -274,7 +275,7 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
                       e.stopPropagation();
                       onCloseTab(tabPage);
                     }}
-                    className={`p-0.5 rounded-md transition-colors cursor-pointer ${
+                    className={`p-0.5 rounded-md transition-colors cursor-pointer shrink-0 ${
                       isActive
                         ? 'text-indigo-200 hover:text-white hover:bg-white/20'
                         : 'text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
@@ -295,11 +296,12 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
           <button
             type="button"
             onClick={() => setOpenPicker((prev) => (prev === 'tab' ? null : 'tab'))}
-            className="flex items-center gap-1 h-8 px-2.5 rounded-xl text-[11px] font-bold bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1 h-8 px-2 xl:px-2.5 rounded-xl text-[11px] font-bold bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors cursor-pointer whitespace-nowrap"
             title="Buka halaman apa saja di Tab Baru (Tanpa menutup halaman ini)"
+            aria-label="Buka Tab Baru"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Buka Tab</span>
+            <Plus className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden xl:inline">Buka Tab</span>
           </button>
 
           {openPicker === 'tab' && renderPickerList('tab')}
@@ -312,8 +314,9 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
           <button
             type="button"
             onClick={onOpenMenuSearch}
-            className="flex items-center gap-2 h-8 px-2.5 rounded-xl text-xs font-medium bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/80 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-2 h-8 px-2 xl:px-2.5 rounded-xl text-xs font-medium bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/80 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors cursor-pointer whitespace-nowrap"
             title="Cari Menu, Halaman & Fitur (Ctrl+K)"
+            aria-label="Cari Menu"
           >
             <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <span className="hidden xl:inline">Cari Menu...</span>
@@ -334,11 +337,12 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
           <button
             type="button"
             onClick={onOpenAiModal}
-            className="flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/80 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1.5 h-8 px-2 xl:px-2.5 rounded-xl text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/80 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
             title="Buka Asisten AI Pintar WMS (Cek Stok, Rekap, Input Keranjang, Vision)"
+            aria-label="Asisten AI"
           >
             <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-            <span>Asisten AI</span>
+            <span className="hidden xl:inline">Asisten AI</span>
           </button>
         )}
 
@@ -346,22 +350,24 @@ export const DesktopWorkspaceTabBar: React.FC<DesktopWorkspaceTabBarProps> = ({
           <button
             type="button"
             onClick={() => onOpenCompanion(null)}
-            className="flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-semibold bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-300 dark:border-purple-800 hover:bg-purple-100 dark:hover:bg-purple-900/70 transition-all cursor-pointer whitespace-nowrap"
-            title="Tutup Panel Samping"
+            className="flex items-center gap-1.5 h-8 px-2 xl:px-2.5 rounded-xl text-xs font-semibold bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-300 dark:border-purple-800 hover:bg-purple-100 dark:hover:bg-purple-900/70 transition-all cursor-pointer whitespace-nowrap"
+            title={`Tutup Panel Samping (${getWorkspacePageMeta(companionPage).shortLabel})`}
+            aria-label={`Tutup Panel Samping ${getWorkspacePageMeta(companionPage).shortLabel}`}
           >
             <PanelRightClose className="w-3.5 h-3.5 shrink-0" />
-            <span>Tutup: {getWorkspacePageMeta(companionPage).shortLabel}</span>
+            <span className="hidden xl:inline">Tutup: {getWorkspacePageMeta(companionPage).shortLabel}</span>
           </button>
         ) : (
           <div className="relative shrink-0" ref={companionDropdownRef}>
             <button
               type="button"
               onClick={() => setOpenPicker((prev) => (prev === 'companion' ? null : 'companion'))}
-              className="flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-300 transition-all cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-1.5 h-8 px-2 xl:px-2.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-300 transition-all cursor-pointer whitespace-nowrap"
               title="Pilih halaman/fitur apa saja untuk dibuka berdampingan di Panel Samping"
+              aria-label="Panel Samping"
             >
               <PanelRightOpen className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-              <span>Panel Samping</span>
+              <span className="hidden xl:inline">Panel Samping</span>
             </button>
 
             {openPicker === 'companion' && renderPickerList('companion')}

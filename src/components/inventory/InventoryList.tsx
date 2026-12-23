@@ -169,7 +169,7 @@ export const AreaBadge: React.FC<{ area: string; compact?: boolean }> = ({ area,
 
   return (
     <span
-      className={`inline-flex items-center justify-center rounded border font-bold tracking-wide uppercase leading-none ${
+      className={`inline-flex items-center justify-center max-w-full whitespace-normal break-words text-center rounded border font-bold tracking-wide uppercase leading-tight ${
         compact ? 'px-1.5 py-0.5 text-[9px]' : 'px-2 py-0.5 rounded-md text-[10.5px]'
       } ${color}`}
     >
