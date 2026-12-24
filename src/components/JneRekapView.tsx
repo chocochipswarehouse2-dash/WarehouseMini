@@ -32,7 +32,9 @@ import {
   FileText,
   Calendar,
   Building2,
+  Truck,
 } from 'lucide-react';
+import { KargoRekapTab } from './KargoRekapTab';
 import { UserSession } from '../types';
 import { canManageJneRekap } from '../services/permissions';
 import { AppActionSheet, AppActionGroup } from './common/AppActionSheet';
@@ -105,10 +107,23 @@ const SHIPPER_PRESETS = ['CCH-CHOCOCHIPS', 'CCH-ERICA STEPHANIE'];
 
 const VIEW_MODE_STORAGE_KEY = 'wms_jne_rekap_view_mode';
 const ACTIVE_SHEET_STORAGE_KEY = 'wms_jne_rekap_active_tab';
+const ACTIVE_TOP_TAB_STORAGE_KEY = 'wms_tagihan_top_tab';
+type TagihanTopTab = 'member' | 'corporate' | 'kargo';
 
 export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast }) => {
   const canManage = useMemo(() => canManageJneRekap(session), [session]);
   const operatorName = session?.username || 'WMS User';
+
+  // Top-level Tagihan Tab ('member' = JNE Member | 'corporate' = JNE Corporate | 'kargo' = Kargo)
+  const [activeTopTab, setActiveTopTab] = useState<TagihanTopTab>(() => {
+    if (typeof window !== 'undefined') {
+      const savedTop = sessionStorage.getItem(ACTIVE_TOP_TAB_STORAGE_KEY);
+      if (savedTop === 'member' || savedTop === 'corporate' || savedTop === 'kargo') return savedTop;
+      const savedSheet = sessionStorage.getItem(ACTIVE_SHEET_STORAGE_KEY);
+      if (savedSheet === 'member' || savedSheet === 'corporate') return savedSheet;
+    }
+    return 'member';
+  });
 
   // Active Sheet Tab ('member' = JNEmember | 'corporate' = JNECorporated)
   const [activeSheetTab, setActiveSheetTab] = useState<JneSheetTab>(() => {
@@ -1311,37 +1326,42 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
             <div className="flex items-center gap-2 flex-wrap">
               <Receipt className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
               <h1 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
-                Rekap Tagihan JNE
+                Tagihan
               </h1>
-              <PageInfoButton title="Info Rekap Tagihan JNE">
-                <p>
-                  Sinkron otomatis dengan Google Sheets <b>{activeConfig.label}</b>. Klik deskripsi untuk mengisi langsung, atau tekan{' '}
-                  <kbd className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px] border border-slate-200 dark:border-slate-700">
-                    Ctrl+V
-                  </kbd>{' '}
-                  untuk tempel screenshot tagihan/resi.
-                </p>
-              </PageInfoButton>
-              <a
-                href={activeConfig.gsheetUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={`Buka Google Sheets ${activeConfig.sheetName}`}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] sm:text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700 hover:opacity-85 transition-opacity"
-              >
-                <FileSpreadsheet className="w-3 h-3 shrink-0" />
-                <span>Sheet: {activeConfig.sheetName}</span>
-                <ExternalLink className="w-2.5 h-2.5 shrink-0" />
-              </a>
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-                {records.length.toLocaleString('id-ID')} resi
-                {lastSyncTime ? ` · Sync ${lastSyncTime}` : ''}
-                {syncSource === 'gviz' ? ' (Mode Baca Langsung)' : ''}
-              </span>
+              {activeTopTab !== 'kargo' && (
+                <>
+                  <PageInfoButton title="Info Tagihan JNE">
+                    <p>
+                      Sinkron otomatis dengan Google Sheets <b>{activeConfig.label}</b>. Klik deskripsi untuk mengisi langsung, atau tekan{' '}
+                      <kbd className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px] border border-slate-200 dark:border-slate-700">
+                        Ctrl+V
+                      </kbd>{' '}
+                      untuk tempel screenshot tagihan/resi.
+                    </p>
+                  </PageInfoButton>
+                  <a
+                    href={activeConfig.gsheetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={`Buka Google Sheets ${activeConfig.sheetName}`}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] sm:text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700 hover:opacity-85 transition-opacity"
+                  >
+                    <FileSpreadsheet className="w-3 h-3 shrink-0" />
+                    <span>Sheet: {activeConfig.sheetName}</span>
+                    <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                  </a>
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                    {records.length.toLocaleString('id-ID')} resi
+                    {lastSyncTime ? ` · Sync ${lastSyncTime}` : ''}
+                    {syncSource === 'gviz' ? ' (Mode Baca Langsung)' : ''}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
-          {/* Kanan: 1 Primary CTA + Refresh + Utility `⋯` + 2-Mode Switcher */}
+          {/* Kanan: 1 Primary CTA + Refresh + Utility `⋯` + 2-Mode Switcher (Khusus Tab JNE) */}
+          {activeTopTab !== 'kargo' && (
           <div className="w-full sm:w-auto flex items-center justify-between sm:justify-end gap-2 shrink-0">
             <div className="flex items-center gap-1.5 sm:gap-2">
               <button
@@ -1527,20 +1547,31 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
               </button>
             </div>
           </div>
+          )}
         </div>
 
-        {/* 2 Primary JNE Account Tabs (`JNEmember` | `JNECorporated`) — Unified Sliding Pill */}
+        {/* 3 Primary Tagihan Tabs (`JNE Member` | `JNE Corporate` | `Kargo`) — Unified Sliding Pill */}
         <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2.5">
-          <MobileExpandingTabs<JneSheetTab>
-            ariaLabel="Tab Akun JNE"
-            activeId={activeSheetTab}
-            onChange={handleSwitchSheetTab}
+          <MobileExpandingTabs<TagihanTopTab>
+            ariaLabel="Tab Tagihan Ekspedisi"
+            activeId={activeTopTab}
+            onChange={(nextTab) => {
+              setActiveTopTab(nextTab);
+              try {
+                sessionStorage.setItem(ACTIVE_TOP_TAB_STORAGE_KEY, nextTab);
+              } catch {}
+              if (nextTab === 'member' || nextTab === 'corporate') {
+                if (nextTab !== activeSheetTab) {
+                  handleSwitchSheetTab(nextTab);
+                }
+              }
+            }}
             expandOnMobile={false}
             items={[
               {
                 id: 'member',
-                label: 'JNEmember',
-                shortLabel: 'JNEmember',
+                label: 'JNE Member',
+                shortLabel: 'JNE Member',
                 icon: Receipt,
                 badge:
                   (activeSheetTab === 'member' ? records.length : tabCounts.member) > 0
@@ -1551,8 +1582,8 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
               },
               {
                 id: 'corporate',
-                label: 'JNECorporated',
-                shortLabel: 'JNECorporate',
+                label: 'JNE Corporate',
+                shortLabel: 'JNE Corporate',
                 icon: Building2,
                 badge:
                   (activeSheetTab === 'corporate' ? records.length : tabCounts.corporate) > 0
@@ -1562,16 +1593,28 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
                       ).toLocaleString('id-ID')
                     : undefined,
               },
+              {
+                id: 'kargo',
+                label: 'Kargo',
+                shortLabel: 'Kargo',
+                icon: Truck,
+              },
             ]}
           />
-          <span className="hidden md:inline text-[11px] text-slate-400 dark:text-slate-500">
-            {isCorporate
-              ? 'Sheet JNECorporate · alamat lengkap, asuransi & status tagihan'
-              : 'Sheet JNEmember · resi harian reguler Member JNE'}
-          </span>
+          {activeTopTab !== 'kargo' && (
+            <span className="hidden md:inline text-[11px] text-slate-400 dark:text-slate-500">
+              {isCorporate
+                ? 'Sheet JNECorporate · alamat lengkap, asuransi & status tagihan'
+                : 'Sheet JNEmember · resi harian reguler Member JNE'}
+            </span>
+          )}
         </div>
       </div>
 
+      {activeTopTab === 'kargo' ? (
+        <KargoRekapTab session={session} onShowToast={onShowToast} />
+      ) : (
+        <>
       {/* 2. KPI SUMMARY CARDS (4 Kartu Interaktif) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 px-1.5 sm:px-0">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 sm:p-3.5 shadow-2xs">
@@ -3912,6 +3955,8 @@ export const JneRekapView: React.FC<JneRekapViewProps> = ({ session, onShowToast
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

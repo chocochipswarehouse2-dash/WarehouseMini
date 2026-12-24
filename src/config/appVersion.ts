@@ -15,18 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.2.5",
-  "versionCode": 40205,
+  "version": "v4.3.0",
+  "versionCode": 40300,
   "buildDate": "24 Desember 2026",
-  "buildHash": "wms-261224-v40205-1340",
-  "releaseTitle": "WMS v4.2.5 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261224-v40300-2113",
+  "releaseTitle": "WMS v4.3.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Fix salah taut resi packing lintas pesanan (hapus auto-focus tautan, validasi kurir/resi, & fix deteksi duplikat)"
+    "Ubah menu Rekap Tagihan JNE menjadi Tagihan (JNE Member",
+    "JNE Corporate",
+    "Kargo: SCM Kargo & MPS Kargo) dengan import foto AI Vision/CSV/Excel, tanggal bayar inline, dan lampiran foto SJ Google Drive"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.2.5",
+    "versionCode": 40205,
+    "buildDate": "24 Desember 2026",
+    "buildHash": "wms-261224-v40205-1340",
+    "releaseTitle": "WMS v4.2.5 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Fix salah taut resi packing lintas pesanan (hapus auto-focus tautan, validasi kurir/resi, & fix deteksi duplikat)"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.2.4",
     "versionCode": 40204,
@@ -101,18 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.0.3 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Tambal 3 celah egress Supabase (preserve watermark pengecekan_sj 26MB, smart delta guard logGap 5000 & skip double-download master_produk, deduplikasi Realtime picking_list)"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.0.2",
-    "versionCode": 40002,
-    "buildDate": "23 Desember 2026",
-    "buildHash": "wms-261223-v40002-0006",
-    "releaseTitle": "WMS v4.0.2 — Kolom Gedung Inventory Rapi di Semua Zoom",
-    "releaseNotes": [
-      "Kolom Gedung di tabel Inventory dilebarkan sehingga badge Warehouse 2 / Head Office tidak lagi menempel ke kolom Area saat zoom in/out",
-      "SKU lebih lega dan kolom tabel diseimbangkan ulang (total tetap 100%) tanpa mengubah data maupun alur kerja"
     ],
     "minSupportedVersion": "v2.0.0"
   }

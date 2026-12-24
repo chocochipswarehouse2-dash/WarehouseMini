@@ -4,6 +4,14 @@
 
 ---
 
+## v4.3.0 — 24 Desember 2026
+- **Restrukturisasi Menu `Tagihan` (JNE Member | JNE Corporate | Kargo) & Modul Baru Rekap Tagihan Kargo (`SCM Kargo` | `MPS Kargo`) (`src/components/KargoRekapTab.tsx`, `src/services/kargoRekapService.ts`, `src/services/kargoRekapParser.ts`, `src/components/JneRekapView.tsx`, `src/components/Sidebar.tsx`, `src/components/common/DesktopWorkspaceTabBar.tsx`, `.agents/skills/wms-jne-rekap-guardrails/SKILL.md`)**:
+  - **Restrukturisasi Navigasi**: mengubah label menu **`Rekap Tagihan JNE`** → **`Tagihan`** di Sidebar, `DesktopWorkspaceTabBar`, dan header `JneRekapView` (route/permission key `rekap_tagihan_jne` tetap terjaga tanpa breaking change), dengan 3 tab utama: **`JNE Member`** | **`JNE Corporate`** | **`Kargo`**.
+  - **Sub-Tab Kargo (`SCM Kargo` | `MPS Kargo`)**: mendukung **SCM Kargo** (*Solusi Cargo Mandiri SPB*) dan **MPS Kargo** (*Metro Parcel Service e-waybill*) secara terpisah dengan ringkasan KPI (`Total Kiriman`, `Total Tagihan`, `Belum Dibayar`, `Sudah Dibayar`).
+  - **Import Multi-Sumber (Foto SJ AI Vision / Excel / CSV + Input Satuan)**: pembacaan foto SJ/resi via `/api/ai` Gemini Vision (mendukung foto miring 90°/180°/270° dan **beberapa slip SPB dalam 1 foto**), drag-drop multi-file & `Ctrl+V`, tabel pratinjau yang dapat diedit sebelum simpan, anti-duplikat berdasarkan `(vendor, no_resi)`, serta **auto-upload Foto SJ terkompresi WebP ke Google Drive (`Tagihan Kargo SJ`)**.
+  - **Kolom `Tanggal Dibayar` Inline & Lampiran `Foto SJ`**: tanggal bayar bisa diisi langsung per baris (otomatis ubah status `Belum Bayar` → `Lunas`) maupun massal untuk baris terpilih; setiap baris memiliki tombol preview lightbox **Foto SJ** & upload foto tambahan.
+  - **Zero-Waste Egress & Export Finance**: data tersimpan per vendor di `wms_system_docs` (`wms_kargo_billing_scm_v1` / `wms_kargo_billing_mps_v1`) dengan watermark gate (~150B), SWR 60s, dedup in-flight, & cache IndexedDB; dilengkapi Export **Excel (`.xlsx`)** & **PDF** formal client-side (0 byte egress).
+
 ## v4.2.5 — 24 Desember 2026
 - **Fix Salah Taut Resi Packing Lintas Pesanan & Koreksi 3 Data Supabase B (`src/services/universalFulfilmentScanService.ts`, `src/components/packing/UniversalPackingWorkspace.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
   - **Hapus Auto-Focus Pencuri Scan + Tombol Batal**: menghapus `linkOrderInputRef.current?.focus()` otomatis saat scan resi gagal ditemukan (menjaga fokus di `orderInputRef`) dan menambahkan tombol **`Batal`** pada form tautan resi.

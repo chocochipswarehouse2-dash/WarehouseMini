@@ -98,3 +98,11 @@ Wajib dibaca dan dipatuhi oleh **SEMUA agen coding** setiap kali mengubah modul 
   - **PDF (`.pdf` Landscape A4)**: Kop `CHOCOCHIPS` + `REKAPITULASI TAGIHAN PENGIRIMAN JNE MEMBER/CORPORATE`, kotak metadata + ringkasan tagihan ber-border, tabel grid full-border ber-header gelap `#1E293B` berulang per halaman, `No. Resi` monospace, angka Rupiah rata kanan, baris `TOTAL TAGIHAN`, blok tanda tangan 3 kolom (`Diajukan Oleh`, `Diperiksa Oleh / Tim Finance`, `Disetujui Oleh / Finance Manager`) anti-terpotong halaman, serta footer `Halaman X dari Y`.
   - **Excel (`.xlsx` via `exceljs`)**: Landscape A4 print setup (`fitToWidth: 1`, repeating header row 9, frozen pane), kop dokumen & kotak ringkasan ber-border, full border setiap sel (`#CBD5E1` / `#1E293B`), `No. Resi` wajib format teks `'@'` (anti hilang nol depan), kolom nominal format `'"Rp "#,##0'`, rumus `=SUM(...)` aktif pada baris Grand Total & kotak ringkasan (serta `=I{r}+J{r}` untuk Total Corporate), dan blok tanda tangan Finance di bagian bawah.
 
+---
+
+## 6. Modul Tab `Kargo` (`SCM Kargo` & `MPS Kargo` — `v4.3.0`)
+- Menu `rekap_tagihan_jne` tampil sebagai **`Tagihan`** dengan 3 tab utama: **`JNE Member` | `JNE Corporate` | `Kargo`**.
+- Tab `Kargo` di-lazy-render via `src/components/KargoRekapTab.tsx` (terbagi menjadi sub-tab **`SCM Kargo`** dan **`MPS Kargo`**) tanpa mengubah logika Google Sheets `JNEmember`/`JNECorporate`.
+- **Storage & Egress**: data disimpan di Supabase A `wms_system_docs` (`wms_kargo_billing_scm_v1`, `wms_kargo_billing_mps_v1`) dengan watermark gate (~150B), SWR 60s, in-flight dedup, dan cache IndexedDB (`localDb.ts`). Foto SJ diunggah terkompresi WebP ke Google Drive folder `'Tagihan Kargo SJ'` via `uploadImageToGdrive`.
+- **Parser (`kargoRekapParser.ts`)**: mendukung import Foto SJ/resi via `/api/ai` Gemini Vision (termasuk foto miring & multi-slip SPB dalam 1 foto), Excel (`.xlsx`/`.xls`), dan CSV (`.csv`), dengan kolom `tanggal_bayar` (inline & massal) serta `foto_sj_urls` terlampir.
+

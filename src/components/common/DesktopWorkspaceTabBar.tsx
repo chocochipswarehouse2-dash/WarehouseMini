@@ -50,7 +50,7 @@ export const WORKSPACE_PAGE_META: Record<string, WorkspacePageMeta> = {
   pesanan_saya: { id: 'pesanan_saya', label: 'Pesanan Saya', shortLabel: 'Pesanan', icon: Package },
   manual_shipment: { id: 'manual_shipment', label: 'Pesanan Saya', shortLabel: 'Pesanan', icon: Package, pickerHidden: true },
   pusat_resolusi: { id: 'pusat_resolusi', label: 'Pusat Resolusi', shortLabel: 'Resolusi', icon: ShieldAlert },
-  rekap_tagihan_jne: { id: 'rekap_tagihan_jne', label: 'Rekap Tagihan JNE', shortLabel: 'Tagihan JNE', icon: Receipt },
+  rekap_tagihan_jne: { id: 'rekap_tagihan_jne', label: 'Tagihan', shortLabel: 'Tagihan', icon: Receipt },
   balancing_analytics: { id: 'balancing_analytics', label: 'Analisa & Balancing', shortLabel: 'Balancing', icon: Scale },
   produksi: { id: 'produksi', label: 'Produksi', shortLabel: 'Produksi', icon: Factory },
   trello_up: { id: 'trello_up', label: 'Koleksi UP (Trello)', shortLabel: 'Trello UP', icon: LayoutGrid },

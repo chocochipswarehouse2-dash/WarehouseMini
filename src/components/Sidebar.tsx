@@ -325,10 +325,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'rekap_tagihan_jne' as ActivePage,
-      label: 'Rekap Tagihan JNE',
-      shortLabel: 'Tagihan JNE',
+      label: 'Tagihan',
+      shortLabel: 'Tagihan',
       icon: Receipt,
-      description: 'Audit & Rekap Resi JNE',
+      description: 'JNE Member, JNE Corporate & Kargo',
       access: canJneRekap,
     },
     {
