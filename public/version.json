@@ -1,13 +1,11 @@
 {
-  "version": "v4.3.0",
-  "versionCode": 40300,
+  "version": "v4.3.1",
+  "versionCode": 40301,
   "buildDate": "24 Desember 2026",
-  "buildHash": "wms-261224-v40300-2113",
-  "releaseTitle": "WMS v4.3.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261224-v40301-2142",
+  "releaseTitle": "WMS v4.3.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Ubah menu Rekap Tagihan JNE menjadi Tagihan (JNE Member",
-    "JNE Corporate",
-    "Kargo: SCM Kargo & MPS Kargo) dengan import foto AI Vision/CSV/Excel, tanggal bayar inline, dan lampiran foto SJ Google Drive"
+    "Tambah deteksi duplikat visual sebelum simpan (Sudah Ada / Ganda di Batch + opsi lewati duplikat) pada Rekap Tagihan Kargo"
   ],
   "minSupportedVersion": "v2.0.0"
 }

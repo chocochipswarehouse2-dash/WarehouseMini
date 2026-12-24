@@ -15,20 +15,31 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.3.0",
-  "versionCode": 40300,
+  "version": "v4.3.1",
+  "versionCode": 40301,
   "buildDate": "24 Desember 2026",
-  "buildHash": "wms-261224-v40300-2113",
-  "releaseTitle": "WMS v4.3.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261224-v40301-2142",
+  "releaseTitle": "WMS v4.3.1 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Ubah menu Rekap Tagihan JNE menjadi Tagihan (JNE Member",
-    "JNE Corporate",
-    "Kargo: SCM Kargo & MPS Kargo) dengan import foto AI Vision/CSV/Excel, tanggal bayar inline, dan lampiran foto SJ Google Drive"
+    "Tambah deteksi duplikat visual sebelum simpan (Sudah Ada / Ganda di Batch + opsi lewati duplikat) pada Rekap Tagihan Kargo"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.3.0",
+    "versionCode": 40300,
+    "buildDate": "24 Desember 2026",
+    "buildHash": "wms-261224-v40300-2113",
+    "releaseTitle": "WMS v4.3.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Ubah menu Rekap Tagihan JNE menjadi Tagihan (JNE Member",
+      "JNE Corporate",
+      "Kargo: SCM Kargo & MPS Kargo) dengan import foto AI Vision/CSV/Excel, tanggal bayar inline, dan lampiran foto SJ Google Drive"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.2.5",
     "versionCode": 40205,
@@ -103,17 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.1.0 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Tabel Log Produk 12 kolom terpisah, Edit Invoice grup lokasi/area (pindah 1 grup atau sebagian terpilih), Mapping Operator WA ke Akun WMS & fix ekstraksi nomor member Fonnte"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.0.3",
-    "versionCode": 40003,
-    "buildDate": "23 Desember 2026",
-    "buildHash": "wms-261223-v40003-0734",
-    "releaseTitle": "WMS v4.0.3 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tambal 3 celah egress Supabase (preserve watermark pengecekan_sj 26MB, smart delta guard logGap 5000 & skip double-download master_produk, deduplikasi Realtime picking_list)"
     ],
     "minSupportedVersion": "v2.0.0"
   }

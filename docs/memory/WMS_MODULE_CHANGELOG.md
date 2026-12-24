@@ -4,6 +4,12 @@
 
 ---
 
+## v4.3.1 — 24 Desember 2026
+- **Deteksi Duplikat Real-Time Sebelum Simpan di Rekap Tagihan Kargo (`src/components/KargoRekapTab.tsx`)**:
+  - Menambahkan penanda visual **`Baru`**, **`Sudah Ada (Lewati / Update)`** (dengan tooltip tgl kirim, nominal & status bayar lama), dan **`Ganda di Batch`** langsung di tabel pratinjau impor (lintas `SCM Kargo` & `MPS Kargo`, 0 byte egress tambahan).
+  - Menambahkan toggle **`Lewati resi duplikat (hanya simpan baru)`** (aktif default agar tidak menimpa data lama dan tidak mengunggah ulang foto SJ ke Google Drive) serta tombol **`Hapus Duplikat dari Daftar`**.
+  - Menambahkan peringatan duplikat real-time di bawah kolom `No. Resi / SPB` pada tab **Input Satuan**.
+
 ## v4.3.0 — 24 Desember 2026
 - **Restrukturisasi Menu `Tagihan` (JNE Member | JNE Corporate | Kargo) & Modul Baru Rekap Tagihan Kargo (`SCM Kargo` | `MPS Kargo`) (`src/components/KargoRekapTab.tsx`, `src/services/kargoRekapService.ts`, `src/services/kargoRekapParser.ts`, `src/components/JneRekapView.tsx`, `src/components/Sidebar.tsx`, `src/components/common/DesktopWorkspaceTabBar.tsx`, `.agents/skills/wms-jne-rekap-guardrails/SKILL.md`)**:
   - **Restrukturisasi Navigasi**: mengubah label menu **`Rekap Tagihan JNE`** → **`Tagihan`** di Sidebar, `DesktopWorkspaceTabBar`, dan header `JneRekapView` (route/permission key `rekap_tagihan_jne` tetap terjaga tanpa breaking change), dengan 3 tab utama: **`JNE Member`** | **`JNE Corporate`** | **`Kargo`**.

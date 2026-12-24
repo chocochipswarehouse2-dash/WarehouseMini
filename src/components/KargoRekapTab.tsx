@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
   Check,
   CheckCircle2,
@@ -36,6 +37,7 @@ import {
   KARGO_VENDOR_CONFIG,
   KargoBillingRecord,
   KargoVendor,
+  normalizeKargoResiKey,
   updateKargoRecord,
   uploadKargoSjPhoto,
   upsertKargoRecords,
@@ -98,6 +100,7 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
   });
 
   const [records, setRecords] = useState<KargoBillingRecord[]>([]);
+  const [otherVendorRecords, setOtherVendorRecords] = useState<KargoBillingRecord[]>([]);
   const [vendorCounts, setVendorCounts] = useState<{ scm: number; mps: number }>({ scm: 0, mps: 0 });
   const [isLoading, setIsLoading] = useState(false);
 
@@ -125,6 +128,7 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
   const [parseProgressText, setParseProgressText] = useState('');
   const [stagedRows, setStagedRows] = useState<StagedImportRow[]>([]);
   const [stagedImageFiles, setStagedImageFiles] = useState<Map<string, File>>(new Map());
+  const [skipDuplicates, setSkipDuplicates] = useState<boolean>(true);
   const [isSavingImport, setIsSavingImport] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -187,14 +191,86 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
 
   useEffect(() => {
     void loadVendorData(activeVendor, false);
-    // Ambil count vendor pasangan dari cache lokal tanpa egress
+    // Ambil data vendor pasangan dari cache lokal tanpa egress untuk deteksi duplikat lintas vendor
     const other: KargoVendor = activeVendor === 'scm' ? 'mps' : 'scm';
     getCachedKargoRecords(other)
       .then((list) => {
+        setOtherVendorRecords(list);
         if (list.length > 0) setVendorCounts((prev) => ({ ...prev, [other]: list.length }));
       })
       .catch(() => {});
   }, [activeVendor, loadVendorData]);
+
+  // Pastikan data vendor pasangan terhidrasi saat modal Import dibuka agar deteksi duplikat akurat
+  useEffect(() => {
+    if (!isAddModalOpen) return;
+    const other: KargoVendor = activeVendor === 'scm' ? 'mps' : 'scm';
+    fetchKargoRecords(other, false)
+      .then((list) => {
+        setOtherVendorRecords(list);
+        setVendorCounts((prev) => ({ ...prev, [other]: list.length }));
+      })
+      .catch(() => {});
+  }, [isAddModalOpen, activeVendor]);
+
+  // Indeks O(1) resi yang sudah ada di database (per vendor)
+  const existingResiMap = useMemo(() => {
+    const map = new Map<string, KargoBillingRecord>();
+    const all = [...records, ...otherVendorRecords];
+    for (const r of all) {
+      const k = normalizeKargoResiKey(r.no_resi);
+      if (k) map.set(`${r.vendor}::${k}`, r);
+    }
+    return map;
+  }, [records, otherVendorRecords]);
+
+  // Deteksi duplikat real-time pada hasil baca impor (terhadap DB & ganda dalam 1 batch)
+  const stagedDupInfo = useMemo(() => {
+    const statusByTempId = new Map<string, 'new' | 'existing_db' | 'dup_in_batch'>();
+    const existingByTempId = new Map<string, KargoBillingRecord>();
+    const seenInBatch = new Set<string>();
+    let newCount = 0;
+    let existingCount = 0;
+    let batchDupCount = 0;
+
+    for (const row of stagedRows) {
+      const key = normalizeKargoResiKey(row.no_resi);
+      const composite = key ? `${row.vendor}::${key}` : '';
+      if (composite && seenInBatch.has(composite)) {
+        statusByTempId.set(row.tempId, 'dup_in_batch');
+        batchDupCount++;
+        continue;
+      }
+      if (composite) seenInBatch.add(composite);
+
+      const existing = composite ? existingResiMap.get(composite) : undefined;
+      if (existing) {
+        statusByTempId.set(row.tempId, 'existing_db');
+        existingByTempId.set(row.tempId, existing);
+        existingCount++;
+      } else {
+        statusByTempId.set(row.tempId, 'new');
+        newCount++;
+      }
+    }
+
+    const effectiveSaveCount = skipDuplicates ? newCount : newCount + existingCount;
+    return {
+      statusByTempId,
+      existingByTempId,
+      newCount,
+      existingCount,
+      batchDupCount,
+      effectiveSaveCount,
+    };
+  }, [stagedRows, existingResiMap, skipDuplicates]);
+
+  // Deteksi duplikat real-time pada form Input Satuan
+  const manualDuplicateMatch = useMemo(() => {
+    const key = normalizeKargoResiKey(manualForm.no_resi);
+    if (!key) return undefined;
+    return existingResiMap.get(`${activeVendor}::${key}`);
+  }, [manualForm.no_resi, activeVendor, existingResiMap]);
 
   const handleSwitchVendor = (v: KargoVendor) => {
     setActiveVendor(v);
@@ -465,19 +541,36 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
   // Save staged import rows (auto-upload Foto SJ to Google Drive + group by vendor)
   const handleSaveStagedImport = async () => {
     if (stagedRows.length === 0) return;
+
+    const rowsToSave = stagedRows.filter((r) => {
+      const st = stagedDupInfo.statusByTempId.get(r.tempId) || 'new';
+      if (st === 'dup_in_batch') return false;
+      if (skipDuplicates && st === 'existing_db') return false;
+      return true;
+    });
+
+    const skippedCount = stagedRows.length - rowsToSave.length;
+    if (rowsToSave.length === 0) {
+      onShowToast(
+        'Semua resi di daftar pratinjau sudah pernah ada. Matikan opsi "Lewati duplikat" jika ingin memperbarui data lama.',
+        'warning'
+      );
+      return;
+    }
+
     setIsSavingImport(true);
     try {
-      // 1. Upload unique source images once to Google Drive
+      // 1. Upload unique source images ONLY for rows that will be saved
       const uploadedUrlByImgKey = new Map<string, string>();
       const neededKeys = Array.from(
-        new Set(stagedRows.map((r) => r.sourceImageKey).filter((k): k is string => Boolean(k)))
+        new Set(rowsToSave.map((r) => r.sourceImageKey).filter((k): k is string => Boolean(k)))
       );
       for (let i = 0; i < neededKeys.length; i++) {
         const key = neededKeys[i];
         const file = stagedImageFiles.get(key);
         if (!file) continue;
         setParseProgressText(`Mengunggah foto SJ ${i + 1}/${neededKeys.length} ke Google Drive...`);
-        const firstRow = stagedRows.find((r) => r.sourceImageKey === key);
+        const firstRow = rowsToSave.find((r) => r.sourceImageKey === key);
         try {
           const url = await uploadKargoSjPhoto(
             file,
@@ -498,7 +591,7 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
         scm: [],
         mps: [],
       };
-      for (const r of stagedRows) {
+      for (const r of rowsToSave) {
         const fotoUrl = r.sourceImageKey ? uploadedUrlByImgKey.get(r.sourceImageKey) : undefined;
         byVendor[r.vendor].push({
           vendor: r.vendor,
@@ -532,10 +625,13 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
         totalUpdated += res.updatedCount;
         setVendorCounts((prev) => ({ ...prev, [v]: res.records.length }));
         if (v === activeVendor) setRecords(res.records);
+        else setOtherVendorRecords(res.records);
       }
 
       onShowToast(
-        `Tersimpan: ${totalInserted} data baru${totalUpdated > 0 ? `, ${totalUpdated} diperbarui` : ''}.`,
+        `Tersimpan: ${totalInserted} baru${totalUpdated > 0 ? `, ${totalUpdated} diperbarui` : ''}${
+          skippedCount > 0 ? `, ${skippedCount} duplikat dilewati` : ''
+        }.`,
         'success'
       );
       setStagedRows([]);
@@ -1428,26 +1524,70 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
                   {/* Preview Table of Parsed Rows */}
                   {stagedRows.length > 0 && (
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                          Hasil Baca ({stagedRows.length} tagihan) — periksa &amp; edit sebelum simpan
+                          Hasil Baca ({stagedRows.length} tagihan · {stagedDupInfo.newCount} baru)
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setStagedRows([]);
-                            setStagedImageFiles(new Map());
-                          }}
-                          className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
-                        >
-                          Bersihkan Daftar
-                        </button>
+                        <div className="flex items-center gap-3">
+                          {(stagedDupInfo.existingCount > 0 || stagedDupInfo.batchDupCount > 0) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setStagedRows((prev) =>
+                                  prev.filter((r) => stagedDupInfo.statusByTempId.get(r.tempId) === 'new')
+                                )
+                              }
+                              className="text-xs font-semibold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+                            >
+                              Hapus Duplikat dari Daftar
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStagedRows([]);
+                              setStagedImageFiles(new Map());
+                            }}
+                            className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+                          >
+                            Bersihkan Daftar
+                          </button>
+                        </div>
                       </div>
+
+                      {(stagedDupInfo.existingCount > 0 || stagedDupInfo.batchDupCount > 0) && (
+                        <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2 text-amber-800 dark:text-amber-200 font-semibold">
+                            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                            <span>
+                              Terdeteksi{' '}
+                              {stagedDupInfo.existingCount > 0
+                                ? `${stagedDupInfo.existingCount} resi sudah pernah ada`
+                                : ''}
+                              {stagedDupInfo.existingCount > 0 && stagedDupInfo.batchDupCount > 0 ? ' & ' : ''}
+                              {stagedDupInfo.batchDupCount > 0
+                                ? `${stagedDupInfo.batchDupCount} ganda dalam batch ini`
+                                : ''}
+                              .
+                            </span>
+                          </div>
+                          <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-900 dark:text-amber-100 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={skipDuplicates}
+                              onChange={(e) => setSkipDuplicates(e.target.checked)}
+                              className="rounded border-amber-400 text-indigo-600 cursor-pointer"
+                            />
+                            <span>Lewati resi duplikat (hanya simpan baru)</span>
+                          </label>
+                        </div>
+                      )}
 
                       <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-x-auto">
                         <table className="w-full text-xs border-collapse">
                           <thead className="bg-slate-50 dark:bg-slate-800 text-[10.5px] uppercase text-slate-600 dark:text-slate-300">
                             <tr>
+                              <th className="p-2 text-left">Status</th>
                               <th className="p-2 text-left">Vendor</th>
                               <th className="p-2 text-left">No. Resi</th>
                               <th className="p-2 text-left">Tgl Kirim</th>
@@ -1460,8 +1600,47 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                            {stagedRows.map((row) => (
-                              <tr key={row.tempId}>
+                            {stagedRows.map((row) => {
+                              const dupStatus = stagedDupInfo.statusByTempId.get(row.tempId) || 'new';
+                              const existingRec = stagedDupInfo.existingByTempId.get(row.tempId);
+                              const willSkip =
+                                dupStatus === 'dup_in_batch' ||
+                                (skipDuplicates && dupStatus === 'existing_db');
+                              return (
+                              <tr
+                                key={row.tempId}
+                                className={
+                                  willSkip
+                                    ? 'bg-amber-50/40 dark:bg-amber-950/20 opacity-60'
+                                    : dupStatus === 'existing_db'
+                                      ? 'bg-amber-50/50 dark:bg-amber-950/25'
+                                      : ''
+                                }
+                              >
+                                <td className="p-1.5 whitespace-nowrap">
+                                  {dupStatus === 'existing_db' ? (
+                                    <span
+                                      title={
+                                        existingRec
+                                          ? `Sudah tersimpan: ${existingRec.tanggal_kirim || '-'} · ${formatRupiahKargo(
+                                              existingRec.total_biaya
+                                            )} · ${existingRec.status_bayar === 'lunas' ? `Lunas (${existingRec.tanggal_bayar})` : 'Belum Bayar'}`
+                                          : 'Resi sudah ada di database'
+                                      }
+                                      className="inline-block px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[10px] font-bold"
+                                    >
+                                      {skipDuplicates ? 'Sudah Ada (Lewati)' : 'Sudah Ada (Update)'}
+                                    </span>
+                                  ) : dupStatus === 'dup_in_batch' ? (
+                                    <span className="inline-block px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-200 border border-rose-300 dark:border-rose-700 text-[10px] font-bold">
+                                      Ganda di Batch
+                                    </span>
+                                  ) : (
+                                    <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold">
+                                      Baru
+                                    </span>
+                                  )}
+                                </td>
                                 <td className="p-1.5">
                                   <select
                                     value={row.vendor}
@@ -1645,7 +1824,8 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
                                   </button>
                                 </td>
                               </tr>
-                            ))}
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -1664,6 +1844,15 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
                       placeholder={activeVendor === 'scm' ? 'Contoh: 2026-00244997' : 'Contoh: 5205-26-001097'}
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
                     />
+                    {manualDuplicateMatch && (
+                      <div className="mt-1 text-[10.5px] font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>
+                          Resi sudah ada ({manualDuplicateMatch.tanggal_kirim || '-'} ·{' '}
+                          {formatRupiahKargo(manualDuplicateMatch.total_biaya)}) — simpan akan memperbarui data.
+                        </span>
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Tanggal Kirim</label>
@@ -1802,12 +1991,12 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
                 {addModalTab === 'import' ? (
                   <button
                     type="button"
-                    disabled={stagedRows.length === 0 || isSavingImport || isParsingImport}
+                    disabled={stagedDupInfo.effectiveSaveCount === 0 || isSavingImport || isParsingImport}
                     onClick={() => void handleSaveStagedImport()}
                     className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
                   >
                     {isSavingImport ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                    <span>Simpan {stagedRows.length} Data</span>
+                    <span>Simpan {stagedDupInfo.effectiveSaveCount} Data</span>
                   </button>
                 ) : (
                   <button
