@@ -2914,8 +2914,8 @@ export const DistribusiStoreTab: React.FC<TarikanMDViewProps> = ({
                   </div>
                 </div>
 
-                {/* SCAN INPUT */}
-                <div className="bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-2.5 shadow-2xs">
+                {/* SCAN INPUT (Sticky agar field & kamera aktif tetap terlihat saat scroll daftar SJ di HP/PWA) */}
+                <div className="sticky top-[52px] lg:top-[56px] z-20 bg-white dark:bg-[#131d31] rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-2.5 shadow-sm">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-extrabold text-slate-800 dark:text-white flex items-center gap-2">
                       <ScanLine className="w-4 h-4 text-indigo-500" />

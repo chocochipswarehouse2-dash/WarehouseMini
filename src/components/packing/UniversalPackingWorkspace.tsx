@@ -1293,13 +1293,23 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
       {subTab === 'station' ? (
         <div className="space-y-3">
           {showCamera && (
-            <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800/70 bg-slate-50 dark:bg-slate-900/80 p-3">
-              <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 mb-2">
-                {activeOrder
-                  ? `Mode Kamera Aktif: Scan Barcode SKU Produk untuk ${activeOrder.order_no}`
-                  : stationMode === 'manual'
-                    ? 'Mode Kamera Aktif: Scan Barcode Resi / Referensi Paket untuk Mulai Scan Manual'
-                    : 'Mode Kamera Aktif: Scan Barcode Resi / No. Pesanan / Label Paket'}
+            <div className="sticky top-[52px] lg:top-[56px] z-20 rounded-2xl border border-indigo-200 dark:border-indigo-800/70 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md p-2.5 sm:p-3 shadow-md">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 truncate">
+                  {activeOrder
+                    ? `Mode Kamera Aktif: Scan Barcode SKU Produk untuk ${activeOrder.order_no}`
+                    : stationMode === 'manual'
+                      ? 'Mode Kamera Aktif: Scan Barcode Resi / Referensi Paket untuk Mulai Scan Manual'
+                      : 'Mode Kamera Aktif: Scan Barcode Resi / No. Pesanan / Label Paket'}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCamera(false)}
+                  className="px-2 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[11px] font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Tutup</span>
+                </button>
               </div>
               <CameraScanner
                 id="universal-packing-cam-reader"

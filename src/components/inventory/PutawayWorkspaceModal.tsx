@@ -1087,9 +1087,9 @@ export const PutawayWorkspaceModal: React.FC<PutawayWorkspaceModalProps> = ({
         </div>
 
         {/* SCROLLABLE WORKSPACE BODY */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-3 pb-20 sm:pb-6">
-          {/* HYBRID SCANNER BAR */}
-          <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4 space-y-3 shadow-2xs">
+        <div className="flex-1 overflow-y-auto overflow-x-clip px-3 pt-2 pb-20 sm:px-5 sm:pt-3 sm:pb-6 space-y-3">
+          {/* HYBRID SCANNER BAR (Sticky agar field & kamera aktif tidak ikut ter-scroll naik) */}
+          <div className="sticky top-0 z-20 bg-white/95 dark:bg-[#131d31]/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl p-3 sm:p-4 space-y-3 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 {(

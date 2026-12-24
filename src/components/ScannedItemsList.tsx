@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Trash2,
   PackageOpen,
@@ -35,15 +35,20 @@ export const ScannedItemsList: React.FC<ScannedItemsListProps> = ({
   forceTableMode = false,
 }) => {
   const totalScannedQty = items.reduce((sum, item) => sum + (item.qty || 1), 0);
-  const listBottomRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
   const [internalView, setInternalView] = useState<'table' | 'card'>('table');
 
   const effectiveView = forceTableMode ? 'table' : internalView;
 
-  useEffect(() => {
-    listBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [items.length]);
+  // Tampilkan item terbaru di baris paling atas agar operator langsung melihat hasil scan
+  // tepat di bawah field/kamera sticky tanpa scrollIntoView yang menarik kamera naik ke atas layar.
+  const displayedItems = useMemo(
+    () =>
+      items
+        .map((item, idx) => ({ item, seqNo: idx + 1, isLatest: idx === items.length - 1 }))
+        .reverse(),
+    [items]
+  );
 
   const handleCopySummary = () => {
     if (!items.length) return;
@@ -198,7 +203,7 @@ export const ScannedItemsList: React.FC<ScannedItemsListProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                  {items.map((item, index) => {
+                  {displayedItems.map(({ item, seqNo, isLatest }, index) => {
                     const cat = item.category || 'SO';
                     const loc = item.location;
 
@@ -259,18 +264,20 @@ export const ScannedItemsList: React.FC<ScannedItemsListProps> = ({
                         className={`transition-colors ${
                           item.isInvalidSku
                             ? 'bg-rose-50/40 dark:bg-rose-950/20'
+                            : isLatest
+                            ? 'bg-emerald-50/45 dark:bg-emerald-950/20 hover:bg-emerald-50/70 dark:hover:bg-emerald-950/30'
                             : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
                         }`}
                       >
-                        <td className="hidden sm:table-cell py-2.5 px-2.5 text-center font-mono text-[11px] font-bold text-slate-400">
-                          {index + 1}
+                        <td className="hidden sm:table-cell py-2.5 px-2.5 text-center font-mono text-[11px] font-bold text-slate-400 tabular-nums">
+                          {seqNo}
                         </td>
 
                         {/* SKU (+ Compact Product, Mode & Rack stacked on Mobile < 640px so table fits 100% phone width) */}
                         <td className="py-2 sm:py-2.5 px-2.5 sm:px-3 align-top sm:align-middle min-w-0">
                           <div className="flex items-center gap-1 min-w-0">
-                            <span className="sm:hidden font-mono text-[10px] font-bold text-slate-400 shrink-0">
-                              {index + 1}.
+                            <span className="sm:hidden font-mono text-[10px] font-bold text-slate-400 shrink-0 tabular-nums">
+                              {seqNo}.
                             </span>
                             <span
                               className={`font-mono font-bold text-[11px] sm:text-xs truncate ${
@@ -421,7 +428,7 @@ export const ScannedItemsList: React.FC<ScannedItemsListProps> = ({
             </div>
           </div>
         ) : (
-          items.map((item, index) => {
+          displayedItems.map(({ item, seqNo, isLatest }, index) => {
             const cat = item.category || 'SO';
             const loc = item.location;
 
@@ -432,13 +439,15 @@ export const ScannedItemsList: React.FC<ScannedItemsListProps> = ({
                 className={`border rounded-xl p-2.5 sm:p-3 flex justify-between items-start gap-2 transition-all ${
                   item.isInvalidSku
                     ? 'bg-rose-50/40 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900/40'
+                    : isLatest
+                    ? 'bg-emerald-50/45 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/70'
                     : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                 }`}
               >
                 <div className="flex-1 min-w-0 overflow-hidden">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-[10px] font-mono font-bold text-slate-400 dark:text-slate-600 shrink-0">
-                      #{String(index + 1).padStart(2, '0')}
+                    <span className="text-[10px] font-mono font-bold text-slate-400 dark:text-slate-600 shrink-0 tabular-nums">
+                      #{String(seqNo).padStart(2, '0')}
                     </span>
                     <div
                       className={`font-bold font-mono text-xs sm:text-sm truncate ${
@@ -569,7 +578,6 @@ export const ScannedItemsList: React.FC<ScannedItemsListProps> = ({
             );
           })
         )}
-        <div ref={listBottomRef} />
       </div>
     </div>
   );

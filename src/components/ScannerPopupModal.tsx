@@ -310,7 +310,7 @@ export const ScannerPopupModal: React.FC<ScannerPopupModalProps> = ({
         )}
 
         {/* MAIN SCROLLABLE SCANNER WORKSPACE */}
-        <div className="flex-1 overflow-y-auto overflow-x-hidden p-2 sm:p-5">
+        <div className="flex-1 overflow-y-auto overflow-x-clip px-2 pb-2 pt-2 sm:px-5 sm:pb-5 sm:pt-4">
           {renderScannerWorkspace(layoutMode, !isMinimized)}
         </div>
       </div>

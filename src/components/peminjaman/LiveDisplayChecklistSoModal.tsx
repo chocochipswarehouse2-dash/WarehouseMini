@@ -697,9 +697,9 @@ export const LiveDisplayChecklistSoModal: React.FC<LiveDisplayChecklistSoModalPr
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5">
-          {/* Scanner Bar + Camera Toggle */}
-          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-2.5">
+        <div className="flex-1 overflow-y-auto overflow-x-clip px-4 pt-2 pb-4 sm:px-5 sm:pt-3 sm:pb-5 space-y-3.5">
+          {/* Scanner Bar + Camera Toggle (Sticky agar input & kamera tetap terlihat saat scroll) */}
+          <div className="sticky top-0 z-20 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md p-3 space-y-2.5 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
                 <ScanLine className="w-4 h-4 text-indigo-600 shrink-0" />

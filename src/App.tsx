@@ -5511,11 +5511,11 @@ export default function App() {
                               if (layoutMode === 'split') {
                                 return (
                                   <div className="w-full min-w-0 grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">
-                                    <div className="min-w-0 lg:col-span-5 xl:col-span-4 lg:sticky lg:top-3 space-y-3">
+                                    <div className="min-w-0 lg:col-span-5 xl:col-span-4 sticky top-[52px] lg:top-[56px] z-20 bg-[#f4f6f8]/95 dark:bg-[#0f172a]/95 pb-1.5 lg:pb-0 backdrop-blur-md lg:backdrop-blur-none space-y-3">
                                       {inputCard}
-                                      {saveBar}
+                                      <div className="hidden lg:block">{saveBar}</div>
                                     </div>
-                                    <div className="min-w-0 lg:col-span-7 xl:col-span-8">
+                                    <div className="min-w-0 lg:col-span-7 xl:col-span-8 space-y-3">
                                       <ScannedItemsList
                                         items={scannedData}
                                         onRemoveItem={handleRemoveItem}
@@ -5523,6 +5523,7 @@ export default function App() {
                                         onUpdateCategory={handleUpdateItemCategory}
                                         onUpdateQty={handleUpdateItemQty}
                                       />
+                                      <div className="lg:hidden">{saveBar}</div>
                                     </div>
                                   </div>
                                 );
@@ -5531,9 +5532,11 @@ export default function App() {
                               if (layoutMode === 'table') {
                                 return (
                                   <div className="w-full min-w-0 space-y-3">
-                                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
-                                      <div className="min-w-0 lg:col-span-8">{inputCard}</div>
-                                      <div className="min-w-0 lg:col-span-4 flex flex-col justify-end">{saveBar}</div>
+                                    <div className="sticky top-[52px] lg:top-[56px] z-20 bg-[#f4f6f8]/95 dark:bg-[#0f172a]/95 pb-1.5 backdrop-blur-md">
+                                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+                                        <div className="min-w-0 lg:col-span-8">{inputCard}</div>
+                                        <div className="hidden lg:flex min-w-0 lg:col-span-4 flex-col justify-end">{saveBar}</div>
+                                      </div>
                                     </div>
                                     <ScannedItemsList
                                       items={scannedData}
@@ -5543,13 +5546,14 @@ export default function App() {
                                       onUpdateQty={handleUpdateItemQty}
                                       forceTableMode={true}
                                     />
+                                    <div className="lg:hidden">{saveBar}</div>
                                   </div>
                                 );
                               }
 
                               return (
                                 <div className="w-full max-w-3xl mx-auto space-y-3">
-                                  <div className="sticky top-0 z-30 bg-slate-50/95 dark:bg-[#0a0f1c]/95 pb-1 backdrop-blur-md">
+                                  <div className="sticky top-[52px] lg:top-[56px] z-20 bg-[#f4f6f8]/95 dark:bg-[#0f172a]/95 pb-1.5 backdrop-blur-md">
                                     {inputCard}
                                   </div>
                                   <ScannedItemsList
@@ -6251,11 +6255,11 @@ export default function App() {
           if (layoutMode === 'split') {
             return (
               <div className="w-full min-w-0 grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">
-                <div className="min-w-0 lg:col-span-5 xl:col-span-4 lg:sticky lg:top-0 space-y-3">
+                <div className="min-w-0 lg:col-span-5 xl:col-span-4 sticky top-0 z-20 bg-[#f4f6f8]/95 dark:bg-[#0f172a]/95 pb-1.5 lg:pb-0 backdrop-blur-md lg:backdrop-blur-none space-y-3">
                   {inputCard}
-                  {saveBar}
+                  <div className="hidden lg:block">{saveBar}</div>
                 </div>
-                <div className="min-w-0 lg:col-span-7 xl:col-span-8">
+                <div className="min-w-0 lg:col-span-7 xl:col-span-8 space-y-3">
                   <ScannedItemsList
                     items={scannedData}
                     onRemoveItem={handleRemoveItem}
@@ -6263,6 +6267,7 @@ export default function App() {
                     onUpdateCategory={handleUpdateItemCategory}
                     onUpdateQty={handleUpdateItemQty}
                   />
+                  <div className="lg:hidden">{saveBar}</div>
                 </div>
               </div>
             );
@@ -6271,9 +6276,11 @@ export default function App() {
           if (layoutMode === 'table') {
             return (
               <div className="w-full min-w-0 space-y-3">
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
-                  <div className="min-w-0 lg:col-span-8">{inputCard}</div>
-                  <div className="min-w-0 lg:col-span-4 flex flex-col justify-end">{saveBar}</div>
+                <div className="sticky top-0 z-20 bg-[#f4f6f8]/95 dark:bg-[#0f172a]/95 pb-1.5 backdrop-blur-md">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+                    <div className="min-w-0 lg:col-span-8">{inputCard}</div>
+                    <div className="hidden lg:flex min-w-0 lg:col-span-4 flex-col justify-end">{saveBar}</div>
+                  </div>
                 </div>
                 <ScannedItemsList
                   items={scannedData}
@@ -6283,13 +6290,16 @@ export default function App() {
                   onUpdateQty={handleUpdateItemQty}
                   forceTableMode={true}
                 />
+                <div className="lg:hidden">{saveBar}</div>
               </div>
             );
           }
 
           return (
             <div className="w-full max-w-3xl mx-auto space-y-3">
-              {inputCard}
+              <div className="sticky top-0 z-20 bg-[#f4f6f8]/95 dark:bg-[#0f172a]/95 pb-1.5 backdrop-blur-md">
+                {inputCard}
+              </div>
               <ScannedItemsList
                 items={scannedData}
                 onRemoveItem={handleRemoveItem}

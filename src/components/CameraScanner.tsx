@@ -568,7 +568,7 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
 
         {/* Clean Camera Viewport - No overlays, no lasers, no blocking texts */}
         <div
-          className={`bg-black relative aspect-[4/3] w-full max-h-[32vh] sm:max-h-[260px] flex items-center justify-center overflow-hidden transition-all ${
+          className={`bg-black relative aspect-[4/3] w-full max-h-[28vh] sm:max-h-[260px] flex items-center justify-center overflow-hidden transition-all ${
             flashSuccess ? 'ring-4 ring-emerald-500' : ''
           }`}
         >
@@ -618,7 +618,7 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({
           {/* Pure HTML5 QR Canvas container */}
           <div
             id={id}
-            className="w-full h-full [&>video]:object-cover [&>video]:w-full [&>video]:h-full [&>video]:!max-h-[32vh] sm:[&>video]:!max-h-[260px]"
+            className="w-full h-full [&>video]:object-cover [&>video]:w-full [&>video]:h-full [&>video]:!max-h-[28vh] sm:[&>video]:!max-h-[260px]"
           ></div>
         </div>
 

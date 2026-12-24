@@ -632,58 +632,64 @@ export const UniversalHandoverWorkspace: React.FC<UniversalHandoverWorkspaceProp
 
       {subTab === 'scan' ? (
         <div className="space-y-3">
-          {/* Scan Input + Camera Toggle */}
-          <form onSubmit={handleScanSubmit} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-            <div className="relative flex-1 min-w-[210px]">
-              <ScanBarcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                ref={inputRef}
-                type="text"
-                value={scanInput}
-                onChange={(e) => setScanInput(e.target.value)}
-                disabled={isLookingUp || isCommitting}
-                placeholder="Scan No. Resi atau No. Pesanan (semua channel) lalu Enter..."
-                className="w-full pl-9 pr-9 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-              {isLookingUp && (
-                <Loader2 className="w-4 h-4 text-indigo-600 animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
-              )}
-            </div>
+          {/* Scan Input + Camera Toggle (Sticky agar input & kamera aktif tidak ikut ter-scroll naik) */}
+          <div
+            className={`sticky ${
+              compactModalMode ? 'top-0' : 'top-[52px] lg:top-[56px]'
+            } z-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md rounded-2xl border border-slate-200/80 dark:border-slate-800 p-2.5 shadow-sm space-y-2.5`}
+          >
+            <form onSubmit={handleScanSubmit} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+              <div className="relative flex-1 min-w-[210px]">
+                <ScanBarcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={scanInput}
+                  onChange={(e) => setScanInput(e.target.value)}
+                  disabled={isLookingUp || isCommitting}
+                  placeholder="Scan No. Resi atau No. Pesanan (semua channel) lalu Enter..."
+                  className="w-full pl-9 pr-9 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                {isLookingUp && (
+                  <Loader2 className="w-4 h-4 text-indigo-600 animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
+                )}
+              </div>
 
-            <button
-              type="submit"
-              disabled={isLookingUp || !scanInput.trim()}
-              className="py-2.5 px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-bold shrink-0 min-h-[40px] cursor-pointer disabled:opacity-50"
-            >
-              Cek & Tambah
-            </button>
+              <button
+                type="submit"
+                disabled={isLookingUp || !scanInput.trim()}
+                className="py-2.5 px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-bold shrink-0 min-h-[40px] cursor-pointer disabled:opacity-50"
+              >
+                Cek & Tambah
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setShowCamera((v) => !v)}
-              className={`py-2.5 px-3.5 rounded-xl border font-bold flex items-center gap-1.5 shrink-0 min-h-[40px] cursor-pointer ${
-                showCamera
-                  ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
-                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
-              }`}
-            >
-              {showCamera ? <X className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
-              <span>{showCamera ? 'Tutup Kamera' : 'Kamera HP'}</span>
-            </button>
-          </form>
+              <button
+                type="button"
+                onClick={() => setShowCamera((v) => !v)}
+                className={`py-2.5 px-3.5 rounded-xl border font-bold flex items-center gap-1.5 shrink-0 min-h-[40px] cursor-pointer ${
+                  showCamera
+                    ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
+                }`}
+              >
+                {showCamera ? <X className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
+                <span>{showCamera ? 'Tutup Kamera' : 'Kamera HP'}</span>
+              </button>
+            </form>
 
-          {/* Optional Mobile Camera Scanner */}
-          {showCamera && (
-            <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800/70 bg-slate-50 dark:bg-slate-900/80 p-3">
-              <CameraScanner
-                id={cameraScannerId}
-                autoStart={true}
-                onScan={(code) => {
-                  processScannedCode(code);
-                }}
-              />
-            </div>
-          )}
+            {/* Optional Mobile Camera Scanner */}
+            {showCamera && (
+              <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-slate-50 dark:bg-slate-900/80 p-2">
+                <CameraScanner
+                  id={cameraScannerId}
+                  autoStart={true}
+                  onScan={(code) => {
+                    processScannedCode(code);
+                  }}
+                />
+              </div>
+            )}
+          </div>
 
           {/* Courier / Driver Metadata (Collapsible) */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 overflow-hidden">
