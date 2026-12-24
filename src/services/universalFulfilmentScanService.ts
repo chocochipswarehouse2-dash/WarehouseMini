@@ -1518,6 +1518,108 @@ export async function lookupUniversalOrderByCode(
  * Menautkan No. Resi ke pesanan yang ditemukan via No. Pesanan ketika `tracking_no` masih kosong,
  * menggunakan surgical PATCH per sumber (~200B) tanpa menimpa resi yang sudah ada.
  */
+/**
+ * Validasi dasar agar nomor resi yang ditautkan manual tidak tertukar dengan:
+ * (1) Nomor Pesanan (Shopee/TikTok/sama dengan order_no), atau
+ * (2) Prefix resi ekspedisi lain yang jelas bertentangan dengan kurir pesanan.
+ */
+export function validateTrackingNoForOrder(
+  rawTrackingNo: string,
+  order: Pick<UniversalOrderRecord, 'order_no' | 'courier_name'>
+): { ok: boolean; reason?: string } {
+  const cleanResi = sanitizeScanBarcodeInput(rawTrackingNo).toUpperCase();
+  if (!cleanResi) {
+    return { ok: false, reason: 'Nomor resi kosong.' };
+  }
+
+  const orderNoUp = String(order.order_no || '').trim().toUpperCase();
+  if (orderNoUp && cleanResi === orderNoUp) {
+    return {
+      ok: false,
+      reason: `Kode "${cleanResi}" sama dengan No. Pesanan, bukan nomor resi ekspedisi.`,
+    };
+  }
+
+  // Pola No. Pesanan Shopee (YYMMDD + 8 alfanumerik dengan huruf)
+  if (
+    /^2[4-9](0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])[A-Z0-9]{8}$/.test(cleanResi) &&
+    /[A-Z]/.test(cleanResi.slice(6))
+  ) {
+    return {
+      ok: false,
+      reason: `Kode "${cleanResi}" terdeteksi sebagai No. Pesanan Shopee, bukan nomor resi.`,
+    };
+  }
+
+  // Pola No. Pesanan TikTok (18 digit dimulai 57/58)
+  if (/^5[78]\d{16}$/.test(cleanResi)) {
+    return {
+      ok: false,
+      reason: `Kode "${cleanResi}" terdeteksi sebagai No. Pesanan TikTok, bukan nomor resi.`,
+    };
+  }
+
+  const courierUp = String(order.courier_name || '').trim().toUpperCase();
+  const isInstantOrSameday =
+    courierUp.includes('INSTANT') || courierUp.includes('SAMEDAY') || courierUp.includes('SAME DAY');
+  const isJne = courierUp.includes('JNE');
+  const isJnt = courierUp.includes('J&T') || courierUp.includes('JNT');
+
+  const looksLikeJneResi = /^CM\d{8,}$/.test(cleanResi) || /^TLJ/i.test(cleanResi);
+  const looksLikeJntResi = /^JY\d{8,}$/.test(cleanResi);
+  const looksLikeSpxRegResi = /^SPXID/.test(cleanResi) || /^ID2\d{10,}$/.test(cleanResi);
+  const looksLikeSpxInstantSameday = /^(IN|SD)-2-/.test(cleanResi) || /^3[34]\d{17}$/.test(cleanResi);
+
+  if (isInstantOrSameday) {
+    if (looksLikeJneResi) {
+      return {
+        ok: false,
+        reason: `Resi JNE "${cleanResi}" tidak cocok dengan kurir pesanan ${order.courier_name || 'Instant/Sameday'}.`,
+      };
+    }
+    if (looksLikeJntResi) {
+      return {
+        ok: false,
+        reason: `Resi J&T "${cleanResi}" tidak cocok dengan kurir pesanan ${order.courier_name || 'Instant/Sameday'}.`,
+      };
+    }
+    if (looksLikeSpxRegResi) {
+      return {
+        ok: false,
+        reason: `Resi SPX Reguler "${cleanResi}" tidak cocok dengan kurir pesanan ${order.courier_name || 'Instant/Sameday'}.`,
+      };
+    }
+  } else if (isJne) {
+    if (looksLikeJntResi) {
+      return {
+        ok: false,
+        reason: `Resi J&T "${cleanResi}" tidak cocok dengan kurir pesanan ${order.courier_name || 'JNE'}.`,
+      };
+    }
+    if (looksLikeSpxRegResi || looksLikeSpxInstantSameday) {
+      return {
+        ok: false,
+        reason: `Resi SPX "${cleanResi}" tidak cocok dengan kurir pesanan ${order.courier_name || 'JNE'}.`,
+      };
+    }
+  } else if (isJnt) {
+    if (looksLikeJneResi) {
+      return {
+        ok: false,
+        reason: `Resi JNE "${cleanResi}" tidak cocok dengan kurir pesanan ${order.courier_name || 'J&T'}.`,
+      };
+    }
+    if (looksLikeSpxRegResi || looksLikeSpxInstantSameday) {
+      return {
+        ok: false,
+        reason: `Resi SPX "${cleanResi}" tidak cocok dengan kurir pesanan ${order.courier_name || 'J&T'}.`,
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
 export async function attachTrackingNoToUniversalOrder(
   order: UniversalOrderRecord,
   rawTrackingNo: string,
@@ -1525,11 +1627,22 @@ export async function attachTrackingNoToUniversalOrder(
 ): Promise<{
   updatedOrder: UniversalOrderRecord;
   saved: boolean;
-  skippedReason?: 'empty' | 'already_has_tracking' | 'unsupported';
+  skippedReason?: 'empty' | 'already_has_tracking' | 'unsupported' | 'invalid_tracking';
+  errorMessage?: string;
 }> {
   const cleanResi = sanitizeScanBarcodeInput(rawTrackingNo).toUpperCase();
   if (!cleanResi) {
     return { updatedOrder: order, saved: false, skippedReason: 'empty' };
+  }
+
+  const validation = validateTrackingNoForOrder(cleanResi, order);
+  if (!validation.ok) {
+    return {
+      updatedOrder: order,
+      saved: false,
+      skippedReason: 'invalid_tracking',
+      errorMessage: validation.reason,
+    };
   }
 
   const existingResi = String(order.tracking_no || '').trim();
@@ -2735,6 +2848,27 @@ export function lookupManualAlterPackingInfo(
   return null;
 }
 
+function isPackingRecordMatchingOrder(
+  r: UniversalPackingRecord,
+  orderUp: string,
+  resiUp: string
+): boolean {
+  const recOrderUp = String(r.order_no || '').trim().toUpperCase();
+  const recResiUp = String(r.tracking_no || '').trim().toUpperCase();
+  if (orderUp && recOrderUp === orderUp) return true;
+  if (resiUp && recResiUp === resiUp) {
+    // Jangan pernah anggap bukti packing milik nomor pesanan lain sebagai duplikat
+    return (
+      !orderUp ||
+      !recOrderUp ||
+      r.source_type === 'manual_packing' ||
+      recOrderUp === orderUp ||
+      recOrderUp === resiUp
+    );
+  }
+  return false;
+}
+
 export async function findExistingPackingByCode(
   orderNo: string,
   trackingNo?: string
@@ -2742,12 +2876,16 @@ export async function findExistingPackingByCode(
   const cached = await fetchUniversalPackingRecords(false).catch(() => [] as UniversalPackingRecord[]);
   const orderUp = String(orderNo || '').trim().toUpperCase();
   const resiUp = String(trackingNo || '').trim().toUpperCase();
-  const localMatch = cached.find(
-    (r) =>
-      (orderUp && r.order_no.toUpperCase() === orderUp) ||
-      (resiUp && r.tracking_no.toUpperCase() === resiUp)
-  );
-  if (localMatch) return localMatch;
+
+  const localExactOrder = orderUp
+    ? cached.find((r) => String(r.order_no || '').trim().toUpperCase() === orderUp)
+    : undefined;
+  if (localExactOrder) return localExactOrder;
+
+  const localResiMatch = resiUp
+    ? cached.find((r) => isPackingRecordMatchingOrder(r, orderUp, resiUp))
+    : undefined;
+  if (localResiMatch) return localResiMatch;
 
   if (packingStorageMode !== 'system_docs' && (orderUp || resiUp)) {
     try {
@@ -2758,10 +2896,16 @@ export async function findExistingPackingByCode(
         'universal_packing_records',
         'GET',
         null,
-        `select=${PACKING_COLS}&or=(${clauses.join(',')})&order=completed_at.desc&limit=1`
+        `select=${PACKING_COLS}&or=(${clauses.join(',')})&order=completed_at.desc&limit=5`
       );
-      if (Array.isArray(rows) && rows[0]) {
-        return normalizePackingRow(rows[0]);
+      if (Array.isArray(rows) && rows.length > 0) {
+        const normalized = rows.map(normalizePackingRow);
+        const exactOrder = orderUp
+          ? normalized.find((r) => String(r.order_no || '').trim().toUpperCase() === orderUp)
+          : undefined;
+        if (exactOrder) return exactOrder;
+        const safeResiMatch = normalized.find((r) => isPackingRecordMatchingOrder(r, orderUp, resiUp));
+        if (safeResiMatch) return safeResiMatch;
       }
     } catch {}
   }

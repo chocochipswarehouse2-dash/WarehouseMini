@@ -239,6 +239,10 @@ Berlaku seragam di **Shopee**, **TikTok & Tokopedia**, **Website**, **WooCommerc
     - Seluruh tab marketplace menampilkan **`Sudah Packing · HH.mm` + `PCK-xxxxxx`** dan checklist **`Pick ✓ · Label ✓ · Pack ✓`** dari indeks ringan `fetchOnlinePackingIndex` (watermark gate ~150B, SWR 60s, IDB cached `wms_online_packing_idx_v1`).
     - Baris `<tr>` / kartu pesanan **TIDAK** membuka modal detail saat diklik sembarang; modal detail **hanya** terbuka saat mengklik tombol **`No. Pesanan`**, disertai tombol **Copy** terpisah (`stopPropagation()`) tepat di sampingnya.
     - `lookupUniversalOrderByCode` menambahkan fallback case-insensitive eksak (`ilike` tanpa wildcard) pada tabel kecil Supabase A (`manual_shipment`, `retur_barang`, `ig_live_orders`) setelah exact `eq` gagal.
+22. **Anti-Salah-Taut Resi Packing Lintas Pesanan (`v4.2.5`, `validateTrackingNoForOrder`, `attachTrackingNoToUniversalOrder`, `findExistingPackingByCode`, `UniversalPackingWorkspace.tsx`)**:
+    - **DILARANG** memindahkan auto-focus kursor (`linkOrderInputRef.current?.focus()`) ke input *"Tautkan resi ke No. Pesanan"* saat scan resi gagal ditemukan — biarkan fokus tetap di `orderInputRef` dan sediakan tombol **`Batal`** agar scan paket berikutnya tidak menyerap resi paket sebelumnya.
+    - **`validateTrackingNoForOrder`**: wajib menolak nomor resi yang sama dengan `order_no`, berpola No. Pesanan Shopee/TikTok, atau memiliki konflik prefix kurir yang jelas (Instant/Sameday vs JNE `CM`/`TLJ`, J&T `JY`, SPX Reguler `SPXID`/`ID2...`; JNE vs J&T/SPX; J&T vs JNE/SPX), plus wajib konfirmasi eksplisit operator sebelum menautkan resi.
+    - **`findExistingPackingByCode`**: wajib memprioritaskan pencocokan exact `order_no`; pencocokan fallback `tracking_no` **dilarang** menandai bukti packing milik nomor pesanan lain (non-`manual_packing`) sebagai duplikat pesanan saat ini.
 
 
 

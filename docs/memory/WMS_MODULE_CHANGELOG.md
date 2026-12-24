@@ -4,6 +4,13 @@
 
 ---
 
+## v4.2.5 — 24 Desember 2026
+- **Fix Salah Taut Resi Packing Lintas Pesanan & Koreksi 3 Data Supabase B (`src/services/universalFulfilmentScanService.ts`, `src/components/packing/UniversalPackingWorkspace.tsx`, `.agents/skills/wms-online-fulfilment-guardrails/SKILL.md`)**:
+  - **Hapus Auto-Focus Pencuri Scan + Tombol Batal**: menghapus `linkOrderInputRef.current?.focus()` otomatis saat scan resi gagal ditemukan (menjaga fokus di `orderInputRef`) dan menambahkan tombol **`Batal`** pada form tautan resi.
+  - **Validasi Kurir/Resi & Konfirmasi Eksplisit (`validateTrackingNoForOrder`)**: menolak tautan jika kode sama dengan `order_no`, berpola No. Pesanan Shopee/TikTok, atau bentrok prefix ekspedisi (Instant/Sameday vs JNE/J&T/SPX Reguler; JNE vs J&T/SPX; J&T vs JNE/SPX); menambahkan dialog konfirmasi menampilkan resi, no. pesanan, kurir, dan penerima sebelum `PATCH`.
+  - **Fix Deteksi Duplikat (`findExistingPackingByCode`)**: memprioritaskan kecocokan exact `order_no`, dan melarang fallback `tracking_no` menganggap bukti packing milik nomor pesanan lain (non-`manual_packing`) sebagai duplikat. Banner duplikat kini juga mencantumkan `Order pada bukti` bila berbeda.
+  - **Koreksi Data Supabase B (`universal_packing_records`)**: `PCK-261224-8446` (`261223MEH2GR0G`) → `3403269699982848370`, `PCK-261218-7787` (`2612187FDE1BCN`) → `3394738118630400370`, `PCK-261217-5190` (`2612163BP96U3X`) → `3393725420083712370`.
+
 ## v4.2.4 — 23 Desember 2026
 - **Anti-Slop Audit Seluruh Halaman: Komponen `<PageInfoButton>` & Sembunyikan Deskripsi Alur Header (`src/components/common/PageInfoButton.tsx`, `.agents/skills/wms-antislop-copy/SKILL.md`, 24 modul view/tab)**:
   - Menambahkan komponen bersama **`PageInfoButton`** (ikon `Info` bulat rapi di samping judul `<h1>`/`<h2>`, popover portal viewport-safe `max-w-[min(360px,calc(100vw-24px))]`, tutup lewat klik luar / `Esc` / tombol `X`, 0 query egress).

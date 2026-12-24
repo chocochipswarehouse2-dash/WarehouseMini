@@ -51,6 +51,7 @@ import {
   warmUniversalOfflineOrdersCache,
   lookupUniversalOrderByCode,
   attachTrackingNoToUniversalOrder,
+  validateTrackingNoForOrder,
   validateOrderForPacking,
   findExistingPackingByCode,
   createInitialPackingItems,
@@ -480,7 +481,9 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                 : 'Jika pesanan ada di Data Pesanan tetapi No. Resinya masih kosong (sering terjadi pada TikTok/Shopee sebelum impor ulang Tab Semua), scan No. Pesanan pada label di bawah untuk langsung membuka pesanan & menautkan resi.',
           });
           if (!offlineNow && !lookupError) {
-            setTimeout(() => linkOrderInputRef.current?.focus(), 80);
+            // Jangan curi fokus ke input "Tautkan resi" — biarkan tetap di input scan utama
+            // agar scan paket berikutnya tidak menempelkan resi lama ke pesanan lain.
+            setTimeout(() => orderInputRef.current?.focus(), 80);
           }
           return;
         }
@@ -679,6 +682,34 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
 
         let targetOrder = bestMatch;
         let linkMsg = '';
+        const existingOrderResi = String(bestMatch.tracking_no || '').trim();
+        if (!existingOrderResi || existingOrderResi === '-') {
+          const trackValidation = validateTrackingNoForOrder(missingResi, bestMatch);
+          if (!trackValidation.ok) {
+            playErrorBeep();
+            setFeedback({
+              type: 'err',
+              msg: trackValidation.reason || `Resi "${missingResi}" tidak cocok dengan pesanan ${bestMatch.order_no}.`,
+              detail:
+                'Pastikan resi dan nomor pesanan berasal dari paket yang sama. Klik Batal untuk memindai paket baru.',
+            });
+            return;
+          }
+
+          const confirmed = window.confirm(
+            `Tautkan resi ${missingResi} ke pesanan ${bestMatch.order_no} (${
+              bestMatch.courier_name || '-'
+            } · ${bestMatch.recipient_name || '-'})?`
+          );
+          if (!confirmed) {
+            setFeedback({
+              type: 'warn',
+              msg: `Penautan resi ${missingResi} ke ${bestMatch.order_no} dibatalkan.`,
+            });
+            return;
+          }
+        }
+
         try {
           const linkRes = await attachTrackingNoToUniversalOrder(bestMatch, missingResi, actorName);
           targetOrder = linkRes.updatedOrder;
@@ -687,6 +718,13 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
             linkMsg = `Resi ${missingResi} otomatis ditautkan ke pesanan ${targetOrder.order_no} (${targetOrder.source_label}). Lanjutkan scan barcode SKU produk.${
               check.warning ? ` · ${check.warning}` : ''
             }`;
+          } else if (linkRes.skippedReason === 'invalid_tracking') {
+            playErrorBeep();
+            setFeedback({
+              type: 'err',
+              msg: linkRes.errorMessage || `Resi "${missingResi}" ditolak.`,
+            });
+            return;
           } else if (linkRes.skippedReason === 'already_has_tracking') {
             linkMsg = `Pesanan ${bestMatch.order_no} sudah memiliki resi ${bestMatch.tracking_no} (tidak ditimpa). Lanjutkan scan barcode SKU produk.`;
           }
@@ -1417,6 +1455,20 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                       >
                         Lanjut Scan Manual
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOfflineMissCode(null);
+                          setOfflineMissServerError(null);
+                          setLinkOrderInput('');
+                          setFeedback(null);
+                          setTimeout(() => orderInputRef.current?.focus(), 60);
+                        }}
+                        disabled={isLinkingOrder}
+                        className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-rose-300 dark:border-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-rose-700 dark:text-rose-300 text-[11px] font-bold cursor-pointer"
+                      >
+                        Batal
+                      </button>
                     </div>
                   </form>
                 )
@@ -1555,6 +1607,12 @@ export const UniversalPackingWorkspace: React.FC<UniversalPackingWorkspaceProps>
                   Selesai pukul {formatDateTimeId(duplicateAlert.previous.completed_at)} oleh{' '}
                   <b>{duplicateAlert.previous.operator_name}</b> ({duplicateAlert.previous.scanned_qty}/
                   {duplicateAlert.previous.expected_qty} pcs).
+                  {duplicateAlert.previous.order_no &&
+                    duplicateAlert.previous.order_no !== duplicateAlert.order.order_no && (
+                      <span className="ml-1 font-semibold">
+                        Order pada bukti: <span className="font-mono">{duplicateAlert.previous.order_no}</span>.
+                      </span>
+                    )}
                 </div>
               </div>
               <div className="flex items-center gap-2">

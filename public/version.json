@@ -1,11 +1,11 @@
 {
-  "version": "v4.2.4",
-  "versionCode": 40204,
-  "buildDate": "23 Desember 2026",
-  "buildHash": "wms-261223-v40204-0852",
-  "releaseTitle": "WMS v4.2.4 — Pembaruan Sistem & Optimasi Operasional",
+  "version": "v4.2.5",
+  "versionCode": 40205,
+  "buildDate": "24 Desember 2026",
+  "buildHash": "wms-261224-v40205-1340",
+  "releaseTitle": "WMS v4.2.5 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Sembunyikan deskripsi alur & panduan AI-slop di seluruh halaman ke tombol info rapi PageInfoButton"
+    "Fix salah taut resi packing lintas pesanan (hapus auto-focus tautan, validasi kurir/resi, & fix deteksi duplikat)"
   ],
   "minSupportedVersion": "v2.0.0"
 }
