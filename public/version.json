@@ -1,11 +1,11 @@
 {
-  "version": "v4.3.1",
-  "versionCode": 40301,
+  "version": "v4.3.2",
+  "versionCode": 40302,
   "buildDate": "24 Desember 2026",
-  "buildHash": "wms-261224-v40301-2142",
-  "releaseTitle": "WMS v4.3.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261224-v40302-2154",
+  "releaseTitle": "WMS v4.3.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambah deteksi duplikat visual sebelum simpan (Sudah Ada / Ganda di Batch + opsi lewati duplikat) pada Rekap Tagihan Kargo"
+    "Tambah tombol Putar Kiri/Kanan & Zoom di Lightbox Foto SJ Kargo plus auto-rotate foto miring saat upload Google Drive"
   ],
   "minSupportedVersion": "v2.0.0"
 }

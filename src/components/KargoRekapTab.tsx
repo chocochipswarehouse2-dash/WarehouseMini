@@ -14,12 +14,16 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  RotateCcw,
+  RotateCw,
   Search,
   Table as TableIcon,
   Trash2,
   Truck,
   Upload,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { UserSession } from '../types';
 import { canManageJneRekap } from '../services/permissions';
@@ -74,6 +78,15 @@ interface StagedImportRow {
 
 const VIEW_MODE_KEY = 'wms_kargo_rekap_view_mode';
 const ACTIVE_VENDOR_KEY = 'wms_kargo_rekap_vendor';
+const PHOTO_ROTATIONS_KEY = 'wms_kargo_photo_rotations_v1';
+
+function loadSavedPhotoRotations(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(PHOTO_ROTATIONS_KEY);
+    if (raw) return JSON.parse(raw) || {};
+  } catch {}
+  return {};
+}
 
 export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToast }) => {
   const canManage = useMemo(() => canManageJneRekap(session), [session]);
@@ -128,6 +141,7 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
   const [parseProgressText, setParseProgressText] = useState('');
   const [stagedRows, setStagedRows] = useState<StagedImportRow[]>([]);
   const [stagedImageFiles, setStagedImageFiles] = useState<Map<string, File>>(new Map());
+  const [stagedImageRotations, setStagedImageRotations] = useState<Map<string, number>>(new Map());
   const [skipDuplicates, setSkipDuplicates] = useState<boolean>(true);
   const [isSavingImport, setIsSavingImport] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -158,11 +172,28 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
   const [editingRecord, setEditingRecord] = useState<KargoBillingRecord | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
-  // Photo Lightbox
+  // Photo Lightbox + Rotate & Zoom
   const [lightboxState, setLightboxState] = useState<{
     record: KargoBillingRecord;
     index: number;
   } | null>(null);
+  const [photoRotations, setPhotoRotations] = useState<Record<string, number>>(loadSavedPhotoRotations);
+  const [lightboxZoom, setLightboxZoom] = useState<number>(1);
+
+  const rotateCurrentLightboxPhoto = (deltaDeg: number) => {
+    if (!lightboxState) return;
+    const url = lightboxState.record.foto_sj_urls[lightboxState.index];
+    if (!url) return;
+    setPhotoRotations((prev) => {
+      const current = prev[url] || 0;
+      const nextDeg = (((current + deltaDeg) % 360) + 360) % 360;
+      const nextMap = { ...prev, [url]: nextDeg };
+      try {
+        localStorage.setItem(PHOTO_ROTATIONS_KEY, JSON.stringify(nextMap));
+      } catch {}
+      return nextMap;
+    });
+  };
 
   const vendorConfig = KARGO_VENDOR_CONFIG[activeVendor];
 
@@ -456,6 +487,7 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
       setIsParsingImport(true);
       const newRows: StagedImportRow[] = [];
       const newImgMap = new Map(stagedImageFiles);
+      const newRotMap = new Map(stagedImageRotations);
       let failCount = 0;
 
       for (let i = 0; i < files.length; i++) {
@@ -468,6 +500,9 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
         if (imgKey) newImgMap.set(imgKey, f);
 
         const res = await parseKargoFileAuto(f, activeVendor, (msg) => setParseProgressText(msg));
+        if (imgKey && res.rotationDeg) {
+          newRotMap.set(imgKey, res.rotationDeg);
+        }
         if (res.success && res.records.length > 0) {
           res.records.forEach((rec, idx) => {
             newRows.push({
@@ -500,6 +535,7 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
       }
 
       setStagedImageFiles(newImgMap);
+      setStagedImageRotations(newRotMap);
       setStagedRows((prev) => [...prev, ...newRows]);
       setIsParsingImport(false);
       setParseProgressText('');
@@ -575,7 +611,8 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
           const url = await uploadKargoSjPhoto(
             file,
             firstRow?.vendor || activeVendor,
-            firstRow?.no_resi || file.name
+            firstRow?.no_resi || file.name,
+            stagedImageRotations.get(key) || 0
           );
           uploadedUrlByImgKey.set(key, url);
         } catch (upErr: any) {
@@ -636,6 +673,7 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
       );
       setStagedRows([]);
       setStagedImageFiles(new Map());
+      setStagedImageRotations(new Map());
       setIsAddModalOpen(false);
     } catch (err: any) {
       onShowToast(err?.message || 'Gagal menyimpan data impor kargo.', 'error');
@@ -2179,16 +2217,23 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
       {/* ========================================================
           LIGHTBOX: PREVIEW FOTO SJ TERLAMPIR
           ======================================================== */}
-      {lightboxState && (
+      {lightboxState && (() => {
+        const activePhotoUrl = lightboxState.record.foto_sj_urls[lightboxState.index];
+        const activeDeg = photoRotations[activePhotoUrl] || 0;
+        const isSideways = activeDeg === 90 || activeDeg === 270;
+        return (
         <div
-          className="fixed inset-0 z-[135] bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-3"
-          onClick={() => setLightboxState(null)}
+          className="fixed inset-0 z-[135] bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-2 sm:p-3"
+          onClick={() => {
+            setLightboxZoom(1);
+            setLightboxState(null);
+          }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-2xl overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col max-h-[92vh]"
+            className="w-full max-w-4xl bg-white dark:bg-slate-900 rounded-2xl overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col max-h-[94vh]"
           >
-            <div className="shrink-0 px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+            <div className="shrink-0 px-3 sm:px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
                   Foto SJ · {lightboxState.record.no_resi} ({lightboxState.index + 1}/
@@ -2198,21 +2243,67 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
                   {lightboxState.record.penerima} · {formatRupiahKargo(lightboxState.record.total_biaya)}
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => rotateCurrentLightboxPhoto(-90)}
+                    title="Putar Kiri 90°"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Putar Kiri</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => rotateCurrentLightboxPhoto(90)}
+                    title="Putar Kanan 90°"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Putar Kanan</span>
+                  </button>
+                </div>
+                <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setLightboxZoom((z) => Math.max(0.75, Number((z - 0.25).toFixed(2))))}
+                    title="Perkecil"
+                    className="p-1 rounded-md text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxZoom(1)}
+                    title="Reset Zoom"
+                    className="px-1.5 text-[10.5px] font-mono font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    {Math.round(lightboxZoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
+                    title="Perbesar"
+                    className="p-1 rounded-md text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                </div>
                 <a
-                  href={lightboxState.record.foto_sj_urls[lightboxState.index]}
+                  href={activePhotoUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Buka Asli</span>
+                  <span className="hidden sm:inline">Buka Asli</span>
                 </a>
                 {canManage && (
                   <button
                     type="button"
                     onClick={async () => {
-                      const targetUrl = lightboxState.record.foto_sj_urls[lightboxState.index];
+                      const targetUrl = activePhotoUrl;
                       const nextUrls = lightboxState.record.foto_sj_urls.filter((u) => u !== targetUrl);
                       const updated = await updateKargoRecord(
                         activeVendor,
@@ -2222,6 +2313,7 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
                       );
                       setRecords(updated);
                       if (nextUrls.length === 0) {
+                        setLightboxZoom(1);
                         setLightboxState(null);
                       } else {
                         setLightboxState({
@@ -2231,15 +2323,18 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
                       }
                       onShowToast('Foto SJ dihapus dari lampiran.', 'info');
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-xs font-semibold text-rose-600 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 text-xs font-semibold text-rose-600 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>Hapus</span>
+                    <span className="hidden sm:inline">Hapus</span>
                   </button>
                 )}
                 <button
                   type="button"
-                  onClick={() => setLightboxState(null)}
+                  onClick={() => {
+                    setLightboxZoom(1);
+                    setLightboxState(null);
+                  }}
                   className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
@@ -2247,11 +2342,17 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-auto bg-slate-100 dark:bg-slate-950 flex items-center justify-center p-4">
+            <div className="flex-1 min-h-0 overflow-auto bg-slate-100 dark:bg-slate-950 flex items-center justify-center p-6">
               <img
-                src={lightboxState.record.foto_sj_urls[lightboxState.index]}
+                src={activePhotoUrl}
                 alt={`Foto SJ ${lightboxState.record.no_resi}`}
-                className="max-w-full max-h-[70vh] object-contain rounded-lg shadow-md"
+                style={{
+                  transform: `rotate(${activeDeg}deg) scale(${lightboxZoom})`,
+                  transition: 'transform 180ms ease',
+                }}
+                className={`${
+                  isSideways ? 'max-w-[66vh] max-h-[76vw]' : 'max-w-full max-h-[72vh]'
+                } object-contain rounded-lg shadow-md`}
               />
             </div>
 
@@ -2261,7 +2362,10 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
                   <button
                     key={u}
                     type="button"
-                    onClick={() => setLightboxState({ ...lightboxState, index: idx })}
+                    onClick={() => {
+                      setLightboxZoom(1);
+                      setLightboxState({ ...lightboxState, index: idx });
+                    }}
                     className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer ${
                       idx === lightboxState.index
                         ? 'bg-indigo-600 text-white'
@@ -2275,7 +2379,8 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

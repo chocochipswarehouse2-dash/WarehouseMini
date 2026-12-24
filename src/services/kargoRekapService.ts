@@ -424,20 +424,47 @@ export async function deleteKargoRecords(
   return saveKargoRecords(vendor, next, actor);
 }
 
+async function rotateDataUrlIfNeeded(dataUrl: string, rotationDeg: number): Promise<string> {
+  const deg = ((rotationDeg % 360) + 360) % 360;
+  if (deg === 0) return dataUrl;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onerror = () => resolve(dataUrl);
+    img.onload = () => {
+      const swap = deg === 90 || deg === 270;
+      const canvas = document.createElement('canvas');
+      canvas.width = swap ? img.height : img.width;
+      canvas.height = swap ? img.width : img.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate((deg * Math.PI) / 180);
+      ctx.drawImage(img, -img.width / 2, -img.height / 2);
+      resolve(canvas.toDataURL('image/webp', 0.82));
+    };
+    img.src = dataUrl;
+  });
+}
+
 /**
- * Kompres foto SJ ke WebP dan unggah ke Google Drive (folder "Tagihan Kargo SJ") via GAS.
+ * Kompres foto SJ ke WebP (plus auto-rotate bila miring) dan unggah ke Google Drive (folder "Tagihan Kargo SJ") via GAS.
  */
 export async function uploadKargoSjPhoto(
   file: File,
   vendor: KargoVendor,
-  resiHint?: string
+  resiHint?: string,
+  rotationDeg = 0
 ): Promise<string> {
   const compressed = await compressImage(file, 1280, 0.78);
+  const finalDataUrl = await rotateDataUrlIfNeeded(compressed.dataUrl, rotationDeg);
   const safeResi = String(resiHint || 'SJ')
     .replace(/[^A-Za-z0-9_-]/g, '_')
     .slice(0, 32);
   const fileName = `KARGO_${vendor.toUpperCase()}_${safeResi}_${Date.now()}.webp`;
-  const res = await uploadImageToGdrive(compressed.dataUrl, fileName, 'Tagihan Kargo SJ');
+  const res = await uploadImageToGdrive(finalDataUrl, fileName, 'Tagihan Kargo SJ');
   if (!res.success || !res.url || res.url.startsWith('data:')) {
     throw new Error(res.error || 'Gagal mengunggah foto SJ ke Google Drive.');
   }

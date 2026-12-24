@@ -4,6 +4,11 @@
 
 ---
 
+## v4.3.2 — 24 Desember 2026
+- **Tombol Putar Kiri/Kanan & Zoom pada Lightbox Foto SJ Kargo + Auto-Rotate AI Vision (`src/components/KargoRekapTab.tsx`, `src/services/kargoRekapParser.ts`, `src/services/kargoRekapService.ts`)**:
+  - Menambahkan tombol **`Putar Kiri` (90°)**, **`Putar Kanan` (90°)**, serta **`Zoom Out / 100% / Zoom In`** di header Lightbox Foto SJ Kargo; sudut rotasi per URL tersimpan lokal (`wms_kargo_photo_rotations_v1`) agar foto yang sudah pernah diputar langsung tampil tegak saat dibuka kembali (0 byte egress).
+  - Menambahkan deteksi `rotation_deg` (`0 | 90 | 180 | 270`) pada AI Vision parser & rotasi otomatis di Canvas sebelum unggah ke Google Drive (`uploadKargoSjPhoto`) sehingga foto baru yang miring 90° langsung tersimpan tegak lurus.
+
 ## v4.3.1 — 24 Desember 2026
 - **Deteksi Duplikat Real-Time Sebelum Simpan di Rekap Tagihan Kargo (`src/components/KargoRekapTab.tsx`)**:
   - Menambahkan penanda visual **`Baru`**, **`Sudah Ada (Lewati / Update)`** (dengan tooltip tgl kirim, nominal & status bayar lama), dan **`Ganda di Batch`** langsung di tabel pratinjau impor (lintas `SCM Kargo` & `MPS Kargo`, 0 byte egress tambahan).

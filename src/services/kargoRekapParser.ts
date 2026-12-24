@@ -5,6 +5,7 @@ export interface KargoParseResult {
   success: boolean;
   records: Array<Partial<KargoBillingRecord>>;
   detectedVendor: KargoVendor;
+  rotationDeg?: 0 | 90 | 180 | 270;
   engine: 'gemini-vision' | 'xlsx' | 'csv';
   error?: string;
 }
@@ -192,7 +193,8 @@ export async function parseKargoImageFile(
       '   - "biaya_kirim": integer biaya kirim sebelum PPN (Rupiah murni tanpa titik/Rp)',
       '   - "ppn": integer PPN dalam Rupiah (0 jika tidak ada)',
       '   - "total_biaya": integer total biaya/Total Jumlah akhir dalam Rupiah murni (contoh: "Rp. 232.000" -> 232000, "104,500" -> 104500)',
-      '5. Kembalikan HANYA JSON murni berbentuk: {"records": [ ... ]} tanpa penjelasan tambahan.',
+      '5. Kembalikan HANYA JSON murni berbentuk: {"rotation_deg": 0 | 90 | 180 | 270, "records": [ ... ]} tanpa penjelasan tambahan.',
+      '   - "rotation_deg": sudut rotasi searah jarum jam (0, 90, 180, atau 270) yang diperlukan agar foto tegak lurus normal dibaca (contoh: jika teks menghadap kanan/vertikal dari atas ke bawah -> 270; jika teks menghadap kiri -> 90; jika terbalik -> 180; jika sudah tegak -> 0).',
     ].join('\n');
 
     const res = await fetch('/api/ai', {
@@ -284,12 +286,18 @@ export async function parseKargoImageFile(
       })
       .filter((r) => Boolean(r.no_resi || r.total_biaya > 0 || r.penerima));
 
+    const rawRot = Number(parsed?.rotation_deg) || 0;
+    const normalizedRot = (([0, 90, 180, 270].includes(((rawRot % 360) + 360) % 360)
+      ? ((rawRot % 360) + 360) % 360
+      : 0) as 0 | 90 | 180 | 270);
+
     const detectedVendor: KargoVendor = records[0]?.vendor || activeVendor;
 
     return {
       success: records.length > 0,
       records,
       detectedVendor,
+      rotationDeg: normalizedRot,
       engine: 'gemini-vision',
       error: records.length === 0 ? `Tidak ada data resi kargo yang terbaca di ${file.name}.` : undefined,
     };
