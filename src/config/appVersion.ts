@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.3.2",
-  "versionCode": 40302,
+  "version": "v4.3.3",
+  "versionCode": 40303,
   "buildDate": "24 Desember 2026",
-  "buildHash": "wms-261224-v40302-2154",
-  "releaseTitle": "WMS v4.3.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261224-v40303-2158",
+  "releaseTitle": "WMS v4.3.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambah tombol Putar Kiri/Kanan & Zoom di Lightbox Foto SJ Kargo plus auto-rotate foto miring saat upload Google Drive"
+    "Tempel foto SJ langsung ke dalam halaman lampiran PDF Kargo & sediakan modal filter export (cakupan, periode, status, toko, baris terpilih)"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.3.2",
+    "versionCode": 40302,
+    "buildDate": "24 Desember 2026",
+    "buildHash": "wms-261224-v40302-2154",
+    "releaseTitle": "WMS v4.3.2 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Tambah tombol Putar Kiri/Kanan & Zoom di Lightbox Foto SJ Kargo plus auto-rotate foto miring saat upload Google Drive"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.3.1",
     "versionCode": 40301,
@@ -103,17 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.2.1 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Fix seluruh kolom tabel Log Produk (Area, SKU, Lokasi, Operator, Invoice) anti-terpotong saat zoom in & rapikan topbar DesktopWorkspaceTabBar agar 4 tab tidak kepenuhan"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.2.0",
-    "versionCode": 40200,
-    "buildDate": "23 Desember 2026",
-    "buildHash": "wms-261223-v40200-0811",
-    "releaseTitle": "WMS v4.2.0 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Status packing seragam di pesanan marketplace, popup detail hanya klik No Pesanan + tombol Copy, fix hapus mapping operator WA, tabel Log Produk fluid anti-tenggelam saat zoom, dropdown filter multi-choice & proteksi ganda hapus massal"
     ],
     "minSupportedVersion": "v2.0.0"
   }

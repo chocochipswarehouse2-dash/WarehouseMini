@@ -1,11 +1,11 @@
 {
-  "version": "v4.3.2",
-  "versionCode": 40302,
+  "version": "v4.3.3",
+  "versionCode": 40303,
   "buildDate": "24 Desember 2026",
-  "buildHash": "wms-261224-v40302-2154",
-  "releaseTitle": "WMS v4.3.2 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261224-v40303-2158",
+  "releaseTitle": "WMS v4.3.3 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambah tombol Putar Kiri/Kanan & Zoom di Lightbox Foto SJ Kargo plus auto-rotate foto miring saat upload Google Drive"
+    "Tempel foto SJ langsung ke dalam halaman lampiran PDF Kargo & sediakan modal filter export (cakupan, periode, status, toko, baris terpilih)"
   ],
   "minSupportedVersion": "v2.0.0"
 }

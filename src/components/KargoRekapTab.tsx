@@ -172,6 +172,72 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
   const [editingRecord, setEditingRecord] = useState<KargoBillingRecord | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
+  // Export Finance Modal (PDF dengan Lampiran Foto SJ / Excel + Filter Cakupan, Periode, Status, Store)
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [exportFormat, setExportFormat] = useState<'pdf' | 'excel'>('pdf');
+  const [exportScope, setExportScope] = useState<'all_period' | 'active_filter' | 'selected'>('all_period');
+  const [exportDateFrom, setExportDateFrom] = useState('');
+  const [exportDateTo, setExportDateTo] = useState('');
+  const [exportStatus, setExportStatus] = useState<'all' | 'belum_bayar' | 'lunas'>('all');
+  const [exportStore, setExportStore] = useState<string>('all');
+  const [exportAttachPhotos, setExportAttachPhotos] = useState<boolean>(true);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportProgressText, setExportProgressText] = useState('');
+
+  const availableStores = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of records) {
+      if (r.store_code) set.add(r.store_code);
+    }
+    return Array.from(set).sort();
+  }, [records]);
+
+  const openExportModal = (
+    format: 'pdf' | 'excel' = 'pdf',
+    preferredScope?: 'all_period' | 'active_filter' | 'selected'
+  ) => {
+    setExportFormat(format);
+    if (preferredScope) {
+      setExportScope(preferredScope);
+    } else if (selectedIds.size > 0) {
+      setExportScope('selected');
+    } else if (searchQuery || statusFilter !== 'all' || dateFrom || dateTo) {
+      setExportScope('active_filter');
+    } else {
+      setExportScope('all_period');
+    }
+    setExportDateFrom(dateFrom);
+    setExportDateTo(dateTo);
+    setExportStatus(statusFilter);
+    setExportStore('all');
+    setIsExportModalOpen(true);
+  };
+
+  const applyExportPreset = (preset: 'this_month' | 'last_month' | '14d' | '7d' | 'all') => {
+    const now = new Date();
+    const fmt = (d: Date) => d.toISOString().slice(0, 10);
+    if (preset === 'all') {
+      setExportDateFrom('');
+      setExportDateTo('');
+    } else if (preset === 'this_month') {
+      setExportDateFrom(fmt(new Date(now.getFullYear(), now.getMonth(), 1)));
+      setExportDateTo(fmt(now));
+    } else if (preset === 'last_month') {
+      setExportDateFrom(fmt(new Date(now.getFullYear(), now.getMonth() - 1, 1)));
+      setExportDateTo(fmt(new Date(now.getFullYear(), now.getMonth(), 0)));
+    } else if (preset === '14d') {
+      const s = new Date(now);
+      s.setDate(s.getDate() - 13);
+      setExportDateFrom(fmt(s));
+      setExportDateTo(fmt(now));
+    } else if (preset === '7d') {
+      const s = new Date(now);
+      s.setDate(s.getDate() - 6);
+      setExportDateFrom(fmt(s));
+      setExportDateTo(fmt(now));
+    }
+  };
+
   // Photo Lightbox + Rotate & Zoom
   const [lightboxState, setLightboxState] = useState<{
     record: KargoBillingRecord;
@@ -345,6 +411,92 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
       return true;
     });
   }, [records, searchQuery, statusFilter, dateFrom, dateTo]);
+
+  const exportTargetRecords = useMemo(() => {
+    let base: KargoBillingRecord[] =
+      exportScope === 'selected'
+        ? records.filter((r) => selectedIds.has(r.id))
+        : exportScope === 'active_filter'
+          ? filteredRecords
+          : records;
+
+    if (exportScope === 'all_period') {
+      base = base.filter((r) => {
+        if (exportDateFrom && r.tanggal_kirim && r.tanggal_kirim < exportDateFrom) return false;
+        if (exportDateTo && r.tanggal_kirim && r.tanggal_kirim > exportDateTo) return false;
+        if (exportStatus !== 'all' && r.status_bayar !== exportStatus) return false;
+        if (exportStore !== 'all' && r.store_code !== exportStore) return false;
+        return true;
+      });
+    } else {
+      base = base.filter((r) => {
+        if (exportStatus !== 'all' && r.status_bayar !== exportStatus) return false;
+        if (exportStore !== 'all' && r.store_code !== exportStore) return false;
+        return true;
+      });
+    }
+    return base;
+  }, [records, filteredRecords, selectedIds, exportScope, exportDateFrom, exportDateTo, exportStatus, exportStore]);
+
+  const exportPreviewStats = useMemo(() => {
+    const totalAmount = exportTargetRecords.reduce((s, r) => s + (r.total_biaya || 0), 0);
+    const uniquePhotos = new Set<string>();
+    for (const r of exportTargetRecords) {
+      for (const u of r.foto_sj_urls) if (u) uniquePhotos.add(u);
+    }
+    return {
+      count: exportTargetRecords.length,
+      totalAmount,
+      photoCount: uniquePhotos.size,
+    };
+  }, [exportTargetRecords]);
+
+  const handleRunExport = async () => {
+    if (exportTargetRecords.length === 0) {
+      onShowToast('Tidak ada data yang cocok untuk diekspor.', 'warning');
+      return;
+    }
+    setIsExporting(true);
+    setExportProgressText('Menyiapkan dokumen...');
+    try {
+      const label =
+        exportScope === 'selected'
+          ? `${exportTargetRecords.length} Baris Terpilih`
+          : exportDateFrom && exportDateTo
+            ? `${exportDateFrom} s/d ${exportDateTo}`
+            : exportDateFrom
+              ? `Mulai ${exportDateFrom}`
+              : exportDateTo
+                ? `Sampai ${exportDateTo}`
+                : periodLabel;
+
+      if (exportFormat === 'excel') {
+        await exportKargoToExcel(exportTargetRecords, activeVendor, label);
+        onShowToast(`Excel (${exportTargetRecords.length} resi) berhasil diunduh.`, 'success');
+      } else {
+        const res = await exportKargoToPdf(exportTargetRecords, activeVendor, {
+          periodLabel: label,
+          attachPhotos: exportAttachPhotos,
+          photoRotations,
+          onProgress: (msg) => setExportProgressText(msg),
+        });
+        onShowToast(
+          exportAttachPhotos
+            ? `PDF diunduh (${exportTargetRecords.length} resi · ${res.attachedPhotos} foto SJ ditempel${
+                res.failedPhotos > 0 ? `, ${res.failedPhotos} foto sebagai link` : ''
+              }).`
+            : `PDF (${exportTargetRecords.length} resi) berhasil diunduh.`,
+          'success'
+        );
+      }
+      setIsExportModalOpen(false);
+    } catch (err: any) {
+      onShowToast(err?.message || 'Gagal mengekspor dokumen tagihan.', 'error');
+    } finally {
+      setIsExporting(false);
+      setExportProgressText('');
+    }
+  };
 
   // KPI metrics
   const kpi = useMemo(() => {
@@ -608,11 +760,13 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
         setParseProgressText(`Mengunggah foto SJ ${i + 1}/${neededKeys.length} ke Google Drive...`);
         const firstRow = rowsToSave.find((r) => r.sourceImageKey === key);
         try {
+          // Jangan auto-rotate dari tebakan AI agar foto tidak pernah salah putar;
+          // pengguna dapat memutar presisi lewat tombol Putar Kiri / Putar Kanan di Lightbox (otomatis ikut ke PDF).
           const url = await uploadKargoSjPhoto(
             file,
             firstRow?.vendor || activeVendor,
             firstRow?.no_resi || file.name,
-            stagedImageRotations.get(key) || 0
+            0
           );
           uploadedUrlByImgKey.set(key, url);
         } catch (upErr: any) {
@@ -855,24 +1009,13 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
 
             <button
               type="button"
-              onClick={() => void exportKargoToExcel(filteredRecords, activeVendor, periodLabel)}
-              disabled={filteredRecords.length === 0}
-              title="Export rekap tagihan ke Excel (.xlsx)"
-              className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 cursor-pointer disabled:opacity-40 min-h-[38px] sm:min-h-0"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-              <span className="hidden md:inline">Excel</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void exportKargoToPdf(filteredRecords, activeVendor, periodLabel)}
-              disabled={filteredRecords.length === 0}
-              title="Export rekap tagihan ke PDF"
-              className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 cursor-pointer disabled:opacity-40 min-h-[38px] sm:min-h-0"
+              onClick={() => openExportModal('pdf')}
+              disabled={records.length === 0}
+              title="Export Rekap Tagihan (PDF dengan Lampiran Foto SJ / Excel)"
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 cursor-pointer disabled:opacity-40 min-h-[38px] sm:min-h-0 whitespace-nowrap"
             >
               <FileText className="w-3.5 h-3.5 text-rose-600" />
-              <span className="hidden md:inline">PDF</span>
+              <span>Export Tagihan</span>
             </button>
 
             {/* 2-Mode Switcher */}
@@ -1050,6 +1193,14 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
                 className="px-2 py-1 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 text-xs font-mono"
               />
             </label>
+            <button
+              type="button"
+              onClick={() => openExportModal('pdf', 'selected')}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 text-xs font-bold hover:bg-indigo-50 cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Export PDF ({selectedIds.size})</span>
+            </button>
             <button
               type="button"
               onClick={() => void handleBulkMarkPaid()}
@@ -2211,6 +2362,248 @@ export const KargoRekapTab: React.FC<KargoRekapTabProps> = ({ session, onShowToa
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* ========================================================
+          MODAL: EXPORT TAGIHAN KARGO (FILTER + TEMPEL FOTO SJ DI PDF)
+          ======================================================== */}
+      {isExportModalOpen && (
+        <div
+          className="fixed inset-0 z-[130] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3"
+          onClick={() => !isExporting && setIsExportModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden max-h-[92vh]"
+          >
+            <div className="shrink-0 px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FileText className="w-4 h-4 text-indigo-600" />
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  Export Tagihan {vendorConfig.label}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => setIsExportModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 text-xs">
+              {/* Format */}
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Format Dokumen</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setExportFormat('pdf')}
+                    className={`p-2.5 rounded-xl border text-left flex items-center gap-2 cursor-pointer ${
+                      exportFormat === 'pdf'
+                        ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-bold'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <FileText className="w-4 h-4 text-rose-600 shrink-0" />
+                    <div>
+                      <div>PDF (A4 Landscape)</div>
+                      <div className="text-[10px] font-normal opacity-80">Bisa tempel Foto SJ</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExportFormat('excel')}
+                    className={`p-2.5 rounded-xl border text-left flex items-center gap-2 cursor-pointer ${
+                      exportFormat === 'excel'
+                        ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 font-bold'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div>
+                      <div>Excel (.xlsx)</div>
+                      <div className="text-[10px] font-normal opacity-80">Rumus SUM + Link SJ</div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Cakupan Data */}
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Pilih Data</label>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setExportScope('all_period')}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      exportScope === 'all_period'
+                        ? 'border-indigo-500 bg-indigo-600 text-white'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    Filter Periode
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExportScope('active_filter')}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      exportScope === 'active_filter'
+                        ? 'border-indigo-500 bg-indigo-600 text-white'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    Ikuti Filter Tabel ({filteredRecords.length})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedIds.size === 0}
+                    onClick={() => setExportScope('selected')}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-40 ${
+                      exportScope === 'selected'
+                        ? 'border-indigo-500 bg-indigo-600 text-white'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    Baris Tercentang ({selectedIds.size})
+                  </button>
+                </div>
+              </div>
+
+              {/* Periode Tanggal (untuk Filter Periode) */}
+              {exportScope === 'all_period' && (
+                <div className="space-y-2">
+                  <label className="block font-bold text-slate-700 dark:text-slate-300">Periode Tanggal Kirim</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { id: 'this_month', label: 'Bulan Ini' },
+                      { id: 'last_month', label: 'Bulan Lalu' },
+                      { id: '14d', label: '14 Hari' },
+                      { id: '7d', label: '7 Hari' },
+                      { id: 'all', label: 'Semua' },
+                    ].map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => applyExportPreset(p.id as any)}
+                        className="px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="date"
+                      value={exportDateFrom}
+                      onChange={(e) => setExportDateFrom(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
+                    />
+                    <input
+                      type="date"
+                      value={exportDateTo}
+                      onChange={(e) => setExportDateTo(e.target.value)}
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Filter Status & Store */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Status Pembayaran</label>
+                  <select
+                    value={exportStatus}
+                    onChange={(e) => setExportStatus(e.target.value as any)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold"
+                  >
+                    <option value="all">Semua Status</option>
+                    <option value="belum_bayar">Belum Dibayar Saja</option>
+                    <option value="lunas">Sudah Dibayar (Lunas)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Filter Toko / Store</label>
+                  <select
+                    value={exportStore}
+                    onChange={(e) => setExportStore(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold"
+                  >
+                    <option value="all">Semua Toko</option>
+                    {availableStores.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Opsi Tempel Foto SJ ke PDF */}
+              {exportFormat === 'pdf' && (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={exportAttachPhotos}
+                    onChange={(e) => setExportAttachPhotos(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-indigo-600 cursor-pointer"
+                  />
+                  <div>
+                    <div className="font-bold text-slate-800 dark:text-slate-100">
+                      Tempel Foto SJ langsung ke dalam halaman lampiran PDF
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      2 foto SJ besar per halaman (otomatis mengikuti sudut rotasi Lightbox &amp; tanpa duplikat foto yang sama).
+                    </div>
+                  </div>
+                </label>
+              )}
+
+              {/* Ringkasan Preview */}
+              <div className="p-3 rounded-xl bg-slate-100/80 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] text-slate-500">Ringkasan yang akan diekspor</div>
+                  <div className="font-mono font-extrabold text-slate-900 dark:text-white text-sm">
+                    {exportPreviewStats.count} resi · {formatRupiahKargo(exportPreviewStats.totalAmount)}
+                  </div>
+                </div>
+                {exportFormat === 'pdf' && exportAttachPhotos && (
+                  <span className="px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-mono text-[11px] font-bold">
+                    {exportPreviewStats.photoCount} Foto SJ
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="shrink-0 px-4 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="text-[11px] text-indigo-600 dark:text-indigo-400 font-semibold truncate">
+                {isExporting ? exportProgressText : ''}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={isExporting}
+                  onClick={() => setIsExportModalOpen(false)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={isExporting || exportPreviewStats.count === 0}
+                  onClick={() => void handleRunExport()}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
+                  <span>{exportFormat === 'pdf' ? 'Unduh PDF' : 'Unduh Excel'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

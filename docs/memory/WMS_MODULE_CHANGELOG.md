@@ -4,6 +4,12 @@
 
 ---
 
+## v4.3.3 — 24 Desember 2026
+- **Tempel Foto SJ Langsung di PDF Kargo & Modal Filter Export (`src/services/kargoRekapService.ts`, `src/components/KargoRekapTab.tsx`)**:
+  - **Lampiran Foto SJ Langsung di PDF**: `exportKargoToPdf` kini menempelkan foto SJ Google Drive langsung ke halaman lampiran PDF (2 foto besar per halaman Landscape A4, deduplikasi foto yang sama, mengikuti sudut rotasi Lightbox, plus blok tanda tangan 3 kolom & nomor halaman `Halaman X dari Y`).
+  - **Matikan Auto-Rotate Tebakan AI**: foto diunggah sesuai orientasi asli tanpa tebakan rotasi AI (mencegah salah putar), dan seluruh pengaturan rotasi dilakukan presisi lewat tombol **`Putar Kiri` / `Putar Kanan`** di Lightbox (tersimpan lokal & otomatis diterapkan ke PDF).
+  - **Modal Filter Export Tagihan Kargo**: pengguna dapat memilih format (`PDF` / `Excel`), cakupan (`Filter Periode` / `Ikuti Filter Tabel` / `Baris Tercentang`), preset & rentang tanggal kirim, filter `Status Pembayaran` (`Semua` / `Belum Dibayar` / `Lunas`), filter `Toko / Store`, serta toggle **`Tempel Foto SJ langsung ke dalam PDF`** dengan live preview jumlah resi, total Rp, dan jumlah foto.
+
 ## v4.3.2 — 24 Desember 2026
 - **Tombol Putar Kiri/Kanan & Zoom pada Lightbox Foto SJ Kargo + Auto-Rotate AI Vision (`src/components/KargoRekapTab.tsx`, `src/services/kargoRekapParser.ts`, `src/services/kargoRekapService.ts`)**:
   - Menambahkan tombol **`Putar Kiri` (90°)**, **`Putar Kanan` (90°)**, serta **`Zoom Out / 100% / Zoom In`** di header Lightbox Foto SJ Kargo; sudut rotasi per URL tersimpan lokal (`wms_kargo_photo_rotations_v1`) agar foto yang sudah pernah diputar langsung tampil tegak saat dibuka kembali (0 byte egress).

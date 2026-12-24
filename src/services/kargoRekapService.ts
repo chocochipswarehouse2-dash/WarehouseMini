@@ -641,14 +641,117 @@ export async function exportKargoToExcel(
   URL.revokeObjectURL(url);
 }
 
+function extractGdriveFileId(url: string): string | null {
+  const s = String(url || '').trim();
+  const m =
+    s.match(/googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)/) ||
+    s.match(/[?&]id=([a-zA-Z0-9_-]+)/) ||
+    s.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+  return m ? m[1] : null;
+}
+
+async function loadImageUrlAsJpegForPdf(
+  url: string,
+  rotationDeg = 0
+): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  const fileId = extractGdriveFileId(url);
+  const candidates = fileId
+    ? [
+        `https://lh3.googleusercontent.com/d/${fileId}=w1400`,
+        `https://drive.google.com/thumbnail?id=${fileId}&sz=w1400`,
+        url,
+      ]
+    : [url];
+
+  const renderImgToJpeg = (img: HTMLImageElement): { dataUrl: string; width: number; height: number } | null => {
+    const deg = ((rotationDeg % 360) + 360) % 360;
+    const swap = deg === 90 || deg === 270;
+    const maxDim = 1200;
+    let w = img.naturalWidth || img.width;
+    let h = img.naturalHeight || img.height;
+    if (!w || !h) return null;
+    if (w > maxDim || h > maxDim) {
+      const ratio = Math.min(maxDim / w, maxDim / h);
+      w = Math.round(w * ratio);
+      h = Math.round(h * ratio);
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = swap ? h : w;
+    canvas.height = swap ? w : h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((deg * Math.PI) / 180);
+    ctx.drawImage(img, -w / 2, -h / 2, w, h);
+    try {
+      return {
+        dataUrl: canvas.toDataURL('image/jpeg', 0.84),
+        width: canvas.width,
+        height: canvas.height,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  for (const candidate of candidates) {
+    // 1. Try fetch -> Blob -> ObjectURL (cleanest CORS)
+    try {
+      const resp = await fetch(candidate, { mode: 'cors' });
+      if (resp.ok) {
+        const blob = await resp.blob();
+        const objUrl = URL.createObjectURL(blob);
+        try {
+          const loaded = await new Promise<{ dataUrl: string; width: number; height: number } | null>((resolve) => {
+            const img = new Image();
+            img.onload = () => resolve(renderImgToJpeg(img));
+            img.onerror = () => resolve(null);
+            img.src = objUrl;
+          });
+          if (loaded) return loaded;
+        } finally {
+          URL.revokeObjectURL(objUrl);
+        }
+      }
+    } catch {}
+
+    // 2. Fallback: <img crossOrigin="anonymous">
+    const viaImg = await new Promise<{ dataUrl: string; width: number; height: number } | null>((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => resolve(renderImgToJpeg(img));
+      img.onerror = () => resolve(null);
+      img.src = candidate;
+    });
+    if (viaImg) return viaImg;
+  }
+  return null;
+}
+
+export interface KargoPdfExportOptions {
+  periodLabel?: string;
+  attachPhotos?: boolean;
+  photoRotations?: Record<string, number>;
+  onProgress?: (msg: string) => void;
+}
+
 /**
- * Export PDF (Landscape A4) formal untuk Finance — 0 byte egress tambahan.
+ * Export PDF (Landscape A4) formal untuk Finance — opsional menempelkan Foto SJ langsung ke halaman lampiran PDF.
  */
 export async function exportKargoToPdf(
   records: KargoBillingRecord[],
   vendor: KargoVendor,
-  periodLabel = 'Semua Periode'
-): Promise<void> {
+  options: string | KargoPdfExportOptions = 'Semua Periode'
+): Promise<{ attachedPhotos: number; failedPhotos: number }> {
+  const opts: KargoPdfExportOptions =
+    typeof options === 'string' ? { periodLabel: options, attachPhotos: true } : options;
+  const periodLabel = opts.periodLabel || 'Semua Periode';
+  const attachPhotos = opts.attachPhotos !== false;
+  const photoRotations = opts.photoRotations || {};
+
+  opts.onProgress?.('Menyiapkan dokumen PDF...');
   const { jsPDF } = await import('jspdf');
   const autoTable = (await import('jspdf-autotable')).default;
   const cfg = KARGO_VENDOR_CONFIG[vendor];
@@ -741,5 +844,135 @@ export async function exportKargoToPdf(
     footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
   });
 
+  // Blok tanda tangan 3 kolom di bawah tabel
+  const finalY = ((doc as any).lastAutoTable?.finalY || 100) + 10;
+  const sigY = finalY > 168 ? (doc.addPage(), 24) : finalY;
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'normal');
+  const sigCols = [
+    { label: 'Diajukan Oleh,', x: 45 },
+    { label: 'Diperiksa Oleh (Finance),', x: 148 },
+    { label: 'Disetujui Oleh,', x: 245 },
+  ];
+  sigCols.forEach((c) => {
+    doc.text(c.label, c.x, sigY, { align: 'center' });
+    doc.line(c.x - 28, sigY + 20, c.x + 28, sigY + 20);
+  });
+
+  // Lampiran Foto SJ langsung di PDF (2 foto besar per halaman Landscape A4, deduplikasi per URL)
+  let attachedPhotos = 0;
+  let failedPhotos = 0;
+  if (attachPhotos) {
+    const photoGroups: Array<{ url: string; recs: KargoBillingRecord[] }> = [];
+    const byUrl = new Map<string, { url: string; recs: KargoBillingRecord[] }>();
+    for (const r of records) {
+      for (const url of r.foto_sj_urls) {
+        const cleanUrl = String(url || '').trim();
+        if (!cleanUrl) continue;
+        const existing = byUrl.get(cleanUrl);
+        if (existing) {
+          existing.recs.push(r);
+        } else {
+          const entry = { url: cleanUrl, recs: [r] };
+          byUrl.set(cleanUrl, entry);
+          photoGroups.push(entry);
+        }
+      }
+    }
+
+    if (photoGroups.length > 0) {
+      const pageW = 297;
+      const marginX = 12;
+      const gapX = 6;
+      const cardW = (pageW - marginX * 2 - gapX) / 2; // ~133.5mm
+      const cardY = 24;
+      const cardH = 172;
+      const headerH = 14;
+
+      for (let i = 0; i < photoGroups.length; i++) {
+        const slot = i % 2;
+        if (slot === 0) {
+          doc.addPage();
+          doc.setFontSize(11);
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(15, 23, 42);
+          doc.text(
+            `LAMPIRAN FOTO SURAT JALAN / RESI — ${cfg.label.toUpperCase()} (${periodLabel})`,
+            marginX,
+            15
+          );
+        }
+
+        const group = photoGroups[i];
+        opts.onProgress?.(`Menempelkan foto SJ ${i + 1}/${photoGroups.length} ke PDF...`);
+
+        const x = marginX + slot * (cardW + gapX);
+        // Card border
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.3);
+        doc.rect(x, cardY, cardW, cardH);
+
+        // Card header background
+        doc.setFillColor(241, 245, 249);
+        doc.rect(x, cardY, cardW, headerH, 'F');
+
+        const resiList = group.recs.map((r) => r.no_resi || '-').join(', ');
+        const sumAmount = group.recs.reduce((s, r) => s + (r.total_biaya || 0), 0);
+        const stores = Array.from(new Set(group.recs.map((r) => r.store_code).filter(Boolean))).join(', ');
+        const dates = Array.from(new Set(group.recs.map((r) => r.tanggal_kirim).filter(Boolean))).join(', ');
+
+        doc.setFontSize(8);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          `#${i + 1} · Resi: ${resiList.slice(0, 52)}${resiList.length > 52 ? '...' : ''}`,
+          x + 2.5,
+          cardY + 5.5
+        );
+        doc.setFontSize(7.2);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(71, 85, 105);
+        const subLine = `${dates || '-'}${stores ? ` · ${stores}` : ''} · ${formatRupiahKargo(sumAmount)} · ${
+          group.recs[0]?.penerima || '-'
+        }`;
+        doc.text(subLine.slice(0, 74), x + 2.5, cardY + 11);
+
+        const loaded = await loadImageUrlAsJpegForPdf(group.url, photoRotations[group.url] || 0);
+        const imgAreaX = x + 2.5;
+        const imgAreaY = cardY + headerH + 2.5;
+        const imgAreaW = cardW - 5;
+        const imgAreaH = cardH - headerH - 5;
+
+        if (loaded) {
+          const ratio = Math.min(imgAreaW / loaded.width, imgAreaH / loaded.height);
+          const drawW = loaded.width * ratio;
+          const drawH = loaded.height * ratio;
+          const drawX = imgAreaX + (imgAreaW - drawW) / 2;
+          const drawY = imgAreaY + (imgAreaH - drawH) / 2;
+          doc.addImage(loaded.dataUrl, 'JPEG', drawX, drawY, drawW, drawH, undefined, 'FAST');
+          attachedPhotos++;
+        } else {
+          failedPhotos++;
+          doc.setFontSize(8);
+          doc.setTextColor(180, 83, 9);
+          doc.text('Foto tidak dapat dimuat otomatis (CORS/koneksi).', x + 4, imgAreaY + 12);
+          doc.setTextColor(37, 99, 235);
+          doc.textWithLink('Buka Foto SJ di Google Drive', x + 4, imgAreaY + 19, { url: group.url });
+        }
+      }
+    }
+  }
+
+  // Footer nomor halaman di semua halaman
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Halaman ${p} dari ${totalPages}`, 285, 204, { align: 'right' });
+  }
+
   doc.save(`${cfg.exportPrefix}_${new Date().toISOString().slice(0, 10)}.pdf`);
+  return { attachedPhotos, failedPhotos };
 }
