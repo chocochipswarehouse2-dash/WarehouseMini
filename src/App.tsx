@@ -1093,6 +1093,8 @@ export default function App() {
       page?: string;
       subTab?: string;
       manualSubTab?: string;
+      storeServiceSubTab?: string;
+      tab?: string;
       orderId?: string;
       isAlter?: boolean;
       hrSection?: string;
@@ -1104,18 +1106,23 @@ export default function App() {
       if (!target) return;
       const rawPage = (target.page || (target.roomId ? 'live_chat' : 'pesanan_saya')) as ActivePage;
 
-      // 1. Deep-target Pesanan Saya -> Store -> Rekap Pesanan (+ pilih Order ID)
+      // 1. Deep-target Pesanan Saya -> Store / Semua Pesanan / Layanan Store (+ pilih Order ID)
       if (
         rawPage === 'pesanan_saya' ||
         rawPage === 'manual_shipment' ||
+        target.tab === 'all_orders' ||
         target.subTab === 'manual_shipment' ||
         target.manualSubTab ||
+        target.storeServiceSubTab ||
         target.orderId
       ) {
+        const resolvedTab = target.tab || target.subTab || 'manual_shipment';
         const pesananTarget = {
-          tab: target.subTab || 'manual_shipment',
-          subTab: target.subTab || 'manual_shipment',
+          tab: resolvedTab,
+          subTab: resolvedTab,
           manualSubTab: target.manualSubTab || 'rekap',
+          storeServiceSubTab: target.storeServiceSubTab,
+          stageTab: (target as any).stageTab,
           orderId: target.orderId ? String(target.orderId).replace(/^#/, '').trim() : undefined,
           isAlter: target.isAlter,
         };

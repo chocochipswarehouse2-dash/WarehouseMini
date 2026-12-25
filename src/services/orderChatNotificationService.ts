@@ -32,7 +32,7 @@ import { getUserPersonName } from '../utils/userResolver';
 /**
  * Menghapus blok metadata internal yang disisipkan di kolom notes_paket database
  * ([ALTERATION_REPAIR]:{...}, [HISTORI_LOGS]:[...], [STORE_METADATA]:{...}, [RETUR_BARANG]:{...})
- * agar tidak pernah bocor sebagai teks JSON mentah di Live Chat maupun preview pesan.
+ * serta prefix sintetis [ALTER & REPAIR - ...] agar tidak pernah bocor sebagai teks berantakan di Live Chat.
  */
 export function stripInternalOrderMetadata(raw?: string | null): string {
   if (!raw) return '';
@@ -45,8 +45,65 @@ export function stripInternalOrderMetadata(raw?: string | null): string {
       /\r?\n?\[(?:ALTERATION_REPAIR|HISTORI_LOGS|STORE_METADATA|RETUR_BARANG)\]:[\s\S]*?(?=\r?\n\[(?:ALTERATION_REPAIR|HISTORI_LOGS|STORE_METADATA|RETUR_BARANG)\]:|$)/g,
       ''
     )
-    .replace(/(📝\s*Catatan(?:\s+Paket)?:\s*)$/i, '$1-')
+    .replace(
+      /\[ALTER\s*&\s*REPAIR\s*-\s*[^\]]+\][^\r\n[]*\[Notes:\s*([^\]]+)\]/gi,
+      '$1'
+    )
+    .replace(
+      /\[ALTER\s*&\s*REPAIR\s*-\s*[^\]]+\]\s*[^\r\n]*?\((?:Stok Warehouse|Fisik Store)\)\s*/gi,
+      ''
+    )
+    .replace(/(📝\s*Catatan(?:\s+Paket)?:\s*)$/i, '')
     .trim();
+}
+
+function extractCleanOrderNote(raw?: string | null): string {
+  const cleaned = stripInternalOrderMetadata(raw).trim();
+  if (!cleaned || cleaned === '-') return '';
+  return cleaned;
+}
+
+function formatCleanSizeSuffix(size?: string | null): string {
+  const s = String(size || '').trim();
+  if (!s || s === '-' || s.toUpperCase() === 'ALL' || s.toLowerCase() === 'default') return '';
+  return ` — Size ${s}`;
+}
+
+function formatFulfillmentSourceLabel(ful?: string | null, fallbackStore?: string): string {
+  const raw = String(ful || '').trim();
+  if (!raw || isGudangFulfillment(raw)) return 'Gudang Pusat';
+  return getFullStoreName(raw) || raw || fallbackStore || 'Store';
+}
+
+function formatLayananLabel(raw?: string | null): string {
+  const s = String(raw || '').trim();
+  if (!s) return 'Alterasi';
+  const low = s.toLowerCase();
+  if (low === 'alteration') return 'Alterasi';
+  if (low === 'repair') return 'Perbaikan (Repair)';
+  if (low === 'both' || low.includes('alteration') && low.includes('repair')) return 'Alterasi & Perbaikan';
+  return s;
+}
+
+function formatManualOrderItemsBlock(items: ManualShipmentItem[]): string {
+  if (!items || items.length === 0) return '-';
+  return items
+    .map((it, idx) => {
+      const sizeStr = formatCleanSizeSuffix(it.size);
+      const qty = Number(it.qty) || 1;
+      const source = formatFulfillmentSourceLabel(it.fulfillment);
+      const alterLine =
+        it.needs_alteration || isRealAlterItem(it)
+          ? `\n   Instruksi Alter${it.id_form_alter ? ` (${it.id_form_alter})` : ''}: ${
+              it.alteration_detail || it.repair_detail || 'Sesuai catatan store'
+            }`
+          : '';
+      return (
+        `${idx + 1}. ${it.nama_produk || it.sku || 'Produk'}${sizeStr} × *${qty} pcs*\n` +
+        `   SKU: ${it.sku || '-'} · Sumber: ${source}${alterLine}`
+      );
+    })
+    .join('\n');
 }
 
 function getOrderId(order: ManualShipmentOrder): string {
@@ -134,56 +191,65 @@ function formatAlterWorkOrderText(order: ManualShipmentOrder): string {
   if (itemsToRender.length === 0) return '';
 
   const orderId = getOrderId(order);
+  const storeName = getRequesterStoreName(order) || '-';
   const dealposStr = formatDealposStr(order);
   const ar = order.alteration_repair_data;
-  const globalPhotos = Array.isArray(ar?.foto_urls) ? ar!.foto_urls.filter((u) => u && !u.startsWith('data:')) : [];
+  const formAlterId = ar?.id_form_alter || itemsToRender[0]?.id_form_alter || '';
+  const totalPcs = itemsToRender.reduce((sum, it) => sum + (Number(it.qty) || 1), 0);
+  const globalPhotos = Array.isArray(ar?.foto_urls)
+    ? ar!.foto_urls.filter((u) => u && !u.startsWith('data:'))
+    : [];
 
   const itemsList = itemsToRender
     .map((it, idx) => {
-      const alterId = it.id_form_alter || ar?.id_form_alter || 'ALT-AUTO';
+      const itemAlterId = it.id_form_alter && it.id_form_alter !== formAlterId ? ` (${it.id_form_alter})` : '';
       const itemPhotos = Array.isArray(it.foto_urls)
         ? it.foto_urls.filter((u) => u && !u.startsWith('data:'))
         : [];
       const photoText =
         itemPhotos.length > 0
-          ? `\n   • Foto Panduan:\n` + itemPhotos.map((u, i) => `     ${i + 1}. ${u}`).join('\n')
+          ? `\n   Foto: ` + itemPhotos.map((u, i) => `${i + 1}. ${u}`).join(' | ')
           : '';
-      const layanan = it.layanan_type || ar?.layanan_type || 'Alteration';
+      const layanan = formatLayananLabel(it.layanan_type || ar?.layanan_type);
       const instr = it.alteration_detail || it.repair_detail || 'Sesuai instruksi store';
+      const sizeStr = formatCleanSizeSuffix(it.size);
 
       return (
-        `${idx + 1}. [ID ALTER: ${alterId}]\n` +
-        `   • Produk: ${it.nama_produk} (SKU: ${it.sku || '-'}, Size: ${it.size || '-'})\n` +
-        `   • Qty: ${it.qty || 1} pcs | Fulfillment: ${it.fulfillment || ar?.nama_asal || 'Store'}\n` +
-        `   • Layanan: ${layanan}\n` +
-        `   • Instruksi Penjahit: ${instr}${photoText}`
+        `${idx + 1}. ${it.nama_produk || it.sku || 'Produk'}${sizeStr} × *${it.qty || 1} pcs*\n` +
+        `   SKU: ${it.sku || '-'} · Layanan: ${layanan}${itemAlterId}\n` +
+        `   Instruksi: ${instr}${photoText}`
       );
     })
-    .join('\n\n');
+    .join('\n');
 
   const globalPhotoText =
     globalPhotos.length > 0
-      ? `\n📸 Foto Panduan (Google Drive):\n` + globalPhotos.map((u, i) => `  ${i + 1}. ${u}`).join('\n')
+      ? `\n\n*Foto Panduan (${globalPhotos.length}):*\n` +
+        globalPhotos.map((u, i) => `${i + 1}. ${u}`).join('\n')
       : '';
 
+  const sumberLabel =
+    ar?.sumber_barang === 'warehouse'
+      ? 'Stok Gudang Pusat'
+      : `Kiriman Fisik dari ${storeName}`;
+  const tujuanLabel =
+    ar?.tujuan_pengembalian === 'customer'
+      ? `Customer — ${order.nama_tujuan || ar?.nama_penerima_kembali || '-'}`
+      : `Kembali ke ${order.nama_tujuan || storeName}`;
+  const cleanNote = extractCleanOrderNote(order.notes_paket);
+
   return (
-    `✂️ SURAT PERINTAH KERJA (SPK) ALTERASI / REPAIR\n` +
-    `────────────────────────────────────\n` +
-    `• Order ID / Tiket: #${orderId}\n` +
-    `• ID Form Alter: ${ar?.id_form_alter || itemsToRender[0]?.id_form_alter || '-'}\n` +
-    `• Store Pengirim: ${getRequesterStoreName(order) || '-'} (PIC: ${order.pic_store || ar?.pic_pemohon || '-'})\n` +
-    `• Sumber Fisik: ${ar?.sumber_barang === 'warehouse' ? 'Stok Gudang (Warehouse)' : `Fisik dari Store (${getRequesterStoreName(order) || '-'})`}\n` +
-    `• No. DealPOS: ${dealposStr}\n` +
-    `• Penerima Akhir: ${
-      ar?.tujuan_pengembalian === 'customer'
-        ? `Customer (${order.nama_tujuan || ar?.nama_penerima_kembali || '-'})`
-        : order.nama_tujuan || `Store (${getRequesterStoreName(order) || '-'})`
-    }\n` +
-    `• Jasa Kirim: ${order.jasa_kirim || '-'}\n` +
-    `${ar?.perkiraan_selesai ? `• Target Selesai: ${ar.perkiraan_selesai}\n` : ''}` +
-    `\n✂️ Rincian Item (${itemsToRender.length} Item):\n` +
-    `${itemsList}${globalPhotoText}\n\n` +
-    `📝 Catatan: ${stripInternalOrderMetadata(order.notes_paket) || '-'}`
+    `*TIKET ALTERASI & PERBAIKAN*\n` +
+    `No. Tiket : #${orderId}\n` +
+    (formAlterId ? `Form Alter : ${formAlterId}\n` : '') +
+    `Store Asal : ${storeName} (PIC: ${order.pic_store || ar?.pic_pemohon || '-'})\n` +
+    (dealposStr && dealposStr !== '-' ? `No. DealPOS : ${dealposStr}\n` : '') +
+    `Sumber Barang : ${sumberLabel}\n` +
+    `Tujuan Kirim : ${tujuanLabel}${order.jasa_kirim ? ` · ${order.jasa_kirim}` : ''}\n` +
+    (ar?.perkiraan_selesai ? `Target Selesai : ${ar.perkiraan_selesai}\n` : '') +
+    `\n*Rincian Pengerjaan (${itemsToRender.length} item · ${totalPcs} pcs):*\n` +
+    `${itemsList}${globalPhotoText}` +
+    (cleanNote ? `\n\n*Catatan:* ${cleanNote}` : '')
   );
 }
 
@@ -194,28 +260,53 @@ function formatInterStoreRequestText(
   supplierItems: ManualShipmentItem[]
 ): string {
   const orderId = getOrderId(order);
+  const totalPcs = supplierItems.reduce((sum, it) => sum + (Number(it.qty) || 1), 0);
   const itemsText = supplierItems
     .map((it, idx) => {
-      const sizeStr = it.size && it.size !== 'ALL' && it.size !== '-' ? ` (Size: ${it.size})` : '';
+      const sizeStr = formatCleanSizeSuffix(it.size);
       const alterText = isRealAlterItem(it)
-        ? `\n     ✂️ Instruksi Alter: ${it.alteration_detail || it.layanan_type || 'Perlu Alterasi'}`
+        ? `\n   Instruksi Alter: ${it.alteration_detail || it.layanan_type || 'Perlu alterasi'}`
         : '';
-      return `  ${idx + 1}. [${it.sku || '-'}] ${it.nama_produk}${sizeStr} — ${it.qty || 1} pcs${alterText}`;
+      return (
+        `${idx + 1}. ${it.nama_produk || it.sku || 'Produk'}${sizeStr} × *${it.qty || 1} pcs*\n` +
+        `   SKU: ${it.sku || '-'}${alterText}`
+      );
     })
     .join('\n');
 
   return (
-    `📦 PERMINTAAN PENGIRIMAN PRODUK (STORE ➔ WAREHOUSE)\n` +
-    `────────────────────────────────────\n` +
-    `Halo Tim ${supplierStoreName}, terdapat pesanan penarikan barang yang diajukan oleh ${requesterStoreName} untuk dikirimkan ke Gudang Pusat Chocochips:\n\n` +
-    `• Order ID: #${orderId}\n` +
-    `• Store Pemohon: ${requesterStoreName} (PIC: ${order.pic_store || '-'})\n` +
-    `• Store Penyedia Barang: ${supplierStoreName}\n` +
-    `• Customer Tujuan Akhir: ${order.nama_tujuan || '-'}\n\n` +
-    `👕 Daftar Produk dari Store ${supplierStoreName} (${supplierItems.length} item):\n` +
-    `${itemsText || '  1. Produk Pakaian Pesanan'}\n\n` +
-    `🚚 Tujuan Pengiriman: WAREHOUSE CHOCOCHIPS (Gudang Pusat)\n` +
-    `📄 Dokumen Wajib: Cetak Surat Jalan Kirim (Struk Rangkap 2) di menu Pesanan Saya — Lembar 1 untuk arsip toko, Lembar 2 lampirkan pada fisik paket.`
+    `*PERMINTAAN KIRIM BARANG KE GUDANG PUSAT*\n` +
+    `No. Pesanan : #${orderId}\n` +
+    `Store Penyedia : *${supplierStoreName}*\n` +
+    `Store Pemohon : ${requesterStoreName} (PIC: ${order.pic_store || '-'})\n` +
+    `Penerima Akhir : ${order.nama_tujuan || '-'}\n\n` +
+    `*Daftar Produk Diminta (${supplierItems.length} item · ${totalPcs} pcs):*\n` +
+    `${itemsText || '1. Produk pesanan'}\n\n` +
+    `Mohon kirimkan ke *Gudang Pusat Chocochips* dan lampirkan Struk Surat Jalan Kirim (Rangkap 2) dari menu Pesanan Saya.`
+  );
+}
+
+function formatManualShipmentSubmitText(order: ManualShipmentOrder): string {
+  const requesterStore = getRequesterStoreName(order) || '-';
+  const orderId = getOrderId(order);
+  const dealposStr = formatDealposStr(order);
+  const items = Array.isArray(order.items) ? order.items : [];
+  const totalQty = items.reduce((s, it) => s + (Number(it.qty) || 0), 0);
+  const itemsListStr = formatManualOrderItemsBlock(items);
+  const cleanNote = extractCleanOrderNote(order.notes_paket);
+  const customerPhone = order.no_telp_tujuan ? ` (${order.no_telp_tujuan})` : '';
+
+  return (
+    `*PESANAN MANUAL SHIPMENT BARU*\n` +
+    `No. Pesanan : #${orderId}\n` +
+    `Store : ${requesterStore} (PIC: ${order.pic_store || '-'})\n` +
+    (dealposStr && dealposStr !== '-' ? `No. DealPOS : ${dealposStr}\n` : '') +
+    `Penerima : ${order.nama_tujuan || '-'}${customerPhone}\n` +
+    `Kurir : ${order.jasa_kirim || '-'}\n` +
+    (order.alamat_tujuan ? `Alamat : ${order.alamat_tujuan}\n` : '') +
+    `\n*Daftar Produk (${items.length} item · ${totalQty} pcs):*\n` +
+    `${itemsListStr}` +
+    (cleanNote ? `\n\n*Catatan:* ${cleanNote}` : '')
   );
 }
 
@@ -249,41 +340,26 @@ export async function notifyOrderSubmittedToChat(
         if (options.formattedEditMessage) {
           msgText = options.formattedEditMessage;
         } else {
-          const changesList = (options.diffChanges || []).map((c) => `• ${c}`).join('\n');
+          const changesList = (options.diffChanges || [])
+            .map((c) => {
+              const trimmed = String(c || '').trim().replace(/^[•\-]\s*/, '');
+              return `• ${trimmed}`;
+            })
+            .join('\n');
+          const totalPcs = (order.items || []).reduce((s, it) => s + (Number(it.qty) || 1), 0);
           msgText =
-            `✏️ PEMBARUAN DATA PESANAN #${orderId}\n` +
-            `────────────────────────────────────\n` +
-            `• Store Pengirim: ${requesterStore} (PIC: ${order.pic_store || '-'})\n` +
-            `• Diperbarui Oleh: ${actor}\n\n` +
-            `🔄 Poin Perubahan:\n${changesList || '• Data pesanan diperbarui'}\n\n` +
-            `📦 Total Produk Akhir: ${(order.items || []).reduce((s, it) => s + (Number(it.qty) || 1), 0)} pcs | Kurir: ${order.jasa_kirim || '-'}`;
+            `*PEMBARUAN DATA PESANAN*\n` +
+            `No. Pesanan : #${orderId}\n` +
+            `Store : ${requesterStore} (PIC: ${order.pic_store || '-'})\n` +
+            `Diubah Oleh : ${actor}\n\n` +
+            `*Rincian Perubahan:*\n` +
+            `${changesList || '• Data pesanan diperbarui'}\n\n` +
+            `Total Akhir : *${(order.items || []).length} item · ${totalPcs} pcs* · Kurir: ${order.jasa_kirim || '-'}`;
         }
       } else if (isAlterOrder) {
         msgText = formatAlterWorkOrderText(order);
       } else {
-        const items = Array.isArray(order.items) ? order.items : [];
-        const totalQty = items.reduce((s, it) => s + (Number(it.qty) || 0), 0);
-        const itemsListStr = items
-          .map(
-            (it, idx) =>
-              `  ${idx + 1}. [${it.sku || '-'}] ${it.nama_produk} (Qty: ${it.qty || 1} pcs, Fulfillment: ${it.fulfillment || '-'})` +
-              (it.needs_alteration
-                ? `\n     ✂️ [Alteration: ${it.id_form_alter || 'Auto'}] ${it.alteration_detail || '-'}`
-                : '')
-          )
-          .join('\n');
-
-        msgText =
-          `📦 KONFIRMASI PESANAN MANUAL SHIPMENT BARU\n` +
-          `────────────────────────────────────\n` +
-          `• Order ID: #${orderId}\n` +
-          `• Store Pengirim: ${requesterStore} (PIC: ${order.pic_store || '-'})\n` +
-          `• No. DealPOS: ${formatDealposStr(order)}\n` +
-          `• Customer: ${order.nama_tujuan || '-'} (${order.no_telp_tujuan || '-'})\n` +
-          `• Alamat: ${order.alamat_tujuan || '-'}\n` +
-          `• Jasa Kirim: ${order.jasa_kirim || '-'}\n\n` +
-          `📋 Daftar Produk (${totalQty} pcs):\n${itemsListStr}\n\n` +
-          `📝 Catatan Paket: ${stripInternalOrderMetadata(order.notes_paket) || '-'}`;
+        msgText = formatManualShipmentSubmitText(order);
       }
 
       if (msgText) {
@@ -305,12 +381,16 @@ export async function notifyOrderSubmittedToChat(
       if (!group.isInterStore || group.isGudangGroup) continue;
 
       const interStoreText = options?.isEdit
-        ? `✏️ UPDATE PESANAN ANTAR-STORE #${orderId}\n` +
-          `────────────────────────────────────\n` +
-          `Pesanan oleh ${fulfillmentData.requesterStoreName} telah diperbarui oleh ${actor}.\n\n` +
-          `👕 Item yang masih dialokasikan dari Store ${group.storeName}:\n` +
+        ? `*PEMBARUAN ALOKASI ANTAR-STORE*\n` +
+          `No. Pesanan : #${orderId}\n` +
+          `Store Pemohon : ${fulfillmentData.requesterStoreName}\n` +
+          `Diubah Oleh : ${actor}\n\n` +
+          `*Item dari ${group.storeName}:*\n` +
           group.items
-            .map((it, idx) => `  ${idx + 1}. [${it.sku || '-'}] ${it.nama_produk} — ${it.qty || 1} pcs`)
+            .map((it, idx) => {
+              const sizeStr = formatCleanSizeSuffix(it.size);
+              return `${idx + 1}. ${it.nama_produk || it.sku || 'Produk'}${sizeStr} × *${it.qty || 1} pcs*\n   SKU: ${it.sku || '-'}`;
+            })
             .join('\n')
         : formatInterStoreRequestText(
             order,
@@ -378,15 +458,13 @@ export async function notifyOrderResiUpdatedToChat(
     const orderId = getOrderId(order);
 
     const text =
-      `🚚 UPDATE RESI PENGIRIMAN #${orderId}\n` +
-      `────────────────────────────────────\n` +
-      `Nomor resi pengiriman pesanan Store ${storeName} telah diperbarui & status otomatis berubah menjadi DIKIRIM:\n\n` +
-      `• Order ID: #${orderId}\n` +
-      `• Store Pengirim: ${storeName} (PIC: ${order.pic_store || '-'})\n` +
-      `• Jasa Kirim: ${order.jasa_kirim || '-'}\n` +
-      `• Customer: ${order.nama_tujuan || '-'}\n` +
-      `• No. Resi Baru: ${newResi.trim()}\n\n` +
-      `Silakan simpan dan teruskan nomor resi ini kepada customer.`;
+      `*RESI PENGIRIMAN DIPERBARUI*\n` +
+      `No. Pesanan : #${orderId}\n` +
+      `Store : ${storeName} (PIC: ${order.pic_store || '-'})\n` +
+      `Penerima : ${order.nama_tujuan || '-'}\n` +
+      `Kurir : ${order.jasa_kirim || '-'}\n` +
+      `No. Resi : *${newResi.trim()}*\n` +
+      `Status : *Dikirim*`;
 
     const res = await liveChatManager.sendSystemGroupMessage({
       storeName,
@@ -427,16 +505,18 @@ export async function notifyBulkResiUpdatedToChat(
       const lines = storeEntries
         .map(
           (e, idx) =>
-            `${idx + 1}. #${getOrderId(e.order)} — ${e.order.nama_tujuan || '-'} (${e.order.jasa_kirim || '-'})\n   📦 Resi: ${e.newResi.trim()}`
+            `${idx + 1}. #${getOrderId(e.order)} — ${e.order.nama_tujuan || '-'}\n   Kurir: ${
+              e.order.jasa_kirim || '-'
+            } · Resi: *${e.newResi.trim()}*`
         )
         .join('\n');
 
       const text =
-        `🚚 UPDATE RESI MASSAL (${storeEntries.length} PESANAN)\n` +
-        `────────────────────────────────────\n` +
-        `Halo Tim ${storeName}, berikut pembaruan nomor resi pengiriman oleh ${actorName || 'Admin Gudang'}:\n\n` +
+        `*UPDATE RESI MASSAL (${storeEntries.length} PESANAN)*\n` +
+        `Store : ${storeName}\n` +
+        `Diinput Oleh : ${actorName || 'Admin Gudang'}\n\n` +
         `${lines}\n\n` +
-        `Seluruh pesanan di atas telah berstatus DIKIRIM.`;
+        `Seluruh pesanan di atas telah berstatus *Dikirim*.`;
 
       const tags: ChatContextTag[] = storeEntries
         .slice(0, 5)
@@ -476,14 +556,13 @@ export async function notifyOrderCancelledToChat(
 
     if (requesterStore) {
       const text =
-        `🚫 PEMBATALAN PESANAN #${orderId}\n` +
-        `────────────────────────────────────\n` +
-        `• Store Pengirim: ${requesterStore} (PIC: ${order.pic_store || '-'})\n` +
-        `• Customer: ${order.nama_tujuan || '-'}\n` +
-        `• Total Produk: ${(order.items || []).length} item\n` +
-        `• Alasan Pembatalan: ${reasonText}\n` +
-        `• Dibatalkan Oleh: ${actor}\n\n` +
-        `Histori pesanan tetap tersimpan permanen untuk pelacakan & audit.`;
+        `*PESANAN DIBATALKAN*\n` +
+        `No. Pesanan : #${orderId}\n` +
+        `Store : ${requesterStore} (PIC: ${order.pic_store || '-'})\n` +
+        `Penerima : ${order.nama_tujuan || '-'}\n` +
+        `Total Produk : ${(order.items || []).length} item\n` +
+        `Alasan : *${reasonText}*\n` +
+        `Dibatalkan Oleh : ${actor}`;
 
       await liveChatManager.sendSystemGroupMessage({
         storeName: requesterStore,
@@ -503,15 +582,19 @@ export async function notifyOrderCancelledToChat(
       if (!hasUnreceived) continue;
 
       const itemsStr = group.items
-        .map((it, idx) => `  ${idx + 1}. [${it.sku || '-'}] ${it.nama_produk} (${it.qty || 1} pcs)`)
+        .map((it, idx) => {
+          const sizeStr = formatCleanSizeSuffix(it.size);
+          return `${idx + 1}. ${it.nama_produk || it.sku || 'Produk'}${sizeStr} × *${it.qty || 1} pcs*\n   SKU: ${it.sku || '-'}`;
+        })
         .join('\n');
 
       const supplierText =
-        `🚫 PESANAN PENARIKAN BARANG DIBATALKAN #${orderId}\n` +
-        `────────────────────────────────────\n` +
-        `Halo Tim ${group.storeName}, pesanan dari ${fulfillmentData.requesterStoreName} telah DIBATALKAN oleh ${actor}.\n\n` +
-        `• Alasan: ${reasonText}\n` +
-        `• Item dari Store ${group.storeName} yang tidak perlu dikirim:\n${itemsStr}`;
+        `*PENARIKAN BARANG DIBATALKAN*\n` +
+        `No. Pesanan : #${orderId}\n` +
+        `Store Pemohon : ${fulfillmentData.requesterStoreName}\n` +
+        `Alasan : *${reasonText}*\n` +
+        `Dibatalkan Oleh : ${actor}\n\n` +
+        `*Item dari ${group.storeName} (Tidak Perlu Dikirim):*\n${itemsStr}`;
 
       await liveChatManager.sendSystemGroupMessage({
         storeName: group.storeName,
@@ -542,16 +625,16 @@ export async function notifySjMarketplaceUpdatedToChat(
     const orderId = getOrderId(order);
 
     const text = cleanSj
-      ? `📄 UPDATE NO. SJ DELIVERY DEALPOS (MKT ➔ STORE)\n` +
-        `────────────────────────────────────\n` +
-        `• Order ID: #${orderId}\n` +
-        `• Store: ${storeName}\n` +
-        `• No. SJ Delivery DealPOS: ${cleanSj}\n` +
-        `• Cakupan Item: ${targetLabel}\n` +
-        `• Diinput Oleh: ${actorName || 'Admin Gudang'}`
-      : `📄 PENGHAPUSAN NO. SJ DEALPOS #${orderId}\n` +
-        `• Cakupan Item: ${targetLabel}\n` +
-        `• Oleh: ${actorName || 'Admin Gudang'}`;
+      ? `*UPDATE NO. SJ DELIVERY DEALPOS*\n` +
+        `No. Pesanan : #${orderId}\n` +
+        `Store : ${storeName}\n` +
+        `No. SJ DealPOS : *${cleanSj}*\n` +
+        `Cakupan : ${targetLabel}\n` +
+        `Diinput Oleh : ${actorName || 'Admin Gudang'}`
+      : `*NO. SJ DEALPOS DIHAPUS*\n` +
+        `No. Pesanan : #${orderId}\n` +
+        `Cakupan : ${targetLabel}\n` +
+        `Oleh : ${actorName || 'Admin Gudang'}`;
 
     const extraTags: ChatContextTag[] = cleanSj ? [{ type: 'SJ', code: cleanSj, label: 'DealPOS' }] : [];
     const res = await liveChatManager.sendSystemGroupMessage({
@@ -593,14 +676,14 @@ export async function notifyBulkSjMarketplaceUpdatedToChat(
       const lines = storeEntries
         .map(
           (e, idx) =>
-            `${idx + 1}. #${getOrderId(e.order)} — ${e.order.nama_tujuan || '-'}\n   📄 No. SJ DealPOS: ${e.newSj.trim()}`
+            `${idx + 1}. #${getOrderId(e.order)} — ${e.order.nama_tujuan || '-'}\n   No. SJ DealPOS: *${e.newSj.trim()}*`
         )
         .join('\n');
 
       const text =
-        `📄 UPDATE NO. SJ DELIVERY DEALPOS MASSAL (${storeEntries.length} PESANAN)\n` +
-        `────────────────────────────────────\n` +
-        `Halo Tim ${storeName}, berikut pembaruan No. SJ Delivery DealPOS (MKT ➔ Store) oleh ${actorName || 'Admin Gudang'}:\n\n` +
+        `*UPDATE NO. SJ DEALPOS MASSAL (${storeEntries.length} PESANAN)*\n` +
+        `Store : ${storeName}\n` +
+        `Diinput Oleh : ${actorName || 'Admin Gudang'}\n\n` +
         `${lines}`;
 
       const tags: ChatContextTag[] = storeEntries
@@ -643,19 +726,19 @@ export async function notifyWarehouseReceivedStoreItemToChat(
     const orderId = getOrderId(order);
     const actor = actorName || 'Admin Gudang';
 
+    const sizeSuffix = formatCleanSizeSuffix(item.size);
     const baseText = markAsReceived
-      ? `✅ BARANG DARI STORE SUDAH DITERIMA DI GUDANG PUSAT\n` +
-        `────────────────────────────────────\n` +
-        `• Order ID: #${orderId}\n` +
-        `• Asal Barang (Store): ${supplierStore}\n` +
-        `• Produk: [${item.sku || '-'}] ${item.nama_produk} (${item.qty || 1} pcs)\n` +
-        `• Diterima Oleh: ${actor}`
-      : `↩️ STATUS TERIMA GUDANG DIBATALKAN\n` +
-        `────────────────────────────────────\n` +
-        `• Order ID: #${orderId}\n` +
-        `• Asal Barang: ${supplierStore}\n` +
-        `• Produk: [${item.sku || '-'}] ${item.nama_produk}\n` +
-        `• Oleh: ${actor}`;
+      ? `*BARANG STORE DITERIMA DI GUDANG PUSAT*\n` +
+        `No. Pesanan : #${orderId}\n` +
+        `Asal Store : ${supplierStore}\n` +
+        `Produk : ${item.nama_produk || item.sku || 'Produk'}${sizeSuffix} × *${item.qty || 1} pcs*\n` +
+        `SKU : ${item.sku || '-'}\n` +
+        `Diterima Oleh : ${actor}`
+      : `*STATUS TERIMA GUDANG DIBATALKAN*\n` +
+        `No. Pesanan : #${orderId}\n` +
+        `Asal Store : ${supplierStore}\n` +
+        `Produk : ${item.nama_produk || item.sku || 'Produk'} (SKU: ${item.sku || '-'})\n` +
+        `Oleh : ${actor}`;
 
     await liveChatManager.sendSystemGroupMessage({
       storeName: supplierStore,
@@ -704,22 +787,25 @@ export async function notifyOrderSoldOutToChat(
 
     let resolutionText = '';
     if (resolution === 'cancel_order') {
-      resolutionText = '⛔ TINDAKAN GUDANG: Seluruh pesanan ini telah DIBATALKAN.';
+      resolutionText = '*Tindakan Gudang:* Seluruh pesanan dibatalkan.';
     } else if (resolution === 'partial_fulfill') {
-      resolutionText = `🚚 TINDAKAN GUDANG: Melanjutkan pengiriman sebagian (Partial Fulfillment) untuk ${remainingReadyCount} produk ready lainnya.`;
+      resolutionText = `*Tindakan Gudang:* Lanjut kirim sebagian untuk ${remainingReadyCount} produk lainnya yang tersedia.`;
     } else {
-      resolutionText = '⏳ TINDAKAN GUDANG: Menunggu konfirmasi Store apakah ingin kirim sebagian atau ganti produk lain (balas langsung di chat ini).';
+      resolutionText =
+        '*Tindakan Gudang:* Menunggu konfirmasi Store (lanjut kirim sebagian atau ganti produk — silakan balas di chat ini).';
     }
 
+    const sizeSuffix = formatCleanSizeSuffix(item.size);
     const text =
-      `⚠️ PEMBERITAHUAN BARANG SOLD OUT (MARKETPLACE)\n` +
-      `────────────────────────────────────\n` +
-      `Halo Tim ${storeName} (PIC: ${order.pic_store || '-'}), ada item yang stoknya KOSONG di DealPOS Marketplace:\n\n` +
-      `• Order ID: #${orderId}\n` +
-      `• Customer: ${order.nama_tujuan || '-'}\n` +
-      `• Produk Kosong: [${item.sku || '-'}] ${item.nama_produk} (${item.qty || 1} pcs${item.size && item.size !== '-' ? `, Size: ${item.size}` : ''})\n` +
-      `• Catatan Admin: ${cleanNote}\n\n` +
-      `${resolutionText}`;
+      `*INFO STOK KOSONG (SOLD OUT)*\n` +
+      `No. Pesanan : #${orderId}\n` +
+      `Store : ${storeName} (PIC: ${order.pic_store || '-'})\n` +
+      `Penerima : ${order.nama_tujuan || '-'}\n\n` +
+      `*Produk Kosong:*\n` +
+      `${item.nama_produk || item.sku || 'Produk'}${sizeSuffix} × *${item.qty || 1} pcs*\n` +
+      `SKU: ${item.sku || '-'}\n` +
+      (cleanNote ? `Catatan Gudang: ${cleanNote}\n` : '') +
+      `\n${resolutionText}`;
 
     const res = await liveChatManager.sendSystemGroupMessage({
       storeName,
@@ -746,11 +832,11 @@ export async function notifySoldItemRestoredToChat(
     if (!storeName) return false;
     const orderId = getOrderId(order);
     const text =
-      `♻️ STATUS ITEM SOLD OUT DIPULIHKAN (READY)\n` +
-      `────────────────────────────────────\n` +
-      `• Order ID: #${orderId}\n` +
-      `• Produk: [${item.sku || '-'}] ${item.nama_produk} (${item.qty || 1} pcs)\n` +
-      `• Dipulihkan Oleh: ${actorName || 'Admin Gudang'}`;
+      `*STOK ITEM KEMBALI TERSEDIA*\n` +
+      `No. Pesanan : #${orderId}\n` +
+      `Produk : ${item.nama_produk || item.sku || 'Produk'}${formatCleanSizeSuffix(item.size)} × *${item.qty || 1} pcs*\n` +
+      `SKU : ${item.sku || '-'}\n` +
+      `Dipulihkan Oleh : ${actorName || 'Admin Gudang'}`;
 
     const res = await liveChatManager.sendSystemGroupMessage({
       storeName,
@@ -799,15 +885,14 @@ export async function notifyAlterationActionToChat(
       const dispatchStore = getFullStoreName(details.dispatchingStoreName || requesterStore) || requesterStore;
       if (dispatchStore && !isGudangFulfillment(dispatchStore)) {
         const text =
-          `🚚 BARANG DIKIRIM DARI STORE KE WAREHOUSE\n` +
-          `────────────────────────────────────\n` +
-          `• Order ID: #${orderId}\n` +
-          `• Store Pengirim Barang: ${dispatchStore}\n` +
-          `• Produk: ${details.productSummary || '-'} (${details.skuSummary || '-'})\n` +
-          `• Kurir / Ekspedisi: ${details.kurir || '-'}\n` +
-          `${details.resi ? `• Resi Kirim Store: ${details.resi}\n` : ''}` +
-          `• Tanggal Kirim: ${details.tgl || '-'}\n` +
-          `• PIC Pengirim: ${details.pic || actor}`;
+          `*BARANG DIKIRIM DARI STORE KE GUDANG PUSAT*\n` +
+          `No. Pesanan : #${orderId}\n` +
+          `Store Pengirim : ${dispatchStore}\n` +
+          `Produk : ${details.productSummary || '-'} (${details.skuSummary || '-'})\n` +
+          `Kurir : ${details.kurir || '-'}\n` +
+          (details.resi ? `No. Resi : *${details.resi}*\n` : '') +
+          `Tanggal Kirim : ${details.tgl || '-'}\n` +
+          `PIC : ${details.pic || actor}`;
 
         await liveChatManager.sendSystemGroupMessage({
           storeName: dispatchStore,
@@ -837,13 +922,12 @@ export async function notifyAlterationActionToChat(
     if (actionType === 'mark_received_warehouse') {
       if (requesterStore) {
         const text =
-          `📦 PAKET DITERIMA DI WAREHOUSE PUSAT\n` +
-          `────────────────────────────────────\n` +
-          `• Order ID / Tiket: #${orderId}\n` +
-          `• Produk: ${details.productSummary || '-'} (${details.skuSummary || '-'})\n` +
-          `• Diterima Oleh: ${details.pic || actor} (${details.tgl || '-'})\n` +
-          `• Kondisi Fisik: ${details.kondisi || 'Lengkap'}\n\n` +
-          `Status: Diterima Warehouse & masuk antrean proses.`;
+          `*PAKET DITERIMA DI GUDANG PUSAT*\n` +
+          `No. Tiket : #${orderId}\n` +
+          `Produk : ${details.productSummary || '-'} (${details.skuSummary || '-'})\n` +
+          `Diterima Oleh : ${details.pic || actor} (${details.tgl || '-'})\n` +
+          `Kondisi Fisik : *${details.kondisi || 'Lengkap'}*\n` +
+          `Status : Masuk antrean pengerjaan`;
 
         await liveChatManager.sendSystemGroupMessage({
           storeName: requesterStore,
@@ -876,19 +960,24 @@ export async function notifyAlterationActionToChat(
       const gdrivePhotos = (details.fotoBuktiKirim || []).filter((u) => u && !u.startsWith('data:'));
       const photoLine =
         gdrivePhotos.length > 0
-          ? `\n📸 Foto Bukti Kirim:\n` + gdrivePhotos.map((u, i) => `  ${i + 1}. ${u}`).join('\n')
+          ? `\n\n*Foto Bukti Kirim (${gdrivePhotos.length}):*\n` +
+            gdrivePhotos.map((u, i) => `${i + 1}. ${u}`).join('\n')
           : '';
 
       const text =
-        `🚚 PESANAN ALTERASI SELESAI & DIKIRIM\n` +
-        `────────────────────────────────────\n` +
-        `• No. Tiket / Order ID: #${orderId}\n` +
-        `• Produk: ${details.productSummary || '-'} (${details.skuSummary || '-'})\n` +
-        `• Tujuan: ${details.tujuanPengembalian === 'customer' ? `Customer (${details.namaPenerima || '-'})` : `Store (${details.namaPenerima || requesterStore})`}\n` +
-        `• Ekspedisi: ${details.kurir || '-'}\n` +
-        `• No. Resi: ${details.resi || '-'}\n` +
-        `${details.noDeliveryDealpos ? `• No. Delivery DealPOS: ${details.noDeliveryDealpos}\n` : ''}` +
-        `${details.catatan ? `• Catatan: ${details.catatan}\n` : ''}${photoLine}`;
+        `*ALTERASI SELESAI & DIKIRIM*\n` +
+        `No. Tiket : #${orderId}\n` +
+        `Produk : ${details.productSummary || '-'} (${details.skuSummary || '-'})\n` +
+        `Tujuan : ${
+          details.tujuanPengembalian === 'customer'
+            ? `Customer — ${details.namaPenerima || '-'}`
+            : `Store — ${details.namaPenerima || requesterStore}`
+        }\n` +
+        `Kurir : ${details.kurir || '-'}\n` +
+        `No. Resi : *${details.resi || '-'}*` +
+        (details.noDeliveryDealpos ? `\nNo. SJ DealPOS : *${details.noDeliveryDealpos}*` : '') +
+        (details.catatan ? `\n\n*Catatan:* ${details.catatan}` : '') +
+        photoLine;
 
       const extraTags: ChatContextTag[] = details.noDeliveryDealpos
         ? [{ type: 'SJ', code: details.noDeliveryDealpos, label: 'DealPOS' }]
@@ -908,13 +997,12 @@ export async function notifyAlterationActionToChat(
     if (actionType === 'mark_dealpos_received') {
       if (!requesterStore) return;
       const text =
-        `✅ KONFIRMASI BARANG DITERIMA DI STORE (DEALPOS RECEIVED)\n` +
-        `────────────────────────────────────\n` +
-        `• No. Tiket / Order ID: #${orderId}\n` +
-        `• Store Penerima: ${requesterStore}\n` +
-        `• No. Delivery DealPOS: ${details.noDeliveryDealpos || '-'}\n` +
-        `• PIC Penerima: ${details.pic || actor} (${details.tgl || '-'})\n` +
-        `${details.catatan ? `• Catatan Kondisi: ${details.catatan}` : ''}`;
+        `*KONFIRMASI BARANG DITERIMA DI STORE*\n` +
+        `No. Tiket : #${orderId}\n` +
+        `Store Penerima : ${requesterStore}\n` +
+        `No. SJ DealPOS : *${details.noDeliveryDealpos || '-'}*\n` +
+        `PIC Penerima : ${details.pic || actor} (${details.tgl || '-'})` +
+        (details.catatan ? `\n*Catatan:* ${details.catatan}` : '');
 
       await liveChatManager.sendSystemGroupMessage({
         storeName: requesterStore,
@@ -948,14 +1036,13 @@ export async function notifyStoreScheduleToChat(
     const orderId = getOrderId(order);
 
     const text =
-      `📅 JADWAL KIRIM KE STORE (STATUS SELESAI)\n` +
-      `────────────────────────────────────\n` +
-      `• Order ID: #${orderId}\n` +
-      `• Store Tujuan: ${storeName}\n` +
-      `• Jasa Kirim: ${order.jasa_kirim || 'Kurir Internal / Drop Store'}\n` +
-      `• Tanggal Jadwal Kirim: ${tglJadwal}\n` +
-      `${catatan ? `• Catatan Pengiriman: ${catatan}\n` : ''}` +
-      `• Dijadwalkan Oleh: ${actorName || 'Admin Gudang'}`;
+      `*JADWAL KIRIM KE STORE*\n` +
+      `No. Pesanan : #${orderId}\n` +
+      `Store Tujuan : ${storeName}\n` +
+      `Kurir : ${order.jasa_kirim || 'Kurir Internal / Drop Store'}\n` +
+      `Jadwal Kirim : *${tglJadwal}*\n` +
+      `Dijadwalkan Oleh : ${actorName || 'Admin Gudang'}` +
+      (catatan ? `\n\n*Catatan:* ${catatan}` : '');
 
     const res = await liveChatManager.sendSystemGroupMessage({
       storeName,
@@ -991,16 +1078,18 @@ export async function notifyStoreFulfillmentGroupManualToChat(
 
     const text = isInter
       ? formatInterStoreRequestText(order, cleanTarget, cleanRequester, items)
-      : `📦 PENGINGAT PENGIRIMAN PRODUK (STORE ➔ WAREHOUSE)\n` +
-        `────────────────────────────────────\n` +
-        `Halo Tim ${cleanTarget}, mohon siapkan dan kirimkan item pesanan berikut ke Gudang Pusat Chocochips:\n\n` +
-        `• Order ID: #${getOrderId(order)}\n` +
-        `• Customer Tujuan Akhir: ${order.nama_tujuan || '-'}\n\n` +
-        `👕 Daftar Item (${items.length} item):\n` +
+      : `*PENGINGAT KIRIM BARANG KE GUDANG PUSAT*\n` +
+        `No. Pesanan : #${getOrderId(order)}\n` +
+        `Store Pengirim : *${cleanTarget}*\n` +
+        `Penerima Akhir : ${order.nama_tujuan || '-'}\n\n` +
+        `*Daftar Produk (${items.length} item):*\n` +
         items
-          .map((it, idx) => `  ${idx + 1}. [${it.sku || '-'}] ${it.nama_produk} (${it.qty || 1} pcs)`)
+          .map((it, idx) => {
+            const sizeStr = formatCleanSizeSuffix(it.size);
+            return `${idx + 1}. ${it.nama_produk || it.sku || 'Produk'}${sizeStr} × *${it.qty || 1} pcs*\n   SKU: ${it.sku || '-'}`;
+          })
           .join('\n') +
-        `\n\n📄 Jangan lupa cetak Surat Jalan Kirim (Struk Rangkap 2) di WMS.`;
+        `\n\nMohon sertakan Struk Surat Jalan Kirim (Rangkap 2) dari menu Pesanan Saya.`;
 
     const res = await liveChatManager.sendSystemGroupMessage({
       storeName: cleanTarget,
@@ -1116,10 +1205,10 @@ export async function notifyStoreWarehouseReminderToChat(
 
       const totalPcs = resolvedDetails.reduce((sum, d) => sum + d.qty, 0);
       const itemsText = resolvedDetails
-        .map(
-          (d, idx) =>
-            `  ${idx + 1}. [${d.sku}] ${d.nama_produk}${d.size && d.size !== 'ALL' ? ` (${d.size})` : ''} — ${d.qty} pcs`
-        )
+        .map((d, idx) => {
+          const sizeStr = formatCleanSizeSuffix(d.size);
+          return `${idx + 1}. ${d.nama_produk}${sizeStr} × *${d.qty} pcs*\n   SKU: ${d.sku}`;
+        })
         .join('\n');
 
       const itemsSummary =
@@ -1128,19 +1217,20 @@ export async function notifyStoreWarehouseReminderToChat(
           : `${resolvedDetails[0].nama_produk} (+${resolvedDetails.length - 1} item lainnya)`;
 
       const isInterStore = Boolean(requesterStore && !isSameStore(grp.storeName, requesterStore));
+      const cleanReminderNote = extractCleanOrderNote(cleanNotes);
       const text =
-        `🔔 REMINDER PENGIRIMAN BARANG KE GUDANG PUSAT\n` +
-        `────────────────────────────────────\n` +
-        `Halo Tim ${grp.storeName}, Admin Gudang (${actor}) belum menerima fisik produk untuk pesanan berikut:\n\n` +
-        `• Order ID: #${orderId}\n` +
-        `${isInterStore ? `• Store Pemohon: ${requesterStore}\n` : ''}` +
-        `• Customer Tujuan: ${order.nama_tujuan || '-'}\n` +
-        `• Kurir Akhir: ${order.jasa_kirim || '-'}\n` +
-        `• Status Kirim Store: ${alreadySentByStore ? 'Tercatat sudah kirim (belum tiba di WH)' : 'Belum dikonfirmasi kirim'}\n\n` +
-        `👕 Produk dari Store ${grp.storeName} (${resolvedDetails.length} item · ${totalPcs} pcs):\n` +
-        `${itemsText}\n` +
-        `${cleanNotes ? `\n📝 Catatan: ${cleanNotes}\n` : '\n'}` +
-        `Mohon segera kirimkan barang ke Gudang Pusat & klik tombol "Konfirmasi Sudah Kirim" pada kartu di atas setelah paket diserahkan ke kurir/ekspedisi.`;
+        `*PENGINGAT KIRIM BARANG KE GUDANG PUSAT*\n` +
+        `No. Pesanan : #${orderId}\n` +
+        `Store Pengirim : *${grp.storeName}*\n` +
+        (isInterStore ? `Store Pemohon : ${requesterStore}\n` : '') +
+        `Penerima Akhir : ${order.nama_tujuan || '-'} (${order.jasa_kirim || '-'})\n` +
+        `Status Kirim : ${
+          alreadySentByStore ? 'Tercatat sudah kirim (menunggu tiba di WH)' : 'Belum dikonfirmasi kirim'
+        }\n\n` +
+        `*Daftar Produk (${resolvedDetails.length} item · ${totalPcs} pcs):*\n` +
+        `${itemsText}` +
+        (cleanReminderNote ? `\n\n*Catatan:* ${cleanReminderNote}` : '') +
+        `\n\nSetelah paket diserahkan ke kurir, klik tombol *Konfirmasi Sudah Kirim* pada kartu di atas.`;
 
       const orderContext: ChatOrderContext = {
         ...buildOrderContext(order, alreadySentByStore ? 'Menunggu Tiba WH' : 'Menunggu Kirim Store'),
@@ -1473,36 +1563,11 @@ function normalizeRawManualShipmentRow(item: any): ManualShipmentOrder | null {
 }
 
 function buildSubmittedOrderMessageText(order: ManualShipmentOrder): string {
-  const requesterStore = getRequesterStoreName(order);
-  const orderId = getOrderId(order);
   const isAlterOrder = hasRealAlterItems(order) || order.order_type === 'alteration_repair';
   if (isAlterOrder) {
     return formatAlterWorkOrderText(order);
   }
-  const items = Array.isArray(order.items) ? order.items : [];
-  const totalQty = items.reduce((s, it) => s + (Number(it.qty) || 0), 0);
-  const itemsListStr = items
-    .map(
-      (it, idx) =>
-        `  ${idx + 1}. [${it.sku || '-'}] ${it.nama_produk} (Qty: ${it.qty || 1} pcs, Fulfillment: ${it.fulfillment || '-'})` +
-        (it.needs_alteration
-          ? `\n     ✂️ [Alteration: ${it.id_form_alter || 'Auto'}] ${it.alteration_detail || '-'}`
-          : '')
-    )
-    .join('\n');
-
-  return (
-    `📦 KONFIRMASI PESANAN MANUAL SHIPMENT BARU\n` +
-    `────────────────────────────────────\n` +
-    `• Order ID: #${orderId}\n` +
-    `• Store Pengirim: ${requesterStore} (PIC: ${order.pic_store || '-'})\n` +
-    `• No. DealPOS: ${formatDealposStr(order)}\n` +
-    `• Customer: ${order.nama_tujuan || '-'} (${order.no_telp_tujuan || '-'})\n` +
-    `• Alamat: ${order.alamat_tujuan || '-'}\n` +
-    `• Jasa Kirim: ${order.jasa_kirim || '-'}\n\n` +
-    `📋 Daftar Produk (${totalQty} pcs):\n${itemsListStr}\n\n` +
-    `📝 Catatan Paket: ${stripInternalOrderMetadata(order.notes_paket) || '-'}`
-  );
+  return formatManualShipmentSubmitText(order);
 }
 
 /**

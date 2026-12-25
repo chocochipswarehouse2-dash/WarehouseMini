@@ -348,41 +348,60 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
       ? payload.companyAddressLines
       : DEFAULT_BBK_COMPANY_CONFIG.companyAddressLines;
 
-  // Frame garis tipis atas & kanan (mengikuti cetakan formulir BBK Finance)
+  const rowCount = payload.items.length;
+  // Adaptive single-page A4 Landscape (297x210mm) vertical rhythm so 1..24 employees fit cleanly on Page 1
+  const topLineY = rowCount <= 9 ? 9.5 : rowCount <= 15 ? 8.0 : rowCount <= 20 ? 7.4 : 7.0;
+  const addrStartY = rowCount <= 9 ? 15.0 : rowCount <= 15 ? 12.8 : rowCount <= 20 ? 11.8 : 11.2;
+  const addrStep = rowCount <= 9 ? 4.2 : rowCount <= 15 ? 3.8 : rowCount <= 20 ? 3.5 : 3.3;
+  const headerFontSize = rowCount <= 15 ? 9.2 : 8.6;
+  const bannerH = rowCount <= 9 ? 7.8 : rowCount <= 15 ? 7.0 : rowCount <= 20 ? 6.4 : 6.0;
+  const bannerFontSize = rowCount <= 15 ? 12.8 : 11.8;
+  const metaFirstGap = rowCount <= 9 ? 12.8 : rowCount <= 15 ? 11.0 : rowCount <= 20 ? 10.0 : 9.4;
+  const rowStep = rowCount <= 9 ? 6.2 : rowCount <= 15 ? 5.2 : rowCount <= 20 ? 4.6 : 4.3;
+  const metaFontSize = rowCount <= 15 ? 9.0 : 8.4;
+  const tableStartGap = rowCount <= 9 ? 4.5 : rowCount <= 15 ? 3.6 : 3.0;
+  const tableFontSize =
+    rowCount <= 9 ? 9.3 : rowCount <= 15 ? 8.8 : rowCount <= 20 ? 8.1 : rowCount <= 25 ? 7.5 : 8.5;
+  const cellPadV =
+    rowCount <= 9 ? 1.55 : rowCount <= 15 ? 1.15 : rowCount <= 20 ? 0.82 : rowCount <= 25 ? 0.58 : 1.05;
+  const headPadV =
+    rowCount <= 9 ? 1.6 : rowCount <= 15 ? 1.2 : rowCount <= 20 ? 0.95 : rowCount <= 25 ? 0.75 : 1.15;
+
+  // Frame garis tipis atas (mengikuti cetakan formulir BBK Finance)
   doc.setDrawColor(60, 60, 60);
   doc.setLineWidth(0.35);
-  doc.line(marginX, 11, pageW - marginX, 11);
+  doc.line(marginX, topLineY, pageW - marginX, topLineY);
 
   // Header kiri: Alamat perusahaan
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
+  doc.setFontSize(headerFontSize);
   doc.setTextColor(15, 15, 15);
-  let yAddr = 17.5;
+  let yAddr = addrStartY;
   addressLines.forEach((line) => {
     doc.text(line, marginX + 1, yAddr);
-    yAddr += 4.5;
+    yAddr += addrStep;
   });
 
   // Header kanan: No BBK
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
+  doc.setFontSize(headerFontSize);
   const noBbkLabelX = pageW - marginX - 72;
-  doc.text('No BBK :', noBbkLabelX, 17.5);
+  doc.text('No BBK :', noBbkLabelX, addrStartY);
   if (payload.noBbk && payload.noBbk.trim()) {
     doc.setFont('helvetica', 'bold');
-    doc.text(payload.noBbk.trim(), noBbkLabelX + 18, 17.5);
+    doc.text(payload.noBbk.trim(), noBbkLabelX + 18, addrStartY);
   } else {
-    doc.text('.......................................', noBbkLabelX + 16, 17.5);
+    doc.text('.......................................', noBbkLabelX + 16, addrStartY);
   }
 
   // Banner abu-abu penuh: BUKTI BANK KELUAR (BBK)
-  const bannerY = Math.max(yAddr + 1.5, 31.5);
+  const bannerY = Math.max(yAddr + 0.6, addrStartY + addrStep * 3 + 0.4);
   doc.setFillColor(200, 200, 200);
-  doc.rect(marginX, bannerY, contentW, 8.5, 'F');
+  doc.rect(marginX, bannerY, contentW, bannerH, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13.5);
+  doc.setFontSize(bannerFontSize);
   doc.setTextColor(15, 15, 15);
-  doc.text('BUKTI BANK KELUAR (BBK)', pageW / 2, bannerY + 5.9, { align: 'center' });
+  doc.text('BUKTI BANK KELUAR (BBK)', pageW / 2, bannerY + bannerH * 0.71, { align: 'center' });
 
   // Grid informasi 2 kolom
   const leftLabelX = marginX + 1;
@@ -416,7 +435,7 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
     rightValue: string
   ) => {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.5);
+    doc.setFontSize(metaFontSize);
     doc.setTextColor(15, 15, 15);
     doc.setDrawColor(40, 40, 40);
     doc.setLineWidth(0.3);
@@ -427,18 +446,17 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
       if (leftValue) {
         doc.text(leftValue, leftValX + 1, y);
       }
-      doc.line(leftValX, y + 1.4, leftValEndX, y + 1.4);
+      doc.line(leftValX, y + 1.2, leftValEndX, y + 1.2);
     }
 
     doc.text(rightLabel, rightLabelX, y);
     if (rightValue) {
       doc.text(rightValue, rightValX + 1, y);
     }
-    doc.line(rightValX, y + 1.4, rightValEndX, y + 1.4);
+    doc.line(rightValX, y + 1.2, rightValEndX, y + 1.2);
   };
 
-  let curY = bannerY + 14.5;
-  const rowStep = 7;
+  let curY = bannerY + metaFirstGap;
   drawFieldRow(curY, 'Tanggal', formatDateSlashPadded(payload.tanggal), 'Jatuh Tempo', formatDateSlash(payload.jatuhTempo));
   curY += rowStep;
   drawFieldRow(curY, 'Nama Vendor', payload.namaVendor || '', 'No Invoice', payload.noInvoice || '');
@@ -501,18 +519,18 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
   ]);
 
   autoTable(doc, {
-    startY: curY + 5,
-    margin: { left: marginX, right: marginX },
+    startY: curY + tableStartGap,
+    margin: { left: marginX, right: marginX, bottom: 7 },
     head: [['No Akun\n(diisi accounting)', 'Nama', bankColLabel, 'PPH', 'Subtotal']],
     body: tableBody,
     theme: 'grid',
     styles: {
       font: 'helvetica',
-      fontSize: 9.5,
+      fontSize: tableFontSize,
       textColor: [15, 15, 15],
       lineColor: [30, 30, 30],
       lineWidth: 0.3,
-      cellPadding: { top: 1.8, right: 3, bottom: 1.8, left: 3 },
+      cellPadding: { top: cellPadV, right: 3, bottom: cellPadV, left: 3 },
       valign: 'middle',
     },
     headStyles: {
@@ -522,6 +540,7 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
       halign: 'center',
       lineColor: [30, 30, 30],
       lineWidth: 0.35,
+      cellPadding: { top: headPadV, right: 3, bottom: headPadV, left: 3 },
     },
     columnStyles: {
       0: { cellWidth: 42, halign: 'center' },
@@ -535,27 +554,36 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
       if (data.section === 'body' && data.column.index === 4) {
         const isTotal = Boolean((data.cell.raw as any)?.isTotalRow);
         doc.setFont('helvetica', isTotal ? 'bold' : 'normal');
-        doc.setFontSize(9.5);
+        doc.setFontSize(tableFontSize);
         doc.setTextColor(15, 15, 15);
-        const textY = data.cell.y + data.cell.height / 2 + 1.2;
+        const textY = data.cell.y + data.cell.height / 2 + tableFontSize * 0.125;
         doc.text('Rp', data.cell.x + 2.5, textY);
       }
-      // Jika totalPph > 0, opsional tampilkan di kolom PPH? Biarkan TOTAL colSpan 4 sesuai contoh Finance.
       void totalPph;
     },
   });
 
-  let afterTableY = ((doc as any).lastAutoTable?.finalY || curY + 35) + 4.5;
+  const finalTableY = (doc as any).lastAutoTable?.finalY || curY + 35;
+  const remainingFooterH = pageH - 8.0 - finalTableY;
+  const unscaledFooterTotalH = 50.3; // 3.8 + 7.2 + 5.8 + 8.6 + 16.6 + 8.3
 
-  // Pastikan ruang cukup untuk catatan + keterangan + blok tanda tangan (~55mm)
-  if (afterTableY + 54 > pageH - 10) {
-    doc.addPage();
-    afterTableY = 18;
+  // Adaptively fit catatan + keterangan + blok TTD ke sisa ruang halaman 1 jika >= 34.5mm
+  let footerScale = 1.0;
+  let afterTableY = finalTableY + 3.8;
+  if (remainingFooterH < 34.5) {
+    doc.addPage('a4', 'landscape');
+    afterTableY = 16;
+    footerScale = 1.0;
+  } else {
+    footerScale = Math.min(1.0, Math.max(0.68, remainingFooterH / unscaledFooterTotalH));
+    afterTableY = finalTableY + 3.8 * footerScale;
   }
+
+  const footerFontSize = footerScale < 0.85 ? 8.6 : 9.2;
 
   // Catatan merah italic wajib sesuai format BBK
   doc.setFont('helvetica', 'italic');
-  doc.setFontSize(8.5);
+  doc.setFontSize(footerScale < 0.85 ? 7.8 : 8.3);
   doc.setTextColor(192, 0, 0);
   doc.text(
     '* Pengisian satu BBK hanya untuk akun yang berhubungan ( WAJIB diisi dengan detail dan jelas!!!)',
@@ -564,9 +592,9 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
   );
 
   // Keterangan Tambahan (2 baris bergaris bawah)
-  const ketY = afterTableY + 9;
+  const ketY = afterTableY + 7.2 * footerScale;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
+  doc.setFontSize(footerFontSize);
   doc.setTextColor(15, 15, 15);
   doc.text('Keterangan Tambahan :', marginX + 1, ketY);
 
@@ -577,21 +605,21 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
 
   // Baris 1 (biru gelap bold sesuai contoh)
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
+  doc.setFontSize(footerFontSize);
   doc.setTextColor(31, 78, 121);
   doc.text(payload.keteranganBaris1 || '', ketLineStartX + 1, ketY);
-  doc.line(ketLineStartX, ketY + 1.5, ketLineEndX, ketY + 1.5);
+  doc.line(ketLineStartX, ketY + 1.3, ketLineEndX, ketY + 1.3);
 
   // Baris 2 (hitam normal)
-  const ketY2 = ketY + 6.5;
+  const ketY2 = ketY + 5.8 * footerScale;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
+  doc.setFontSize(footerFontSize);
   doc.setTextColor(15, 15, 15);
   doc.text(payload.keteranganBaris2 || '', ketLineStartX + 1, ketY2);
-  doc.line(ketLineStartX, ketY2 + 1.5, ketLineEndX, ketY2 + 1.5);
+  doc.line(ketLineStartX, ketY2 + 1.3, ketLineEndX, ketY2 + 1.3);
 
   // Blok 4 Tanda Tangan (Diajukan oleh | Disetujui | Dibayar | Dibukukan oleh)
-  const sigTopY = ketY2 + 10.5;
+  const sigTopY = ketY2 + 8.6 * footerScale;
   const sigColCenters = [
     marginX + 26, // Diajukan oleh / Pemohon
     marginX + 94, // Disetujui / DIR
@@ -600,7 +628,7 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
   ];
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
+  doc.setFontSize(footerFontSize);
   doc.setTextColor(15, 15, 15);
   doc.text('Diajukan oleh :', sigColCenters[0], sigTopY, { align: 'center' });
   doc.text('Disetujui :', sigColCenters[1], sigTopY, { align: 'center' });
@@ -608,16 +636,18 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
   doc.text('Dibukukan oleh :', sigColCenters[3], sigTopY, { align: 'center' });
 
   // Opsional gambar TTD pemohon (jika diunggah)
+  const sigImgW = 34 * Math.max(0.82, footerScale);
+  const sigImgH = 14 * footerScale;
   if (payload.pemohonSignatureDataUrl && payload.pemohonSignatureDataUrl.startsWith('data:image/')) {
     try {
       const fmt = payload.pemohonSignatureDataUrl.includes('image/png') ? 'PNG' : 'JPEG';
       doc.addImage(
         payload.pemohonSignatureDataUrl,
         fmt,
-        sigColCenters[0] - 18,
-        sigTopY + 1.5,
-        36,
-        15,
+        sigColCenters[0] - sigImgW / 2,
+        sigTopY + 1.1 * footerScale,
+        sigImgW,
+        sigImgH,
         undefined,
         'FAST'
       );
@@ -626,25 +656,27 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
     }
   }
 
-  const sigNameY = sigTopY + 19.5;
+  const sigNameY = sigTopY + 16.6 * footerScale;
+  const sigDateOffset = 4.3 * footerScale;
+  const sigLineOffset = 3.9 * footerScale;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
+  doc.setFontSize(footerFontSize);
   if (payload.pemohonName && payload.pemohonName.trim()) {
     doc.text(payload.pemohonName.trim(), sigColCenters[0], sigNameY, { align: 'center' });
-    doc.text(formatDateSlashPadded(payload.tanggal), sigColCenters[0], sigNameY + 4.8, {
+    doc.text(formatDateSlashPadded(payload.tanggal), sigColCenters[0], sigNameY + sigDateOffset, {
       align: 'center',
     });
   } else {
-    doc.text('...........................', sigColCenters[0], sigNameY + 4.2, { align: 'center' });
+    doc.text('...........................', sigColCenters[0], sigNameY + sigLineOffset, { align: 'center' });
   }
 
-  doc.text('...............................', sigColCenters[1], sigNameY + 4.2, { align: 'center' });
-  doc.text('...........................', sigColCenters[2], sigNameY + 4.2, { align: 'center' });
-  doc.text('.........................', sigColCenters[3], sigNameY + 4.2, { align: 'center' });
+  doc.text('...............................', sigColCenters[1], sigNameY + sigLineOffset, { align: 'center' });
+  doc.text('...........................', sigColCenters[2], sigNameY + sigLineOffset, { align: 'center' });
+  doc.text('.........................', sigColCenters[3], sigNameY + sigLineOffset, { align: 'center' });
 
-  const sigRoleY = sigNameY + 9.5;
+  const sigRoleY = sigNameY + 8.3 * footerScale;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
+  doc.setFontSize(footerFontSize);
   doc.text('Pemohon', sigColCenters[0], sigRoleY, { align: 'center' });
   doc.text('DIR', sigColCenters[1], sigRoleY, { align: 'center' });
   doc.text('Finance', sigColCenters[2], sigRoleY, { align: 'center' });
@@ -919,6 +951,10 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
 
     // Baris TOTAL PEMBAYARAN di pojok kanan bawah kotak
     innerY += 2.5;
+    if (innerY + 10 > pH - 12) {
+      doc.addPage('a4', 'portrait');
+      innerY = 16;
+    }
     const totalBoxW = 67;
     const totalBoxX = innerLeft + innerW - totalBoxW;
     doc.setDrawColor(20, 20, 20);
@@ -956,7 +992,7 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
     });
 
     if (approvedLemburs.length > 0) {
-      if (lemburY + 20 > pH - 15) {
+      if (lemburY + 28 > pH - 15) {
         doc.addPage('a4', 'portrait');
         lemburY = 16;
       }
@@ -979,35 +1015,42 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
         lemburByEmp.get(key)!.push(l);
       });
 
-      // Header bar biru tabel lembur
-      autoTable(doc, {
-        startY: lemburY,
-        margin: { left: pMarginX, right: pMarginX },
-        head: [['Nama', 'Tanggal', 'JamMulai', 'JamSelesai', 'Keterangan', 'Durasi']],
-        body: [],
-        theme: 'plain',
-        headStyles: {
-          fillColor: BLUE_HDR,
-          textColor: [255, 255, 255],
-          fontStyle: 'bold',
-          fontSize: 8,
-          halign: 'center',
-          cellPadding: { top: 1.6, right: 2, bottom: 1.6, left: 2 },
-        },
-        columnStyles: {
-          0: { cellWidth: 34 },
-          1: { cellWidth: 30 },
-          2: { cellWidth: 18 },
-          3: { cellWidth: 20 },
-          4: { cellWidth: 70 },
-          5: { cellWidth: 16 },
-        },
-      });
-      lemburY = ((doc as any).lastAutoTable?.finalY || lemburY + 6) + 2.5;
+      const drawLemburHeaderBar = (startAtY: number): number => {
+        autoTable(doc, {
+          startY: startAtY,
+          margin: { left: pMarginX, right: pMarginX },
+          head: [['Nama', 'Tanggal', 'JamMulai', 'JamSelesai', 'Keterangan', 'Durasi']],
+          body: [],
+          theme: 'plain',
+          headStyles: {
+            fillColor: BLUE_HDR,
+            textColor: [255, 255, 255],
+            fontStyle: 'bold',
+            fontSize: 8,
+            halign: 'center',
+            cellPadding: { top: 1.6, right: 2, bottom: 1.6, left: 2 },
+          },
+          columnStyles: {
+            0: { cellWidth: 34 },
+            1: { cellWidth: 30 },
+            2: { cellWidth: 18 },
+            3: { cellWidth: 20 },
+            4: { cellWidth: 70 },
+            5: { cellWidth: 16 },
+          },
+        });
+        return ((doc as any).lastAutoTable?.finalY || startAtY + 6) + 2.5;
+      };
+
+      lemburY = drawLemburHeaderBar(lemburY);
 
       // Render blok tabel per karyawan dengan jarak kecil antar karyawan
       lemburGroupOrder.forEach((empKey) => {
         const empRows = lemburByEmp.get(empKey) || [];
+        if (lemburY + 12 > pH - 14) {
+          doc.addPage('a4', 'portrait');
+          lemburY = drawLemburHeaderBar(16);
+        }
         autoTable(doc, {
           startY: lemburY,
           margin: { left: pMarginX, right: pMarginX },

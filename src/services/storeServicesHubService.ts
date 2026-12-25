@@ -1029,22 +1029,30 @@ function parseRowsMatrixToStoreSjGroups(
 
     const rawProd = get(col.product);
     const rawVar = get(col.variant);
-    const catProd = catalogMap.get(cleanSku) || lookupProductBySku(cleanSku, productCatalog);
+    const directItem = catalogMap.get(cleanSku);
+    const lookupRes = !directItem ? lookupProductBySku(cleanSku, productCatalog) : undefined;
+    const catProd: ProductItem | undefined = directItem || lookupRes?.masterItem;
 
     let nama = rawProd || rawVar || '';
     if (!nama || nama.toUpperCase() === cleanSku) {
-      nama = String(catProd?.p || (catProd as any)?.nama_produk || catProd?.n || rawSku).trim();
+      nama = String(
+        catProd?.p || catProd?.n || (lookupRes?.found ? lookupRes.nama_produk : '') || rawSku
+      ).trim();
     }
-    nama = resolveProductName(cleanSku, nama, catProd || undefined);
+    nama = resolveProductName(cleanSku, nama, catProd);
 
+    const masterSizeCandidate = catProd?.s
+      ? String(catProd.s)
+      : lookupRes?.found && lookupRes.size
+      ? String(lookupRes.size)
+      : undefined;
     const detectedSize =
-      resolveProductDisplaySize(
-        cleanSku,
-        rawVar,
-        catProd?.s ? String(catProd.s) : ((catProd as any)?.size ? String((catProd as any).size) : undefined)
-      ) || (rawVar && isRealSize(rawVar) ? extractCleanSizeToken(rawVar) : '');
+      resolveProductDisplaySize(cleanSku, rawVar, masterSizeCandidate) ||
+      (rawVar && isRealSize(rawVar) ? extractCleanSizeToken(rawVar) : '');
     const effectiveSize = detectedSize && detectedSize !== '-' ? detectedSize : '';
-    const category = get(col.category) || String(catProd?.category || catProd?.c || '').trim();
+    const category =
+      get(col.category) ||
+      String(catProd?.category || catProd?.c || lookupRes?.category || '').trim();
 
     const groupKey = `${rowNoSj.toUpperCase()}___${rowSource.toUpperCase()}___${rowDest.toUpperCase()}`;
     if (!groupMap.has(groupKey)) {
@@ -1131,43 +1139,47 @@ export function buildStoreSjDiscrepancyMessage(record: StoreSjCheckRecord): stri
   const totals = computeStoreSjTotals(record.items);
 
   const lines: string[] = [
-    `*LAPORAN PENGECEKAN SURAT JALAN STORE*`,
-    `Store: *${record.store_name}*${record.pic_store ? ` (PIC: ${record.pic_store})` : ''}`,
-    `No. SJ: *${record.no_sj}*`,
-    `Tanggal SJ: ${record.tanggal_sj || '-'}`,
-    `Asal → Tujuan: ${record.source_name || '-'} → ${record.destination_name || record.store_name}`,
-    `Ringkasan: SJ *${totals.total_qty_sj} pcs* | Fisik *${totals.total_qty_fisik} pcs* | Kurang *${totals.total_kurang}* | Lebih *${totals.total_lebih}*`,
+    `*PENGECEKAN SURAT JALAN STORE*`,
+    `No. SJ : *${record.no_sj}*`,
+    `Store : ${record.store_name}${record.pic_store ? ` (PIC: ${record.pic_store})` : ''}`,
+    `Tanggal SJ : ${record.tanggal_sj || '-'}`,
+    `Rute : ${record.source_name || '-'} → ${record.destination_name || record.store_name}`,
+    `Ringkasan : SJ *${totals.total_qty_sj} pcs* · Fisik *${totals.total_qty_fisik} pcs* · Kurang *${totals.total_kurang}* · Lebih *${totals.total_lebih}*`,
   ];
 
   if (kurangItems.length === 0 && lebihItems.length === 0) {
-    lines.push('', 'Status: *LENGKAP / SESUAI (0 selisih)*');
+    lines.push('', 'Status : *Lengkap & Sesuai (0 selisih)*');
   } else {
     if (kurangItems.length > 0) {
-      lines.push('', `*SELISIH KURANG (${kurangItems.length} SKU / -${totals.total_kurang} pcs):*`);
+      lines.push('', `*Selisih Kurang (${kurangItems.length} SKU · -${totals.total_kurang} pcs):*`);
       kurangItems.forEach((it, idx) => {
         const diff = (Number(it.qty_sj) || 0) - (Number(it.qty_fisik) || 0);
-        const sz = it.size ? ` [${it.size}]` : '';
-        lines.push(`${idx + 1}. ${it.sku} — ${it.nama_produk}${sz} (SJ: ${it.qty_sj}, Fisik: ${it.qty_fisik}, Kurang: -${diff})`);
+        const sz = it.size && it.size !== '-' ? ` — Size ${it.size}` : '';
+        lines.push(
+          `${idx + 1}. ${it.nama_produk}${sz}\n   SKU: ${it.sku} · SJ ${it.qty_sj} / Fisik ${it.qty_fisik} (*-${diff} pcs*)`
+        );
       });
     }
     if (lebihItems.length > 0) {
-      lines.push('', `*SELISIH LEBIH / EKSTRA (${lebihItems.length} SKU / +${totals.total_lebih} pcs):*`);
+      lines.push('', `*Selisih Lebih / Ekstra (${lebihItems.length} SKU · +${totals.total_lebih} pcs):*`);
       lebihItems.forEach((it, idx) => {
         const diff = (Number(it.qty_fisik) || 0) - (Number(it.qty_sj) || 0);
-        const sz = it.size ? ` [${it.size}]` : '';
-        const extraTag = it.is_extra ? ' [EKSTRA]' : '';
-        lines.push(`${idx + 1}. ${it.sku} — ${it.nama_produk}${sz}${extraTag} (SJ: ${it.qty_sj}, Fisik: ${it.qty_fisik}, Lebih: +${diff})`);
+        const sz = it.size && it.size !== '-' ? ` — Size ${it.size}` : '';
+        const extraTag = it.is_extra ? ' · Ekstra' : '';
+        lines.push(
+          `${idx + 1}. ${it.nama_produk}${sz}\n   SKU: ${it.sku}${extraTag} · SJ ${it.qty_sj} / Fisik ${it.qty_fisik} (*+${diff} pcs*)`
+        );
       });
     }
   }
 
   if (record.notes?.trim()) {
-    lines.push('', `Catatan: ${record.notes.trim()}`);
+    lines.push('', `*Catatan:* ${record.notes.trim()}`);
   }
 
   const photos = (record.photo_urls || []).filter((u) => u && !u.startsWith('data:'));
   if (photos.length > 0) {
-    lines.push('', `Foto Dokumentasi (${photos.length}):`);
+    lines.push('', `*Foto Dokumentasi (${photos.length}):*`);
     photos.forEach((u, i) => lines.push(`${i + 1}. ${u}`));
   }
 

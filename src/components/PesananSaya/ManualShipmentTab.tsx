@@ -629,22 +629,22 @@ _WMS Warehouse & Tailor Management System_`;
 
     // 1. Data Penerima & Alamat
     if ((oldOrder.alamat_tujuan || '').trim() !== (newOrder.alamat_tujuan || '').trim()) {
-      changes.push(`📍 *Alamat Pengiriman Diubah:*
-    • Semula: ${oldOrder.alamat_tujuan || '(Kosong)'}
-    • Menjadi: *${newOrder.alamat_tujuan || '(Kosong)'}*`);
+      changes.push(
+        `*Alamat Pengiriman:*\n   Semula: ${oldOrder.alamat_tujuan || '(Kosong)'}\n   Menjadi: *${newOrder.alamat_tujuan || '(Kosong)'}*`
+      );
     }
 
     if ((oldOrder.nama_tujuan || '').trim() !== (newOrder.nama_tujuan || '').trim()) {
-      changes.push(`👤 *Nama Penerima:* ${oldOrder.nama_tujuan || '-'} ➡️ *${newOrder.nama_tujuan || '-'}*`);
+      changes.push(`*Nama Penerima:* ${oldOrder.nama_tujuan || '-'} → *${newOrder.nama_tujuan || '-'}*`);
     }
 
     if ((oldOrder.no_telp_tujuan || '').trim() !== (newOrder.no_telp_tujuan || '').trim()) {
-      changes.push(`📱 *No. Telp Penerima:* ${oldOrder.no_telp_tujuan || '-'} ➡️ *${newOrder.no_telp_tujuan || '-'}*`);
+      changes.push(`*No. Telp Penerima:* ${oldOrder.no_telp_tujuan || '-'} → *${newOrder.no_telp_tujuan || '-'}*`);
     }
 
     // 2. Ekspedisi / Jasa Kirim & DealPOS
     if ((oldOrder.jasa_kirim || '').trim() !== (newOrder.jasa_kirim || '').trim()) {
-      changes.push(`🚚 *Jasa Kirim / Ekspedisi:* ${oldOrder.jasa_kirim || '-'} ➡️ *${newOrder.jasa_kirim || '-'}*`);
+      changes.push(`*Kurir:* ${oldOrder.jasa_kirim || '-'} → *${newOrder.jasa_kirim || '-'}*`);
     }
 
     const oldDealpos = Array.isArray(oldOrder.no_transaksi_pengirim)
@@ -654,28 +654,29 @@ _WMS Warehouse & Tailor Management System_`;
       ? newOrder.no_transaksi_pengirim.join(', ')
       : (newOrder.no_transaksi_pengirim || '');
     if (oldDealpos.trim() !== newDealpos.trim()) {
-      changes.push(`🏷️ *No. Transaksi DealPOS:* ${oldDealpos || '-'} ➡️ *${newDealpos || '-'}*`);
+      changes.push(`*No. DealPOS:* ${oldDealpos || '-'} → *${newDealpos || '-'}*`);
     }
 
     if ((oldOrder.notes_paket || '').trim() !== (newOrder.notes_paket || '').trim()) {
-      changes.push(`📝 *Catatan Paket:* ${oldOrder.notes_paket || '(Kosong)'} ➡️ *${newOrder.notes_paket || '(Kosong)'}*`);
+      changes.push(`*Catatan:* ${oldOrder.notes_paket || '(Kosong)'} → *${newOrder.notes_paket || '(Kosong)'}*`);
     }
 
     if ((oldOrder.pic_store || '').trim() !== (newOrder.pic_store || '').trim()) {
-      changes.push(`👨‍💼 *PIC Store:* ${oldOrder.pic_store || '-'} ➡️ *${newOrder.pic_store || '-'}*`);
+      changes.push(`*PIC Store:* ${oldOrder.pic_store || '-'} → *${newOrder.pic_store || '-'}*`);
     }
 
     if (oldOrder.status !== newOrder.status) {
-      changes.push(`📊 *Status Pesanan:* ${oldOrder.status} ➡️ *${newOrder.status}*`);
+      changes.push(`*Status:* ${oldOrder.status} → *${newOrder.status}*`);
     }
 
     if ((oldOrder.no_resi || '').trim() !== (newOrder.no_resi || '').trim()) {
-      changes.push(`📦 *No. Resi:* ${oldOrder.no_resi || '(Belum Ada)'} ➡️ *${newOrder.no_resi || '(Belum Ada)'}*`);
+      changes.push(`*No. Resi:* ${oldOrder.no_resi || '(Belum ada)'} → *${newOrder.no_resi || '(Belum ada)'}*`);
     }
 
-    // 3. Perubahan Produk, Qty, dan Fulfilment
+    // 3. Perubahan Produk, Qty, dan Sumber
     const oldItems = oldOrder.items || [];
     const newItems = newOrder.items || [];
+    const fmtSrc = (f?: string) => (!f || f.toLowerCase() === 'marketplace' ? 'Gudang Pusat' : f);
 
     const matchedOldIdx = new Set<number>();
     const matchedNewIdx = new Set<number>();
@@ -695,18 +696,18 @@ _WMS Warehouse & Tailor Management System_`;
         const newName = (newIt.nama_produk || '').trim();
 
         if (oldSku !== newSku || oldName !== newName) {
-          changes.push(`🔄 *Produk Diganti:*
-    • Semula: *${oldIt.sku || '-'}* (${oldIt.nama_produk}) [Qty: ${oldIt.qty} pcs, Fulfilment: ${oldIt.fulfillment || 'Gudang'}]
-    • Menjadi: *${newIt.sku || '-'}* (${newIt.nama_produk}) [Qty: ${newIt.qty} pcs, Fulfilment: ${newIt.fulfillment || 'Gudang'}]`);
+          changes.push(
+            `*Produk Diganti:*\n   Semula: ${oldIt.nama_produk} (${oldIt.sku || '-'}) × ${oldIt.qty} pcs · ${fmtSrc(oldIt.fulfillment)}\n   Menjadi: *${newIt.nama_produk} (${newIt.sku || '-'}) × ${newIt.qty} pcs* · ${fmtSrc(newIt.fulfillment)}`
+          );
         } else {
           if (Number(oldIt.qty) !== Number(newIt.qty)) {
-            changes.push(`🔢 *Perubahan Qty [${newIt.sku || newIt.nama_produk}]:* ${oldIt.qty} pcs ➡️ *${newIt.qty} pcs*`);
+            changes.push(`*Qty ${newIt.sku || newIt.nama_produk}:* ${oldIt.qty} pcs → *${newIt.qty} pcs*`);
           }
           if ((oldIt.fulfillment || '').trim().toLowerCase() !== (newIt.fulfillment || '').trim().toLowerCase()) {
-            changes.push(`🏢 *Perubahan Fulfilment [${newIt.sku || newIt.nama_produk}]:* "${oldIt.fulfillment || 'Gudang'}" ➡️ *"${newIt.fulfillment || 'Gudang'}"*`);
+            changes.push(`*Sumber ${newIt.sku || newIt.nama_produk}:* ${fmtSrc(oldIt.fulfillment)} → *${fmtSrc(newIt.fulfillment)}*`);
           }
           if ((oldIt.size || '').trim() !== (newIt.size || '').trim()) {
-            changes.push(`📏 *Perubahan Size [${newIt.sku || newIt.nama_produk}]:* ${oldIt.size || '-'} ➡️ *${newIt.size || '-'}*`);
+            changes.push(`*Size ${newIt.sku || newIt.nama_produk}:* ${oldIt.size || '-'} → *${newIt.size || '-'}*`);
           }
         }
       }
@@ -726,13 +727,13 @@ _WMS Warehouse & Tailor Management System_`;
         matchedNewIdx.add(nIdx);
         const newIt = newItems[nIdx];
         if (Number(oldIt.qty) !== Number(newIt.qty)) {
-          changes.push(`🔢 *Perubahan Qty [${newIt.sku}]:* ${oldIt.qty} pcs ➡️ *${newIt.qty} pcs*`);
+          changes.push(`*Qty ${newIt.sku}:* ${oldIt.qty} pcs → *${newIt.qty} pcs*`);
         }
         if ((oldIt.fulfillment || '').trim().toLowerCase() !== (newIt.fulfillment || '').trim().toLowerCase()) {
-          changes.push(`🏢 *Perubahan Fulfilment [${newIt.sku}]:* "${oldIt.fulfillment || 'Gudang'}" ➡️ *"${newIt.fulfillment || 'Gudang'}"*`);
+          changes.push(`*Sumber ${newIt.sku}:* ${fmtSrc(oldIt.fulfillment)} → *${fmtSrc(newIt.fulfillment)}*`);
         }
         if ((oldIt.size || '').trim() !== (newIt.size || '').trim()) {
-          changes.push(`📏 *Perubahan Size [${newIt.sku}]:* ${oldIt.size || '-'} ➡️ *${newIt.size || '-'}*`);
+          changes.push(`*Size ${newIt.sku}:* ${oldIt.size || '-'} → *${newIt.size || '-'}*`);
         }
       }
     });
@@ -744,82 +745,72 @@ _WMS Warehouse & Tailor Management System_`;
     if (unmatchedOld.length === 1 && unmatchedNew.length === 1) {
       const oldIt = unmatchedOld[0];
       const newIt = unmatchedNew[0];
-      changes.push(`🔄 *Produk Diganti:*
-    • Semula: *${oldIt.sku || '-'}* (${oldIt.nama_produk}) [Qty: ${oldIt.qty} pcs, Fulfilment: ${oldIt.fulfillment || 'Gudang'}]
-    • Menjadi: *${newIt.sku || '-'}* (${newIt.nama_produk}) [Qty: ${newIt.qty} pcs, Fulfilment: ${newIt.fulfillment || 'Gudang'}]`);
+      changes.push(
+        `*Produk Diganti:*\n   Semula: ${oldIt.nama_produk} (${oldIt.sku || '-'}) × ${oldIt.qty} pcs · ${fmtSrc(oldIt.fulfillment)}\n   Menjadi: *${newIt.nama_produk} (${newIt.sku || '-'}) × ${newIt.qty} pcs* · ${fmtSrc(newIt.fulfillment)}`
+      );
     } else {
       unmatchedOld.forEach((oldIt) => {
-        changes.push(`❌ *Hapus Produk:* *${oldIt.sku || '-'}* (${oldIt.nama_produk}) — Qty: ${oldIt.qty} pcs, Fulfilment: ${oldIt.fulfillment || 'Gudang'}`);
+        changes.push(`*Hapus Produk:* ${oldIt.nama_produk} (${oldIt.sku || '-'}) × ${oldIt.qty} pcs · ${fmtSrc(oldIt.fulfillment)}`);
       });
       unmatchedNew.forEach((newIt) => {
-        changes.push(`➕ *Tambah Produk Baru:* *${newIt.sku || '-'}* (${newIt.nama_produk}) — Qty: *${newIt.qty} pcs*, Fulfilment: *${newIt.fulfillment || 'Gudang'}*`);
+        changes.push(`*Tambah Produk:* ${newIt.nama_produk} (${newIt.sku || '-'}) × *${newIt.qty} pcs* · ${fmtSrc(newIt.fulfillment)}`);
       });
     }
 
     if (changes.length === 0) {
-      changes.push(`ℹ️ Konfirmasi pembaruan data pesanan (tanpa perbedaan nilai field utama).`);
+      changes.push(`Data pesanan disimpan ulang tanpa perubahan nilai utama.`);
     }
 
     return changes;
   };
 
   /**
-   * Format Pesan WhatsApp Pembaruan Pesanan (Sangat Lengkap & Jelas)
+   * Format Pesan Pembaruan Pesanan (Rapi, Terstruktur, Mudah Dipindai di WA & Live Chat)
    */
   const formatOrderUpdateMessage = (
-    oldOrder: ManualShipmentOrder,
+    _oldOrder: ManualShipmentOrder,
     newOrder: ManualShipmentOrder,
     changes: string[],
     editorName: string
   ): string => {
     const dealposStr = Array.isArray(newOrder.no_transaksi_pengirim)
-      ? newOrder.no_transaksi_pengirim.join(', ')
-      : (newOrder.no_transaksi_pengirim || '-');
+      ? newOrder.no_transaksi_pengirim.filter(Boolean).join(', ')
+      : (newOrder.no_transaksi_pengirim || '');
 
-    const totalQty = (newOrder.items || []).reduce((sum, it) => sum + (Number(it.qty) || 0), 0);
+    const items = newOrder.items || [];
+    const totalQty = items.reduce((sum, it) => sum + (Number(it.qty) || 0), 0);
     const orderId = newOrder.no_pesanan || newOrder.no_transaksi_customer || '-';
+    const fmtSrc = (f?: string) => (!f || f.toLowerCase() === 'marketplace' ? 'Gudang Pusat' : f);
 
-    const itemsListStr = (newOrder.items || [])
+    const itemsListStr = items
       .map((it, idx) => {
-        const sizeStr = it.size && it.size !== 'ALL' && it.size !== '-' ? ` | Size: ${it.size}` : '';
-        const fulStr = it.fulfillment ? ` | Fulfilment: *${it.fulfillment}*` : '';
-        return `  ${idx + 1}. *${it.sku || '-'}* - ${it.nama_produk} (Qty: *${it.qty} pcs*${sizeStr}${fulStr})`;
+        const hasSize = it.size && it.size !== 'ALL' && it.size !== '-' && it.size.toLowerCase() !== 'default';
+        const sizeStr = hasSize ? ` — Size ${it.size}` : '';
+        return (
+          `${idx + 1}. ${it.nama_produk || it.sku || 'Produk'}${sizeStr} × *${it.qty || 1} pcs*\n` +
+          `   SKU: ${it.sku || '-'} · Sumber: ${fmtSrc(it.fulfillment)}`
+        );
       })
       .join('\n');
 
     const changesText = changes.map((c) => `• ${c}`).join('\n');
 
-    return `✏️ *PEMBARUAN DATA PESANAN MANUAL SHIPMENT*
---------------------------------------------
-Halo Tim *${newOrder.nama_pengirim}*, terdapat pembaruan data pada pesanan manual shipment di sistem WMS Gudang:
-
-📌 *INFORMASI PESANAN:*
-• *Order ID / No. Pesanan:* ${orderId}
-• *Store Pengirim:* ${newOrder.nama_pengirim} (PIC: ${newOrder.pic_store || '-'})
-• *No. DealPOS:* ${dealposStr}
-• *Diperbarui Oleh:* ${editorName}
-• *Waktu Update:* ${new Date().toLocaleString('id-ID')}
-
-🔄 *POIN-POIN PERUBAHAN DATA:*
-${changesText}
-
-📋 *RINCIAN LENGKAP PESANAN TERKINI (FINAL STATE):*
-• *Nama Penerima:* ${newOrder.nama_tujuan}
-• *No. Telp Customer:* ${newOrder.no_telp_tujuan || '-'}
-• *Alamat Pengiriman:* ${newOrder.alamat_tujuan || '-'}
-• *Jasa Kirim:* ${newOrder.jasa_kirim || '-'}
-• *No. Resi:* ${newOrder.no_resi || 'Menunggu Resi'}
-• *Status Pesanan:* ${newOrder.status || 'diterima'}
-
-📦 *Daftar Produk Akhir (${totalQty} Pcs):*
-${itemsListStr}
-${newOrder.notes_paket ? `\n📝 *Catatan Paket:* ${newOrder.notes_paket}` : ''}
-
-⚠️ *MOHON DICEK KEMBALI:*
-Silakan periksa kembali rincian pembaruan di atas untuk memastikan kesesuaian fisik dan sistem. Jika terdapat pertanyaan atau perubahan lanjutan, segera hubungi Tim Admin Gudang sebelum paket diproses kirim.
-
-Terima kasih!
-_WMS Warehouse System_`;
+    return (
+      `*PEMBARUAN DATA PESANAN*\n` +
+      `No. Pesanan : #${orderId}\n` +
+      `Store : ${newOrder.nama_pengirim || '-'} (PIC: ${newOrder.pic_store || '-'})\n` +
+      (dealposStr ? `No. DealPOS : ${dealposStr}\n` : '') +
+      `Diubah Oleh : ${editorName}\n\n` +
+      `*Rincian Perubahan:*\n` +
+      `${changesText}\n\n` +
+      `*Data Penerima Terkini:*\n` +
+      `Penerima : ${newOrder.nama_tujuan || '-'}${newOrder.no_telp_tujuan ? ` (${newOrder.no_telp_tujuan})` : ''}\n` +
+      `Kurir : ${newOrder.jasa_kirim || '-'}${newOrder.no_resi ? ` · Resi: *${newOrder.no_resi}*` : ''}\n` +
+      (newOrder.alamat_tujuan ? `Alamat : ${newOrder.alamat_tujuan}\n` : '') +
+      `\n*Daftar Produk Akhir (${items.length} item · ${totalQty} pcs):*\n` +
+      `${itemsListStr}` +
+      (newOrder.notes_paket ? `\n\n*Catatan:* ${newOrder.notes_paket}` : '')
+    );
   };
 
   /**

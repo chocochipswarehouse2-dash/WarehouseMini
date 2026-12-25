@@ -15,18 +15,32 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.6.0",
-  "versionCode": 40600,
+  "version": "v4.6.1",
+  "versionCode": 40601,
   "buildDate": "25 Desember 2026",
-  "buildHash": "wms-261225-v40600-2116",
-  "releaseTitle": "WMS v4.6.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261225-v40601-2143",
+  "releaseTitle": "WMS v4.6.1 — Klik Order ID di Live Chat, Format Pesan Rapi, Pembatas Barcode & PDF BBK 1 Halaman",
   "releaseNotes": [
-    "Modul Kasbon Karyawan End-to-End (Potong Full 1x atau Cicilan per Periode Gaji), terintegrasi otomatis ke Kalkulasi Gaji, Slip Gaji, Publish Slip, dan BBK Finance."
+    "Klik badge ORDER/SJ/SKU maupun nomor pesanan/tiket di Live Chat kini langsung membuka halaman & memfilter pesanan terkait (termasuk BRC/RQS/BUY Layanan Store, Manual/Alter & Retur)",
+    "Perapihan format seluruh pesan otomatis Live Chat (Manual Shipment, SPK Alterasi, Request Barcode & Layanan Store) menjadi 2 baris per produk tanpa teks teknis/tag berantakan",
+    "Stiker thermal PEMBATAS OUTLET kini memisahkan nama Store (auto-fit) dan nomor tiket BRC sehingga tidak lagi terpotong",
+    "PDF Bukti Bank Keluar (BBK) A4 Landscape kini menyesuaikan spasi vertikal otomatis agar tabel, keterangan & tanda tangan muat utuh 1 halaman"
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.6.0",
+    "versionCode": 40600,
+    "buildDate": "25 Desember 2026",
+    "buildHash": "wms-261225-v40600-2116",
+    "releaseTitle": "WMS v4.6.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Modul Kasbon Karyawan End-to-End (Potong Full 1x atau Cicilan per Periode Gaji), terintegrasi otomatis ke Kalkulasi Gaji, Slip Gaji, Publish Slip, dan BBK Finance."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.5.2",
     "versionCode": 40502,
@@ -101,17 +115,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.3.2 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Tambah tombol Putar Kiri/Kanan & Zoom di Lightbox Foto SJ Kargo plus auto-rotate foto miring saat upload Google Drive"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.3.1",
-    "versionCode": 40301,
-    "buildDate": "24 Desember 2026",
-    "buildHash": "wms-261224-v40301-2142",
-    "releaseTitle": "WMS v4.3.1 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tambah deteksi duplikat visual sebelum simpan (Sudah Ada / Ganda di Batch + opsi lewati duplikat) pada Rekap Tagihan Kargo"
     ],
     "minSupportedVersion": "v2.0.0"
   }

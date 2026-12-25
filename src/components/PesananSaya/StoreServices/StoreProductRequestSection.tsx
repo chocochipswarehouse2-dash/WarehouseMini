@@ -46,6 +46,8 @@ interface StoreProductRequestSectionProps {
   isStoreUser: boolean;
   userAssignedStore: string;
   userIsAdmin: boolean;
+  focusedQuery?: string;
+  focusToken?: number;
   onShowToast: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
@@ -88,6 +90,8 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
   isStoreUser,
   userAssignedStore,
   userIsAdmin,
+  focusedQuery,
+  focusToken,
   onShowToast,
 }) => {
   const isWarehouseSide = !isStoreUser || userIsAdmin;
@@ -144,6 +148,14 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
   useEffect(() => {
     if (userAssignedStore) setSelectedStore(userAssignedStore);
   }, [userAssignedStore]);
+
+  useEffect(() => {
+    if (focusedQuery && focusedQuery.trim()) {
+      setDeliveryFilter('all');
+      setStatusFilter('all');
+      setSearchList(focusedQuery.trim());
+    }
+  }, [focusedQuery, focusToken]);
 
   // Catalog search with local 0-egress WH stock reference
   const catalogMatches = useMemo(() => {
@@ -260,18 +272,24 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
         session?.username?.toLowerCase() !== 'warehouse'
       ) {
         const itemsText = rec.items
-          .map((it, i) => `${i + 1}. ${it.sku} · ${it.nama_produk} [${it.size}] × ${it.qty}`)
+          .map((it, i) => {
+            const sizeLabel = it.size && it.size !== '-' ? ` — Size ${it.size}` : '';
+            return `${i + 1}. ${it.nama_produk}${sizeLabel}\n   SKU: ${it.sku} · *${it.qty} pcs*`;
+          })
           .join('\n');
         try {
           await sendDirectChatToWarehouse({
             session,
             text:
-              `KOORDINASI STOK — REQUEST PRODUK STORE (INSTAN / SAME DAY)\n` +
-              `No: ${rec.request_no}\n` +
-              `Store: ${rec.store_name} (PIC: ${rec.pic_store || '-'})\n` +
-              `Keperluan: ${rec.purpose || '-'}\n` +
-              `Daftar Produk:\n${itemsText}\n\n` +
-              `Mohon konfirmasi ketersediaan stok sebelum Store memesan kurir Instan/Same Day.`,
+              `*KOORDINASI STOK — REQUEST PRODUK (INSTAN / SAME DAY)*\n` +
+              `No. Tiket : ${rec.request_no}\n` +
+              `Store : ${rec.store_name}\n` +
+              `PIC : ${rec.pic_store || '-'}\n` +
+              `Keperluan : ${rec.purpose || '-'}\n\n` +
+              `*Daftar Produk (${rec.total_sku} SKU · ${rec.total_qty} pcs):*\n` +
+              `${itemsText}` +
+              (rec.notes ? `\n\n*Catatan:* ${rec.notes}` : '') +
+              `\n\nMohon konfirmasi ketersediaan stok sebelum Store memesan kurir Instan / Same Day.`,
             contextTags: [{ type: 'ORDER', code: rec.request_no }],
           });
         } catch {
@@ -309,7 +327,10 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
       const targetDisplay = isSelfWarehouse ? rec.store_name : 'Warehouse Pusat';
 
       const itemsText = (rec.items || [])
-        .map((it, i) => `${i + 1}. ${it.sku} · ${it.nama_produk} [${it.size}] × ${it.qty}`)
+        .map((it, i) => {
+          const sizeLabel = it.size && it.size !== '-' ? ` — Size ${it.size}` : '';
+          return `${i + 1}. ${it.nama_produk}${sizeLabel}\n   SKU: ${it.sku} · *${it.qty} pcs*`;
+        })
         .join('\n');
 
       const res = await sendDirectChatToWarehouse({
@@ -319,10 +340,13 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
         openChatPanel: true,
         contextTags: [{ type: 'ORDER', code: rec.request_no }],
         text:
-          `Koordinasi Request Produk Store ${rec.request_no}\n` +
-          `Store: ${rec.store_name} · Pengiriman: ${
+          `*KOORDINASI REQUEST PRODUK STORE*\n` +
+          `No. Tiket : ${rec.request_no}\n` +
+          `Store : ${rec.store_name}\n` +
+          `Pengiriman : ${
             rec.delivery_option === 'instan_sameday' ? 'Instan / Same Day' : 'Kurir Internal'
-          }\n` +
+          }\n\n` +
+          `*Daftar Produk:*\n` +
           `${itemsText}`,
       });
       if (!res.success) {
@@ -360,9 +384,12 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
             targetDisplayNameOverride: updated.store_name,
             contextTags: [{ type: 'ORDER', code: updated.request_no }],
             text:
-              `KONFIRMASI STOK AMAN — ${updated.request_no}\n` +
-              `Stok untuk request produk ${updated.store_name} (${updated.total_qty} pcs) sudah dikonfirmasi tersedia oleh ${actor}.\n` +
-              `Silakan lanjutkan pemesanan kurir Instan / Same Day.`,
+              `*KONFIRMASI STOK AMAN*\n` +
+              `No. Tiket : ${updated.request_no}\n` +
+              `Store : ${updated.store_name}\n` +
+              `Total : *${updated.total_sku} SKU · ${updated.total_qty} pcs*\n` +
+              `Dikonfirmasi : ${actor}\n\n` +
+              `Stok tersedia di Gudang Pusat. Silakan lanjutkan pemesanan kurir Instan / Same Day.`,
           });
         } catch {
           // Non-blocking
@@ -401,8 +428,11 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
             targetDisplayNameOverride: updated.store_name,
             contextTags: [{ type: 'ORDER', code: updated.request_no }],
             text:
-              `INFO STOK SOLD — ${updated.request_no}\n` +
-              `Mohon maaf, stok untuk request ${updated.store_name} sedang kosong/sold di Warehouse. Mohon TIDAK memesan kurir Instan/Same Day.`,
+              `*INFO STOK KOSONG / SOLD*\n` +
+              `No. Tiket : ${updated.request_no}\n` +
+              `Store : ${updated.store_name}\n` +
+              `Dicek Oleh : ${actor}\n\n` +
+              `Stok untuk request ini sedang kosong di Gudang Pusat. Mohon *tidak* memesan kurir Instan / Same Day.`,
           });
         } catch {
           // Non-blocking
@@ -540,8 +570,18 @@ export const StoreProductRequestSection: React.FC<StoreProductRequestSectionProp
               value={searchList}
               onChange={(e) => setSearchList(e.target.value)}
               placeholder="Cari no. tiket, Store, keperluan, atau SKU..."
-              className="w-full h-9 pl-8 pr-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-slate-900 dark:text-white"
+              className="w-full h-9 pl-8 pr-8 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-slate-900 dark:text-white"
             />
+            {searchList && (
+              <button
+                type="button"
+                onClick={() => setSearchList('')}
+                title="Hapus pencarian"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
           <select
             value={deliveryFilter}

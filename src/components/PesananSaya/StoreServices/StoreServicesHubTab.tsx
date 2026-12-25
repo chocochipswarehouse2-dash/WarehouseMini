@@ -36,10 +36,40 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
   initialSubTab = 'barcode',
   onShowToast,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<StoreServiceSubTab>(initialSubTab);
+  const [activeSubTab, setActiveSubTab] = useState<StoreServiceSubTab>(() => {
+    if (typeof window !== 'undefined') {
+      const pending = (window as any).__wms_pending_store_service_target;
+      if (
+        pending?.subTab === 'barcode' ||
+        pending?.subTab === 'cek_sj' ||
+        pending?.subTab === 'buying_staff' ||
+        pending?.subTab === 'request_produk'
+      ) {
+        return pending.subTab;
+      }
+    }
+    return initialSubTab;
+  });
   const [visitedSubTabs, setVisitedSubTabs] = useState<Set<StoreServiceSubTab>>(
-    () => new Set([initialSubTab])
+    () => new Set([activeSubTab])
   );
+  const [focusedTarget, setFocusedTarget] = useState<{
+    subTab: StoreServiceSubTab;
+    query: string;
+    token: number;
+  } | null>(() => {
+    if (typeof window !== 'undefined') {
+      const pending = (window as any).__wms_pending_store_service_target;
+      if (pending?.subTab && pending?.query) {
+        return {
+          subTab: pending.subTab as StoreServiceSubTab,
+          query: String(pending.query),
+          token: Date.now(),
+        };
+      }
+    }
+    return null;
+  });
 
   useEffect(() => {
     if (initialSubTab) {
@@ -52,6 +82,42 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
       });
     }
   }, [initialSubTab]);
+
+  useEffect(() => {
+    const applyTarget = (raw: any) => {
+      if (!raw || typeof raw !== 'object') return;
+      const st = raw.subTab as StoreServiceSubTab | undefined;
+      if (st === 'barcode' || st === 'cek_sj' || st === 'buying_staff' || st === 'request_produk') {
+        setActiveSubTab(st);
+        setVisitedSubTabs((prev) => {
+          if (prev.has(st)) return prev;
+          const next = new Set(prev);
+          next.add(st);
+          return next;
+        });
+        if (raw.query) {
+          setFocusedTarget({
+            subTab: st,
+            query: String(raw.query).trim(),
+            token: Date.now(),
+          });
+        }
+      }
+      if (typeof window !== 'undefined') {
+        delete (window as any).__wms_pending_store_service_target;
+      }
+    };
+
+    if (typeof window !== 'undefined' && (window as any).__wms_pending_store_service_target) {
+      applyTarget((window as any).__wms_pending_store_service_target);
+    }
+
+    const handleOpenStoreSvc = (e: Event) => {
+      applyTarget((e as CustomEvent)?.detail);
+    };
+    window.addEventListener('wms_open_store_service_target', handleOpenStoreSvc);
+    return () => window.removeEventListener('wms_open_store_service_target', handleOpenStoreSvc);
+  }, []);
 
   const handleSelectSubTab = (tabId: StoreServiceSubTab) => {
     setActiveSubTab(tabId);
@@ -177,6 +243,8 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
               isStoreUser={isStoreUser}
               userAssignedStore={userAssignedStore}
               userIsAdmin={userIsAdmin}
+              focusedQuery={focusedTarget?.subTab === 'barcode' ? focusedTarget.query : undefined}
+              focusToken={focusedTarget?.subTab === 'barcode' ? focusedTarget.token : undefined}
               onShowToast={onShowToast}
             />
           </div>
@@ -190,6 +258,8 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
               isStoreUser={isStoreUser}
               userAssignedStore={userAssignedStore}
               userIsAdmin={userIsAdmin}
+              focusedQuery={focusedTarget?.subTab === 'cek_sj' ? focusedTarget.query : undefined}
+              focusToken={focusedTarget?.subTab === 'cek_sj' ? focusedTarget.token : undefined}
               onShowToast={onShowToast}
             />
           </div>
@@ -203,6 +273,8 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
               isStoreUser={isStoreUser}
               userAssignedStore={userAssignedStore}
               userIsAdmin={userIsAdmin}
+              focusedQuery={focusedTarget?.subTab === 'buying_staff' ? focusedTarget.query : undefined}
+              focusToken={focusedTarget?.subTab === 'buying_staff' ? focusedTarget.token : undefined}
               onShowToast={onShowToast}
             />
           </div>
@@ -216,6 +288,8 @@ export const StoreServicesHubTab: React.FC<StoreServicesHubTabProps> = ({
               isStoreUser={isStoreUser}
               userAssignedStore={userAssignedStore}
               userIsAdmin={userIsAdmin}
+              focusedQuery={focusedTarget?.subTab === 'request_produk' ? focusedTarget.query : undefined}
+              focusToken={focusedTarget?.subTab === 'request_produk' ? focusedTarget.token : undefined}
               onShowToast={onShowToast}
             />
           </div>

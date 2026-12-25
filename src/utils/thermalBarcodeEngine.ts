@@ -57,6 +57,7 @@ export interface ThermalPrintItem {
   isDivider?: boolean;
   outletName?: string;
   outletCode?: string;
+  dividerSubtitle?: string;
   totalQty?: number;
   totalSku?: number;
   date?: string;
@@ -356,19 +357,44 @@ export function buildThermalPrintHtml(
       }
 
       if (item.isDivider) {
-        const outletLabel = escapeHtml(item.outletName || item.outletCode || 'STORE');
+        const rawOutletName = String(item.outletName || item.outletCode || 'STORE').trim();
+        const outletLabel = escapeHtml(rawOutletName);
+        const subtitleStr = String(item.dividerSubtitle || '').trim();
+        const outletLen = rawOutletName.length;
+        const outletFontPt =
+          outletLen > 30
+            ? 6.4
+            : outletLen > 24
+            ? 7.2
+            : outletLen > 18
+            ? 8.0
+            : subtitleStr
+            ? 8.6
+            : 9.0;
         const pcs = Number(item.totalQty) || 0;
         const skus = Number(item.totalSku) || 0;
         stickersHtml +=
-          `<div class="sticker-cell sticker-divider" style="width: ${singleCellCssWidth} !important; height: ${cellHeightMm}mm !important; box-sizing: border-box; padding: 1.4mm 2.5mm; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; background: #000000; color: #ffffff; overflow: hidden; font-family: ${fontFam};">` +
-          `<div style="font-size: 5.5pt; font-weight: 800; letter-spacing: 1.1px; text-transform: uppercase; color: #ffffff; border-bottom: 0.6pt dashed #ffffff; width: 100%; padding-bottom: 0.6mm; margin-bottom: 0.9mm;">★ PEMBATAS OUTLET ★</div>` +
-          `<div style="font-size: 9pt; font-weight: 900; line-height: 1.15; color: #ffffff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;">${outletLabel}</div>` +
-          `<div style="font-size: 6.4pt; font-weight: 700; color: #f1f5f9; margin-top: 0.7mm; letter-spacing: 0.2px;">` +
+          `<div class="sticker-cell sticker-divider" style="width: ${singleCellCssWidth} !important; height: ${cellHeightMm}mm !important; box-sizing: border-box; padding: 1.1mm 2.2mm; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; background: #000000; color: #ffffff; overflow: hidden; font-family: ${fontFam};">` +
+          `<div style="font-size: 5.2pt; font-weight: 800; letter-spacing: 1.0px; text-transform: uppercase; color: #ffffff; border-bottom: 0.6pt dashed #ffffff; width: 100%; padding-bottom: 0.45mm; margin-bottom: ${
+            subtitleStr ? '0.55mm' : '0.8mm'
+          };">★ PEMBATAS OUTLET ★</div>` +
+          `<div style="font-size: ${outletFontPt}pt; font-weight: 900; line-height: 1.12; color: #ffffff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;">${outletLabel}</div>` +
+          (subtitleStr
+            ? `<div style="font-family: 'JetBrains Mono', monospace; font-size: 6.0pt; font-weight: 700; line-height: 1.1; color: #e2e8f0; letter-spacing: 0.3px; margin-top: 0.3mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;">${escapeHtml(
+                subtitleStr
+              )}</div>`
+            : '') +
+          `<div style="font-size: 6.1pt; font-weight: 700; color: #f8fafc; margin-top: ${
+            subtitleStr ? '0.45mm' : '0.65mm'
+          }; letter-spacing: 0.15px; line-height: 1.1;">` +
           `TOTAL: <b>${pcs} PCS</b>` +
           (skus ? ` &bull; ${skus} SKU` : '') +
+          (subtitleStr && item.date ? ` &bull; ${escapeHtml(item.date)}` : '') +
           `</div>` +
-          (item.date
-            ? `<div style="font-size: 5.4pt; font-weight: 600; color: #cbd5e1; margin-top: 0.4mm;">${escapeHtml(item.date)}</div>`
+          (!subtitleStr && item.date
+            ? `<div style="font-size: 5.3pt; font-weight: 600; color: #cbd5e1; margin-top: 0.35mm; line-height: 1.05;">${escapeHtml(
+                item.date
+              )}</div>`
             : '') +
           `</div>`;
         return;

@@ -73,7 +73,7 @@ Skill ini mengunci standar cetak stiker barcode & QR produk agar seluruh modul (
   - **Potret (`20×50mm`)**: kolom vertikal terpusat (`padding: 2.0mm 1.6mm`), kotak QR atas, garis pemisah horizontal `0.6pt` selebar `qrMm`, lalu blok info terpusat di bawahnya.
   - Pratinjau (`SingleThermalLabel.tsx`, `KatalogBarcodeModal.tsx`) dan hasil cetak (`thermalBarcodeEngine.ts`, `KatalogBarcodeModal.tsx`) wajib menjaga rasio dan alignment **1:1 WYSIWYG**.
 - **Pembatas Outlet (`★ PEMBATAS OUTLET ★`)**:
-  - Latar hitam pekat (`#000000`) selebar penuh `100%` (1-line) tanpa celah putih di sisi mana pun, garis putus-putus tipis `0.6pt dashed #ffffff`, nama outlet tebal (`9pt`), dan ringkasan `TOTAL: X PCS • Y SKU`.
+  - Latar hitam pekat (`#000000`) selebar penuh `100%` (1-line) tanpa celah putih di sisi mana pun, garis putus-putus tipis `0.6pt dashed #ffffff`, nama outlet tebal dengan **auto-fit font (`6.4pt–9.0pt`)** berdasarkan panjang nama toko agar tidak terpotong `...`, baris kedua opsional `dividerSubtitle` (`JetBrains Mono 6.0pt`, mis. kode tiket `BRC-261225-549` terpisah dari nama toko), serta ringkasan `TOTAL: X PCS • Y SKU` (+ tanggal). Dilarang menggabungkan nama toko dan nomor tiket ke dalam 1 string `outletName` panjang karena akan memotong nomor tiket di label `50×20mm`.
 
 ---
 

@@ -208,6 +208,33 @@ export const AllOrdersUnifiedTab: React.FC<AllOrdersUnifiedTabProps> = ({
     }
   }, [isTabActive, isStoreUser, allowedChannelsSig, allowedChannels.length, loadUnifiedData]);
 
+  // Support deep-link Order ID search from Live Chat / Notification Hub
+  useEffect(() => {
+    if (isStoreUser) return;
+    const applyOrderTarget = (detail: any) => {
+      if (!detail || detail.tab !== 'all_orders' || !detail.orderId) return;
+      const cleanId = String(detail.orderId).replace(/^#/, '').trim();
+      if (!cleanId) return;
+      setPhaseFilter('ALL');
+      setChannelFilter('ALL');
+      setDatePreset('ALL');
+      setResiFilter('ALL');
+      setCourierFilter('ALL');
+      setSearchQuery(cleanId);
+      setPage(1);
+      if (typeof window !== 'undefined') {
+        delete (window as any).__wms_pending_pesanan_target;
+      }
+    };
+
+    if (typeof window !== 'undefined' && (window as any).__wms_pending_pesanan_target) {
+      applyOrderTarget((window as any).__wms_pending_pesanan_target);
+    }
+    const onOpenTarget = (e: Event) => applyOrderTarget((e as CustomEvent)?.detail);
+    window.addEventListener('wms_open_pesanan_target', onOpenTarget);
+    return () => window.removeEventListener('wms_open_pesanan_target', onOpenTarget);
+  }, [isStoreUser]);
+
   // Debounced refresh when marketplace orders mutate in-app (skip hidden tabs)
   useEffect(() => {
     if (isStoreUser) return;

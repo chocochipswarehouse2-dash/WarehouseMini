@@ -56,7 +56,10 @@ export default function PusatResolusiView({
   const activeTabPool = visibleTabs.length > 0 ? visibleTabs : tabs;
 
   const [activeTab, setActiveTab] = useState(() => {
-    if (typeof window !== 'undefined' && (window as any).__wms_pending_retur_target) {
+    if (
+      typeof window !== 'undefined' &&
+      ((window as any).__wms_pending_retur_target || (window as any).__wms_pending_retur_rekap_target)
+    ) {
       return 'retur';
     }
     const saved = getSavedModuleSubTab(
@@ -78,7 +81,10 @@ export default function PusatResolusiView({
   }, [activeTabPool, activeTab]);
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && (window as any).__wms_pending_retur_target) {
+    if (
+      typeof window !== 'undefined' &&
+      ((window as any).__wms_pending_retur_target || (window as any).__wms_pending_retur_rekap_target)
+    ) {
       setActiveTab('retur');
     }
     const handleOpenResolusi = (e: Event) => {

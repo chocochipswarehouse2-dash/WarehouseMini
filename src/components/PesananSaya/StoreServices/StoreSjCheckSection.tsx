@@ -48,6 +48,8 @@ interface StoreSjCheckSectionProps {
   isStoreUser: boolean;
   userAssignedStore: string;
   userIsAdmin: boolean;
+  focusedQuery?: string;
+  focusToken?: number;
   onShowToast: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
@@ -57,6 +59,8 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   isStoreUser,
   userAssignedStore,
   userIsAdmin,
+  focusedQuery,
+  focusToken,
   onShowToast,
 }) => {
   const isWarehouseSide = !isStoreUser || userIsAdmin;
@@ -99,6 +103,14 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
   useEffect(() => {
     if (userAssignedStore) setSelectedImportStore(userAssignedStore);
   }, [userAssignedStore]);
+
+  useEffect(() => {
+    if (focusedQuery && focusedQuery.trim()) {
+      setActiveRecord(null);
+      setStoreFilter('ALL');
+      setSearchList(focusedQuery.trim());
+    }
+  }, [focusedQuery, focusToken]);
 
   // STRICT PRIVATE ISOLATION: Store A tidak pernah bisa melihat file pengecekan Store B
   const scopedRecords = useMemo(() => {
@@ -204,8 +216,8 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
       nextItems = [
         {
           sku: raw,
-          nama_produk: String(cat?.p || (cat as any)?.nama_produk || cat?.n || raw),
-          size: String(cat?.s || (cat as any)?.size || '').trim() || undefined,
+          nama_produk: String((cat?.found && cat.nama_produk) || raw),
+          size: String((cat?.found && cat.size) || '').trim() || undefined,
           qty_sj: 0,
           qty_fisik: 1,
           is_extra: true,
@@ -935,8 +947,9 @@ export const StoreSjCheckSection: React.FC<StoreSjCheckSectionProps> = ({
 
       {lightboxPhotos && (
         <PhotoLightboxModal
+          photoUrl={lightboxPhotos.urls[lightboxPhotos.index] || lightboxPhotos.urls[0] || null}
           photos={lightboxPhotos.urls}
-          initialIndex={lightboxPhotos.index}
+          title="Dokumentasi Foto Surat Jalan Store"
           onClose={() => setLightboxPhotos(null)}
         />
       )}

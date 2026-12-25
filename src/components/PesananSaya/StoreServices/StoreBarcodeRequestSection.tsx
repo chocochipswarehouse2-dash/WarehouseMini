@@ -48,6 +48,8 @@ interface StoreBarcodeRequestSectionProps {
   isStoreUser: boolean;
   userAssignedStore: string;
   userIsAdmin: boolean;
+  focusedQuery?: string;
+  focusToken?: number;
   onShowToast: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
@@ -113,6 +115,8 @@ export const StoreBarcodeRequestSection: React.FC<StoreBarcodeRequestSectionProp
   isStoreUser,
   userAssignedStore,
   userIsAdmin,
+  focusedQuery,
+  focusToken,
   onShowToast,
 }) => {
   const isWarehouseSide = !isStoreUser || userIsAdmin;
@@ -166,6 +170,14 @@ export const StoreBarcodeRequestSection: React.FC<StoreBarcodeRequestSectionProp
   useEffect(() => {
     if (userAssignedStore) setSelectedStore(userAssignedStore);
   }, [userAssignedStore]);
+
+  useEffect(() => {
+    if (focusedQuery && focusedQuery.trim()) {
+      setStatusFilter('all');
+      setStoreFilter('ALL');
+      setSearchList(focusedQuery.trim());
+    }
+  }, [focusedQuery, focusToken]);
 
   // Catalog lookup grouped by product name (0-byte egress)
   const catalogEntries = useMemo<CatalogVariant[]>(() => {
@@ -282,16 +294,19 @@ export const StoreBarcodeRequestSection: React.FC<StoreBarcodeRequestSectionProp
 
   const handleAddManualItem = () => {
     const sku = manualItem.sku.trim().toUpperCase();
-    const matchedMaster = sku ? lookupProductBySku(sku, productCatalog) : undefined;
-    const resolvedName = matchedMaster
-      ? formatRetailProductName(String(matchedMaster.p || matchedMaster.n || sku))
+    const matchedLookup = sku ? lookupProductBySku(sku, productCatalog) : undefined;
+    const hasMaster = Boolean(matchedLookup?.found);
+    const resolvedName = hasMaster
+      ? formatRetailProductName(String(matchedLookup!.nama_produk || sku))
       : manualItem.name.trim();
-    const resolvedSize = matchedMaster
-      ? sanitizeLabelVariant(String(matchedMaster.s || extractSizeFromSku(sku) || '')) || String(matchedMaster.s || '-').trim()
+    const resolvedSize = hasMaster
+      ? sanitizeLabelVariant(String(matchedLookup!.size || extractSizeFromSku(sku) || '')) ||
+        String(matchedLookup!.size || '-').trim()
       : manualItem.size.trim() || sanitizeLabelVariant(extractSizeFromSku(sku) || '') || '-';
-    const resolvedPrice = matchedMaster
-      ? String(resolveItemPrice(matchedMaster) || 0)
-      : manualItem.price.replace(/[^\d]/g, '') || '0';
+    const resolvedPrice =
+      hasMaster && matchedLookup?.masterItem
+        ? String(resolveItemPrice(matchedLookup.masterItem) || 0)
+        : manualItem.price.replace(/[^\d]/g, '') || '0';
     const qty = Math.max(1, parseInt(manualItem.qty || '1', 10) || 1);
     if (!sku || !resolvedName) {
       onShowToast('Isi minimal SKU dan Nama Produk.', 'warning');
@@ -372,19 +387,25 @@ export const StoreBarcodeRequestSection: React.FC<StoreBarcodeRequestSectionProp
       if (notifyViaChat && isStoreUser && session?.username?.toLowerCase() !== 'warehouse') {
         const previewLines = rec.items
           .slice(0, 6)
-          .map((it, idx) => `${idx + 1}. ${it.sku} · ${it.nama_produk} [${it.size}] × ${it.qty}`)
+          .map((it, idx) => {
+            const sizeLabel = it.size && it.size !== '-' ? ` — Size ${it.size}` : '';
+            return `${idx + 1}. ${it.nama_produk}${sizeLabel}\n   SKU: ${it.sku} · *${it.qty} stiker*`;
+          })
           .join('\n');
-        const extraLine = rec.items.length > 6 ? `\n... +${rec.items.length - 6} SKU lainnya` : '';
+        const extraLine =
+          rec.items.length > 6 ? `\n   ... +${rec.items.length - 6} SKU lainnya` : '';
         try {
           await sendDirectChatToWarehouse({
             session,
             text:
-              `Permintaan Cetak Barcode Pengganti\n` +
-              `No: ${rec.request_no}\n` +
-              `Store: ${rec.store_name} (PIC: ${rec.pic_store || '-'})\n` +
-              `Total: ${rec.total_sku} SKU / ${rec.total_qty} stiker\n` +
+              `*PERMINTAAN CETAK BARCODE*\n` +
+              `No. Tiket : ${rec.request_no}\n` +
+              `Store : ${rec.store_name}\n` +
+              `PIC : ${rec.pic_store || '-'}\n` +
+              `Total : *${rec.total_sku} SKU · ${rec.total_qty} stiker*\n\n` +
+              `*Daftar Produk:*\n` +
               `${previewLines}${extraLine}` +
-              (rec.notes ? `\nCatatan: ${rec.notes}` : ''),
+              (rec.notes ? `\n\n*Catatan:* ${rec.notes}` : ''),
             contextTags: [{ type: 'ORDER', code: rec.request_no }],
           });
         } catch {
@@ -421,8 +442,9 @@ export const StoreBarcodeRequestSection: React.FC<StoreBarcodeRequestSectionProp
       const flatLabels: ThermalPrintItem[] = [
         {
           isDivider: true,
-          outletName: `${rec.store_name} (${rec.request_no})`,
+          outletName: rec.store_name,
           outletCode: rec.store_code || getStoreCode(rec.store_name) || 'STORE',
+          dividerSubtitle: rec.request_no,
           totalQty: rec.total_qty,
           totalSku: rec.total_sku,
           date: todayLabel,
@@ -507,10 +529,12 @@ export const StoreBarcodeRequestSection: React.FC<StoreBarcodeRequestSectionProp
             targetUsernameOverride: storeUser,
             targetDisplayNameOverride: updated.store_name,
             text:
-              `Update Permintaan Barcode ${updated.request_no}\n` +
-              `Status: Sudah dicetak & dijadwalkan kirim ke ${updated.store_name}\n` +
-              `Jadwal Kirim: ${updated.shipping_schedule_date}` +
-              (updated.shipping_note ? `\nCatatan WH: ${updated.shipping_note}` : ''),
+              `*JADWAL KIRIM BARCODE PENGGANTI*\n` +
+              `No. Tiket : ${updated.request_no}\n` +
+              `Store : ${updated.store_name}\n` +
+              `Status : *Sudah Dicetak & Dijadwalkan Kirim*\n` +
+              `Jadwal Kirim : *${updated.shipping_schedule_date}*` +
+              (updated.shipping_note ? `\n\n*Catatan Gudang:* ${updated.shipping_note}` : ''),
             contextTags: [{ type: 'ORDER', code: updated.request_no }],
           });
         } catch {
@@ -605,8 +629,18 @@ export const StoreBarcodeRequestSection: React.FC<StoreBarcodeRequestSectionProp
               value={searchList}
               onChange={(e) => setSearchList(e.target.value)}
               placeholder="Cari no. tiket, SKU, nama produk, atau Store..."
-              className="w-full h-9 pl-8 pr-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              className="w-full h-9 pl-8 pr-8 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
             />
+            {searchList && (
+              <button
+                type="button"
+                onClick={() => setSearchList('')}
+                title="Hapus pencarian"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           <select

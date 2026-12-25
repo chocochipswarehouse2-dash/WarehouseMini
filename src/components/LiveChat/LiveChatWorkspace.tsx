@@ -63,6 +63,11 @@ import {
 } from '../../services/orderChatNotificationService';
 import { isSameStore } from '../../services/gasManualShipment';
 import { getUserPersonName } from '../../utils/userResolver';
+import {
+  isInlineClickableOrderToken,
+  navigateFromChatReference,
+  normalizeChatReferenceCode,
+} from '../../utils/orderDeepLink';
 
 interface LiveChatWorkspaceProps {
   session: UserSession | null;
@@ -127,6 +132,7 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
   productCatalog = [],
   mode,
   initialRoomId,
+  onQuickSearchContext,
   onCloseFloating,
   onExpandToFullPage,
   onNotify,
@@ -600,18 +606,44 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
     textareaRef.current?.focus();
   };
 
-  const renderMessageTextWithMentions = (text: string, isMine: boolean) => {
-    const cleanText = stripInternalOrderMetadata(text);
-    if (!cleanText) return null;
-    const tokens = cleanText.split(/(\s+)/);
+  const handleNavigateChatRef = (
+    type: ChatContextTagType,
+    code: string,
+    messageText?: string
+  ) => {
+    const res = navigateFromChatReference({
+      type,
+      code,
+      session,
+      messageText,
+      onQuickSearchContext,
+      onNotify,
+    });
+    if (res.handled && type !== 'SKU' && mode === 'floating' && onCloseFloating) {
+      onCloseFloating();
+    }
+  };
+
+  const renderInlineTokens = (
+    segment: string,
+    isMine: boolean,
+    fullMessageText: string,
+    keyPrefix: string
+  ) => {
+    const tokens = segment.split(/(\s+)/);
     return tokens.map((word, wIdx) => {
+      const k = `${keyPrefix}_${wIdx}`;
+      if (!word || /^\s+$/.test(word)) {
+        return <span key={k}>{word}</span>;
+      }
+
       if (word.startsWith('@') && word.length > 1) {
         const cleanWord = word.replace(/^[^\w@]+|[^\w]+$/g, '');
         const targetUname = cleanWord.slice(1).toLowerCase();
         const isMe = targetUname === myUsername || targetUname === 'semua' || targetUname === 'all';
         return (
           <span
-            key={wIdx}
+            key={k}
             className={`inline-flex items-center px-1.5 py-0.5 rounded-md font-semibold text-[11px] mx-0.5 ${
               isMe
                 ? 'bg-amber-300 dark:bg-amber-900/80 text-amber-950 dark:text-amber-100 font-bold border border-amber-400 dark:border-amber-700'
@@ -624,8 +656,103 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
           </span>
         );
       }
-      return <span key={wIdx}>{word}</span>;
+
+      if (/^https?:\/\/\S+$/i.test(word)) {
+        const cleanUrl = word.replace(/[),.;!?]+$/, '');
+        const trailing = word.slice(cleanUrl.length);
+        return (
+          <React.Fragment key={k}>
+            <a
+              href={cleanUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className={`underline break-all font-medium ${
+                isMine ? 'text-amber-200 hover:text-white' : 'text-indigo-600 dark:text-indigo-400 hover:underline'
+              }`}
+            >
+              {cleanUrl}
+            </a>
+            {trailing}
+          </React.Fragment>
+        );
+      }
+
+      if (isInlineClickableOrderToken(word)) {
+        const cleanCode = normalizeChatReferenceCode(word);
+        const leadMatch = word.match(/^[([{#]+/);
+        const lead = leadMatch ? leadMatch[0] : '';
+        const coreStart = lead.length;
+        const coreEnd = coreStart + cleanCode.length;
+        const displayCore = word.slice(0, coreEnd);
+        const trail = word.slice(coreEnd);
+        return (
+          <React.Fragment key={k}>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleNavigateChatRef('ORDER', cleanCode, fullMessageText);
+              }}
+              title={`Klik untuk membuka pesanan ${cleanCode}`}
+              className={`font-mono font-bold underline decoration-dotted underline-offset-2 cursor-pointer transition-opacity hover:opacity-85 ${
+                isMine
+                  ? 'text-amber-200 hover:text-white'
+                  : 'text-indigo-600 dark:text-indigo-300 hover:text-indigo-700 dark:hover:text-indigo-200'
+              }`}
+            >
+              {displayCore}
+            </button>
+            {trail}
+          </React.Fragment>
+        );
+      }
+
+      return <span key={k}>{word}</span>;
     });
+  };
+
+  const renderMessageTextWithMentions = (text: string, isMine: boolean) => {
+    const cleanText = stripInternalOrderMetadata(text);
+    if (!cleanText) return null;
+
+    // Parse *bold* segments cleanly per line so WhatsApp-style bold headings & values render neatly without raw asterisks
+    const boldRegex = /\*([^\s*\r\n](?:[^*\r\n]*[^\s*\r\n])?)\*/g;
+    const nodes: React.ReactNode[] = [];
+    let lastIdx = 0;
+    let match: RegExpExecArray | null;
+    let segIdx = 0;
+
+    while ((match = boldRegex.exec(cleanText)) !== null) {
+      if (match.index > lastIdx) {
+        const plainPart = cleanText.slice(lastIdx, match.index);
+        nodes.push(
+          <React.Fragment key={`p_${segIdx}`}>
+            {renderInlineTokens(plainPart, isMine, cleanText, `p_${segIdx}`)}
+          </React.Fragment>
+        );
+        segIdx++;
+      }
+      const boldContent = match[1];
+      nodes.push(
+        <strong key={`b_${segIdx}`} className="font-bold">
+          {renderInlineTokens(boldContent, isMine, cleanText, `b_${segIdx}`)}
+        </strong>
+      );
+      segIdx++;
+      lastIdx = match.index + match[0].length;
+    }
+
+    if (lastIdx < cleanText.length) {
+      const rest = cleanText.slice(lastIdx);
+      nodes.push(
+        <React.Fragment key={`p_${segIdx}`}>
+          {renderInlineTokens(rest, isMine, cleanText, `p_${segIdx}`)}
+        </React.Fragment>
+      );
+    }
+
+    return nodes;
   };
 
   // Handlers
@@ -1597,27 +1724,41 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
                                   </div>
                                 )}
 
-                                {/* Operational Context Tags (#SKU / #SJ / #Order) */}
+                                {/* Operational Context Tags (#SKU / #SJ / #Order) — 1-Click Deep Link */}
                                 {Array.isArray(msg.context_tags) && msg.context_tags.length > 0 && (
                                   <div className="flex flex-wrap gap-1.5 mb-2">
                                     {msg.context_tags.map((tag, tIdx) => (
-                                      <div
+                                      <button
                                         key={`${tag.type}_${tag.code}_${tIdx}`}
-                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-mono tabular-nums border ${
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleNavigateChatRef(tag.type, tag.code, msg.text);
+                                        }}
+                                        title={
+                                          tag.type === 'ORDER'
+                                            ? `Klik untuk membuka halaman pesanan ${tag.code}`
+                                            : tag.type === 'SJ'
+                                            ? `Klik untuk membuka Surat Jalan ${tag.code}`
+                                            : `Klik untuk mencari SKU ${tag.code}`
+                                        }
+                                        className={`group inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-mono tabular-nums border transition-all cursor-pointer active:scale-[0.98] ${
                                           isMine
-                                            ? 'bg-indigo-700/80 border-indigo-400/40 text-white'
-                                            : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-300'
+                                            ? 'bg-indigo-700/85 hover:bg-indigo-800 border-indigo-300/40 text-white'
+                                            : 'bg-slate-100 hover:bg-indigo-50 dark:bg-slate-900 dark:hover:bg-indigo-950/70 border-slate-200 hover:border-indigo-300 dark:border-slate-700 dark:hover:border-indigo-700 text-amber-700 dark:text-amber-300'
                                         }`}
                                       >
-                                        <span className="font-bold">{tag.type}:</span>
-                                        <span>{tag.code}</span>
+                                        <span className="font-extrabold">{tag.type}:</span>
+                                        <span className="font-bold underline decoration-dotted underline-offset-2">
+                                          {tag.code}
+                                        </span>
                                         {tag.label && (
                                           <span className="font-sans opacity-80 truncate max-w-[140px]">
                                             ({tag.label})
                                           </span>
                                         )}
-
-                                 </div>
+                                        <ExternalLink className="w-3 h-3 opacity-75 group-hover:opacity-100 shrink-0" />
+                                      </button>
                                     ))}
                                   </div>
                                 )}
@@ -1668,33 +1809,8 @@ export const LiveChatWorkspace: React.FC<LiveChatWorkspaceProps> = ({
                                       }`}
                                     >
                                       <div
-                                        onClick={() => {
-                                          const oid = String(ctx.order_id || '').replace(/^#/, '').trim();
-                                          const targetDetail = {
-                                            tab: 'manual_shipment',
-                                            subTab: 'manual_shipment',
-                                            manualSubTab: 'rekap',
-                                            orderId: oid,
-                                          };
-                                          if (typeof window !== 'undefined') {
-                                            (window as any).__wms_pending_pesanan_target = targetDetail;
-                                            window.dispatchEvent(
-                                              new CustomEvent('wms_navigate_page', {
-                                                detail: {
-                                                  page: 'pesanan_saya',
-                                                  ...targetDetail,
-                                                },
-                                              })
-                                            );
-                                            window.dispatchEvent(
-                                              new CustomEvent('wms_open_pesanan_target', { detail: targetDetail })
-                                            );
-                                          }
-                                          if (mode === 'floating' && onCloseFloating) {
-                                            onCloseFloating();
-                                          }
-                                        }}
-                                        title={`Klik untuk membuka Rekap Pesanan #${ctx.order_id}`}
+                                        onClick={() => handleNavigateChatRef('ORDER', ctx.order_id, msg.text)}
+                                        title={`Klik untuk membuka halaman pesanan #${ctx.order_id}`}
                                         className="p-2.5 cursor-pointer transition-opacity hover:opacity-95"
                                       >
                                         <div className="flex items-center justify-between gap-2 border-b border-black/10 dark:border-slate-800 pb-1.5 mb-1.5">

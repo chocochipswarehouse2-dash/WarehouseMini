@@ -457,8 +457,33 @@ export default function ReturBarangTab({
     };
 
     window.addEventListener('wms_prefill_retur_barang_form', handlePrefillRetur);
+
+    const applyReturRekapTarget = (target: any) => {
+      const cleanId = String(target?.orderId || '').replace(/^#/, '').trim();
+      if (!cleanId) return;
+      setSubTab('rekap');
+      setStageTab('semua');
+      setFilterOutlet('all');
+      setFilterPrintStatus('all');
+      setFilterDealposDoc('all');
+      setFilterInboundStatus('all');
+      setSearchTerm(cleanId);
+      if (typeof window !== 'undefined') {
+        delete (window as any).__wms_pending_retur_rekap_target;
+      }
+    };
+
+    if (typeof window !== 'undefined' && (window as any).__wms_pending_retur_rekap_target) {
+      applyReturRekapTarget((window as any).__wms_pending_retur_rekap_target);
+    }
+    const handleOpenReturRekap = (e: Event) => {
+      applyReturRekapTarget((e as CustomEvent)?.detail);
+    };
+    window.addEventListener('wms_open_retur_rekap_target', handleOpenReturRekap);
+
     return () => {
       window.removeEventListener('wms_prefill_retur_barang_form', handlePrefillRetur);
+      window.removeEventListener('wms_open_retur_rekap_target', handleOpenReturRekap);
     };
   }, []);
 

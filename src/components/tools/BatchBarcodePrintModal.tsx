@@ -385,11 +385,22 @@ export const BatchBarcodePrintModal: React.FC<BatchBarcodePrintModalProps> = ({
                   <div
                     key={`div-${idx}`}
                     className="w-[50mm] h-[20mm] px-2 py-1 rounded-xs bg-black text-white text-center flex flex-col justify-center items-center shadow-xs shrink-0"
+                    title={entry.outlet}
                   >
                     <div className="text-[6.5px] font-extrabold tracking-widest border-b border-dashed border-white/80 w-full pb-0.5 mb-1">
                       ★ PEMBATAS OUTLET ★
                     </div>
-                    <div className="text-xs font-black truncate max-w-full">{entry.outlet}</div>
+                    <div
+                      className={`font-black leading-tight truncate max-w-full ${
+                        entry.outlet.length > 24
+                          ? 'text-[9.5px]'
+                          : entry.outlet.length > 18
+                          ? 'text-[10.5px]'
+                          : 'text-xs'
+                      }`}
+                    >
+                      {entry.outlet}
+                    </div>
                     <div className="text-[8.5px] font-bold text-slate-200 mt-0.5">
                       TOTAL: {entry.totalPcs} PCS &bull; {entry.totalSkus} SKU
                     </div>

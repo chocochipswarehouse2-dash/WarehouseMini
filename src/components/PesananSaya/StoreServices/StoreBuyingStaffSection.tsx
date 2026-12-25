@@ -49,6 +49,8 @@ interface StoreBuyingStaffSectionProps {
   isStoreUser: boolean;
   userAssignedStore: string;
   userIsAdmin: boolean;
+  focusedQuery?: string;
+  focusToken?: number;
   onShowToast: (message: string, type: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
@@ -99,6 +101,8 @@ export const StoreBuyingStaffSection: React.FC<StoreBuyingStaffSectionProps> = (
   isStoreUser,
   userAssignedStore,
   userIsAdmin,
+  focusedQuery,
+  focusToken,
   onShowToast,
 }) => {
   const isWarehouseSide = !isStoreUser || userIsAdmin;
@@ -172,6 +176,13 @@ export const StoreBuyingStaffSection: React.FC<StoreBuyingStaffSectionProps> = (
   useEffect(() => {
     if (userAssignedStore) setSelectedStore(userAssignedStore);
   }, [userAssignedStore]);
+
+  useEffect(() => {
+    if (focusedQuery && focusedQuery.trim()) {
+      setStatusFilter('all');
+      setSearchList(focusedQuery.trim());
+    }
+  }, [focusedQuery, focusToken]);
 
   const openEmailSetup = () => {
     setHrdInput((emailConfig.hrd_emails || []).join(', '));
