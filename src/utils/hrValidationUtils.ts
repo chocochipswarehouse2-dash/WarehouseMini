@@ -7,6 +7,8 @@ import {
 } from '../types';
 
 export const MAX_LEMBUR_DURATION_HOURS = 12;
+export const MIN_LEMBUR_UNCOUNTED_MINUTES = 20;
+export const MIN_LEMBUR_DURATION_MINUTES = 30;
 export const MAX_BREAK_OVERTIME_MINUTES = 60;
 export const BACKDATE_WARNING_DAYS = 3;
 export const MAX_SELF_BACKDATE_DAYS = 31;
@@ -392,6 +394,7 @@ export function validateLemburSubmission(params: {
     };
   }
 
+  const durationMinutes = Math.round(durationHours * 60);
   if (durationHours <= 0 || durationHours > MAX_LEMBUR_DURATION_HOURS) {
     errors.push({
       code: 'INVALID_LEMBUR_DURATION',
@@ -401,6 +404,20 @@ export function validateLemburSubmission(params: {
         durationHours > MAX_LEMBUR_DURATION_HOURS
           ? `Durasi lembur ${durationHours} jam melebihi batas maksimal ${MAX_LEMBUR_DURATION_HOURS} jam per pengajuan. Pastikan Jam Mulai dan Jam Selesai tidak terbalik.`
           : 'Durasi lembur harus lebih dari 0 jam.',
+    });
+  } else if (durationMinutes < MIN_LEMBUR_UNCOUNTED_MINUTES) {
+    errors.push({
+      code: 'INVALID_LEMBUR_DURATION',
+      severity: 'error',
+      title: 'Durasi Lembur Di Bawah 20 Menit',
+      message: `Durasi lembur ${durationMinutes} menit tidak dihitung sebagai lembur (di bawah ${MIN_LEMBUR_UNCOUNTED_MINUTES} menit). Minimal lembur adalah ${MIN_LEMBUR_DURATION_MINUTES} menit (0,5 jam).`,
+    });
+  } else if (durationMinutes < MIN_LEMBUR_DURATION_MINUTES) {
+    errors.push({
+      code: 'INVALID_LEMBUR_DURATION',
+      severity: 'error',
+      title: `Minimal Lembur ${MIN_LEMBUR_DURATION_MINUTES} Menit`,
+      message: `Durasi lembur ${durationMinutes} menit belum memenuhi syarat minimal lembur ${MIN_LEMBUR_DURATION_MINUTES} menit (0,5 jam).`,
     });
   }
 

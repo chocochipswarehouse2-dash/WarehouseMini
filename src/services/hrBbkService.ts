@@ -42,10 +42,28 @@ export interface BbkLineItem {
   no_akun?: string;
   pph: number;
   subtotal: number;
+  // Rincian perhitungan gaji (untuk lampiran Form Pengajuan Pembayaran)
+  totalHariDibayar?: number;
+  totalJadwalKerja?: number;
+  gajiPokok?: number;
+  tunjangan?: number;
+  totalJamLembur?: number;
+  uangLembur?: number;
+  totalPendapatanKotor?: number;
+  potonganTidakHadir?: number;
+  potonganCutiIzinSakit?: number;
+  potonganTidakAbsenPulang?: number;
+  potonganTerlambat?: number;
+  potonganKasbon?: number;
+  totalPotongan?: number;
+  keteranganRincian?: string;
 }
 
 export interface BbkExportPayload {
   titleFilePrefix?: string;
+  periodLabel?: string;
+  periodRangeLabel?: string;
+  includeRincianAttachment?: boolean;
   noBbk?: string;
   tanggal: string; // YYYY-MM-DD
   jatuhTempo: string; // YYYY-MM-DD
@@ -558,6 +576,206 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
   doc.text('Finance', sigColCenters[2], sigRoleY, { align: 'center' });
   doc.text('Accounting', sigColCenters[3], sigRoleY, { align: 'center' });
 
+  // =========================================================================
+  // HALAMAN 2+: LAMPIRAN FORM PENGAJUAN & RINCIAN PEMBAYARAN GAJI
+  // =========================================================================
+  if (payload.includeRincianAttachment !== false) {
+    doc.addPage('a4', 'landscape');
+
+    // Kop & Banner
+    doc.setDrawColor(60, 60, 60);
+    doc.setLineWidth(0.35);
+    doc.line(marginX, 11, pageW - marginX, 11);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(15, 15, 15);
+    let ry = 16.5;
+    addressLines.forEach((line) => {
+      doc.text(line, marginX + 1, ry);
+      ry += 4;
+    });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.text(
+      `Tanggal: ${formatDateSlashPadded(payload.tanggal)}   |   Jatuh Tempo: ${formatDateSlash(payload.jatuhTempo)}`,
+      pageW - marginX - 1,
+      16.5,
+      { align: 'right' }
+    );
+    if (payload.periodLabel) {
+      doc.text(
+        `Periode Gaji: ${payload.periodLabel}${payload.periodRangeLabel ? ` (${payload.periodRangeLabel})` : ''}`,
+        pageW - marginX - 1,
+        21,
+        { align: 'right' }
+      );
+    }
+
+    const rBannerY = Math.max(ry + 1, 29);
+    doc.setFillColor(200, 200, 200);
+    doc.rect(marginX, rBannerY, contentW, 8, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(15, 15, 15);
+    doc.text('FORM PENGAJUAN & RINCIAN PEMBAYARAN GAJI', pageW / 2, rBannerY + 5.5, { align: 'center' });
+
+    // Info ringkas pengajuan
+    const infoY = rBannerY + 13;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(31, 78, 121);
+    doc.text(payload.keteranganBaris1 || 'Pengajuan Pembayaran Gaji Karyawan', marginX + 1, infoY);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(40, 40, 40);
+    doc.text(
+      `Jumlah Karyawan: ${payload.items.length} orang   |   Total Pengajuan: Rp ${formatAccountingNumber(grandTotal)}`,
+      pageW - marginX - 1,
+      infoY,
+      { align: 'right' }
+    );
+
+    const sumGajiPokok = payload.items.reduce((s, it) => s + Math.round(it.gajiPokok || 0), 0);
+    const sumTunjangan = payload.items.reduce((s, it) => s + Math.round(it.tunjangan || 0), 0);
+    const sumLembur = payload.items.reduce((s, it) => s + Math.round(it.uangLembur || 0), 0);
+    const sumPotongan = payload.items.reduce((s, it) => s + Math.round(it.totalPotongan || 0), 0);
+    const sumPph = payload.items.reduce((s, it) => s + Math.round(it.pph || 0), 0);
+
+    const rincianRows: any[][] = payload.items.map((it, idx) => {
+      const potParts: string[] = [];
+      if ((it.potonganTidakHadir || 0) > 0) potParts.push(`Alpha ${formatAccountingNumber(it.potonganTidakHadir || 0)}`);
+      if ((it.potonganCutiIzinSakit || 0) > 0) potParts.push(`Cuti/Izin ${formatAccountingNumber(it.potonganCutiIzinSakit || 0)}`);
+      if ((it.potonganTidakAbsenPulang || 0) > 0) potParts.push(`Tak Pulang ${formatAccountingNumber(it.potonganTidakAbsenPulang || 0)}`);
+      if ((it.potonganTerlambat || 0) > 0) potParts.push(`Telat ${formatAccountingNumber(it.potonganTerlambat || 0)}`);
+      if ((it.potonganKasbon || 0) > 0) potParts.push(`Kasbon ${formatAccountingNumber(it.potonganKasbon || 0)}`);
+      const potDetailText =
+        (it.totalPotongan || 0) > 0
+          ? `${formatAccountingNumber(it.totalPotongan || 0)}${potParts.length ? `\n(${potParts.join(', ')})` : ''}`
+          : '-';
+
+      const lemburText =
+        (it.uangLembur || 0) > 0
+          ? `${formatAccountingNumber(it.uangLembur || 0)}${it.totalJamLembur ? `\n(${it.totalJamLembur} jam)` : ''}`
+          : '-';
+
+      const bankText = it.no_rekening
+        ? `${(it.bank_name || 'BCA').toUpperCase()}\n${it.no_rekening}`
+        : '-';
+
+      const hariText =
+        it.totalJadwalKerja !== undefined
+          ? `${it.totalHariDibayar ?? 0}/${it.totalJadwalKerja}`
+          : '-';
+
+      return [
+        String(idx + 1),
+        `${it.nama}\n${it.nik}${it.divisi ? ` · ${it.divisi}` : ''}`,
+        bankText,
+        hariText,
+        formatAccountingNumber(it.gajiPokok || 0),
+        (it.tunjangan || 0) > 0 ? formatAccountingNumber(it.tunjangan || 0) : '-',
+        lemburText,
+        potDetailText,
+        (it.pph || 0) > 0 ? formatAccountingNumber(it.pph) : '-',
+        formatAccountingNumber(it.subtotal),
+      ];
+    });
+
+    rincianRows.push([
+      { content: 'TOTAL', colSpan: 4, styles: { halign: 'center', fontStyle: 'bold' } },
+      { content: formatAccountingNumber(sumGajiPokok), styles: { halign: 'right', fontStyle: 'bold' } },
+      { content: sumTunjangan > 0 ? formatAccountingNumber(sumTunjangan) : '-', styles: { halign: 'right', fontStyle: 'bold' } },
+      { content: sumLembur > 0 ? formatAccountingNumber(sumLembur) : '-', styles: { halign: 'right', fontStyle: 'bold' } },
+      { content: sumPotongan > 0 ? formatAccountingNumber(sumPotongan) : '-', styles: { halign: 'right', fontStyle: 'bold' } },
+      { content: sumPph > 0 ? formatAccountingNumber(sumPph) : '-', styles: { halign: 'right', fontStyle: 'bold' } },
+      { content: `Rp ${formatAccountingNumber(grandTotal)}`, styles: { halign: 'right', fontStyle: 'bold' } },
+    ]);
+
+    autoTable(doc, {
+      startY: infoY + 4,
+      margin: { left: marginX, right: marginX },
+      head: [
+        [
+          'No',
+          'Nama / NIK / Divisi',
+          'Rekening',
+          'Hari',
+          'Gaji Pokok',
+          'Tunjangan',
+          'Lembur',
+          'Potongan',
+          'PPH',
+          'Gaji Bersih',
+        ],
+      ],
+      body: rincianRows,
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 8,
+        textColor: [15, 15, 15],
+        lineColor: [40, 40, 40],
+        lineWidth: 0.25,
+        cellPadding: { top: 1.6, right: 2, bottom: 1.6, left: 2 },
+        valign: 'middle',
+      },
+      headStyles: {
+        fillColor: [217, 217, 217],
+        textColor: [15, 15, 15],
+        fontStyle: 'bold',
+        halign: 'center',
+        lineColor: [30, 30, 30],
+        lineWidth: 0.3,
+      },
+      columnStyles: {
+        0: { cellWidth: 10, halign: 'center' },
+        1: { cellWidth: 46, halign: 'left' },
+        2: { cellWidth: 32, halign: 'center' },
+        3: { cellWidth: 14, halign: 'center' },
+        4: { cellWidth: 26, halign: 'right' },
+        5: { cellWidth: 22, halign: 'right' },
+        6: { cellWidth: 26, halign: 'right' },
+        7: { cellWidth: 45, halign: 'right' },
+        8: { cellWidth: 20, halign: 'right' },
+        9: { cellWidth: 32, halign: 'right', fontStyle: 'bold' },
+      },
+    });
+
+    // Blok Tanda Tangan Rincian
+    let rAfterY = ((doc as any).lastAutoTable?.finalY || infoY + 40) + 10;
+    if (rAfterY + 34 > pageH - 10) {
+      doc.addPage('a4', 'landscape');
+      rAfterY = 20;
+    }
+    const rSigCenters = [marginX + 36, pageW / 2, pageW - marginX - 36];
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(15, 15, 15);
+    doc.text('Diajukan oleh,', rSigCenters[0], rAfterY, { align: 'center' });
+    doc.text('Diperiksa oleh,', rSigCenters[1], rAfterY, { align: 'center' });
+    doc.text('Disetujui oleh,', rSigCenters[2], rAfterY, { align: 'center' });
+
+    if (payload.pemohonSignatureDataUrl && payload.pemohonSignatureDataUrl.startsWith('data:image/')) {
+      try {
+        const fmt = payload.pemohonSignatureDataUrl.includes('image/png') ? 'PNG' : 'JPEG';
+        doc.addImage(payload.pemohonSignatureDataUrl, fmt, rSigCenters[0] - 16, rAfterY + 1.5, 32, 13, undefined, 'FAST');
+      } catch {
+        // ignore
+      }
+    }
+
+    doc.text(payload.pemohonName?.trim() || '...........................', rSigCenters[0], rAfterY + 18, { align: 'center' });
+    doc.text('...........................', rSigCenters[1], rAfterY + 18, { align: 'center' });
+    doc.text('...........................', rSigCenters[2], rAfterY + 18, { align: 'center' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.text('Pemohon', rSigCenters[0], rAfterY + 23, { align: 'center' });
+    doc.text('Finance', rSigCenters[1], rAfterY + 23, { align: 'center' });
+    doc.text('DIR', rSigCenters[2], rAfterY + 23, { align: 'center' });
+  }
+
   // Nama file alami sesuai pola user: YYYYMMDD - VCR <keterangan>.pdf
   const dateCompact = String(payload.tanggal || '').replace(/-/g, '') || 'BBK';
   const fileLabel = sanitizeFileSegment(payload.titleFilePrefix || payload.keteranganBaris1 || 'Pengajuan Gaji');
@@ -626,6 +844,111 @@ export function exportPayrollBbkToXlsx(payload: BbkExportPayload): void {
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'BBK');
+
+  if (payload.includeRincianAttachment !== false) {
+    const rincianSheetRows: any[][] = [
+      ['FORM PENGAJUAN & RINCIAN PEMBAYARAN GAJI'],
+      [
+        `Periode: ${payload.periodLabel || '-'}${payload.periodRangeLabel ? ` (${payload.periodRangeLabel})` : ''}`,
+        '',
+        `Tanggal: ${formatDateSlashPadded(payload.tanggal)}`,
+        '',
+        `Jatuh Tempo: ${formatDateSlash(payload.jatuhTempo)}`,
+      ],
+      [payload.keteranganBaris1 || ''],
+      [],
+      [
+        'No',
+        'NIK',
+        'Nama',
+        'Divisi',
+        'Bank',
+        'No Rekening',
+        'Hari Dibayar',
+        'Jadwal Kerja',
+        'Gaji Pokok',
+        'Tunjangan',
+        'Jam Lembur',
+        'Uang Lembur',
+        'Pot. Alpha',
+        'Pot. Cuti/Izin',
+        'Pot. Tak Pulang',
+        'Pot. Telat',
+        'Pot. Kasbon',
+        'Total Potongan',
+        'PPH',
+        'Gaji Bersih (Transfer)',
+      ],
+      ...payload.items.map((it, idx) => [
+        idx + 1,
+        it.nik,
+        it.nama,
+        it.divisi || '',
+        (it.bank_name || 'BCA').toUpperCase(),
+        it.no_rekening || '-',
+        it.totalHariDibayar ?? '',
+        it.totalJadwalKerja ?? '',
+        Math.round(it.gajiPokok || 0),
+        Math.round(it.tunjangan || 0),
+        it.totalJamLembur ?? 0,
+        Math.round(it.uangLembur || 0),
+        Math.round(it.potonganTidakHadir || 0),
+        Math.round(it.potonganCutiIzinSakit || 0),
+        Math.round(it.potonganTidakAbsenPulang || 0),
+        Math.round(it.potonganTerlambat || 0),
+        Math.round(it.potonganKasbon || 0),
+        Math.round(it.totalPotongan || 0),
+        Math.round(it.pph || 0),
+        Math.round(it.subtotal || 0),
+      ]),
+      [
+        'TOTAL',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        payload.items.reduce((s, it) => s + Math.round(it.gajiPokok || 0), 0),
+        payload.items.reduce((s, it) => s + Math.round(it.tunjangan || 0), 0),
+        payload.items.reduce((s, it) => s + (Number(it.totalJamLembur) || 0), 0),
+        payload.items.reduce((s, it) => s + Math.round(it.uangLembur || 0), 0),
+        payload.items.reduce((s, it) => s + Math.round(it.potonganTidakHadir || 0), 0),
+        payload.items.reduce((s, it) => s + Math.round(it.potonganCutiIzinSakit || 0), 0),
+        payload.items.reduce((s, it) => s + Math.round(it.potonganTidakAbsenPulang || 0), 0),
+        payload.items.reduce((s, it) => s + Math.round(it.potonganTerlambat || 0), 0),
+        payload.items.reduce((s, it) => s + Math.round(it.potonganKasbon || 0), 0),
+        payload.items.reduce((s, it) => s + Math.round(it.totalPotongan || 0), 0),
+        payload.items.reduce((s, it) => s + Math.round(it.pph || 0), 0),
+        grandTotal,
+      ],
+    ];
+    const wsRincian = XLSX.utils.aoa_to_sheet(rincianSheetRows);
+    wsRincian['!cols'] = [
+      { wch: 5 },
+      { wch: 12 },
+      { wch: 24 },
+      { wch: 14 },
+      { wch: 10 },
+      { wch: 18 },
+      { wch: 11 },
+      { wch: 11 },
+      { wch: 14 },
+      { wch: 12 },
+      { wch: 10 },
+      { wch: 13 },
+      { wch: 12 },
+      { wch: 13 },
+      { wch: 14 },
+      { wch: 11 },
+      { wch: 12 },
+      { wch: 14 },
+      { wch: 12 },
+      { wch: 18 },
+    ];
+    XLSX.utils.book_append_sheet(wb, wsRincian, 'Rincian Pengajuan');
+  }
 
   const dateCompact = String(payload.tanggal || '').replace(/-/g, '') || 'BBK';
   const fileLabel = sanitizeFileSegment(payload.titleFilePrefix || payload.keteranganBaris1 || 'Pengajuan Gaji');

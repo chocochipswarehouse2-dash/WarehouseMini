@@ -1,11 +1,11 @@
 {
-  "version": "v4.4.0",
-  "versionCode": 40400,
+  "version": "v4.5.0",
+  "versionCode": 40500,
   "buildDate": "25 Desember 2026",
-  "buildHash": "wms-261225-v40400-1945",
-  "releaseTitle": "WMS v4.4.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261225-v40500-2037",
+  "releaseTitle": "WMS v4.5.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Fitur Rekap Pengajuan Pembayaran Gaji (BBK Finance) & Nomor Rekening Karyawan, penyatuan halaman Presensi+Roster dan Karyawan+Rekap Gaji sesuai role akses, serta proteksi Slip Gaji karyawan agar tidak dapat dicetak."
+    "Riwayat Gaji Permanen bertanggal efektif (tengah siklus hitung penuh), lampiran Form Pengajuan & Rincian Pembayaran Gaji pada PDF/Excel BBK, serta aturan minimal lembur 30 menit (<20 menit tidak dihitung)."
   ],
   "minSupportedVersion": "v2.0.0"
 }

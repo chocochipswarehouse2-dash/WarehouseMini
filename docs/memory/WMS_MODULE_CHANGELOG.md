@@ -4,6 +4,12 @@
 
 ---
 
+## v4.5.0 — 25 Desember 2026
+- **Riwayat Gaji Permanen (Effective-Dated), Lampiran Form Pengajuan & Rincian BBK, serta Aturan Minimal Lembur 30 Menit (`src/services/hrSalaryHistoryService.ts`, `src/components/hr/KaryawanView.tsx`, `src/components/hr/HrRekapView.tsx`, `src/services/hrBbkService.ts`, `src/components/hr/HrBbkExportModal.tsx`, `src/utils/hrValidationUtils.ts`, `src/utils/hrExportUtils.ts`)**:
+  - **Riwayat Gaji Permanen**: menambahkan tab **`Riwayat Gaji`** di Detail Karyawan (`KaryawanView`) untuk mencatat kenaikan/penyesuaian gaji bertanggal efektif (Kategori, Gaji Pokok, Tunjangan, Rate Lembur, Catatan, selisih `+/- Rp` & `%`), tersimpan di `wms_system_docs` (`hr_karyawan_salary_history_v1`, khusus role `canViewHrSalary`). Kalkulasi gaji (`HrRekapView`) otomatis membaca tarif gaji efektif periode (`effective_date <= endDate`, di tengah siklus hitung penuh) agar rekap bulan lalu tetap akurat.
+  - **Form Pengajuan & Rincian Pembayaran Gaji di BBK**: PDF BBK kini otomatis menyertakan **Halaman 2+: FORM PENGAJUAN & RINCIAN PEMBAYARAN GAJI** (tabel lengkap Hari, Gaji Pokok, Tunjangan, Lembur, rincian Potongan, PPH, Gaji Bersih + Total & blok TTD), dan Excel BBK menyertakan Sheet ke-2 **`Rincian Pengajuan`** (dengan opsi centang di modal `HrBbkExportModal` serta pratinjau rincian `Pokok + Lbr − Pot` di setiap baris).
+  - **Aturan Durasi Minimal Lembur**: menolak pengajuan/edit/ACC lembur di bawah **20 menit** (tidak dihitung lembur) dan mewajibkan durasi minimal **30 menit (0,5 jam)** di `validateLemburSubmission` (`hrValidationUtils.ts`) serta mengecualikan catatan `< 20 menit` dari total lembur di `hrExportUtils.ts`.
+
 ## v4.4.0 — 25 Desember 2026
 - **Nomor Rekening Karyawan, Rekap Pengajuan Pembayaran Gaji (BBK Finance), Penyatuan Halaman HR & Kunci Cetak Slip Karyawan (`src/services/hrBbkService.ts`, `src/components/hr/HrBbkExportModal.tsx`, `src/components/hr/KaryawanView.tsx`, `src/components/hr/HrRekapView.tsx`, `src/components/hr/PresensiView.tsx`, `src/components/Sidebar.tsx`, `src/App.tsx`, `src/services/permissions.ts`)**:
   - **Nomor Rekening di Data Karyawan**: menambahkan field `Bank`, `No. Rekening`, dan `Atas Nama (Opsional)` pada form & detail `KaryawanView` (hanya tampil & tersimpan untuk role berizin `action_hr_view_salary` / Superadmin via `wms_system_docs` `hr_karyawan_bank_accounts_v1`, 0 migrasi SQL & 0 kebocoran ke direktori umum).

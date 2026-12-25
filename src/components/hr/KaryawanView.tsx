@@ -73,6 +73,14 @@ import {
 import { calculateKpiAbsensiBatch } from '../../utils/kpiCalculator';
 import { getActivePayrollPeriod, formatLocalIsoDate } from '../../utils/hrPayrollUtils';
 import { fetchKaryawanBankMap, upsertKaryawanBankInfo } from '../../services/hrBbkService';
+import {
+  fetchSalaryHistoryMap,
+  addSalaryHistoryEntry,
+  deleteSalaryHistoryEntry,
+  SALARY_ADJUSTMENT_CATEGORIES,
+  type SalaryHistoryMap,
+  type SalaryAdjustmentCategory,
+} from '../../services/hrSalaryHistoryService';
 
 interface KaryawanViewProps {
   session: UserSession | null;
@@ -96,13 +104,28 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
 
   // Modals & Drawers
   const [selectedKaryawan, setSelectedKaryawan] = useState<KaryawanRecord | null>(null);
-  const [detailTab, setDetailTab] = useState<'profil' | 'kpi'>('profil');
+  const [detailTab, setDetailTab] = useState<'profil' | 'kpi' | 'riwayat_gaji'>('profil');
   const [isDetailOpen, setIsDetailOpen] = useState<boolean>(false);
   const [isFormOpen, setIsFormOpen] = useState<boolean>(false);
   const [isEditing, setIsEditing] = useState<boolean>(false);
+  const [editingOriginalSalary, setEditingOriginalSalary] = useState<{
+    gaji_pokok: number;
+    tunjangan: number;
+    rate_lembur: number;
+  } | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<KaryawanRecord | null>(null);
   const [deactivateDate, setDeactivateDate] = useState<string>(() => formatLocalIsoDate(new Date()));
   const [isSaving, setIsSaving] = useState<boolean>(false);
+
+  // Riwayat Gaji Permanen (khusus canSeeSalary)
+  const [salaryHistoryMap, setSalaryHistoryMap] = useState<SalaryHistoryMap>({});
+  const [adjDate, setAdjDate] = useState<string>(() => formatLocalIsoDate(new Date()));
+  const [adjKategori, setAdjKategori] = useState<SalaryAdjustmentCategory>('Kenaikan Berkala');
+  const [adjGajiPokok, setAdjGajiPokok] = useState<number>(0);
+  const [adjTunjangan, setAdjTunjangan] = useState<number>(0);
+  const [adjRateLembur, setAdjRateLembur] = useState<number>(10000);
+  const [adjCatatan, setAdjCatatan] = useState<string>('');
+  const [savingAdj, setSavingAdj] = useState<boolean>(false);
 
   // Sensitive data toggle for authorized payroll viewers
   const [showSalary, setShowSalary] = useState<boolean>(false);
@@ -145,11 +168,15 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
     setLoading(true);
     setLoadingKpi(true);
     try {
-      const [dirData, payrollData, bankMap] = await Promise.all([
+      const [dirData, payrollData, bankMap, salHistMap] = await Promise.all([
         fetchKaryawanDirectory(forceRefresh),
         canSeeSalary ? fetchKaryawanPayrollMaster(forceRefresh).catch(() => []) : Promise.resolve([]),
         canSeeSalary ? fetchKaryawanBankMap(forceRefresh).catch(() => ({})) : Promise.resolve({}),
+        canSeeSalary ? fetchSalaryHistoryMap(forceRefresh).catch(() => ({})) : Promise.resolve({}),
       ]);
+      if (canSeeSalary) {
+        setSalaryHistoryMap(salHistMap as SalaryHistoryMap);
+      }
       const payrollByNik = new Map<string, KaryawanRecord>();
       payrollData.forEach((p) => {
         payrollByNik.set(String(p.nik || '').trim().toUpperCase(), p);
@@ -305,6 +332,7 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
       nama_rekening: '',
     });
     setIsEditing(false);
+    setEditingOriginalSalary(null);
     setIsFormOpen(true);
   };
 
@@ -317,6 +345,11 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
       nama_rekening: k.nama_rekening || '',
       status_aktif: k.status_aktif !== false,
       warehouse_ids: normalizeWarehouseIds(k.warehouse_ids, true),
+    });
+    setEditingOriginalSalary({
+      gaji_pokok: Number(k.gaji_pokok) || 0,
+      tunjangan: Number(k.tunjangan) || 0,
+      rate_lembur: Number(k.rate_lembur) || 10000,
     });
     setIsEditing(true);
     setIsFormOpen(true);
@@ -369,6 +402,36 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
           ).catch((bankErr) => {
             console.warn('Gagal simpan rekening bank karyawan:', bankErr);
           });
+
+          // Auto-catat ke Riwayat Gaji jika nominal gaji berubah dari form Edit/Tambah
+          const nextGp = Math.max(0, Math.round(Number(formData.gaji_pokok) || 0));
+          const nextTj = Math.max(0, Math.round(Number(formData.tunjangan) || 0));
+          const nextRl = Math.max(0, Math.round(Number(formData.rate_lembur) || 10000));
+          const salaryChanged =
+            !isEditing
+              ? nextGp > 0
+              : editingOriginalSalary !== null &&
+                (nextGp !== editingOriginalSalary.gaji_pokok ||
+                  nextTj !== editingOriginalSalary.tunjangan ||
+                  nextRl !== editingOriginalSalary.rate_lembur);
+          if (salaryChanged) {
+            await addSalaryHistoryEntry(
+              {
+                nik: formData.nik,
+                effective_date: formatLocalIsoDate(new Date()),
+                gaji_pokok: nextGp,
+                tunjangan: nextTj,
+                rate_lembur: nextRl,
+                gaji_pokok_prev: editingOriginalSalary?.gaji_pokok,
+                tunjangan_prev: editingOriginalSalary?.tunjangan,
+                rate_lembur_prev: editingOriginalSalary?.rate_lembur,
+                kategori: isEditing ? 'Koreksi' : 'Gaji Awal',
+                catatan: isEditing ? 'Diubah melalui form Edit Data Karyawan' : 'Gaji awal karyawan baru',
+                updated_by: session?.username || 'HR',
+              },
+              session?.username || 'HR'
+            ).catch(() => {});
+          }
         }
         onShowToast(
           res.usedLegacyFallback
@@ -406,6 +469,36 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
           ).catch((bankErr) => {
             console.warn('Gagal simpan rekening bank karyawan:', bankErr);
           });
+
+          // Auto-catat ke Riwayat Gaji jika nominal gaji berubah dari form Edit/Tambah
+          const nextGp = Math.max(0, Math.round(Number(formData.gaji_pokok) || 0));
+          const nextTj = Math.max(0, Math.round(Number(formData.tunjangan) || 0));
+          const nextRl = Math.max(0, Math.round(Number(formData.rate_lembur) || 10000));
+          const salaryChanged =
+            !isEditing
+              ? nextGp > 0
+              : editingOriginalSalary !== null &&
+                (nextGp !== editingOriginalSalary.gaji_pokok ||
+                  nextTj !== editingOriginalSalary.tunjangan ||
+                  nextRl !== editingOriginalSalary.rate_lembur);
+          if (salaryChanged) {
+            await addSalaryHistoryEntry(
+              {
+                nik: formData.nik,
+                effective_date: formatLocalIsoDate(new Date()),
+                gaji_pokok: nextGp,
+                tunjangan: nextTj,
+                rate_lembur: nextRl,
+                gaji_pokok_prev: editingOriginalSalary?.gaji_pokok,
+                tunjangan_prev: editingOriginalSalary?.tunjangan,
+                rate_lembur_prev: editingOriginalSalary?.rate_lembur,
+                kategori: isEditing ? 'Koreksi' : 'Gaji Awal',
+                catatan: isEditing ? 'Diubah melalui form Edit Data Karyawan' : 'Gaji awal karyawan baru',
+                updated_by: session?.username || 'HR',
+              },
+              session?.username || 'HR'
+            ).catch(() => {});
+          }
         }
         onShowToast(
           `Karyawan ${deactivateTarget.nama} (${deactivateTarget.nik}) dinonaktifkan mulai ${deactivateDate}. Histori presensi & gaji tetap aman.`,
@@ -441,6 +534,36 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
           ).catch((bankErr) => {
             console.warn('Gagal simpan rekening bank karyawan:', bankErr);
           });
+
+          // Auto-catat ke Riwayat Gaji jika nominal gaji berubah dari form Edit/Tambah
+          const nextGp = Math.max(0, Math.round(Number(formData.gaji_pokok) || 0));
+          const nextTj = Math.max(0, Math.round(Number(formData.tunjangan) || 0));
+          const nextRl = Math.max(0, Math.round(Number(formData.rate_lembur) || 10000));
+          const salaryChanged =
+            !isEditing
+              ? nextGp > 0
+              : editingOriginalSalary !== null &&
+                (nextGp !== editingOriginalSalary.gaji_pokok ||
+                  nextTj !== editingOriginalSalary.tunjangan ||
+                  nextRl !== editingOriginalSalary.rate_lembur);
+          if (salaryChanged) {
+            await addSalaryHistoryEntry(
+              {
+                nik: formData.nik,
+                effective_date: formatLocalIsoDate(new Date()),
+                gaji_pokok: nextGp,
+                tunjangan: nextTj,
+                rate_lembur: nextRl,
+                gaji_pokok_prev: editingOriginalSalary?.gaji_pokok,
+                tunjangan_prev: editingOriginalSalary?.tunjangan,
+                rate_lembur_prev: editingOriginalSalary?.rate_lembur,
+                kategori: isEditing ? 'Koreksi' : 'Gaji Awal',
+                catatan: isEditing ? 'Diubah melalui form Edit Data Karyawan' : 'Gaji awal karyawan baru',
+                updated_by: session?.username || 'HR',
+              },
+              session?.username || 'HR'
+            ).catch(() => {});
+          }
         }
         onShowToast(`Karyawan ${k.nama} (${k.nik}) diaktifkan kembali.`, 'success');
         await loadKaryawan(true);
@@ -1148,6 +1271,26 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
                   <Award className="w-3.5 h-3.5" />
                   <span>Penilaian KPI Absensi</span>
                 </button>
+                {canSeeSalary && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetailTab('riwayat_gaji');
+                      setAdjDate(formatLocalIsoDate(new Date()));
+                      setAdjKategori('Kenaikan Berkala');
+                      setAdjGajiPokok(Number(selectedKaryawan.gaji_pokok) || 0);
+                      setAdjTunjangan(Number(selectedKaryawan.tunjangan) || 0);
+                      setAdjRateLembur(Number(selectedKaryawan.rate_lembur) || 10000);
+                      setAdjCatatan('');
+                    }}
+                    className={`px-3 py-1 rounded-xl text-xs font-extrabold transition-all cursor-pointer flex items-center gap-1.5 ${
+                      detailTab === 'riwayat_gaji' ? 'bg-white text-teal-800 shadow-xs' : 'text-white/80 hover:bg-white/10'
+                    }`}
+                  >
+                    <TrendingUp className="w-3.5 h-3.5" />
+                    <span>Riwayat Gaji</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1253,7 +1396,7 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
                     </div>
                   )}
                 </div>
-              ) : (
+              ) : detailTab === 'kpi' ? (
                 /* TAB KPI DETAIL */
                 <div className="space-y-3.5">
                   {kpiMap[selectedKaryawan.nik.toUpperCase()] ? (
@@ -1320,6 +1463,255 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
                       Belum ada rekaman data presensi untuk dihitung KPI bulan ini.
                     </div>
                   )}
+                </div>
+              ) : (
+                /* TAB RIWAYAT GAJI PERMANEN & ADJUSTMENT */
+                <div className="space-y-4">
+                  {/* Form Catat Kenaikan / Adjustment Gaji */}
+                  {canEdit && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!selectedKaryawan || !adjDate) return;
+                        setSavingAdj(true);
+                        try {
+                          const prevGp = Number(selectedKaryawan.gaji_pokok) || 0;
+                          const prevTj = Number(selectedKaryawan.tunjangan) || 0;
+                          const prevRl = Number(selectedKaryawan.rate_lembur) || 10000;
+                          const updatedMap = await addSalaryHistoryEntry(
+                            {
+                              nik: selectedKaryawan.nik,
+                              effective_date: adjDate,
+                              gaji_pokok: adjGajiPokok,
+                              tunjangan: adjTunjangan,
+                              rate_lembur: adjRateLembur,
+                              gaji_pokok_prev: prevGp,
+                              tunjangan_prev: prevTj,
+                              rate_lembur_prev: prevRl,
+                              kategori: adjKategori,
+                              catatan: adjCatatan.trim() || undefined,
+                              updated_by: session?.username || 'HR',
+                            },
+                            session?.username || 'HR'
+                          );
+                          setSalaryHistoryMap(updatedMap);
+
+                          // Jika tanggal efektif <= hari ini, sinkronkan juga gaji aktif di master karyawan
+                          const todayStr = formatLocalIsoDate(new Date());
+                          if (adjDate <= todayStr) {
+                            await upsertKaryawanRecord(
+                              {
+                                ...selectedKaryawan,
+                                gaji_pokok: adjGajiPokok,
+                                tunjangan: adjTunjangan,
+                                rate_lembur: adjRateLembur,
+                              },
+                              { isEditing: true, includeSalaryFields: true }
+                            );
+                            setSelectedKaryawan({
+                              ...selectedKaryawan,
+                              gaji_pokok: adjGajiPokok,
+                              tunjangan: adjTunjangan,
+                              rate_lembur: adjRateLembur,
+                            });
+                            await loadKaryawan(true);
+                          }
+                          setAdjCatatan('');
+                          onShowToast(`Riwayat gaji ${selectedKaryawan.nama} efektif ${adjDate} berhasil dicatat.`, 'success');
+                        } catch (err: any) {
+                          onShowToast('Gagal mencatat riwayat gaji: ' + (err?.message || 'Error'), 'error');
+                        } finally {
+                          setSavingAdj(false);
+                        }
+                      }}
+                      className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-slate-800 dark:text-white">
+                          Catat Kenaikan / Penyesuaian Gaji Permanen
+                        </span>
+                        <span className="text-[10px] text-slate-500">
+                          Berlaku penuh untuk siklus periode yang mencakup tanggal efektif
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">Tanggal Efektif</label>
+                          <input
+                            type="date"
+                            required
+                            value={adjDate}
+                            onChange={(e) => setAdjDate(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 font-mono text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">Kategori</label>
+                          <select
+                            value={adjKategori}
+                            onChange={(e) => setAdjKategori(e.target.value as SalaryAdjustmentCategory)}
+                            className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                          >
+                            {SALARY_ADJUSTMENT_CATEGORIES.map((cat) => (
+                              <option key={cat} value={cat}>{cat}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">Gaji Pokok Baru (Rp)</label>
+                          <NumberInput
+                            min={0}
+                            value={adjGajiPokok}
+                            selectOnFocus
+                            onValueChange={(val) => setAdjGajiPokok(val)}
+                            className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 font-mono text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">Tunjangan Baru (Rp)</label>
+                          <NumberInput
+                            min={0}
+                            value={adjTunjangan}
+                            selectOnFocus
+                            onValueChange={(val) => setAdjTunjangan(val)}
+                            className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 font-mono text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-1">Rate Lembur / Jam (Rp)</label>
+                          <NumberInput
+                            min={0}
+                            value={adjRateLembur}
+                            selectOnFocus
+                            onValueChange={(val) => setAdjRateLembur(val)}
+                            className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 font-mono text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={adjCatatan}
+                          onChange={(e) => setAdjCatatan(e.target.value)}
+                          placeholder="Catatan / alasan (mis. Lulus masa percobaan 3 bulan, Promosi PIC)..."
+                          className="flex-1 px-3 py-1.5 rounded-xl bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          disabled={savingAdj}
+                          className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 shrink-0"
+                        >
+                          {savingAdj ? 'Menyimpan...' : 'Simpan Riwayat'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {/* Timeline Riwayat Gaji */}
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                      Histori Perubahan Gaji ({(salaryHistoryMap[selectedKaryawan.nik.toUpperCase()] || []).length} catatan)
+                    </div>
+                    {(salaryHistoryMap[selectedKaryawan.nik.toUpperCase()] || []).length === 0 ? (
+                      <div className="p-4 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-center text-xs text-slate-400">
+                        Belum ada catatan riwayat gaji. Gaji aktif saat ini:{' '}
+                        <span className="font-mono font-bold text-slate-700 dark:text-slate-200">
+                          Rp {(Number(selectedKaryawan.gaji_pokok) || 0).toLocaleString('id-ID')}
+                        </span>.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {(salaryHistoryMap[selectedKaryawan.nik.toUpperCase()] || []).map((entry) => {
+                          const diff =
+                            entry.gaji_pokok_prev !== undefined
+                              ? entry.gaji_pokok - entry.gaji_pokok_prev
+                              : null;
+                          const pct =
+                            diff !== null && entry.gaji_pokok_prev && entry.gaji_pokok_prev > 0
+                              ? ((diff / entry.gaji_pokok_prev) * 100).toFixed(1)
+                              : null;
+                          return (
+                            <div
+                              key={entry.id}
+                              className="p-3 rounded-xl bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3 text-xs"
+                            >
+                              <div className="space-y-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono font-bold text-slate-800 dark:text-slate-100">
+                                    Efektif {entry.effective_date}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800">
+                                    {entry.kategori}
+                                  </span>
+                                  {diff !== null && diff !== 0 && (
+                                    <span
+                                      className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                        diff > 0
+                                          ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                          : 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+                                      }`}
+                                    >
+                                      {diff > 0 ? '+' : ''}Rp {diff.toLocaleString('id-ID')}
+                                      {pct ? ` (${diff > 0 ? '+' : ''}${pct}%)` : ''}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-700 dark:text-slate-200">
+                                  <span>
+                                    Pokok: <strong className="font-mono">Rp {entry.gaji_pokok.toLocaleString('id-ID')}</strong>
+                                  </span>
+                                  {entry.tunjangan > 0 && (
+                                    <span>
+                                      Tunjangan: <strong className="font-mono">Rp {entry.tunjangan.toLocaleString('id-ID')}</strong>
+                                    </span>
+                                  )}
+                                  <span>
+                                    Lembur: <strong className="font-mono">Rp {entry.rate_lembur.toLocaleString('id-ID')}/jam</strong>
+                                  </span>
+                                </div>
+                                {entry.catatan && (
+                                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                    {entry.catatan}
+                                  </div>
+                                )}
+                                <div className="text-[10px] text-slate-400">
+                                  Dicatat oleh {entry.updated_by} · {new Date(entry.created_at).toLocaleDateString('id-ID')}
+                                </div>
+                              </div>
+                              {canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!window.confirm(`Hapus catatan riwayat gaji efektif ${entry.effective_date}?`)) return;
+                                    try {
+                                      const nextMap = await deleteSalaryHistoryEntry(
+                                        selectedKaryawan.nik,
+                                        entry.id,
+                                        session?.username || 'HR'
+                                      );
+                                      setSalaryHistoryMap(nextMap);
+                                      onShowToast('Catatan riwayat gaji dihapus.', 'info');
+                                    } catch (err: any) {
+                                      onShowToast('Gagal menghapus riwayat: ' + (err?.message || 'Error'), 'error');
+                                    }
+                                  }}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0"
+                                  title="Hapus catatan riwayat"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

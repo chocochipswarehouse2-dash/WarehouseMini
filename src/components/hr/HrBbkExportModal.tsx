@@ -127,6 +127,7 @@ export const HrBbkExportModal: React.FC<HrBbkExportModalProps> = ({
   const [companyAddressText, setCompanyAddressText] = useState(
     DEFAULT_BBK_COMPANY_CONFIG.companyAddressLines.join('\n')
   );
+  const [includeRincianAttachment, setIncludeRincianAttachment] = useState(true);
   const [showExtraHeader, setShowExtraHeader] = useState(false);
 
   useEffect(() => {
@@ -218,6 +219,19 @@ export const HrBbkExportModal: React.FC<HrBbkExportModalProps> = ({
           nama_rekening: bank?.nama_rekening || '',
           pph,
           subtotal,
+          totalHariDibayar: r.totalHariDibayar,
+          totalJadwalKerja: r.totalJadwalKerja,
+          gajiPokok: r.gajiPokok,
+          tunjangan: r.tunjangan,
+          totalJamLembur: r.totalJamLembur,
+          uangLembur: r.uangLembur,
+          totalPendapatanKotor: r.totalPendapatanKotor,
+          potonganTidakHadir: r.potonganTidakHadir,
+          potonganCutiIzinSakit: r.potonganCutiIzinSakit,
+          potonganTidakAbsenPulang: r.potonganTidakAbsenPulang,
+          potonganTerlambat: r.potonganTerlambat,
+          potonganKasbon: r.potonganKasbon,
+          totalPotongan: r.totalPotongan,
         };
       });
   }, [payrollRows, selectedNiks, bankMap, subtotalOverrides, pphOverrides]);
@@ -328,6 +342,9 @@ export const HrBbkExportModal: React.FC<HrBbkExportModalProps> = ({
 
     return {
       titleFilePrefix: shortLabel,
+      periodLabel: period.label,
+      periodRangeLabel: period.rangeLabel,
+      includeRincianAttachment,
       noBbk: noBbk.trim(),
       tanggal,
       jatuhTempo,
@@ -812,6 +829,11 @@ export const HrBbkExportModal: React.FC<HrBbkExportModalProps> = ({
                               }
                               className="w-32 px-2 py-1 text-right bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-mono font-bold"
                             />
+                            <div className="text-[10px] text-slate-400 font-mono mt-0.5 whitespace-nowrap">
+                              Pokok {Math.round(r.gajiPokok).toLocaleString('id-ID')}
+                              {r.uangLembur > 0 ? ` +Lbr ${Math.round(r.uangLembur).toLocaleString('id-ID')}` : ''}
+                              {r.totalPotongan > 0 ? ` −Pot ${Math.round(r.totalPotongan).toLocaleString('id-ID')}` : ''}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -824,32 +846,45 @@ export const HrBbkExportModal: React.FC<HrBbkExportModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="text-xs text-slate-600 dark:text-slate-300">
-            <span className="font-bold">{selectedItems.length}</span> karyawan dipilih · Total BBK:{' '}
-            <span className="font-mono font-black text-slate-900 dark:text-white text-sm">
-              Rp {grandTotal.toLocaleString('id-ID')}
-            </span>
+        <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex flex-col gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeRincianAttachment}
+                onChange={(e) => setIncludeRincianAttachment(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-indigo-600 cursor-pointer"
+              />
+              <span>Sertakan Lampiran Form Pengajuan &amp; Rincian Gaji (Hal. 2+ PDF / Sheet 2 Excel)</span>
+            </label>
           </div>
-          <div className="flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={handleExportXlsx}
-              disabled={selectedItems.length === 0}
-              className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131d31] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Excel BBK</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportPdf}
-              disabled={selectedItems.length === 0}
-              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-sm"
-            >
-              <FileDown className="w-3.5 h-3.5" />
-              <span>Unduh PDF BBK</span>
-            </button>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs text-slate-600 dark:text-slate-300">
+              <span className="font-bold">{selectedItems.length}</span> karyawan dipilih · Total BBK:{' '}
+              <span className="font-mono font-black text-slate-900 dark:text-white text-sm">
+                Rp {grandTotal.toLocaleString('id-ID')}
+              </span>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleExportXlsx}
+                disabled={selectedItems.length === 0}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131d31] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Excel BBK + Rincian</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportPdf}
+                disabled={selectedItems.length === 0}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-sm"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                <span>Unduh PDF BBK</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

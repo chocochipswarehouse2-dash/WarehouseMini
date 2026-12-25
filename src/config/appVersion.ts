@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.4.0",
-  "versionCode": 40400,
+  "version": "v4.5.0",
+  "versionCode": 40500,
   "buildDate": "25 Desember 2026",
-  "buildHash": "wms-261225-v40400-1945",
-  "releaseTitle": "WMS v4.4.0 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261225-v40500-2037",
+  "releaseTitle": "WMS v4.5.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Fitur Rekap Pengajuan Pembayaran Gaji (BBK Finance) & Nomor Rekening Karyawan, penyatuan halaman Presensi+Roster dan Karyawan+Rekap Gaji sesuai role akses, serta proteksi Slip Gaji karyawan agar tidak dapat dicetak."
+    "Riwayat Gaji Permanen bertanggal efektif (tengah siklus hitung penuh), lampiran Form Pengajuan & Rincian Pembayaran Gaji pada PDF/Excel BBK, serta aturan minimal lembur 30 menit (<20 menit tidak dihitung)."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.4.0",
+    "versionCode": 40400,
+    "buildDate": "25 Desember 2026",
+    "buildHash": "wms-261225-v40400-1945",
+    "releaseTitle": "WMS v4.4.0 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Fitur Rekap Pengajuan Pembayaran Gaji (BBK Finance) & Nomor Rekening Karyawan, penyatuan halaman Presensi+Roster dan Karyawan+Rekap Gaji sesuai role akses, serta proteksi Slip Gaji karyawan agar tidak dapat dicetak."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.3.4",
     "versionCode": 40304,
@@ -103,17 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.2.4 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Sembunyikan deskripsi alur & panduan AI-slop di seluruh halaman ke tombol info rapi PageInfoButton"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.2.3",
-    "versionCode": 40203,
-    "buildDate": "23 Desember 2026",
-    "buildHash": "wms-261223-v40203-0845",
-    "releaseTitle": "WMS v4.2.3 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Tambah tombol copy No. Pesanan di Manual/Alter & input resi satuan inline langsung di halaman meniru Deskripsi JNE"
     ],
     "minSupportedVersion": "v2.0.0"
   }

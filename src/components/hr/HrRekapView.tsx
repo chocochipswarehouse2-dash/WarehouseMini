@@ -49,6 +49,11 @@ import {
 import { KaryawanView } from './KaryawanView';
 import { HrBbkExportModal } from './HrBbkExportModal';
 import {
+  fetchSalaryHistoryMap,
+  resolveEffectiveSalaryForPeriod,
+  type SalaryHistoryMap,
+} from '../../services/hrSalaryHistoryService';
+import {
   updateLemburStatus,
   updateLemburRecord,
   deleteLemburRecord,
@@ -194,6 +199,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
   const [loading, setLoading] = useState<boolean>(false);
 
   const [karyawanList, setKaryawanList] = useState<KaryawanRecord[]>([]);
+  const [salaryHistoryMap, setSalaryHistoryMap] = useState<SalaryHistoryMap>({});
   const [presensiList, setPresensiList] = useState<PresensiRecord[]>([]);
   const [lemburList, setLemburList] = useState<LemburRecord[]>([]);
   const [cutiList, setCutiList] = useState<PerijinanCutiRecord[]>([]);
@@ -204,15 +210,19 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
     if (!isAdmin) return;
     setLoading(true);
     try {
-      const [karyawans, payrollMaster, presensis, lemburs, cutis, rosters, izins] = await Promise.all([
+      const [karyawans, payrollMaster, salHistMap, presensis, lemburs, cutis, rosters, izins] = await Promise.all([
         fetchKaryawanDirectory(),
         canSeeSalary ? fetchKaryawanPayrollMaster().catch(() => []) : Promise.resolve([]),
+        canSeeSalary ? fetchSalaryHistoryMap().catch(() => ({})) : Promise.resolve({}),
         fetchPresensiRange(startDate, endDate),
         fetchLemburRecords(undefined, startDate, endDate),
         fetchCutiRecords(undefined, startDate, endDate),
         fetchRosterShiftList(undefined, startDate, endDate),
         fetchIzinPulangAwalList(undefined, startDate, endDate),
       ]);
+      if (canSeeSalary) {
+        setSalaryHistoryMap(salHistMap as SalaryHistoryMap);
+      }
 
       const payByNik = new Map<string, KaryawanRecord>();
       payrollMaster.forEach((p) => payByNik.set(String(p.nik || '').trim().toUpperCase(), p));
@@ -673,12 +683,23 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
   }, [filteredKaryawan, kpiBatchMap]);
 
   // Kalkulasi Gaji Bulanan (Siklus Periode 26 Bulan Lalu – 25 Bulan Berjalan; Jadwal Shift Tetap 1 – Akhir Bulan)
+  // Resolusi gaji efektif berdasarkan Riwayat Gaji Permanen (aturan: efektif di tengah siklus = hitung full)
   const monthlyPayroll = useMemo(() => {
+    const effectiveKaryawan = filteredKaryawan.map((k) => {
+      const nikKey = String(k.nik || '').trim().toUpperCase();
+      const resolved = resolveEffectiveSalaryForPeriod(k, salaryHistoryMap[nikKey], endDate);
+      return {
+        ...k,
+        gaji_pokok: resolved.gaji_pokok,
+        tunjangan: resolved.tunjangan,
+        rate_lembur: resolved.rate_lembur,
+      };
+    });
     return calculateMonthlyPayroll({
       monthKey: matchingPayrollPeriod?.monthKey || selectedPayrollMonth,
       startDateOverride: startDate,
       endDateOverride: endDate,
-      karyawanList: filteredKaryawan,
+      karyawanList: effectiveKaryawan,
       presensiList,
       rosterList,
       lemburList,
@@ -700,6 +721,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
     startDate,
     endDate,
     filteredKaryawan,
+    salaryHistoryMap,
     presensiList,
     rosterList,
     lemburList,

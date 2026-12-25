@@ -485,8 +485,10 @@ export function buildDetailedHrReport({
 
     myLembur.forEach((l) => {
       const durasi = Number(l.durasi_jam) || 0;
+      const durasiMenit = Math.round(durasi * 60);
       const uang = Number(l.total_lembur) || 0;
-      if (l.status === 'Disetujui') {
+      // Aturan lembur: di bawah 20 menit tidak dihitung sebagai lembur
+      if (l.status === 'Disetujui' && durasiMenit >= 20) {
         totalJamLembur += durasi;
         totalUangLembur += uang;
       }
