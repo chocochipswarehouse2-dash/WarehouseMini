@@ -528,6 +528,7 @@ export function calculateMonthlyPayroll({
   lemburList,
   cutiList,
   izinPulangAwalList = [],
+  kasbonByNik,
   config = {},
 }: {
   /** Target bulan gaji dalam format 'YYYY-MM', contoh: '2026-11' (26 Okt – 25 Nov 2026) */
@@ -542,6 +543,8 @@ export function calculateMonthlyPayroll({
   lemburList: LemburRecord[];
   cutiList: PerijinanCutiRecord[];
   izinPulangAwalList?: IzinPulangAwalRecord[];
+  /** Opsional: jadwal potongan kasbon terstruktur per NIK untuk periode ini */
+  kasbonByNik?: Record<string, { potonganPeriode: number; sisaSaldoTotal: number }>;
   config?: MonthlyPayrollConfig;
 }): MonthlyPayrollResult {
   const basePeriod = getPayrollPeriodByMonthKey(monthKey);
@@ -679,7 +682,9 @@ export function calculateMonthlyPayroll({
     const gajiPokokBulanan = Math.max(0, Number(emp?.gaji_pokok) || 0);
     const tunjanganBulanan = Math.max(0, Number(emp?.tunjangan) || 0);
     const rateLembur = Math.max(0, Number(emp?.rate_lembur) || 10000);
-    const saldoKasbon = Math.max(0, Number(emp?.saldo_kasbon) || 0);
+    const structuredKasbon = kasbonByNik?.[nikUpper];
+    const legacySaldoKasbon = Math.max(0, Number(emp?.saldo_kasbon) || 0);
+    const saldoKasbon = structuredKasbon ? structuredKasbon.sisaSaldoTotal : legacySaldoKasbon;
 
     const rawJoinDate = (emp?.tgl_bergabung || '').trim();
     const joinDate = /^\d{4}-\d{2}-\d{2}$/.test(rawJoinDate) ? rawJoinDate : '';
@@ -1029,7 +1034,8 @@ export function calculateMonthlyPayroll({
     const potonganBolos = potonganTidakHadir + potonganCutiIzinSakit + potonganTidakAbsenPulang;
     const totalHariBolos = totalTidakHadirTanpaAbsen + totalTidakAbsenPulang;
 
-    const potonganKasbon = resolvedConfig.sertakanPotonganKasbon ? saldoKasbon : 0;
+    const scheduledKasbonAmount = structuredKasbon ? structuredKasbon.potonganPeriode : legacySaldoKasbon;
+    const potonganKasbon = resolvedConfig.sertakanPotonganKasbon ? scheduledKasbonAmount : 0;
 
     const totalPendapatanKotor = gajiPokok + tunjangan + uangLembur;
     const totalPotongan =

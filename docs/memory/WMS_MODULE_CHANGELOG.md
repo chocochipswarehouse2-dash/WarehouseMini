@@ -4,6 +4,12 @@
 
 ---
 
+## v4.6.0 — 25 Desember 2026
+- **Modul Kasbon Karyawan End-to-End (Cicilan & Potong Full Otomatis ke Kalkulasi Gaji, Slip & BBK) (`src/services/hrKasbonService.ts`, `src/components/hr/HrKasbonTab.tsx`, `src/utils/hrPayrollUtils.ts`, `src/components/hr/HrRekapView.tsx`)**:
+  - Menambahkan tab **`Kasbon`** di dalam menu **`Karyawan, Rekap & Gaji`** (khusus role berizin `action_hr_view_salary` / Superadmin, tersimpan di `wms_system_docs` `hr_karyawan_kasbon_v1` tanpa migrasi SQL).
+  - Mendukung 2 skema pemotongan: **Potong Full (1x)** pada periode gaji tertentu, atau **Cicil Bertahap (2–24 periode)** dengan pembagian otomatis dan jadwal/nominal per periode yang bisa diedit manual.
+  - Terintegrasi otomatis ke **`Kalkulasi Gaji`** (`calculateMonthlyPayroll` + checkbox `Potong Saldo Kasbon` aktif default), **Slip Gaji**, dan **`Deduction` / total transfer BBK Finance**, serta otomatis menandai cicilan periode berjalan sebagai **`Terpotong Gaji`** saat HR klik **`Publish Slip Gaji`** (plus opsi **`Lunasi Tunai`** / **`Bayar Tunai`** bila karyawan melunasi di luar potong gaji).
+
 ## v4.5.2 — 25 Desember 2026
 - **Format Lengkap 3 Halaman Pengajuan Gaji Finance: BBK + Surat Pengajuan & Perhitungan Gaji per Divisi + Rincian Lembur (`src/services/hrBbkService.ts`, `src/components/hr/HrBbkExportModal.tsx`, `src/components/hr/HrRekapView.tsx`)**:
   - **Halaman 1 (A4 Landscape — BBK)**: format nomor rekening menampilkan nama pemilik bila berbeda (`5540483941 (Effendy)`).

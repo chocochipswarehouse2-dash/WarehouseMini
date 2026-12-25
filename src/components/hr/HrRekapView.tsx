@@ -39,6 +39,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
+  Banknote,
 } from 'lucide-react';
 import {
   canAccessHrRekapGaji,
@@ -48,11 +49,19 @@ import {
 } from '../../services/permissions';
 import { KaryawanView } from './KaryawanView';
 import { HrBbkExportModal } from './HrBbkExportModal';
+import { HrKasbonTab } from './HrKasbonTab';
 import {
   fetchSalaryHistoryMap,
   resolveEffectiveSalaryForPeriod,
   type SalaryHistoryMap,
 } from '../../services/hrSalaryHistoryService';
+import {
+  fetchKasbonRecords,
+  computePeriodKasbonDeductionsByNik,
+  markPeriodKasbonDeductedForNiks,
+  computeKasbonProgress,
+  type KasbonRecord,
+} from '../../services/hrKasbonService';
 import {
   updateLemburStatus,
   updateLemburRecord,
@@ -119,7 +128,7 @@ import {
 interface HrRekapViewProps {
   session: UserSession | null;
   onShowToast: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
-  initialTab?: 'karyawan' | 'ringkasan' | 'gaji' | 'kpi' | 'lembur' | 'cuti' | 'absensi';
+  initialTab?: 'karyawan' | 'ringkasan' | 'gaji' | 'kasbon' | 'kpi' | 'lembur' | 'cuti' | 'absensi';
 }
 
 export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, initialTab }) => {
@@ -150,7 +159,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
   const [potongGajiCutiIzinSakit, setPotongGajiCutiIzinSakit] = useState<boolean>(true);
   const [toleransiTerlambatMenit, setToleransiTerlambatMenit] = useState<number>(30);
   const [potonganTerlambatPerKejadian, setPotonganTerlambatPerKejadian] = useState<number>(5000);
-  const [sertakanPotonganKasbon, setSertakanPotonganKasbon] = useState<boolean>(false);
+  const [sertakanPotonganKasbon, setSertakanPotonganKasbon] = useState<boolean>(true);
   const [showSalaryNumbers, setShowSalaryNumbers] = useState<boolean>(true);
 
   // Publish Slip Gaji (Supabase Cloud Visibility Control)
@@ -172,13 +181,13 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [presensiShiftFilter, setPresensiShiftFilter] = useState<string>('ALL');
   const [presensiStatusFilter, setPresensiStatusFilter] = useState<string>('ALL');
-  const [activeTab, setActiveTab] = useState<'karyawan' | 'ringkasan' | 'gaji' | 'kpi' | 'lembur' | 'cuti' | 'absensi'>(() => {
+  const [activeTab, setActiveTab] = useState<'karyawan' | 'ringkasan' | 'gaji' | 'kasbon' | 'kpi' | 'lembur' | 'cuti' | 'absensi'>(() => {
     if (initialTab) return initialTab;
     if (!isAdmin && canViewKaryawan) return 'karyawan';
     return (
       getSavedModuleSubTab(
         'hr_rekap',
-        ['karyawan', 'ringkasan', 'gaji', 'kpi', 'lembur', 'cuti', 'absensi'] as const
+        ['karyawan', 'ringkasan', 'gaji', 'kasbon', 'kpi', 'lembur', 'cuti', 'absensi'] as const
       ) || 'ringkasan'
     );
   });
@@ -200,6 +209,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
 
   const [karyawanList, setKaryawanList] = useState<KaryawanRecord[]>([]);
   const [salaryHistoryMap, setSalaryHistoryMap] = useState<SalaryHistoryMap>({});
+  const [kasbonRecords, setKasbonRecords] = useState<KasbonRecord[]>([]);
   const [presensiList, setPresensiList] = useState<PresensiRecord[]>([]);
   const [lemburList, setLemburList] = useState<LemburRecord[]>([]);
   const [cutiList, setCutiList] = useState<PerijinanCutiRecord[]>([]);
@@ -210,10 +220,11 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
     if (!isAdmin) return;
     setLoading(true);
     try {
-      const [karyawans, payrollMaster, salHistMap, presensis, lemburs, cutis, rosters, izins] = await Promise.all([
+      const [karyawans, payrollMaster, salHistMap, kasbonData, presensis, lemburs, cutis, rosters, izins] = await Promise.all([
         fetchKaryawanDirectory(),
         canSeeSalary ? fetchKaryawanPayrollMaster().catch(() => []) : Promise.resolve([]),
         canSeeSalary ? fetchSalaryHistoryMap().catch(() => ({})) : Promise.resolve({}),
+        canSeeSalary ? fetchKasbonRecords().catch(() => []) : Promise.resolve([]),
         fetchPresensiRange(startDate, endDate),
         fetchLemburRecords(undefined, startDate, endDate),
         fetchCutiRecords(undefined, startDate, endDate),
@@ -222,6 +233,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
       ]);
       if (canSeeSalary) {
         setSalaryHistoryMap(salHistMap as SalaryHistoryMap);
+        setKasbonRecords(kasbonData as KasbonRecord[]);
       }
 
       const payByNik = new Map<string, KaryawanRecord>();
@@ -682,6 +694,18 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
     return list;
   }, [filteredKaryawan, kpiBatchMap]);
 
+  const targetPayrollMonthKey = matchingPayrollPeriod?.monthKey || selectedPayrollMonth;
+
+  const periodKasbonByNik = useMemo(
+    () => computePeriodKasbonDeductionsByNik(kasbonRecords, targetPayrollMonthKey),
+    [kasbonRecords, targetPayrollMonthKey]
+  );
+
+  const activeKasbonCount = useMemo(
+    () => kasbonRecords.filter((r) => computeKasbonProgress(r).derivedStatus === 'aktif').length,
+    [kasbonRecords]
+  );
+
   // Kalkulasi Gaji Bulanan (Siklus Periode 26 Bulan Lalu – 25 Bulan Berjalan; Jadwal Shift Tetap 1 – Akhir Bulan)
   // Resolusi gaji efektif berdasarkan Riwayat Gaji Permanen (aturan: efektif di tengah siklus = hitung full)
   const monthlyPayroll = useMemo(() => {
@@ -696,7 +720,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
       };
     });
     return calculateMonthlyPayroll({
-      monthKey: matchingPayrollPeriod?.monthKey || selectedPayrollMonth,
+      monthKey: targetPayrollMonthKey,
       startDateOverride: startDate,
       endDateOverride: endDate,
       karyawanList: effectiveKaryawan,
@@ -705,6 +729,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
       lemburList,
       cutiList,
       izinPulangAwalList: izinPulangList,
+      kasbonByNik: periodKasbonByNik,
       config: {
         potonganBolosMode,
         potonganBolosNominal,
@@ -722,6 +747,8 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
     endDate,
     filteredKaryawan,
     salaryHistoryMap,
+    periodKasbonByNik,
+    targetPayrollMonthKey,
     presensiList,
     rosterList,
     lemburList,
@@ -787,6 +814,14 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
         publishedBy: session?.name || session?.username || 'HR Admin',
       });
       setPublishedPeriodDoc(updated);
+      if (sertakanPotonganKasbon && canSeeSalary) {
+        const updatedKasbon = await markPeriodKasbonDeductedForNiks(
+          monthlyPayroll.period.monthKey,
+          monthlyPayroll.rows.map((r) => r.nik),
+          session?.username || 'HR'
+        ).catch(() => null);
+        if (updatedKasbon) setKasbonRecords(updatedKasbon);
+      }
       playSuccessBeep();
       onShowToast(
         `Slip gaji periode ${monthlyPayroll.period.label} (${monthlyPayroll.rows.length} karyawan) resmi dipublikasikan!`,
@@ -1236,7 +1271,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
           </div>
         </div>
 
-        {activeTab !== 'karyawan' && (
+        {activeTab !== 'karyawan' && activeTab !== 'kasbon' && (
           <div className="flex items-center gap-2.5 flex-wrap">
             <button
               onClick={loadData}
@@ -1301,6 +1336,18 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
               icon: Wallet,
               badge: monthlyPayroll.rows.length,
             },
+            ...(canSeeSalary
+              ? [
+                  {
+                    id: 'kasbon',
+                    label: 'Kasbon Karyawan',
+                    shortLabel: 'Kasbon',
+                    desktopLabel: 'Kasbon',
+                    icon: Banknote,
+                    badge: activeKasbonCount > 0 ? activeKasbonCount : undefined,
+                  },
+                ]
+              : []),
             {
               id: 'kpi',
               label: 'KPI & Nilai Absensi',
@@ -1342,8 +1389,26 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
         <KaryawanView session={session} onShowToast={onShowToast} embedded />
       )}
 
+      {/* TAB KASBON KARYAWAN (CICILAN & POTONG FULL OTOMATIS KE GAJI) */}
+      {activeTab === 'kasbon' && canSeeSalary && (
+        <HrKasbonTab
+          session={session}
+          karyawanList={karyawanList}
+          kasbonRecords={kasbonRecords}
+          activePeriodMonthKey={targetPayrollMonthKey}
+          loading={loading}
+          onRefresh={() => {
+            fetchKasbonRecords(true)
+              .then((list) => setKasbonRecords(list))
+              .catch(() => {});
+          }}
+          onRecordsChanged={(nextList) => setKasbonRecords(nextList)}
+          onShowToast={onShowToast}
+        />
+      )}
+
       {/* FILTER BAR (khusus tab Rekap & Gaji) */}
-      {activeTab !== 'karyawan' && (
+      {activeTab !== 'karyawan' && activeTab !== 'kasbon' && (
       <>
       <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-sm space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-3">

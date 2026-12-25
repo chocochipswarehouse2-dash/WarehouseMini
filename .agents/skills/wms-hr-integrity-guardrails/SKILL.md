@@ -86,3 +86,6 @@ Validasi harus dijalankan **ganda**: instan di UI (0 byte egress dari state memo
 7. **Riwayat Gaji Permanen & Lampiran Rincian Pengajuan BBK (`v4.5.0`)**:
    - Riwayat gaji permanen bertanggal efektif disimpan di `wms_system_docs` (`hr_karyawan_salary_history_v1`, hanya untuk `canViewHrSalary`); resolusi `resolveEffectiveSalaryForPeriod` menerapkan aturan **tengah siklus hitung penuh** (`effective_date <= period.endDate`).
    - Export BBK Finance (`exportPayrollBbkToPdf` & `exportPayrollBbkToXlsx`) wajib menyertakan lampiran **Form Pengajuan & Rincian Pembayaran Gaji** (Hal. 2+ PDF / Sheet 2 Excel) sebagai dasar verifikasi Finance.
+8. **Kasbon Karyawan Terjadwal — Full & Cicilan (`v4.6.0`)**:
+   - Data kasbon karyawan & jadwal cicilan per `monthKey` (`YYYY-MM`) disimpan di `wms_system_docs` (`hr_karyawan_kasbon_v1`, khusus `canViewHrSalary`).
+   - Cicilan berstatus `terjadwal` / `terpotong` pada `monthKey` otomatis masuk ke `potonganKasbon` di `calculateMonthlyPayroll` (serta `Deduction` di BBK); cicilan `lunas_tunai` & `dibatalkan` dikecualikan dari potong gaji. Saat HR klik **Publish Slip Gaji**, cicilan `terjadwal` periode tersebut otomatis ditandai `terpotong`.
