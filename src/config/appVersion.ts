@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.3.4",
-  "versionCode": 40304,
+  "version": "v4.4.0",
+  "versionCode": 40400,
   "buildDate": "25 Desember 2026",
-  "buildHash": "wms-261225-v40304-1848",
-  "releaseTitle": "WMS v4.3.4 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261225-v40400-1945",
+  "releaseTitle": "WMS v4.4.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Hapus blok TTD dari PDF Kargo, rapikan lampiran foto (default 1 foto penuh/halaman + opsi 2 adaptif) & tambah pratinjau putar foto di modal Export"
+    "Fitur Rekap Pengajuan Pembayaran Gaji (BBK Finance) & Nomor Rekening Karyawan, penyatuan halaman Presensi+Roster dan Karyawan+Rekap Gaji sesuai role akses, serta proteksi Slip Gaji karyawan agar tidak dapat dicetak."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.3.4",
+    "versionCode": 40304,
+    "buildDate": "25 Desember 2026",
+    "buildHash": "wms-261225-v40304-1848",
+    "releaseTitle": "WMS v4.3.4 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Hapus blok TTD dari PDF Kargo, rapikan lampiran foto (default 1 foto penuh/halaman + opsi 2 adaptif) & tambah pratinjau putar foto di modal Export"
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.3.3",
     "versionCode": 40303,
@@ -103,17 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
     "releaseTitle": "WMS v4.2.3 — Pembaruan Sistem & Optimasi Operasional",
     "releaseNotes": [
       "Tambah tombol copy No. Pesanan di Manual/Alter & input resi satuan inline langsung di halaman meniru Deskripsi JNE"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.2.2",
-    "versionCode": 40202,
-    "buildDate": "23 Desember 2026",
-    "buildHash": "wms-261223-v40202-0836",
-    "releaseTitle": "WMS v4.2.2 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Fix tabel Desktop Inventory agar 100% fluid & seluruh 11 kolom wrap rapi tanpa terpotong saat zoom in/out"
     ],
     "minSupportedVersion": "v2.0.0"
   }

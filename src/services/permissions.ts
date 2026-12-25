@@ -973,11 +973,11 @@ export const canAccessPage = (session: UserSession | null, page: ActivePage): bo
       );
     case 'perbaikan': return hasPermission(session, 'menu_ops_qc') || hasPermission(session, 'tab_ops_qc_reject') || hasPermission(session, 'tab_ops_qc_cuci') || hasPermission(session, 'tab_ops_qc_permak') || hasPermission(session, 'tab_ops_qc_defect');
     case 'karyawan': return hasPermission(session, 'menu_hr_karyawan');
-    case 'presensi': return hasPermission(session, 'menu_hr_presensi');
+    case 'presensi': return hasPermission(session, 'menu_hr_presensi') || hasPermission(session, 'menu_hr_roster');
     case 'roster_shift': return hasPermission(session, 'menu_hr_roster');
     case 'lembur_cuti': return hasPermission(session, 'menu_hr_lembur_cuti');
     case 'hr_approval': return hasPermission(session, 'menu_hr_approval');
-    case 'hr_rekap': return hasPermission(session, 'menu_hr_rekap_gaji');
+    case 'hr_rekap': return hasPermission(session, 'menu_hr_rekap_gaji') || hasPermission(session, 'menu_hr_karyawan');
     case 'cetak_label':
     case 'cetak_barcode':
       return hasPermission(session, 'action_cetak_label') || hasPermission(session, 'menu_ops_cetak_barcode') || hasPermission(session, 'action_cetak_barcode') || hasPermission(session, 'menu_ops_inventory');

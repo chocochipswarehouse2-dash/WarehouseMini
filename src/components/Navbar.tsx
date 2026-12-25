@@ -113,16 +113,14 @@ export const Navbar: React.FC<NavbarProps> = ({
       case 'perbaikan':
         return { title: 'Laporan QC', subtitle: 'Laporan QC, Perbaikan & Defect', icon: ClipboardCheck };
       case 'karyawan':
-        return { title: 'Data Karyawan', subtitle: 'Direktori & Profil Karyawan', icon: Users };
+      case 'hr_rekap':
+        return { title: 'Karyawan, Rekap & Gaji', subtitle: 'Data Karyawan, Rekap Absensi, Payroll & BBK', icon: BarChart3 };
       case 'presensi':
-        return { title: 'Presensi & Shift Saya', subtitle: 'Live Clock & Presensi Harian', icon: Clock };
       case 'roster_shift':
-        return { title: 'Jadwal Roster Shift', subtitle: 'Jadwal Kerja Tim Gudang', icon: Calendar };
+        return { title: 'Presensi & Jadwal Roster', subtitle: 'Presensi Harian, Jadwal Shift Tim & Slip Pribadi', icon: Clock };
       case 'lembur_cuti':
       case 'hr_approval':
         return { title: 'Lembur, Cuti & Approval', subtitle: 'Pengajuan Mandiri & Persetujuan Tim Operasional', icon: Zap };
-      case 'hr_rekap':
-        return { title: 'Rekap & Laporan Karyawan', subtitle: 'Rekap Lembur, Cuti & Absensi Karyawan', icon: BarChart3 };
       case 'roadmap':
         return { title: 'Roadmap & Fitur', subtitle: 'Pantau & Request Fitur', icon: Map };
       case 'supabase_migration':

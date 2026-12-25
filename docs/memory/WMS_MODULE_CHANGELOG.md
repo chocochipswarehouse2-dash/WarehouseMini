@@ -4,6 +4,14 @@
 
 ---
 
+## v4.4.0 — 25 Desember 2026
+- **Nomor Rekening Karyawan, Rekap Pengajuan Pembayaran Gaji (BBK Finance), Penyatuan Halaman HR & Kunci Cetak Slip Karyawan (`src/services/hrBbkService.ts`, `src/components/hr/HrBbkExportModal.tsx`, `src/components/hr/KaryawanView.tsx`, `src/components/hr/HrRekapView.tsx`, `src/components/hr/PresensiView.tsx`, `src/components/Sidebar.tsx`, `src/App.tsx`, `src/services/permissions.ts`)**:
+  - **Nomor Rekening di Data Karyawan**: menambahkan field `Bank`, `No. Rekening`, dan `Atas Nama (Opsional)` pada form & detail `KaryawanView` (hanya tampil & tersimpan untuk role berizin `action_hr_view_salary` / Superadmin via `wms_system_docs` `hr_karyawan_bank_accounts_v1`, 0 migrasi SQL & 0 kebocoran ke direktori umum).
+  - **Pengajuan Pembayaran Gaji — Bukti Bank Keluar (BBK)**: menambahkan tombol **`Pengajuan BBK`** di tab `Kalkulasi Gaji` (`HrRekapView`) lengkap dengan filter/checklist karyawan per divisi, edit nomor rekening inline langsung di tabel, input PPH/Subtotal/Tanggal/Jatuh Tempo/Keterangan 2 baris/Kop Alamat/opsional TTD Pemohon, serta export **PDF BBK** (format alami formulir Finance A4 Landscape tanpa AI slop) & **Excel BBK (.xlsx)**.
+  - **Penyatuan 1 Halaman Presensi & Jadwal Roster**: menggabungkan `Presensi` & `Jadwal Roster Tim` ke 1 halaman (`PresensiView` + tab lazy `Jadwal Roster`) dan 1 menu sidebar **`Presensi & Jadwal Roster`** dengan tetap mematuhi pembatasan akses `menu_hr_presensi`, `menu_hr_roster`, dan `menu_hr_roster_manage`.
+  - **Penyatuan 1 Halaman Data Karyawan & Rekap & Gaji**: menggabungkan `Data Karyawan` & `Rekap & Gaji` ke 1 halaman (`HrRekapView` + tab `Data Karyawan`) dan 1 menu sidebar **`Karyawan, Rekap & Gaji`** — akun yang hanya punya `menu_hr_karyawan` tetap hanya melihat Direktori Karyawan (0 byte egress payroll).
+  - **Slip Gaji Tidak Bisa Dicetak oleh Karyawan**: menghapus tombol `Cetak Slip` di tab `Slip Gaji Saya` (`PresensiView.tsx`) serta menambahkan `print:hidden select-none` agar karyawan hanya dapat melihat slip gaji di aplikasi.
+
 ## v4.3.4 — 24 Desember 2026
 - **Rapikan PDF Tagihan Kargo (Hapus Blok TTD, Default 1 Foto Penuh/Halaman & Pratinjau Putar Foto di Modal Export) (`src/services/kargoRekapService.ts`, `src/components/KargoRekapTab.tsx`)**:
   - Menghapus blok tanda tangan 3 kolom (`Diajukan Oleh / Diperiksa Oleh / Disetujui Oleh`) dari PDF Kargo.

@@ -5606,13 +5606,13 @@ export default function App() {
                           />
                         )}
                         {pageKey === 'karyawan' && (
-                          <KaryawanView session={session} onShowToast={showToast} />
+                          <HrRekapView session={session} onShowToast={showToast} initialTab="karyawan" />
                         )}
                         {pageKey === 'presensi' && (
                           <PresensiView session={session} onShowToast={showToast} />
                         )}
                         {pageKey === 'roster_shift' && (
-                          <RosterShiftView session={session} onShowToast={showToast} />
+                          <PresensiView session={session} onShowToast={showToast} initialTab="roster" />
                         )}
                         {pageKey === 'lembur_cuti' && (
                           <LemburCutiView session={session} onShowToast={showToast} />
@@ -5846,9 +5846,9 @@ export default function App() {
                       onRefreshCatalog={loadProducts}
                     />
                   )}
-                  {companionPage === 'karyawan' && <KaryawanView session={session} onShowToast={showToast} />}
+                  {companionPage === 'karyawan' && <HrRekapView session={session} onShowToast={showToast} initialTab="karyawan" />}
                   {companionPage === 'presensi' && <PresensiView session={session} onShowToast={showToast} />}
-                  {companionPage === 'roster_shift' && <RosterShiftView session={session} onShowToast={showToast} />}
+                  {companionPage === 'roster_shift' && <PresensiView session={session} onShowToast={showToast} initialTab="roster" />}
                   {companionPage === 'lembur_cuti' && <LemburCutiView session={session} onShowToast={showToast} />}
                   {companionPage === 'hr_approval' && <HrApprovalView session={session} onShowToast={showToast} />}
                   {companionPage === 'hr_rekap' && <HrRekapView session={session} onShowToast={showToast} />}

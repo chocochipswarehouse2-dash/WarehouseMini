@@ -38,9 +38,9 @@ import {
   Search,
   Filter,
   Wallet,
-  Printer,
   RefreshCw,
 } from 'lucide-react';
+import { RosterShiftView } from './RosterShiftView';
 import {
   UserSession,
   PresensiRecord,
@@ -102,6 +102,7 @@ import {
 interface PresensiViewProps {
   session: UserSession | null;
   onShowToast: (msg: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
+  initialTab?: 'harian' | 'roster' | 'kpi' | 'tukar_shift' | 'log' | 'slip_gaji';
 }
 
 const formatClockTime = (d: Date = new Date()): string => {
@@ -149,7 +150,7 @@ const LiveDigitalClock: React.FC = React.memo(() => {
   );
 });
 
-export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast }) => {
+export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast, initialTab }) => {
   const [currentMinute, setCurrentMinute] = useState<string>(() => formatClockTime().slice(0, 5));
   const [todayIso, setTodayIso] = useState<string>(() => formatTodayIso());
 
@@ -180,13 +181,43 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
   const [capturingAdminGps, setCapturingAdminGps] = useState<boolean>(false);
   const [mapPickerTargetIndex, setMapPickerTargetIndex] = useState<number | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'harian' | 'kpi' | 'tukar_shift' | 'log' | 'slip_gaji'>(() =>
-    getSavedModuleSubTab(
-      'hr_presensi',
-      ['harian', 'kpi', 'tukar_shift', 'log', 'slip_gaji'] as const,
-      session?.username
-    ) || 'harian'
-  );
+  const canViewPresensiPerm =
+    isSuperadmin(session) ||
+    session?.role === 'Super Admin' ||
+    session?.role === 'Manager' ||
+    hasPermission(session, 'menu_hr_karyawan') ||
+    hasPermission(session, 'menu_hr_approval') ||
+    hasPermission(session, 'menu_hr_presensi');
+  const canViewRosterPerm =
+    isSuperadmin(session) ||
+    session?.role === 'Super Admin' ||
+    session?.role === 'Manager' ||
+    hasPermission(session, 'menu_hr_roster');
+
+  const [activeTab, setActiveTab] = useState<'harian' | 'roster' | 'kpi' | 'tukar_shift' | 'log' | 'slip_gaji'>(() => {
+    if (initialTab) {
+      if (initialTab === 'roster' && canViewRosterPerm) return 'roster';
+      if (initialTab !== 'roster' && canViewPresensiPerm) return initialTab;
+    }
+    if (!canViewPresensiPerm && canViewRosterPerm) return 'roster';
+    return (
+      getSavedModuleSubTab(
+        'hr_presensi',
+        ['harian', 'roster', 'kpi', 'tukar_shift', 'log', 'slip_gaji'] as const,
+        session?.username
+      ) || 'harian'
+    );
+  });
+
+  useEffect(() => {
+    if (initialTab) {
+      if (initialTab === 'roster' && canViewRosterPerm) {
+        setActiveTab('roster');
+      } else if (initialTab !== 'roster' && canViewPresensiPerm) {
+        setActiveTab(initialTab);
+      }
+    }
+  }, [initialTab, canViewPresensiPerm, canViewRosterPerm]);
 
   useEffect(() => {
     saveModuleSubTab('hr_presensi', activeTab, session?.username);
@@ -532,77 +563,6 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
     } finally {
       setLoadingMyPayslip(false);
     }
-  };
-
-  const handlePrintMyPayslip = (slip: PublishedEmployeePayslip) => {
-    const win = window.open('', '_blank');
-    if (!win) {
-      onShowToast('Popup terblokir, izinkan popup browser untuk mencetak slip gaji.', 'warning');
-      return;
-    }
-    win.document.write(`
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Slip Gaji ${slip.nama} - ${slip.payrollPeriodLabel}</title>
-        <style>
-          @page { size: A4; margin: 14mm; }
-          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; padding: 16px; }
-          .head { display: flex; justify-content: space-between; border-bottom: 2px solid #4f46e5; padding-bottom: 10px; margin-bottom: 14px; }
-          .title { font-size: 18px; font-weight: 800; }
-          .sub { font-size: 12px; color: #475569; }
-          table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 12px; }
-          th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
-          th { background: #f8fafc; font-size: 11px; text-transform: uppercase; }
-          .right { text-align: right; font-family: monospace; font-weight: 700; }
-          .total { background: #eef2ff; font-weight: 800; font-size: 14px; }
-        </style>
-      </head>
-      <body>
-        <div class="head">
-          <div>
-            <div class="title">SLIP GAJI KARYAWAN — CHOCOCHIPS WMS</div>
-            <div class="sub">Periode ${slip.payrollPeriodLabel} (${slip.rangeLabel})</div>
-          </div>
-          <div style="text-align:right;" class="sub">
-            <div><b>${slip.nama}</b> (${slip.nik})</div>
-            <div>${slip.divisi} · ${slip.jabatan}</div>
-          </div>
-        </div>
-        ${
-          slip.isProrataKaryawanBaru
-            ? `<div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:8px;padding:8px 10px;margin-bottom:12px;font-size:11px;color:#312e81;">
-                <b>Karyawan Baru · Perhitungan Prorata (Join: ${slip.tglBergabung || '-'})</b><br/>
-                Status Pra-Join (${slip.praJoinLabel || `${slip.totalHariBelumBergabung || 0} hari`}): <b>Belum Bergabung (Pra-Join)</b> — tidak dihitung Bolos.<br/>
-                Gaji Pokok &amp; Tunjangan diprorata <b>${slip.totalJadwalKerja}/${slip.totalHariKerjaPeriodePenuh || slip.totalJadwalKerja} hari kerja</b>.
-              </div>`
-            : ''
-        }
-        <table>
-          <tr><th>Komponen Pendapatan</th><th class="right">Nominal</th></tr>
-          <tr><td>Gaji Pokok${slip.isProrataKaryawanBaru ? ` (Prorata ${slip.totalJadwalKerja}/${slip.totalHariKerjaPeriodePenuh || slip.totalJadwalKerja}h)` : ''}</td><td class="right">Rp ${slip.gajiPokok.toLocaleString('id-ID')}</td></tr>
-          <tr><td>Tunjangan${slip.isProrataKaryawanBaru && (slip.tunjanganBulanan || 0) > 0 ? ' (Prorata)' : ''}</td><td class="right">Rp ${slip.tunjangan.toLocaleString('id-ID')}</td></tr>
-          <tr><td>Upah Lembur ACC (${slip.totalJamLembur} Jam)</td><td class="right">Rp ${slip.uangLembur.toLocaleString('id-ID')}</td></tr>
-          <tr class="total"><td>Total Pendapatan Kotor</td><td class="right">Rp ${slip.totalPendapatanKotor.toLocaleString('id-ID')}</td></tr>
-        </table>
-        <table>
-          <tr><th>Komponen Potongan</th><th class="right">Nominal</th></tr>
-          <tr><td>Denda Datang Tidak Absen Pulang (${slip.totalTidakAbsenPulang}x)</td><td class="right">-Rp ${slip.potonganTidakAbsenPulang.toLocaleString('id-ID')}</td></tr>
-          <tr><td>Potongan Tidak Hadir Tanpa Absen (${slip.totalTidakHadirTanpaAbsen}/26 × Gaji Pokok)</td><td class="right">-Rp ${slip.potonganTidakHadir.toLocaleString('id-ID')}</td></tr>
-          <tr><td>Potongan Cuti / Izin / Sakit Unpaid (${slip.totalHariCutiIzinSakit}/26 × Gaji Pokok)</td><td class="right">-Rp ${slip.potonganCutiIzinSakit.toLocaleString('id-ID')}</td></tr>
-          <tr><td>Potongan Terlambat &gt;${slip.toleransiTerlambatMenit} mnt (${slip.totalHariTerlambatDipotong} hari)</td><td class="right">-Rp ${slip.potonganTerlambat.toLocaleString('id-ID')}</td></tr>
-          <tr><td>Potongan Kasbon</td><td class="right">-Rp ${slip.potonganKasbon.toLocaleString('id-ID')}</td></tr>
-          <tr class="total"><td>Total Potongan</td><td class="right">-Rp ${slip.totalPotongan.toLocaleString('id-ID')}</td></tr>
-        </table>
-        <table>
-          <tr class="total"><td>GAJI BERSIH (TAKE-HOME PAY)</td><td class="right">Rp ${slip.gajiBersih.toLocaleString('id-ID')}</td></tr>
-        </table>
-        <div class="sub">Dipublikasikan oleh ${slip.publishedBy} pada ${new Date(slip.publishedAt).toLocaleString('id-ID')}</div>
-        <script>window.onload = function() { window.print(); };</script>
-      </body>
-      </html>
-    `);
-    win.document.close();
   };
 
   const todayRoster = upcomingRoster.find((r) => r.tanggal === todayIso);
@@ -1295,8 +1255,9 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
   }, [editingPresensi?.status]);
 
   const canViewPresensi = userIsAdmin || hasPermission(session, 'menu_hr_presensi');
+  const canViewRoster = userIsAdmin || hasPermission(session, 'menu_hr_roster');
 
-  if (!canViewPresensi) {
+  if (!canViewPresensi && !canViewRoster) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white dark:bg-[#101726] border border-slate-200 dark:border-slate-800 rounded-3xl p-8 text-center shadow-lg space-y-2">
@@ -1304,10 +1265,10 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
             <ShieldAlert className="w-8 h-8" />
           </div>
           <h2 className="text-lg font-black text-slate-900 dark:text-white">
-            Akses Presensi &amp; Shift Dibatasi
+            Akses Presensi &amp; Jadwal Roster Dibatasi
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            Akun Anda (<b className="text-slate-700 dark:text-slate-200">{session?.name || session?.username}</b> - Role: <b className="text-primary-500">{session?.role}</b>) tidak memiliki hak akses untuk membuka modul <b>Presensi &amp; Shift</b>.
+            Akun Anda (<b className="text-slate-700 dark:text-slate-200">{session?.name || session?.username}</b> - Role: <b className="text-primary-500">{session?.role}</b>) tidak memiliki hak akses untuk membuka modul <b>Presensi &amp; Jadwal Roster</b>.
           </p>
         </div>
       </div>
@@ -1320,49 +1281,67 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
       <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
         <div className="min-w-0 max-w-full flex-1">
           <MobileExpandingTabs
-            ariaLabel="Tab Presensi"
+            ariaLabel="Tab Presensi & Roster"
             variant="pill"
             activeId={activeTab}
             onChange={(id) => setActiveTab(id as typeof activeTab)}
             items={[
-              {
-                id: 'harian',
-                label: 'Presensi Harian',
-                shortLabel: 'Harian',
-                icon: Clock,
-              },
-              {
-                id: 'kpi',
-                label: 'KPI Absensi Saya',
-                shortLabel: 'KPI',
-                icon: Award,
-                badge: myKpiSummary ? `${myKpiSummary.grade}` : null,
-              },
-              {
-                id: 'tukar_shift',
-                label: 'Pengajuan Tukar Shift',
-                shortLabel: 'Tukar Shift',
-                icon: ArrowRightLeft,
-                badgeDot: tukarShiftList.filter((t) => t.status === 'Diajukan').length > 0,
-              },
-              {
-                id: 'log',
-                label: 'Log Presensi',
-                shortLabel: 'Log',
-                icon: FileText,
-              },
-              {
-                id: 'slip_gaji',
-                label: 'Slip Gaji',
-                shortLabel: 'Slip Gaji',
-                icon: Wallet,
-                badge: publishedPeriods.length > 0 ? publishedPeriods.length : null,
-              },
+              ...(canViewPresensi
+                ? [
+                    {
+                      id: 'harian',
+                      label: 'Presensi Harian',
+                      shortLabel: 'Harian',
+                      icon: Clock,
+                    },
+                  ]
+                : []),
+              ...(canViewRoster
+                ? [
+                    {
+                      id: 'roster',
+                      label: 'Jadwal Roster Tim',
+                      shortLabel: 'Roster',
+                      icon: CalendarDays,
+                    },
+                  ]
+                : []),
+              ...(canViewPresensi
+                ? [
+                    {
+                      id: 'kpi',
+                      label: 'KPI Absensi Saya',
+                      shortLabel: 'KPI',
+                      icon: Award,
+                      badge: myKpiSummary ? `${myKpiSummary.grade}` : null,
+                    },
+                    {
+                      id: 'tukar_shift',
+                      label: 'Pengajuan Tukar Shift',
+                      shortLabel: 'Tukar Shift',
+                      icon: ArrowRightLeft,
+                      badgeDot: tukarShiftList.filter((t) => t.status === 'Diajukan').length > 0,
+                    },
+                    {
+                      id: 'log',
+                      label: 'Log Presensi',
+                      shortLabel: 'Log',
+                      icon: FileText,
+                    },
+                    {
+                      id: 'slip_gaji',
+                      label: 'Slip Gaji',
+                      shortLabel: 'Slip Gaji',
+                      icon: Wallet,
+                      badge: publishedPeriods.length > 0 ? publishedPeriods.length : null,
+                    },
+                  ]
+                : []),
             ]}
           />
         </div>
 
-        {userIsAdmin && (
+        {userIsAdmin && activeTab !== 'roster' && (
           <button
             type="button"
             onClick={() => {
@@ -1381,8 +1360,13 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
         )}
       </div>
 
+      {/* ================= TAB ROSTER: JADWAL ROSTER TIM (TERINTEGRASI) ================= */}
+      {activeTab === 'roster' && canViewRoster && (
+        <RosterShiftView session={session} onShowToast={onShowToast} />
+      )}
+
       {/* ================= TAB 1: PRESENSI HARIAN ================= */}
-      {activeTab === 'harian' && (
+      {activeTab === 'harian' && canViewPresensi && (
         <div className="space-y-4">
           {/* HEADER CLOCK & PROFILE BANNER */}
           <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-slate-800 to-[#1e293b] p-6 sm:p-8 text-white shadow-xl border border-slate-700/60">
@@ -2720,9 +2704,9 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
         />
       )}
 
-      {/* ================= TAB 5: SLIP GAJI SAYA (HANYA TAMPIL JIKA HR SUDAH PUBLISH) ================= */}
-      {activeTab === 'slip_gaji' && (
-        <div className="bg-white dark:bg-[#131d31] rounded-3xl p-4 sm:p-6 shadow-sm border border-slate-200 dark:border-slate-800 space-y-4">
+      {/* ================= TAB 5: SLIP GAJI SAYA (HANYA TAMPIL JIKA HR SUDAH PUBLISH, TIDAK DAPAT DICETAK KARYAWAN) ================= */}
+      {activeTab === 'slip_gaji' && canViewPresensi && (
+        <div className="bg-white dark:bg-[#131d31] rounded-3xl p-4 sm:p-6 shadow-sm border border-slate-200 dark:border-slate-800 space-y-4 print:hidden select-none">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
             <div>
               <h2 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
@@ -2730,7 +2714,7 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
                 <span>Slip Gaji Saya</span>
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Hanya menampilkan periode gaji yang telah resmi dipublikasikan oleh HR / Admin.
+                Hanya menampilkan periode gaji yang telah dipublikasikan HR (tampilan lihat saja, tidak dapat dicetak).
               </p>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
@@ -2756,16 +2740,6 @@ export const PresensiView: React.FC<PresensiViewProps> = ({ session, onShowToast
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingMyPayslip ? 'animate-spin' : ''}`} />
                 <span>Segarkan</span>
               </button>
-              {myPublishedPayslip && (
-                <button
-                  type="button"
-                  onClick={() => handlePrintMyPayslip(myPublishedPayslip)}
-                  className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Cetak Slip</span>
-                </button>
-              )}
             </div>
           </div>
 

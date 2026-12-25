@@ -228,6 +228,9 @@ export interface KaryawanRecord {
   tunjangan?: number;
   rate_lembur?: number;
   saldo_kasbon?: number;
+  bank_name?: string;
+  no_rekening?: string;
+  nama_rekening?: string;
   email?: string;
   no_hp?: string;
   tgl_lahir?: string;

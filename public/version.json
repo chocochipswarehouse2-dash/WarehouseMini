@@ -1,11 +1,11 @@
 {
-  "version": "v4.3.4",
-  "versionCode": 40304,
+  "version": "v4.4.0",
+  "versionCode": 40400,
   "buildDate": "25 Desember 2026",
-  "buildHash": "wms-261225-v40304-1848",
-  "releaseTitle": "WMS v4.3.4 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261225-v40400-1945",
+  "releaseTitle": "WMS v4.4.0 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Hapus blok TTD dari PDF Kargo, rapikan lampiran foto (default 1 foto penuh/halaman + opsi 2 adaptif) & tambah pratinjau putar foto di modal Export"
+    "Fitur Rekap Pengajuan Pembayaran Gaji (BBK Finance) & Nomor Rekening Karyawan, penyatuan halaman Presensi+Roster dan Karyawan+Rekap Gaji sesuai role akses, serta proteksi Slip Gaji karyawan agar tidak dapat dicetak."
   ],
   "minSupportedVersion": "v2.0.0"
 }

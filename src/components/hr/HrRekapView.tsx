@@ -38,12 +38,16 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  FileText,
 } from 'lucide-react';
 import {
   canAccessHrRekapGaji,
   canViewHrSalary,
+  hasPermission,
   isSuperadmin,
 } from '../../services/permissions';
+import { KaryawanView } from './KaryawanView';
+import { HrBbkExportModal } from './HrBbkExportModal';
 import {
   updateLemburStatus,
   updateLemburRecord,
@@ -110,13 +114,16 @@ import {
 interface HrRekapViewProps {
   session: UserSession | null;
   onShowToast: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
+  initialTab?: 'karyawan' | 'ringkasan' | 'gaji' | 'kpi' | 'lembur' | 'cuti' | 'absensi';
 }
 
-export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }) => {
+export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, initialTab }) => {
   const isAdmin = canAccessHrRekapGaji(session);
+  const canViewKaryawan = isSuperadmin(session) || hasPermission(session, 'menu_hr_karyawan');
   const canSeeSalary = canViewHrSalary(session);
 
   // Modal Edit States
+  const [isBbkModalOpen, setIsBbkModalOpen] = useState<boolean>(false);
   const [editingLembur, setEditingLembur] = useState<LemburRecord | null>(null);
   const [editingCuti, setEditingCuti] = useState<PerijinanCutiRecord | null>(null);
   const [editingPresensi, setEditingPresensi] = useState<PresensiRecord | null>(null);
@@ -160,9 +167,26 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [presensiShiftFilter, setPresensiShiftFilter] = useState<string>('ALL');
   const [presensiStatusFilter, setPresensiStatusFilter] = useState<string>('ALL');
-  const [activeTab, setActiveTab] = useState<'ringkasan' | 'gaji' | 'kpi' | 'lembur' | 'cuti' | 'absensi'>(() =>
-    getSavedModuleSubTab('hr_rekap', ['ringkasan', 'gaji', 'kpi', 'lembur', 'cuti', 'absensi'] as const) || 'ringkasan'
-  );
+  const [activeTab, setActiveTab] = useState<'karyawan' | 'ringkasan' | 'gaji' | 'kpi' | 'lembur' | 'cuti' | 'absensi'>(() => {
+    if (initialTab) return initialTab;
+    if (!isAdmin && canViewKaryawan) return 'karyawan';
+    return (
+      getSavedModuleSubTab(
+        'hr_rekap',
+        ['karyawan', 'ringkasan', 'gaji', 'kpi', 'lembur', 'cuti', 'absensi'] as const
+      ) || 'ringkasan'
+    );
+  });
+
+  useEffect(() => {
+    if (initialTab) {
+      if (initialTab === 'karyawan' && canViewKaryawan) {
+        setActiveTab('karyawan');
+      } else if (isAdmin) {
+        setActiveTab(initialTab);
+      }
+    }
+  }, [initialTab, isAdmin, canViewKaryawan]);
 
   useEffect(() => {
     saveModuleSubTab('hr_rekap', activeTab);
@@ -220,8 +244,10 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
   }, [isAdmin, canSeeSalary, startDate, endDate, onShowToast]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    if (isAdmin && activeTab !== 'karyawan') {
+      loadData();
+    }
+  }, [isAdmin, activeTab, loadData]);
 
   // Deteksi apakah rentang tanggal saat ini cocok dengan siklus cut-off 26–25
   const matchingPayrollPeriod = useMemo(
@@ -1142,17 +1168,26 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
     onShowToast(`File CSV Rekap ${activeTab} berhasil diunduh!`, 'success');
   };
 
-  if (!isAdmin) {
+  if (!isAdmin && !canViewKaryawan) {
     return (
       <div className="min-h-[65vh] flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white dark:bg-[#101726] border border-slate-200 dark:border-slate-800 rounded-3xl p-8 text-center shadow-lg space-y-2">
           <h2 className="text-lg font-black text-slate-900 dark:text-white">
-            Akses Rekap &amp; Gaji Dibatasi
+            Akses Karyawan, Rekap &amp; Gaji Dibatasi
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            Halaman <b>Rekap &amp; Gaji (Payroll)</b> sekarang terpisah dari izin Approval HR. Hubungi Superadmin jika akun Anda memerlukan izin <b>Menu Rekap &amp; Gaji</b>.
+            Hubungi Superadmin jika akun Anda memerlukan izin <b>Data Karyawan</b> atau <b>Menu Rekap &amp; Gaji</b>.
           </p>
         </div>
+      </div>
+    );
+  }
+
+  // Jika pengguna hanya berizin Direktori Karyawan (tanpa izin Payroll/Rekap), tampilkan langsung KaryawanView tanpa data gaji
+  if (!isAdmin && canViewKaryawan) {
+    return (
+      <div className="p-2 sm:p-3 w-full max-w-full pb-24">
+        <KaryawanView session={session} onShowToast={onShowToast} />
       </div>
     );
   }
@@ -1160,7 +1195,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
   return (
     <div className="p-2 sm:p-3 w-full max-w-full space-y-3 pb-24 text-slate-800 dark:text-slate-100">
       {/* HEADER */}
-      <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-2">
+      <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-2">
         <div>
           <div className="flex items-center gap-3">
             <div className="p-3 rounded-2xl bg-primary-500/10 text-primary-500">
@@ -1168,46 +1203,126 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
             </div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white">
-                Rekap & Laporan Karyawan
+                Karyawan, Rekap &amp; Gaji
               </h1>
-              <PageInfoButton title="Info Rekap Karyawan">
+              <PageInfoButton title="Info Karyawan, Rekap & Gaji">
                 <p>
-                  Rekap kehadiran, keterlambatan, lemburan disetujui, dan cuti karyawan.
+                  Kelola profil karyawan, nomor rekening, rekap kehadiran, lembur, cuti, kalkulasi gaji bulanan (26–25), serta pengajuan pembayaran BBK Finance dalam satu halaman.
                 </p>
               </PageInfoButton>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <button
-            onClick={loadData}
-            disabled={loading}
-            className="flex items-center gap-2 px-3 py-2.5 text-xs font-bold rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-          >
-            <RotateCcw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh Data</span>
-          </button>
-          <button
-            onClick={exportToXLSX}
-            className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-extrabold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/25 transition-all cursor-pointer"
-            title="Download file Excel .xlsx dengan tabel rapi, multi-sheet, format kolom & data lengkap"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>Export Excel (.xlsx) Rapi</span>
-          </button>
-          <button
-            onClick={exportToCSV}
-            className="flex items-center gap-2 px-3 py-2.5 text-xs font-bold rounded-xl bg-primary-500 hover:bg-primary-600 text-white shadow-md shadow-primary-500/20 transition-colors cursor-pointer"
-            title="Download file CSV rekapitulasi data"
-          >
-            <Download className="w-4 h-4" />
-            <span>Export CSV</span>
-          </button>
-        </div>
+        {activeTab !== 'karyawan' && (
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <button
+              onClick={loadData}
+              disabled={loading}
+              className="flex items-center gap-2 px-3 py-2.5 text-xs font-bold rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+            >
+              <RotateCcw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              <span>Refresh Data</span>
+            </button>
+            <button
+              onClick={exportToXLSX}
+              className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-extrabold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/25 transition-all cursor-pointer"
+              title="Download file Excel .xlsx dengan tabel rapi, multi-sheet, format kolom & data lengkap"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Export Excel (.xlsx) Rapi</span>
+            </button>
+            <button
+              onClick={exportToCSV}
+              className="flex items-center gap-2 px-3 py-2.5 text-xs font-bold rounded-xl bg-primary-500 hover:bg-primary-600 text-white shadow-md shadow-primary-500/20 transition-colors cursor-pointer"
+              title="Download file CSV rekapitulasi data"
+            >
+              <Download className="w-4 h-4" />
+              <span>Export CSV</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* FILTER BAR */}
+      {/* TABS HEADER — Liquid Glass Sliding Pill & Mobile Expanding Tabs */}
+      <div className="pb-1">
+        <MobileExpandingTabs
+          ariaLabel="Tab Karyawan, Rekap & Gaji"
+          variant="pill"
+          activeId={activeTab}
+          onChange={(id) => setActiveTab(id as typeof activeTab)}
+          items={[
+            ...(canViewKaryawan
+              ? [
+                  {
+                    id: 'karyawan',
+                    label: 'Data Karyawan',
+                    shortLabel: 'Karyawan',
+                    desktopLabel: 'Data Karyawan',
+                    icon: Users,
+                  },
+                ]
+              : []),
+            {
+              id: 'ringkasan',
+              label: 'Ringkasan Per Karyawan',
+              shortLabel: 'Ringkasan',
+              desktopLabel: 'Ringkasan',
+              icon: FileSpreadsheet,
+              badge: summaryPerKaryawan.length,
+            },
+            {
+              id: 'gaji',
+              label: 'Kalkulasi Gaji',
+              shortLabel: 'Gaji & BBK',
+              desktopLabel: 'Kalkulasi Gaji',
+              icon: Wallet,
+              badge: monthlyPayroll.rows.length,
+            },
+            {
+              id: 'kpi',
+              label: 'KPI & Nilai Absensi',
+              shortLabel: 'KPI',
+              desktopLabel: 'KPI',
+              icon: Award,
+              badge: kpiSummaryList.length,
+            },
+            {
+              id: 'lembur',
+              label: 'Detail Lemburan',
+              shortLabel: 'Lembur',
+              desktopLabel: 'Lembur',
+              icon: Zap,
+              badge: filteredLembur.length,
+            },
+            {
+              id: 'cuti',
+              label: 'Detail Cuti & Ijin',
+              shortLabel: 'Cuti',
+              desktopLabel: 'Cuti',
+              icon: Palmtree,
+              badge: filteredCuti.length,
+            },
+            {
+              id: 'absensi',
+              label: 'Detail Log Presensi',
+              shortLabel: 'Presensi',
+              desktopLabel: 'Log Presensi',
+              icon: Clock,
+              badge: filteredPresensi.length,
+            },
+          ]}
+        />
+      </div>
+
+      {/* TAB DATA KARYAWAN (TERINTEGRASI) */}
+      {activeTab === 'karyawan' && canViewKaryawan && (
+        <KaryawanView session={session} onShowToast={onShowToast} embedded />
+      )}
+
+      {/* FILTER BAR (khusus tab Rekap & Gaji) */}
+      {activeTab !== 'karyawan' && (
+      <>
       <div className="bg-white dark:bg-[#131d31] border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-sm space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-3">
           <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
@@ -1498,66 +1613,8 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
           </div>
         </div>
       </div>
-
-      {/* TABS HEADER — Liquid Glass Sliding Pill & Mobile Expanding Tabs */}
-      <div className="pb-1">
-        <MobileExpandingTabs
-          ariaLabel="Tab Rekap HR"
-          variant="pill"
-          activeId={activeTab}
-          onChange={(id) => setActiveTab(id as typeof activeTab)}
-          items={[
-            {
-              id: 'ringkasan',
-              label: 'Ringkasan Per Karyawan',
-              shortLabel: 'Ringkasan',
-              desktopLabel: 'Ringkasan Karyawan',
-              icon: Users,
-              badge: summaryPerKaryawan.length,
-            },
-            {
-              id: 'gaji',
-              label: 'Kalkulasi Gaji',
-              shortLabel: 'Gaji',
-              desktopLabel: 'Kalkulasi Gaji',
-              icon: Wallet,
-              badge: monthlyPayroll.rows.length,
-            },
-            {
-              id: 'kpi',
-              label: 'KPI & Nilai Absensi',
-              shortLabel: 'KPI',
-              desktopLabel: 'KPI & Absensi',
-              icon: Award,
-              badge: kpiSummaryList.length,
-            },
-            {
-              id: 'lembur',
-              label: 'Detail Lemburan',
-              shortLabel: 'Lembur',
-              desktopLabel: 'Detail Lemburan',
-              icon: Zap,
-              badge: filteredLembur.length,
-            },
-            {
-              id: 'cuti',
-              label: 'Detail Cuti & Ijin',
-              shortLabel: 'Cuti',
-              desktopLabel: 'Detail Cuti & Ijin',
-              icon: Palmtree,
-              badge: filteredCuti.length,
-            },
-            {
-              id: 'absensi',
-              label: 'Detail Log Presensi',
-              shortLabel: 'Presensi',
-              desktopLabel: 'Log Presensi',
-              icon: Clock,
-              badge: filteredPresensi.length,
-            },
-          ]}
-        />
-      </div>
+      </>
+      )}
 
       {/* TAB KALKULASI GAJI BULANAN (SIKLUS 26 BULAN LALU - 25 BULAN BERJALAN) */}
       {activeTab === 'gaji' && (
@@ -1604,6 +1661,18 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
                   <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   <span>Export Excel (.xlsx)</span>
                 </button>
+                {canSeeSalary && (
+                  <button
+                    type="button"
+                    disabled={monthlyPayroll.rows.length === 0}
+                    onClick={() => setIsBbkModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors cursor-pointer disabled:opacity-50"
+                    title="Buat formulir Bukti Bank Keluar (BBK) pengajuan pembayaran gaji ke Finance"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Pengajuan BBK</span>
+                  </button>
+                )}
                 {isAdmin && publishedPeriodDoc && Object.keys(publishedPeriodDoc.slipsByNik || {}).length > 0 && (
                   <button
                     type="button"
@@ -3951,6 +4020,15 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast }
           </div>
         </div>
       )}
+      {/* MODAL PENGAJUAN PEMBAYARAN GAJI (BBK FINANCE) */}
+      <HrBbkExportModal
+        isOpen={isBbkModalOpen}
+        onClose={() => setIsBbkModalOpen(false)}
+        session={session}
+        period={monthlyPayroll.period}
+        payrollRows={monthlyPayroll.rows}
+        onShowToast={onShowToast}
+      />
     </div>
   );
 };

@@ -30,6 +30,7 @@ import {
   LogOut,
   Clock,
   Sparkles,
+  CreditCard,
 } from 'lucide-react';
 import {
   UserSession,
@@ -71,13 +72,15 @@ import {
 } from '../../utils/hrLocationUtils';
 import { calculateKpiAbsensiBatch } from '../../utils/kpiCalculator';
 import { getActivePayrollPeriod, formatLocalIsoDate } from '../../utils/hrPayrollUtils';
+import { fetchKaryawanBankMap, upsertKaryawanBankInfo } from '../../services/hrBbkService';
 
 interface KaryawanViewProps {
   session: UserSession | null;
   onShowToast: (msg: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
+  embedded?: boolean;
 }
 
-export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast }) => {
+export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast, embedded = false }) => {
   const [karyawanList, setKaryawanList] = useState<KaryawanRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -125,6 +128,9 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
     gaji_pokok: 0,
     rate_lembur: 10000,
     saldo_kasbon: 0,
+    bank_name: 'BCA',
+    no_rekening: '',
+    nama_rekening: '',
   });
 
   // Access checks (terpisah: direktori vs edit master vs lihat gaji)
@@ -139,25 +145,37 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
     setLoading(true);
     setLoadingKpi(true);
     try {
-      const [dirData, payrollData] = await Promise.all([
+      const [dirData, payrollData, bankMap] = await Promise.all([
         fetchKaryawanDirectory(forceRefresh),
         canSeeSalary ? fetchKaryawanPayrollMaster(forceRefresh).catch(() => []) : Promise.resolve([]),
+        canSeeSalary ? fetchKaryawanBankMap(forceRefresh).catch(() => ({})) : Promise.resolve({}),
       ]);
       const payrollByNik = new Map<string, KaryawanRecord>();
       payrollData.forEach((p) => {
         payrollByNik.set(String(p.nik || '').trim().toUpperCase(), p);
       });
       const merged = dirData.map((k) => {
-        const pay = payrollByNik.get(String(k.nik || '').trim().toUpperCase());
-        return pay
-          ? {
-              ...k,
-              gaji_pokok: pay.gaji_pokok,
-              tunjangan: pay.tunjangan,
-              rate_lembur: pay.rate_lembur,
-              saldo_kasbon: pay.saldo_kasbon,
-            }
-          : k;
+        const nikKey = String(k.nik || '').trim().toUpperCase();
+        const pay = payrollByNik.get(nikKey);
+        const bank = (bankMap as Record<string, any>)[nikKey];
+        return {
+          ...k,
+          ...(pay
+            ? {
+                gaji_pokok: pay.gaji_pokok,
+                tunjangan: pay.tunjangan,
+                rate_lembur: pay.rate_lembur,
+                saldo_kasbon: pay.saldo_kasbon,
+              }
+            : {}),
+          ...(bank
+            ? {
+                bank_name: bank.bank_name || 'BCA',
+                no_rekening: bank.no_rekening || '',
+                nama_rekening: bank.nama_rekening || '',
+              }
+            : {}),
+        };
       });
       setKaryawanList(merged);
       // Unblock directory UI immediately so employee cards/tables render without waiting for 5 KPI tables!
@@ -282,6 +300,9 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
       gaji_pokok: 0,
       rate_lembur: 10000,
       saldo_kasbon: 0,
+      bank_name: 'BCA',
+      no_rekening: '',
+      nama_rekening: '',
     });
     setIsEditing(false);
     setIsFormOpen(true);
@@ -291,6 +312,9 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
   const handleOpenEdit = (k: KaryawanRecord) => {
     setFormData({
       ...k,
+      bank_name: k.bank_name || 'BCA',
+      no_rekening: k.no_rekening || '',
+      nama_rekening: k.nama_rekening || '',
       status_aktif: k.status_aktif !== false,
       warehouse_ids: normalizeWarehouseIds(k.warehouse_ids, true),
     });
@@ -333,6 +357,19 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
         includeSalaryFields: canSeeSalary,
       });
       if (res.success) {
+        if (canSeeSalary && formData.nik) {
+          await upsertKaryawanBankInfo(
+            formData.nik,
+            {
+              bank_name: formData.bank_name,
+              no_rekening: formData.no_rekening,
+              nama_rekening: formData.nama_rekening,
+            },
+            session?.username || 'HR'
+          ).catch((bankErr) => {
+            console.warn('Gagal simpan rekening bank karyawan:', bankErr);
+          });
+        }
         onShowToast(
           res.usedLegacyFallback
             ? `Data dasar ${formData.nama} tersimpan. ${res.message}`
@@ -357,6 +394,19 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
     try {
       const res = await deactivateKaryawanRecord(deactivateTarget.nik, deactivateDate);
       if (res.success) {
+        if (canSeeSalary && formData.nik) {
+          await upsertKaryawanBankInfo(
+            formData.nik,
+            {
+              bank_name: formData.bank_name,
+              no_rekening: formData.no_rekening,
+              nama_rekening: formData.nama_rekening,
+            },
+            session?.username || 'HR'
+          ).catch((bankErr) => {
+            console.warn('Gagal simpan rekening bank karyawan:', bankErr);
+          });
+        }
         onShowToast(
           `Karyawan ${deactivateTarget.nama} (${deactivateTarget.nik}) dinonaktifkan mulai ${deactivateDate}. Histori presensi & gaji tetap aman.`,
           'success'
@@ -379,6 +429,19 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
     try {
       const res = await reactivateKaryawanRecord(k.nik);
       if (res.success) {
+        if (canSeeSalary && formData.nik) {
+          await upsertKaryawanBankInfo(
+            formData.nik,
+            {
+              bank_name: formData.bank_name,
+              no_rekening: formData.no_rekening,
+              nama_rekening: formData.nama_rekening,
+            },
+            session?.username || 'HR'
+          ).catch((bankErr) => {
+            console.warn('Gagal simpan rekening bank karyawan:', bankErr);
+          });
+        }
         onShowToast(`Karyawan ${k.nama} (${k.nik}) diaktifkan kembali.`, 'success');
         await loadKaryawan(true);
       } else {
@@ -465,16 +528,18 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
   return (
     <div className="space-y-4 animate-in fade-in duration-200">
       {/* Header Toolbar */}
-      <div className="bg-white dark:bg-[#101726] border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-sm">
+      <div className={`bg-white dark:bg-[#101726] border border-slate-200 dark:border-slate-800 ${embedded ? 'rounded-2xl p-3.5' : 'rounded-3xl p-5'} shadow-sm`}>
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center">
-              <Users className="w-6 h-6" />
-            </div>
+            {!embedded && (
+              <div className="w-12 h-12 rounded-2xl bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center">
+                <Users className="w-6 h-6" />
+              </div>
+            )}
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-lg font-black text-slate-900 dark:text-white">
-                  Direktori Karyawan &amp; Penilaian KPI
+                <h1 className={`${embedded ? 'text-sm' : 'text-lg'} font-black text-slate-900 dark:text-white`}>
+                  Data Karyawan &amp; KPI
                 </h1>
                 <PageInfoButton title="Info Direktori Karyawan">
                   <p>
@@ -1163,6 +1228,30 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
                       {selectedKaryawan.alamat || '-'}
                     </span>
                   </div>
+
+                  {canSeeSalary && (
+                    <div className="sm:col-span-2 p-3 bg-emerald-50/60 dark:bg-emerald-950/25 rounded-xl border border-emerald-200/70 dark:border-emerald-900/50">
+                      <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1 mb-1">
+                        <CreditCard className="w-3 h-3" />
+                        <span>Rekening Bank Pembayaran Gaji</span>
+                      </span>
+                      {selectedKaryawan.no_rekening ? (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-slate-800 dark:text-slate-100">
+                          <span className="font-bold">{selectedKaryawan.bank_name || 'BCA'}</span>
+                          <span className="font-mono font-extrabold">{selectedKaryawan.no_rekening}</span>
+                          {selectedKaryawan.nama_rekening && (
+                            <span className="text-slate-500 dark:text-slate-400">
+                              a.n. {selectedKaryawan.nama_rekening}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-amber-700 dark:text-amber-300 font-semibold">
+                          Belum diisi — lengkapi lewat tombol Edit untuk keperluan BBK Gaji.
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 /* TAB KPI DETAIL */
@@ -1484,10 +1573,10 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
               </div>
 
               {canSeeSalary && (
-                <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
                   <div className="text-xs font-bold text-slate-800 dark:text-white flex items-center gap-1.5">
                     <DollarSign className="w-3.5 h-3.5 text-emerald-500" />
-                    <span>Konfigurasi Gaji &amp; Lembur (Superadmin)</span>
+                    <span>Gaji, Lembur &amp; Rekening Pembayaran</span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1513,6 +1602,56 @@ export const KaryawanView: React.FC<KaryawanViewProps> = ({ session, onShowToast
                         selectOnFocus
                         onValueChange={(val) => setFormData({ ...formData, rate_lembur: val })}
                         className="w-full px-3 py-1.5 bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:border-primary-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-600 dark:text-slate-400 block mb-1">
+                        Bank
+                      </label>
+                      <input
+                        type="text"
+                        list="hr-karyawan-bank-options"
+                        value={formData.bank_name || ''}
+                        onChange={(e) => setFormData({ ...formData, bank_name: e.target.value.toUpperCase() })}
+                        placeholder="BCA"
+                        className="w-full px-3 py-1.5 bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-primary-500"
+                      />
+                      <datalist id="hr-karyawan-bank-options">
+                        <option value="BCA" />
+                        <option value="MANDIRI" />
+                        <option value="BRI" />
+                        <option value="BNI" />
+                        <option value="CIMB NIAGA" />
+                        <option value="BSI" />
+                        <option value="PERMATA" />
+                      </datalist>
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-600 dark:text-slate-400 block mb-1">
+                        No. Rekening
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={formData.no_rekening || ''}
+                        onChange={(e) => setFormData({ ...formData, no_rekening: e.target.value.replace(/[^0-9\-\s]/g, '') })}
+                        placeholder="5540483941"
+                        className="w-full px-3 py-1.5 bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:border-primary-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-600 dark:text-slate-400 block mb-1">
+                        Atas Nama (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.nama_rekening || ''}
+                        onChange={(e) => setFormData({ ...formData, nama_rekening: e.target.value })}
+                        placeholder="Sesuai nama karyawan"
+                        className="w-full px-3 py-1.5 bg-white dark:bg-[#131d31] border border-slate-300 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:border-primary-500"
                       />
                     </div>
                   </div>

@@ -432,28 +432,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const hrNavItems = [
     {
-      id: 'karyawan' as ActivePage,
-      label: 'Data Karyawan',
-      shortLabel: 'Karyawan',
-      icon: Users,
-      description: 'Daftar profil & direktori staf',
-      access: canViewKaryawan,
-    },
-    {
       id: 'presensi' as ActivePage,
-      label: 'Presensi & Shift Saya',
-      shortLabel: 'Presensi',
+      label: 'Presensi & Jadwal Roster',
+      shortLabel: 'Presensi & Roster',
       icon: Clock,
-      description: 'Absen masuk/pulang & shift',
-      access: canViewPresensi,
-    },
-    {
-      id: 'roster_shift' as ActivePage,
-      label: 'Jadwal Roster Tim',
-      shortLabel: 'Roster',
-      icon: Calendar,
-      description: 'Jadwal shift seluruh tim',
-      access: canViewRoster,
+      description: 'Absen harian, jadwal roster tim & slip pribadi',
+      access: canViewPresensi || canViewRoster,
     },
     {
       id: 'lembur_cuti' as ActivePage,
@@ -466,12 +450,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'hr_rekap' as ActivePage,
-      label: 'Rekap & Gaji',
-      shortLabel: 'Rekap & Gaji',
+      label: 'Karyawan, Rekap & Gaji',
+      shortLabel: 'Karyawan & Gaji',
       icon: BarChart3,
-      description: 'Rekap lembur, cuti, absensi & penggajian',
-      access: canViewHrRekap,
-      badge: 'PAYROLL',
+      description: 'Data karyawan, rekap absensi, gaji & BBK',
+      access: canViewKaryawan || canViewHrRekap,
+      badge: canViewHrRekap ? 'PAYROLL' : undefined,
     },
   ].filter((item) => item.access);
 
