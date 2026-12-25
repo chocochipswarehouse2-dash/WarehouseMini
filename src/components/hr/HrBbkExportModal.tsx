@@ -13,7 +13,7 @@ import {
   Building2,
 } from 'lucide-react';
 import { NumberInput } from '../common/NumberInput';
-import type { UserSession } from '../../types';
+import type { UserSession, LemburRecord } from '../../types';
 import type { EmployeeMonthlyPayrollRow, HrPayrollPeriod } from '../../utils/hrPayrollUtils';
 import { formatLocalIsoDate } from '../../utils/hrPayrollUtils';
 import { getUserPersonName } from '../../utils/userResolver';
@@ -27,6 +27,7 @@ import {
   DEFAULT_BBK_COMPANY_CONFIG,
   type KaryawanBankInfo,
   type BbkLineItem,
+  type BbkLemburDetailItem,
 } from '../../services/hrBbkService';
 
 interface HrBbkExportModalProps {
@@ -35,6 +36,7 @@ interface HrBbkExportModalProps {
   session: UserSession | null;
   period: HrPayrollPeriod;
   payrollRows: EmployeeMonthlyPayrollRow[];
+  lemburList?: LemburRecord[];
   onShowToast: (msg: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
 }
 
@@ -86,6 +88,7 @@ export const HrBbkExportModal: React.FC<HrBbkExportModalProps> = ({
   session,
   period,
   payrollRows,
+  lemburList = [],
   onShowToast,
 }) => {
   const todayIso = useMemo(() => formatLocalIsoDate(new Date()), []);
@@ -219,6 +222,10 @@ export const HrBbkExportModal: React.FC<HrBbkExportModalProps> = ({
           nama_rekening: bank?.nama_rekening || '',
           pph,
           subtotal,
+          regHadir: r.totalHariDibayar,
+          tidakHadir: r.totalTidakHadirTanpaAbsen + r.totalHariCutiIzinSakit,
+          sabtuHadir: 0,
+          rateLembur: r.rateLembur,
           totalHariDibayar: r.totalHariDibayar,
           totalJadwalKerja: r.totalJadwalKerja,
           gajiPokok: r.gajiPokok,
@@ -340,11 +347,47 @@ export const HrBbkExportModal: React.FC<HrBbkExportModalProps> = ({
         ? `gaji ${divisiFilter} ${period.label}`
         : `gaji ${period.label}`;
 
+    const selectedNikSet = new Set(selectedItems.map((it) => it.nik.toUpperCase()));
+    const nameByNik = new Map(selectedItems.map((it) => [it.nik.toUpperCase(), it.nama]));
+    const lemburItems: BbkLemburDetailItem[] = lemburList
+      .filter((l) => {
+        const nikUpper = String(l.nik || '').trim().toUpperCase();
+        if (!selectedNikSet.has(nikUpper)) return false;
+        if (l.status !== 'Disetujui') return false;
+        const durMenit = Math.round((Number(l.durasi_jam) || 0) * 60);
+        if (durMenit < 20) return false;
+        if (period.startDate && l.tanggal < period.startDate) return false;
+        if (period.endDate && l.tanggal > period.endDate) return false;
+        return true;
+      })
+      .map((l) => {
+        const nikUpper = String(l.nik || '').trim().toUpperCase();
+        return {
+          nik: nikUpper,
+          nama: nameByNik.get(nikUpper) || l.nama || nikUpper,
+          tanggal: l.tanggal,
+          jam_mulai: l.jam_mulai || '',
+          jam_selesai: l.jam_selesai || '',
+          keterangan: (l.deskripsi || l.catatan || '-').replace(/^\[LEMBUR ISTIRAHAT\]\s*/i, ''),
+          durasi_jam: Number(l.durasi_jam) || 0,
+        };
+      });
+
+    const perihalAuto =
+      divisiFilter !== 'ALL'
+        ? `Pembayaran Gaji ${divisiFilter}`
+        : keteranganBaris1.trim().replace(/\s+periode\s+.+$/i, '') || 'Pembayaran Gaji Warehouse';
+
     return {
       titleFilePrefix: shortLabel,
       periodLabel: period.label,
       periodRangeLabel: period.rangeLabel,
+      periodStartDate: period.startDate,
+      periodEndDate: period.endDate,
+      perihal: perihalAuto,
+      divisiSignatureLabel: 'Warehouse',
       includeRincianAttachment,
+      lemburItems,
       noBbk: noBbk.trim(),
       tanggal,
       jatuhTempo,
@@ -855,7 +898,7 @@ export const HrBbkExportModal: React.FC<HrBbkExportModalProps> = ({
                 onChange={(e) => setIncludeRincianAttachment(e.target.checked)}
                 className="w-4 h-4 rounded border-slate-300 text-indigo-600 cursor-pointer"
               />
-              <span>Sertakan Lampiran Form Pengajuan &amp; Rincian Gaji (Hal. 2+ PDF / Sheet 2 Excel)</span>
+              <span>Sertakan Surat Pengajuan, Perhitungan Gaji per Divisi &amp; Rincian Lembur (Hal. 2+ PDF / Excel)</span>
             </label>
           </div>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

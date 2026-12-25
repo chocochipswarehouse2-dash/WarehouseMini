@@ -31,6 +31,16 @@ export const DEFAULT_BBK_COMPANY_CONFIG: BbkCompanyConfig = {
   pemohonSignatureDataUrl: '',
 };
 
+export interface BbkLemburDetailItem {
+  nik: string;
+  nama: string;
+  tanggal: string; // YYYY-MM-DD
+  jam_mulai: string;
+  jam_selesai: string;
+  keterangan: string;
+  durasi_jam: number;
+}
+
 export interface BbkLineItem {
   nik: string;
   nama: string;
@@ -42,7 +52,12 @@ export interface BbkLineItem {
   no_akun?: string;
   pph: number;
   subtotal: number;
-  // Rincian perhitungan gaji (untuk lampiran Form Pengajuan Pembayaran)
+  // Rincian perhitungan gaji (untuk lampiran Surat Pengajuan & Perhitungan Gaji per Divisi)
+  regHadir?: number;
+  tidakHadir?: number;
+  libur?: number;
+  sabtuHadir?: number;
+  rateLembur?: number;
   totalHariDibayar?: number;
   totalJadwalKerja?: number;
   gajiPokok?: number;
@@ -63,7 +78,12 @@ export interface BbkExportPayload {
   titleFilePrefix?: string;
   periodLabel?: string;
   periodRangeLabel?: string;
+  periodStartDate?: string; // YYYY-MM-DD
+  periodEndDate?: string; // YYYY-MM-DD
+  perihal?: string;
+  divisiSignatureLabel?: string;
   includeRincianAttachment?: boolean;
+  lemburItems?: BbkLemburDetailItem[];
   noBbk?: string;
   tanggal: string; // YYYY-MM-DD
   jatuhTempo: string; // YYYY-MM-DD
@@ -242,6 +262,60 @@ function formatDateSlashPadded(isoDate: string): string {
   return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
+const ID_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+function formatDateIndonesianLong(isoDate: string): string {
+  const raw = String(isoDate || '').trim();
+  const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return raw || '-';
+  const d = match[3];
+  const mIdx = Number(match[2]) - 1;
+  const y = match[1];
+  return `${d} ${ID_MONTHS[mIdx] || match[2]} ${y}`;
+}
+
+function formatDateIndonesianNoPad(isoDate: string): string {
+  const raw = String(isoDate || '').trim();
+  const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return raw || '-';
+  const d = Number(match[3]);
+  const mIdx = Number(match[2]) - 1;
+  const y = match[1];
+  return `${d} ${ID_MONTHS[mIdx] || match[2]} ${y}`;
+}
+
+function getPeriodCalendarDays(startIso?: string, endIso?: string): number {
+  if (!startIso || !endIso) return 30;
+  const s = new Date(`${startIso}T00:00:00`);
+  const e = new Date(`${endIso}T00:00:00`);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return 30;
+  return Math.max(1, Math.round((e.getTime() - s.getTime()) / (24 * 60 * 60 * 1000)) + 1);
+}
+
+function formatDashNumber(amount: number): string {
+  const n = Math.round(Number(amount) || 0);
+  return n === 0 ? '-' : n.toLocaleString('en-US');
+}
+
+function formatDashHours(hours: number): string {
+  const n = Number(hours) || 0;
+  if (n <= 0) return '-';
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
 function formatAccountingNumber(amount: number): string {
   return Math.round(Number(amount) || 0).toLocaleString('en-US');
 }
@@ -384,18 +458,18 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
 
   const tableBody: any[][] = payload.items.map((it) => {
     const bankUpper = (it.bank_name || 'BCA').trim().toUpperCase();
-    const rekText =
+    const hasDiffHolder =
+      Boolean(it.nama_rekening?.trim()) &&
+      it.nama_rekening!.trim().toLowerCase() !== it.nama.trim().toLowerCase();
+    const baseRek =
       distinctBanks.length > 1 && it.no_rekening
         ? `${bankUpper} - ${it.no_rekening}`
         : it.no_rekening || '-';
-    const displayName =
-      it.nama_rekening && it.nama_rekening.trim().toLowerCase() !== it.nama.trim().toLowerCase()
-        ? `${it.nama} (a.n. ${it.nama_rekening.trim()})`
-        : it.nama;
+    const rekText = hasDiffHolder && it.no_rekening ? `${baseRek} (${it.nama_rekening!.trim()})` : baseRek;
 
     return [
       it.no_akun || '',
-      displayName,
+      it.nama,
       rekText,
       it.pph > 0 ? formatAccountingNumber(it.pph) : '',
       {
@@ -577,203 +651,447 @@ export function exportPayrollBbkToPdf(payload: BbkExportPayload): void {
   doc.text('Accounting', sigColCenters[3], sigRoleY, { align: 'center' });
 
   // =========================================================================
-  // HALAMAN 2+: LAMPIRAN FORM PENGAJUAN & RINCIAN PEMBAYARAN GAJI
+  // HALAMAN 2+: SURAT PENGAJUAN, PERHITUNGAN GAJI PER DIVISI & RINCIAN LEMBUR (A4 PORTRAIT)
   // =========================================================================
   if (payload.includeRincianAttachment !== false) {
-    doc.addPage('a4', 'landscape');
+    doc.addPage('a4', 'portrait');
+    const pW = doc.internal.pageSize.getWidth(); // 210
+    const pH = doc.internal.pageSize.getHeight(); // 297
+    const pMarginX = 11;
+    const pContentW = pW - pMarginX * 2; // 188
 
-    // Kop & Banner
-    doc.setDrawColor(60, 60, 60);
-    doc.setLineWidth(0.35);
-    doc.line(marginX, 11, pageW - marginX, 11);
+    const perihalText = payload.perihal?.trim() || payload.keteranganBaris1?.trim() || 'Pembayaran Gaji Warehouse';
+    const periodeBulanText = payload.periodLabel ? `Bulan ${payload.periodLabel}` : '';
+    const startLong = payload.periodStartDate ? formatDateIndonesianNoPad(payload.periodStartDate) : '';
+    const endLong = payload.periodEndDate ? formatDateIndonesianNoPad(payload.periodEndDate) : '';
+    const totalDaysInPeriod = getPeriodCalendarDays(payload.periodStartDate, payload.periodEndDate);
+    const monthNumber = payload.periodEndDate
+      ? String(Number(payload.periodEndDate.slice(5, 7)))
+      : '';
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
+    // 1. Header Surat Pengajuan
+    let curPY = 18;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
     doc.setTextColor(15, 15, 15);
-    let ry = 16.5;
-    addressLines.forEach((line) => {
-      doc.text(line, marginX + 1, ry);
-      ry += 4;
+    doc.text('Tanggal', pMarginX, curPY);
+    doc.text(':', pMarginX + 20, curPY);
+    doc.setFont('helvetica', 'bold');
+    doc.text(formatDateIndonesianNoPad(payload.tanggal), pMarginX + 24, curPY);
+
+    curPY += 5.5;
+    doc.setFont('helvetica', 'normal');
+    doc.text('Perihal', pMarginX, curPY);
+    doc.text(':', pMarginX + 20, curPY);
+    doc.setFont('helvetica', 'bold');
+    doc.text(perihalText, pMarginX + 24, curPY);
+    if (periodeBulanText) {
+      curPY += 5;
+      doc.text(periodeBulanText, pMarginX + 24, curPY);
+    }
+
+    curPY += 6.5;
+    doc.setFont('helvetica', 'normal');
+    doc.text('Dengan Hormat,', pMarginX, curPY);
+    curPY += 5;
+    const introRange =
+      startLong && endLong
+        ? ` terhitung absensi periode tanggal ${startLong} s/d ${endLong}.`
+        : payload.periodRangeLabel
+        ? ` terhitung absensi periode ${payload.periodRangeLabel}.`
+        : '.';
+    doc.text(`Berikut data pengajuan ${perihalText}${introRange}`, pMarginX, curPY);
+    curPY += 5;
+    doc.text('Datanya antara lain, sbb:', pMarginX, curPY);
+
+    // 2. Kotak Perhitungan Gaji (Dikelompokkan per Divisi)
+    const boxStartY = curPY + 4.5;
+    const boxPadX = 3;
+    const innerLeft = pMarginX + boxPadX;
+    const innerW = pContentW - boxPadX * 2; // 182
+    let innerY = boxStartY + 4;
+
+    // Kelompokkan items per divisi (pertahankan urutan kemunculan)
+    const divGroupOrder: string[] = [];
+    const divGroups = new Map<string, BbkLineItem[]>();
+    payload.items.forEach((it) => {
+      const divName = (it.divisi || 'WAREHOUSE').trim().toUpperCase();
+      if (!divGroups.has(divName)) {
+        divGroupOrder.push(divName);
+        divGroups.set(divName, []);
+      }
+      divGroups.get(divName)!.push(it);
     });
 
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    doc.text(
-      `Tanggal: ${formatDateSlashPadded(payload.tanggal)}   |   Jatuh Tempo: ${formatDateSlash(payload.jatuhTempo)}`,
-      pageW - marginX - 1,
-      16.5,
-      { align: 'right' }
-    );
-    if (payload.periodLabel) {
-      doc.text(
-        `Periode Gaji: ${payload.periodLabel}${payload.periodRangeLabel ? ` (${payload.periodRangeLabel})` : ''}`,
-        pageW - marginX - 1,
-        21,
-        { align: 'right' }
+    const BLUE_HDR: [number, number, number] = [59, 113, 184];
+    const GREEN_HDR: [number, number, number] = [0, 176, 80];
+    const RED_HDR: [number, number, number] = [235, 0, 0];
+    const LIGHT_GREEN: [number, number, number] = [235, 241, 222];
+    const LIGHT_GRAY: [number, number, number] = [242, 242, 242];
+    const LIGHT_BLUE: [number, number, number] = [217, 225, 242];
+
+    const boxStartPage = doc.getNumberOfPages();
+
+    divGroupOrder.forEach((divName, groupIdx) => {
+      const groupItems = divGroups.get(divName) || [];
+      if (groupIdx > 0) {
+        innerY += 4.5;
+      }
+
+      if (innerY + 26 > pH - 18) {
+        doc.addPage('a4', 'portrait');
+        innerY = 16;
+      }
+
+      // Baris judul divisi (baris pertama menyertakan badge Bulan + angka periode)
+      if (groupIdx === 0) {
+        doc.setFillColor(...BLUE_HDR);
+        doc.rect(innerLeft, innerY, 28, 6, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.setTextColor(255, 255, 255);
+        doc.text('Bulan', innerLeft + 14, innerY + 4.1, { align: 'center' });
+
+        doc.setDrawColor(60, 60, 60);
+        doc.setLineWidth(0.25);
+        doc.rect(innerLeft + 28, innerY, 10, 6);
+        doc.setTextColor(15, 15, 15);
+        doc.text(monthNumber || '-', innerLeft + 33, innerY + 4.1, { align: 'center' });
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7);
+        doc.text(String(totalDaysInPeriod), innerLeft + innerW - 1, innerY + 3, { align: 'right' });
+      }
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(15, 15, 15);
+      doc.text(`PERHITUNGAN GAJI ${divName}`, innerLeft + innerW / 2 + 12, innerY + 4.3, {
+        align: 'center',
+      });
+
+      const sumReg = groupItems.reduce((s, it) => s + (it.regHadir ?? it.totalHariDibayar ?? 0), 0);
+      const sumTidakHadir = groupItems.reduce((s, it) => s + (it.tidakHadir ?? 0), 0);
+      const sumLibur = groupItems.reduce((s, it) => s + (it.libur ?? 0), 0);
+      const sumSabtu = groupItems.reduce((s, it) => s + (it.sabtuHadir ?? 0), 0);
+      const sumLemburJam = groupItems.reduce((s, it) => s + (Number(it.totalJamLembur) || 0), 0);
+      const sumTotalLembur = groupItems.reduce((s, it) => s + Math.round(it.uangLembur || 0), 0);
+      const sumPotTidakHadir = groupItems.reduce(
+        (s, it) => s + Math.round((it.potonganTidakHadir || 0) + (it.potonganCutiIzinSakit || 0)),
+        0
       );
-    }
+      const sumDeduction = groupItems.reduce(
+        (s, it) =>
+          s +
+          Math.round(
+            (it.potonganTidakAbsenPulang || 0) +
+              (it.potonganTerlambat || 0) +
+              (it.potonganKasbon || 0) +
+              (it.pph || 0)
+          ),
+        0
+      );
+      const sumGaji = groupItems.reduce(
+        (s, it) => s + Math.round((it.gajiPokok || 0) + (it.tunjangan || 0)),
+        0
+      );
+      const sumDiterima = groupItems.reduce((s, it) => s + Math.round(it.subtotal || 0), 0);
 
-    const rBannerY = Math.max(ry + 1, 29);
-    doc.setFillColor(200, 200, 200);
-    doc.rect(marginX, rBannerY, contentW, 8, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(12);
-    doc.setTextColor(15, 15, 15);
-    doc.text('FORM PENGAJUAN & RINCIAN PEMBAYARAN GAJI', pageW / 2, rBannerY + 5.5, { align: 'center' });
+      const divBody: any[][] = groupItems.map((it) => {
+        const reg = it.regHadir ?? it.totalHariDibayar ?? 0;
+        const th = it.tidakHadir ?? 0;
+        const lib = it.libur ?? Math.max(0, totalDaysInPeriod - (it.totalJadwalKerja ?? reg + th));
+        const sabtu = it.sabtuHadir ?? 0;
+        const jamLbr = Number(it.totalJamLembur) || 0;
+        const rateLbr = Number(it.rateLembur) || 10000;
+        const totLbr = Math.round(it.uangLembur || 0);
+        const potTh = Math.round((it.potonganTidakHadir || 0) + (it.potonganCutiIzinSakit || 0));
+        const ded = Math.round(
+          (it.potonganTidakAbsenPulang || 0) +
+            (it.potonganTerlambat || 0) +
+            (it.potonganKasbon || 0) +
+            (it.pph || 0)
+        );
+        const gajiBase = Math.round((it.gajiPokok || 0) + (it.tunjangan || 0));
+        return [
+          it.nama,
+          formatDashNumber(reg),
+          formatDashNumber(th),
+          formatDashNumber(lib),
+          formatDashNumber(sabtu),
+          formatDashHours(jamLbr),
+          `Rp${formatAccountingNumber(rateLbr)}`,
+          formatDashNumber(totLbr),
+          formatDashNumber(potTh),
+          formatDashNumber(ded),
+          formatDashNumber(gajiBase),
+          formatDashNumber(it.subtotal),
+        ];
+      });
 
-    // Info ringkas pengajuan
-    const infoY = rBannerY + 13;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.setTextColor(31, 78, 121);
-    doc.text(payload.keteranganBaris1 || 'Pengajuan Pembayaran Gaji Karyawan', marginX + 1, infoY);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    doc.setTextColor(40, 40, 40);
-    doc.text(
-      `Jumlah Karyawan: ${payload.items.length} orang   |   Total Pengajuan: Rp ${formatAccountingNumber(grandTotal)}`,
-      pageW - marginX - 1,
-      infoY,
-      { align: 'right' }
-    );
+      // Baris SUB TOTAL divisi
+      divBody.push([
+        { content: 'SUB TOTAL', styles: { fontStyle: 'bold', halign: 'left', fillColor: LIGHT_BLUE } },
+        { content: formatDashNumber(sumReg), styles: { fontStyle: 'bold', halign: 'right', fillColor: LIGHT_BLUE } },
+        { content: formatDashNumber(sumTidakHadir), styles: { fontStyle: 'bold', halign: 'right', fillColor: LIGHT_BLUE } },
+        { content: formatDashNumber(sumLibur), styles: { fontStyle: 'bold', halign: 'right', fillColor: LIGHT_BLUE } },
+        { content: formatDashNumber(sumSabtu), styles: { fontStyle: 'bold', halign: 'right', fillColor: LIGHT_BLUE } },
+        { content: formatDashHours(sumLemburJam), styles: { fontStyle: 'bold', halign: 'right', fillColor: LIGHT_BLUE } },
+        { content: '', styles: { fontStyle: 'bold', halign: 'right', fillColor: LIGHT_BLUE } },
+        {
+          content: formatDashNumber(sumTotalLembur),
+          styles: { fontStyle: 'bold', halign: 'right', fillColor: GREEN_HDR, textColor: [255, 255, 255] },
+        },
+        {
+          content: formatDashNumber(sumPotTidakHadir),
+          styles: { fontStyle: 'bold', halign: 'right', fillColor: RED_HDR, textColor: [255, 255, 255] },
+        },
+        {
+          content: formatDashNumber(sumDeduction),
+          styles: { fontStyle: 'bold', halign: 'right', fillColor: RED_HDR, textColor: [255, 255, 255] },
+        },
+        {
+          content: formatDashNumber(sumGaji),
+          styles: { fontStyle: 'bold', halign: 'right', fillColor: GREEN_HDR, textColor: [255, 255, 255] },
+        },
+        {
+          content: formatDashNumber(sumDiterima),
+          styles: { fontStyle: 'bold', halign: 'right', fillColor: GREEN_HDR, textColor: [255, 255, 255] },
+        },
+      ]);
 
-    const sumGajiPokok = payload.items.reduce((s, it) => s + Math.round(it.gajiPokok || 0), 0);
-    const sumTunjangan = payload.items.reduce((s, it) => s + Math.round(it.tunjangan || 0), 0);
-    const sumLembur = payload.items.reduce((s, it) => s + Math.round(it.uangLembur || 0), 0);
-    const sumPotongan = payload.items.reduce((s, it) => s + Math.round(it.totalPotongan || 0), 0);
-    const sumPph = payload.items.reduce((s, it) => s + Math.round(it.pph || 0), 0);
-
-    const rincianRows: any[][] = payload.items.map((it, idx) => {
-      const potParts: string[] = [];
-      if ((it.potonganTidakHadir || 0) > 0) potParts.push(`Alpha ${formatAccountingNumber(it.potonganTidakHadir || 0)}`);
-      if ((it.potonganCutiIzinSakit || 0) > 0) potParts.push(`Cuti/Izin ${formatAccountingNumber(it.potonganCutiIzinSakit || 0)}`);
-      if ((it.potonganTidakAbsenPulang || 0) > 0) potParts.push(`Tak Pulang ${formatAccountingNumber(it.potonganTidakAbsenPulang || 0)}`);
-      if ((it.potonganTerlambat || 0) > 0) potParts.push(`Telat ${formatAccountingNumber(it.potonganTerlambat || 0)}`);
-      if ((it.potonganKasbon || 0) > 0) potParts.push(`Kasbon ${formatAccountingNumber(it.potonganKasbon || 0)}`);
-      const potDetailText =
-        (it.totalPotongan || 0) > 0
-          ? `${formatAccountingNumber(it.totalPotongan || 0)}${potParts.length ? `\n(${potParts.join(', ')})` : ''}`
-          : '-';
-
-      const lemburText =
-        (it.uangLembur || 0) > 0
-          ? `${formatAccountingNumber(it.uangLembur || 0)}${it.totalJamLembur ? `\n(${it.totalJamLembur} jam)` : ''}`
-          : '-';
-
-      const bankText = it.no_rekening
-        ? `${(it.bank_name || 'BCA').toUpperCase()}\n${it.no_rekening}`
-        : '-';
-
-      const hariText =
-        it.totalJadwalKerja !== undefined
-          ? `${it.totalHariDibayar ?? 0}/${it.totalJadwalKerja}`
-          : '-';
-
-      return [
-        String(idx + 1),
-        `${it.nama}\n${it.nik}${it.divisi ? ` · ${it.divisi}` : ''}`,
-        bankText,
-        hariText,
-        formatAccountingNumber(it.gajiPokok || 0),
-        (it.tunjangan || 0) > 0 ? formatAccountingNumber(it.tunjangan || 0) : '-',
-        lemburText,
-        potDetailText,
-        (it.pph || 0) > 0 ? formatAccountingNumber(it.pph) : '-',
-        formatAccountingNumber(it.subtotal),
-      ];
-    });
-
-    rincianRows.push([
-      { content: 'TOTAL', colSpan: 4, styles: { halign: 'center', fontStyle: 'bold' } },
-      { content: formatAccountingNumber(sumGajiPokok), styles: { halign: 'right', fontStyle: 'bold' } },
-      { content: sumTunjangan > 0 ? formatAccountingNumber(sumTunjangan) : '-', styles: { halign: 'right', fontStyle: 'bold' } },
-      { content: sumLembur > 0 ? formatAccountingNumber(sumLembur) : '-', styles: { halign: 'right', fontStyle: 'bold' } },
-      { content: sumPotongan > 0 ? formatAccountingNumber(sumPotongan) : '-', styles: { halign: 'right', fontStyle: 'bold' } },
-      { content: sumPph > 0 ? formatAccountingNumber(sumPph) : '-', styles: { halign: 'right', fontStyle: 'bold' } },
-      { content: `Rp ${formatAccountingNumber(grandTotal)}`, styles: { halign: 'right', fontStyle: 'bold' } },
-    ]);
-
-    autoTable(doc, {
-      startY: infoY + 4,
-      margin: { left: marginX, right: marginX },
-      head: [
-        [
-          'No',
-          'Nama / NIK / Divisi',
-          'Rekening',
-          'Hari',
-          'Gaji Pokok',
-          'Tunjangan',
-          'Lembur',
-          'Potongan',
-          'PPH',
-          'Gaji Bersih',
+      autoTable(doc, {
+        startY: innerY + 7.5,
+        margin: { left: innerLeft, right: innerLeft },
+        head: [
+          [
+            { content: 'Nama', styles: { fillColor: BLUE_HDR } },
+            { content: 'Reg.\nHadir', styles: { fillColor: BLUE_HDR } },
+            { content: 'Tidak\nHadir', styles: { fillColor: BLUE_HDR } },
+            { content: 'Libur', styles: { fillColor: BLUE_HDR } },
+            { content: 'Sabtu\nHadir', styles: { fillColor: BLUE_HDR } },
+            { content: 'Lembur\n(jam)', styles: { fillColor: BLUE_HDR } },
+            { content: 'Biaya\nLembur', styles: { fillColor: BLUE_HDR } },
+            { content: 'Total\nLembur', styles: { fillColor: GREEN_HDR } },
+            { content: 'Potong\nTidak hadir', styles: { fillColor: RED_HDR } },
+            { content: 'Deduction', styles: { fillColor: RED_HDR } },
+            { content: 'Gaji', styles: { fillColor: GREEN_HDR } },
+            { content: 'Total Diterima', styles: { fillColor: GREEN_HDR } },
+          ],
         ],
-      ],
-      body: rincianRows,
-      theme: 'grid',
-      styles: {
-        font: 'helvetica',
-        fontSize: 8,
-        textColor: [15, 15, 15],
-        lineColor: [40, 40, 40],
-        lineWidth: 0.25,
-        cellPadding: { top: 1.6, right: 2, bottom: 1.6, left: 2 },
-        valign: 'middle',
-      },
-      headStyles: {
-        fillColor: [217, 217, 217],
-        textColor: [15, 15, 15],
-        fontStyle: 'bold',
-        halign: 'center',
-        lineColor: [30, 30, 30],
-        lineWidth: 0.3,
-      },
-      columnStyles: {
-        0: { cellWidth: 10, halign: 'center' },
-        1: { cellWidth: 46, halign: 'left' },
-        2: { cellWidth: 32, halign: 'center' },
-        3: { cellWidth: 14, halign: 'center' },
-        4: { cellWidth: 26, halign: 'right' },
-        5: { cellWidth: 22, halign: 'right' },
-        6: { cellWidth: 26, halign: 'right' },
-        7: { cellWidth: 45, halign: 'right' },
-        8: { cellWidth: 20, halign: 'right' },
-        9: { cellWidth: 32, halign: 'right', fontStyle: 'bold' },
-      },
+        body: divBody,
+        theme: 'grid',
+        styles: {
+          font: 'helvetica',
+          fontSize: 7.2,
+          textColor: [20, 20, 20],
+          lineColor: [185, 195, 210],
+          lineWidth: 0.2,
+          cellPadding: { top: 1.3, right: 1.5, bottom: 1.3, left: 1.5 },
+          valign: 'middle',
+        },
+        headStyles: {
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+          halign: 'center',
+          fontSize: 6.8,
+          lineColor: [255, 255, 255],
+          lineWidth: 0.2,
+        },
+        columnStyles: {
+          0: { cellWidth: 31, halign: 'left', fontStyle: 'bold' },
+          1: { cellWidth: 10, halign: 'right' },
+          2: { cellWidth: 10, halign: 'right' },
+          3: { cellWidth: 9, halign: 'right' },
+          4: { cellWidth: 10, halign: 'right' },
+          5: { cellWidth: 11, halign: 'right' },
+          6: { cellWidth: 15, halign: 'right' },
+          7: { cellWidth: 16, halign: 'right', fillColor: LIGHT_GREEN },
+          8: { cellWidth: 17, halign: 'right', fillColor: LIGHT_GRAY },
+          9: { cellWidth: 15, halign: 'right', fillColor: LIGHT_GRAY },
+          10: { cellWidth: 19, halign: 'right', fillColor: LIGHT_GREEN },
+          11: { cellWidth: 19, halign: 'right', fillColor: LIGHT_GREEN },
+        },
+      });
+
+      innerY = (doc as any).lastAutoTable?.finalY || innerY + 25;
     });
 
-    // Blok Tanda Tangan Rincian
-    let rAfterY = ((doc as any).lastAutoTable?.finalY || infoY + 40) + 10;
-    if (rAfterY + 34 > pageH - 10) {
-      doc.addPage('a4', 'landscape');
-      rAfterY = 20;
+    // Baris TOTAL PEMBAYARAN di pojok kanan bawah kotak
+    innerY += 2.5;
+    const totalBoxW = 67;
+    const totalBoxX = innerLeft + innerW - totalBoxW;
+    doc.setDrawColor(20, 20, 20);
+    doc.setLineWidth(0.35);
+    doc.setFillColor(...LIGHT_BLUE);
+    doc.rect(totalBoxX, innerY, totalBoxW - 22, 6, 'FD');
+    doc.setFillColor(...GREEN_HDR);
+    doc.rect(totalBoxX + totalBoxW - 22, innerY, 22, 6, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(15, 15, 15);
+    doc.text('TOTAL PEMBAYARAN', totalBoxX + 2, innerY + 4.1);
+    doc.setTextColor(255, 255, 255);
+    doc.text(formatAccountingNumber(grandTotal), totalBoxX + totalBoxW - 1.8, innerY + 4.1, {
+      align: 'right',
+    });
+
+    const boxEndY = innerY + 8;
+    // Bingkai luar kotak perhitungan gaji jika masih di halaman yang sama
+    if (doc.getNumberOfPages() === boxStartPage) {
+      doc.setDrawColor(20, 20, 20);
+      doc.setLineWidth(0.45);
+      doc.rect(pMarginX, boxStartY, pContentW, boxEndY - boxStartY);
     }
-    const rSigCenters = [marginX + 36, pageW / 2, pageW - marginX - 36];
+
+    // 3. Berikut rincian lembur : (dikelompokkan rapi per karyawan seperti contoh)
+    let lemburY = boxEndY + 7;
+    const approvedLemburs = [...(payload.lemburItems || [])].sort((a, b) => {
+      const cmpName = (a.nama || '').localeCompare(b.nama || '', 'id-ID');
+      if (cmpName !== 0) return cmpName;
+      const cmpDate = (a.tanggal || '').localeCompare(b.tanggal || '');
+      if (cmpDate !== 0) return cmpDate;
+      return (a.jam_mulai || '').localeCompare(b.jam_mulai || '');
+    });
+
+    if (approvedLemburs.length > 0) {
+      if (lemburY + 20 > pH - 15) {
+        doc.addPage('a4', 'portrait');
+        lemburY = 16;
+      }
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9.5);
+      doc.setTextColor(15, 15, 15);
+      doc.text('Berikut rincian lembur :', pMarginX, lemburY);
+      lemburY += 3;
+
+      // Kelompokkan lembur per karyawan
+      const lemburGroupOrder: string[] = [];
+      const lemburByEmp = new Map<string, BbkLemburDetailItem[]>();
+      approvedLemburs.forEach((l) => {
+        const key = `${(l.nik || '').toUpperCase()}_${l.nama}`;
+        if (!lemburByEmp.has(key)) {
+          lemburGroupOrder.push(key);
+          lemburByEmp.set(key, []);
+        }
+        lemburByEmp.get(key)!.push(l);
+      });
+
+      // Header bar biru tabel lembur
+      autoTable(doc, {
+        startY: lemburY,
+        margin: { left: pMarginX, right: pMarginX },
+        head: [['Nama', 'Tanggal', 'JamMulai', 'JamSelesai', 'Keterangan', 'Durasi']],
+        body: [],
+        theme: 'plain',
+        headStyles: {
+          fillColor: BLUE_HDR,
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+          fontSize: 8,
+          halign: 'center',
+          cellPadding: { top: 1.6, right: 2, bottom: 1.6, left: 2 },
+        },
+        columnStyles: {
+          0: { cellWidth: 34 },
+          1: { cellWidth: 30 },
+          2: { cellWidth: 18 },
+          3: { cellWidth: 20 },
+          4: { cellWidth: 70 },
+          5: { cellWidth: 16 },
+        },
+      });
+      lemburY = ((doc as any).lastAutoTable?.finalY || lemburY + 6) + 2.5;
+
+      // Render blok tabel per karyawan dengan jarak kecil antar karyawan
+      lemburGroupOrder.forEach((empKey) => {
+        const empRows = lemburByEmp.get(empKey) || [];
+        autoTable(doc, {
+          startY: lemburY,
+          margin: { left: pMarginX, right: pMarginX },
+          body: empRows.map((l) => [
+            l.nama,
+            formatDateIndonesianLong(l.tanggal),
+            (l.jam_mulai || '').slice(0, 5),
+            (l.jam_selesai || '').slice(0, 5),
+            l.keterangan || '-',
+            Number.isInteger(l.durasi_jam) ? String(l.durasi_jam) : Number(l.durasi_jam).toFixed(1),
+          ]),
+          theme: 'grid',
+          styles: {
+            font: 'helvetica',
+            fontSize: 8,
+            textColor: [15, 15, 15],
+            lineColor: [68, 114, 196],
+            lineWidth: 0.25,
+            cellPadding: { top: 1.2, right: 2, bottom: 1.2, left: 2 },
+            valign: 'middle',
+          },
+          columnStyles: {
+            0: { cellWidth: 34, halign: 'left' },
+            1: { cellWidth: 30, halign: 'left' },
+            2: { cellWidth: 18, halign: 'center' },
+            3: { cellWidth: 20, halign: 'center' },
+            4: { cellWidth: 70, halign: 'left' },
+            5: { cellWidth: 16, halign: 'center' },
+          },
+        });
+        lemburY = ((doc as any).lastAutoTable?.finalY || lemburY + 8) + 3;
+      });
+    }
+
+    // 4. Penutup & Tanda Tangan Pemohon (seperti akhir Halaman 3 contoh)
+    if (lemburY + 42 > pH - 12) {
+      doc.addPage('a4', 'portrait');
+      lemburY = 18;
+    } else {
+      lemburY += 3;
+    }
+
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
     doc.setTextColor(15, 15, 15);
-    doc.text('Diajukan oleh,', rSigCenters[0], rAfterY, { align: 'center' });
-    doc.text('Diperiksa oleh,', rSigCenters[1], rAfterY, { align: 'center' });
-    doc.text('Disetujui oleh,', rSigCenters[2], rAfterY, { align: 'center' });
+    const closingLines = doc.splitTextToSize(
+      'Bersama ini saya lampirkan voucher pengajuan pembayarannya. Demikian laporan pengajuan ini saya buat dengan sebenarnya mohon diperiksa kembali. Terima kasih.',
+      pContentW
+    );
+    doc.text(closingLines, pMarginX, lemburY);
+
+    const signTopY = lemburY + closingLines.length * 4.5 + 4;
+    const signCenterX = pMarginX + 26;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.text(payload.divisiSignatureLabel?.trim() || 'Warehouse', signCenterX, signTopY, {
+      align: 'center',
+    });
 
     if (payload.pemohonSignatureDataUrl && payload.pemohonSignatureDataUrl.startsWith('data:image/')) {
       try {
         const fmt = payload.pemohonSignatureDataUrl.includes('image/png') ? 'PNG' : 'JPEG';
-        doc.addImage(payload.pemohonSignatureDataUrl, fmt, rSigCenters[0] - 16, rAfterY + 1.5, 32, 13, undefined, 'FAST');
+        doc.addImage(
+          payload.pemohonSignatureDataUrl,
+          fmt,
+          signCenterX - 16,
+          signTopY + 1,
+          32,
+          14,
+          undefined,
+          'FAST'
+        );
       } catch {
         // ignore
       }
     }
 
-    doc.text(payload.pemohonName?.trim() || '...........................', rSigCenters[0], rAfterY + 18, { align: 'center' });
-    doc.text('...........................', rSigCenters[1], rAfterY + 18, { align: 'center' });
-    doc.text('...........................', rSigCenters[2], rAfterY + 18, { align: 'center' });
-
     doc.setFont('helvetica', 'bold');
-    doc.text('Pemohon', rSigCenters[0], rAfterY + 23, { align: 'center' });
-    doc.text('Finance', rSigCenters[1], rAfterY + 23, { align: 'center' });
-    doc.text('DIR', rSigCenters[2], rAfterY + 23, { align: 'center' });
+    doc.text(payload.pemohonName?.trim() || '...........................', signCenterX, signTopY + 18, {
+      align: 'center',
+    });
+    doc.text(formatDateSlashPadded(payload.tanggal), signCenterX, signTopY + 23, {
+      align: 'center',
+    });
   }
 
   // Nama file alami sesuai pola user: YYYYMMDD - VCR <keterangan>.pdf
@@ -947,7 +1265,27 @@ export function exportPayrollBbkToXlsx(payload: BbkExportPayload): void {
       { wch: 12 },
       { wch: 18 },
     ];
-    XLSX.utils.book_append_sheet(wb, wsRincian, 'Rincian Pengajuan');
+    XLSX.utils.book_append_sheet(wb, wsRincian, 'Perhitungan Gaji');
+
+    if (payload.lemburItems && payload.lemburItems.length > 0) {
+      const lemburSheetRows: any[][] = [
+        ['RINCIAN LEMBUR KARYAWAN'],
+        [`Periode: ${payload.periodLabel || '-'}`],
+        [],
+        ['Nama', 'Tanggal', 'JamMulai', 'JamSelesai', 'Keterangan', 'Durasi'],
+        ...payload.lemburItems.map((l) => [
+          l.nama,
+          formatDateIndonesianLong(l.tanggal),
+          (l.jam_mulai || '').slice(0, 5),
+          (l.jam_selesai || '').slice(0, 5),
+          l.keterangan || '-',
+          l.durasi_jam,
+        ]),
+      ];
+      const wsLembur = XLSX.utils.aoa_to_sheet(lemburSheetRows);
+      wsLembur['!cols'] = [{ wch: 24 }, { wch: 20 }, { wch: 11 }, { wch: 11 }, { wch: 42 }, { wch: 10 }];
+      XLSX.utils.book_append_sheet(wb, wsLembur, 'Rincian Lembur');
+    }
   }
 
   const dateCompact = String(payload.tanggal || '').replace(/-/g, '') || 'BBK';

@@ -4,6 +4,12 @@
 
 ---
 
+## v4.5.2 — 25 Desember 2026
+- **Format Lengkap 3 Halaman Pengajuan Gaji Finance: BBK + Surat Pengajuan & Perhitungan Gaji per Divisi + Rincian Lembur (`src/services/hrBbkService.ts`, `src/components/hr/HrBbkExportModal.tsx`, `src/components/hr/HrRekapView.tsx`)**:
+  - **Halaman 1 (A4 Landscape — BBK)**: format nomor rekening menampilkan nama pemilik bila berbeda (`5540483941 (Effendy)`).
+  - **Halaman 2+ (A4 Portrait — Surat Pengajuan & Perhitungan Gaji per Divisi)**: header surat (`Tanggal`, `Perihal`, `Dengan Hormat, ...`), kotak berbingkai hitam berisi badge `Bulan` + tabel 12 kolom (`Nama | Reg. Hadir | Tidak Hadir | Libur | Sabtu Hadir | Lembur (jam) | Biaya Lembur | Total Lembur | Potong Tidak hadir | Deduction | Gaji | Total Diterima`) dikelompokkan otomatis per divisi dengan `SUB TOTAL` & `TOTAL PEMBAYARAN`.
+  - **Rincian Lembur & Penutup (Halaman 2–3)**: daftar lembur disetujui (`>= 20 menit`) dikelompokkan rapi per karyawan (`Nama | Tanggal | JamMulai | JamSelesai | Keterangan | Durasi`), ditutup paragraf pengajuan resmi & blok TTD `Warehouse / Pemohon / Tanggal`. Excel juga menghasilkan 3 sheet (`BBK`, `Perhitungan Gaji`, `Rincian Lembur`).
+
 ## v4.5.1 — 25 Desember 2026
 - **Pintasan `Riwayat & Naik Gaji` di Form Edit Karyawan (`src/components/hr/KaryawanView.tsx`)**:
   - Menambahkan tombol pintasan **`Riwayat & Naik Gaji`** langsung di dalam kotak *Gaji, Lembur & Rekening Pembayaran* pada modal **Edit Data Karyawan**, sehingga HR dapat langsung melompat ke tab `Riwayat Gaji` tanpa harus kembali ke tombol Detail (ikon mata).

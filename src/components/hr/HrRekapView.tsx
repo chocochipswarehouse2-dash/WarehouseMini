@@ -4049,6 +4049,7 @@ export const HrRekapView: React.FC<HrRekapViewProps> = ({ session, onShowToast, 
         session={session}
         period={monthlyPayroll.period}
         payrollRows={monthlyPayroll.rows}
+        lemburList={lemburList}
         onShowToast={onShowToast}
       />
     </div>

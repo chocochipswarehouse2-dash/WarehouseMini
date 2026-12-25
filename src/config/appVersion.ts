@@ -15,18 +15,29 @@ export interface VersionInfo {
 }
 
 export const CURRENT_APP_VERSION_INFO: VersionInfo = {
-  "version": "v4.5.1",
-  "versionCode": 40501,
+  "version": "v4.5.2",
+  "versionCode": 40502,
   "buildDate": "25 Desember 2026",
-  "buildHash": "wms-261225-v40501-2058",
-  "releaseTitle": "WMS v4.5.1 — Pembaruan Sistem & Optimasi Operasional",
+  "buildHash": "wms-261225-v40502-2104",
+  "releaseTitle": "WMS v4.5.2 — Pembaruan Sistem & Optimasi Operasional",
   "releaseNotes": [
-    "Tambah tombol pintasan Riwayat & Naik Gaji langsung di dalam modal Edit Data Karyawan."
+    "Selaraskan PDF & Excel Pengajuan Gaji Finance persis 3 bagian: Hal.1 BBK Landscape, Hal.2+ Surat Pengajuan & Tabel Perhitungan Gaji per Divisi (Portrait), serta Rincian Lembur per Karyawan dan penutup TTD."
   ],
   "minSupportedVersion": "v2.0.0"
 };
 
 export const VERSION_HISTORY: VersionInfo[] = [
+  {
+    "version": "v4.5.1",
+    "versionCode": 40501,
+    "buildDate": "25 Desember 2026",
+    "buildHash": "wms-261225-v40501-2058",
+    "releaseTitle": "WMS v4.5.1 — Pembaruan Sistem & Optimasi Operasional",
+    "releaseNotes": [
+      "Tambah tombol pintasan Riwayat & Naik Gaji langsung di dalam modal Edit Data Karyawan."
+    ],
+    "minSupportedVersion": "v2.0.0"
+  },
   {
     "version": "v4.5.0",
     "versionCode": 40500,
@@ -103,17 +114,6 @@ export const VERSION_HISTORY: VersionInfo[] = [
       "Ubah menu Rekap Tagihan JNE menjadi Tagihan (JNE Member",
       "JNE Corporate",
       "Kargo: SCM Kargo & MPS Kargo) dengan import foto AI Vision/CSV/Excel, tanggal bayar inline, dan lampiran foto SJ Google Drive"
-    ],
-    "minSupportedVersion": "v2.0.0"
-  },
-  {
-    "version": "v4.2.5",
-    "versionCode": 40205,
-    "buildDate": "24 Desember 2026",
-    "buildHash": "wms-261224-v40205-1340",
-    "releaseTitle": "WMS v4.2.5 — Pembaruan Sistem & Optimasi Operasional",
-    "releaseNotes": [
-      "Fix salah taut resi packing lintas pesanan (hapus auto-focus tautan, validasi kurir/resi, & fix deteksi duplikat)"
     ],
     "minSupportedVersion": "v2.0.0"
   }
